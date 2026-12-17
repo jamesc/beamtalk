@@ -43,7 +43,7 @@ main([Mode, Lib, Ebin, Class, ItersS | Rest]) ->
                 lists:foldl(
                     fun(_, Acc) ->
                         R = beamtalk_test_runner:run_classes(Classes, 1),
-                        Acc + beamtalk_test_runner:result_passed(R)
+                        Acc + beamtalk_test_runner:passed(R)
                     end, 0, lists:seq(1, N))
             end;
         _ ->

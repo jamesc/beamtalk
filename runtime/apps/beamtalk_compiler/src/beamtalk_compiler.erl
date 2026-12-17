@@ -36,9 +36,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     compile_core_erlang/1,
     class_meta_from_core_erlang/1,
     resolve_completion_type/1,
-    find_senders_in_source/2,
     find_all_sends_in_source/1,
-    find_references_to_in_source/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -273,30 +271,10 @@ constant_meta(CoreModule) ->
     end.
 
 -doc """
-Find call sites of a selector in a single method's source.
-
-`Source' is the source of a single compiled method (as returned by
-`CompiledMethod source'). `Selector' is the target selector as an atom or
-binary (without a leading `#').
-
-Returns `{ok, [Line]}' on success, where each line is a 1-based line number
-within `Source'. Returns `{ok, []}' when no senders are found or the source
-cannot be parsed. Returns `{error, Diagnostics}' if the compiler port is
-unavailable.
-
-Backs `SystemNavigation sendersOf:' for System Browser-style call-site navigation.
-""".
--spec find_senders_in_source(binary(), atom() | binary()) ->
-    {ok, [pos_integer()]} | {error, [map()]}.
-find_senders_in_source(Source, Selector) ->
-    beamtalk_compiler_server:find_senders_in_source(Source, Selector).
-
--doc """
 Find every message send in a single method's source.
 
 `Source' is the source of a single compiled method (as returned by
-`CompiledMethod source'). Single-pass companion to `find_senders_in_source/2':
-returns EVERY send rather than filtering by one selector.
+`CompiledMethod source'). Returns EVERY send in the source.
 
 Returns `{ok, [Send]}' on success, where each `Send' is a map
 `#{selector := binary(), line := pos_integer(), recv := self | super | erlang_ffi | other}'.
@@ -333,28 +311,6 @@ Backs `SystemNavigation announcementsSentBy:' — the static dual of
     {ok, [map()]} | {error, [map()]}.
 find_announce_sites_in_source(Source) ->
     beamtalk_compiler_server:find_announce_sites_in_source(Source).
-
--doc """
-Find references to a class in a single method's source.
-
-`Source' is the source of a single compiled method (as returned by
-`CompiledMethod source'). `ClassName' is the target class name as an atom or
-binary (without a leading `#').
-
-Returns `{ok, [Line]}' on success, where each line is a 1-based line number
-within `Source'. Returns `{ok, []}' when no references are found or the source
-cannot be parsed. Returns `{error, Diagnostics}' if the compiler port is
-unavailable.
-
-Backs `SystemNavigation referencesTo:' for System Browser-style class-reference
-navigation. Mirrors `find_senders_in_source/2'; the underlying
-visitor matches `ClassReference' AST nodes (and class names in type
-annotations) instead of `MessageSend' nodes.
-""".
--spec find_references_to_in_source(binary(), atom() | binary()) ->
-    {ok, [pos_integer()]} | {error, [map()]}.
-find_references_to_in_source(Source, ClassName) ->
-    beamtalk_compiler_server:find_references_to_in_source(Source, ClassName).
 
 -doc """
 Find reads of an field in a single method's source.

@@ -50,10 +50,10 @@ rows() ->
         {'bt@stdlib@tracing', 'class_setContext:', beamtalk_tracing, setContext, 'Tracing',
             'setContext:', class, [[#{workflowId => <<"wf-bt4770">>}], [42], [Tagged]]},
         {'bt@stdlib@digest', 'class_sha256:', beamtalk_digest, sha256, 'Digest', 'sha256:', class, [
-                [<<"abc">>], [42], [Tagged]
+                [<<"abc">>], [Tagged]
             ]},
         {'bt@stdlib@digest', 'class_md5:', beamtalk_digest, md5, 'Digest', 'md5:', class, [
-            [<<"abc">>], [42], [Tagged]
+            [<<"abc">>], [Tagged]
         ]},
         {'bt@stdlib@file', 'class_exists:', beamtalk_file, exists, 'File', 'exists:', class, [
             [<<"no_such_file_bt4765">>], [42], [Tagged]
@@ -77,12 +77,12 @@ rows() ->
                 [<<"BT4765_UNSET_VARIABLE">>], [42], [Tagged]
             ]},
         {'bt@stdlib@digest', 'class_sha512:', beamtalk_digest, sha512, 'Digest', 'sha512:', class, [
-                [<<"abc">>], [42], [Tagged]
+                [<<"abc">>], [Tagged]
             ]},
         {'bt@stdlib@digest', 'class_hmacSha256:key:', beamtalk_digest, hmacSha256, 'Digest',
-            'hmacSha256:key:', class, [[<<"abc">>, <<"k">>], [42, <<"k">>], [<<"abc">>, 42]]},
+            'hmacSha256:key:', class, [[<<"abc">>, <<"k">>]]},
         {'bt@stdlib@digest', 'class_hmacSha512:key:', beamtalk_digest, hmacSha512, 'Digest',
-            'hmacSha512:key:', class, [[<<"abc">>, <<"k">>], [42, <<"k">>]]},
+            'hmacSha512:key:', class, [[<<"abc">>, <<"k">>]]},
         {'bt@stdlib@file', 'class_isDirectory:', beamtalk_file, isDirectory, 'File', 'isDirectory:',
             class, [[<<".">>], [<<"no_such_dir_bt4765">>], [42]]},
         {'bt@stdlib@file', class_cwd, beamtalk_file, cwd, 'File', cwd, class, [[]]},

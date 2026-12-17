@@ -310,6 +310,22 @@ repeat_test() ->
 repeat_zero_test() ->
     ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:repeat({beamtalk_string, <<"abc">>}, 0)).
 
+repeat_negative_count_is_argument_error_test() ->
+    %% BT-6390: a negative count is a bad argument, not "Expected a String".
+    ?assertBtErrorHintContains(
+        invalid_argument, 'String', 'repeat:', <<"negative">>, beamtalk_string:repeat(<<"a">>, -1)
+    ),
+    ?assertBtErrorHintContains(
+        invalid_argument,
+        'String',
+        'repeat:',
+        <<"negative">>,
+        beamtalk_string:repeat({beamtalk_string, <<"a">>}, -1)
+    ).
+
+repeat_non_integer_count_still_type_error_test() ->
+    ?assertBtError(type_error, 'String', 'repeat:', beamtalk_string:repeat(<<"a">>, <<"x">>)).
+
 repeat_one_test() ->
     ?assertEqual(
         {beamtalk_string, <<"abc">>}, beamtalk_string:repeat({beamtalk_string, <<"abc">>}, 1)
@@ -667,19 +683,6 @@ from_code_points_empty_test() ->
 from_code_points_multibyte_test() ->
     ?assertEqual(
         {beamtalk_string, <<"\x{20AC}\x{A3}"/utf8>>}, beamtalk_string:from_code_points([8364, 163])
-    ).
-
-from_code_point_non_integer_raises_test() ->
-    ?assertBtError(
-        type_error,
-        'String',
-        'fromCodePoint:',
-        beamtalk_string:from_code_point(<<"not_an_integer">>)
-    ).
-
-from_code_points_non_list_raises_test() ->
-    ?assertBtError(
-        type_error, 'String', 'fromCodePoints:', beamtalk_string:from_code_points(not_a_list)
     ).
 
 from_code_points_non_integer_elements_raises_test() ->

@@ -36,9 +36,6 @@ from_list_empty_test() ->
     A = make_array([]),
     ?assertEqual(0, beamtalk_array:size(A)).
 
-from_list_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_array:from_list(not_a_list)).
-
 %%% ============================================================================
 %%% size/1 and is_empty/1
 %%% ============================================================================
@@ -89,10 +86,6 @@ at_empty_array_test() ->
 at_empty_array_zero_index_test() ->
     A = make_array([]),
     ?assertBtError(index_out_of_bounds, beamtalk_array:at(A, 0)).
-
-at_non_integer_index_test() ->
-    A = make_array([1, 2, 3]),
-    ?assertBtError(type_error, beamtalk_array:at(A, <<"1">>)).
 
 %%% ============================================================================
 %%% first/1, last/1
@@ -145,10 +138,6 @@ at_put_out_of_bounds_test() ->
 at_put_zero_index_test() ->
     A = make_array([1, 2, 3]),
     ?assertBtError(index_out_of_bounds, beamtalk_array:at_put(A, 0, 99)).
-
-at_put_non_integer_index_test() ->
-    A = make_array([1, 2, 3]),
-    ?assertBtError(type_error, beamtalk_array:at_put(A, <<"1">>, 99)).
 
 %% at_put must return an Array whose internal representation is
 %% structurally identical (=:=) to a literal-equivalent Array, so that
@@ -518,3 +507,20 @@ destructure_fits_is_bounded_test() ->
     Long = lists:seq(1, 1000) ++ improper_tail,
     ?assert(beamtalk_array:destructure_fits(Long, 2, at_least)),
     ?assertNot(beamtalk_array:destructure_fits(Long, 2, exact)).
+
+%%% first/1, last/1 raise exactly what `beamtalk_collection:raiseEmpty/2` raises
+%%% (BT-6394): same record, so the shared helper can replace the hand-built one.
+
+first_empty_error_matches_raise_empty_test() ->
+    ?assertEqual(
+        beamtalk_test_assert:raised_error(fun() ->
+            beamtalk_collection:raiseEmpty('Array', first)
+        end),
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_array:first(make_array([])) end)
+    ).
+
+last_empty_error_matches_raise_empty_test() ->
+    ?assertEqual(
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_collection:raiseEmpty('Array', last) end),
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_array:last(make_array([])) end)
+    ).

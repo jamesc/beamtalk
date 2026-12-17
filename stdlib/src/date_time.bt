@@ -303,10 +303,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   // ===== Instance Methods — Comparison =====
   //
   // `<`, `>`, `>=`, `<=` are all `self delegate` straight to
-  // `beamtalk_datetime`'s same-named functions. Erlang spells "less-or-equal"
-  // `=<`, not `<=`, so `'<='/2` is a small alias next to `'=<'/2` purely so
-  // `self delegate` (which derives the target name from the method's own
-  // operator selector) has a same-named function to reach.
+  // `beamtalk_datetime`'s same-named functions.
   // A runtime dispatch guard (BT-2709/2710) lets these overrides actually run.
   //
   // `=:=`, `=/=`, and `/=` are NOT overridable here: per ADR 0002, the compiler

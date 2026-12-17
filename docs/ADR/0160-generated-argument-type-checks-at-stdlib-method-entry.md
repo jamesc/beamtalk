@@ -430,10 +430,18 @@ Affected components: codegen (`routing/`, `patterns/type_tests.rs`, method-head 
 | Phase | Issue | Status |
 |---|---|---|
 | 1a. `raise_arg_type/6`, the type→guard table, the `unchecked` marker | BT-6206 | Done (#6452) |
-| 1d. Wrong-value and valid-value ratchets, probe report columns, ADR 0025 amendment, BT-6187 reconciliation, surface-parity row | BT-6209 | In review |
-| 1b. Callee prologue emitter (`argument_guard.rs`) and the class allowlist (`argument_guard_classes.txt`, ships empty) | BT-6207 | In progress |
+| 1b. Callee prologue emitter (`argument_guard.rs`) and the class allowlist (`argument_guard_classes.txt`, ships empty) | BT-6207 | Done (#6474) |
+| 1c. Call-site argument-check emitters | BT-6208 | Done (#6470) |
+| 1d. Wrong-value and valid-value ratchets, probe report columns, ADR 0025 amendment, BT-6187 reconciliation, surface-parity row | BT-6209 | Done (#6472) |
+| `Symbol>>asBlock` and `Object>>asBlock`, the explicit conversion for a non-block callable | BT-6200 | Done (#6460) |
+| 5a. String, Symbol, Binary, Regex, Json, Digest | BT-6210 | Done (#6484, follow-ups #6509 BT-6249) |
+| 5b. The 12 `Integer`/`Float` `badarith` rows | BT-6188 | Done (#6485) |
+| 5c. Integer, Float, Character, DateTime, Duration, Time, Uuid: generated checks and one wording | BT-6212 | Done (#6502) |
 | 5d. `Block` parameters of List, Collection, Dictionary, Interval, Array, Tuple, Block, Object, UndefinedObject (`block-only`) | BT-6187 | Done (#6514) |
-| 5b. The rest of those nine classes (`block-only` dropped), Set, Bag, Boolean, True, False, Result; the eight conditionally evaluated exemptions; the BT-6189 raw rows | BT-6211, BT-6189 | In review |
+| 5b. The rest of those nine classes (`block-only` dropped), Set, Bag, Boolean, True, False, Result; the eight conditionally evaluated exemptions; the BT-6189 raw rows | BT-6211, BT-6189 | Done (#6522) |
+| Method-entry argument checks name the receiver's class | BT-6267 | Done (#6528) |
+| `just arg-check-bench`, the hot-path benchmark | | Done (#6535) |
+| 6. Delete the hand-written checks the generated guard shadows (decision 6), where every caller is guarded | BT-6392 | In review |
 
 ## Migration Path
 

@@ -35,9 +35,9 @@
 //!
 //! # Parsing strategy
 //!
-//! Reuses the synthetic-class-header trick from
-//! [`crate::queries::senders_query`]: a bare method definition is not a valid
-//! top-level form, so the input is wrapped in
+//! Uses the synthetic-class-header trick of
+//! [`beamtalk_core::method_source_parse::ParsedMethodSource`]: a bare method
+//! definition is not a valid top-level form, so the input is wrapped in
 //! `METHOD_SCOPE_PREFIX` (`beamtalk_core::method_source_parse`) before
 //! lexing/parsing. Line numbers are translated back to input-source space by
 //! subtracting the prefix line count.
@@ -170,8 +170,7 @@ fn collect_access_lines(
 /// Determine the line number to report for a matching access. Uses the span of
 /// the field-name identifier (so the line points at the slot token rather than
 /// the receiver, for multi-line `self\n  .x` accesses). `_fallback` is the
-/// enclosing field-access span, kept for symmetry with `senders_query` and in
-/// case the field span is ever made optional; it is unused today because the
+/// enclosing field-access span, kept in case the field span is ever made optional; it is unused today because the
 /// field identifier always carries a valid span.
 fn field_access_line(field_span: Span, _fallback: Span, source: &str) -> u32 {
     field_span.line_number(source)

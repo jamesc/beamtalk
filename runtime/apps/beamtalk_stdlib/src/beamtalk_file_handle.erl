@@ -6,7 +6,7 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-FileHandle instance-side implementation and dispatch.
+FileHandle instance-side implementation.
 
 A `FileHandle` is a tagged map wrapping an open `file:io_device()` plus the
 mode it was opened with, the path it came from, and an `atomics` cell holding
@@ -42,8 +42,6 @@ See also: beamtalk_file for File class-side methods (`open:mode:`, `readAll:`, e
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
-
--export([dispatch/3, has_method/1]).
 
 %% FFI shims for (Erlang beamtalk_file_handle) dispatch
 -export([
@@ -314,50 +312,6 @@ isOpen(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
 %%% Dispatch
 %%% ============================================================================
 
--doc """
-Dispatch a message to a FileHandle instance.
-
-Handles the FileHandle selectors directly and falls through to the base
-Object protocol for everything else.
-""".
--spec dispatch(atom(), list(), map()) -> term().
-dispatch('lines', [], X) ->
-    beamtalk_file:handle_lines(X);
-dispatch('read:', [Count], X) ->
-    read(X, Count);
-dispatch('readAll', [], X) ->
-    readAll(X);
-dispatch('write:', [Data], X) ->
-    write(X, Data);
-dispatch('writeLine:', [Data], X) ->
-    writeLine(X, Data);
-dispatch('position', [], X) ->
-    position(X);
-dispatch('seek:', [Offset], X) ->
-    seek(X, Offset);
-dispatch('flush', [], X) ->
-    flush(X);
-dispatch('sync', [], X) ->
-    sync(X);
-dispatch('close', [], X) ->
-    close(X);
-dispatch('isOpen', [], X) ->
-    isOpen(X);
-dispatch(Selector, Args, X) ->
-    case beamtalk_object_ops:try_dispatch(Selector, Args, X) of
-        {ok, Result} ->
-            Result;
-        false ->
-            %% Defensive fallback: direct callers can reach this with an
-            %% unknown selector (previously crashed with case_clause).
-            beamtalk_error:raise(beamtalk_error:new(does_not_understand, 'FileHandle', Selector))
-    end.
-
--doc "Check if a FileHandle responds to the given selector.".
--spec has_method(atom()) -> boolean().
-has_method(Selector) ->
-    beamtalk_file:handle_has_method(Selector) orelse beamtalk_object_ops:has_method(Selector).
-
 %%% ============================================================================
 %%% Internal helpers
 %%% ============================================================================
@@ -411,10 +365,9 @@ read_to_eof(Fd, Acc) ->
 
 -spec io_error(map(), atom(), term()) -> beamtalk_result:t().
 io_error(Handle, Selector, Reason) ->
-    Error0 = beamtalk_error:new(io_error, 'FileHandle'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_details(Error1, #{path => path_of(Handle), reason => Reason}),
-    beamtalk_result:from_tagged_tuple({error, Error2}).
+    Error0 = beamtalk_error:new(io_error, 'FileHandle', Selector),
+    Error = beamtalk_error:with_details(Error0, #{path => path_of(Handle), reason => Reason}),
+    beamtalk_result:from_tagged_tuple({error, Error}).
 
 -spec closed_error(map(), atom()) -> beamtalk_result:t().
 closed_error(Handle, Selector) ->
@@ -422,13 +375,14 @@ closed_error(Handle, Selector) ->
 
 -spec closed_error_record(map(), atom()) -> beamtalk_error:error().
 closed_error_record(Handle, Selector) ->
-    Error0 = beamtalk_error:new(io_error, 'FileHandle'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_message(Error1, <<"FileHandle is closed">>),
-    Error3 = beamtalk_error:with_details(Error2, #{path => path_of(Handle)}),
-    beamtalk_error:with_hint(
-        Error3, <<"The handle was already closed; reopen it with 'File open:mode:'">>
-    ).
+    Error0 = beamtalk_error:new(
+        io_error,
+        'FileHandle',
+        Selector,
+        <<"The handle was already closed; reopen it with 'File open:mode:'">>
+    ),
+    Error1 = beamtalk_error:with_message(Error0, <<"FileHandle is closed">>),
+    beamtalk_error:with_details(Error1, #{path => path_of(Handle)}).
 
 -spec mode_error(map(), atom(), mode(), binary()) -> beamtalk_result:t().
 mode_error(Handle, Selector, Mode, Intent) ->
@@ -438,14 +392,12 @@ mode_error(Handle, Selector, Mode, Intent) ->
 
 -spec mode_error_record(map(), atom(), mode(), binary()) -> beamtalk_error:error().
 mode_error_record(Handle, Selector, Mode, Intent) ->
-    Error0 = beamtalk_error:new(io_error, 'FileHandle'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_message(
-        Error1,
+    Error0 = beamtalk_error:new(io_error, 'FileHandle', Selector, mode_hint(Intent)),
+    Error1 = beamtalk_error:with_message(
+        Error0,
         iolist_to_binary([<<"FileHandle was not opened for ">>, Intent])
     ),
-    Error3 = beamtalk_error:with_details(Error2, #{path => path_of(Handle), mode => Mode}),
-    beamtalk_error:with_hint(Error3, mode_hint(Intent)).
+    beamtalk_error:with_details(Error1, #{path => path_of(Handle), mode => Mode}).
 
 -doc "Name the mode that grants the direction the caller was denied.".
 -spec mode_hint(binary()) -> binary().

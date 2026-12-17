@@ -435,31 +435,6 @@ compile_expression_trace_invalid_returns_error_test() ->
     end).
 
 %%% ---------------------------------------------------------------
-%%% find_senders_in_source/3 — live port
-%%% ---------------------------------------------------------------
-
-find_senders_in_source_atom_selector_test() ->
-    with_port(fun(Port) ->
-        {ok, Lines} =
-            beamtalk_compiler_port:find_senders_in_source(Port, <<"x printNl">>, printNl),
-        ?assert(is_list(Lines)),
-        ?assert(lists:member(1, Lines))
-    end).
-
-find_senders_in_source_binary_selector_test() ->
-    with_port(fun(Port) ->
-        {ok, Lines} =
-            beamtalk_compiler_port:find_senders_in_source(Port, <<"x printNl">>, <<"printNl">>),
-        ?assert(is_list(Lines))
-    end).
-
-%% Guard-fail clause: selector must be an atom or binary (no port needed).
-find_senders_in_source_invalid_selector_test() ->
-    {error, [Diag]} =
-        beamtalk_compiler_port:find_senders_in_source(fake_port, <<"x printNl">>, 42),
-    ?assert(binary:match(maps:get(message, Diag), <<"selector must be">>) =/= nomatch).
-
-%%% ---------------------------------------------------------------
 %%% find_all_sends_in_source/2 — live port
 %%% ---------------------------------------------------------------
 
@@ -475,34 +450,6 @@ find_all_sends_in_source_invalid_source_test() ->
     {error, [Diag]} =
         beamtalk_compiler_port:find_all_sends_in_source(fake_port, not_a_binary),
     ?assert(binary:match(maps:get(message, Diag), <<"source must be a binary">>) =/= nomatch).
-
-%%% ---------------------------------------------------------------
-%%% find_references_to_in_source/3 — live port
-%%% ---------------------------------------------------------------
-
-find_references_to_in_source_atom_test() ->
-    with_port(fun(Port) ->
-        {ok, Lines} =
-            beamtalk_compiler_port:find_references_to_in_source(
-                Port, <<"x := MyClass new">>, 'MyClass'
-            ),
-        ?assert(is_list(Lines)),
-        ?assert(lists:member(1, Lines))
-    end).
-
-find_references_to_in_source_binary_test() ->
-    with_port(fun(Port) ->
-        {ok, Lines} =
-            beamtalk_compiler_port:find_references_to_in_source(
-                Port, <<"x := MyClass new">>, <<"MyClass">>
-            ),
-        ?assert(is_list(Lines))
-    end).
-
-find_references_to_in_source_invalid_test() ->
-    {error, [Diag]} =
-        beamtalk_compiler_port:find_references_to_in_source(fake_port, <<"x">>, 42),
-    ?assert(binary:match(maps:get(message, Diag), <<"class name must be">>) =/= nomatch).
 
 %%% ---------------------------------------------------------------
 %%% find_field_readers/writers_in_source/3 — live port
@@ -659,27 +606,11 @@ resolve_completion_type_on_closed_port_test() ->
         )
     end).
 
-find_senders_on_closed_port_test() ->
-    with_closed_port(fun(Port) ->
-        ?assertMatch(
-            {error, [_ | _]},
-            beamtalk_compiler_port:find_senders_in_source(Port, <<"x printNl">>, printNl)
-        )
-    end).
-
 find_all_sends_on_closed_port_test() ->
     with_closed_port(fun(Port) ->
         ?assertMatch(
             {error, [_ | _]},
             beamtalk_compiler_port:find_all_sends_in_source(Port, <<"x printNl">>)
-        )
-    end).
-
-find_references_on_closed_port_test() ->
-    with_closed_port(fun(Port) ->
-        ?assertMatch(
-            {error, [_ | _]},
-            beamtalk_compiler_port:find_references_to_in_source(Port, <<"x">>, 'MyClass')
         )
     end).
 
@@ -713,21 +644,6 @@ resolve_method_span_on_closed_port_test() ->
 %%% Invalid-source error responses — the `{error, diagnostics}' arm of
 %%% the source-analysis response handlers.
 %%% ---------------------------------------------------------------
-
-find_senders_invalid_source_returns_error_test() ->
-    with_port(fun(Port) ->
-        Result =
-            beamtalk_compiler_port:find_senders_in_source(Port, <<"@@@ ))) +++">>, printNl),
-        %% Unparseable source surfaces as a diagnostics list (or, if the analyzer
-        %% tolerates it, an empty result) — both are documented {ok|error} shapes.
-        ?assert(
-            case Result of
-                {error, Diags} when is_list(Diags) -> true;
-                {ok, Lines} when is_list(Lines) -> true;
-                _ -> false
-            end
-        )
-    end).
 
 %%% ---------------------------------------------------------------
 %%% handle_response/1 — additional ok-kind and diagnostic shapes (pure)
@@ -1094,14 +1010,6 @@ compile_expression_trace_port_exit_test() ->
         )
     end).
 
-find_senders_in_source_port_exit_test() ->
-    with_exit_port(fun(Port) ->
-        ?assertMatch(
-            {error, [#{message := <<"Compiler port exited unexpectedly">>}]},
-            beamtalk_compiler_port:find_senders_in_source(Port, span_fixture(), printNl)
-        )
-    end).
-
 find_all_sends_in_source_port_exit_test() ->
     with_exit_port(fun(Port) ->
         ?assertMatch(
@@ -1115,14 +1023,6 @@ find_announce_sites_in_source_port_exit_test() ->
         ?assertMatch(
             {error, [#{message := <<"Compiler port exited unexpectedly">>}]},
             beamtalk_compiler_port:find_announce_sites_in_source(Port, span_fixture())
-        )
-    end).
-
-find_references_to_in_source_port_exit_test() ->
-    with_exit_port(fun(Port) ->
-        ?assertMatch(
-            {error, [#{message := <<"Compiler port exited unexpectedly">>}]},
-            beamtalk_compiler_port:find_references_to_in_source(Port, span_fixture(), 'SpanCounter')
         )
     end).
 
@@ -1232,14 +1132,6 @@ compile_expression_trace_port_garbage_test() ->
         )
     end).
 
-find_senders_in_source_port_garbage_test() ->
-    with_garbage_port(fun(Port) ->
-        ?assertMatch(
-            {error, [#{message := <<"Compiler port response is malformed">>}]},
-            beamtalk_compiler_port:find_senders_in_source(Port, span_fixture(), printNl)
-        )
-    end).
-
 find_all_sends_in_source_port_garbage_test() ->
     with_garbage_port(fun(Port) ->
         ?assertMatch(
@@ -1253,16 +1145,6 @@ find_announce_sites_in_source_port_garbage_test() ->
         ?assertMatch(
             {error, [#{message := <<"Compiler port response is malformed">>}]},
             beamtalk_compiler_port:find_announce_sites_in_source(Port, span_fixture())
-        )
-    end).
-
-find_references_to_in_source_port_garbage_test() ->
-    with_garbage_port(fun(Port) ->
-        ?assertMatch(
-            {error, [#{message := <<"Compiler port response is malformed">>}]},
-            beamtalk_compiler_port:find_references_to_in_source(
-                Port, span_fixture(), 'SpanCounter'
-            )
         )
     end).
 

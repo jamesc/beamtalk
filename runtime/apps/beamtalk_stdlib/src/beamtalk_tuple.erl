@@ -32,25 +32,18 @@ See: ADR 0007
 %% crates/beamtalk-codegen/src/core_erlang/primitives/value_types.rs) inlines
 %% this first clause and calls at/2 only for other indexes.
 %% `TupleTest>>testAtMatchesRuntimeHelper` checks the two agree.
--doc "Element at index (1-based) with bounds and type checking.".
+-doc "Element at index (1-based) with bounds checking.".
 -spec at(tuple(), integer()) -> term().
 at(Tuple, Idx) when is_integer(Idx), Idx >= 1, Idx =< tuple_size(Tuple) ->
     element(Idx, Tuple);
-at(_Tuple, Idx) when not is_integer(Idx) ->
-    beamtalk_error:raise_type_error('Tuple', 'at:', <<"Index must be an integer">>);
 at(Tuple, Idx) ->
-    Error0 = beamtalk_error:new(does_not_understand, 'Tuple'),
-    Error1 = beamtalk_error:with_selector(Error0, 'at:'),
-    Error2 = beamtalk_error:with_hint(
-        Error1,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "Index ~tp is out of bounds for tuple of size ~tp (1-based indexing)",
-                [Idx, tuple_size(Tuple)]
-            )
+    Hint = beamtalk_error:chars_to_binary(
+        io_lib:format(
+            "Index ~tp is out of bounds for tuple of size ~tp (1-based indexing)",
+            [Idx, tuple_size(Tuple)]
         )
     ),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'Tuple', 'at:', Hint)).
 
 -doc "Convert tuple to string representation.".
 -spec as_string(tuple()) -> binary().
@@ -59,7 +52,7 @@ as_string({beamtalk_future, _} = Future) ->
     beamtalk_primitive:print_string(Future);
 as_string(X) ->
     Elements = tuple_to_list(X),
-    ElementStrs = [format_element(E) || E <- Elements],
+    ElementStrs = [beamtalk_primitive:print_string(E) || E <- Elements],
     Joined = lists:join(<<", ">>, ElementStrs),
     iolist_to_binary([<<"{">>, Joined, <<"}">>]).
 
@@ -68,15 +61,3 @@ as_string(X) ->
 do(Tuple, Block) when is_function(Block, 1) ->
     lists:foreach(Block, tuple_to_list(Tuple)),
     nil.
-
-%%% ============================================================================
-%%% Internal Functions
-%%% ============================================================================
-
--doc """
-Format a single tuple element for string representation.
-Delegates to beamtalk_primitive:print_string/1 for consistent
-formatting (atoms as #symbol, nested tuples as {el1, el2}, etc.)
-""".
--spec format_element(term()) -> binary().
-format_element(X) -> beamtalk_primitive:print_string(X).

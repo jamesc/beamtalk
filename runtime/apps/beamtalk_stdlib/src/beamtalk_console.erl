@@ -72,10 +72,12 @@ story; inside the REPL prefer `Transcript`.
 
 -export([print/1, printLine/1, error/1, errorLine/1]).
 -export([flush/0, readLine/0, readLine/1]).
+%% Shared with beamtalk_file (line streams).
+-export([strip_eol/1]).
 
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
--export([closed_device/1, to_binary/1, strip_eol/1]).
+-export([closed_device/1, to_binary/1]).
 -endif.
 
 %%% ============================================================================
@@ -126,7 +128,7 @@ Returns the line as a String, or `nil` at end of input (including a
 closed/absent stdin). Raises `#beamtalk_error{kind = io_error}` on a genuine
 mid-stream read failure. See the module doc for the closed-stdin allowlist.
 """.
--spec readLine() -> binary() | 'nil'.
+-spec readLine() -> beamtalk_string:t() | 'nil'.
 readLine() ->
     read(<<>>, readLine).
 
@@ -135,7 +137,7 @@ Write a prompt to stdout (no newline), then read one line from stdin.
 
 Same return contract as `readLine`.
 """.
--spec readLine(term()) -> binary() | 'nil'.
+-spec readLine(term()) -> beamtalk_string:t() | 'nil'.
 readLine(Prompt) ->
     read(render(Prompt), 'readLine:').
 
@@ -176,12 +178,12 @@ write(Device, Data, Selector) ->
 Read one line from stdin after writing the (already-rendered) prompt iodata,
 applying the read-side error contract.
 """.
--spec read(iodata(), atom()) -> binary() | 'nil'.
+-spec read(iodata(), atom()) -> beamtalk_string:t() | 'nil'.
 read(Prompt, Selector) ->
     try io:get_line(standard_io, Prompt) of
         eof -> nil;
         {error, Reason} -> handle_io_error(Reason, Selector);
-        Data -> strip_eol(to_binary(Data))
+        Data -> to_string(strip_eol(to_binary(Data)), Selector)
     catch
         error:Reason -> handle_io_error(Reason, Selector);
         %% A dead io-server process surfaces as an exit-class exception — the
@@ -231,6 +233,21 @@ to_binary(Data) when is_list(Data) ->
         _ -> iolist_to_binary(Data)
     end.
 
+-doc """
+Construct the declared `String` from a line of input (BT-6389).
+
+A bare binary is a `Binary`, so the line is validated and wrapped through
+`beamtalk_primitive:string_from_binary/1`. Bytes that are not valid UTF-8
+cannot be a `String`; that is a genuine read failure and raises
+`#beamtalk_error{kind = io_error}` rather than building a mis-tagged `String`.
+""".
+-spec to_string(binary(), atom()) -> beamtalk_string:t() | no_return().
+to_string(Bin, Selector) ->
+    case beamtalk_primitive:is_utf8(Bin) of
+        true -> beamtalk_primitive:string_from_binary(Bin);
+        false -> raise_io_error(Selector, invalid_utf8)
+    end.
+
 -doc "Strip a single trailing line terminator (\\n or \\r\\n) from a line.".
 -spec strip_eol(binary()) -> binary().
 strip_eol(Bin) ->
@@ -243,8 +260,7 @@ strip_eol(Bin) ->
 
 -spec raise_io_error(atom(), term()) -> no_return().
 raise_io_error(Selector, Reason) ->
-    Error0 = beamtalk_error:new(io_error, 'Console'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_details(Error1, #{reason => Reason}),
-    Error3 = beamtalk_error:with_hint(Error2, <<"Console I/O operation failed">>),
-    beamtalk_error:raise(Error3).
+    Error = beamtalk_error:new(
+        io_error, 'Console', Selector, <<"Console I/O operation failed">>
+    ),
+    beamtalk_error:raise(beamtalk_error:with_details(Error, #{reason => Reason})).

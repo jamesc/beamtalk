@@ -191,13 +191,7 @@ exit(Code) when is_integer(Code) ->
     %% Out of the POSIX range — a wrong *value*, not a wrong *type*. Validated
     %% here (not deferred to erlang:halt/1, which would silently truncate to the
     %% low byte) for consistency with System halt:.
-    Error0 = beamtalk_error:new(invalid_argument, 'Program'),
-    Error1 = beamtalk_error:with_selector(Error0, 'exit:'),
-    Error2 = beamtalk_error:with_details(Error1, #{got => Code}),
-    Error3 = beamtalk_error:with_hint(
-        Error2, <<"Exit status must be in the POSIX range 0..255">>
-    ),
-    beamtalk_error:raise(Error3);
+    beamtalk_system:raise_exit_status_range('Program', 'exit:', Code);
 exit(_Code) ->
     beamtalk_error:raise_type_error('Program', 'exit:', <<"Exit status must be an Integer">>).
 

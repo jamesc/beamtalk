@@ -214,10 +214,8 @@ Value subclass: JsonMapping
               do: [:e |
                 // Re-signal the same exception (same class and kind) with
                 // the field and key prepended, so handlers still match.
-                cause :: Dynamic := e message
                 e signal: "JsonMapping: converter for field " ++ name printString ++ " (key "
-                  ++ key printString ++ ") raised: "
-                  ++ (cause isNil ifTrue: [e printString] ifFalse: [cause])
+                  ++ key printString ++ ") raised: " ++ e message
               ]
           ]
         (value isNil and: [self.omitNil]) ifTrue: [acc] ifFalse: [acc at: key put: value]

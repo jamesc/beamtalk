@@ -305,7 +305,7 @@ it rather than a copy across the Rust/Erlang line.
 ```
 """.
 -spec tryDo(fun((map()) -> {term(), map()}), map()) -> {t(), map()}.
-tryDo(Block, StateAcc) when is_function(Block, 1) ->
+tryDo(Block, StateAcc) ->
     try Block(StateAcc) of
         {Value, StateAcc1} ->
             {from_tagged_tuple({ok, Value}), StateAcc1}
@@ -316,21 +316,7 @@ tryDo(Block, StateAcc) when is_function(Block, 1) ->
         Class:Reason:Stack ->
             ExObj = beamtalk_exception_handler:ensure_wrapped(Class, Reason, Stack),
             {from_tagged_tuple({error, ExObj}), StateAcc}
-    end;
-tryDo(Block, _StateAcc) ->
-    beamtalk_error:raise(#beamtalk_error{
-        kind = type_error,
-        class = 'Result',
-        selector = 'tryDo:',
-        message = beamtalk_primitive:string_from_binary(
-            <<"tryDo: expected a one-argument stateful block, got: ",
-                (beamtalk_primitive:print_string(Block))/binary>>
-        ),
-        hint = beamtalk_primitive:string_from_binary(
-            <<"Pass a Beamtalk block literal, e.g. Result tryDo: [expr]">>
-        ),
-        details = #{got => Block}
-    }).
+    end.
 
 -doc """
 Implements the error branch of `Result unwrap`.

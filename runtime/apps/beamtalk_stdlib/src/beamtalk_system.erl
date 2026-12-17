@@ -37,6 +37,8 @@ detecting the operating system and architecture, and querying process info.
 -export([osPlatform/0, osFamily/0, architecture/0, hostname/0]).
 -export([erlangVersion/0, pid/0, uniqueId/0]).
 -export([halt/0, halt/1]).
+%% Shared with beamtalk_program (`Program exit:` has the same range check).
+-export([raise_exit_status_range/3]).
 
 -ifdef(TEST).
 -export([platform_name/1]).
@@ -86,27 +88,9 @@ setEnv(NameArg, ValueArg) ->
     os:putenv(env_to_os(Name), env_to_os(Value)),
     true.
 
-%% BT-5737: `os:getenv/1`, `os:putenv/2` and `os:unsetenv/1` take and return
-%% strings in the VM's native name encoding (the `+fnu` / `+fnl` flag; always
-%% Unicode on Windows). In a Unicode VM that is a list of code points, so a
-%% Beamtalk String (UTF-8) converts with `unicode:characters_to_list/1` and
-%% back with `unicode:characters_to_binary/1`; `list_to_binary/1` raises
-%% `badarg` above U+00FF and `binary_to_list/1` hands the OS the UTF-8 bytes as
-%% Latin-1 code points. In a Latin-1 VM (no UTF-8 locale) the list holds the
-%% raw bytes of the OS environment instead, so the UTF-8 bytes go in and come
-%% out unchanged.
+%% BT-5737: see `beamtalk_native_text:to_native/1` for the encoding rules.
 -spec env_to_os(binary()) -> string().
-env_to_os(Bin) ->
-    case file:native_name_encoding() of
-        utf8 ->
-            case unicode:characters_to_list(Bin) of
-                Str when is_list(Str) -> Str;
-                %% Not valid UTF-8: hand the OS the raw bytes, as before.
-                _ -> binary_to_list(Bin)
-            end;
-        latin1 ->
-            binary_to_list(Bin)
-    end.
+env_to_os(Bin) -> beamtalk_native_text:to_native(Bin).
 
 -spec env_from_os(string()) -> binary().
 env_from_os(Str) ->
@@ -186,11 +170,12 @@ hostname() ->
                 class => Class,
                 reason => Reason
             }),
-            Error0 = beamtalk_error:new(runtime_error, 'System'),
-            Error1 = beamtalk_error:with_selector(Error0, hostname),
-            Error2 = beamtalk_error:with_details(Error1, #{class => Class, reason => Reason}),
-            Error3 = beamtalk_error:with_hint(Error2, <<"Could not resolve hostname from OS">>),
-            beamtalk_error:raise(Error3)
+            Error = beamtalk_error:new(
+                runtime_error, 'System', hostname, <<"Could not resolve hostname from OS">>
+            ),
+            beamtalk_error:raise(
+                beamtalk_error:with_details(Error, #{class => Class, reason => Reason})
+            )
     end.
 
 -doc "Return the OTP version string.".
@@ -240,19 +225,27 @@ run-mode, escript, and release `eval`/`foreground`.
 halt(Code) when is_integer(Code), Code >= 0, Code =< 255 ->
     do_halt(Code, 'halt:');
 halt(Code) when is_integer(Code) ->
-    Error0 = beamtalk_error:new(invalid_argument, 'System'),
-    Error1 = beamtalk_error:with_selector(Error0, 'halt:'),
-    Error2 = beamtalk_error:with_details(Error1, #{got => Code}),
-    Error3 = beamtalk_error:with_hint(
-        Error2, <<"Exit status must be in the POSIX range 0..255">>
-    ),
-    beamtalk_error:raise(Error3);
+    raise_exit_status_range('System', 'halt:', Code);
 halt(_Code) ->
     beamtalk_error:raise_type_error('System', 'halt:', <<"Exit status must be an Integer">>).
 
 %%% ============================================================================
 %%% Internal Functions
 %%% ============================================================================
+
+-doc """
+Raise the `invalid_argument` for an exit status outside the POSIX range 0..255.
+
+The one range error `System halt:` and `Program exit:` share: a wrong *value*,
+not a wrong *type*, validated up front (not deferred to `erlang:halt/1`, which
+would silently truncate to the low byte).
+""".
+-spec raise_exit_status_range(atom(), atom(), integer()) -> no_return().
+raise_exit_status_range(Class, Selector, Code) ->
+    Error = beamtalk_error:new(
+        invalid_argument, Class, Selector, <<"Exit status must be in the POSIX range 0..255">>
+    ),
+    beamtalk_error:raise(beamtalk_error:with_details(Error, #{got => Code})).
 
 -doc """
 Halt the node with `Code` if the program owns it (`beamtalk_capability:

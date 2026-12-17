@@ -91,8 +91,6 @@ Precision may be lost converting to a coarser unit (1500 ms -> 1 s).
 otherwise).
 """.
 -spec convertTime(integer(), time_unit(), time_unit()) -> integer().
-convertTime(T, _From, _To) when not is_integer(T) ->
-    beamtalk_error:raise_arg_type('Time class', 'convertTime:from:to:', 1, t, 'Integer', T);
 convertTime(T, From, To) ->
     erlang:convert_time_unit(
         T,

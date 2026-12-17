@@ -13,8 +13,6 @@ a `sealed Object subclass:` (value type, no gen_server process). Methods
 are called from the compiled Beamtalk module via `native:` delegation or the
 ErlangModule proxy pattern: `(Erlang beamtalk_interface) fn: arg`.
 
-The `dispatch/3` function is used by EUnit tests and runtime bootstrap.
-
 All methods are stateless reads from the class registry; no process
 dictionary or ETS state is required.
 
@@ -33,7 +31,6 @@ dictionary or ETS state is required.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([dispatch/3]).
 %% Direct exports for Erlang FFI calls from sealed Object Beamtalk
 -export([
     allClasses/0,
@@ -54,42 +51,6 @@ dictionary or ETS state is required.
     render_own_methods_part/2
 ]).
 -endif.
-
-%%% ============================================================================
-%%% dispatch/3 — called from compiled bt@stdlib@beamtalk_interface for @primitives
-%%% ============================================================================
-
--doc """
-Dispatch a primitive method call for Beamtalk.
-
-Called by the compiled `bt@stdlib@beamtalk_interface:dispatch/3`.
-""".
--spec dispatch(atom(), list(), term()) -> term().
-dispatch(allClasses, [], _Self) ->
-    allClasses();
-dispatch('classNamed:', [ClassName], _Self) ->
-    handle_class_named(ClassName);
-dispatch('help:', [ClassArg], _Self) ->
-    case handle_help(ClassArg) of
-        {error, Err} -> beamtalk_error:raise(Err);
-        Result -> beamtalk_primitive:string_from_binary(Result)
-    end;
-dispatch('help:selector:', [ClassArg, SelectorArg], _Self) ->
-    case handle_help_selector(ClassArg, SelectorArg) of
-        {error, Err} -> beamtalk_error:raise(Err);
-        Result -> beamtalk_primitive:string_from_binary(Result)
-    end;
-dispatch('erlangHelp:', [ModuleArg], _Self) ->
-    beamtalk_primitive:string_from_binary(handle_erlang_help(ModuleArg));
-dispatch('erlangHelp:selector:', [ModuleArg, SelectorArg], _Self) ->
-    beamtalk_primitive:string_from_binary(handle_erlang_help(ModuleArg, SelectorArg));
-dispatch(version, [], _Self) ->
-    %% `version/0` already answers a String — return it directly.
-    version();
-dispatch(Selector, _Args, _Self) ->
-    Err0 = beamtalk_error:new(does_not_understand, 'Beamtalk'),
-    Err1 = beamtalk_error:with_selector(Err0, Selector),
-    beamtalk_error:raise(Err1).
 
 %%% ============================================================================
 %%% Direct exports for Erlang FFI (called via ErlangModule proxy from sealed Object)
@@ -764,13 +725,7 @@ class_method_sig(ClassPid, Selector) ->
     SelBin = atom_to_binary(Selector, utf8),
     case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, Selector) of
         MethodObj when is_map(MethodObj) ->
-            Sig =
-                case maps:get('__signature__', MethodObj, nil) of
-                    %% BT-4173: signatures arrive tagged — unwrap for rendering.
-                    {beamtalk_string, TaggedSig} when is_binary(TaggedSig) -> TaggedSig;
-                    SigBin when is_binary(SigBin) -> SigBin;
-                    _ -> SelBin
-                end,
+            Sig = method_signature(MethodObj, Selector),
             Sealed =
                 case maps:get('__method_info__', MethodObj, #{}) of
                     Info when is_map(Info) -> maps:get(is_sealed, Info, false);
@@ -1098,12 +1053,16 @@ render_own_methods_part(OwnDocs, Categories) ->
     ),
     iolist_to_binary([<<"\nInstance methods:\n">>, lists:join(<<"\n">>, CategoryParts)]).
 
--doc "Get method signature from a class pid.".
+-doc """
+Get a method's `{Signature, Doc}` from a class pid (instance side).
+
+BT-6391: `Signature` is the compiled `__signature__` (the same form
+`class_method_sig/2` answers for class methods), falling back to the bare
+selector when the method carries none.
+""".
 -spec get_method_sig(pid(), atom()) -> {binary(), binary() | none}.
 get_method_sig(ClassPid, Selector) ->
     case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
-        nil ->
-            {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->
             Doc =
                 case maps:get('__doc__', MethodObj, nil) of
@@ -1112,7 +1071,22 @@ get_method_sig(ClassPid, Selector) ->
                     {beamtalk_string, TaggedD} when is_binary(TaggedD) -> TaggedD;
                     D when is_binary(D) -> D
                 end,
-            {atom_to_binary(Selector, utf8), Doc}
+            {method_signature(MethodObj, Selector), Doc};
+        _ ->
+            {atom_to_binary(Selector, utf8), none}
+    end.
+
+-doc """
+The signature text of a compiled method object: its `__signature__`, or the
+bare selector when it carries none. Shared by the instance and class sides.
+""".
+-spec method_signature(map(), atom()) -> binary().
+method_signature(MethodObj, Selector) ->
+    case maps:get('__signature__', MethodObj, nil) of
+        %% BT-4173: signatures arrive tagged — unwrap for rendering.
+        {beamtalk_string, TaggedSig} when is_binary(TaggedSig) -> TaggedSig;
+        SigBin when is_binary(SigBin) -> SigBin;
+        _ -> atom_to_binary(Selector, utf8)
     end.
 
 -doc """

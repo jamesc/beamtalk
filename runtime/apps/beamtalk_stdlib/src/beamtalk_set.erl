@@ -33,7 +33,6 @@ run that those helpers scan strictly.
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 -export([
-    new/0,
     from_list/1,
     size/1,
     is_empty/1,
@@ -52,17 +51,10 @@ run that those helpers scan strictly.
 %%% Set Representation
 %%% ============================================================================
 
--doc "Create a new empty Set.".
--spec new() -> map().
-new() ->
-    #{?BT_CLASS_TAG_KEY => 'Set', elements => []}.
-
 -doc "Create a Set from a list of elements.".
 -spec from_list(list()) -> map().
 from_list(List) when is_list(List) ->
-    #{?BT_CLASS_TAG_KEY => 'Set', elements => beamtalk_list:unique(List)};
-from_list(_NonList) ->
-    beamtalk_error:raise_type_error('Set', 'fromList:', <<"Expected a List argument">>).
+    #{?BT_CLASS_TAG_KEY => 'Set', elements => beamtalk_list:unique(List)}.
 
 %%% ============================================================================
 %%% Accessors

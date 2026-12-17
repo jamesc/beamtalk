@@ -1,9 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Unit tests for the seven source-navigation query handlers
-//! (`find_senders_in_source`, `find_all_sends_in_source`,
-//! `find_announce_sites_in_source`, `find_references_to_in_source`,
+//! Unit tests for the five source-navigation query handlers
+//! (`find_all_sends_in_source`, `find_announce_sites_in_source`,
 //! `find_field_readers_in_source`, `find_field_writers_in_source`,
 //! `find_ffi_sites_in_source`).
 //!
@@ -45,53 +44,6 @@ fn ok_lines(response: &Term) -> Vec<u32> {
         .iter()
         .filter_map(|t| term_to_usize(t).and_then(|n| u32::try_from(n).ok()))
         .collect()
-}
-
-// ─── handle_find_senders_in_source ──────────────────────────────────────────
-
-#[test]
-fn find_senders_finds_matching_selector() {
-    let request = Map::from([
-        (atom("source"), binary("greet => self name asUppercase")),
-        (atom("selector"), binary("asUppercase")),
-    ]);
-    let lines = ok_lines(&handle_find_senders_in_source(&request));
-    assert_eq!(lines, vec![1]);
-}
-
-#[test]
-fn find_senders_empty_when_selector_absent() {
-    let request = Map::from([
-        (atom("source"), binary("greet => self name")),
-        (atom("selector"), binary("absentSelector")),
-    ]);
-    let lines = ok_lines(&handle_find_senders_in_source(&request));
-    assert!(lines.is_empty(), "got {lines:?}");
-}
-
-#[test]
-fn find_senders_finds_multiple_occurrences() {
-    let request = Map::from([
-        (
-            atom("source"),
-            binary("report =>\n  a printString\n  b printString"),
-        ),
-        (atom("selector"), binary("printString")),
-    ]);
-    let lines = ok_lines(&handle_find_senders_in_source(&request));
-    assert_eq!(lines, vec![2, 3]);
-}
-
-#[test]
-fn find_senders_missing_source_is_error() {
-    let request = Map::from([(atom("selector"), binary("increment"))]);
-    assert_error(&handle_find_senders_in_source(&request));
-}
-
-#[test]
-fn find_senders_missing_selector_is_error() {
-    let request = Map::from([(atom("source"), binary("greet => self name"))]);
-    assert_error(&handle_find_senders_in_source(&request));
 }
 
 // ─── handle_find_all_sends_in_source ────────────────────────────────────────
@@ -233,40 +185,6 @@ fn find_announce_sites_empty_when_no_announces() {
 fn find_announce_sites_missing_source_is_error() {
     let request = Map::from([]);
     assert_error(&handle_find_announce_sites_in_source(&request));
-}
-
-// ─── handle_find_references_to_in_source ────────────────────────────────────
-
-#[test]
-fn find_references_to_finds_class_reference() {
-    let request = Map::from([
-        (atom("source"), binary("build => Counter new")),
-        (atom("class_name"), binary("Counter")),
-    ]);
-    let lines = ok_lines(&handle_find_references_to_in_source(&request));
-    assert_eq!(lines, vec![1]);
-}
-
-#[test]
-fn find_references_to_empty_when_class_absent() {
-    let request = Map::from([
-        (atom("source"), binary("build => Foo new")),
-        (atom("class_name"), binary("Counter")),
-    ]);
-    let lines = ok_lines(&handle_find_references_to_in_source(&request));
-    assert!(lines.is_empty(), "got {lines:?}");
-}
-
-#[test]
-fn find_references_to_missing_source_is_error() {
-    let request = Map::from([(atom("class_name"), binary("Counter"))]);
-    assert_error(&handle_find_references_to_in_source(&request));
-}
-
-#[test]
-fn find_references_to_missing_class_name_is_error() {
-    let request = Map::from([(atom("source"), binary("build => Counter new"))]);
-    assert_error(&handle_find_references_to_in_source(&request));
 }
 
 // ─── handle_find_field_readers_in_source ────────────────────────────────────

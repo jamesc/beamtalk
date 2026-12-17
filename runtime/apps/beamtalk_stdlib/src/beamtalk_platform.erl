@@ -12,7 +12,12 @@ Provides portable abstractions over platform-specific paths and
 environment variables (HOME vs USERPROFILE, filesystem roots, etc.).
 """.
 
--export([home_dir/0, beamtalk_root_dir/0, workspaces_base_dir/0, workspace_dir/1]).
+-export([beamtalk_root_dir/0, workspaces_base_dir/0, workspace_dir/1]).
+
+%% Exported for white-box tests only (no production caller).
+-ifdef(TEST).
+-export([home_dir/0]).
+-endif.
 
 -doc """
 Return the user's home directory, or `false` if unavailable.

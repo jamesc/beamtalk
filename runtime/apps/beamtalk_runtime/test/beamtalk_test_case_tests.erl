@@ -186,12 +186,14 @@ execute_tests_with_real_module_test() ->
     ?assertEqual(<<"No test methods found in FakeTest">>, Result).
 
 run_all_with_real_module_test() ->
-    %% The BIF fallback path for a class that is not registered: tests come
-    %% from the class hierarchy (class_test_plan/1), so there are none and the
-    %% result is deterministic.
+    %% A class that is not registered: tests come from the class hierarchy
+    %% (class_test_plan/1), so there are none and the result is deterministic.
+    {_Tests, FlatMethods, Module} = beamtalk_test_case:class_test_plan('NonExistentTestClass'),
     ?assertEqual(
         <<"No test methods found in NonExistentTestClass">>,
-        beamtalk_test_case:run_all('NonExistentTestClass')
+        beamtalk_test_case:execute_tests(
+            runAll, [], 'NonExistentTestClass', Module, FlatMethods
+        )
     ).
 
 %%% ============================================================================

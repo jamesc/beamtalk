@@ -36,6 +36,7 @@ Queue objects are represented as tagged maps:
 | `peek`         | Return front element without removing              |
 | `isEmpty`      | True if the queue has no elements                  |
 | `size`         | Number of elements                                 |
+| `printString`  | `Queue(1, 2, 3)`, elements in queue order          |
 
 ## References
 
@@ -48,7 +49,7 @@ Queue objects are represented as tagged maps:
 -export(['new'/0]).
 
 %% Instance methods — no-colon forms used by the FFI proxy
--export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1]).
+-export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1, printString/1]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Queue', atom() => term()}.
 -export_type([t/0]).
@@ -116,6 +117,18 @@ isEmpty(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
 size(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     queue:len(Q).
 
+-doc """
+Return `Queue(a, b, c)` with the elements in queue order (front first), the
+same style as List, Set and Bag.
+""".
+-spec printString(t()) -> {beamtalk_string, binary()}.
+printString(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
+    beamtalk_primitive:string_from_binary(
+        beamtalk_primitive:print_collection(<<"Queue">>, queue:to_list(Q))
+    );
+printString(_Self) ->
+    beamtalk_error:raise_type_error('Queue', 'printString', ?RECEIVER_HINT).
+
 %%% ============================================================================
 %%% Internal Helpers
 %%% ============================================================================
@@ -128,7 +141,8 @@ make_queue(Q) ->
 -doc "Raise an empty_queue error for the given selector.".
 -spec empty_queue_error(atom()) -> no_return().
 empty_queue_error(Selector) ->
-    Error0 = beamtalk_error:new(empty_queue, 'Queue'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_hint(Error1, <<"Cannot dequeue or peek from an empty Queue">>),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            empty_queue, 'Queue', Selector, <<"Cannot dequeue or peek from an empty Queue">>
+        )
+    ).

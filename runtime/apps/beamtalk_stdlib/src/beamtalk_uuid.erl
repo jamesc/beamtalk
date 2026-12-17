@@ -37,13 +37,7 @@ would be dead code).
 
 %% Instance methods
 -export(['asString'/1, 'asBinary'/1, version/1, 'printString'/1]).
--export(['<'/2, '>'/2, '=<'/2, '>='/2, '<='/2]).
-
-%% Entry points for (Erlang beamtalk_uuid) dispatch — also the functions
-%% `self delegate` actually calls for keyword selectors (first keyword,
-%% colon stripped; see docs/beamtalk-native-erlang.md "The naming rule").
-
--export([lt/2, gt/2, lte/2, gte/2]).
+-export(['<'/2, '>'/2, '>='/2, '<='/2]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<_:128>>}.
 -export_type([t/0]).
@@ -102,16 +96,16 @@ fromString(Arg) ->
         {ok, Bytes} ->
             beamtalk_result:from_tagged_tuple({ok, make_uuid(Bytes)});
         error ->
-            Error0 = beamtalk_error:new(parse_error, 'Uuid'),
-            Error1 = beamtalk_error:with_selector(Error0, 'fromString:'),
-            Error2 = beamtalk_error:with_hint(
-                Error1,
+            Error = beamtalk_error:new(
+                parse_error,
+                'Uuid',
+                'fromString:',
                 <<
                     "Expected canonical UUID format: "
                     "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (hex digits)"
                 >>
             ),
-            beamtalk_result:from_tagged_tuple({error, Error2})
+            beamtalk_result:from_tagged_tuple({error, Error})
     end.
 
 -doc """
@@ -177,54 +171,17 @@ version(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<_:48, Version:4, _:76>>}) ->
 '>'(_, Other) ->
     beamtalk_error:raise_arg_type('Uuid', '>', 1, other, 'Uuid', Other).
 
--spec '=<'(t(), t()) -> boolean().
-'=<'(Self, Other) -> less_or_equal(Self, Other).
-
 -spec '>='(t(), t()) -> boolean().
 '>='(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
     A >= B;
 '>='(_, Other) ->
     beamtalk_error:raise_arg_type('Uuid', '>=', 1, other, 'Uuid', Other).
 
-%% Beamtalk spells "less-or-equal" `<=`, not `=<` — this is the same-named
-%% function `self delegate` needs to reach for the `<=` method (a quoted
-%% atom is a valid Erlang function name for any selector, operators included).
 -spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> less_or_equal(Self, Other).
-
-%% One implementation for `<=` and its Erlang spelling `=<`; a wrong argument
-%% is reported under the selector the user wrote, `<=`.
--spec less_or_equal(t(), term()) -> boolean().
-less_or_equal(
-    #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}
-) ->
+'<='(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := A}, #{?BT_CLASS_TAG_KEY := 'Uuid', bytes := B}) ->
     A =< B;
-less_or_equal(_, Other) ->
+'<='(_, Other) ->
     beamtalk_error:raise_arg_type('Uuid', '<=', 1, other, 'Uuid', Other).
-
-%%% ============================================================================
-%%% FFI Shims — (Erlang beamtalk_uuid) dispatch
-%%% ============================================================================
-%%
-%% selector_to_function/1 extracts the first keyword segment as the function
-%% name. These shims bridge camelCase/short FFI names to the existing
-%% colon-suffix and operator-named implementations.
-
-%% `lt:with:` → strips to `lt`, arity 2
--spec lt(t(), t()) -> boolean().
-lt(Self, Other) -> '<'(Self, Other).
-
-%% `gt:with:` → strips to `gt`, arity 2
--spec gt(t(), t()) -> boolean().
-gt(Self, Other) -> '>'(Self, Other).
-
-%% `lte:with:` → strips to `lte`, arity 2
--spec lte(t(), t()) -> boolean().
-lte(Self, Other) -> '=<'(Self, Other).
-
-%% `gte:with:` → strips to `gte`, arity 2
--spec gte(t(), t()) -> boolean().
-gte(Self, Other) -> '>='(Self, Other).
 
 %%% ============================================================================
 %%% Internal Functions

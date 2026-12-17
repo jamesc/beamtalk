@@ -242,9 +242,9 @@ gt_orders_correctly_test() ->
 lte_orders_correctly_test() ->
     Lo = parse(?MIN_STR),
     Hi = parse(?MAX_STR),
-    ?assert(beamtalk_uuid:'=<'(Lo, Hi)),
-    ?assert(beamtalk_uuid:'=<'(Lo, Lo)),
-    ?assertNot(beamtalk_uuid:'=<'(Hi, Lo)).
+    ?assert(beamtalk_uuid:'<='(Lo, Hi)),
+    ?assert(beamtalk_uuid:'<='(Lo, Lo)),
+    ?assertNot(beamtalk_uuid:'<='(Hi, Lo)).
 
 gte_orders_correctly_test() ->
     Lo = parse(?MIN_STR),
@@ -265,7 +265,7 @@ comparison_type_error_for_non_uuid_test() ->
                     ?assertBtErrorValue(type_error, _, _, Caught)
             end
         end,
-        [{'<', [Uuid, 5]}, {'>', [Uuid, 5]}, {'=<', [Uuid, 5]}, {'>=', [Uuid, 5]}]
+        [{'<', [Uuid, 5]}, {'>', [Uuid, 5]}, {'<=', [Uuid, 5]}, {'>=', [Uuid, 5]}]
     ).
 
 %%% ============================================================================
@@ -283,27 +283,3 @@ from_string_shim_returns_error_for_invalid_test() ->
 is_valid_shim_delegates_test() ->
     ?assert(beamtalk_uuid:isValid(?KNOWN_STR)),
     ?assertNot(beamtalk_uuid:isValid(<<"bad">>)).
-
-lt_shim_delegates_test() ->
-    Lo = parse(?MIN_STR),
-    Hi = parse(?MAX_STR),
-    ?assert(beamtalk_uuid:lt(Lo, Hi)),
-    ?assertNot(beamtalk_uuid:lt(Hi, Lo)).
-
-gt_shim_delegates_test() ->
-    Lo = parse(?MIN_STR),
-    Hi = parse(?MAX_STR),
-    ?assert(beamtalk_uuid:gt(Hi, Lo)),
-    ?assertNot(beamtalk_uuid:gt(Lo, Hi)).
-
-lte_shim_delegates_test() ->
-    Lo = parse(?MIN_STR),
-    Hi = parse(?MAX_STR),
-    ?assert(beamtalk_uuid:lte(Lo, Hi)),
-    ?assert(beamtalk_uuid:lte(Lo, Lo)).
-
-gte_shim_delegates_test() ->
-    Lo = parse(?MIN_STR),
-    Hi = parse(?MAX_STR),
-    ?assert(beamtalk_uuid:gte(Hi, Lo)),
-    ?assert(beamtalk_uuid:gte(Lo, Lo)).

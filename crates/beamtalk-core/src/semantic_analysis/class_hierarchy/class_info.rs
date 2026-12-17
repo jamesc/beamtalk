@@ -517,8 +517,10 @@ pub struct InitializeAssignsSummary {
 /// - `supervise`, `spawnAs:`, `spawnWith:as:` (with `spawn`, `spawnWith:`
 ///   above): the `Supervisor`/`DynamicSupervisor` routing selectors, started in
 ///   the caller before `class_send_plain/3` (ADR 0135 §1).
-/// - `runAll`, `runAll:`, `run:`, `run:method:`: the `TestCase` run selectors,
-///   which answer `test_spawn` and need the class `gen_server`'s `noreply`.
+/// - `runAll`, `run:`: the `TestCase` run selectors, which answer `test_spawn`
+///   and need the class `gen_server`'s `noreply`.
+/// - `runAll:`, `run:method:`: `TestRunner`'s class methods (`TestCase`
+///   defines neither); they stay process-bound with the long test timeout.
 const PROCESS_BOUND_CLASS_SELECTORS: &[&str] = &[
     "new",
     "new:",

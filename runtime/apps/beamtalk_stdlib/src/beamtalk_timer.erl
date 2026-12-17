@@ -88,26 +88,21 @@ colon stripped. The colon-free functions (`'after'/2`, `every/2`, `sleep/1`,
 -doc """
 Evaluate `Block` once after the given delay. Returns a Timer.
 
-The delay is Integer milliseconds or a Duration.
+The delay is Integer milliseconds or a Duration, at most 4294967295 ms
+(about 49.7 days); a longer delay raises a type error.
 """.
 -spec 'after'(integer() | beamtalk_duration:t(), Do :: function()) -> t().
 'after'(#{?BT_CLASS_TAG_KEY := 'Duration'} = D, Block) ->
     'after'(beamtalk_duration:'asMilliseconds'(D), Block);
+'after'(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
+    beamtalk_error:raise_type_error(
+        'Timer', 'after:do:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
+    );
 'after'(Ms, Block) when is_integer(Ms), Ms >= 0, is_function(Block, 0) ->
     %% BT-5842: the timer runs `Block` for the session author that set it.
     Pid = spawn_link(
         beamtalk_refactor_support:with_session_author(fun() ->
-            receive
-                {cancel, From, Ref} ->
-                    From ! {Ref, canceled},
-                    ok
-            after Ms ->
-                try
-                    Block()
-                catch
-                    _:_ -> ok
-                end
-            end
+            wait_or_cancel(Ms, undefined, fun() -> run_block(Block) end)
         end)
     ),
     make_timer(Pid);
@@ -127,11 +122,18 @@ The delay is Integer milliseconds or a Duration.
 -doc """
 Evaluate `Block` at the given repeat interval. Returns a Timer.
 
-The interval is Integer milliseconds or a Duration.
+The interval is Integer milliseconds or a Duration, at most 4294967295 ms
+(about 49.7 days); a longer interval raises a type error.
 """.
 -spec every(integer() | beamtalk_duration:t(), Do :: function()) -> t().
 every(#{?BT_CLASS_TAG_KEY := 'Duration'} = D, Block) ->
     every(beamtalk_duration:'asMilliseconds'(D), Block);
+every(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
+    beamtalk_error:raise_type_error(
+        'Timer',
+        'every:do:',
+        <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>
+    );
 every(Ms, Block) when is_integer(Ms), Ms > 0, is_function(Block, 0) ->
     %% BT-5842: each tick runs `Block` for the session author that set it.
     Pid = spawn_link(
@@ -332,14 +334,10 @@ resolve_dest(Selector, _Other) ->
 %% One-shot message timer for a remote target (send_after/3 is local-only).
 -spec send_once(non_neg_integer(), pid() | {atom(), node()}, term()) -> ok.
 send_once(Ms, Dest, Msg) ->
-    receive
-        {cancel, From, Ref} ->
-            From ! {Ref, canceled},
-            ok
-    after Ms ->
+    wait_or_cancel(Ms, undefined, fun() ->
         Dest ! Msg,
         ok
-    end.
+    end).
 
 %% Repeating message-timer loop. Stops on cancel or when the monitored
 %% target dies. `Next` is the absolute monotonic deadline of the next tick,
@@ -349,13 +347,7 @@ send_once(Ms, Dest, Msg) ->
 ) -> ok.
 send_loop(Ms, Dest, Msg, Mon, Next) ->
     Wait = max(0, Next - erlang:monotonic_time(millisecond)),
-    receive
-        {cancel, From, Ref} ->
-            From ! {Ref, canceled},
-            ok;
-        {'DOWN', Mon, process, _, _} ->
-            ok
-    after Wait ->
+    wait_or_cancel(Wait, Mon, fun() ->
         %% badarg only if a registered name vanished just before this send
         (try
             Dest ! Msg
@@ -363,7 +355,7 @@ send_loop(Ms, Dest, Msg, Mon, Next) ->
             error:badarg -> ok
         end),
         send_loop(Ms, Dest, Msg, Mon, next_deadline(Next, erlang:monotonic_time(millisecond), Ms))
-    end.
+    end).
 
 %% The deadline after the tick due at `Next`, given the time `Now` that tick
 %% was sent: the first phase point (`Next + k * Ms`, k >= 1) after `Now`.
@@ -376,15 +368,33 @@ next_deadline(Next, Now, Ms) ->
 
 -spec repeat_loop(integer(), function()) -> ok.
 repeat_loop(Ms, Block) ->
+    wait_or_cancel(Ms, undefined, fun() ->
+        run_block(Block),
+        repeat_loop(Ms, Block)
+    end).
+
+%% The wait every timer process shares: stop on the `cancel/1` protocol's
+%% `{cancel, From, Ref}` (acknowledged with `{Ref, canceled}`) or, when `Mon`
+%% is a monitor reference, on its target's `'DOWN'`; otherwise run `OnTimeout`
+%% after `Ms`.
+-spec wait_or_cancel(non_neg_integer(), reference() | undefined, fun(() -> ok)) -> ok.
+wait_or_cancel(Ms, Mon, OnTimeout) ->
     receive
         {cancel, From, Ref} ->
             From ! {Ref, canceled},
+            ok;
+        {'DOWN', Mon, process, _, _} ->
             ok
     after Ms ->
-        (try
-            Block()
-        catch
-            _:_ -> ok
-        end),
-        repeat_loop(Ms, Block)
+        OnTimeout()
+    end.
+
+%% A timer block's own failure never kills the timer process.
+-spec run_block(function()) -> ok.
+run_block(Block) ->
+    try
+        Block(),
+        ok
+    catch
+        _:_ -> ok
     end.

@@ -34,11 +34,11 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `part/3`              | Zero-copy slice via binary:part/3              |
 | `concat/2`            | Concatenate two binaries                       |
 | `to_bytes/1`          | Binary → list of byte integers                 |
-| `from_bytes/1`        | Byte list → binary                             |
+| `fromBytes/1`        | Byte list → binary                             |
 | `as_string/1`         | Validate UTF-8, return Result ok:/error:        |
 | `as_string_unchecked/1` | Return binary as-is (no validation)           |
 | `print_string/1`      | Printable representation                       |
-| `deserialize_with_used/1` | binary_to_term with byte count             |
+| `deserializeWithUsed/1` | binary_to_term with byte count             |
 | `asBase64:/1`         | Standard base64 encode                         |
 | `asBase64Url:/1`      | URL-safe base64 encode                         |
 | `asHex:/1`            | Lowercase hex encode                           |
@@ -75,14 +75,6 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 
 %% Instance methods — bit size, shared with Bitstring (ADR 0141, BT-4139)
 -export([bitSize/1]).
-
-%% Exported for white-box tests only (no production caller).
--ifdef(TEST).
--export([
-    from_bytes/1,
-    deserialize_with_used/1
-]).
--endif.
 
 %%% ============================================================================
 %%% Public API
@@ -153,15 +145,7 @@ fromBase64({beamtalk_string, Str}) when is_binary(Str) ->
         %% naming a specific reason.
         error:_ ->
             beamtalk_result:from_tagged_tuple({error, base64_decode_error('fromBase64:')})
-    end;
-fromBase64(Bin) when is_binary(Bin) ->
-    beamtalk_error:raise_type_error(
-        'Binary',
-        'fromBase64:',
-        <<"Argument must be a String; decode bytes via asString first">>
-    );
-fromBase64(_) ->
-    beamtalk_error:raise_type_error('Binary', 'fromBase64:', <<"Argument must be a String">>).
+    end.
 
 -doc """
 Decode a URL-safe (RFC 4648 §5) base64 string (`-`/`_` in place of `+`/`/`).
@@ -181,15 +165,7 @@ fromBase64Url({beamtalk_string, Str}) when is_binary(Str) ->
         %% not documented) — a catch-all is the only robust option.
         error:_ ->
             beamtalk_result:from_tagged_tuple({error, base64_decode_error('fromBase64Url:')})
-    end;
-fromBase64Url(Bin) when is_binary(Bin) ->
-    beamtalk_error:raise_type_error(
-        'Binary',
-        'fromBase64Url:',
-        <<"Argument must be a String; decode bytes via asString first">>
-    );
-fromBase64Url(_) ->
-    beamtalk_error:raise_type_error('Binary', 'fromBase64Url:', <<"Argument must be a String">>).
+    end.
 
 -doc """
 Decode a hexadecimal string (upper- or lower-case digits accepted). Returns
@@ -202,22 +178,14 @@ fromHex({beamtalk_string, Str}) when is_binary(Str) ->
             beamtalk_result:from_tagged_tuple({ok, Decoded})
     catch
         error:badarg ->
-            Error0 = beamtalk_error:new(parse_error, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'fromHex:'),
-            Error2 = beamtalk_error:with_hint(
-                Error1,
+            Error = beamtalk_error:new(
+                parse_error,
+                'Binary',
+                'fromHex:',
                 <<"Expected a string of hexadecimal digits (even length, 0-9/a-f/A-F)">>
             ),
-            beamtalk_result:from_tagged_tuple({error, Error2})
-    end;
-fromHex(Bin) when is_binary(Bin) ->
-    beamtalk_error:raise_type_error(
-        'Binary',
-        'fromHex:',
-        <<"Argument must be a String; decode bytes via asString first">>
-    );
-fromHex(_) ->
-    beamtalk_error:raise_type_error('Binary', 'fromHex:', <<"Argument must be a String">>).
+            beamtalk_result:from_tagged_tuple({error, Error})
+    end.
 
 %%% ============================================================================
 %%% Instance Methods (ADR 0086 Phase 1)
@@ -257,23 +225,22 @@ the byte at the index, the Binary semantics the super-send asked for.
 -spec at(binary() | beamtalk_string:t(), pos_integer()) -> non_neg_integer().
 at(Arg, Index) ->
     Bin = receiver_bytes(Arg, 'at:'),
-    is_integer(Index) orelse
-        beamtalk_error:raise_type_error('Binary', 'at:', <<"Index must be an Integer">>),
     Size = erlang:byte_size(Bin),
     if
         Size =:= 0 andalso Index >= 1 ->
-            Error0 = beamtalk_error:new(empty_collection, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'at:'),
-            Error2 = beamtalk_error:with_hint(
-                Error1, <<"Binary is empty; guard with `isEmpty` before indexing">>
-            ),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    empty_collection,
+                    'Binary',
+                    'at:',
+                    <<"Binary is empty; guard with `isEmpty` before indexing">>
+                )
+            );
         Index < 1 orelse Index > Size ->
-            Error0 = beamtalk_error:new(index_out_of_bounds, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'at:'),
             Msg = io_lib:format("Index ~B is out of bounds (1..~B)", [Index, Size]),
-            Error2 = beamtalk_error:with_hint(Error1, iolist_to_binary(Msg)),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:new(index_out_of_bounds, 'Binary', 'at:', iolist_to_binary(Msg))
+            );
         true ->
             binary:at(Bin, Index - 1)
     end.
@@ -287,13 +254,9 @@ unwraps here (a `String` is a `Binary` of its UTF-8 bytes).
 -spec byte_at(binary_or_string(), non_neg_integer()) -> non_neg_integer().
 byte_at(Arg, Index) ->
     Bin = receiver_bytes(Arg, 'byteAt:'),
-    is_integer(Index) orelse
-        beamtalk_error:raise_type_error('Binary', 'byteAt:', <<"Index must be an Integer">>),
     Size = erlang:byte_size(Bin),
     if
         Index < 0 orelse Index >= Size ->
-            Error0 = beamtalk_error:new(index_out_of_bounds, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'byteAt:'),
             Msg =
                 case Size of
                     0 ->
@@ -301,8 +264,11 @@ byte_at(Arg, Index) ->
                     _ ->
                         io_lib:format("Index ~B is out of bounds (0..~B)", [Index, Size - 1])
                 end,
-            Error2 = beamtalk_error:with_hint(Error1, iolist_to_binary(Msg)),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    index_out_of_bounds, 'Binary', 'byteAt:', iolist_to_binary(Msg)
+                )
+            );
         true ->
             binary:at(Bin, Index)
     end.
@@ -311,10 +277,6 @@ byte_at(Arg, Index) ->
 -spec part(binary_or_string(), non_neg_integer(), non_neg_integer()) -> binary().
 part(Arg, Pos, Len) ->
     Bin = receiver_bytes(Arg, 'part:size:'),
-    (is_integer(Pos) andalso is_integer(Len)) orelse
-        beamtalk_error:raise_type_error(
-            'Binary', 'part:size:', <<"Position and length must be Integers">>
-        ),
     try
         binary:part(Bin, Pos, Len)
     catch
@@ -368,8 +330,8 @@ to_bytes(Bin) ->
     binary:bin_to_list(receiver_bytes(Bin, 'toBytes')).
 
 -doc "Create binary from list of byte integers.".
--spec from_bytes([non_neg_integer()]) -> binary().
-from_bytes(Bytes) when is_list(Bytes) ->
+-spec fromBytes([non_neg_integer()]) -> binary().
+fromBytes(Bytes) when is_list(Bytes) ->
     try
         list_to_binary(Bytes)
     catch
@@ -379,11 +341,7 @@ from_bytes(Bytes) when is_list(Bytes) ->
                 'fromBytes:',
                 <<"Argument must be a list of integers 0-255">>
             )
-    end;
-from_bytes(_) ->
-    beamtalk_error:raise_type_error(
-        'Binary', 'fromBytes:', <<"Argument must be a list of integers 0-255">>
-    ).
+    end.
 
 -doc """
 Validate UTF-8 and return a real Result (BT-4169, BT-4170).
@@ -487,8 +445,8 @@ print_string(Arg) ->
 Deserialize binary using binary_to_term/2 with [safe, used].
 Returns {Value, BytesConsumed}.
 """.
--spec deserialize_with_used(binary_or_string()) -> {term(), non_neg_integer()}.
-deserialize_with_used(Arg) ->
+-spec deserializeWithUsed(binary_or_string()) -> {term(), non_neg_integer()}.
+deserializeWithUsed(Arg) ->
     Bin = receiver_bytes(Arg, 'deserializeWithUsed:'),
     try
         erlang:binary_to_term(Bin, [safe, used])
@@ -589,21 +547,9 @@ bytes_to_hex(Bin) ->
 -doc "Build a structured parse_error for a malformed base64 string.".
 -spec base64_decode_error(atom()) -> beamtalk_error:error().
 base64_decode_error(Selector) ->
-    Error0 = beamtalk_error:new(parse_error, 'Binary'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    beamtalk_error:with_hint(
-        Error1,
+    beamtalk_error:new(
+        parse_error,
+        'Binary',
+        Selector,
         <<"Expected a well-formed base64 string (correct alphabet and padding)">>
     ).
-
-%%% ============================================================================
-%%% Additional class methods
-%%% ============================================================================
-
--doc "Build a Binary from a list of byte values.".
--spec fromBytes([non_neg_integer()]) -> binary().
-fromBytes(Bytes) -> from_bytes(Bytes).
-
--doc "Class method wrapper for deserialize_with_used/1.".
--spec deserializeWithUsed(binary_or_string()) -> {term(), non_neg_integer()}.
-deserializeWithUsed(Bin) -> deserialize_with_used(Bin).

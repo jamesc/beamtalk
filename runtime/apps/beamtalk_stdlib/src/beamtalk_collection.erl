@@ -309,12 +309,10 @@ average(Self) ->
 %% `self error:` raised by user code inside the same `on:do:` block.
 -spec raise_empty(atom()) -> no_return().
 raise_empty(Selector) ->
-    Error0 = beamtalk_error:new(empty_collection, 'Collection'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
     Hint = iolist_to_binary([
         <<"Cannot compute ">>, atom_to_binary(Selector, utf8), <<" of an empty collection">>
     ]),
-    beamtalk_error:raise(beamtalk_error:with_hint(Error1, Hint)).
+    beamtalk_error:raise(beamtalk_error:new(empty_collection, 'Collection', Selector, Hint)).
 
 -doc """
 Raise `empty_collection` naming `Class` and `Selector`.

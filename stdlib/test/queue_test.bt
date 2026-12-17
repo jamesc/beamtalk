@@ -76,3 +76,14 @@ TestCase subclass: QueueTest
   testEnqueueMultipleTypes =>
     q2 := ((self.q enqueue: 1) enqueue: "two") enqueue: #three
     self assert: q2 size equals: 3
+
+  testPrintStringEmpty => self assert: Queue new printString equals: "Queue()"
+
+  testPrintStringShowsElementsInQueueOrder =>
+    q := (((Queue new) enqueue: 1) enqueue: 2) enqueue: 3
+    self assert: q printString equals: "Queue(1, 2, 3)"
+
+  testPrintStringAfterDequeue =>
+    q := (((Queue new) enqueue: 1) enqueue: 2) enqueue: 3
+    rest := q dequeue at: 2
+    self assert: rest printString equals: "Queue(2, 3)"

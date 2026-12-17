@@ -138,15 +138,6 @@ sealed typed Class subclass: Metaclass
   /// ```
   localClassMethods -> List(Symbol) => @primitive "metaclassLocalClassMethods"
 
-  /// Test whether the described class defines the given class-side selector.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// Integer class classIncludesSelector: #parse:radix:   // => true
-  /// Integer class classIncludesSelector: #new            // => false
-  /// ```
-  classIncludesSelector: selector -> Boolean => @primitive "metaclassIncludesSelector"
-
   // === Package reflection (ADR 0070 Phase 5) ===
 
   /// Return the name of the package that owns the described class.

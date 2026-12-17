@@ -87,9 +87,7 @@ data_to_list(Data) ->
 -doc "Create an Array from a list of elements.".
 -spec from_list(list()) -> map().
 from_list(List) when is_list(List) ->
-    new(data_from_list(List));
-from_list(_NonList) ->
-    beamtalk_error:raise_type_error('Array', 'withAll:', <<"Expected a List argument">>).
+    new(data_from_list(List)).
 
 %%% ============================================================================
 %%% Accessors
@@ -139,9 +137,7 @@ at(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Index) when is_integer(Index
 at(#{?BT_CLASS_TAG_KEY := 'Array'}, Index) when is_integer(Index) ->
     beamtalk_error:raise(
         beamtalk_error:new(index_out_of_bounds, 'Array', 'at:', <<"Index must be >= 1">>)
-    );
-at(#{?BT_CLASS_TAG_KEY := 'Array'}, _Index) ->
-    beamtalk_error:raise_type_error('Array', 'at:', <<"Index must be an Integer">>).
+    ).
 
 -doc """
 Return the first element of the Array.
@@ -154,14 +150,7 @@ element accessors with the same clause.
 first(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
     case maps:size(Data) of
         0 ->
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    empty_collection,
-                    'Array',
-                    'first',
-                    <<"Array is empty; guard with `isEmpty` before calling `first`">>
-                )
-            );
+            beamtalk_collection:raiseEmpty('Array', first);
         _ ->
             maps:get(0, Data)
     end.
@@ -176,14 +165,7 @@ last(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
     N = maps:size(Data),
     case N of
         0 ->
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    empty_collection,
-                    'Array',
-                    'last',
-                    <<"Array is empty; guard with `isEmpty` before calling `last`">>
-                )
-            );
+            beamtalk_collection:raiseEmpty('Array', last);
         _ ->
             maps:get(N - 1, Data)
     end.
@@ -217,9 +199,7 @@ at_put(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Index, Value) when
 at_put(#{?BT_CLASS_TAG_KEY := 'Array'}, Index, _Value) when is_integer(Index) ->
     beamtalk_error:raise(
         beamtalk_error:new(index_out_of_bounds, 'Array', 'at:put:', <<"Index must be >= 1">>)
-    );
-at_put(#{?BT_CLASS_TAG_KEY := 'Array'}, _Index, _Value) ->
-    beamtalk_error:raise_type_error('Array', 'at:put:', <<"Index must be an Integer">>).
+    ).
 
 %%% ============================================================================
 %%% Iteration

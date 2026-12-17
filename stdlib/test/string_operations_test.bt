@@ -53,6 +53,10 @@ TestCase subclass: StringOperationsTest
 
   testRepeat => self assert: ("ab" repeat: 3) equals: "ababab"
 
+  // BT-6390: a negative count is an argument error, not "Expected a String"
+  testRepeatNegativeCountRaisesInvalidArgument =>
+    self should: [("ab" repeat: -1)] raise: #invalid_argument
+
   testAsList => self assert: "hi" asList equals: #("h", "i")
 
   testDo =>

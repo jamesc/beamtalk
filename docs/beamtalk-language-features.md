@@ -2,7 +2,7 @@
 
 Language features for Beamtalk. See [beamtalk-principles.md](beamtalk-principles.md) for design philosophy and [beamtalk-syntax-rationale.md](beamtalk-syntax-rationale.md) for syntax design decisions.
 
-**Status:** v0.8.0 — implemented features are stable, including generics, protocols, union types, control flow narrowing, the `typed` class modifier, FFI type inference, package management with qualified `pkg@Class` names, native Erlang sources in packages, named actor registration, and Result-shaped supervisor lifecycles. See [ADR 0068](ADR/0068-parametric-types-and-protocols.md) for the type system design.
+**Status:** v0.9.0 — implemented features are stable, including generics, protocols, union types, control flow narrowing, the `typed` class modifier, FFI type inference, package management with qualified `pkg@Class` names, native Erlang sources in packages, named actor registration, and Result-shaped supervisor lifecycles. See [ADR 0068](ADR/0068-parametric-types-and-protocols.md) for the type system design.
 
 **Syntax note:** Beamtalk uses a modernised Smalltalk syntax: `//` comments (not `"..."`), standard math precedence (not left-to-right), and optional statement terminators (newlines work).
 
@@ -3050,12 +3050,13 @@ typed Actor subclass: WorkerPool
 `excluding:` drops one or more of a trait's provisions (Pharo's `-`), keeping
 the class's own or inherited version instead:
 
-<!-- btskip: does not run as written: SupervisionTree uses Enumerable but does not implement required 'eleme -->
+<!-- btskip: fragment: the class's required `elements` and the rest of its body are elided -->
 ```beamtalk
-typed Value subclass: SupervisionTree
-  // This class's own `do:` walks the enriched `nodes`, not `elements` —
-  // `Enumerable`'s provision is dropped before it can conflict.
-  uses: Enumerable(SupervisionNode) excluding: #(#do:)
+typed Object subclass: Ets(K, V) native: beamtalk_ets
+  // This class answers `size` / `isEmpty` / `isNotEmpty` from the table
+  // itself, not from a `values` snapshot — `Enumerable`'s provisions are
+  // dropped before they can conflict.
+  uses: Enumerable(V) excluding: #(#size, #isEmpty, #isNotEmpty)
 ```
 
 `overriding:` acknowledges that a trait's provision replaces a method the
@@ -5204,7 +5205,7 @@ w    := pool startChild unwrap
 
 pool startChild
   ifOk:    [:worker | worker process: job]
-  ifError: [:e      | Logger warn: "worker start failed: " ++ e message]
+  ifError: [:e      | Logger warning: "worker start failed: " ++ e message]
 ```
 
 **Idempotent terminate.** `terminate:` / `terminateChild:` naturally express "make sure this child is gone" — no special-casing required.
@@ -5217,7 +5218,7 @@ pool startChild
 // After — idempotent: returns Result ok: nil whether fresh terminate or already gone
 (app terminate: Counter) unwrap
 // real failures still surface as Result error: terminate_failed error
-(app terminate: Counter) ifError: [:e | Logger warn: e message]
+(app terminate: Counter) ifError: [:e | Logger warning: e message]
 ```
 
 See [ADR 0080](ADR/0080-supervisor-lifecycle-result.md) §Migration Path for the full mechanical rewrite guide and common gotchas (chained sends on the return value, type-narrowing in tests, REPL display changes).

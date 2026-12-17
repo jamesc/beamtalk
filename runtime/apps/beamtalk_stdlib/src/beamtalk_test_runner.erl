@@ -27,45 +27,20 @@ TestResult is a tagged map:
 -define(RAW_FRAME_KEYS, [<<"display">>, <<"module">>, <<"function">>, <<"arity">>, <<"hidden">>]).
 
 -export([
-    %% TestRunner class-side primitives
-    run_all/0,
-    run_all/1,
+    %% TestRunner class-side primitives (bound by `self delegate` in test_runner.bt)
+    runAll/0,
+    runAll/1,
+    run/1,
+    run/2,
+    %% Called by the CLI, the REPL ops and the EUnit wrappers
     run_classes/2,
     run_file/1,
     file_test_classes/1,
     run_classes/1,
-    run_class/1,
     run_class_by_name/1,
     run_class_for_eunit/2,
-    run_method/2,
     discover_tests/0,
-    %% TestResult instance primitives
-    result_passed/1,
-    result_failed/1,
-    result_skipped/1,
-    result_total/1,
-    result_duration/1,
-    result_failures/1,
-    result_has_passed/1,
-    result_summary/1,
-    result_print_string/1,
-    result_to_json/1
-]).
-
-%% Profiling a whole run (BT-6061)
--export([profile_run/1, attach_profile/2]).
-
--type test_result() :: #{?BT_CLASS_TAG_KEY := 'TestResult', atom() => term()}.
--export_type([test_result/0]).
-
-%% FFI shims for (Erlang beamtalk_test_runner) dispatch
--export([runAll/0, runAll/1, run/1, run/2]).
-%% Exported for testing
--export([path_suffix_match/2]).
-%% Module loading with on_load failure reporting
--export([ensure_loaded_or_warn/1]).
-%% TestResult instance-side
--export([
+    %% TestResult instance primitives (bound by `self delegate` in test_result.bt)
     passed/1,
     failed/1,
     skipped/1,
@@ -74,8 +49,23 @@ TestResult is a tagged map:
     failures/1,
     hasPassed/1,
     summary/1,
-    printString/1
+    printString/1,
+    result_to_json/1
 ]).
+
+%% Exported for white-box tests only (no production caller).
+-ifdef(TEST).
+-export([path_suffix_match/2, result_summary/1, result_print_string/1]).
+-endif.
+
+%% Profiling a whole run (BT-6061)
+-export([profile_run/1, attach_profile/2]).
+
+-type test_result() :: #{?BT_CLASS_TAG_KEY := 'TestResult', atom() => term()}.
+-export_type([test_result/0]).
+
+%% Module loading with on_load failure reporting
+-export([ensure_loaded_or_warn/1]).
 
 %%====================================================================
 %% TestRunner primitives
@@ -84,11 +74,11 @@ TestResult is a tagged map:
 -doc """
 Run all tests across all loaded TestCase subclasses (sequential).
 
-Equivalent to `run_all(1)` — runs all classes sequentially.
+Equivalent to `runAll(1)` — runs all classes sequentially.
 """.
--spec run_all() -> test_result().
-run_all() ->
-    run_all(1).
+-spec runAll() -> test_result().
+runAll() ->
+    runAll(1).
 
 -doc """
 Run all tests across all loaded TestCase subclasses with concurrency.
@@ -102,12 +92,12 @@ Classes declaring `serial => true` are run sequentially after all
 concurrent classes complete. Classes that do not override `serial`
 (default `false`) run concurrently.
 """.
--spec run_all(non_neg_integer()) -> test_result().
-run_all(0) ->
-    run_all(erlang:system_info(schedulers));
-run_all(MaxJobs) when is_integer(MaxJobs), MaxJobs >= 1 ->
+-spec runAll(non_neg_integer()) -> test_result().
+runAll(0) ->
+    runAll(erlang:system_info(schedulers));
+runAll(MaxJobs) when is_integer(MaxJobs), MaxJobs >= 1 ->
     run_all_impl(MaxJobs);
-run_all(Invalid) ->
+runAll(Invalid) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "runAll: expects a non-negative integer, got: ~tp",
@@ -121,9 +111,9 @@ run_all(Invalid) ->
 
 -doc """
 Run exactly the given TestCase classes (BT-4832), with the same concurrency
-semantics as `run_all/1`.
+semantics as `runAll/1`.
 
-`beamtalk test` uses this instead of `run_all/1` so that loaded-but-not-under-test
+`beamtalk test` uses this instead of `runAll/1` so that loaded-but-not-under-test
 `TestCase` subclasses (the sample classes in `stdlib/test/fixtures`) are not run
 and do not inflate the totals past the per-class lines it prints. Names that are
 not currently registered (concrete) test classes are ignored.
@@ -135,7 +125,7 @@ run_classes(Classes, MaxJobs) when is_list(Classes), is_integer(MaxJobs), MaxJob
     Known = beamtalk_test_case:find_test_classes(),
     run_classes_impl([C || C <- Classes, lists:member(C, Known)], MaxJobs).
 
--doc "Implementation of run_all after argument validation.".
+-doc "Implementation of runAll after argument validation.".
 -spec run_all_impl(pos_integer()) -> test_result().
 run_all_impl(MaxJobs) ->
     run_classes_impl(beamtalk_test_case:find_test_classes(), MaxJobs).
@@ -252,11 +242,11 @@ Run all tests in a single class.
 
 ClassRef is a class tuple — element 2 is 'ClassName class' atom.
 """.
--spec run_class(beamtalk_object()) -> test_result().
-run_class(ClassRef) when is_tuple(ClassRef), tuple_size(ClassRef) >= 2 ->
+-spec run(beamtalk_object()) -> test_result().
+run(ClassRef) when is_tuple(ClassRef), tuple_size(ClassRef) >= 2 ->
     ClassName = extract_class_name(ClassRef),
     run_class_by_name(ClassName);
-run_class(Invalid) ->
+run(Invalid) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "run: expects a class reference (tuple), got: ~tp",
@@ -270,13 +260,13 @@ Run a single test method in a class.
 
 ClassRef is a class tuple, TestName is a symbol atom.
 """.
--spec run_method(beamtalk_object(), Method :: atom()) -> map().
-run_method(ClassRef, TestName) when
+-spec run(beamtalk_object(), Method :: atom()) -> map().
+run(ClassRef, TestName) when
     is_tuple(ClassRef), tuple_size(ClassRef) >= 2, is_atom(TestName)
 ->
     ClassName = extract_class_name(ClassRef),
     run_method_by_name(ClassName, TestName);
-run_method(ClassRef, TestName) when
+run(ClassRef, TestName) when
     is_tuple(ClassRef), tuple_size(ClassRef) >= 2
 ->
     %% ClassRef is valid but TestName is not an atom
@@ -287,7 +277,7 @@ run_method(ClassRef, TestName) when
         )
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:method:', Msg);
-run_method(Invalid, _TestName) ->
+run(Invalid, _TestName) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "run:method: expects a class reference (tuple with >= 2 elements), got: ~tp",
@@ -301,28 +291,28 @@ run_method(Invalid, _TestName) ->
 %%====================================================================
 
 -doc "Number of passing tests.".
--spec result_passed(map()) -> non_neg_integer().
-result_passed(#{?BT_CLASS_TAG_KEY := 'TestResult', passed := Passed}) ->
+-spec passed(map()) -> non_neg_integer().
+passed(#{?BT_CLASS_TAG_KEY := 'TestResult', passed := Passed}) ->
     Passed.
 
 -doc "Number of failing tests.".
--spec result_failed(map()) -> non_neg_integer().
-result_failed(#{?BT_CLASS_TAG_KEY := 'TestResult', failed := Failed}) ->
+-spec failed(map()) -> non_neg_integer().
+failed(#{?BT_CLASS_TAG_KEY := 'TestResult', failed := Failed}) ->
     Failed.
 
 -doc "Number of skipped tests.".
--spec result_skipped(map()) -> non_neg_integer().
-result_skipped(#{?BT_CLASS_TAG_KEY := 'TestResult', skipped := Skipped}) ->
+-spec skipped(map()) -> non_neg_integer().
+skipped(#{?BT_CLASS_TAG_KEY := 'TestResult', skipped := Skipped}) ->
     Skipped.
 
 -doc "Total test count.".
--spec result_total(map()) -> non_neg_integer().
-result_total(#{?BT_CLASS_TAG_KEY := 'TestResult', total := Total}) ->
+-spec total(map()) -> non_neg_integer().
+total(#{?BT_CLASS_TAG_KEY := 'TestResult', total := Total}) ->
     Total.
 
 -doc "Elapsed time in seconds.".
--spec result_duration(map()) -> float().
-result_duration(#{?BT_CLASS_TAG_KEY := 'TestResult', duration := Duration}) ->
+-spec duration(map()) -> float().
+duration(#{?BT_CLASS_TAG_KEY := 'TestResult', duration := Duration}) ->
     Duration.
 
 -doc """
@@ -330,8 +320,8 @@ Collection of failure details.
 
 Returns a list of maps with name and error keys.
 """.
--spec result_failures(map()) -> [map()].
-result_failures(#{?BT_CLASS_TAG_KEY := 'TestResult', tests := Tests}) ->
+-spec failures(map()) -> [map()].
+failures(#{?BT_CLASS_TAG_KEY := 'TestResult', tests := Tests}) ->
     %% BT-4173: failure messages answer Strings (the stored records stay
     %% binary for `format_failure_details` splicing).
     [
@@ -340,10 +330,10 @@ result_failures(#{?BT_CLASS_TAG_KEY := 'TestResult', tests := Tests}) ->
     ].
 
 -doc "True if all tests passed.".
--spec result_has_passed(map()) -> boolean().
-result_has_passed(#{?BT_CLASS_TAG_KEY := 'TestResult', failed := 0}) ->
+-spec hasPassed(map()) -> boolean().
+hasPassed(#{?BT_CLASS_TAG_KEY := 'TestResult', failed := 0}) ->
     true;
-result_has_passed(#{?BT_CLASS_TAG_KEY := 'TestResult'}) ->
+hasPassed(#{?BT_CLASS_TAG_KEY := 'TestResult'}) ->
     false.
 
 -doc "Formatted summary string.".
@@ -356,35 +346,7 @@ result_summary(#{
     skipped := Skipped,
     duration := Duration
 }) ->
-    case {Failed, Skipped} of
-        {0, 0} ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed (~.1fs)", [Total, Passed, Duration]
-                )
-            );
-        {0, _} ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed, ~tp skipped (~.1fs)",
-                    [Total, Passed, Skipped, Duration]
-                )
-            );
-        {_, 0} ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed, ~tp failed (~.1fs)",
-                    [Total, Passed, Failed, Duration]
-                )
-            );
-        _ ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed, ~tp skipped, ~tp failed (~.1fs)",
-                    [Total, Passed, Skipped, Failed, Duration]
-                )
-            )
-    end.
+    beamtalk_test_case:summary_line(Total, Passed, Skipped, Failed, Duration).
 
 -doc """
 printString representation for REPL display.
@@ -678,23 +640,8 @@ run_class_by_name(ClassName) ->
         [] ->
             make_test_result(0, 0, 0, 0, 0.0, []);
         _ ->
-            StartTime = erlang:monotonic_time(millisecond),
-            Timed = beamtalk_test_case:run_suite_lifecycle(
-                ClassName,
-                Module,
-                FlatMethods,
-                TestMethods,
-                fun(SuiteFixture) ->
-                    [
-                        beamtalk_test_case:run_test_method_timed(
-                            ClassName, Module, Method, FlatMethods, SuiteFixture
-                        )
-                     || Method <- TestMethods
-                    ]
-                end
-            ),
-            EndTime = erlang:monotonic_time(millisecond),
-            Duration = (EndTime - StartTime) / 1000.0,
+            {Timed, Duration} =
+                beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, TestMethods),
             Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
             structured_to_test_result(Structured)
     end.
@@ -703,22 +650,8 @@ run_class_by_name(ClassName) ->
 -spec run_method_by_name(atom(), atom()) -> map().
 run_method_by_name(ClassName, TestName) ->
     {_TestMethods, FlatMethods, Module} = discover_methods_via_registry(ClassName),
-    StartTime = erlang:monotonic_time(millisecond),
-    Timed = beamtalk_test_case:run_suite_lifecycle(
-        ClassName,
-        Module,
-        FlatMethods,
-        [TestName],
-        fun(SuiteFixture) ->
-            [
-                beamtalk_test_case:run_test_method_timed(
-                    ClassName, Module, TestName, FlatMethods, SuiteFixture
-                )
-            ]
-        end
-    ),
-    EndTime = erlang:monotonic_time(millisecond),
-    Duration = (EndTime - StartTime) / 1000.0,
+    {Timed, Duration} =
+        beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, [TestName]),
     Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
     structured_to_test_result(Structured).
 
@@ -1088,40 +1021,9 @@ safe_split(N, List) ->
     end.
 
 %%====================================================================
-%% FFI shims — (Erlang beamtalk_test_runner) dispatch
+%% String-answering TestResult primitives
 %%====================================================================
 
-%% runAll → runAll/0  (TestRunner runAll)
--spec runAll() -> test_result().
-runAll() -> run_all().
-
-%% runAll: → runAll/1  (TestRunner runAll: maxJobs)
--spec runAll(non_neg_integer()) -> test_result().
-runAll(MaxJobs) -> run_all(MaxJobs).
-
-%% run: → run/1  (TestRunner run: testClass)
--spec run(beamtalk_object()) -> test_result().
-run(TestClass) -> run_class(TestClass).
-
-%% run:method: → run/2  (TestRunner run: testClass method: testName)
--spec run(beamtalk_object(), Method :: atom()) -> test_result().
-run(TestClass, TestName) -> run_method(TestClass, TestName).
-
-%% TestResult instance shims — passed: → passed/1, etc.
--spec passed(test_result()) -> non_neg_integer().
-passed(Self) -> result_passed(Self).
--spec failed(test_result()) -> non_neg_integer().
-failed(Self) -> result_failed(Self).
--spec skipped(test_result()) -> non_neg_integer().
-skipped(Self) -> result_skipped(Self).
--spec total(test_result()) -> non_neg_integer().
-total(Self) -> result_total(Self).
--spec duration(test_result()) -> float().
-duration(Self) -> result_duration(Self).
--spec failures(test_result()) -> [map()].
-failures(Self) -> result_failures(Self).
--spec hasPassed(test_result()) -> boolean().
-hasPassed(Self) -> result_has_passed(Self).
 -spec summary(test_result()) -> beamtalk_string:t().
 %% BT-4173: user-facing text answers Strings; the raw builders stay binary
 %% for internal splicing.

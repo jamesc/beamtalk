@@ -461,15 +461,8 @@ assert_command_recognized(<<"resolve_completion_type">>) ->
     %% "42" resolves deterministically to 'Integer' — see
     %% `completion_provider::tests::resolve_expression_type_integer_literal`.
     ?assertEqual({ok, 'Integer'}, beamtalk_compiler:resolve_completion_type(<<"42">>));
-assert_command_recognized(<<"find_senders_in_source">>) ->
-    ?assertMatch({ok, _}, beamtalk_compiler:find_senders_in_source(<<"x printNl">>, printNl));
 assert_command_recognized(<<"find_all_sends_in_source">>) ->
     ?assertMatch({ok, _}, beamtalk_compiler:find_all_sends_in_source(<<"x printNl">>));
-assert_command_recognized(<<"find_references_to_in_source">>) ->
-    ?assertMatch(
-        {ok, _},
-        beamtalk_compiler:find_references_to_in_source(<<"x := MyClass new">>, 'MyClass')
-    );
 assert_command_recognized(<<"find_field_readers_in_source">>) ->
     ?assertMatch(
         {ok, _}, beamtalk_compiler:find_field_readers_in_source(<<"^ self.value">>, value)

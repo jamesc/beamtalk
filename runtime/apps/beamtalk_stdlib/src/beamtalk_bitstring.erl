@@ -67,10 +67,6 @@ A `Bitstring` is by definition not byte-aligned, so the answer is always
 padding or truncation: the hint points at the bit-level protocol instead.
 """.
 -spec asBinary(bitstring()) -> beamtalk_result:t().
-asBinary(Bits) when is_binary(Bits) ->
-    %% Unreachable through dispatch (an aligned value is a Binary), but
-    %% total for direct callers.
-    beamtalk_result:from_tagged_tuple({ok, Bits});
 asBinary(Bits) when is_bitstring(Bits) ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format(

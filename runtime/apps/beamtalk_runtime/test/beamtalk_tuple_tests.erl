@@ -25,15 +25,12 @@ at_valid_index_test() ->
     ?assertEqual(42, beamtalk_tuple:at({ok, 42}, 2)).
 
 at_out_of_bounds_test() ->
-    ?assertBtError(does_not_understand, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, 0)),
-    ?assertBtError(does_not_understand, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, 3)),
-    ?assertBtError(does_not_understand, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, -1)).
+    ?assertBtError(index_out_of_bounds, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, 0)),
+    ?assertBtError(index_out_of_bounds, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, 3)),
+    ?assertBtError(index_out_of_bounds, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, -1)).
 
 at_empty_tuple_test() ->
-    ?assertBtError(does_not_understand, 'Tuple', 'at:', beamtalk_tuple:at({}, 1)).
-
-at_non_integer_index_test() ->
-    ?assertBtError(type_error, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, foo)).
+    ?assertBtError(index_out_of_bounds, 'Tuple', 'at:', beamtalk_tuple:at({}, 1)).
 
 %%% ============================================================================
 %%% as_string/1 Tests
@@ -62,7 +59,7 @@ dispatch_at_test() ->
 
 dispatch_at_out_of_bounds_test() ->
     ?assertBtError(
-        does_not_understand, 'Tuple', 'at:', 'bt@stdlib@tuple':dispatch('at:', [0], {a, b})
+        index_out_of_bounds, 'Tuple', 'at:', 'bt@stdlib@tuple':dispatch('at:', [0], {a, b})
     ).
 
 dispatch_is_ok_test() ->

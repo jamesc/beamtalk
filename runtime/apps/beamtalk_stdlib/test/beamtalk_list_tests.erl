@@ -67,12 +67,6 @@ at_empty_list_zero_index_test() ->
     ).
 
 %% A non-integer index stays a type_error even on an empty List.
-at_empty_list_non_integer_test() ->
-    ?assertBtErrorTagged('TypeError', type_error, 'List', 'at:', beamtalk_list:at([], foo)).
-
-at_non_integer_test() ->
-    ?assertBtErrorTagged('TypeError', type_error, 'List', 'at:', beamtalk_list:at([1, 2, 3], foo)).
-
 %%% ============================================================================
 %%% detect/2 tests
 %%% ============================================================================
@@ -269,11 +263,6 @@ take_negative_test() ->
         'TypeError', type_error, 'List', 'take:', beamtalk_list:take([1, 2, 3], -1)
     ).
 
-take_non_integer_test() ->
-    ?assertBtErrorTagged(
-        'TypeError', type_error, 'List', 'take:', beamtalk_list:take([1, 2, 3], foo)
-    ).
-
 %%% ============================================================================
 %%% drop/2 tests
 %%% ============================================================================
@@ -290,11 +279,6 @@ drop_more_than_length_test() ->
 drop_negative_test() ->
     ?assertBtErrorTagged(
         'TypeError', type_error, 'List', 'drop:', beamtalk_list:drop([1, 2, 3], -1)
-    ).
-
-drop_non_integer_test() ->
-    ?assertBtErrorTagged(
-        'TypeError', type_error, 'List', 'drop:', beamtalk_list:drop([1, 2, 3], foo)
     ).
 
 %%% ============================================================================
@@ -350,11 +334,6 @@ zip_unequal_test() ->
 
 zip_empty_test() ->
     ?assertEqual([], beamtalk_list:zip([], [1, 2])).
-
-zip_invalid_arg_test() ->
-    ?assertBtErrorTagged(
-        'TypeError', type_error, 'List', 'zip:', beamtalk_list:zip([1, 2], not_a_list)
-    ).
 
 %%% ============================================================================
 %%% group_by/2 tests
@@ -463,16 +442,6 @@ from_to_end_before_start_test() ->
         beamtalk_list:from_to([1, 2, 3], 3, 1)
     ).
 
-from_to_non_integer_start_test() ->
-    ?assertBtErrorTagged(
-        'TypeError', type_error, 'List', 'from:to:', beamtalk_list:from_to([1, 2, 3], foo, 2)
-    ).
-
-from_to_non_integer_end_test() ->
-    ?assertBtErrorTagged(
-        'TypeError', type_error, 'List', 'from:to:', beamtalk_list:from_to([1, 2, 3], 1, foo)
-    ).
-
 %% BT-6072: an End below Start is an empty range when Start >= 1, including
 %% Start = 1 (the boundary of the `Start >= 1` guard).
 from_to_empty_range_from_one_test() ->
@@ -505,24 +474,6 @@ describe_value_block_hint_other_arity_test() ->
     ).
 
 %% ... and any other value by its Beamtalk class name.
-describe_value_non_block_hint_test() ->
-    ?assertBtErrorHint(
-        type_error,
-        'List',
-        'from:to:',
-        {beamtalk_string, <<"Start index must be a positive integer, got Symbol">>},
-        beamtalk_list:from_to([1, 2, 3], foo, 2)
-    ).
-
-describe_value_non_block_class_name_test() ->
-    ?assertBtErrorHint(
-        type_error,
-        'List',
-        'from:to:',
-        {beamtalk_string, <<"End index must be a positive integer, got Float">>},
-        beamtalk_list:from_to([1, 2, 3], 1, 1.5)
-    ).
-
 %% A sub-1 start index is `index_out_of_bounds`, matching `at:` —
 %% the index is malformed, the selector is not.
 from_to_negative_start_test() ->
