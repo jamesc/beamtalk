@@ -959,7 +959,7 @@
       {
         "selector": "whichClassIncludesSelector:",
         "signature": "whichClassIncludesSelector: selector",
-        "doc": "Walk the hierarchy and return the class that defines the given selector,\nor nil if no class defines it.\n\nPure Beamtalk — walks self then allSuperclasses.\n\n## Examples\n```beamtalk\nCounter whichClassIncludesSelector: #class  // => Object\n```"
+        "doc": "Walk the hierarchy and return the class that defines the given selector,\nor nil if no class defines it.\n\nPure Beamtalk — walks self then allSuperclasses.\n\n## Examples\n```beamtalk\nCounter whichClassIncludesSelector: #class  // => ProtoObject\n```"
       },
       {
         "selector": "fieldNames",

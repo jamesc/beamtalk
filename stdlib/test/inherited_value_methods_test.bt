@@ -56,7 +56,8 @@ TestCase subclass: InheritedValueMethodsTest
       self assert: (each respondsTo: #hash)
       self assert: (each respondsTo: #'=:=')
       self assert: (each respondsTo: #'=/=')
-      self assert: (each respondsTo: #'/=')]
+      self assert: (each respondsTo: #'/=')
+    ]
     Erlang gen_udp close: port
 
   testRespondsToEquality =>
@@ -64,7 +65,8 @@ TestCase subclass: InheritedValueMethodsTest
       self assert: (each respondsTo: #'=:=')
       self assert: (each respondsTo: #'=/=')
       self assert: (each respondsTo: #'/=')
-      self assert: (each respondsTo: #hash)]
+      self assert: (each respondsTo: #hash)
+    ]
 
   testCharacterInheritedFromInteger =>
     c := $a
@@ -82,7 +84,10 @@ TestCase subclass: InheritedValueMethodsTest
     self assert: $  isWhitespace
     self assert: $1 isDigit
     self assert: $A isUppercase
-    #(#'<', #'>', #'<=', #'>=', #hash, #isLetter, #isDigit, #isUppercase, #isLowercase, #isWhitespace)
+    #(
+      #'<', #'>', #'<=', #'>=', #hash, #isLetter, #isDigit, #isUppercase, #isLowercase,
+      #isWhitespace
+    )
       do: [:sel | self assert: (c respondsTo: sel)]
 
   testSymbolHash =>
