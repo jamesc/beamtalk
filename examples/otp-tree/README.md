@@ -69,7 +69,7 @@ If you would rather branch on the result, the recoverable form reads:
 ```text
 > (AppSupervisor supervise)
     ifOk:    [:app | app count]
-    ifError: [:e | Logger warn: e message]
+    ifError: [:e | Logger warning: e message]
 ```
 
 ### 2. Reach named supervisors without a direct reference
@@ -109,7 +109,7 @@ If a start might fail at runtime, branch on the Result instead:
 ```text
 > pool startChild
     ifOk:    [:w | w process: 21]
-    ifError: [:e | Logger warn: e message]
+    ifError: [:e | Logger warning: e message]
 ```
 
 ### 5. Process tasks

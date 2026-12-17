@@ -13,13 +13,11 @@
 /// navigation (`root`, `nodesOfKind:`, `findClass:`). Reach one via
 /// `ProcessNavigation default tree` or `Node current processes`.
 ///
-/// `do:`, `select:`, `detect:`, `detect:ifNone:` and `collect:` stay this
-/// class's own hand-written methods (class wins, ADR 0127 §3) rather than
-/// `Enumerable`'s provisions. `do:` in particular walks the enriched `nodes`
-/// rather than `Enumerable`'s `elements` (the flat records), which is why its
-/// `uses:` line excludes it explicitly. It is declared `-> Nil` like every
-/// other `do:` in the stdlib and answers `nil` (BT-4515); use a cascade
-/// (`tree do: [...]; do: [...]`) to walk the same tree twice.
+/// Every `Enumerable` method walks `elements`, which is the enriched `nodes`
+/// list, so `children` / `parent` work on each node a block sees. `do:` is
+/// declared `-> Nil` like every other `do:` in the stdlib and answers `nil`
+/// (BT-4515); use a cascade (`tree do: [...]; do: [...]`) to walk the same
+/// tree twice.
 ///
 /// The snapshot is *best-effort point-in-time*: iterating a tree never re-enters
 /// OTP (it is frozen), so the walk is internally consistent. To observe change,
@@ -37,7 +35,7 @@
 /// tree findClass: Counter            // => List(SupervisionNode) for Counter actors
 /// ```
 typed Value subclass: SupervisionTree
-  uses: Enumerable(SupervisionNode) excluding: #(#do:)
+  uses: Enumerable(SupervisionNode)
   /// The backing flat node list (lite records, without sibling enrichment).
   field: flatNodes :: List(SupervisionNode) = #()
 
@@ -74,8 +72,7 @@ typed Value subclass: SupervisionTree
 
   /// Required by `Enumerable(SupervisionNode)` — the enriched node list
   /// (`nodes`), so `children` / `parent` work on every node an `Enumerable`
-  /// method (`inject:into:`, `count:`, `anySatisfy:`, ...) sees, matching
-  /// `do:` / `select:` / `detect:` / `collect:`.
+  /// method (`do:`, `select:`, `inject:into:`, `count:`, ...) sees.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `tree` is a placeholder receiver, not bound in the example -->
@@ -103,61 +100,6 @@ typed Value subclass: SupervisionTree
   /// tree isEmpty   // => false
   /// ```
   isEmpty -> Boolean => self flatNodes isEmpty
-
-  // === Enumerating ===
-
-  /// Pre-order walk: evaluate `aBlock` for every node in the snapshot.
-  /// Answers `nil`; cascade a second walk with `;`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// tree do: [:node | Transcript showCr: node printString]
-  /// ```
-  do: aBlock :: Block(SupervisionNode, Object) -> Nil => self nodes do: aBlock
-
-  /// The nodes for which `aBlock` answers `true`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// tree select: [:node | node isSupervisor]
-  /// ```
-  select: aBlock :: Block(SupervisionNode, Boolean) -> List(SupervisionNode) =>
-    self nodes select: aBlock
-
-  /// The first node for which `aBlock` answers `true`. Raises `not_found` if
-  /// none match — use `detect:ifNone:` for a default.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// tree detect: [:node | node registeredName == #DatabasePool]
-  /// ```
-  detect: aBlock :: Block(SupervisionNode, Boolean) -> SupervisionNode =>
-    self nodes detect: aBlock
-
-  /// The first node for which `aBlock` answers `true`, or the value of
-  /// `noneBlock` if none match.
-  ///
-  /// `noneBlock` is `Block(T)`, a fresh type param, so the result narrows
-  /// to what it actually returns (`ifNone: [nil]` infers `SupervisionNode |
-  /// Nil`) instead of the previous bare `Object` — which didn't even
-  /// preserve `SupervisionNode` in the result type (BT-3409).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// tree detect: [:n | n isSupervisor] ifNone: [nil]
-  /// ```
-  detect: aBlock :: Block(SupervisionNode, Boolean)
-      ifNone: noneBlock :: Block(T) -> SupervisionNode | T =>
-    self nodes detect: aBlock ifNone: noneBlock
-
-  /// Collect the result of applying `aBlock` to every node.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// tree collect: [:node | node registeredName]
-  /// ```
-  collect: aBlock :: Block(SupervisionNode, Object) -> List =>
-    self nodes collect: aBlock
 
   /// The nodes whose `kind` equals `aKind` (e.g. `#beamtalkActor`,
   /// `#otpProcess`).

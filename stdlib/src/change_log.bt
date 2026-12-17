@@ -74,22 +74,6 @@ sealed typed Value subclass: ChangeLog
 
   // === Querying ===
 
-  /// The number of active (live, re-appliable) changes.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// Workspace changes size   // => 0
-  /// ```
-  size -> Integer => self activeEntries size
-
-  /// Whether there are no active changes.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// Workspace changes isEmpty   // => true
-  /// ```
-  isEmpty -> Boolean => self size =:= 0
-
   /// Whether there is at least one active change.
   ///
   /// "Is anything dirty?" is `Workspace changes notEmpty`.
@@ -102,20 +86,12 @@ sealed typed Value subclass: ChangeLog
 
   // === Enumerating ===
 
-  /// Iterate over each active entry, evaluating `block` with it.
-  ///
-  /// Prior-epoch and orphan entries are skipped — use `select:` to reach them.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// Workspace changes do: [:e | Transcript show: e authorKind]
-  /// ```
-  do: block :: Block(ChangeEntry, Object) -> Nil => self activeEntries do: block
-
   /// Select entries for which `block` returns true, over the *full* entry set.
   ///
   /// Unlike the other collection views, `select:` ranges over every entry —
   /// including prior-epoch and orphan entries — so it can still reach them.
+  /// It sees all of `allEntries`; `detect:`, `count:` and `anySatisfy:` see only
+  /// the active ones.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -130,6 +106,8 @@ sealed typed Value subclass: ChangeLog
   /// The complement of `select:`: `(select: b) size + (reject: b) size` is
   /// `allEntries size`. Like `select:`, and unlike the other collection views,
   /// it ranges over every entry — including prior-epoch and orphan entries.
+  /// It sees all of `allEntries`; `detect:`, `count:` and `anySatisfy:` see only
+  /// the active ones.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -192,13 +170,8 @@ sealed typed Value subclass: ChangeLog
   /// Workspace changes clear   // => _
   /// ```
   clear -> ChangeLog =>
-    self changeLogClear
-    self
-
-  /// Internal FFI seam (ADR 0101 Part 4): discard every pending entry. Keeps
-  /// `clear` pure Beamtalk.
-  internal changeLogClear -> Object =>
     (Erlang beamtalk_workspace_interface_primitives) changeLogClear
+    self
 
   /// Flush only the Tier 1 ChangeEntries whose kind or author_kind is in
   /// `kinds` (ADR 0082 Phase 4).
