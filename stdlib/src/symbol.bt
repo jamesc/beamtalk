@@ -120,11 +120,3 @@ sealed typed Object subclass: Symbol
   /// #hello displayString     // => "hello"
   /// ```
   displayString -> String => self asString
-
-  /// Return a hash value for the symbol.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// #hello hash
-  /// ```
-  hash -> Integer => @primitive

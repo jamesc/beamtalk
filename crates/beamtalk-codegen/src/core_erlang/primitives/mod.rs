@@ -206,7 +206,7 @@ pub(crate) fn generate_comparison_bif(
 
 /// The comparison bodies of an ordered builtin of `kind` (ADR 0116
 /// § Addendum → Primitive path, BT-5211, BT-5213), for the `@primitive`
-/// bodies of `Integer`, `Float` and `Character` ([`OrderingKind::Number`]),
+/// bodies of `Integer` and `Float` ([`OrderingKind::Number`]),
 /// `String` and `Symbol`. A dynamic send (`perform:`, a send the compiler
 /// cannot inline) reaches these bodies, so they give `< <= > >=` the same
 /// right-operand test as the inlined path (`operators::right_tested_comparison`):
@@ -465,12 +465,12 @@ mod tests {
     }
 
     /// BT-5211 (ADR 0116 § Addendum → Primitive path): the `@primitive`
-    /// `< > <= >=` bodies of `Integer`, `Float` and `Character` test their
+    /// `< > <= >=` bodies of `Integer` and `Float` test their
     /// argument and send a non-number its reflected hook, as the inlined path
     /// does; equality is inherited from `ProtoObject` (BT-6402).
     #[test]
     fn numeric_ordering_primitives_test_the_argument() {
-        for class in ["Integer", "Float", "Character"] {
+        for class in ["Integer", "Float"] {
             for (sel, erl, hook) in [
                 ("<", "<", "lessThanFromNumber:"),
                 (">", ">", "greaterThanFromNumber:"),
@@ -947,13 +947,6 @@ mod tests {
             ),
             ("test_symbol_as_atom", "Symbol", "asAtom", &[], "Self"),
             (
-                "test_symbol_hash",
-                "Symbol",
-                "hash",
-                &[],
-                "call 'erlang':'phash2'(Self)",
-            ),
-            (
                 "test_symbol_print_string",
                 "Symbol",
                 "printString",
@@ -997,53 +990,11 @@ mod tests {
                 "call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_character':'print_string'(Self))",
             ),
             (
-                "test_character_is_letter",
-                "Character",
-                "isLetter",
-                &[],
-                "call 'beamtalk_character':'is_letter'(Self)",
-            ),
-            (
-                "test_character_is_digit",
-                "Character",
-                "isDigit",
-                &[],
-                "call 'beamtalk_character':'is_digit'(Self)",
-            ),
-            (
                 "test_character_value_factory",
                 "Character",
                 "value:",
                 &["CP"],
                 "call 'beamtalk_character':'value'(CP)",
-            ),
-            (
-                "test_character_hash",
-                "Character",
-                "hash",
-                &[],
-                "call 'erlang':'phash2'(Self)",
-            ),
-            (
-                "test_character_is_uppercase",
-                "Character",
-                "isUppercase",
-                &[],
-                "call 'beamtalk_character':'is_uppercase'(Self)",
-            ),
-            (
-                "test_character_is_lowercase",
-                "Character",
-                "isLowercase",
-                &[],
-                "call 'beamtalk_character':'is_lowercase'(Self)",
-            ),
-            (
-                "test_character_is_whitespace",
-                "Character",
-                "isWhitespace",
-                &[],
-                "call 'beamtalk_character':'is_whitespace'(Self)",
             ),
             (
                 "test_character_uppercase",
