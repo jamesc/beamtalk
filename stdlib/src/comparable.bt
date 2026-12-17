@@ -8,6 +8,12 @@
 /// §9, decision 7). A class that already implements every selector below
 /// conforms to `Comparable` whether or not it `uses:` it (ADR 0068).
 ///
+/// `>` and `<=` are not written as `other < self`: that would send `<` to the
+/// argument, so a wrong-typed argument would raise the argument's error (or a
+/// `does_not_understand`) instead of the receiver's `type_error`. They are
+/// built from `self < other` first, and not from `=`, which is structural
+/// (two `DateTime`s at the same instant in different offsets are not `=`).
+///
 /// `Number` deliberately does **not** `uses: Comparable`: it already
 /// defines all four ordering operators and `between:and:` itself, and this
 /// protocol's `min:`/`max:` would change `Number`'s existing tie semantics
@@ -28,11 +34,17 @@ Protocol define: Comparable
 
   // === Derived ordering ===
 
+  // `>` and `<=` start with `self < other`, never `other < self` alone, so a
+  // wrong-typed argument always reaches the receiver's own `<` check and raises
+  // its `type_error` (BT-6404). They do not use `=`: it is raw structural
+  // equality (two DateTimes at the same instant in different offsets are not
+  // `=`), so the order would disagree with `<`.
+
   /// True if the receiver sorts after `other`.
-  > other :: Self -> Boolean => other < self
+  > other :: Self -> Boolean => (self < other) not and: [other < self]
 
   /// True if the receiver sorts before or the same as `other`.
-  <= other :: Self -> Boolean => (other < self) not
+  <= other :: Self -> Boolean => (self < other) or: [(other < self) not]
 
   /// True if the receiver sorts after or the same as `other`.
   >= other :: Self -> Boolean => (self < other) not

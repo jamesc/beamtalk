@@ -17,8 +17,8 @@ Tests cover:
 - 'asBinary'/1 — raw 16-byte binary
 - version/1 — extracts the version nibble
 - 'printString'/1 — "Uuid(...)" format
-- Comparison operators '<' — correct ordering, type errors
-- FFI shims: fromString/1, isValid/1, lt/2, gt/2, lte/2, gte/2
+- The '<' operator — correct ordering, type errors
+- FFI entry points: fromString/1, isValid/1
 """.
 
 -include_lib("eunit/include/eunit.hrl").

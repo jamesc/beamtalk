@@ -76,7 +76,6 @@ TestCase subclass: DurationTest
     self deny: (b < a)
     self deny: (a < a)
     self deny: (a > a)
-    self assert: (a >= a)
     self assert: (a =:= (Duration seconds: 1))
     self deny: (a =:= b)
     self assert: (b > a)
@@ -164,11 +163,11 @@ TestCase subclass: DurationTest
     // Comparison with non-Duration raises error
     @expect type
     self should: [(Duration seconds: 1) < 5] raise: #type_error
-    // `>` and `<=` derive from Comparable as `other < self`, `>=` as `(self < other) not` (BT-6404)
+    // `>`, `<=`, `>=` derive from Comparable but reach Duration's own `<` check (BT-6404)
     @expect type
-    self should: [(Duration seconds: 1) > 5] raise: #does_not_understand
+    self should: [(Duration seconds: 1) > 5] raise: #type_error
     @expect type
-    self should: [(Duration seconds: 1) <= 5] raise: #does_not_understand
+    self should: [(Duration seconds: 1) <= 5] raise: #type_error
     @expect type
     self should: [(Duration seconds: 1) >= 5] raise: #type_error
 

@@ -189,12 +189,12 @@ TestCase subclass: UuidTest
     id := Uuid v4
     @expect type
     self should: [id < 5] raise: #type_error
-    // `>` and `<=` derive from Comparable as `other < self`, so the Integer
-    // receiver of `<` reports the failure (BT-6404); `>=` is `(self < other) not`.
+    // `>` and `<=` derive from Comparable but start with `self < other`, so a
+    // wrong argument reaches Uuid's own `<` check (BT-6404).
     @expect type
-    self should: [id > 5] raise: #does_not_understand
+    self should: [id > 5] raise: #type_error
     @expect type
-    self should: [id <= 5] raise: #does_not_understand
+    self should: [id <= 5] raise: #type_error
     @expect type
     self should: [id >= 5] raise: #type_error
 
