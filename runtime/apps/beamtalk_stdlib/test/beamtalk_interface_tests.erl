@@ -378,6 +378,25 @@ live_registry_test_() ->
                     binary:match(H, <<"\n  fromBytes: bytes :: List(Integer) -> Binary">>)
                 )
             end},
+            {"help: instance methods carry the same signature form as class methods (BT-6391)",
+                fun() ->
+                    %% Binary has a typed keyword instance method (`part:size:`)
+                    %% and a typed class method (`fromBytes:`); both must render
+                    %% with parameter names and types, not a bare selector.
+                    {beamtalk_string, H} = beamtalk_interface:help('Binary'),
+                    [InstanceSection, _] = binary:split(H, <<"\nClass methods:\n">>),
+                    ?assertNotEqual(
+                        nomatch,
+                        binary:match(
+                            InstanceSection,
+                            <<"\n  part: offset :: Integer size: length :: Integer -> Binary">>
+                        )
+                    ),
+                    ?assertNotEqual(
+                        nomatch,
+                        binary:match(H, <<"\n  fromBytes: bytes :: List(Integer) -> Binary">>)
+                    )
+                end},
             {"help: lists class methods for a class-side-only facade (BT-4166)", fun() ->
                 %% Logger has no instance methods of its own — every method
                 %% is class-side, and `help:` used to list none of them.
