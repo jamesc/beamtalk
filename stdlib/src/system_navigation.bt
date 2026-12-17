@@ -113,13 +113,13 @@ sealed typed Object subclass: SystemNavigation
   /// collected. Names come from the registry's metadata, so a class removed
   /// between the walk and the sort cannot make the comparator raise (one
   /// removed during the sort itself keeps its place under the key `""`).
-  class sortedByName: classes :: List(Behaviour) -> List(Behaviour) =>
+  class internal sortedByName: classes :: List(Behaviour) -> List(Behaviour) =>
     live := classes reject: [:c | self isRemoved: c]
     live sort: [:a :b | (self sortKeyOf: a) < (self sortKeyOf: b)]
 
   /// The sort key `sortedByName:` uses: the registered class name as a String,
   /// or `""` for a class removed since the caller's check.
-  class sortKeyOf: aClass :: Behaviour -> String =>
+  class internal sortKeyOf: aClass :: Behaviour -> String =>
     name := aClass liveName
     name isNil ifTrue: [""] ifFalse: [name asString]
 
@@ -200,7 +200,7 @@ sealed typed Object subclass: SystemNavigation
   /// query for the message. `respondsTo: #subclasses` is the reliable "is a class" test:
   /// the metaclass parallel-hierarchy bottoms out at `Object class`, not at
   /// Behaviour, so `Integer isKindOf: Behaviour` is false at runtime.
-  class requireClassName: aClass :: Behaviour selector: aSelector :: String -> Symbol =>
+  class internal requireClassName: aClass :: Behaviour selector: aSelector :: String -> Symbol =>
     (aClass isKindOf: Symbol) ifTrue: [
       self error: "SystemNavigation " ++ aSelector
         ++ " requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
@@ -257,7 +257,7 @@ sealed typed Object subclass: SystemNavigation
   /// "package doesn't exist" (a typo) from "package has no matching classes" (a
   /// legitimately empty result), and reuses the same error type callers already
   /// get from `Package named:`.
-  class requirePackage: aPackageName :: Symbol | String -> String =>
+  class internal requirePackage: aPackageName :: Symbol | String -> String =>
     pkgName := aPackageName asString
     Package named: pkgName
     pkgName
@@ -309,7 +309,7 @@ sealed typed Object subclass: SystemNavigation
   /// BT-4111: a row whose owner no longer resolves (the class was removed
   /// after the xref partition was read) is dropped, so the result only ever
   /// holds classes, never a raw owner Symbol.
-  class indexedImplementorsFrom: indexedRows :: List(Dictionary) -> List(Behaviour) =>
+  class internal indexedImplementorsFrom: indexedRows :: List(Dictionary) -> List(Behaviour) =>
     indexedRows
       inject: List new
       into: [:acc :row |
@@ -449,7 +449,7 @@ sealed typed Object subclass: SystemNavigation
   /// `sendersOf:` and `referencesTo:` (BT-2302). The explicit
   /// `-> List(Dictionary)` return anchors element-type inference for the
   /// accumulator.
-  class indexedSiteRecordsFrom: indexedRows :: List(Dictionary)
+  class internal indexedSiteRecordsFrom: indexedRows :: List(Dictionary)
       into: result :: List(Dictionary) -> List(Dictionary) =>
     indexedRows
       inject: result
@@ -468,7 +468,7 @@ sealed typed Object subclass: SystemNavigation
   /// the `selectorsMatching:` fallback accumulator (mirrors
   /// `indexedSiteRecordsFrom:into:`), keeping `acc` strongly typed rather than
   /// `Dynamic` (BT-2302).
-  class indexedSelectorsFrom: indexedRows :: List(Dictionary)
+  class internal indexedSelectorsFrom: indexedRows :: List(Dictionary)
       into: result :: List(Symbol) -> List(Symbol) =>
     indexedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
 
@@ -587,7 +587,7 @@ sealed typed Object subclass: SystemNavigation
   /// so a scope for which `>>` is not yet supported (e.g. metaclass-shaped
   /// registry entries) is silently skipped, and a `nil` source (a primitive
   /// registered without source text) contributes nothing.
-  class collectAnnounceSitesIn: aScope :: Behaviour
+  class internal collectAnnounceSitesIn: aScope :: Behaviour
       into: result :: List(Dictionary) -> List(Dictionary) =>
     self
       walkMethodsOf: aScope
@@ -614,7 +614,7 @@ sealed typed Object subclass: SystemNavigation
   /// recorded only when its argument resolves to a class that *is* an
   /// `Announcement` subclass — unresolvable arguments and non-announcement
   /// receivers (a misclassified constructor send) are both skipped.
-  class appendAnnounceSitesIn: methodSource :: String
+  class internal appendAnnounceSitesIn: methodSource :: String
       class: aClass :: Object
       methodSelector: methodSel :: Symbol
       into: result :: List(Dictionary) -> List(Dictionary) =>
@@ -650,7 +650,7 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// BT-4111: the class is probed through the tolerant walk, so a class
   /// removed before or during the probe answers `false` instead of raising.
-  class isAnnouncementClass: aClass :: Object -> Boolean =>
+  class internal isAnnouncementClass: aClass :: Object -> Boolean =>
     aClass isNil ifTrue: [^false]
     announcementClass := Beamtalk classNamed: #Announcement
     announcementClass isNil ifTrue: [^false]
@@ -782,7 +782,7 @@ sealed typed Object subclass: SystemNavigation
   /// applies slot validation: `aSym` must be a declared field of `aClass`
   /// (`allFieldNames`, inherited included). An undeclared name raises a typed
   /// error (typo guard); a real-but-untouched slot returns `#()`.
-  class collectFieldAccessesOf: aSym :: Symbol
+  class internal collectFieldAccessesOf: aSym :: Symbol
       in: aClass :: Behaviour
       readers: wantReaders :: Boolean -> List(Dictionary) =>
     selector := wantReaders ifTrue: ["fieldReadersOf:in:"] ifFalse: ["fieldWritersOf:in:"]
@@ -810,7 +810,7 @@ sealed typed Object subclass: SystemNavigation
   /// send with `respondsTo:` so a scope for which `>>` is not yet supported
   /// (e.g. metaclass-shaped registry entries) is silently skipped rather than
   /// aborting the whole walk — mirrors `walkMethodsOf:do:into:`.
-  class collectFieldAccessesFor: aSym :: Symbol
+  class internal collectFieldAccessesFor: aSym :: Symbol
       in: aScope :: Behaviour
       readers: wantReaders :: Boolean
       into: result :: List(Dictionary) -> List(Dictionary) =>
@@ -834,7 +834,7 @@ sealed typed Object subclass: SystemNavigation
   /// the per-method FFI call out so the surrounding `inject:into:` body stays a
   /// single expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.
   /// `wantReaders` picks the reader vs writer FFI entry point.
-  class appendFieldAccessesIn: methodSource :: String
+  class internal appendFieldAccessesIn: methodSource :: String
       field: aSym :: Symbol
       owner: ownerClass :: Behaviour
       methodSelector: methodSel :: Symbol
@@ -931,7 +931,7 @@ sealed typed Object subclass: SystemNavigation
   /// Accepts `"module:function"` and `"module:function/arity"`. Raises a typed
   /// error (kind `#user_error`) for any other shape: a missing/extra `:`, an
   /// empty module or function, more than one `/`, or a non-numeric arity.
-  class parseFfiSpec: aSpec :: String -> Dictionary =>
+  class internal parseFfiSpec: aSpec :: String -> Dictionary =>
     slashParts := aSpec split: "/"
     slashParts size > 2 ifTrue: [^self raiseFfiSpecError: aSpec]
     moduleFunction := slashParts first
@@ -953,14 +953,14 @@ sealed typed Object subclass: SystemNavigation
   ///
   /// Always raises (kind `#user_error`); declared `-> Never` so `^self
   /// raiseFfiSpecError:` in `parseFfiSpec:` is not an `Object` return.
-  class raiseFfiSpecError: aSpec :: String -> Never =>
+  class internal raiseFfiSpecError: aSpec :: String -> Never =>
     self error: "SystemNavigation ffiSitesFor: expects a spec of the form ""module:function"" or ""module:function/arity"", got: "
       ++ aSpec
 
   /// Group xref FFI `bt_row()`s by owning class name, keeping only the rows of
   /// one side (`classSide` true = class-side methods). Internal helper for
   /// `ffiSitesFor:`.
-  class ffiRowsByOwner: rows :: List(Dictionary) classSide: isClassSide :: Boolean -> Dictionary =>
+  class internal ffiRowsByOwner: rows :: List(Dictionary) classSide: isClassSide :: Boolean -> Dictionary =>
     rows
       inject: Dictionary new
       into: [:acc :row |
@@ -978,7 +978,7 @@ sealed typed Object subclass: SystemNavigation
   /// class (instance side) or metaclass (class side) the rows belong to. Rows
   /// whose method is not in `aScope methods` are dropped. Internal helper for
   /// `ffiSitesFor:`.
-  class ffiRecordsFrom: rows :: List(Dictionary)
+  class internal ffiRecordsFrom: rows :: List(Dictionary)
       in: aScope :: Behaviour
       into: result :: List(Dictionary) -> List(Dictionary) =>
     rows isEmpty
@@ -1062,7 +1062,7 @@ sealed typed Object subclass: SystemNavigation
   /// with no source (nil) — or classes whose method lookup is unsupported
   /// (e.g. metaclass-shaped registry entries; see `sendersOf:`) — are
   /// skipped silently.
-  class collectMethodsMatching: aRegex :: Regex
+  class internal collectMethodsMatching: aRegex :: Regex
       in: aScope :: Behaviour
       into: result :: List(Dictionary) -> List(Dictionary) =>
     self
