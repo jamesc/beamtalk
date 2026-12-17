@@ -131,9 +131,9 @@ actors.
 
 **Source:** `runtime/apps/beamtalk_runtime/test_fixtures/bif_fallback_test_case.bt`
 **Purpose:** A real, compiled `TestCase` subclass for `beamtalk_test_case`'s
-"BIF fallback" path (`run_all/1`, `run_single/2`, `run_all_structured/1`) —
-the code path used when a test class is run outside a gen_server
-`handle_call` (i.e. NOT via `execute_tests/5`'s `FlatMethods` map). That path
+test run (`execute_tests/5` and `run_timed/4`, with `FlatMethods` from
+`class_test_plan/1`, i.e. outside a gen_server `handle_call`). An earlier "BIF
+fallback" path
 used to call `Module:module_info(exports)` directly, which always raises
 `undef` on a genuinely Beamtalk-compiled (`bt@...`) module (AGENTS.md: Core
 Erlang codegen goes through `compile:forms(..., [from_core | Opts])`, which
