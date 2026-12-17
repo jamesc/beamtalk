@@ -32,7 +32,7 @@ fn unwrap_var(var: &str) -> Document<'static> {
 pub(crate) fn generate_string_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     match selector {
         // Comparison (ADR 0002: Erlang operators)
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
+        "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::String, selector, params)
         }
         // Concatenation, length, access, case, whitespace, reverse
@@ -337,12 +337,6 @@ mod tests {
             generate_string_bif,
             &[
                 // Comparison group
-                (
-                    "test_eq",
-                    "=:=",
-                    &["Other"],
-                    "call 'erlang':'=:='(Self, Other)",
-                ),
                 // `<` is pinned by `string_and_symbol_ordering_primitives_test_the_argument` (BT-5213).
                 // Transform group
                 (

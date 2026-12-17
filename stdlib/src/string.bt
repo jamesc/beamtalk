@@ -69,33 +69,6 @@ sealed typed Binary subclass: String
 
   // === Comparison and concatenation ===
 
-  /// Test strict equality with another string.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// "abc" =:= "abc"      // => true
-  /// "abc" =:= "xyz"      // => false
-  /// ```
-  =:= other -> Boolean => @primitive
-
-  /// Test strict inequality with another string.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// "abc" =/= "xyz"      // => true
-  /// "abc" =/= "abc"      // => false
-  /// ```
-  =/= other -> Boolean => @primitive
-
-  /// Test inequality with another string.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// "abc" /= "xyz"     // => true
-  /// "abc" /= "abc"     // => false
-  /// ```
-  /= other -> Boolean => @primitive
-
   /// Test if the receiver sorts before another string.
   ///
   /// `<`, `>`, `<=` and `>=` order a String only against a String: any other

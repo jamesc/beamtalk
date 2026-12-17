@@ -22,7 +22,7 @@ pub(crate) fn generate_character_bif(
     let p0 = param(params, 0, "_Arg0");
     match selector {
         // Comparison — direct integer comparison (ADR 0002: Erlang operators)
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
+        "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::Number, selector, params)
         }
         // Conversion

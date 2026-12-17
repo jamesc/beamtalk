@@ -25,34 +25,6 @@ sealed typed Integer subclass: Character
 
   // === Comparing ===
 
-  /// Test strict equality with another object. A character is its code point, so `$A =:= 65`
-  /// is true; any object of another kind answers false.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A =:= $A                  // => true
-  /// $A =:= $B                  // => false
-  /// ```
-  =:= other :: ProtoObject -> Boolean => @primitive
-
-  /// Test strict inequality with another object (true for one of another kind).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A =/= $B                  // => true
-  /// $A =/= $A                  // => false
-  /// ```
-  =/= other :: ProtoObject -> Boolean => @primitive
-
-  /// Test inequality with another object (true for one of another kind).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A /= $B                 // => true
-  /// $A /= $A                 // => false
-  /// ```
-  /= other :: ProtoObject -> Boolean => @primitive
-
   /// Test if the receiver sorts before another character.
   ///
   /// ## Examples

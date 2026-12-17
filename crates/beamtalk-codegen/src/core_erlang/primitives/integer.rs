@@ -22,7 +22,7 @@ pub(crate) fn generate_integer_bif(selector: &str, params: &[String]) -> Option<
         "div:" => binary_bif("div", params),
         "%" => binary_bif("rem", params),
         // Comparison (ADR 0002: Erlang operators)
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
+        "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::Number, selector, params)
         }
         // Conversion
@@ -156,24 +156,6 @@ mod tests {
                     "call 'beamtalk_primitive':'power'(Self, Other)",
                 ),
                 // Comparisons
-                (
-                    "test_eq",
-                    "=:=",
-                    &["Other"],
-                    "call 'erlang':'=:='(Self, Other)",
-                ),
-                (
-                    "test_neq",
-                    "/=",
-                    &["Other"],
-                    "call 'erlang':'/='(Self, Other)",
-                ),
-                (
-                    "test_strict_neq",
-                    "=/=",
-                    &["Other"],
-                    "call 'erlang':'=/='(Self, Other)",
-                ),
                 // `< > <= >=` are guarded (BT-5211):
                 // `mod.rs`'s `numeric_ordering_primitives_test_the_argument`.
                 // Conversion

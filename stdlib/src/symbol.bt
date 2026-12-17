@@ -66,39 +66,6 @@ sealed typed Object subclass: Symbol
 
   // === Comparison ===
 
-  /// Test strict equality with another symbol.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// #hello =:= #hello        // => true
-  /// #hello =:= #world        // => false
-  /// ```
-  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
-  /// Rule B).
-  =:= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
-  /// Test strict inequality with another symbol.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// #hello =/= #world        // => true
-  /// #hello =/= #hello        // => false
-  /// ```
-  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
-  /// Rule B).
-  =/= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
-  /// Test inequality with another symbol.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// #hello /= #world       // => true
-  /// #hello /= #hello       // => false
-  /// ```
-  /// unchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160
-  /// Rule B).
-  /= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
   /// Test if the receiver sorts before another symbol (alphabetically by
   /// name, codepoint by codepoint).
   ///
