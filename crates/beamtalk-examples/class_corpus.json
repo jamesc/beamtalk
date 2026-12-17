@@ -2736,7 +2736,7 @@
       },
       {
         "selector": "includes:",
-        "signature": "includes: value",
+        "signature": "includes: element",
         "doc": "Test if the dictionary contains the given value.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} includes: 1     // => true\n#{#a => 1} includes: 3              // => false\n```"
       },
       {
@@ -4825,7 +4825,7 @@
       },
       {
         "selector": "includes:",
-        "signature": "includes: item",
+        "signature": "includes: element",
         "doc": "Test if the list contains the given item.\n\nCompares with `equals:`, so an element class that overrides it is matched\nby value rather than by representation (BT-2997). Raw `=:=` is tried\nfirst, so a list of primitives — or any list where a structurally equal\nelement exists — costs exactly what it did before.\n\n## Examples\n```beamtalk\n#(1, 2, 3) includes: 2   // => true\n#(1, 2, 3) includes: 9   // => false\n```"
       },
       {
@@ -4860,8 +4860,8 @@
       },
       {
         "selector": "detect:ifNone:",
-        "signature": "detect: block ifNone: default",
-        "doc": "Find the first element matching `block`, or evaluate `default` if none.\n\n`default` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` ancestor (BT-3409). The\nfallback commonly produces a value outside the element type (`ifNone:\n[nil]`, `ifNone: [#missing]`), so narrowing it to `E` would reject\nthose legitimate uses; a wrong-typed default going unflagged is the\naccepted trade-off, hence the `E | T` return type — narrowing to what\n`default` actually returns (`ifNone: [nil]` infers `E | Nil`) rather\nthan the wider `E | Object` a hardcoded `Object` type param gave.\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0\n```\nunchecked(default): evaluated only when nothing matches, and\n`#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2,\ndecision 9): the list lowering and the primitive both treat a value that is not a block as the\nanswer, and neither passes it to another method's guarded parameter."
+        "signature": "detect: block ifNone: noneBlock",
+        "doc": "Find the first element matching `block`, or evaluate `noneBlock` if none.\n\n`noneBlock` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` ancestor (BT-3409). The\nfallback commonly produces a value outside the element type (`ifNone:\n[nil]`, `ifNone: [#missing]`), so narrowing it to `E` would reject\nthose legitimate uses; a wrong-typed default going unflagged is the\naccepted trade-off, hence the `E | T` return type — narrowing to what\n`noneBlock` actually returns (`ifNone: [nil]` infers `E | Nil`) rather\nthan the wider `E | Object` a hardcoded `Object` type param gave.\n\n## Examples\n```beamtalk\n#(1, 2) detect: [:x | x > 5] ifNone: [0]   // => 0\n```\nunchecked(noneBlock): evaluated only when nothing matches, and\n`#(1, 2) detect: [...] ifNone: 42` keeps answering the match or `42` (ADR 0160 Rule 2,\ndecision 9): the list lowering and the primitive both treat a value that is not a block as the\nanswer, and neither passes it to another method's guarded parameter."
       },
       {
         "selector": "do:",
@@ -7145,8 +7145,8 @@
       },
       {
         "selector": "detect:ifNone:",
-        "signature": "detect: predicate ifNone: default",
-        "doc": "Return first element matching predicate, or evaluate `default` if none\nmatches (terminal).\n\n`default` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` and `List` versions (BT-3409).\nThe fallback commonly produces a value outside the element type\n(`ifNone: [nil]`, `ifNone: [#missing]`), hence the `E | T` return\ntype — narrowing to what `default` actually returns (`ifNone: [nil]`\ninfers `E | Nil`) rather than the wider `E | Object` a hardcoded\n`Object` type param gave.\n\n## Examples\n```beamtalk\n(Stream on: #(1, 2)) detect: [:n | n > 5] ifNone: [0]  // => 0\n```"
+        "signature": "detect: block ifNone: noneBlock",
+        "doc": "Return first element matching `block`, or evaluate `noneBlock` if none\nmatches (terminal).\n\n`noneBlock` is deliberately `Block(T)`, a fresh type param, not\n`Block(E)` — matching the `Collection` and `List` versions (BT-3409).\nThe fallback commonly produces a value outside the element type\n(`ifNone: [nil]`, `ifNone: [#missing]`), hence the `E | T` return\ntype — narrowing to what `noneBlock` actually returns (`ifNone: [nil]`\ninfers `E | Nil`) rather than the wider `E | Object` a hardcoded\n`Object` type param gave.\n\n## Examples\n```beamtalk\n(Stream on: #(1, 2)) detect: [:n | n > 5] ifNone: [0]  // => 0\n```"
       },
       {
         "selector": "asList",
