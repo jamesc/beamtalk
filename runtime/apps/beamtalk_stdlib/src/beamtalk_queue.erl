@@ -125,9 +125,7 @@ same style as List, Set and Bag.
 printString(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     beamtalk_primitive:string_from_binary(
         beamtalk_primitive:print_collection(<<"Queue">>, queue:to_list(Q))
-    );
-printString(_Self) ->
-    beamtalk_error:raise_type_error('Queue', 'printString', ?RECEIVER_HINT).
+    ).
 
 %%% ============================================================================
 %%% Internal Helpers
