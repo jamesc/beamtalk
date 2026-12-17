@@ -71,7 +71,7 @@ new_starts_at_zero_test() ->
     end),
     C = beamtalk_atomic_counter:new(bt_ac_test_zero),
     try
-        ?assertEqual(0, beamtalk_atomic_counter:value(C))
+        ?assertEqual(0, beamtalk_atomic_counter:readValue(C))
     after
         (try
             ets:delete(bt_ac_test_zero)
@@ -141,9 +141,6 @@ increment_returns_new_value_test() ->
         ?assertEqual(3, beamtalk_atomic_counter:increment(C))
     end).
 
-increment_type_error_test() ->
-    ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:increment(not_a_counter)).
-
 %%% ============================================================================
 %%% incrementBy/2
 %%% ============================================================================
@@ -154,27 +151,10 @@ incrementBy_returns_new_value_test() ->
         ?assertEqual(8, beamtalk_atomic_counter:incrementBy(C, 3))
     end).
 
-incrementBy_type_error_receiver_test() ->
-    ?assertBtError(
-        type_error, 'AtomicCounter', beamtalk_atomic_counter:incrementBy(not_a_counter, 5)
-    ).
-
 incrementBy_type_error_non_integer_test() ->
     with_counter(bt_ac_test_incrby_type, fun(C) ->
         ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:incrementBy(C, 1.5))
     end).
-
-incrementBy_malformed_receiver_is_receiver_error_test() ->
-    %% A map tagged AtomicCounter but missing `table` is a bad receiver, not a bad argument.
-    %% Must raise receiver type_error with hint about receiver, not argument.
-    Malformed = #{'$beamtalk_class' => 'AtomicCounter'},
-    ?assertBtErrorHint(
-        type_error,
-        'AtomicCounter',
-        _,
-        {beamtalk_string, <<"Receiver must be an AtomicCounter instance">>},
-        beamtalk_atomic_counter:incrementBy(Malformed, 5)
-    ).
 
 %%% ============================================================================
 %%% decrement/1
@@ -186,9 +166,6 @@ decrement_returns_new_value_test() ->
         ?assertEqual(-2, beamtalk_atomic_counter:decrement(C))
     end).
 
-decrement_type_error_test() ->
-    ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:decrement(not_a_counter)).
-
 %%% ============================================================================
 %%% decrementBy/2
 %%% ============================================================================
@@ -199,27 +176,10 @@ decrementBy_returns_new_value_test() ->
         ?assertEqual(-8, beamtalk_atomic_counter:decrementBy(C, 5))
     end).
 
-decrementBy_type_error_receiver_test() ->
-    ?assertBtError(
-        type_error, 'AtomicCounter', beamtalk_atomic_counter:decrementBy(not_a_counter, 3)
-    ).
-
 decrementBy_type_error_non_integer_test() ->
     with_counter(bt_ac_test_decrby_type, fun(C) ->
         ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:decrementBy(C, 1.5))
     end).
-
-decrementBy_malformed_receiver_is_receiver_error_test() ->
-    %% A map tagged AtomicCounter but missing `table` is a bad receiver, not a bad argument.
-    %% Must raise receiver type_error with hint about receiver, not argument.
-    Malformed = #{'$beamtalk_class' => 'AtomicCounter'},
-    ?assertBtErrorHint(
-        type_error,
-        'AtomicCounter',
-        _,
-        {beamtalk_string, <<"Receiver must be an AtomicCounter instance">>},
-        beamtalk_atomic_counter:decrementBy(Malformed, 3)
-    ).
 
 %%% ============================================================================
 %%% value/1
@@ -227,13 +187,10 @@ decrementBy_malformed_receiver_is_receiver_error_test() ->
 
 value_returns_current_test() ->
     with_counter(bt_ac_test_value, fun(C) ->
-        ?assertEqual(0, beamtalk_atomic_counter:value(C)),
+        ?assertEqual(0, beamtalk_atomic_counter:readValue(C)),
         beamtalk_atomic_counter:increment(C),
-        ?assertEqual(1, beamtalk_atomic_counter:value(C))
+        ?assertEqual(1, beamtalk_atomic_counter:readValue(C))
     end).
-
-value_type_error_test() ->
-    ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:value(not_a_counter)).
 
 %%% ============================================================================
 %%% reset/1
@@ -243,11 +200,8 @@ reset_sets_to_zero_test() ->
     with_counter(bt_ac_test_reset, fun(C) ->
         beamtalk_atomic_counter:incrementBy(C, 10),
         ?assertEqual(nil, beamtalk_atomic_counter:reset(C)),
-        ?assertEqual(0, beamtalk_atomic_counter:value(C))
+        ?assertEqual(0, beamtalk_atomic_counter:readValue(C))
     end).
-
-reset_type_error_test() ->
-    ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:reset(not_a_counter)).
 
 %%% ============================================================================
 %%% delete/1
@@ -262,9 +216,6 @@ delete_destroys_table_test() ->
     C = beamtalk_atomic_counter:new(bt_ac_test_delete),
     ?assertEqual(nil, beamtalk_atomic_counter:delete(C)),
     ?assertEqual(undefined, ets:whereis(bt_ac_test_delete)).
-
-delete_type_error_test() ->
-    ?assertBtError(type_error, 'AtomicCounter', beamtalk_atomic_counter:delete(not_a_counter)).
 
 delete_stale_counter_test() ->
     (try
@@ -334,7 +285,7 @@ stale_counter_value_test() ->
     end),
     C = beamtalk_atomic_counter:new(bt_ac_test_stale_value),
     ets:delete(bt_ac_test_stale_value),
-    ?assertBtError(stale_counter, 'AtomicCounter', beamtalk_atomic_counter:value(C)).
+    ?assertBtError(stale_counter, 'AtomicCounter', beamtalk_atomic_counter:readValue(C)).
 
 stale_counter_decrement_test() ->
     (try
@@ -411,7 +362,7 @@ concurrent_increment_test() ->
             end,
             Pids
         ),
-        ?assertEqual(Expected, beamtalk_atomic_counter:value(C))
+        ?assertEqual(Expected, beamtalk_atomic_counter:readValue(C))
     after
         (try
             ets:delete(bt_ac_test_concurrent)

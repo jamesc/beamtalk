@@ -111,9 +111,7 @@ instance always returns the same value.
 -spec next(t()) -> float().
 next(#{state := State0}) ->
     {Value, _State1} = rand:uniform_s(State0),
-    Value;
-next(_) ->
-    beamtalk_error:raise_type_error('Random', 'next', <<"Receiver must be a Random instance">>).
+    Value.
 
 -doc """
 Return a random integer between 1 and Max from instance state.
@@ -129,11 +127,7 @@ nextInteger(#{state := _}, Max) when is_integer(Max) ->
         'Random', 'nextInteger:', <<"Argument must be a positive Integer">>
     );
 nextInteger(#{state := _}, _) ->
-    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>);
-nextInteger(_, _) ->
-    beamtalk_error:raise_type_error(
-        'Random', 'nextInteger:', <<"Receiver must be a Random instance">>
-    ).
+    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>).
 
 %%% ============================================================================
 %%% Collection Integration
@@ -145,8 +139,13 @@ Used by List atRandom and Tuple atRandom.
 """.
 -spec 'atRandom'(list() | tuple()) -> term().
 'atRandom'([]) ->
-    beamtalk_error:raise_type_error(
-        'List', 'atRandom', <<"Cannot select random element from empty collection">>
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            empty_collection,
+            'List',
+            'atRandom',
+            <<"Cannot select random element from empty collection">>
+        )
     );
 'atRandom'(List) when is_list(List) ->
     Len = length(List),
@@ -156,8 +155,13 @@ Used by List atRandom and Tuple atRandom.
     Index = rand:uniform(tuple_size(Tuple)),
     element(Index, Tuple);
 'atRandom'(Tuple) when is_tuple(Tuple) ->
-    beamtalk_error:raise_type_error(
-        'Tuple', 'atRandom', <<"Cannot select random element from empty collection">>
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            empty_collection,
+            'Tuple',
+            'atRandom',
+            <<"Cannot select random element from empty collection">>
+        )
     ).
 
 %%% ============================================================================

@@ -169,10 +169,10 @@ TestCase subclass: TupleTest
 
   testAtOutOfRangeRaises =>
     t := {#a, #b, #c}
-    self should: [t at: 0] raise: #does_not_understand
-    self should: [t at: 4] raise: #does_not_understand
-    self should: [self tupleAt: t index: 4] raise: #does_not_understand
-    self should: [(Tuple new) at: 1] raise: #does_not_understand
+    self should: [t at: 0] raise: #index_out_of_bounds
+    self should: [t at: 4] raise: #index_out_of_bounds
+    self should: [self tupleAt: t index: 4] raise: #index_out_of_bounds
+    self should: [(Tuple new) at: 1] raise: #index_out_of_bounds
 
   testAtNonIntegerRaises =>
     t := {#a, #b, #c}
@@ -194,7 +194,9 @@ TestCase subclass: TupleTest
     viaMethod := [:tup :i | tup at: i]
     viaHelper := [:tup :i | Erlang beamtalk_tuple at: tup idx: i]
     #({#a, #b, #c}, {}) do: [:t |
-      #(-1, 0, 1, 2, 3, 4, 1.0, #a, nil) do: [:i |
+      // Integer indexes only: a non-Integer index is rejected by the generated
+      // argument check (ADR 0160) before either path, and the helper has no clause for it.
+      #(-1, 0, 1, 2, 3, 4) do: [:i |
         self
           assert: (self outcomeOf: [viaMethod value: t value: i])
           equals: (self outcomeOf: [viaHelper value: t value: i])

@@ -53,8 +53,6 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     writeBinary/2,
     appendBinary/2,
     lines/1,
-    'open:do:'/2,
-    'open:mode:'/2,
     open/3,
     isDirectory/1,
     isFile/1,
@@ -70,7 +68,6 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     'tempDirectory'/0,
     'openHandles'/0
 ]).
--export([handle_lines/1, handle_has_method/1]).
 
 %% Shared with beamtalk_file_handle for its error details (BT-4229).
 -export([text_detail/1]).
@@ -83,7 +80,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -ifdef(TEST).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
 %% provoked portably from a test that may run as root.
--export([file_error/5]).
+-export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -105,13 +102,8 @@ Returns true if the file exists, false otherwise.
 Does not raise errors (returns false for non-existent paths or non-binary input).
 """.
 -spec exists(beamtalk_string:t() | binary()) -> boolean().
-exists({beamtalk_string, Path}) when is_binary(Path) ->
-    filelib:is_regular(unicode:characters_to_list(Path));
-%% BT-4173: bare-binary paths/contents forward to the String clause —
-%% paths and I/O payloads are bytes, so both spellings stay valid.
-exists(Path) when is_binary(Path) -> exists({beamtalk_string, Path});
-exists(_) ->
-    false.
+exists(Path) ->
+    isFile(Path).
 
 -doc """
 Read entire file contents as a String.
@@ -120,7 +112,8 @@ Returns a Result ok map with the file contents as a binary (String), or a
 Result error map if the file cannot be read.
 """.
 -spec readAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-readAll({beamtalk_string, Path}) when is_binary(Path) ->
+readAll(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readAll:', ?PATH_HINT),
     case file:read_file(unicode:characters_to_list(Path)) of
         {ok, Contents} ->
             %% BT-4170: this is File's native text boundary — contents are
@@ -147,11 +140,7 @@ readAll({beamtalk_string, Path}) when is_binary(Path) ->
             file_error_result(
                 'readAll:', path_detail(Path), Reason, read_failures(), undefined
             )
-    end;
-readAll(Path) ->
-    readAll(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'readAll:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Write string contents to a file.
@@ -186,7 +175,8 @@ Result error map if the file cannot be read. Unlike readAll:, this
 does not assume the contents are a UTF-8 string.
 """.
 -spec readBinary(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-readBinary({beamtalk_string, Path}) when is_binary(Path) ->
+readBinary(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readBinary:', ?PATH_HINT),
     case file:read_file(unicode:characters_to_list(Path)) of
         {ok, Contents} ->
             beamtalk_result:from_tagged_tuple({ok, Contents});
@@ -194,11 +184,7 @@ readBinary({beamtalk_string, Path}) when is_binary(Path) ->
             file_error_result(
                 'readBinary:', path_detail(Path), Reason, read_failures(), undefined
             )
-    end;
-readBinary(Path) ->
-    readBinary(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'readBinary:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Normalize `writeBinary:`/`appendBinary:` contents to raw bytes (BT-4170).
@@ -281,21 +267,6 @@ write_with_mode(Selector, Path, Contents, Modes) ->
             )
     end.
 
--doc "Check if FileHandle responds to the given selector.".
--spec handle_has_method(atom()) -> boolean().
-handle_has_method('lines') -> true;
-handle_has_method('read:') -> true;
-handle_has_method('readAll') -> true;
-handle_has_method('write:') -> true;
-handle_has_method('writeLine:') -> true;
-handle_has_method('position') -> true;
-handle_has_method('seek:') -> true;
-handle_has_method('flush') -> true;
-handle_has_method('sync') -> true;
-handle_has_method('close') -> true;
-handle_has_method('isOpen') -> true;
-handle_has_method(_) -> false.
-
 %%% ============================================================================
 %%% File Streaming
 %%% ============================================================================
@@ -312,7 +283,8 @@ Cross-process constraint: file-backed Streams must be consumed by the same
 process that created them (BEAM file handles are process-local).
 """.
 -spec lines(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-lines({beamtalk_string, Path}) when is_binary(Path) ->
+lines(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'lines:', ?PATH_HINT),
     case file:open(unicode:characters_to_list(Path), [read, binary]) of
         {ok, Fd} ->
             beamtalk_result:from_tagged_tuple({ok, make_line_stream(Fd, Path)});
@@ -320,9 +292,7 @@ lines({beamtalk_string, Path}) when is_binary(Path) ->
             file_error_result(
                 'lines:', path_detail(Path), Reason, read_failures(), undefined
             )
-    end;
-lines(Path) ->
-    lines({beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'lines:', ?PATH_HINT)}).
+    end.
 
 -doc """
 Block-scoped file handle management.
@@ -684,20 +654,19 @@ check_regular(PathStr, Selector, Path) ->
         false ->
             ok;
         true ->
-            Error0 = beamtalk_error:new(io_error, 'File'),
-            Error1 = beamtalk_error:with_selector(Error0, Selector),
-            Error2 = beamtalk_error:with_message(
-                Error1, <<"FileHandle path is not a regular file">>
+            Error0 = beamtalk_error:new(
+                io_error,
+                'File',
+                Selector,
+                <<
+                    "File handles are for regular files; a directory, FIFO or device "
+                    "cannot be read to end-of-file"
+                >>
             ),
-            Error3 = beamtalk_error:with_details(Error2, path_detail(Path)),
-            {error,
-                beamtalk_error:with_hint(
-                    Error3,
-                    <<
-                        "File handles are for regular files; a directory, FIFO or device "
-                        "cannot be read to end-of-file"
-                    >>
-                )}
+            Error1 = beamtalk_error:with_message(
+                Error0, <<"FileHandle path is not a regular file">>
+            ),
+            {error, beamtalk_error:with_details(Error1, path_detail(Path))}
     end.
 
 -doc "Create missing parent directories for write-capable modes only.".
@@ -813,7 +782,8 @@ Create a directory. Returns a Result error if the parent does not exist.
 Returns a Result ok map on success, Result error map on failure.
 """.
 -spec mkdir(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-mkdir({beamtalk_string, Path}) when is_binary(Path) ->
+mkdir(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'mkdir:', ?PATH_HINT),
     case file:make_dir(unicode:characters_to_list(Path)) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
@@ -829,9 +799,7 @@ mkdir({beamtalk_string, Path}) when is_binary(Path) ->
                 ],
                 undefined
             )
-    end;
-mkdir(Path) ->
-    mkdir({beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'mkdir:', ?PATH_HINT)}).
+    end.
 
 -doc """
 Create a directory and all missing parent directories.
@@ -839,7 +807,8 @@ Create a directory and all missing parent directories.
 Returns a Result ok map on success, Result error map on failure.
 """.
 -spec mkdirAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-mkdirAll({beamtalk_string, Path}) when is_binary(Path) ->
+mkdirAll(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'mkdirAll:', ?PATH_HINT),
     %% filelib:ensure_path/1 creates the full path including the final component
     case filelib:ensure_path(unicode:characters_to_list(Path)) of
         ok ->
@@ -852,11 +821,7 @@ mkdirAll({beamtalk_string, Path}) when is_binary(Path) ->
                 [{eacces, permission_denied, <<"Check directory permissions">>}],
                 undefined
             )
-    end;
-mkdirAll(Path) ->
-    mkdirAll(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'mkdirAll:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 List entries in a directory as a List (Beamtalk array) of Strings.
@@ -865,7 +830,8 @@ Returns only entry names (not full paths). Returns a Result error map
 if the directory does not exist or cannot be read.
 """.
 -spec listDirectory(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-listDirectory({beamtalk_string, Path}) when is_binary(Path) ->
+listDirectory(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'listDirectory:', ?PATH_HINT),
     PathStr = unicode:characters_to_list(Path),
     %% Check for regular file first: file:list_dir/1 returns different
     %% error codes on different OSes when given a file path. By checking
@@ -902,11 +868,7 @@ listDirectory({beamtalk_string, Path}) when is_binary(Path) ->
                         undefined
                     )
             end
-    end;
-listDirectory(Path) ->
-    listDirectory(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'listDirectory:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Delete a file or empty directory.
@@ -917,7 +879,8 @@ file:delete/1 returns {error, eperm} for directories on Linux
 (not {error, eisdir} as documented in some OTP versions).
 """.
 -spec delete(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-delete({beamtalk_string, Path}) when is_binary(Path) ->
+delete(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'delete:', ?PATH_HINT),
     PathStr = unicode:characters_to_list(Path),
     case filelib:is_dir(PathStr) of
         true ->
@@ -957,11 +920,7 @@ delete({beamtalk_string, Path}) when is_binary(Path) ->
                         undefined
                     )
             end
-    end;
-delete(Path) ->
-    delete(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'delete:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Recursively delete a directory tree.
@@ -969,7 +928,8 @@ Recursively delete a directory tree.
 Returns a Result ok map on success, Result error map on failure.
 """.
 -spec deleteAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-deleteAll({beamtalk_string, Path}) when is_binary(Path) ->
+deleteAll(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'deleteAll:', ?PATH_HINT),
     case file:del_dir_r(unicode:characters_to_list(Path)) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
@@ -984,11 +944,7 @@ deleteAll({beamtalk_string, Path}) when is_binary(Path) ->
                 ],
                 undefined
             )
-    end;
-deleteAll(Path) ->
-    deleteAll(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'deleteAll:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Rename or move a file or directory.
@@ -1029,7 +985,8 @@ Resolve a relative path to its absolute path.
 Returns a Result ok map with the absolute path as a String.
 """.
 -spec absolutePath(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-absolutePath({beamtalk_string, Path}) when is_binary(Path) ->
+absolutePath(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'absolutePath:', ?PATH_HINT),
     PathList = unicode:characters_to_list(Path),
     case filename:pathtype(PathList) of
         absolute ->
@@ -1044,11 +1001,7 @@ absolutePath({beamtalk_string, Path}) when is_binary(Path) ->
                         unicode:characters_to_binary(AbsPath)
                     )}
             )
-    end;
-absolutePath(Path) ->
-    absolutePath(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'absolutePath:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Get the last modification time of a file.
@@ -1057,7 +1010,8 @@ Returns a Result ok map with a DateTime on success, or a Result error map
 if the file does not exist.
 """.
 -spec lastModified(beamtalk_string:t() | binary()) -> beamtalk_result:t().
-lastModified({beamtalk_string, Path}) when is_binary(Path) ->
+lastModified(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'lastModified:', ?PATH_HINT),
     case filelib:last_modified(unicode:characters_to_list(Path)) of
         0 ->
             Error0 = beamtalk_error:new(
@@ -1077,11 +1031,7 @@ lastModified({beamtalk_string, Path}) when is_binary(Path) ->
                 end,
             DT = beamtalk_datetime:year(Y, Mo, D, H, Mi, S),
             beamtalk_result:from_tagged_tuple({ok, DT})
-    end;
-lastModified(Path) ->
-    lastModified(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Path, 'File', 'lastModified:', ?PATH_HINT)}
-    ).
+    end.
 
 -doc """
 Return the current working directory.
@@ -1094,13 +1044,10 @@ Returns the current working directory as a String (absolute path).
         {ok, Dir} ->
             beamtalk_primitive:string_from_binary(unicode:characters_to_binary(Dir));
         {error, Reason} ->
-            Error0 = beamtalk_error:new(io_error, 'File'),
-            Error1 = beamtalk_error:with_selector(Error0, 'cwd'),
-            Error2 = beamtalk_error:with_details(Error1, #{reason => Reason}),
-            Error3 = beamtalk_error:with_hint(
-                Error2, <<"Could not determine current working directory">>
+            Error0 = beamtalk_error:new(
+                io_error, 'File', 'cwd', <<"Could not determine current working directory">>
             ),
-            beamtalk_error:raise(Error3)
+            beamtalk_error:raise(beamtalk_error:with_details(Error0, #{reason => Reason}))
     end.
 
 -doc """
@@ -1117,28 +1064,16 @@ consistent contract across platforms.
 'tempDirectory'() ->
     %% Check standard environment variables, fall back to platform-appropriate temp dir
     Dir =
-        case os:getenv("TMPDIR") of
-            false ->
-                case os:getenv("TMP") of
-                    false ->
-                        case os:getenv("TEMP") of
-                            false ->
-                                case os:type() of
-                                    {win32, _} -> "C:\\Windows\\Temp";
-                                    _ -> "/tmp"
-                                end;
-                            V ->
-                                V
-                        end;
-                    V ->
-                        V
-                end;
-            V ->
-                V
+        case [V || Var <- ["TMPDIR", "TMP", "TEMP"], V <- [os:getenv(Var)], V =/= false] of
+            [First | _] -> First;
+            [] -> default_temp_dir(os:type())
         end,
     beamtalk_primitive:string_from_binary(
         unicode:characters_to_binary(strip_trailing_separator(Dir))
     ).
+
+default_temp_dir({win32, _}) -> "C:\\Windows\\Temp";
+default_temp_dir(_) -> "/tmp".
 
 %% Strips a single trailing `/` or `\` from Dir, leaving a root untouched:
 %% either a lone Unix root separator (e.g. `"/"`) or a Windows drive root
@@ -1242,8 +1177,6 @@ open(_Path, _Other) ->
             >>
         )
     ).
--spec handleLines(file_handle()) -> beamtalk_stream:t().
-handleLines(Handle) -> handle_lines(Handle).
 
 %%% ============================================================================
 %%% Internal Helpers
@@ -1256,16 +1189,14 @@ The Stream reads lines from the already-open file handle, so it is bounded by
 that handle's lifetime — the enclosing block for `open:do:` / `open:mode:do:`,
 or the caller's `close` for a handle from `open:mode:`.
 """.
--spec handle_lines(file_handle()) -> beamtalk_stream:t().
-handle_lines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
+-spec handleLines(file_handle()) -> beamtalk_stream:t().
+handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
     %% `lines` returns a Stream, not a Result, so a closed or
     %% write-only handle has to raise. Reading a write-only descriptor crashes
     %% the file_io_server, silently breaking every later write on the handle —
     %% and a closed one would surface only as a mysteriously empty stream.
     ok = beamtalk_file_handle:ensure_readable(Handle, 'lines'),
-    make_line_stream_from_fd(Fd);
-handle_lines(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'lines', <<"Expected a FileHandle">>).
+    make_line_stream_from_fd(Fd).
 
 %%% ============================================================================
 %%% Stream Generator Helpers
@@ -1297,20 +1228,21 @@ make_line_gen_no_close(Fd) ->
                 %% is only text when valid UTF-8. A stream has no per-element
                 %% error channel, so an invalid line raises `parse_error`
                 %% (naming `lines:`) at consumption time.
-                Stripped = strip_newline(Line),
+                Stripped = beamtalk_console:strip_eol(Line),
                 Tagged =
                     case beamtalk_binary:check_utf8(Stripped) of
                         {ok, Valid} ->
                             beamtalk_primitive:string_from_binary(Valid);
                         {error, Offset} ->
-                            Error0 = beamtalk_error:new(parse_error, 'File'),
-                            Error1 = beamtalk_error:with_selector(Error0, 'lines:'),
-                            Error2 = beamtalk_error:with_details(Error1, #{offset => Offset}),
-                            Error3 = beamtalk_error:with_hint(
-                                Error2,
+                            Error0 = beamtalk_error:new(
+                                parse_error,
+                                'File',
+                                'lines:',
                                 <<"File contains a line that is not valid UTF-8">>
                             ),
-                            beamtalk_error:raise(Error3)
+                            beamtalk_error:raise(
+                                beamtalk_error:with_details(Error0, #{offset => Offset})
+                            )
                     end,
                 {Tagged, make_line_gen_no_close(Fd)};
             eof ->
@@ -1321,21 +1253,4 @@ make_line_gen_no_close(Fd) ->
                 }),
                 done
         end
-    end.
-
--doc "Strip trailing newline (and \\r\\n) from a line read by file:read_line/1.".
--spec strip_newline(binary()) -> binary().
-strip_newline(<<>>) ->
-    <<>>;
-strip_newline(Line) when is_binary(Line) ->
-    case binary:last(Line) of
-        $\n ->
-            Trimmed = binary:part(Line, 0, byte_size(Line) - 1),
-            %% Also strip \r for Windows-style \r\n line endings
-            case byte_size(Trimmed) > 0 andalso binary:last(Trimmed) of
-                $\r -> binary:part(Trimmed, 0, byte_size(Trimmed) - 1);
-                _ -> Trimmed
-            end;
-        _ ->
-            Line
     end.

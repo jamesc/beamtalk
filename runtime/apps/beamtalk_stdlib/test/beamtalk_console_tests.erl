@@ -112,25 +112,45 @@ read_line_genuine_error_raises_io_error_test() ->
         ?assertBtError(io_error, beamtalk_console:readLine())
     end).
 
+read_line_answers_string_class_test() ->
+    %% BT-6389: `Console readLine class` is String, not Binary.
+    with_mock_gl(<<"hello\n">>, fun() ->
+        ?assertEqual('String', beamtalk_primitive:class_of(beamtalk_console:readLine()))
+    end).
+
+read_line_prompt_answers_string_class_test() ->
+    with_mock_gl(<<"hello\n">>, fun() ->
+        ?assertEqual(
+            'String', beamtalk_primitive:class_of(beamtalk_console:readLine(<<"? ">>))
+        )
+    end).
+
+read_line_invalid_utf8_raises_io_error_test() ->
+    with_mock_gl(<<255, 254, $\n>>, fun() ->
+        ?assertBtError(io_error, beamtalk_console:readLine())
+    end).
+
+str(Bin) -> {beamtalk_string, Bin}.
+
 read_line_binary_strips_lf_test() ->
     with_mock_gl(<<"hello\n">>, fun() ->
-        ?assertEqual(<<"hello">>, beamtalk_console:readLine())
+        ?assertEqual(str(<<"hello">>), beamtalk_console:readLine())
     end).
 
 read_line_binary_strips_crlf_test() ->
     with_mock_gl(<<"hello\r\n">>, fun() ->
-        ?assertEqual(<<"hello">>, beamtalk_console:readLine())
+        ?assertEqual(str(<<"hello">>), beamtalk_console:readLine())
     end).
 
 read_line_binary_no_newline_returns_as_is_test() ->
     with_mock_gl(<<"hello">>, fun() ->
-        ?assertEqual(<<"hello">>, beamtalk_console:readLine())
+        ?assertEqual(str(<<"hello">>), beamtalk_console:readLine())
     end).
 
 read_line_list_data_converted_to_binary_test() ->
     %% io:get_line/2 can return a codepoint list on some io servers.
     with_mock_gl("world\n", fun() ->
-        ?assertEqual(<<"world">>, beamtalk_console:readLine())
+        ?assertEqual(str(<<"world">>), beamtalk_console:readLine())
     end).
 
 read_line_exit_from_io_server_returns_nil_test() ->
@@ -150,12 +170,12 @@ read_line_with_prompt_eof_returns_nil_test() ->
 
 read_line_with_prompt_returns_stripped_line_test() ->
     with_mock_gl(<<"answer\n">>, fun() ->
-        ?assertEqual(<<"answer">>, beamtalk_console:readLine(<<"Prompt: ">>))
+        ?assertEqual(str(<<"answer">>), beamtalk_console:readLine(<<"Prompt: ">>))
     end).
 
 read_line_with_integer_prompt_renders_and_reads_test() ->
     with_mock_gl(<<"42\n">>, fun() ->
-        ?assertEqual(<<"42">>, beamtalk_console:readLine(42))
+        ?assertEqual(str(<<"42">>), beamtalk_console:readLine(42))
     end).
 
 %%% ============================================================================
@@ -164,7 +184,7 @@ read_line_with_integer_prompt_renders_and_reads_test() ->
 
 read_line_ffi_shim_returns_line_test() ->
     with_mock_gl(<<"input\n">>, fun() ->
-        ?assertEqual(<<"input">>, beamtalk_console:readLine(<<"? ">>))
+        ?assertEqual(str(<<"input">>), beamtalk_console:readLine(<<"? ">>))
     end).
 
 %%% ============================================================================

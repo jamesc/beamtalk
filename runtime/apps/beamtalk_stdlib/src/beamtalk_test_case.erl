@@ -28,16 +28,34 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     | {skip, atom(), binary()}.
 %% A test outcome with the milliseconds it took.
 -type timed_result() :: {test_outcome(), non_neg_integer()}.
+%% One test of a structured result (`structure_results/3`).
+-type structured_test() :: #{
+    name := atom(),
+    class := atom(),
+    status := pass | fail | skip,
+    error => binary(),
+    frames => [map()],
+    reason => binary(),
+    duration => float()
+}.
+%% A class's results as a map, for JSON encoding and `TestResult`.
+-type structured_result() :: #{
+    class := atom(),
+    total := non_neg_integer(),
+    passed := non_neg_integer(),
+    failed := non_neg_integer(),
+    skipped := non_neg_integer(),
+    duration := float(),
+    tests := [structured_test()]
+}.
 
 -export([
     should_raise/2,
     fail/1,
     skip/1,
-    run_all/1,
-    run_single/2,
     execute_tests/5,
-    run_all_structured/1,
-    run_single_structured/2,
+    run_timed/4,
+    summary_line/5,
     find_test_classes/0,
     test_class_selectors/1,
     class_test_plan/1,
@@ -48,7 +66,6 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     kill_with_runner/2,
     run_test_method_timed/5,
     structure_timed_results/3,
-    run_suite_lifecycle/5,
     structure_results/3,
     resolve_module/1,
     %% Exported for testing
@@ -58,7 +75,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 ]).
 
 %% FFI shims for (Erlang beamtalk_test_case) dispatch
--export([should/2, runAll/1, runClass/2, skipTest/1, suiteFixture/1]).
+-export([should/2, skipTest/1, suiteFixture/1]).
 
 -ifdef(TEST).
 %% Exported for testing stack trace formatting
@@ -201,185 +218,56 @@ Execute tests from class-side dispatch.
 Called from beamtalk_object_class handle_call via spawned process.
 Receives Selector (runAll | 'run:'), Args, ClassName, Module, and
 FlatMethods directly from gen_server state — no gen_server calls needed.
+This is the only `TestCase runAll` / `run:` implementation: class dispatch
+intercepts both selectors (`test_spawn`) and never enters their `.bt` bodies.
 """.
 -spec execute_tests(atom(), list(), atom(), atom(), map()) -> binary().
 execute_tests(runAll, _Args, ClassName, Module, FlatMethods) ->
-    TestMethods = discover_test_methods(FlatMethods),
-    case TestMethods of
+    case discover_test_methods(FlatMethods) of
         [] ->
             beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "No test methods found in ~ts", [ClassName]
-                )
+                io_lib:format("No test methods found in ~ts", [ClassName])
             );
-        _ ->
-            StartTime = erlang:monotonic_time(millisecond),
-            Timed = run_suite_lifecycle(
-                ClassName,
-                Module,
-                FlatMethods,
-                TestMethods,
-                fun(SuiteFixture) ->
-                    [
-                        run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
-                     || Method <- TestMethods
-                    ]
-                end
-            ),
-            EndTime = erlang:monotonic_time(millisecond),
-            Duration = (EndTime - StartTime) / 1000.0,
-            format_results(untimed(Timed), Duration)
+        TestMethods ->
+            format_run(run_timed(ClassName, Module, FlatMethods, TestMethods))
     end;
 execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
     case maps:is_key(TestMethodName, FlatMethods) of
         false ->
             beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "Method '~ts' not found in ~ts", [TestMethodName, ClassName]
-                )
+                io_lib:format("Method '~ts' not found in ~ts", [TestMethodName, ClassName])
             );
         true ->
-            StartTime = erlang:monotonic_time(millisecond),
-            Timed = run_suite_lifecycle(
-                ClassName,
-                Module,
-                FlatMethods,
-                [TestMethodName],
-                fun(SuiteFixture) ->
-                    [
-                        run_test_method_timed(
-                            ClassName, Module, TestMethodName, FlatMethods, SuiteFixture
-                        )
-                    ]
-                end
-            ),
-            EndTime = erlang:monotonic_time(millisecond),
-            Duration = (EndTime - StartTime) / 1000.0,
-            format_results(untimed(Timed), Duration)
+            format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
     end.
 
--doc """
-Run all test methods of a class, outside the class process (BIF fallback
-path). Tests are the class's own and inherited `test*` selectors, from
-`class_test_plan/1`.
-WARNING: May deadlock if called from within a class gen_server handle_call.
-Prefer execute_tests/5 which receives gen_server state directly and avoids
-any gen_server:call back to the class process.
-""".
--spec run_all(atom()) -> binary().
-run_all(ClassName) ->
-    case run_class_tests(ClassName, all) of
-        no_tests ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "No test methods found in ~ts", [ClassName]
-                )
-            );
-        {Timed, Duration} ->
-            format_results(untimed(Timed), Duration)
-    end.
-
--doc """
-Run a single test method (BIF fallback path), with the class's own and
-inherited setUp/tearDown and setUpOnce/tearDownOnce.
-WARNING: May deadlock if called from within a class gen_server handle_call.
-""".
--spec run_single(atom(), atom()) -> binary().
-run_single(ClassName, TestMethodName) when is_atom(TestMethodName) ->
-    {Timed, Duration} = run_class_tests(ClassName, TestMethodName),
+-spec format_run({[timed_result()], float()}) -> binary().
+format_run({Timed, Duration}) ->
     format_results(untimed(Timed), Duration).
 
 -doc """
-Run all tests for a class and return structured results.
-
-Returns a map with per-test results suitable for JSON encoding.
-Uses the BIF fallback path (safe outside gen_server); tests come from
-`class_test_plan/1`, so inherited ones are included.
+The one lifecycle block: run `TestMethods` of a class with the suite lifecycle
+(setUpOnce/tearDownOnce) and the per-test lifecycle (setUp, test, tearDown,
+collect), and time the whole run. Returns the timed outcomes and the elapsed
+seconds. Used by `execute_tests/5` and `beamtalk_test_runner`.
 """.
--spec run_all_structured(atom()) ->
-    #{
-        class := atom(),
-        total := non_neg_integer(),
-        passed := non_neg_integer(),
-        failed := non_neg_integer(),
-        skipped := non_neg_integer(),
-        duration := float(),
-        tests := [
-            #{
-                name := atom(),
-                class := atom(),
-                status := pass | fail | skip,
-                error => binary(),
-                frames => [map()],
-                reason => binary()
-            }
-        ]
-    }.
-run_all_structured(ClassName) ->
-    case run_class_tests(ClassName, all) of
-        no_tests ->
-            structure_results(ClassName, [], 0.0);
-        {Timed, Duration} ->
-            structure_timed_results(ClassName, Timed, Duration)
-    end.
-
--doc "Run a single test method and return structured results.".
--spec run_single_structured(atom(), atom()) ->
-    #{
-        class := atom(),
-        total := non_neg_integer(),
-        passed := non_neg_integer(),
-        failed := non_neg_integer(),
-        skipped := non_neg_integer(),
-        duration := float(),
-        tests := [
-            #{
-                name := atom(),
-                class := atom(),
-                status := pass | fail | skip,
-                error => binary(),
-                frames => [map()],
-                reason => binary()
-            }
-        ]
-    }.
-run_single_structured(ClassName, TestMethodName) when is_atom(TestMethodName) ->
-    {Timed, Duration} = run_class_tests(ClassName, TestMethodName),
-    structure_timed_results(ClassName, Timed, Duration).
-
--doc """
-Shared body of the BIF-fallback entry points: run every test of the class
-(`all`) or one named method, with the suite and per-test lifecycle, and time
-it. Returns `no_tests` when `all` finds no test methods.
-""".
--spec run_class_tests(atom(), all | atom()) -> no_tests | {[timed_result()], float()}.
-run_class_tests(ClassName, Which) ->
-    {AllTests, FlatMethods, Module} = class_test_plan(ClassName),
-    TestMethods =
-        case Which of
-            all -> AllTests;
-            MethodName -> [MethodName]
-        end,
-    case TestMethods of
-        [] ->
-            no_tests;
-        _ ->
-            StartTime = erlang:monotonic_time(millisecond),
-            Timed = run_suite_lifecycle(
-                ClassName,
-                Module,
-                FlatMethods,
-                TestMethods,
-                fun(SuiteFixture) ->
-                    [
-                        run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
-                     || Method <- TestMethods
-                    ]
-                end
-            ),
-            EndTime = erlang:monotonic_time(millisecond),
-            {Timed, (EndTime - StartTime) / 1000.0}
-    end.
+-spec run_timed(atom(), atom(), map(), [atom()]) -> {[timed_result()], float()}.
+run_timed(ClassName, Module, FlatMethods, TestMethods) ->
+    StartTime = erlang:monotonic_time(millisecond),
+    Timed = run_suite_lifecycle(
+        ClassName,
+        Module,
+        FlatMethods,
+        TestMethods,
+        fun(SuiteFixture) ->
+            [
+                run_test_method_timed(ClassName, Module, Method, FlatMethods, SuiteFixture)
+             || Method <- TestMethods
+            ]
+        end
+    ),
+    EndTime = erlang:monotonic_time(millisecond),
+    {Timed, (EndTime - StartTime) / 1000.0}.
 
 -doc """
 The single answer to "which tests does this class have" outside the class
@@ -393,8 +281,7 @@ process (BT-3786): `{TestMethods, FlatMethods, Module}`.
   deadlock-safe `beamtalk_object_class:module_name_safe/1`; for a class that
   is not registered it falls back to `resolve_module/1`'s naming convention.
 
-Used by `run_all/1`, `run_single/2`, `run_all_structured/1`,
-`run_single_structured/2` and `beamtalk_test_runner`.
+Used by `beamtalk_test_runner`.
 """.
 -spec class_test_plan(atom()) -> {[atom()], map(), atom()}.
 class_test_plan(ClassName) ->
@@ -455,8 +342,11 @@ test_class_selectors(ClassName) ->
 -doc """
 Decode a BEAM error term into a human-readable binary message.
 
-Translates common Erlang error shapes and Beamtalk wrappers into
-readable messages instead of raw ~p formatting.
+Beamtalk wrappers read as their own message. Every raw Erlang error
+`beamtalk_exception_handler:wrap_raw/1` can classify takes its message, so a
+test failure reads the same as `e messageText` inside `on:do:`. Only the shapes
+`wrap_raw/1` has no message for stay here: `badfun`, `undef`, and any other
+term, which print as themselves.
 """.
 -spec decode_beam_error(term()) -> binary().
 decode_beam_error({future_rejected, Inner}) ->
@@ -475,45 +365,17 @@ decode_beam_error(#{class := 'Exception', error := #beamtalk_error{message = Msg
     beamtalk_text:to_binary(Msg);
 decode_beam_error(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{message = Msg}}) ->
     beamtalk_text:to_binary(Msg);
-%% BT-5213: the raw term a String or Symbol ordering raises for a wrong-kind
-%% argument reads as the structured `type_error` wrap_raw/2 builds from it.
-decode_beam_error({?BT_ORDERING_TYPE_ERROR_TAG, _, _, _} = Reason) ->
-    decode_beam_error(beamtalk_exception_handler:wrap_raw(Reason));
-decode_beam_error({badkey, Key}) ->
-    <<"key ", (beamtalk_primitive:print_string(Key))/binary, " not found in dictionary">>;
-decode_beam_error({badmap, Map}) ->
-    <<(beamtalk_primitive:print_string(Map))/binary, " is not a map">>;
-decode_beam_error({badmatch, Value}) ->
-    <<"no match of right-hand side value ", (beamtalk_primitive:print_string(Value))/binary>>;
-decode_beam_error({case_clause, Value}) ->
-    <<"no case clause matched ", (beamtalk_primitive:print_string(Value))/binary>>;
-decode_beam_error({try_clause, Value}) ->
-    <<"no try clause matched ", (beamtalk_primitive:print_string(Value))/binary>>;
-decode_beam_error(function_clause) ->
-    <<"no matching function clause">>;
-decode_beam_error(if_clause) ->
-    <<"no true branch in conditional">>;
-decode_beam_error({badarity, {Fun, Args}}) when is_function(Fun), is_list(Args) ->
-    {arity, Expected} = erlang:fun_info(Fun, arity),
-    beamtalk_error:chars_to_binary(
-        io_lib:format("function expects ~tp arguments but was called with ~tp", [
-            Expected, length(Args)
-        ])
-    );
 decode_beam_error({badfun, Term}) ->
     <<(beamtalk_primitive:print_string(Term))/binary, " is not a function">>;
-decode_beam_error(badarg) ->
-    <<"bad argument">>;
-decode_beam_error(badarith) ->
-    <<"bad arithmetic operation">>;
 decode_beam_error(undef) ->
     <<"undefined function">>;
-decode_beam_error(noproc) ->
-    <<"no such process or port">>;
-decode_beam_error(timeout) ->
-    <<"operation timed out">>;
-decode_beam_error(Other) ->
-    beamtalk_primitive:print_string(Other).
+decode_beam_error(Reason) ->
+    case beamtalk_exception_handler:wrap_raw(Reason) of
+        #{error := #beamtalk_error{kind = runtime_error}} ->
+            beamtalk_primitive:print_string(Reason);
+        Wrapped ->
+            decode_beam_error(Wrapped)
+    end.
 
 -type trace_entry() :: {
     Rendered :: binary(),
@@ -1452,54 +1314,38 @@ run_teardown_once(Module, Fixture, true) ->
 run_teardown_once(_Module, _Fixture, false) ->
     ok.
 
--doc "Format test results for REPL display.".
--spec format_results(
-    [
-        {pass, atom()}
-        | {fail, atom(), binary()}
-        | {fail, atom(), binary(), [map()]}
-        | {skip, atom(), binary()}
-    ],
-    float()
+-doc """
+The one summary line: `N tests, P passed[, S skipped][, F failed] (D.Ds)`.
+Shared by the REPL string (`format_results/2`) and `TestResult summary`
+(`beamtalk_test_runner:result_summary/1`).
+""".
+-spec summary_line(
+    non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), number()
 ) -> binary().
+summary_line(Total, Passed, Skipped, Failed, Duration) ->
+    Parts =
+        [io_lib:format("~tp tests", [Total]), io_lib:format("~tp passed", [Passed])] ++
+            [io_lib:format("~tp skipped", [Skipped]) || Skipped > 0] ++
+            [io_lib:format("~tp failed", [Failed]) || Failed > 0],
+    beamtalk_error:chars_to_binary(
+        io_lib:format("~ts (~.1fs)", [lists:join(", ", Parts), Duration])
+    ).
+
+-doc "Format test results for REPL display.".
+-spec format_results([test_outcome()], float()) -> binary().
 format_results(Results, Duration) ->
     Total = length(Results),
     Passed = length([ok || {pass, _} <- Results]),
     Skipped = length([ok || {skip, _, _} <- Results]),
     Failed = Total - Passed - Skipped,
-    IoList =
-        case {Failed, Skipped} of
-            {0, 0} ->
-                io_lib:format(
-                    "~p tests, ~p passed (~.1fs)", [Total, Passed, Duration]
-                );
-            {0, _} ->
-                io_lib:format(
-                    "~p tests, ~p passed, ~p skipped (~.1fs)",
-                    [Total, Passed, Skipped, Duration]
-                );
-            {_, 0} ->
-                Summary = io_lib:format(
-                    "~p tests, ~p passed, ~p failed (~.1fs)",
-                    [Total, Passed, Failed, Duration]
-                ),
-                Failures = [
-                    io_lib:format("  FAIL: ~s\n    ~s\n", [M, Msg])
-                 || {M, Msg} <- failures(Results)
-                ],
-                [Summary, "\n\n" | Failures];
-            _ ->
-                Summary = io_lib:format(
-                    "~p tests, ~p passed, ~p skipped, ~p failed (~.1fs)",
-                    [Total, Passed, Skipped, Failed, Duration]
-                ),
-                Failures = [
-                    io_lib:format("  FAIL: ~s\n    ~s\n", [M, Msg])
-                 || {M, Msg} <- failures(Results)
-                ],
-                [Summary, "\n\n" | Failures]
-        end,
-    unicode:characters_to_binary(IoList).
+    Summary = summary_line(Total, Passed, Skipped, Failed, Duration),
+    case failures(Results) of
+        [] ->
+            Summary;
+        Failed0 ->
+            Lines = [io_lib:format("  FAIL: ~s\n    ~s\n", [M, Msg]) || {M, Msg} <- Failed0],
+            unicode:characters_to_binary([Summary, "\n\n" | Lines])
+    end.
 
 -doc "Failed results as `{Name, Message}`, whether or not they carry frames.".
 -spec failures(list()) -> [{atom(), binary()}].
@@ -1517,7 +1363,7 @@ failures(Results) ->
 Like structure_results/3 for timed results: each test entry also carries
 `duration`, in seconds (BT-6080), which the slowest-test summary reads.
 """.
--spec structure_timed_results(atom(), [timed_result()], float()) -> map().
+-spec structure_timed_results(atom(), [timed_result()], float()) -> structured_result().
 structure_timed_results(ClassName, Timed, Duration) ->
     #{tests := Tests} = Structured = structure_results(ClassName, untimed(Timed), Duration),
     Durations = [Ms / 1000.0 || {_Result, Ms} <- Timed],
@@ -1529,34 +1375,7 @@ structure_timed_results(ClassName, Timed, Duration) ->
     }.
 
 -doc "Convert raw test results to structured map.".
--spec structure_results(
-    atom(),
-    [
-        {pass, atom()}
-        | {fail, atom(), binary()}
-        | {fail, atom(), binary(), [map()]}
-        | {skip, atom(), binary()}
-    ],
-    float()
-) ->
-    #{
-        class := atom(),
-        total := non_neg_integer(),
-        passed := non_neg_integer(),
-        failed := non_neg_integer(),
-        skipped := non_neg_integer(),
-        duration := float(),
-        tests := [
-            #{
-                name := atom(),
-                class := atom(),
-                status := pass | fail | skip,
-                error => binary(),
-                frames => [map()],
-                reason => binary()
-            }
-        ]
-    }.
+-spec structure_results(atom(), [test_outcome()], float()) -> structured_result().
 structure_results(ClassName, Results, Duration) ->
     Total = length(Results),
     Passed = length([ok || {pass, _} <- Results]),
@@ -1637,13 +1456,6 @@ spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) -
 %% should:raise: → should/2
 should(Block, ErrorKind) -> should_raise(Block, ErrorKind).
 
-%% runAll: → runAll/1 (ClassSelf tuple → extract class name → run_all/1)
-runAll(ClassRef) -> ffi_string(run_all(ffi_extract_class_name(ClassRef))).
-
-%% runClass:withTest: → runClass/2 (ClassSelf tuple + test name → run_single/2)
-runClass(ClassRef, TestName) ->
-    ffi_string(run_single(ffi_extract_class_name(ClassRef), TestName)).
-
 %% The Beamtalk methods declare `-> String` (BT-4308), and a String is the
 %% tagged `{beamtalk_string, Bin}` at run time, not a raw binary.
 ffi_string(Bin) when is_binary(Bin) -> {beamtalk_string, Bin}.
@@ -1667,31 +1479,3 @@ suiteFixture(Self) when is_map(Self) ->
     maps:get(suiteFixture, Self, nil);
 suiteFixture(_Self) ->
     nil.
-
-%% Extract the bare class name atom from a class object `{'$beamtalk_class',
-%% Name, Pid}` (ADR 0158 D2): the name is element 2.
--spec ffi_extract_class_name(beamtalk_class_object:class_object() | term()) -> atom().
-ffi_extract_class_name({?BT_CLASS_OBJECT_TAG, ClassName, _Pid} = ClassRef) when
-    is_atom(ClassName)
-->
-    %% A class object names its class, but the runner works from the class's
-    %% compiled module: refuse a name that is neither registered nor loadable.
-    Module = resolve_module(ClassName),
-    case
-        beamtalk_class_registry:whereis_class(ClassName) =/= undefined orelse
-            code:is_loaded(Module) =/= false orelse
-            element(1, code:ensure_loaded(Module)) =:= module
-    of
-        true -> ClassName;
-        false -> ffi_unknown_class(ClassRef)
-    end;
-ffi_extract_class_name(ClassRef) ->
-    ffi_unknown_class(ClassRef).
-
--spec ffi_unknown_class(term()) -> no_return().
-ffi_unknown_class(ClassRef) ->
-    Err0 = beamtalk_error:new(does_not_understand, 'TestCase'),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("Unknown TestCase class: ~tp", [ClassRef])
-    ),
-    beamtalk_error:raise(beamtalk_error:with_message(Err0, Msg)).

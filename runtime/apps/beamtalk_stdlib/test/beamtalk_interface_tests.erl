@@ -37,31 +37,6 @@ version_matches_app_vsn_when_loaded_test() ->
         _ -> ?assertEqual({beamtalk_string, <<"unknown">>}, Result)
     end.
 
-dispatch_version_matches_app_vsn_when_loaded_test() ->
-    _ = application:load(beamtalk_runtime),
-    Result = beamtalk_interface:dispatch(
-        version, [], beamtalk_test_repl:fake_self(beamtalk, self())
-    ),
-    case application:get_key(beamtalk_runtime, vsn) of
-        {ok, Vsn} -> ?assertEqual({beamtalk_string, list_to_binary(Vsn)}, Result);
-        _ -> ?assertEqual({beamtalk_string, <<"unknown">>}, Result)
-    end.
-
-dispatch_version_returns_string_test() ->
-    ?assertMatch(
-        {beamtalk_string, _},
-        beamtalk_interface:dispatch(version, [], beamtalk_test_repl:fake_self(beamtalk, self()))
-    ).
-
-dispatch_unknown_selector_raises_dnu_test() ->
-    ?assertBtError(
-        does_not_understand,
-        'Beamtalk',
-        beamtalk_interface:dispatch(
-            noSuchSelectorXyz, [], beamtalk_test_repl:fake_self(beamtalk, self())
-        )
-    ).
-
 %%% ============================================================================
 %%% Live registry tests
 %%%
@@ -219,21 +194,13 @@ live_registry_test_() ->
                     ?assertNotEqual(nomatch, binary:match(H, <<"name">>))
                 end},
             {"dispatch help: routes to handle_help", fun() ->
-                {beamtalk_string, H} = beamtalk_interface:dispatch(
-                    'help:', ['Integer'], beamtalk_test_repl:fake_self(beamtalk, self())
-                )
+                {beamtalk_string, H} = beamtalk_interface:help('Integer')
             end},
             {"dispatch help:selector: routes to handle_help_selector", fun() ->
-                {beamtalk_string, H} = beamtalk_interface:dispatch(
-                    'help:selector:',
-                    ['Integer', '+'],
-                    beamtalk_test_repl:fake_self(beamtalk, self())
-                )
+                {beamtalk_string, H} = beamtalk_interface:help('Integer', '+')
             end},
             {"dispatch erlangHelp: routes through", fun() ->
-                {beamtalk_string, H} = beamtalk_interface:dispatch(
-                    'erlangHelp:', [<<"lists">>], beamtalk_test_repl:fake_self(beamtalk, self())
-                )
+                {beamtalk_string, H} = beamtalk_interface:erlangHelp(<<"lists">>)
             end},
             {"erlangHelp: on a known module returns docs", fun() ->
                 ?assertMatch(
@@ -273,33 +240,19 @@ live_registry_test_() ->
             {"erlangHelp:selector: non-binary module raises type_error", fun() ->
                 ?assertBtError(type_error, beamtalk_interface:erlangHelp(123, <<"reverse">>))
             end},
-            {"findSendersIn on real source returns a list", fun() ->
-                R = beamtalk_method_source_scan:findSendersIn(
-                    <<"self foo: 1. self foo: 2">>, 'foo:'
-                ),
-                ?assert(is_list(R))
-            end},
             {"dispatch allClasses routes to allClasses/0", fun() ->
-                R = beamtalk_interface:dispatch(
-                    allClasses, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                R = beamtalk_interface:allClasses(),
                 ?assert(is_list(R)),
                 ?assert(length(R) > 0)
             end},
             {"dispatch classNamed: routes to handle_class_named", fun() ->
                 ?assertMatch(
                     {?BT_CLASS_OBJECT_TAG, 'Integer', _},
-                    beamtalk_interface:dispatch(
-                        'classNamed:', ['Integer'], beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
+                    beamtalk_interface:classNamed('Integer')
                 )
             end},
             {"dispatch erlangHelp:selector: routes through", fun() ->
-                {beamtalk_string, R} = beamtalk_interface:dispatch(
-                    'erlangHelp:selector:',
-                    [<<"lists">>, <<"reverse">>],
-                    beamtalk_test_repl:fake_self(beamtalk, self())
-                )
+                {beamtalk_string, R} = beamtalk_interface:erlangHelp(<<"lists">>, <<"reverse">>)
             end},
             {"help: on the root class renders a header without '<'", fun() ->
                 %% ProtoObject is the hierarchy root (superclass none) — exercises
@@ -348,11 +301,7 @@ live_registry_test_() ->
                 %% beamtalk_error:raise branch.
                 ?assertBtError(
                     class_not_found,
-                    beamtalk_interface:dispatch(
-                        'help:selector:',
-                        ['ZzzNoSuchClass', foo],
-                        beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
+                    beamtalk_interface:help('ZzzNoSuchClass', foo)
                 )
             end},
             {"classNamed integer arg raises type_error", fun() ->
@@ -378,6 +327,25 @@ live_registry_test_() ->
                     binary:match(H, <<"\n  fromBytes: bytes :: List(Integer) -> Binary">>)
                 )
             end},
+            {"help: instance methods carry the same signature form as class methods (BT-6391)",
+                fun() ->
+                    %% Binary has a typed keyword instance method (`part:size:`)
+                    %% and a typed class method (`fromBytes:`); both must render
+                    %% with parameter names and types, not a bare selector.
+                    {beamtalk_string, H} = beamtalk_interface:help('Binary'),
+                    [InstanceSection, _] = binary:split(H, <<"\nClass methods:\n">>),
+                    ?assertNotEqual(
+                        nomatch,
+                        binary:match(
+                            InstanceSection,
+                            <<"\n  part: offset :: Integer size: length :: Integer -> Binary">>
+                        )
+                    ),
+                    ?assertNotEqual(
+                        nomatch,
+                        binary:match(H, <<"\n  fromBytes: bytes :: List(Integer) -> Binary">>)
+                    )
+                end},
             {"help: lists class methods for a class-side-only facade (BT-4166)", fun() ->
                 %% Logger has no instance methods of its own — every method
                 %% is class-side, and `help:` used to list none of them.

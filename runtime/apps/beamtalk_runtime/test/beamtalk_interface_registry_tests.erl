@@ -8,7 +8,7 @@
 -moduledoc """
 EUnit tests for beamtalk_interface module.
 
-Tests the Phase 2 dispatch/3 interface for Beamtalk primitives:
+Tests the direct-export interface for Beamtalk primitives:
 - allClasses selector
 - classNamed: selector
 - help: selector
@@ -87,25 +87,19 @@ all_classes_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"returns a non-empty list", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    allClasses, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:allClasses(),
                 ?assert(is_list(Result)),
                 ?assert(length(Result) > 0)
             end},
             {"all entries are class objects", fun() ->
-                Classes = beamtalk_interface:dispatch(
-                    allClasses, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Classes = beamtalk_interface:allClasses(),
                 lists:foreach(
                     fun(C) -> ?assertMatch({?BT_CLASS_OBJECT_TAG, _, _}, C) end,
                     Classes
                 )
             end},
             {"includes registered test classes", fun() ->
-                Classes = beamtalk_interface:dispatch(
-                    allClasses, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Classes = beamtalk_interface:allClasses(),
                 ClassTags = [element(2, C) || C <- Classes],
                 ?assert(lists:member('Object', ClassTags)),
                 ?assert(lists:member('Counter', ClassTags))
@@ -121,41 +115,28 @@ class_named_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"atom name returns beamtalk_object for known class", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    'classNamed:', ['Counter'], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:classNamed('Counter'),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter', _}, Result),
                 {?BT_CLASS_OBJECT_TAG, _, ClassPid} = Result,
                 ?assert(is_pid(ClassPid)),
                 ?assert(is_process_alive(ClassPid))
             end},
             {"binary name returns beamtalk_object for known class", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    'classNamed:', [<<"Counter">>], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:classNamed(<<"Counter">>),
                 ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter', _}, Result)
             end},
             {"atom name returns nil for unknown class", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    'classNamed:', ['NoSuchClass'], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:classNamed('NoSuchClass'),
                 ?assertEqual(nil, Result)
             end},
             {"binary name returns nil for unknown class", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    'classNamed:',
-                    [<<"NoSuchClassXYZ">>],
-                    beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:classNamed(<<"NoSuchClassXYZ">>),
                 ?assertEqual(nil, Result)
             end},
-            {"integer argument returns type_error", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    'classNamed:', [42], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
-                ?assertMatch(
-                    {error, #beamtalk_error{kind = type_error, class = 'Beamtalk'}}, Result
-                )
+            {"integer argument raises type_error", fun() ->
+                %% The deleted dispatch/3 clause answered the raw {error, _};
+                %% the bound classNamed/1 raises it.
+                ?assertBtError(type_error, 'Beamtalk', beamtalk_interface:classNamed(42))
             end}
         ]
     end}.
@@ -168,13 +149,9 @@ class_named_metaclass_tag_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"metaclass tag returns metaclass object for known class", fun() ->
-                ClassObj = beamtalk_interface:dispatch(
-                    'classNamed:', ['Counter'], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                ClassObj = beamtalk_interface:classNamed('Counter'),
                 {?BT_CLASS_OBJECT_TAG, _, ClassPid} = ClassObj,
-                MetaObj = beamtalk_interface:dispatch(
-                    'classNamed:', ['Counter class'], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                MetaObj = beamtalk_interface:classNamed('Counter class'),
                 ?assertEqual(
                     {?BT_METACLASS_OBJECT_TAG, 'Counter', ClassPid},
                     MetaObj
@@ -262,38 +239,28 @@ help_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"returns a String for known class by atom", fun() ->
-                {beamtalk_string, Text} = beamtalk_interface:dispatch(
-                    'help:', ['Counter'], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                {beamtalk_string, Text} = beamtalk_interface:help('Counter'),
                 ?assert(byte_size(Text) > 0)
             end},
             {"returns a String for known class by binary name", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    'help:', [<<"Counter">>], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:help(<<"Counter">>),
                 ?assertMatch({beamtalk_string, _}, Result)
             end},
             {"help output includes class name", fun() ->
-                {beamtalk_string, Text} = beamtalk_interface:dispatch(
-                    'help:', ['Counter'], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                {beamtalk_string, Text} = beamtalk_interface:help('Counter'),
                 ?assertNotEqual(nomatch, binary:match(Text, <<"Counter">>))
             end},
             {"unknown class raises class_not_found", fun() ->
                 ?assertBtError(
                     class_not_found,
                     'Beamtalk',
-                    beamtalk_interface:dispatch(
-                        'help:', ['NoSuchClassABC'], beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
+                    beamtalk_interface:help('NoSuchClassABC')
                 )
             end},
             {"invalid argument raises type_error", fun() ->
                 ?assertBtError(
                     type_error,
-                    beamtalk_interface:dispatch(
-                        'help:', [42], beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
+                    beamtalk_interface:help(42)
                 )
             end}
         ]
@@ -307,31 +274,19 @@ help_selector_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"returns a String for known class and selector", fun() ->
-                {beamtalk_string, Text} = beamtalk_interface:dispatch(
-                    'help:selector:',
-                    ['Counter', increment],
-                    beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                {beamtalk_string, Text} = beamtalk_interface:help('Counter', increment),
                 ?assertNotEqual(nomatch, binary:match(Text, <<"increment">>))
             end},
             {"unknown selector raises does_not_understand", fun() ->
                 ?assertBtError(
                     does_not_understand,
-                    beamtalk_interface:dispatch(
-                        'help:selector:',
-                        ['Counter', noSuchMethod],
-                        beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
+                    beamtalk_interface:help('Counter', noSuchMethod)
                 )
             end},
             {"unknown class raises class_not_found", fun() ->
                 ?assertBtError(
                     class_not_found,
-                    beamtalk_interface:dispatch(
-                        'help:selector:',
-                        ['NoSuchClass', foo],
-                        beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
+                    beamtalk_interface:help('NoSuchClass', foo)
                 )
             end}
         ]
@@ -345,22 +300,16 @@ version_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"returns a String", fun() ->
-                Result = beamtalk_interface:dispatch(
-                    version, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:version(),
                 ?assertMatch({beamtalk_string, _}, Result)
             end},
             {"returns non-empty String", fun() ->
-                {beamtalk_string, Text} = beamtalk_interface:dispatch(
-                    version, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                {beamtalk_string, Text} = beamtalk_interface:version(),
                 ?assert(byte_size(Text) > 0)
             end},
             {"matches application vsn when app is loaded", fun() ->
                 _ = application:load(beamtalk_runtime),
-                Result = beamtalk_interface:dispatch(
-                    version, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                ),
+                Result = beamtalk_interface:version(),
                 case application:get_key(beamtalk_runtime, vsn) of
                     {ok, Vsn} when is_list(Vsn) ->
                         ?assertEqual({beamtalk_string, list_to_binary(Vsn)}, Result);
@@ -369,26 +318,6 @@ version_test_() ->
                     _ ->
                         ?assertEqual({beamtalk_string, <<"unknown">>}, Result)
                 end
-            end}
-        ]
-    end}.
-
-%%====================================================================
-%% Unknown Selector Tests
-%%====================================================================
-
-unknown_selector_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(_) ->
-        [
-            {"unknown selector raises does_not_understand", fun() ->
-                ?assertBtError(
-                    does_not_understand,
-                    'Beamtalk',
-                    unknownSelector,
-                    beamtalk_interface:dispatch(
-                        unknownSelector, [], beamtalk_test_repl:fake_self(beamtalk, self())
-                    )
-                )
             end}
         ]
     end}.

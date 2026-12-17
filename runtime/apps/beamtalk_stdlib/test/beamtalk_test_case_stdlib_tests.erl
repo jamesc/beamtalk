@@ -276,7 +276,7 @@ decode_error_badkey_test() ->
     ),
     ?assertMatch({fail, testBadKey, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"not found in dictionary">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"key not found: ">>)).
 
 %% BT-5213: the raw String/Symbol ordering term reads as its type_error.
 decode_error_ordering_type_error_test() ->
@@ -295,7 +295,9 @@ decode_error_badmap_test() ->
     ),
     ?assertMatch({fail, testBadMap, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"is not a map">>)).
+    ?assertNotEqual(
+        nomatch, binary:match(Msg, <<"expected a Dictionary but got a non-map value">>)
+    ).
 
 decode_error_badmatch_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -303,7 +305,7 @@ decode_error_badmatch_test() ->
     ),
     ?assertMatch({fail, testBadMatch, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"no match of right-hand side">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"internal error (badmatch)">>)).
 
 decode_error_case_clause_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -311,7 +313,7 @@ decode_error_case_clause_test() ->
     ),
     ?assertMatch({fail, testCaseClause, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"no case clause matched">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"internal error (case_clause)">>)).
 
 decode_error_try_clause_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -319,7 +321,7 @@ decode_error_try_clause_test() ->
     ),
     ?assertMatch({fail, testTryClause, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"no try clause matched">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"internal error (try_clause)">>)).
 
 decode_error_function_clause_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -327,7 +329,7 @@ decode_error_function_clause_test() ->
     ),
     ?assertMatch({fail, testFunctionClause, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"no matching function clause">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"internal error (function_clause)">>)).
 
 decode_error_if_clause_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -335,7 +337,7 @@ decode_error_if_clause_test() ->
     ),
     ?assertMatch({fail, testIfClause, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"no true branch">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"internal error (if_clause)">>)).
 
 decode_error_badarity_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -343,7 +345,7 @@ decode_error_badarity_test() ->
     ),
     ?assertMatch({fail, testBadArity, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"function expects">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"Wrong number of arguments: block expects">>)).
 
 decode_error_badfun_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -359,7 +361,7 @@ decode_error_badarg_test() ->
     ),
     ?assertMatch({fail, testBadArg, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"bad argument">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"invalid argument">>)).
 
 decode_error_badarith_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -375,7 +377,7 @@ decode_error_noproc_test() ->
     ),
     ?assertMatch({fail, testNoproc, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"no such process">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"the target process no longer exists">>)).
 
 decode_error_timeout_test() ->
     Result = beamtalk_test_case:run_test_method(
@@ -383,11 +385,12 @@ decode_error_timeout_test() ->
     ),
     ?assertMatch({fail, testTimeout, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"timed out">>)).
+    ?assertNotEqual(nomatch, binary:match(Msg, <<"the operation timed out">>)).
 
 %%% ============================================================================
-%%% run_all/1, run_single/2, run_all_structured/1, run_single_structured/2
-%%% BIF-fallback paths — require bt@tc_stub on code path
+%%% execute_tests/5 and run_timed/4 against the bt@tc_stub / bt@empty_stub
+%%% modules — the one path `TestCase runAll` / `run:` take (class dispatch
+%%% answers `test_spawn`, then `spawn_test_execution/6` calls `execute_tests/5`).
 %%%
 %%% bt@tc_stub and bt@empty_stub are bare modules, not registered classes, so
 %%% class_test_plan/1 finds no tests for them (BT-3786: tests come from the
@@ -397,52 +400,53 @@ decode_error_timeout_test() ->
 %%% beamtalk_test_runner_tests:inherited_tests_test_/0.
 %%% ============================================================================
 
+%% `TestCase runAll` / `run:` on a class, as class dispatch runs them.
+exec(Selector, Args, ClassName) ->
+    {_Tests, FlatMethods, Module} = beamtalk_test_case:class_test_plan(ClassName),
+    beamtalk_test_case:execute_tests(Selector, Args, ClassName, Module, FlatMethods).
+
+%% Run named methods of a (possibly unregistered) class and structure them,
+%% as `beamtalk_test_runner` does.
+run_structured(ClassName, Methods) ->
+    {_Tests, FlatMethods, Module} = beamtalk_test_case:class_test_plan(ClassName),
+    {Timed, Duration} = beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, Methods),
+    beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration).
+
 run_all_unregistered_class_has_no_tests_test() ->
     %% TcStub's module exports testStubPass/testStubFail, but exports are not
     %% a test source: the class is not registered, so there are no tests.
-    Result = beamtalk_test_case:run_all('TcStub'),
-    ?assertEqual(<<"No test methods found in TcStub">>, Result).
+    ?assertEqual(<<"No test methods found in TcStub">>, exec(runAll, [], 'TcStub')).
 
 run_all_no_test_methods_test() ->
-    Result = beamtalk_test_case:run_all('EmptyStub'),
+    Result = exec(runAll, [], 'EmptyStub'),
     ?assert(is_binary(Result)),
     ?assertNotEqual(nomatch, binary:match(Result, <<"No test methods">>)).
 
-run_single_pass_test() ->
-    Result = beamtalk_test_case:run_single('TcStub', testStubPass),
-    ?assert(is_binary(Result)),
-    ?assertNotEqual(nomatch, binary:match(Result, <<"passed">>)).
+run_unknown_method_names_it_test() ->
+    %% `run:` on a selector the class does not define answers a message
+    %% rather than running a missing method.
+    ?assertEqual(
+        <<"Method 'testNope' not found in TcStub">>,
+        exec('run:', [testNope], 'TcStub')
+    ).
 
-run_single_fail_test() ->
-    Result = beamtalk_test_case:run_single('TcStub', testStubFail),
-    ?assert(is_binary(Result)),
-    ?assertNotEqual(nomatch, binary:match(Result, <<"failed">>)).
-
-run_all_structured_no_test_methods_test() ->
-    Result = beamtalk_test_case:run_all_structured('EmptyStub'),
-    ?assert(is_map(Result)),
+run_timed_no_methods_structures_to_empty_test() ->
+    Result = run_structured('EmptyStub', []),
     ?assertEqual('EmptyStub', maps:get(class, Result)),
     ?assertEqual(0, maps:get(total, Result)),
     ?assertEqual(0, maps:get(passed, Result)),
     ?assertEqual([], maps:get(tests, Result)).
 
-run_all_structured_unregistered_class_has_no_tests_test() ->
-    Result = beamtalk_test_case:run_all_structured('TcStub'),
-    ?assertEqual('TcStub', maps:get(class, Result)),
-    ?assertEqual(0, maps:get(total, Result)),
-    ?assertEqual([], maps:get(tests, Result)).
-
-run_single_structured_pass_test() ->
-    Result = beamtalk_test_case:run_single_structured('TcStub', testStubPass),
-    ?assert(is_map(Result)),
+run_timed_pass_test() ->
+    Result = run_structured('TcStub', [testStubPass]),
     ?assertEqual('TcStub', maps:get(class, Result)),
     ?assertEqual(1, maps:get(total, Result)),
     ?assertEqual(1, maps:get(passed, Result)),
-    ?assertEqual(0, maps:get(failed, Result)).
+    ?assertEqual(0, maps:get(failed, Result)),
+    ?assertMatch([#{name := testStubPass, status := pass, duration := _}], maps:get(tests, Result)).
 
-run_single_structured_fail_test() ->
-    Result = beamtalk_test_case:run_single_structured('TcStub', testStubFail),
-    ?assert(is_map(Result)),
+run_timed_fail_test() ->
+    Result = run_structured('TcStub', [testStubFail]),
     ?assertEqual(1, maps:get(total, Result)),
     ?assertEqual(0, maps:get(passed, Result)),
     ?assertEqual(1, maps:get(failed, Result)).
@@ -494,10 +498,10 @@ bif_fallback_setup() ->
 
 bif_fallback_bif_path_test_() ->
     {setup, fun bif_fallback_setup/0, fun(_) -> ok end, [
-        {"run_all/1 discovers + runs both test methods without crashing", fun() ->
+        {"runAll discovers + runs both test methods without crashing", fun() ->
             %% class_test_plan/1 finds testPasses + testFails from the
             %% registered class. Pre-BT-3251, this raised an uncaught `undef`.
-            Result = beamtalk_test_case:run_all('BifFallbackTestCase'),
+            Result = exec(runAll, [], 'BifFallbackTestCase'),
             ?assert(is_binary(Result)),
             %% Use ?assertEqual on mismatch so EUnit shows the full binary on failure.
             case binary:match(Result, <<"2 tests, 1 passed, 1 failed">>) of
@@ -505,25 +509,26 @@ bif_fallback_bif_path_test_() ->
                 _ -> ok
             end
         end},
-        {"run_single/2 passes a genuinely passing test", fun() ->
-            Result = beamtalk_test_case:run_single('BifFallbackTestCase', testPasses),
+        {"run: passes a genuinely passing test", fun() ->
+            Result = exec('run:', [testPasses], 'BifFallbackTestCase'),
             ?assert(is_binary(Result)),
             case binary:match(Result, <<"1 tests, 1 passed">>) of
                 nomatch -> ?assertEqual(<<"1 tests, 1 passed">>, Result);
                 _ -> ok
             end
         end},
-        {"run_single/2 fails a genuinely failing test", fun() ->
-            Result = beamtalk_test_case:run_single('BifFallbackTestCase', testFails),
+        {"run: fails a genuinely failing test", fun() ->
+            Result = exec('run:', [testFails], 'BifFallbackTestCase'),
             ?assert(is_binary(Result)),
             ?assertNotEqual(nomatch, binary:match(Result, <<"1 tests, 0 passed, 1 failed">>))
         end},
-        {"run_all_structured/1 reports the same pass/fail split", fun() ->
+        {"structured results report the same pass/fail split", fun() ->
             %% Exercises check_lifecycle_methods/2 and
             %% check_suite_lifecycle_methods/2 too (the fixture has
             %% setUp/tearDown and setUpOnce/tearDownOnce), not just
             %% test discovery.
-            Result = beamtalk_test_case:run_all_structured('BifFallbackTestCase'),
+            {Tests, _Flat, _Mod} = beamtalk_test_case:class_test_plan('BifFallbackTestCase'),
+            Result = run_structured('BifFallbackTestCase', Tests),
             ?assert(is_map(Result)),
             ?assertEqual('BifFallbackTestCase', maps:get(class, Result)),
             ?assertEqual(2, maps:get(total, Result)),
@@ -776,38 +781,6 @@ suite_fixture_atom_test() ->
 
 suite_fixture_integer_test() ->
     ?assertEqual(nil, beamtalk_test_case:suiteFixture(42)).
-
-%%% ============================================================================
-%%% runAll/1, runClass/2 FFI wrappers and ffi_extract_class_name/1 error path
-%%% (lines 1130, 1133, 1162-1173)
-%%%
-%%% runAll/1 and runClass/2 take a Beamtalk class reference tuple whose
-%%% element 2 is 'ClassName class'. ffi_extract_class_name/1 strips " class"
-%%% (6 chars) and calls list_to_existing_atom/1. An unknown class name causes
-%%% list_to_existing_atom/1 to raise badarg, which is caught and re-raised as
-%%% a does_not_understand beamtalk_error.
-%%% ============================================================================
-
-%% Line 1130: runAll(ClassRef) → ffi_extract_class_name → 'TcStub' → run_all/1
-run_all_ffi_wrapper_test() ->
-    %% A class object names its class in element 2 (ADR 0158 D2): 'TcStub'
-    %% resolve_module('TcStub') → bt@tc_stub (loaded test helper)
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TcStub', self()},
-    Result = beamtalk_test_case:runAll(ClassRef),
-    ?assertMatch({beamtalk_string, B} when is_binary(B), Result).
-
-%% Line 1133: runClass(ClassRef, TestName) → ffi_extract_class_name → run_single/2
-run_class_ffi_wrapper_test() ->
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'TcStub', self()},
-    {beamtalk_string, Result} = beamtalk_test_case:runClass(ClassRef, testStubPass),
-    ?assert(is_binary(Result)),
-    ?assertNotEqual(nomatch, binary:match(Result, <<"passed">>)).
-
-%% Lines 1163-1173: ffi_extract_class_name/1 — list_to_existing_atom fails → DNU error
-run_all_ffi_unknown_class_test() ->
-    %% This atom is never registered in any loaded module — badarg → does_not_understand
-    ClassRef = {?BT_CLASS_OBJECT_TAG, 'BeamtalkNightlyCoverageXyzUniq99999', self()},
-    ?assertBtError(does_not_understand, beamtalk_test_case:runAll(ClassRef)).
 
 %%% ============================================================================
 %%% BT-6080: per-test timeout (resolver and message; the kill path is in BUnit)

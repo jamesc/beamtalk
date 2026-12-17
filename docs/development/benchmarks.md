@@ -47,14 +47,12 @@ escript perf/bench_senders_xref.escript
 ```
 
 It starts the full runtime + compiler, force-loads the compiled stdlib modules
-(so their `on_load` hooks register the full 81-class workspace), warms both
-paths once, then times:
-
-- **before** — the legacy path: walk every loaded class, fetch each method's
-  source, and call `beamtalk_compiler:find_senders_in_source/2` to find matching
-  sends. Averaged over 5 iterations (each is expensive).
-- **after** — the migrated path: a single `beamtalk_xref:sendersOf/1` ETS
-  read (plus the miss-policy partition). Averaged over 1000 iterations.
+(so their `on_load` hooks register the full 81-class workspace), warms the
+path once, then times a single `beamtalk_xref:sendersOf/1` ETS read (plus the
+miss-policy partition), averaged over 1000 iterations. The legacy source-scan
+arm (walk every loaded class, fetch each method's source, call
+`beamtalk_compiler:find_senders_in_source/2`) was deleted with that function
+(BT-6396); the "before" figures recorded below were measured while it existed.
 
 It also isolates the **loaded-class-set** computation the miss-policy partition
 depends on (BT-2384): the old `beamtalk_class_registry:live_class_entries/0`

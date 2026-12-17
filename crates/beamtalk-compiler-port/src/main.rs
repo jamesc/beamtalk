@@ -35,10 +35,10 @@ use handlers::{
     handle_diagnostics, handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
-    handle_find_field_writers_in_source, handle_find_references_to_in_source,
-    handle_find_selector_send_spans, handle_find_senders_in_source, handle_module_name_for_path,
-    handle_reindent_method_source, handle_resolve_class_span, handle_resolve_completion_type,
-    handle_resolve_method_span, handle_scan_source_dependencies, handle_version,
+    handle_find_field_writers_in_source, handle_find_selector_send_spans,
+    handle_module_name_for_path, handle_reindent_method_source, handle_resolve_class_span,
+    handle_resolve_completion_type, handle_resolve_method_span, handle_scan_source_dependencies,
+    handle_version,
 };
 use respond::error_response;
 
@@ -104,9 +104,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "diagnostics" => handle_diagnostics(map),
         "version" => handle_version(),
         "resolve_completion_type" => handle_resolve_completion_type(map),
-        "find_senders_in_source" => handle_find_senders_in_source(map),
         "find_all_sends_in_source" => handle_find_all_sends_in_source(map),
-        "find_references_to_in_source" => handle_find_references_to_in_source(map),
         "find_field_readers_in_source" => handle_find_field_readers_in_source(map),
         "find_field_writers_in_source" => handle_find_field_writers_in_source(map),
         "find_ffi_sites_in_source" => handle_find_ffi_sites_in_source(map),

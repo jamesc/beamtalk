@@ -8,8 +8,8 @@
 /// formatting/parsing, and fixed UTC-offset conversion.
 ///
 /// `year`..`second` are wall-clock fields; `offsetMinutes` is the UTC offset
-/// they are expressed in (0 for UTC). Ordering (`<`, `>`, `<=`, `>=`,
-/// `between:and:`, `min:`, `max:` — the last three via `uses: Comparable`,
+/// they are expressed in (0 for UTC). Ordering (`<` is DateTime's own;
+/// `>`, `<=`, `>=`, `between:and:`, `min:`, `max:` come from `uses: Comparable`,
 /// ADR 0127 §9), `asTimestamp`, and arithmetic all operate on the underlying instant, not
 /// the raw wall-clock fields. Equality is different: `=:=`/`/=` cannot be
 /// overridden (they always compare the raw representation structurally, so
@@ -302,12 +302,8 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
 
   // ===== Instance Methods — Comparison =====
   //
-  // `<`, `>`, `>=`, `<=` are all `self delegate` straight to
-  // `beamtalk_datetime`'s same-named functions. Erlang spells "less-or-equal"
-  // `=<`, not `<=`, so `'<='/2` is a small alias next to `'=<'/2` purely so
-  // `self delegate` (which derives the target name from the method's own
-  // operator selector) has a same-named function to reach.
-  // A runtime dispatch guard (BT-2709/2710) lets these overrides actually run.
+  // `<` is `self delegate` to `beamtalk_datetime:'<'/2`; `>`, `<=` and `>=`
+  // come from Comparable (BT-6404).
   //
   // `=:=`, `=/=`, and `/=` are NOT overridable here: per ADR 0002, the compiler
   // hard-lowers all four equality/inequality operators straight to Erlang's raw
@@ -332,30 +328,6 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// (DateTime year: 2025 month: 1 day: 1) < (DateTime year: 2026 month: 1 day: 1)  // => true
   /// ```
   < other :: DateTime -> Boolean => self delegate
-
-  /// True if this DateTime is later than `other`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// (DateTime year: 2026 month: 1 day: 1) > (DateTime year: 2025 month: 1 day: 1)  // => true
-  /// ```
-  > other :: DateTime -> Boolean => self delegate
-
-  /// True if this DateTime is earlier than or equal to `other`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// (DateTime year: 2026 month: 1 day: 1) <= (DateTime year: 2026 month: 1 day: 1)  // => true
-  /// ```
-  <= other :: DateTime -> Boolean => self delegate
-
-  /// True if this DateTime is later than or equal to `other`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// (DateTime year: 2026 month: 1 day: 1) >= (DateTime year: 2026 month: 1 day: 1)  // => true
-  /// ```
-  >= other :: DateTime -> Boolean => self delegate
 
   /// True if this DateTime represents the same instant as `other`, regardless
   /// of offsetMinutes. A plain named method, not an operator override — `=:=`

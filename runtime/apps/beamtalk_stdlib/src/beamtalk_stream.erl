@@ -26,6 +26,7 @@ where generator is a zero-arity function that returns either
 -export([
     %% Constructors
     from/1,
+    from/2,
     on/1,
     %% Stream construction (used by other modules, e.g. beamtalk_file)
     make_stream/2,
@@ -38,28 +39,15 @@ where generator is a zero-arity function that returns either
     %% Terminal operations
     take/2,
     do/2,
-    inject_into/3,
-    detect/2,
-    detect_if_none/3,
-    as_list/1,
-    any_satisfy/2,
-    all_satisfy/2,
-    %% Display
-    print_string/1,
-    %% FFI shims for (Erlang beamtalk_stream) dispatch
-    from/2,
     inject/3,
+    detect/2,
     detect/3,
     asList/1,
     anySatisfy/2,
     allSatisfy/2,
+    %% Display
     printString/1
 ]).
-
-%% Exported for white-box tests only (no production caller).
--ifdef(TEST).
--export([from_by/2]).
--endif.
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Stream', atom() => term()}.
 -export_type([t/0]).
@@ -111,13 +99,13 @@ from(_) ->
 Create an infinite Stream starting from Start, applying StepFun to get next.
 `Stream from: 1 by: [:n | n * 2]` => 1, 2, 4, 8, ...
 """.
--spec from_by(term(), fun((term()) -> term())) -> t().
-from_by(Start, StepFun) when is_function(StepFun, 1) ->
+-spec from(term(), fun((term()) -> term())) -> t().
+from(Start, StepFun) when is_function(StepFun, 1) ->
     make_stream(
         make_step_gen(Start, StepFun),
         iolist_to_binary([<<"Stream(from: ">>, format_value(Start), <<" by: [...])">>])
     );
-from_by(_, _) ->
+from(_, _) ->
     beamtalk_error:raise_type_error('Stream', 'from:by:', <<"Expected a Block as step function">>).
 
 -doc """
@@ -220,37 +208,25 @@ on(_) ->
 -doc "Return first N elements as a List.".
 -spec take(t(), Count :: non_neg_integer()) -> list().
 take(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, N) when is_integer(N), N >= 0 ->
-    try
-        take_loop(Gen, N, [])
-    after
-        call_finalizer(Stream)
-    end;
+    with_finalizer(Stream, fun() -> take_loop(Gen, N, []) end);
 take(_, _) ->
     beamtalk_error:raise_type_error('Stream', 'take:', <<"Expected a non-negative Integer">>).
 
 -doc "Iterate with side effects, return nil.".
 -spec do(t(), Block :: fun((term()) -> term())) -> 'nil'.
 do(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Block) when is_function(Block, 1) ->
-    try
-        do_loop(Gen, Block)
-    after
-        call_finalizer(Stream)
-    end,
+    with_finalizer(Stream, fun() -> do_loop(Gen, Block) end),
     nil;
 do(_, _) ->
     beamtalk_error:raise_type_error('Stream', 'do:', <<"Expected a Block with 1 argument">>).
 
 -doc "Fold/reduce: inject initial value, accumulate with block.".
--spec inject_into(t(), Init :: term(), Into :: fun((term(), term()) -> term())) -> term().
-inject_into(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Initial, Block) when
+-spec inject(t(), Init :: term(), Into :: fun((term(), term()) -> term())) -> term().
+inject(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Initial, Block) when
     is_function(Block, 2)
 ->
-    try
-        inject_loop(Gen, Initial, Block)
-    after
-        call_finalizer(Stream)
-    end;
-inject_into(_, _, _) ->
+    with_finalizer(Stream, fun() -> inject_loop(Gen, Initial, Block) end);
+inject(_, _, _) ->
     beamtalk_error:raise_type_error(
         'Stream', 'inject:into:', <<"Expected a Block with 2 arguments">>
     ).
@@ -260,18 +236,14 @@ Return first element matching predicate, raising `not_found` if none does.
 
 An exhausted stream is the degenerate no-match case, so it raises the same
 `not_found` kind `List>>detect:` does rather than answering `nil`.
-`detect_if_none/3` is the non-raising form.
+`detect/3` (`detect:ifNone:`) is the non-raising form.
 """.
 -spec detect(t(), fun((term()) -> boolean())) -> term().
 detect(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
     Result =
-        try
-            detect_loop(Gen, Pred)
-        after
-            call_finalizer(Stream)
-        end,
+        with_finalizer(Stream, fun() -> detect_loop(Gen, Pred) end),
     case Result of
         not_found ->
             beamtalk_collection:raiseDetectNotFound('Stream');
@@ -288,61 +260,45 @@ Mirrors `detect:ifNone:` on the other collections: `Default` is evaluated only
 when the stream runs to exhaustion without a match, and a zero-arity function
 is called rather than answered, so `ifNone: [0]` yields `0`.
 """.
--spec detect_if_none(t(), fun((term()) -> boolean()), term()) -> term().
-detect_if_none(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred, Default) when
+-spec detect(t(), fun((term()) -> boolean()), term()) -> term().
+detect(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred, Default) when
     is_function(Pred, 1)
 ->
     Result =
-        try
-            detect_loop(Gen, Pred)
-        after
-            call_finalizer(Stream)
-        end,
+        with_finalizer(Stream, fun() -> detect_loop(Gen, Pred) end),
     case Result of
         not_found when is_function(Default, 0) -> Default();
         not_found -> Default;
         {ok, Elem} -> Elem
     end;
-detect_if_none(_, _, _) ->
+detect(_, _, _) ->
     beamtalk_error:raise_type_error(
         'Stream', 'detect:ifNone:', <<"Expected a Block with 1 argument">>
     ).
 
 -doc "Materialize entire stream to a List.".
--spec as_list(t()) -> list().
-as_list(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream) ->
-    try
-        as_list_loop(Gen, [])
-    after
-        call_finalizer(Stream)
-    end.
+-spec asList(t()) -> list().
+asList(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream) ->
+    with_finalizer(Stream, fun() -> as_list_loop(Gen, []) end).
 
 -doc "Return true if any element satisfies predicate.".
--spec any_satisfy(t(), fun((term()) -> boolean())) -> boolean().
-any_satisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
+-spec anySatisfy(t(), fun((term()) -> boolean())) -> boolean().
+anySatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
-    try
-        any_satisfy_loop(Gen, Pred)
-    after
-        call_finalizer(Stream)
-    end;
-any_satisfy(_, _) ->
+    with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred) end);
+anySatisfy(_, _) ->
     beamtalk_error:raise_type_error(
         'Stream', 'anySatisfy:', <<"Expected a Block with 1 argument">>
     ).
 
 -doc "Return true if all elements satisfy predicate.".
--spec all_satisfy(t(), fun((term()) -> boolean())) -> boolean().
-all_satisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
+-spec allSatisfy(t(), fun((term()) -> boolean())) -> boolean().
+allSatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
     is_function(Pred, 1)
 ->
-    try
-        all_satisfy_loop(Gen, Pred)
-    after
-        call_finalizer(Stream)
-    end;
-all_satisfy(_, _) ->
+    with_finalizer(Stream, fun() -> all_satisfy_loop(Gen, Pred) end);
+allSatisfy(_, _) ->
     beamtalk_error:raise_type_error(
         'Stream', 'allSatisfy:', <<"Expected a Block with 1 argument">>
     ).
@@ -351,47 +307,15 @@ all_satisfy(_, _) ->
 %%% Display
 %%% ============================================================================
 
--doc "Return pipeline description string.".
--spec print_string(t()) -> binary().
-print_string(#{?BT_CLASS_TAG_KEY := 'Stream', description := Desc}) ->
-    Desc.
+-doc """
+Return the pipeline description as a String.
 
-%%% ============================================================================
-%%% FFI Shims (Erlang beamtalk_stream) dispatch
-%%% ============================================================================
-%%
-%% selector_to_function/1 extracts the first keyword segment as the function name.
-%% These shims bridge camelCase FFI names to the snake_case implementations.
-
-%% `from:by:` → selector strips to `from`, arity 2
--spec from(term(), By :: fun((term()) -> term())) -> t().
-from(Start, StepFun) -> from_by(Start, StepFun).
-
-%% `inject:init:into:` → selector strips to `inject`, arity 3
--spec inject(t(), Init :: term(), Into :: fun((term(), term()) -> term())) -> term().
-inject(Self, Init, Block) -> inject_into(Self, Init, Block).
-
-%% `detect:ifNone:` → selector strips to `detect`, arity 3
--spec detect(t(), fun((term()) -> boolean()), term()) -> term().
-detect(Self, Pred, Default) -> detect_if_none(Self, Pred, Default).
-
-%% `asList:` → selector strips to `asList`, arity 1
--spec asList(t()) -> list().
-asList(Self) -> as_list(Self).
-
-%% `anySatisfy:with:` → selector strips to `anySatisfy`, arity 2
--spec anySatisfy(t(), fun((term()) -> boolean())) -> boolean().
-anySatisfy(Self, Pred) -> any_satisfy(Self, Pred).
-
-%% `allSatisfy:with:` → selector strips to `allSatisfy`, arity 2
--spec allSatisfy(t(), fun((term()) -> boolean())) -> boolean().
-allSatisfy(Self, Pred) -> all_satisfy(Self, Pred).
-
-%% `printString:` → selector strips to `printString`, arity 1
+The stored `description` stays a raw binary for `print_string_map` splicing;
+user-facing text answers a String (BT-4173).
+""".
 -spec printString(t()) -> beamtalk_string:t().
-%% BT-4173: user-facing text answers a String; the stored description stays
-%% a raw binary for `print_string_map` splicing.
-printString(Self) -> beamtalk_primitive:string_from_binary(print_string(Self)).
+printString(#{?BT_CLASS_TAG_KEY := 'Stream', description := Desc}) ->
+    beamtalk_primitive:string_from_binary(Desc).
 
 %%% ============================================================================
 %%% Generator Constructors (internal)
@@ -517,6 +441,17 @@ all_satisfy_loop(Gen, Pred) ->
 %%% ============================================================================
 %%% Internal Helpers
 %%% ============================================================================
+
+-doc """
+Run `Fun`, then the stream's finalizer, even if `Fun` raises.
+""".
+-spec with_finalizer(t(), fun(() -> Result)) -> Result when Result :: term().
+with_finalizer(Stream, Fun) ->
+    try
+        Fun()
+    after
+        call_finalizer(Stream)
+    end.
 
 -doc """
 Safely invoke a stream's finalizer if present.

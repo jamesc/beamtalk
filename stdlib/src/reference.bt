@@ -54,35 +54,6 @@ sealed typed Object subclass: Reference
   /// ```
   printString -> String => self asString
 
-  // === Comparison ===
-
-  /// Test strict equality with another reference.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `ref1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// ref1 =:= ref2         // => false
-  /// ```
-  =:= other -> Boolean => @primitive
-
-  /// Test strict inequality with another reference.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `ref1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// ref1 =/= ref2          // => true
-  /// ```
-  =/= other -> Boolean => @primitive
-
-  /// Test inequality with another reference.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `ref1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// ref1 /= ref2          // => true
-  /// ```
-  /= other -> Boolean => @primitive
-
   // === Monitoring & Hashing ===
 
   /// Cancel a monitor associated with this reference.
@@ -99,6 +70,3 @@ sealed typed Object subclass: Reference
   /// ref demonitor          // => true
   /// ```
   demonitor -> Boolean => @primitive
-
-  /// Return a hash value for the reference.
-  hash -> Integer => @primitive

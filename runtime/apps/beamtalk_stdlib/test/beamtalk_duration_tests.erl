@@ -51,9 +51,6 @@ float_constructor_rounds_test() ->
 negative_constructor_test() ->
     ?assertEqual(-1000, maps:get(millis, beamtalk_duration:seconds(-1))).
 
-constructor_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_duration:seconds(<<"5">>)).
-
 %%% ============================================================================
 %%% Conversions
 %%% ============================================================================
@@ -129,13 +126,7 @@ comparison_test() ->
     B = beamtalk_duration:seconds(2),
     ?assertEqual(true, beamtalk_duration:'<'(A, B)),
     ?assertEqual(false, beamtalk_duration:'<'(B, A)),
-    ?assertEqual(true, beamtalk_duration:'>'(B, A)),
-    ?assertEqual(true, beamtalk_duration:'=<'(A, A)),
-    ?assertEqual(true, beamtalk_duration:'>='(A, A)),
-    ?assertEqual(false, beamtalk_duration:'>='(A, B)),
-    ?assertEqual(true, beamtalk_duration:'=:='(A, beamtalk_duration:milliseconds(1000))),
-    ?assertEqual(true, beamtalk_duration:'/='(A, B)),
-    ?assertEqual(false, beamtalk_duration:'/='(A, A)).
+    ?assertEqual(false, beamtalk_duration:'<'(A, A)).
 
 comparison_type_error_test() ->
     ?assertBtError(type_error, beamtalk_duration:'<'(ms(1), 5)).
@@ -271,15 +262,8 @@ shims_test() ->
     ?assertEqual(ms(18000000), beamtalk_duration:hours(5)),
     ?assertEqual(ms(432000000), beamtalk_duration:days(5)),
     ?assertEqual(ms(1000), beamtalk_duration:fromString(<<"PT1S">>)),
-    ?assertEqual(ms(3), beamtalk_duration:add(ms(1), ms(2))),
-    ?assertEqual(ms(-1), beamtalk_duration:subtract(ms(1), ms(2))),
-    ?assertEqual(ms(6), beamtalk_duration:multiply(ms(3), 2)),
-    ?assertEqual(true, beamtalk_duration:lt(ms(1), ms(2))),
-    ?assertEqual(true, beamtalk_duration:gt(ms(2), ms(1))),
-    ?assertEqual(true, beamtalk_duration:lte(ms(1), ms(1))),
-    ?assertEqual(true, beamtalk_duration:gte(ms(1), ms(1))),
-    %% No eql/neq/sneq shims — equality never dispatches (ADR 0002);
-    %% canonical `millis` makes raw term equality correct on its own.
+    %% Equality never dispatches (ADR 0002); canonical `millis` makes raw term
+    %% equality correct on its own.
     ?assertEqual(true, ms(1) =:= ms(1)),
     ?assertEqual(true, ms(1) =/= ms(2)).
 

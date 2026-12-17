@@ -61,7 +61,10 @@ The `notify` actor must implement:
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% Public API
--export([start_link/1, start/1]).
+-export([start_link/1]).
+-ifdef(TEST).
+-export([start/1]).
+-endif.
 %% Class-side constructors (ADR 0101): called via FFI from the compiled
 %% `bt@stdlib@reactive_subprocess` native facade's class methods.
 -export([open/3, open/5]).
@@ -106,10 +109,10 @@ argument raises a structured `type_error` and a spawn failure surfaces as
 open(Command, Args, Notify) when is_record(Notify, beamtalk_object) ->
     Executable = unwrap_text_arg(Command, 'open:args:notify:'),
     ArgsList = beamtalk_subprocess_port:bt_array_to_list(
-        'ReactiveSubprocess', Args, 'open:args:notify:'
+        'ReactiveSubprocess', Args, 'open:args:notify:', undefined
     ),
     BinArgs = beamtalk_subprocess_port:normalize_args(
-        'ReactiveSubprocess', ArgsList, 'open:args:notify:'
+        'ReactiveSubprocess', ArgsList, 'open:args:notify:', undefined
     ),
     start_subprocess(
         #{executable => Executable, args => BinArgs, notify => Notify}, 'open:args:notify:'
@@ -128,14 +131,14 @@ open(Command, Args, Env, Dir, Notify) when is_map(Env), is_record(Notify, beamta
     Executable = unwrap_text_arg(Command, 'open:args:env:dir:notify:'),
     BinDir = unwrap_text_arg(Dir, 'open:args:env:dir:notify:'),
     ArgsList = beamtalk_subprocess_port:bt_array_to_list(
-        'ReactiveSubprocess', Args, 'open:args:env:dir:notify:'
+        'ReactiveSubprocess', Args, 'open:args:env:dir:notify:', undefined
     ),
     BinArgs = beamtalk_subprocess_port:normalize_args(
-        'ReactiveSubprocess', ArgsList, 'open:args:env:dir:notify:'
+        'ReactiveSubprocess', ArgsList, 'open:args:env:dir:notify:', undefined
     ),
     EnvMap = maps:without([?BT_CLASS_TAG_KEY], Env),
     BinEnv = beamtalk_subprocess_port:normalize_env(
-        'ReactiveSubprocess', EnvMap, 'open:args:env:dir:notify:'
+        'ReactiveSubprocess', EnvMap, 'open:args:env:dir:notify:', undefined
     ),
     start_subprocess(
         #{
@@ -199,10 +202,12 @@ Optional keys: `args` ([binary()]), `env` (#{binary() => binary()}), `dir` (bina
 start_link(Config) ->
     gen_server:start_link(?MODULE, Config, []).
 
--doc "Start an unlinked reactive subprocess gen_server (useful in tests).".
+-ifdef(TEST).
+-doc "Start an unlinked reactive subprocess gen_server (tests only).".
 -spec start(config()) -> {ok, pid()} | {error, term()}.
 start(Config) ->
     gen_server:start(?MODULE, Config, []).
+-endif.
 
 %%% ============================================================================
 %%% gen_server callbacks
@@ -216,9 +221,9 @@ init(Config) ->
     Args = maps:get(args, Config, []),
     Options = maps:with([env, dir], Config),
     Notify = maps:get(notify, Config),
-    Port = beamtalk_subprocess_port:open(),
+    Port = beamtalk_exec_port:open(),
     ChildId = 0,
-    beamtalk_subprocess_port:spawn_child(Port, ChildId, Executable, Args, Options),
+    beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
     ?LOG_INFO("ReactiveSubprocess spawned", #{executable => Executable, child_id => ChildId}),
     SelfRef = #beamtalk_object{
         class = 'ReactiveSubprocess',
@@ -239,18 +244,10 @@ init(Config) ->
 
 -doc "Dispatch sync calls.".
 -spec handle_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
-%% Every call starts without the session author an earlier call carried in, so
-%% a bare 2-tuple call never runs under it (BT-5857); the 3-tuple clause then
-%% restores the author its own context carries.
 handle_call(Msg, From, State) ->
-    ok = beamtalk_actor:clear_propagated_author(),
-    dispatch_call(Msg, From, State).
+    dispatch_call(beamtalk_subprocess_port:enter_call(Msg), From, State).
 
 -spec dispatch_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
-%% Strip propagated context from 3-tuple messages (ADR 0069 Phase 2b)
-dispatch_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
-    beamtalk_actor:restore_propagated_ctx(PropCtx),
-    dispatch_call({Selector, Args}, From, State);
 dispatch_call({'writeLine:', [Data]}, From, State) ->
     handle_writeLine(Data, From, State);
 dispatch_call({exitCode, []}, _From, State) ->
@@ -308,43 +305,16 @@ handle_port_info({Port, {data, Packet}}, #{port := Port} = State) ->
             S0 = push_pending(stdout, fail_pending_writes(State)),
             S1 = push_pending(stderr, S0),
             (try
-                beamtalk_subprocess_port:close(Port)
+                beamtalk_exec_port:close(Port)
             catch
                 _:_ -> ok
             end),
             NewState = S1#{exit_code => Code, port_closed => true},
             cast_notify(NewState, 'subprocessExit:from:', [Code]),
             {noreply, NewState};
-        {stdin_queued, _ChildId} ->
-            %% BT-5248: the oldest writeLine: was accepted; it waits on for
-            %% the writer thread's report (BT-5269).
-            {noreply, beamtalk_subprocess_port:write_queued('ReactiveSubprocess', State)};
-        {stdin_written, _ChildId} ->
-            %% BT-5269: the oldest queued line is in the child's stdin pipe.
-            {noreply, beamtalk_subprocess_port:write_written(State)};
-        {stdin_failed, _ChildId, Reason} ->
-            %% BT-5269: the child exited or closed its stdin before taking the
-            %% oldest queued line: it and every line queued behind it raise,
-            %% and so does every later writeLine:.
-            ?LOG_WARNING("ReactiveSubprocess stdin write failed", #{
-                reason => Reason, domain => [beamtalk, stdlib]
-            }),
-            {noreply, beamtalk_subprocess_port:write_failed('ReactiveSubprocess', Reason, State)};
-        {error, _ChildId, write_stdin, Reason} ->
-            %% A line was not delivered (the child is not reading its input,
-            %% or closed it): that writeLine: raises, and so does every later
-            %% one, since the stream the child sees is broken (BT-5248).
-            ?LOG_WARNING("ReactiveSubprocess stdin write dropped", #{
-                reason => Reason, domain => [beamtalk, stdlib]
-            }),
-            {noreply, beamtalk_subprocess_port:write_dropped('ReactiveSubprocess', Reason, State)};
-        {error, _ChildId, Command, Reason} ->
-            ?LOG_WARNING("ReactiveSubprocess command refused by exec port", #{
-                command => Command, reason => Reason, domain => [beamtalk, stdlib]
-            }),
-            {noreply, State};
-        _Other ->
-            {noreply, State}
+        Event ->
+            {noreply,
+                beamtalk_subprocess_port:handle_stdin_event('ReactiveSubprocess', Event, State)}
     end;
 handle_port_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true} = State) ->
     %% Port was already closed cleanly via the {exit} handler — discard.
@@ -368,24 +338,7 @@ code_change(_OldVsn, State, _Extra) ->
 -doc "Clean up the port and child when the gen_server stops.".
 -spec terminate(term(), map()) -> ok.
 terminate(_Reason, State) ->
-    case maps:get(port_closed, State, false) of
-        true ->
-            ok;
-        false ->
-            Port = maps:get(port, State),
-            ChildId = maps:get(child_id, State),
-            (try
-                beamtalk_subprocess_port:kill_child(Port, ChildId)
-            catch
-                _:_ -> ok
-            end),
-            (try
-                beamtalk_subprocess_port:close(Port)
-            catch
-                _:_ -> ok
-            end),
-            ok
-    end.
+    beamtalk_subprocess_port:cleanup_port(State).
 
 %%% ============================================================================
 %%% Internal handlers
@@ -394,48 +347,16 @@ terminate(_Reason, State) ->
 -doc "Write Data + newline to subprocess stdin.".
 -spec handle_writeLine(iodata() | beamtalk_string:t(), term(), map()) ->
     {reply, {error, #beamtalk_error{}}, map()} | {noreply, map()}.
-%% BT-4173: lines arrive tagged from Beamtalk — unwrap to bytes.
-handle_writeLine({beamtalk_string, B}, From, State) when is_binary(B) ->
-    handle_writeLine(B, From, State);
-handle_writeLine(_Data, _From, #{stdin_dropped := Reason} = State) ->
-    %% BT-5195: an earlier line could not be delivered (the child is not
-    %% reading its input, or closed it), so the stream it sees is broken.
-    Err = beamtalk_subprocess_port:stdin_dropped_error('ReactiveSubprocess', Reason),
-    {reply, {error, Err}, State};
+%% BT-5248/BT-5259: reply is the port's answer; a dead port errors and is torn
+%% down like an unexpected exit_status.
 handle_writeLine(Data, From, State) ->
-    #{port := Port, child_id := ChildId, port_closed := PortClosed} = State,
-    case PortClosed of
-        true ->
-            Err = beamtalk_error:new(port_closed, 'ReactiveSubprocess', 'writeLine:'),
-            {reply, {error, Err}, State};
-        false ->
-            try iolist_to_binary(Data) of
-                Bin ->
-                    Line = <<Bin/binary, $\n>>,
-                    %% BT-5248/BT-5259: reply is the port's answer; a dead port errors
-                    %% and is torn down like an unexpected exit_status.
-                    case
-                        beamtalk_subprocess_port:submit_write(
-                            'ReactiveSubprocess', Port, ChildId, Line, From, State
-                        )
-                    of
-                        {port_dead, Err, S0} ->
-                            S1 = push_pending(stderr, push_pending(stdout, S0)),
-                            NewState = S1#{port_closed => true},
-                            cast_notify(
-                                NewState, 'subprocessExit:from:', [
-                                    maps:get(exit_code, NewState, nil)
-                                ]
-                            ),
-                            {reply, {error, Err}, NewState};
-                        Noreply ->
-                            Noreply
-                    end
-            catch
-                error:badarg ->
-                    Err = beamtalk_error:new(type_error, 'ReactiveSubprocess', 'writeLine:'),
-                    {reply, {error, Err}, State}
-            end
+    case beamtalk_subprocess_port:handle_write_line('ReactiveSubprocess', Data, From, State) of
+        {port_dead, Err, S0} ->
+            NewState = (push_pending(stderr, push_pending(stdout, S0)))#{port_closed => true},
+            cast_notify(NewState, 'subprocessExit:from:', [maps:get(exit_code, NewState, nil)]),
+            {reply, {error, Err}, NewState};
+        Result ->
+            Result
     end.
 
 -doc "Kill subprocess and close the exec port.".
@@ -446,16 +367,7 @@ handle_close(State) ->
             {reply, nil, State};
         false ->
             #{port := Port, child_id := ChildId} = State,
-            (try
-                beamtalk_subprocess_port:kill_child(Port, ChildId)
-            catch
-                _:_ -> ok
-            end),
-            (try
-                beamtalk_subprocess_port:close(Port)
-            catch
-                _:_ -> ok
-            end),
+            beamtalk_subprocess_port:kill_and_close(Port, ChildId),
             {reply, nil, (fail_pending_writes(State))#{port_closed => true}}
     end.
 

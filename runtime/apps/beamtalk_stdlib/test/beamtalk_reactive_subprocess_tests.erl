@@ -423,8 +423,8 @@ writeLine_raises_when_the_child_closed_stdin() ->
 %% would ever reply to them (BT-5248).
 writeLine_failing_write_fails_parked_callers_test() ->
     {Notify, Collector} = make_collector(),
-    Port = beamtalk_subprocess_port:open(),
-    beamtalk_subprocess_port:close(Port),
+    Port = beamtalk_exec_port:open(),
+    beamtalk_exec_port:close(Port),
     Parked = {self(), make_ref()},
     State = beamtalk_subprocess_port:await_write(Parked, #{
         port => Port,

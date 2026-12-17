@@ -16,18 +16,15 @@ reason (`log_compiler_diagnostics/2`).
 Moved from `beamtalk_interface` (ADR 0101 Part 4, step 4 of the SystemNavigation
 design, `docs/development/system-navigation-native-wrappers.md` D4): a pure
 code move, no behaviour change. `MethodSourceScan` binds `allSendsIn`,
-`findFieldReadersIn`, `findFieldWritersIn` and `announceSitesIn`.
-`findSendersIn` and `findReferencesToIn` have no Beamtalk caller since the
-index took over `sendersOf:` and `referencesTo:` (BT-6294); they moved with the
-rest and keep their tests.
+`findFieldReadersIn`, `findFieldWritersIn` and `announceSitesIn`. The index
+took over `sendersOf:` and `referencesTo:` (BT-6294), and the per-method senders
+and references scanners were deleted (BT-6396).
 """.
 
 -include_lib("kernel/include/logger.hrl").
 
 -export([
-    findSendersIn/2,
     allSendsIn/1,
-    findReferencesToIn/2,
     findFieldReadersIn/2,
     findFieldWritersIn/2,
     announceSitesIn/1
@@ -42,53 +39,11 @@ rest and keep their tests.
 %%% ============================================================================
 
 -doc """
-Find call sites of a selector within a single method's source.
-
-Formerly backed `SystemNavigation sendersOf:`; no Beamtalk code calls it since the
-index took that query (BT-6294). Delegates to `beamtalk_compiler:find_senders_in_source/2`,
-which parses the source via the OTP-port compiler and walks the AST for
-matching `MessageSend` / `Cascade` nodes.
-
-Called via `(Erlang beamtalk_method_source_scan) findSendersIn: source selector: aSelector`.
-The selector argument is normalised to a binary before delegation so that a
-Symbol from Beamtalk and a String both work. Returns a list of 1-based line
-numbers (relative to the supplied source); returns `[]` if no senders are
-found or the source cannot be parsed.
-""".
--spec findSendersIn(binary() | beamtalk_string:t(), atom() | binary() | beamtalk_string:t()) ->
-    [pos_integer()].
-findSendersIn(SourceArg, SelectorArg) ->
-    Message = <<
-        "findSendersIn:selector: expects a binary source and an atom or "
-        "binary selector"
-    >>,
-    Source = beamtalk_text:unwrap_or_raise_message(
-        SourceArg, 'MethodSourceScan', 'findSendersIn:selector:', Message
-    ),
-    SelectorBin = name_arg(SelectorArg, 'findSendersIn:selector:', Message),
-    case beamtalk_compiler:find_senders_in_source(Source, SelectorBin) of
-        {ok, Lines} ->
-            Lines;
-        {error, Diagnostics} ->
-            %% Log the diagnostics before returning []. We still return [] because
-            %% the per-method fault-tolerance contract is unchanged: a transient port
-            %% failure on one method's source must not abort the whole `sendersOf:`
-            %% iteration. The log exists for systemic-failure visibility — if the
-            %% compiler port is wedged, every call will emit a warning (or an
-            %% error for port-unavailability) and operators can see the pattern
-            %% in the log rather than getting silently empty results.
-            log_compiler_diagnostics(Diagnostics, 'findSendersIn:selector:'),
-            []
-    end.
-
--doc """
 Find every message send within a single method's source.
 
-Backs `SelectorAudit unimplementedSelectors`. Single-pass companion to
-`findSendersIn/2`: delegates to `beamtalk_compiler:find_all_sends_in_source/1`,
+Backs `SelectorAudit unimplementedSelectors`. Delegates to `beamtalk_compiler:find_all_sends_in_source/1`,
 which parses the source via the OTP-port compiler and walks the AST collecting
-EVERY `MessageSend` / `Cascade` send (selector, line, receiver kind) rather than
-filtering by one selector.
+EVERY `MessageSend` / `Cascade` send (selector, line, receiver kind).
 
 Called via `(Erlang beamtalk_method_source_scan) allSendsIn: source`. Each compiler-side
 send map `#{selector := Bin, line := Line, recv := Recv}` is converted to a
@@ -101,7 +56,7 @@ data with `entry at: N`.
 
 Returns a list of 3-tuples; returns `[]` if the source has no sends, cannot be
 parsed, or the compiler port is unavailable. The degrade-on-error behaviour
-mirrors `findSendersIn/2`: a transient port failure on one method's source must
+is per-method: a transient port failure on one method's source must
 not abort the whole `unimplementedSelectors` walk.
 """.
 -spec allSendsIn(binary() | beamtalk_string:t()) -> [{atom(), pos_integer(), atom()}].
@@ -170,46 +125,6 @@ announceSitesIn(SourceArg) ->
     end.
 
 -doc """
-Find references to a class within a single method's source.
-
-Formerly backed `SystemNavigation referencesTo:'; no Beamtalk code calls it since the
-index took that query (BT-6294). Delegates to
-`beamtalk_compiler:find_references_to_in_source/2', which parses the source
-via the OTP-port compiler and walks the AST for matching `ClassReference'
-nodes (plus class names in type annotations).
-
-Called via `(Erlang beamtalk_method_source_scan) findReferencesToIn: source class: aClassName'.
-The class-name argument is normalised to a binary before delegation so that a
-Symbol from Beamtalk and a String both work. Returns a list of 1-based line
-numbers (relative to the supplied source); returns `[]' if no references are
-found or the source cannot be parsed.
-""".
--spec findReferencesToIn(binary(), atom() | binary()) -> [pos_integer()].
-findReferencesToIn(SourceArg, ClassName) ->
-    Message = <<
-        "findReferencesToIn:class: expects a binary source and an atom or "
-        "binary class name"
-    >>,
-    Source = beamtalk_text:unwrap_or_raise_message(
-        SourceArg, 'MethodSourceScan', 'findReferencesToIn:class:', Message
-    ),
-    ClassNameBin = name_arg(ClassName, 'findReferencesToIn:class:', Message),
-    case beamtalk_compiler:find_references_to_in_source(Source, ClassNameBin) of
-        {ok, Lines} ->
-            Lines;
-        {error, Diagnostics} ->
-            %% Log the diagnostics before returning []. We still return [] because
-            %% the per-method fault-tolerance contract is unchanged: a transient port
-            %% failure on one method's source must not abort the whole `referencesTo:'
-            %% iteration. The log exists for systemic-failure visibility — if the
-            %% compiler port is wedged, every call will emit a warning (or an
-            %% error for port-unavailability) and operators can see the pattern
-            %% in the log rather than getting silently empty results.
-            log_compiler_diagnostics(Diagnostics, 'findReferencesToIn:class:'),
-            []
-    end.
-
--doc """
 Find reads of an field within a single method's source.
 
 Backs `SystemNavigation fieldReadersOf:in:`. Delegates to
@@ -251,7 +166,7 @@ Shared driver for the field reader/writer FFI calls.
 `Kind` selects the underlying compiler query (`readers' or `writers'); both
 take a binary source and an field name and return a list of
 1-based line numbers, so they share the validation and fault-tolerance path.
-Mirrors `findSendersIn/2`: a transient port failure on one method's source is
+A transient port failure on one method's source is
 logged and degraded to `[]` rather than aborting the caller's whole iteration.
 """.
 -spec find_field_access(binary(), atom() | binary(), readers | writers, atom()) ->
@@ -274,8 +189,8 @@ find_field_access(SourceArg, Field, Kind, Selector) ->
         {ok, Lines} ->
             Lines;
         {error, Diagnostics} ->
-            %% Degrade to [] on a per-method basis (same contract as
-            %% findSendersIn/2): a transient port failure on one method's
+            %% Degrade to [] on a per-method basis (per-method
+            %% fault-tolerance): a transient port failure on one method's
             %% source must not abort the whole fieldReadersOf:/fieldWritersOf:
             %% walk. The log gives systemic-failure visibility.
             log_compiler_diagnostics(Diagnostics, Selector),
@@ -298,7 +213,7 @@ name_arg(Name, Selector, Message) ->
 Log compiler-port diagnostics at the appropriate OTP logger level.
 
 Called when `beamtalk_compiler' returns `{error, Diagnostics}' from a source-
-analysis call (find_senders_in_source, find_references_to_in_source, etc.).
+analysis call (find_all_sends_in_source, find_field_readers_in_source, etc.).
 
 Uses `?LOG_ERROR' if the diagnostics indicate port unavailability (messages
 containing "not available" or "timed out"), `?LOG_WARNING' otherwise (e.g. a

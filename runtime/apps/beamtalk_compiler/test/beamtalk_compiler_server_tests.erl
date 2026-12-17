@@ -1003,9 +1003,7 @@ server_api_test_() ->
         {"resolve_completion_type/1", fun api_resolve_completion_type/0},
         {"resolve_completion_type/1 returns type_unknown on call timeout (BT-4860)",
             {timeout, 30, fun api_resolve_completion_type_timeout/0}},
-        {"find_senders_in_source/2", fun api_find_senders/0},
         {"find_all_sends_in_source/1", fun api_find_all_sends/0},
-        {"find_references_to_in_source/2", fun api_find_references/0},
         {"find_field_readers_in_source/2", fun api_find_field_readers/0},
         {"find_field_writers_in_source/2", fun api_find_field_writers/0},
         {"find_ffi_sites_in_source/4", fun api_find_ffi_sites/0},
@@ -1146,18 +1144,9 @@ api_resolve_completion_type_timeout() ->
         ok = sys:resume(beamtalk_compiler_server)
     end.
 
-api_find_senders() ->
-    {ok, Lines} = beamtalk_compiler_server:find_senders_in_source(<<"x printNl">>, printNl),
-    ?assert(lists:member(1, Lines)).
-
 api_find_all_sends() ->
     {ok, Sends} = beamtalk_compiler_server:find_all_sends_in_source(<<"x printNl">>),
     ?assert(lists:any(fun(S) -> maps:get(selector, S) =:= <<"printNl">> end, Sends)).
-
-api_find_references() ->
-    {ok, Lines} =
-        beamtalk_compiler_server:find_references_to_in_source(<<"x := MyClass new">>, 'MyClass'),
-    ?assert(lists:member(1, Lines)).
 
 api_find_field_readers() ->
     {ok, Lines} =

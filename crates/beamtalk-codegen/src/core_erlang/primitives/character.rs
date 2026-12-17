@@ -6,10 +6,10 @@
 //! **DDD Context:** Compilation — Code Generation
 //!
 //! Characters are integers (Unicode codepoints) at the BEAM level.
-//! Simple operations use direct BIFs; predicates delegate to `beamtalk_character`.
+//! Comparison, `hash` and the predicates are inherited from `Integer` / `Object`
+//! (BT-6402); only the Character-specific selectors are lowered here.
 
-use super::{generate_ordering_comparison_bif, param, wrap_string_result};
-use crate::core_erlang::operators::OrderingKind;
+use super::{param, wrap_string_result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
@@ -21,10 +21,6 @@ pub(crate) fn generate_character_bif(
 ) -> Option<Document<'static>> {
     let p0 = param(params, 0, "_Arg0");
     match selector {
-        // Comparison — direct integer comparison (ADR 0002: Erlang operators)
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
-            generate_ordering_comparison_bif(OrderingKind::Number, selector, params)
-        }
         // Conversion
         "asInteger" => Some(Document::Str("Self")),
         "asString" => Some(wrap_string_result(Document::Str(
@@ -34,20 +30,6 @@ pub(crate) fn generate_character_bif(
         "printString" => Some(wrap_string_result(Document::Str(
             "call 'beamtalk_character':'print_string'(Self)",
         ))),
-        // Identity
-        "hash" => Some(super::phash2_doc("Self")),
-        // Predicates — delegate to runtime module
-        "isLetter" => Some(Document::Str("call 'beamtalk_character':'is_letter'(Self)")),
-        "isDigit" => Some(Document::Str("call 'beamtalk_character':'is_digit'(Self)")),
-        "isUppercase" => Some(Document::Str(
-            "call 'beamtalk_character':'is_uppercase'(Self)",
-        )),
-        "isLowercase" => Some(Document::Str(
-            "call 'beamtalk_character':'is_lowercase'(Self)",
-        )),
-        "isWhitespace" => Some(Document::Str(
-            "call 'beamtalk_character':'is_whitespace'(Self)",
-        )),
         // Case conversion
         "uppercase" => Some(Document::Str(
             "call 'beamtalk_character':'to_uppercase'(Self)",

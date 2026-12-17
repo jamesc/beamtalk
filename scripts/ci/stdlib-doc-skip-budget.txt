@@ -21,7 +21,7 @@ stdlib/src/date_time.bt	2
 stdlib/src/dynamic_supervisor.bt	6
 stdlib/src/enumerable.bt	1
 stdlib/src/erlang.bt	1
-stdlib/src/ets.bt	16
+stdlib/src/ets.bt	15
 stdlib/src/file.bt	8
 stdlib/src/file_handle.bt	5
 stdlib/src/inspector.bt	1
@@ -30,8 +30,8 @@ stdlib/src/list.bt	1
 stdlib/src/metaclass.bt	1
 stdlib/src/node.bt	3
 stdlib/src/object.bt	2
-stdlib/src/pid.bt	13
-stdlib/src/port.bt	6
+stdlib/src/pid.bt	10
+stdlib/src/port.bt	3
 stdlib/src/process_dictionary.bt	4
 stdlib/src/process_navigation.bt	2
 stdlib/src/program.bt	1
@@ -39,7 +39,7 @@ stdlib/src/protocol.bt	3
 stdlib/src/queue.bt	2
 stdlib/src/random.bt	7
 stdlib/src/reactive_subprocess.bt	1
-stdlib/src/reference.bt	7
+stdlib/src/reference.bt	4
 stdlib/src/selector_audit.bt	2
 stdlib/src/session.bt	6
 stdlib/src/stack_frame.bt	10
@@ -77,8 +77,7 @@ stdlib/src/binding_changed.bt#unasserted	1
 stdlib/src/bindings_view.bt#unasserted	1
 stdlib/src/block.bt#unasserted	7
 stdlib/src/change_entry.bt#unasserted	5
-stdlib/src/change_log.bt#unasserted	4
-stdlib/src/character.bt#unasserted	1
+stdlib/src/change_log.bt#unasserted	3
 stdlib/src/class.bt#unasserted	1
 stdlib/src/class_builder.bt#unasserted	25
 stdlib/src/class_loaded.bt#unasserted	1
@@ -128,9 +127,7 @@ stdlib/src/supervision_child_added.bt#unasserted	1
 stdlib/src/supervision_child_crashed.bt#unasserted	1
 stdlib/src/supervision_child_name_held.bt#unasserted	1
 stdlib/src/supervision_spec.bt#unasserted	3
-stdlib/src/supervision_tree.bt#unasserted	5
 stdlib/src/supervisor.bt#unasserted	5
-stdlib/src/symbol.bt#unasserted	1
 stdlib/src/system_announcer.bt#unasserted	1
 stdlib/src/system_navigation.bt#unasserted	1
 stdlib/src/test_case.bt#unasserted	18

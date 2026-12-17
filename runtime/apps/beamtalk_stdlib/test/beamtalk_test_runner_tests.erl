@@ -163,20 +163,20 @@ print_string_failure_without_class_test() ->
 %%% ============================================================================
 
 run_class_rejects_atom_test() ->
-    ?assertBtError(type_error, 'TestRunner', 'run:', beamtalk_test_runner:run_class(not_a_tuple)).
+    ?assertBtError(type_error, 'TestRunner', 'run:', beamtalk_test_runner:run(not_a_tuple)).
 
 run_class_rejects_integer_test() ->
-    ?assertBtError(type_error, 'TestRunner', beamtalk_test_runner:run_class(42)).
+    ?assertBtError(type_error, 'TestRunner', beamtalk_test_runner:run(42)).
 
 run_class_rejects_list_test() ->
-    ?assertBtError(type_error, 'TestRunner', beamtalk_test_runner:run_class([1, 2, 3])).
+    ?assertBtError(type_error, 'TestRunner', beamtalk_test_runner:run([1, 2, 3])).
 
 run_class_rejects_malformed_tuple_test() ->
     %% Tuple with non-atom element 2 — should raise type_error, not badarg
     ?assertBtError(
         type_error,
         'TestRunner',
-        beamtalk_test_runner:run_class({beamtalk_object, 12345, mod, self()})
+        beamtalk_test_runner:run({beamtalk_object, 12345, mod, self()})
     ).
 
 run_class_rejects_tuple_without_class_suffix_test() ->
@@ -184,7 +184,7 @@ run_class_rejects_tuple_without_class_suffix_test() ->
     ?assertBtError(
         type_error,
         'TestRunner',
-        beamtalk_test_runner:run_class({beamtalk_object, 'NotAClass', mod, self()})
+        beamtalk_test_runner:run({beamtalk_object, 'NotAClass', mod, self()})
     ).
 
 run_method_rejects_non_tuple_test() ->
@@ -192,11 +192,11 @@ run_method_rejects_non_tuple_test() ->
         type_error,
         'TestRunner',
         'run:method:',
-        beamtalk_test_runner:run_method(not_a_tuple, testFoo)
+        beamtalk_test_runner:run(not_a_tuple, testFoo)
     ).
 
 run_method_rejects_list_test() ->
-    ?assertBtError(type_error, 'TestRunner', beamtalk_test_runner:run_method([1, 2, 3], testFoo)).
+    ?assertBtError(type_error, 'TestRunner', beamtalk_test_runner:run([1, 2, 3], testFoo)).
 
 run_method_rejects_non_atom_test_name_test() ->
     %% Valid class tuple but non-atom TestName — should blame TestName, not ClassRef
@@ -204,7 +204,7 @@ run_method_rejects_non_atom_test_name_test() ->
         type_error,
         'TestRunner',
         'run:method:',
-        beamtalk_test_runner:run_method(
+        beamtalk_test_runner:run(
             {?BT_CLASS_OBJECT_TAG, 'Test', self()}, <<"not_an_atom">>
         )
     ).
@@ -215,37 +215,37 @@ run_method_rejects_non_atom_test_name_test() ->
 
 result_passed_test() ->
     Result = make_result(3, 2, 1, 0, 1.0, []),
-    ?assertEqual(2, beamtalk_test_runner:result_passed(Result)).
+    ?assertEqual(2, beamtalk_test_runner:passed(Result)).
 
 result_failed_test() ->
     Result = make_result(3, 2, 1, 0, 1.0, []),
-    ?assertEqual(1, beamtalk_test_runner:result_failed(Result)).
+    ?assertEqual(1, beamtalk_test_runner:failed(Result)).
 
 result_skipped_test() ->
     Result = make_result(4, 2, 1, 1, 1.0, []),
-    ?assertEqual(1, beamtalk_test_runner:result_skipped(Result)).
+    ?assertEqual(1, beamtalk_test_runner:skipped(Result)).
 
 result_total_test() ->
     Result = make_result(4, 2, 1, 1, 1.0, []),
-    ?assertEqual(4, beamtalk_test_runner:result_total(Result)).
+    ?assertEqual(4, beamtalk_test_runner:total(Result)).
 
 result_duration_test() ->
     Result = make_result(1, 1, 0, 0, 3.14, []),
-    ?assertEqual(3.14, beamtalk_test_runner:result_duration(Result)).
+    ?assertEqual(3.14, beamtalk_test_runner:duration(Result)).
 
 result_failures_empty_test() ->
     Result = make_result(2, 2, 0, 0, 1.0, [
         #{name => testA, class => 'T', status => pass},
         #{name => testB, class => 'T', status => pass}
     ]),
-    ?assertEqual([], beamtalk_test_runner:result_failures(Result)).
+    ?assertEqual([], beamtalk_test_runner:failures(Result)).
 
 result_failures_skipped_not_included_test() ->
     Result = make_result(2, 1, 0, 1, 1.0, [
         #{name => testA, class => 'T', status => pass},
         #{name => testB, class => 'T', status => skip, reason => <<"unix only">>}
     ]),
-    ?assertEqual([], beamtalk_test_runner:result_failures(Result)).
+    ?assertEqual([], beamtalk_test_runner:failures(Result)).
 
 result_failures_returns_failing_tests_test() ->
     Result = make_result(3, 1, 2, 0, 1.0, [
@@ -253,22 +253,22 @@ result_failures_returns_failing_tests_test() ->
         #{name => testB, class => 'T', status => fail, error => <<"boom">>},
         #{name => testC, class => 'T', status => fail, error => <<"crash">>}
     ]),
-    Failures = beamtalk_test_runner:result_failures(Result),
+    Failures = beamtalk_test_runner:failures(Result),
     ?assertEqual(2, length(Failures)),
     Names = [maps:get(name, F) || F <- Failures],
     ?assertEqual([testB, testC], Names).
 
 result_has_passed_all_pass_test() ->
     Result = make_result(2, 2, 0, 0, 1.0, []),
-    ?assert(beamtalk_test_runner:result_has_passed(Result)).
+    ?assert(beamtalk_test_runner:hasPassed(Result)).
 
 result_has_passed_with_failures_test() ->
     Result = make_result(2, 1, 1, 0, 1.0, []),
-    ?assertNot(beamtalk_test_runner:result_has_passed(Result)).
+    ?assertNot(beamtalk_test_runner:hasPassed(Result)).
 
 result_has_passed_zero_tests_test() ->
     Result = make_result(0, 0, 0, 0, 0.0, []),
-    ?assert(beamtalk_test_runner:result_has_passed(Result)).
+    ?assert(beamtalk_test_runner:hasPassed(Result)).
 
 %%% ============================================================================
 %%% result_summary/1 branch tests
@@ -472,11 +472,11 @@ result_to_json_degrades_instead_of_crashing_test() ->
 %%% ============================================================================
 
 run_all_negative_integer_test() ->
-    ?assertBtError(invalid_argument, 'TestRunner', 'runAll:', beamtalk_test_runner:run_all(-1)).
+    ?assertBtError(invalid_argument, 'TestRunner', 'runAll:', beamtalk_test_runner:runAll(-1)).
 
 run_all_atom_argument_test() ->
     ?assertBtError(
-        invalid_argument, 'TestRunner', 'runAll:', beamtalk_test_runner:run_all(sequential)
+        invalid_argument, 'TestRunner', 'runAll:', beamtalk_test_runner:runAll(sequential)
     ).
 
 %%% ============================================================================
@@ -499,22 +499,6 @@ ensure_loaded_or_warn_nonexistent_module_test() ->
 %%% result_* accessors. Cover them directly.
 %%% ============================================================================
 
-shim_passed_test() ->
-    Result = make_result(3, 2, 1, 0, 1.0, []),
-    ?assertEqual(2, beamtalk_test_runner:passed(Result)).
-
-shim_failed_test() ->
-    Result = make_result(3, 2, 1, 0, 1.0, []),
-    ?assertEqual(1, beamtalk_test_runner:failed(Result)).
-
-shim_skipped_test() ->
-    Result = make_result(4, 2, 1, 1, 1.0, []),
-    ?assertEqual(1, beamtalk_test_runner:skipped(Result)).
-
-shim_total_test() ->
-    Result = make_result(4, 2, 1, 1, 1.0, []),
-    ?assertEqual(4, beamtalk_test_runner:total(Result)).
-
 shim_duration_test() ->
     Result = make_result(1, 1, 0, 0, 2.5, []),
     ?assertEqual(2.5, beamtalk_test_runner:duration(Result)).
@@ -527,14 +511,6 @@ shim_failures_test() ->
     Failures = beamtalk_test_runner:failures(Result),
     ?assertEqual(1, length(Failures)),
     ?assertEqual(testB, maps:get(name, hd(Failures))).
-
-shim_has_passed_true_test() ->
-    Result = make_result(2, 2, 0, 0, 1.0, []),
-    ?assert(beamtalk_test_runner:hasPassed(Result)).
-
-shim_has_passed_false_test() ->
-    Result = make_result(2, 1, 1, 0, 1.0, []),
-    ?assertNot(beamtalk_test_runner:hasPassed(Result)).
 
 shim_summary_test() ->
     Result = make_result(3, 3, 0, 0, 1.5, []),
@@ -740,23 +716,23 @@ live_execution_test_() ->
                 ?assertEqual(1, maps:get(skipped, R))
             end},
             {"run_class on a class tuple delegates to run_class_by_name", fun() ->
-                R = beamtalk_test_runner:run_class(synth_class_ref()),
+                R = beamtalk_test_runner:run(synth_class_ref()),
                 ?assertEqual(3, maps:get(total, R)),
                 ?assertEqual(1, maps:get(failed, R))
             end},
             {"run_method runs a single passing test method", fun() ->
-                R = beamtalk_test_runner:run_method(synth_class_ref(), testAlpha),
+                R = beamtalk_test_runner:run(synth_class_ref(), testAlpha),
                 ?assertEqual(1, maps:get(total, R)),
                 ?assertEqual(1, maps:get(passed, R)),
                 ?assertEqual(0, maps:get(failed, R))
             end},
             {"run_method runs a single failing test method", fun() ->
-                R = beamtalk_test_runner:run_method(synth_class_ref(), testBravo),
+                R = beamtalk_test_runner:run(synth_class_ref(), testBravo),
                 ?assertEqual(1, maps:get(total, R)),
                 ?assertEqual(1, maps:get(failed, R))
             end},
             {"run_all (sequential) includes the synthetic class results", fun() ->
-                R = beamtalk_test_runner:run_all(1),
+                R = beamtalk_test_runner:runAll(1),
                 ?assertEqual('TestResult', maps:get('$beamtalk_class', R)),
                 %% At least our 3 synthetic tests are present.
                 ?assert(maps:get(total, R) >= 3),
@@ -780,7 +756,7 @@ live_execution_test_() ->
                 ?assertEqual(0, maps:get(total, beamtalk_test_runner:run_classes([], 0)))
             end},
             {"run_all (concurrent) aggregates with wall-clock duration", fun() ->
-                R = beamtalk_test_runner:run_all(2),
+                R = beamtalk_test_runner:runAll(2),
                 ?assertEqual('TestResult', maps:get('$beamtalk_class', R)),
                 ?assert(maps:get(total, R) >= 3),
                 ?assert(is_float(maps:get(duration, R)))
@@ -788,7 +764,7 @@ live_execution_test_() ->
             {"a killed concurrent runner takes its in-flight class workers with it (BT-5189)",
                 fun killed_runner_kills_workers/0},
             {"run_all (auto / 0 jobs) resolves to scheduler count", fun() ->
-                R = beamtalk_test_runner:run_all(0),
+                R = beamtalk_test_runner:runAll(0),
                 ?assertEqual('TestResult', maps:get('$beamtalk_class', R)),
                 ?assert(maps:get(total, R) >= 3)
             end},
@@ -901,29 +877,32 @@ inherited_tests_test_() ->
                 ?assertEqual(1, maps:get(total, R)),
                 ?assertEqual(1, maps:get(passed, R))
             end},
-            %% BT-3786: the BIF-fallback entry points see inherited tests and
-            %% the inherited setUp (testInherited only passes once setUp ran).
-            {"run_all/1 runs an inherited test with the inherited setUp", fun() ->
+            %% BT-3786: `TestCase runAll` / `run:` (execute_tests/5) see inherited
+            %% tests and the inherited setUp (testInherited only passes once
+            %% setUp ran).
+            {"runAll runs an inherited test with the inherited setUp", fun() ->
+                {_, Flat, Mod} = beamtalk_test_case:class_test_plan(?INH_CONCRETE),
                 ?assertMatch(
                     <<"1 tests, 1 passed", _/binary>>,
-                    beamtalk_test_case:run_all(?INH_CONCRETE)
+                    beamtalk_test_case:execute_tests(runAll, [], ?INH_CONCRETE, Mod, Flat)
                 )
             end},
-            {"run_single/2 runs an inherited test with the inherited setUp", fun() ->
+            {"run: runs an inherited test with the inherited setUp", fun() ->
+                {_, Flat, Mod} = beamtalk_test_case:class_test_plan(?INH_CONCRETE),
                 ?assertMatch(
                     <<"1 tests, 1 passed", _/binary>>,
-                    beamtalk_test_case:run_single(?INH_CONCRETE, testInherited)
+                    beamtalk_test_case:execute_tests(
+                        'run:', [testInherited], ?INH_CONCRETE, Mod, Flat
+                    )
                 )
             end},
-            {"run_all_structured/1 runs an inherited test", fun() ->
-                R = beamtalk_test_case:run_all_structured(?INH_CONCRETE),
+            {"structured results of an inherited test", fun() ->
+                {Tests, Flat, Mod} = beamtalk_test_case:class_test_plan(?INH_CONCRETE),
+                {Timed, Duration} = beamtalk_test_case:run_timed(?INH_CONCRETE, Mod, Flat, Tests),
+                R = beamtalk_test_case:structure_timed_results(?INH_CONCRETE, Timed, Duration),
                 ?assertEqual(1, maps:get(total, R)),
                 ?assertEqual(1, maps:get(passed, R)),
                 ?assertMatch([#{name := testInherited, status := pass}], maps:get(tests, R))
-            end},
-            {"run_single_structured/2 runs an inherited test", fun() ->
-                R = beamtalk_test_case:run_single_structured(?INH_CONCRETE, testInherited),
-                ?assertEqual(1, maps:get(passed, R))
             end}
         ]
     end}.

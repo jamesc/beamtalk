@@ -70,9 +70,6 @@ sha256_deterministic_test() ->
         beamtalk_digest:sha256(Input)
     ).
 
-sha256_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_digest:sha256(not_a_binary)).
-
 %%% ============================================================================
 %%% sha512:/1
 %%% ============================================================================
@@ -88,12 +85,6 @@ sha512_known_value_test() ->
     ?assertEqual(64, byte_size(Result)),
     %% Verify first byte to confirm the right algorithm
     ?assertEqual(16#cf, binary:at(Result, 0)).
-
-sha512_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_digest:sha512(42)).
-
-sha512_type_error_atom_test() ->
-    ?assertBtError(type_error, beamtalk_digest:sha512(hello)).
 
 %%% ============================================================================
 %%% md5:/1
@@ -126,9 +117,6 @@ md5_known_value_test() ->
     >>,
     ?assertEqual(Expected, beamtalk_digest:md5(<<>>)).
 
-md5_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_digest:md5([1, 2, 3])).
-
 %%% ============================================================================
 %%% hmacSha256:key:/2
 %%% ============================================================================
@@ -146,12 +134,6 @@ hmac_sha256_deterministic_test() ->
         beamtalk_digest:hmacSha256(Input, Key)
     ).
 
-hmac_sha256_type_error_input_test() ->
-    ?assertBtError(type_error, beamtalk_digest:hmacSha256(not_a_binary, <<"key">>)).
-
-hmac_sha256_type_error_key_test() ->
-    ?assertBtError(type_error, beamtalk_digest:hmacSha256(<<"input">>, not_a_binary)).
-
 %%% ============================================================================
 %%% hmacSha512:key:/2
 %%% ============================================================================
@@ -160,12 +142,6 @@ hmac_sha512_returns_64_bytes_test() ->
     Result = beamtalk_digest:hmacSha512(<<"message">>, <<"key">>),
     ?assert(is_binary(Result)),
     ?assertEqual(64, byte_size(Result)).
-
-hmac_sha512_type_error_input_test() ->
-    ?assertBtError(type_error, beamtalk_digest:hmacSha512(42, <<"key">>)).
-
-hmac_sha512_type_error_key_test() ->
-    ?assertBtError(type_error, beamtalk_digest:hmacSha512(<<"input">>, 42)).
 
 %%% ============================================================================
 %%% FFI shims — verify delegation

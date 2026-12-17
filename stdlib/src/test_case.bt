@@ -67,7 +67,11 @@ Value subclass: TestCase
   /// ```beamtalk
   /// CounterTest runAll     // prints results to transcript
   /// ```
-  class runAll -> String => (Erlang beamtalk_test_case) runAll: self
+  class runAll -> String =>
+    // Class dispatch intercepts `runAll` and runs the tests in a separate
+    // process (so a run does not block the class process); this body is
+    // never entered.
+    self error: "TestCase runAll is answered by class dispatch"
 
   /// Run the named test method in this class and print a summary.
   ///
@@ -76,7 +80,10 @@ Value subclass: TestCase
   /// CounterTest run: #testIncrement
   /// ```
   class run: testName :: Symbol -> String =>
-    (Erlang beamtalk_test_case) runClass: self withTest: testName
+    // Class dispatch intercepts `run:` and runs the test in a separate
+    // process (so a run does not block the class process); this body is
+    // never entered.
+    self error: "TestCase run: " ++ testName printString ++ " is answered by class dispatch"
 
   /// Whether this test class must run serially (not concurrently).
   ///

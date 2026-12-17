@@ -818,17 +818,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Dictionary `reject:`, parameter `block` :: `Block(V, Boolean)`, passed a user object
-  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
-  /// non-block now raises type_error.
-  testDictionaryRejectP1WithUserObjectImpl =>
-    recv := self id: #{#a => 1, #b => 2}
-    x0 := self id: (ArgRatchetThunk new)
-    call := [recv reject: x0]
-    out := self describeClass: call
-    expected := "error:#type_error"
-    self assert: out equals: expected
-
   /// Dictionary `doWithKey:`, parameter `block` :: `Block(K, V, Object)`, passed a user object
   /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
   /// non-block now raises type_error.
@@ -1611,8 +1600,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: Queue
     x0 := self id: (Array withAll: #(1, 2))
     call := [recv withAll: x0]
-    out := self describeClass: call
-    expected := "ok:Queue"
+    out := self describeValue: call
+    expected := "ok:Queue=Queue(1, 2)"
     self assert: out equals: expected
 
   /// Queue class `withAll:`, parameter `list` :: `List(E)`, passed a Interval: must keep returning
@@ -1621,8 +1610,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: Queue
     x0 := self id: (1 to: 3)
     call := [recv withAll: x0]
-    out := self describeClass: call
-    expected := "ok:Queue"
+    out := self describeValue: call
+    expected := "ok:Queue=Queue(1, 2, 3)"
     self assert: out equals: expected
 
   /// Queue class `withAll:`, parameter `list` :: `List(E)`, passed a Set: must keep returning what
@@ -1631,8 +1620,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: Queue
     x0 := self id: (Set withAll: #(1, 2))
     call := [recv withAll: x0]
-    out := self describeClass: call
-    expected := "ok:Queue"
+    out := self describeValue: call
+    expected := "ok:Queue=Queue(1, 2)"
     self assert: out equals: expected
 
   /// Queue `do:`, parameter `block` :: `Block(E, Object)`, passed a user object implementing value:

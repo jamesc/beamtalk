@@ -803,7 +803,7 @@ When ClassName is a binary, runs tests for that specific class.
 -spec run_test_op(binary() | undefined) -> beamtalk_repl_ops:op_result().
 run_test_op(undefined) ->
     try
-        TestResult = beamtalk_test_runner:run_all(0),
+        TestResult = beamtalk_test_runner:runAll(0),
         {test_results, TestResult}
     catch
         error:#{error := #beamtalk_error{} = Err} ->

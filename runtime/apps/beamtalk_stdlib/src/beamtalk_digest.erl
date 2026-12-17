@@ -36,18 +36,14 @@ digest — callers convert to hex/base64 via `beamtalk_binary`.
 sha256({beamtalk_string, Raw}) when is_binary(Raw) ->
     sha256(Raw);
 sha256(Input) when is_binary(Input) ->
-    crypto:hash(sha256, Input);
-sha256(Other) ->
-    beamtalk_error:raise_arg_type('Digest class', 'sha256:', 1, input, 'Binary', Other).
+    crypto:hash(sha256, Input).
 
 -doc "SHA-512 digest (64 bytes) of Input.".
 -spec sha512(beamtalk_binary:binary_or_string()) -> binary().
 sha512({beamtalk_string, Raw}) when is_binary(Raw) ->
     sha512(Raw);
 sha512(Input) when is_binary(Input) ->
-    crypto:hash(sha512, Input);
-sha512(Other) ->
-    beamtalk_error:raise_arg_type('Digest class', 'sha512:', 1, input, 'Binary', Other).
+    crypto:hash(sha512, Input).
 
 -doc """
 MD5 digest (16 bytes) of Input.
@@ -59,9 +55,7 @@ use for signatures, password storage, or integrity checks on untrusted data.
 md5({beamtalk_string, Raw}) when is_binary(Raw) ->
     md5(Raw);
 md5(Input) when is_binary(Input) ->
-    crypto:hash(md5, Input);
-md5(Other) ->
-    beamtalk_error:raise_arg_type('Digest class', 'md5:', 1, input, 'Binary', Other).
+    crypto:hash(md5, Input).
 
 -doc "HMAC-SHA256 message authentication code (32 bytes) of Input using Key.".
 -spec hmacSha256(beamtalk_binary:binary_or_string(), beamtalk_binary:binary_or_string()) ->
@@ -71,11 +65,7 @@ hmacSha256({beamtalk_string, RawInput}, Key) when is_binary(RawInput) ->
 hmacSha256(Input, {beamtalk_string, RawKey}) when is_binary(RawKey) ->
     hmacSha256(Input, RawKey);
 hmacSha256(Input, Key) when is_binary(Input), is_binary(Key) ->
-    crypto:mac(hmac, sha256, Key, Input);
-hmacSha256(Input, Key) when is_binary(Input) ->
-    beamtalk_error:raise_arg_type('Digest class', 'hmacSha256:key:', 2, key, 'Binary', Key);
-hmacSha256(Input, _Key) ->
-    beamtalk_error:raise_arg_type('Digest class', 'hmacSha256:key:', 1, input, 'Binary', Input).
+    crypto:mac(hmac, sha256, Key, Input).
 
 -doc "HMAC-SHA512 message authentication code (64 bytes) of Input using Key.".
 -spec hmacSha512(beamtalk_binary:binary_or_string(), beamtalk_binary:binary_or_string()) ->
@@ -85,11 +75,7 @@ hmacSha512({beamtalk_string, RawInput}, Key) when is_binary(RawInput) ->
 hmacSha512(Input, {beamtalk_string, RawKey}) when is_binary(RawKey) ->
     hmacSha512(Input, RawKey);
 hmacSha512(Input, Key) when is_binary(Input), is_binary(Key) ->
-    crypto:mac(hmac, sha512, Key, Input);
-hmacSha512(Input, Key) when is_binary(Input) ->
-    beamtalk_error:raise_arg_type('Digest class', 'hmacSha512:key:', 2, key, 'Binary', Key);
-hmacSha512(Input, _Key) ->
-    beamtalk_error:raise_arg_type('Digest class', 'hmacSha512:key:', 1, input, 'Binary', Input).
+    crypto:mac(hmac, sha512, Key, Input).
 
 %%% ============================================================================
 %%% Internal Functions

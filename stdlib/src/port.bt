@@ -37,35 +37,3 @@ sealed typed Object subclass: Port
   /// port printString       // => "#Port<0.5>"
   /// ```
   printString -> String => self asString
-
-  // === Comparison ===
-
-  /// Test strict equality with another port.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `port1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// port1 =:= port2       // => false
-  /// ```
-  =:= other -> Boolean => @primitive
-
-  /// Test strict inequality with another port.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `port1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// port1 =/= port2        // => true
-  /// ```
-  =/= other -> Boolean => @primitive
-
-  /// Test inequality with another port.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `port1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// port1 /= port2        // => true
-  /// ```
-  /= other -> Boolean => @primitive
-
-  /// Return a hash value for the port.
-  hash -> Integer => @primitive

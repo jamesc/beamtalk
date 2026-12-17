@@ -32,11 +32,11 @@ fn unwrap_var(var: &str) -> Document<'static> {
 pub(crate) fn generate_string_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     match selector {
         // Comparison (ADR 0002: Erlang operators)
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
+        "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::String, selector, params)
         }
         // Concatenation, length, access, case, whitespace, reverse
-        "++" | "," | "length" | "at:" | "first" | "last" | "uppercase" | "lowercase"
+        "++" | "length" | "at:" | "first" | "last" | "uppercase" | "lowercase"
         | "asciiLowercase" | "capitalize" | "trim" | "trimLeft" | "trimRight" | "reverse" => {
             generate_string_transform_bif(selector, params)
         }
@@ -62,7 +62,7 @@ pub(crate) fn generate_string_bif(selector: &str, params: &[String]) -> Option<D
 fn generate_string_transform_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     let p0 = param(params, 0, "_Arg0");
     match selector {
-        "++" | "," => Some(wrap_string_result(docvec![
+        "++" => Some(wrap_string_result(docvec![
             "call 'erlang':'iolist_to_binary'([",
             unwrap_self(),
             ", ",
@@ -337,23 +337,11 @@ mod tests {
             generate_string_bif,
             &[
                 // Comparison group
-                (
-                    "test_eq",
-                    "=:=",
-                    &["Other"],
-                    "call 'erlang':'=:='(Self, Other)",
-                ),
                 // `<` is pinned by `string_and_symbol_ordering_primitives_test_the_argument` (BT-5213).
                 // Transform group
                 (
                     "test_concat",
                     "++",
-                    &["Other"],
-                    "call 'beamtalk_primitive':'string_from_binary'(call 'erlang':'iolist_to_binary'([call 'beamtalk_primitive':'string_to_binary'(Self), call 'beamtalk_primitive':'string_to_binary'(Other)]))",
-                ),
-                (
-                    "test_concat_comma",
-                    ",",
                     &["Other"],
                     "call 'beamtalk_primitive':'string_from_binary'(call 'erlang':'iolist_to_binary'([call 'beamtalk_primitive':'string_to_binary'(Self), call 'beamtalk_primitive':'string_to_binary'(Other)]))",
                 ),

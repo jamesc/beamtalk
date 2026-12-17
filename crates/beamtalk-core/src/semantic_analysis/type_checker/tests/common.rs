@@ -66,6 +66,10 @@ pub(super) fn int_lit(n: i64) -> Expression {
     Expression::Literal(Literal::Integer(n), span())
 }
 
+pub(super) fn float_lit(n: f64) -> Expression {
+    Expression::Literal(Literal::Float(n), span())
+}
+
 pub(super) fn str_lit(s: &str) -> Expression {
     Expression::Literal(Literal::String(s.into()), span())
 }

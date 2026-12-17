@@ -148,7 +148,13 @@ TestCase subclass: QueueTest
 
   testAsListOnEmpty => self assert: self.q asList equals: #()
 
-  testPrintStringUnchanged =>
-    q := (Queue new) enqueue: 2
-    self assert: (q printString startsWith: "Queue(queue: ")
-    self assert: (q printString includesSubstring: "#(2)")
+  testPrintStringEmpty => self assert: Queue new printString equals: "Queue()"
+
+  testPrintStringShowsElementsInQueueOrder =>
+    q := (((Queue new) enqueue: 1) enqueue: 2) enqueue: 3
+    self assert: q printString equals: "Queue(1, 2, 3)"
+
+  testPrintStringAfterDequeue =>
+    q := (((Queue new) enqueue: 1) enqueue: 2) enqueue: 3
+    rest := q dequeue at: 2
+    self assert: rest printString equals: "Queue(2, 3)"

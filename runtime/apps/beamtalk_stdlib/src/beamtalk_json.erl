@@ -207,13 +207,12 @@ validate_string(Bin, Where) when is_binary(Bin) ->
         {ok, Valid} ->
             beamtalk_primitive:string_from_binary(Valid);
         {error, Offset} ->
-            Error0 = beamtalk_error:new(parse_error, 'Json'),
-            Error1 = beamtalk_error:with_selector(Error0, 'parse:'),
-            Error2 = beamtalk_error:with_details(Error1, #{offset => Offset, where => Where}),
-            Error3 = beamtalk_error:with_hint(
-                Error2, <<"JSON strings must be valid UTF-8">>
+            Error0 = beamtalk_error:new(
+                parse_error, 'Json', 'parse:', <<"JSON strings must be valid UTF-8">>
             ),
-            beamtalk_error:raise(Error3)
+            beamtalk_error:raise(
+                beamtalk_error:with_details(Error0, #{offset => Offset, where => Where})
+            )
     end;
 validate_string(Other, _Where) ->
     Other.

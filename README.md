@@ -55,14 +55,12 @@ live method editing, and a workspace eval pane (the *[LiveView IDE](#liveview-id
 
 ---
 
-## What's New in 0.8
+## What's New in 0.9
 
-- **Actor field writes survive a raising self-send (ADR 0156).** When `self foo` raises, the fields `foo` already wrote are kept, and an `ensure:` cleanup sees every write the protected code made.
-- **`module_abi` 5.** Modules compiled by 0.7 are refused at load with `abi_mismatch`; `beamtalk build` rebuilds by compiler version, so it only shows if you load stale `.beam` files yourself.
-- **`await`, `awaitForever` and `await:` are no longer messages.** Sends return the reply directly; drop the `await`.
-- **Stricter patterns and names.** Destructuring needs an exact length, a pattern of the wrong kind for a literal is a compile error, and declaring a protocol named `Printable`, `Comparable`, `Enumerable`, `JsonRepresentable` or `JsonMappable` is an error.
-- **`Transcript subscribe:` / `unsubscribe:` take the subscriber.**
-- **Global names.** A supervised child whose `scope: #global` name another node holds is announced, and a name conflict after a netsplit keeps the actor on the lower-named node.
+- **Formatter at 100 columns.** `beamtalk fmt` wraps long method headers one keyword per line, reflows over-long `///` paragraphs and reads `[format] line-length` from `beamtalk.toml`. Run `beamtalk fmt` once per package after upgrading, or `fmt-check` fails.
+- **Stricter type checking.** An override may widen a parameter type but not narrow it, generic type arguments are compared on class-side calls, and a type alias is expanded before a block literal's parameters are inferred. These can add warnings.
+- **Bounded type parameters are removed.** `Logger(T :: Printable)` is a parse error; annotate the value with the protocol instead.
+- **`long-line` lint.** `beamtalk lint` warns about a line the formatter cannot shorten.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list and the migration notes for each breaking change.
 
@@ -279,7 +277,7 @@ Docker image (`ghcr.io/jamesc/beamtalk-ide`) — separate from the toolchain bun
 **New to Beamtalk?** See the [REPL Tutorial](examples/repl-tutorial.md) for a complete beginner's guide!
 
 ```text
-Beamtalk v0.8.0
+Beamtalk v0.9.0
 Type :help for available commands, :exit to quit.
 
 > message := "Hello, Beamtalk!"

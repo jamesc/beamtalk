@@ -22,7 +22,7 @@ use tracing::{debug, info, warn};
 // BUnit runner
 // ──────────────────────────────────────────────────────────────────────────
 
-/// Result from running `BUnit` tests via `beamtalk_test_runner:run_all/1`.
+/// Result from running `BUnit` tests via `beamtalk_test_runner:runAll/1`.
 ///
 /// Holds the parsed JSON result containing aggregated test metrics and per-test details.
 #[derive(Debug)]
@@ -100,7 +100,7 @@ pub(super) struct TestResults {
 
 /// Phase 3: Run all tests (`BUnit` + native `EUnit`).
 ///
-/// Runs `BUnit` tests via `beamtalk_test_runner:run_all(Jobs)` if any `BUnit`
+/// Runs `BUnit` tests via `beamtalk_test_runner:runAll(Jobs)` if any `BUnit`
 /// tests were compiled, then runs native `EUnit` test modules if any were
 /// discovered in `native/test/`.
 pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestResults> {
@@ -121,7 +121,7 @@ pub(super) fn execute_tests(env: &Env, pipeline: &TestPipeline) -> Result<TestRe
     Ok(TestResults { bunit, native })
 }
 
-/// Run tests via `beamtalk_test_runner:run_all(Jobs)` in a single BEAM process.
+/// Run tests via `beamtalk_test_runner:runAll(Jobs)` in a single BEAM process.
 ///
 /// Writes the ordered list of package/fixture/test module names to a file in
 /// the pipeline's build directory and returns a short `-eval` fragment that
@@ -445,7 +445,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          io:format(\"~s~n\", [JSON]), \
          {profile_text_cmd}\
          {cover_epilogue}\
-         init:stop(case beamtalk_test_runner:result_has_passed(Result) of true -> 0; _ -> 1 end).",
+         init:stop(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
         raw_mfa = pipeline.raw_mfa,
     );
 

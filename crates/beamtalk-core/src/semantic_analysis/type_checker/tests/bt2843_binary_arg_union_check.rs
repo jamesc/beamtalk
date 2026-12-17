@@ -145,16 +145,16 @@ fn bt2843_binary_send_known_incompatible_single_diagnostic_no_duplicate() {
 }
 
 /// Adversarial-review follow-up: a binary selector `check_binary_operand_types`
-/// has no bespoke logic for (`String>>,`, declared `other :: String`) must
+/// has no bespoke logic for (`Float>>**`, declared `other :: Number`) must
 /// still get generic `check_argument_types` coverage for a Known/Known
 /// mismatch — `hierarchy.resolves_selector` succeeding (the operator exists)
 /// must not be conflated with "the argument was checked".
 #[test]
-fn bt2843_binary_send_uncovered_operator_string_comma_known_mismatch_warns() {
+fn bt2843_binary_send_uncovered_operator_float_power_known_mismatch_warns() {
     let module = make_module(vec![msg_send(
-        str_lit("hello"),
-        MessageSelector::Binary(",".into()),
-        vec![int_lit(42)],
+        float_lit(2.5),
+        MessageSelector::Binary("**".into()),
+        vec![str_lit("x")],
     )]);
     let hierarchy = ClassHierarchy::with_builtins();
     let checker = check(&module, &hierarchy);
@@ -163,12 +163,12 @@ fn bt2843_binary_send_uncovered_operator_string_comma_known_mismatch_warns() {
     assert_eq!(
         type_diags.len(),
         1,
-        "`,` on String with an Integer argument (declared `other :: String`) \
+        "`**` on Float with a String argument (declared `other :: Number`) \
          should now produce a Type diagnostic: {:?}",
         checker.diagnostics()
     );
+    assert!(type_diags[0].message.contains("Number"));
     assert!(type_diags[0].message.contains("String"));
-    assert!(type_diags[0].message.contains("Integer"));
 }
 
 /// Same follow-up, `Integer>>**` (declared `other :: Number`) — a `String`

@@ -29,14 +29,11 @@ is exactly 1500 ms). The unit accessors (`asSeconds`, `asMinutes`,
 `asHours`, `asDays`) return Integers, truncating toward zero — the
 Float alternative was rejected so deadline arithmetic stays exact.
 
-## FFI Shims
+## Operators
 
-`beamtalk_erlang_proxy:native_call` names the Erlang function with
-`selector_to_function/1`: the first keyword of the Beamtalk selector. Operator selectors (`+`, `<`, …)
-are not valid Erlang function names, so the Beamtalk operators dispatch
-through named shims (`add`, `subtract`, `multiply`, `lt`, `gt`, `lte`,
-`gte`). The equality operators have no shim — codegen lowers them to the
-Erlang BIFs without dispatching (ADR 0002).
+The operators `+`, `-`, `*` and `<` are exported under their own names. The
+equality operators have no function — codegen lowers them to the Erlang BIFs
+without dispatching (ADR 0002). `>`, `<=` and `>=` come from `Comparable`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
@@ -50,15 +47,10 @@ Erlang BIFs without dispatching (ADR 0002).
 -export(['isZero'/1, 'isNegative'/1]).
 -export(['asString'/1, 'printString'/1]).
 -export(['+'/2, '-'/2, '*'/2]).
--export(['<'/2, '>'/2, '=<'/2, '>='/2, '=:='/2, '/='/2, '<='/2]).
-
-%% Entry points for (Erlang beamtalk_duration) dispatch
-
--export([add/2, subtract/2, multiply/2]).
+-export(['<'/2]).
 
 %% Shared call-boundary normaliser for time parameters (BT-5090).
 -export([to_timeout/1]).
--export([lt/2, gt/2, lte/2, gte/2]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Duration', millis := integer()}.
 -export_type([t/0]).
@@ -142,22 +134,22 @@ to_timeout(Other) -> Other.
 -doc "Total whole seconds (Integer, truncated toward zero).".
 -spec 'asSeconds'(t()) -> integer().
 'asSeconds'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_SECOND).
+    Ms div ?MS_PER_SECOND.
 
 -doc "Total whole minutes (Integer, truncated toward zero).".
 -spec 'asMinutes'(t()) -> integer().
 'asMinutes'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_MINUTE).
+    Ms div ?MS_PER_MINUTE.
 
 -doc "Total whole hours (Integer, truncated toward zero).".
 -spec 'asHours'(t()) -> integer().
 'asHours'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_HOUR).
+    Ms div ?MS_PER_HOUR.
 
 -doc "Total whole days (Integer, truncated toward zero).".
 -spec 'asDays'(t()) -> integer().
 'asDays'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_DAY).
+    Ms div ?MS_PER_DAY.
 
 -doc "Deprecated alias of `asDays/1` (BT-5090), kept for existing callers.".
 -spec 'totalDays'(t()) -> integer().
@@ -275,65 +267,7 @@ Zero components are omitted; negative durations get a leading `-`.
 %%% ============================================================================
 
 -spec '<'(t(), t()) -> boolean().
-'<'(Self, Other) -> compare('<', Self, Other).
-
--spec '>'(t(), t()) -> boolean().
-'>'(Self, Other) -> compare('>', Self, Other).
-
--spec '=<'(t(), t()) -> boolean().
-'=<'(Self, Other) -> compare('=<', Self, Other).
-
-%% Beamtalk spells "less-or-equal" `<=`, not `=<` — this is the same-named
-%% function `self delegate` needs to reach for the `<=` method (a quoted
-%% atom is a valid Erlang function name for any selector, operators included).
--spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> compare('<=', Self, Other).
-
--spec '>='(t(), t()) -> boolean().
-'>='(Self, Other) -> compare('>=', Self, Other).
-
--spec '=:='(t(), t()) -> boolean().
-'=:='(Self, Other) -> compare('=:=', Self, Other).
-
--spec '/='(t(), t()) -> boolean().
-'/='(Self, Other) -> compare('/=', Self, Other).
-
-%%% ============================================================================
-%%% FFI Shims — (Erlang beamtalk_duration) dispatch
-%%% ============================================================================
-
-%% `add:with:` → strips to `add`, arity 2
--spec add(t(), t()) -> t().
-add(Self, Other) -> '+'(Self, Other).
-
-%% `subtract:with:` → strips to `subtract`, arity 2
--spec subtract(t(), t()) -> t().
-subtract(Self, Other) -> '-'(Self, Other).
-
-%% `multiply:with:` → strips to `multiply`, arity 2
--spec multiply(t(), number()) -> t().
-multiply(Self, Scalar) -> '*'(Self, Scalar).
-
-%% `lt:with:` → strips to `lt`, arity 2
--spec lt(t(), t()) -> boolean().
-lt(Self, Other) -> '<'(Self, Other).
-
-%% `gt:with:` → strips to `gt`, arity 2
--spec gt(t(), t()) -> boolean().
-gt(Self, Other) -> '>'(Self, Other).
-
-%% `lte:with:` → strips to `lte`, arity 2
--spec lte(t(), t()) -> boolean().
-lte(Self, Other) -> '=<'(Self, Other).
-
-%% `gte:with:` → strips to `gte`, arity 2
--spec gte(t(), t()) -> boolean().
-gte(Self, Other) -> '>='(Self, Other).
-
-%% No `eql`/`neq`/`sneq` shims: the `=:=`, `/=` and `=/=` operators are lowered
-%% directly to the Erlang BIFs by codegen and never dispatch to a method (ADR
-%% 0002), so nothing could reach them. Duration canonicalises to a
-%% single `millis` field, which makes raw term equality already correct.
+'<'(Self, Other) -> compare(Self, Other).
 
 %%% ============================================================================
 %%% Internal Functions
@@ -347,14 +281,7 @@ make_duration(Ms) when is_integer(Ms) ->
 from_scaled(N, Scale, _Selector) when is_integer(N) ->
     make_duration(N * Scale);
 from_scaled(N, Scale, _Selector) when is_float(N) ->
-    make_duration(round(N * Scale));
-from_scaled(Other, _, Selector) ->
-    beamtalk_error:raise_arg_type('Duration class', Selector, 1, n, 'Number', Other).
-
-%% Integer division truncating toward zero (Erlang `div` already truncates
-%% toward zero for mixed-sign operands).
--spec trunc_div(integer(), pos_integer()) -> integer().
-trunc_div(A, B) -> A div B.
+    make_duration(round(N * Scale)).
 
 -spec decompose(non_neg_integer()) ->
     {non_neg_integer(), 0..23, 0..59, 0..59, 0..999}.
@@ -432,24 +359,10 @@ pad_frac(B) when byte_size(B) =:= 1 -> <<B/binary, "00">>;
 pad_frac(B) when byte_size(B) =:= 2 -> <<B/binary, "0">>;
 pad_frac(B) -> B.
 
--spec compare(atom(), t(), t()) -> boolean().
-compare(Op, #{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, #{
+-spec compare(t(), t()) -> boolean().
+compare(#{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, #{
     ?BT_CLASS_TAG_KEY := 'Duration', millis := B
 }) ->
-    case Op of
-        '<' -> A < B;
-        '>' -> A > B;
-        '=<' -> A =< B;
-        '<=' -> A =< B;
-        '>=' -> A >= B;
-        '=:=' -> A =:= B;
-        '/=' -> A /= B
-    end;
-compare(Op, _, Other) ->
-    %% The user's selector is `<=`; `=<` is only the Erlang spelling.
-    Selector =
-        case Op of
-            '=<' -> '<=';
-            _ -> Op
-        end,
-    beamtalk_error:raise_arg_type('Duration', Selector, 1, other, 'Duration', Other).
+    A < B;
+compare(_, Other) ->
+    beamtalk_error:raise_arg_type('Duration', '<', 1, other, 'Duration', Other).

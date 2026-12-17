@@ -23,9 +23,9 @@
 /// q := Queue new
 /// q2 := q enqueue: 1
 /// q3 := q2 enqueue: 2
-/// result := q3 dequeue       // => {1, Queue(queue: {#(), #(2)})}
+/// result := q3 dequeue       // => {1, Queue(2)}
 /// value := result at: 1     // => 1
-/// rest := result at: 2      // => Queue(queue: {#(), #(2)})
+/// rest := result at: 2      // => Queue(2)
 /// ```
 typed Collection(E) subclass: Queue(E) native: beamtalk_queue
 
@@ -133,5 +133,14 @@ typed Collection(E) subclass: Queue(E) native: beamtalk_queue
   /// ```
   do: block :: Block(E, Object) -> Nil => self asList do: block
 
-  /// Debug representation of the queue.
+  // === Printing ===
+
+  /// Return a developer-readable string with the elements in queue order
+  /// (front first), in the same style as List, Set and Bag.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (((Queue new) enqueue: 1) enqueue: 2) printString    // => "Queue(1, 2)"
+  /// Queue new printString                                 // => "Queue()"
+  /// ```
   printString -> String => self delegate

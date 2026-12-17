@@ -149,8 +149,8 @@ Protocol define: Comparable
   < other :: Self -> Boolean
 
   // Provided — derived from `<`, flattened into every `uses: Comparable` class.
-  > other :: Self -> Boolean => other < self
-  <= other :: Self -> Boolean => (other < self) not
+  > other :: Self -> Boolean => (self < other) not and: [other < self]
+  <= other :: Self -> Boolean => (self < other) or: [(other < self) not]
   >= other :: Self -> Boolean => (self < other) not
   between: min :: Self and: max :: Self -> Boolean =>
     (self >= min) and: [self <= max]

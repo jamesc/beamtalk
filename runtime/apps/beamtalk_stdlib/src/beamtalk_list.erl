@@ -50,11 +50,6 @@ None of them is `does_not_understand`: the List understands `at:` perfectly
 well, so reporting a dispatch failure would send the reader hunting for a typo.
 """.
 -spec at(list(), term()) -> term().
-at(List, N) when is_list(List), not is_integer(N) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Index must be a positive integer, got ~ts", [describe_value(N)])
-    ),
-    beamtalk_error:raise_type_error('List', 'at:', Hint);
 at(List, N) when is_list(List), is_integer(N), N =< 0 ->
     %% An index below 1 is malformed whether or not the List is empty, so this
     %% is checked before the emptiness clause.
@@ -157,11 +152,6 @@ Take N elements with validation, naming `Class` in the error.
 implementation and one set of error shapes (BT-5090).
 """.
 -spec take(atom(), list(), term()) -> list().
-take(Class, List, N) when is_list(List), not is_integer(N) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Argument must be a non-negative integer, got ~ts", [describe_value(N)])
-    ),
-    beamtalk_error:raise_type_error(Class, 'take:', Hint);
 take(Class, List, N) when is_list(List), is_integer(N), N < 0 ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("Argument must be a non-negative integer, got: ~tp", [N])
@@ -177,11 +167,6 @@ drop(List, N) ->
 
 -doc "Drop N elements with validation, naming `Class` in the error (see `take/3`).".
 -spec drop(atom(), list(), term()) -> list().
-drop(Class, List, N) when is_list(List), not is_integer(N) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Argument must be a non-negative integer, got ~ts", [describe_value(N)])
-    ),
-    beamtalk_error:raise_type_error(Class, 'drop:', Hint);
 drop(Class, List, N) when is_list(List), is_integer(N), N < 0 ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("Argument must be a non-negative integer, got: ~tp", [N])
@@ -208,12 +193,7 @@ sort_with(Class, _List, Block) ->
 -doc "Zip two lists into a list of 2-element List pairs [Elem1, Elem2].".
 -spec zip(list(), list()) -> list().
 zip(List, Other) when is_list(List), is_list(Other) ->
-    zip_to_pairs(List, Other);
-zip(List, Other) when is_list(List) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("zip: expects a List as argument, got ~ts", [describe_value(Other)])
-    ),
-    beamtalk_error:raise_type_error('List', 'zip:', Hint).
+    zip_to_pairs(List, Other).
 
 -doc "Group elements by block result into a map.".
 -spec group_by(list(), function()) -> map().
@@ -287,16 +267,6 @@ from_to(List, Start, End) when
     End < Start
 ->
     [];
-from_to(List, Start, _End) when is_list(List), not is_integer(Start) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Start index must be a positive integer, got ~ts", [describe_value(Start)])
-    ),
-    beamtalk_error:raise_type_error('List', 'from:to:', Hint);
-from_to(List, _Start, End) when is_list(List), not is_integer(End) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("End index must be a positive integer, got ~ts", [describe_value(End)])
-    ),
-    beamtalk_error:raise_type_error('List', 'from:to:', Hint);
 from_to(List, Start, _End) when is_list(List), is_integer(Start), Start < 1 ->
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format("Start index ~tp is out of bounds (must be >= 1)", [Start])

@@ -8,11 +8,9 @@
 -moduledoc """
 EUnit tests for beamtalk_file_handle module.
 
-Tests dispatch/3 and has_method/1 for FileHandle instances, plus the
-incremental I/O surface (read:/write:/seek:/sync/close/isOpen).
-dispatch/3 routes FileHandle selectors to this module and
-delegates Object protocol selectors to beamtalk_object_ops. Unknown
-selectors raise a structured does_not_understand error.
+Tests the FileHandle I/O surface (read:/write:/seek:/sync/close/isOpen/lines).
+Selector dispatch goes through the compiled bt@stdlib@file_handle; the
+end-to-end path is covered by stdlib/test/file_handle_io_test.bt.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -58,78 +56,13 @@ is_error_result(#{'$beamtalk_class' := 'Result', 'isOk' := IsOk}) ->
     not IsOk.
 
 %%% ============================================================================
-%%% has_method/1
+%%% lines
 %%% ============================================================================
 
-has_method_lines_test() ->
-    ?assert(beamtalk_file_handle:has_method('lines')).
-
-has_method_class_test() ->
-    ?assert(beamtalk_file_handle:has_method(class)).
-
-has_method_responds_to_test() ->
-    ?assert(beamtalk_file_handle:has_method('respondsTo:')).
-
-has_method_printString_test() ->
-    ?assert(beamtalk_file_handle:has_method('printString')).
-
-has_method_unknown_test() ->
-    ?assertNot(beamtalk_file_handle:has_method(unknown_selector_xyz)).
-
-has_method_readLine_test() ->
-    %% readLine is not a FileHandle method — handled by dispatch only in Subprocess
-    ?assertNot(beamtalk_file_handle:has_method('readLine')).
-
-has_method_io_selectors_test() ->
-    %% The incremental I/O surface answers respondsTo:.
-    [
-        ?assert(beamtalk_file_handle:has_method(S))
-     || S <- [
-            'read:',
-            'readAll',
-            'write:',
-            'writeLine:',
-            'position',
-            'seek:',
-            'flush',
-            'sync',
-            'close',
-            'isOpen'
-        ]
-    ].
-
-%%% ============================================================================
-%%% dispatch/3 — 'lines' selector
-%%% ============================================================================
-
-dispatch_lines_returns_stream_test() ->
+lines_returns_stream_test() ->
     with_temp_handle(<<"line1\nline2\n">>, fun(Handle) ->
-        Stream = beamtalk_file_handle:dispatch('lines', [], Handle),
+        Stream = beamtalk_file:handleLines(Handle),
         ?assertMatch(#{'$beamtalk_class' := 'Stream'}, Stream)
-    end).
-
-%%% ============================================================================
-%%% dispatch/3 — Object protocol selectors
-%%% ============================================================================
-
-dispatch_printString_returns_string_test() ->
-    with_temp_handle(<<"data">>, fun(Handle) ->
-        Result = beamtalk_file_handle:dispatch('printString', [], Handle),
-        ?assertMatch({beamtalk_string, _}, Result)
-    end).
-
-%%% ============================================================================
-%%% dispatch/3 — unknown selector
-%%% dispatch/3 has no catch-all clause.
-%%% Unknown selectors are handled by the compiled bt@stdlib@file_handle
-%%% module via Object inheritance (dispatched through value_type_send).
-%%% ============================================================================
-
-dispatch_unknown_selector_raises_test() ->
-    with_temp_handle(<<"data">>, fun(Handle) ->
-        ?assertBtError(
-            does_not_understand, beamtalk_file_handle:dispatch(unknown_selector_xyz, [], Handle)
-        )
     end).
 
 %%% ============================================================================
@@ -261,24 +194,21 @@ read_on_append_only_handle_returns_error_test() ->
         ?assert(is_error_result(beamtalk_file_handle:read(Handle, 1)))
     end).
 
-dispatch_write_line_routes_to_handle_test() ->
+write_line_on_read_only_handle_returns_error_test() ->
     %% 'writeLine:' is a real selector — on a read-only handle it
     %% comes back as a structured error Result, not a does_not_understand raise.
     with_temp_handle(<<"data">>, fun(Handle) ->
-        ?assert(is_error_result(beamtalk_file_handle:dispatch('writeLine:', [<<"text">>], Handle)))
+        ?assert(is_error_result(beamtalk_file_handle:writeLine(Handle, <<"text">>)))
     end).
 
-dispatch_read_routes_to_handle_test() ->
+read_two_bytes_test() ->
     with_temp_handle(<<"0123456789">>, fun(Handle) ->
-        ?assertEqual(<<"01">>, ok_value(beamtalk_file_handle:dispatch('read:', [2], Handle)))
+        ?assertEqual(<<"01">>, ok_value(beamtalk_file_handle:read(Handle, 2)))
     end).
 
 %%% ============================================================================
-%%% Type errors on non-handle receivers
+%%% Type errors on bad arguments
 %%% ============================================================================
-
-read_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:read(#{}, 1)).
 
 read_with_negative_count_raises_type_error_test() ->
     with_temp_handle(<<"data">>, fun(Handle) ->
@@ -295,7 +225,7 @@ lines_on_closed_handle_raises_test() ->
     %% raises rather than handing back a silently empty stream.
     with_temp_handle(<<"a\nb\n">>, fun(Handle) ->
         beamtalk_file_handle:close(Handle),
-        ?assertBtError(io_error, beamtalk_file_handle:dispatch('lines', [], Handle))
+        ?assertBtError(io_error, beamtalk_file:handleLines(Handle))
     end).
 
 lines_on_write_only_handle_raises_test() ->
@@ -303,7 +233,7 @@ lines_on_write_only_handle_raises_test() ->
     %% every later write on the handle fails silently. `lines` must refuse
     %% before touching it — and the handle must survive intact.
     with_temp_handle(<<>>, append, fun(Handle) ->
-        ?assertBtError(io_error, beamtalk_file_handle:dispatch('lines', [], Handle)),
+        ?assertBtError(io_error, beamtalk_file:handleLines(Handle)),
         ?assert(beamtalk_file_handle:isOpen(Handle)),
         ?assertEqual(nil, ok_value(beamtalk_file_handle:writeLine(Handle, <<"still works">>))),
         Path = maps:get(path, Handle),
@@ -351,42 +281,6 @@ handle_shared_across_processes_test() ->
         ?assertNot(beamtalk_file_handle:isOpen(Handle))
     end).
 
-dispatch_and_has_method_agree_test() ->
-    %% The selector table is split: dispatch/3 lives here, has_method/1
-    %% delegates to beamtalk_file:handle_has_method/1. Adding a selector to one
-    %% and not the other makes respondsTo: lie about a method that works (or
-    %% claim one that raises). Assert both directions for every selector.
-    Selectors = [
-        {'read:', [1]},
-        {'readAll', []},
-        {'write:', [<<"x">>]},
-        {'writeLine:', [<<"x">>]},
-        {'position', []},
-        {'seek:', [0]},
-        {'flush', []},
-        {'sync', []},
-        {'isOpen', []},
-        {'lines', []}
-    ],
-    with_temp_handle(<<"data">>, readWrite, fun(Handle) ->
-        [
-            begin
-                ?assert(beamtalk_file_handle:has_method(Selector)),
-                %% Routed, not a does_not_understand: the call may answer an
-                %% error Result, but it must not raise DNU.
-                try
-                    beamtalk_file_handle:dispatch(Selector, Args, Handle),
-                    ok
-                catch
-                    %% BT-4900: kept hand-written - negative assertion (must NOT raise does_not_understand)
-                    error:#{error := #beamtalk_error{kind = does_not_understand}} ->
-                        ?assert(false)
-                end
-            end
-         || {Selector, Args} <- Selectors
-        ]
-    end).
-
 mode_error_hint_names_the_denied_direction_test() ->
     %% The hint should name the mode that grants what the caller was denied,
     %% not blanket-recommend #readWrite in both directions.
@@ -420,62 +314,22 @@ write_mode_handle_writes_but_refuses_reads_test() ->
     end).
 
 %%% ============================================================================
-%%% Type errors on non-handle receivers — missing methods (GH-3173)
-%%%
-%%% Each public function has a catch-all clause that raises a type_error when
-%%% called on a non-FileHandle value.  These tests exercise those clauses,
-%%% which the existing suite omits (only read/1 was covered).
+%%% Type errors on bad arguments — missing methods (GH-3173)
 %%% ============================================================================
-
-read_all_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:readAll(#{})).
-
-write_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:write(#{}, <<"x">>)).
 
 write_line_with_non_binary_raises_type_error_test() ->
     with_temp_handle(<<>>, append, fun(Handle) ->
         ?assertBtError(type_error, beamtalk_file_handle:writeLine(Handle, 42))
     end).
 
-write_line_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:writeLine(#{}, <<"x">>)).
-
-position_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:position(#{})).
-
 seek_with_bad_offset_raises_type_error_test() ->
     with_temp_handle(<<"data">>, fun(Handle) ->
         ?assertBtError(type_error, beamtalk_file_handle:seek(Handle, not_an_integer))
     end).
 
-seek_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:seek(#{}, 0)).
-
-flush_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:flush(#{})).
-
-sync_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:sync(#{})).
-
-close_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:close(#{})).
-
-is_open_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:isOpen(#{})).
-
 %%% ============================================================================
-%%% dispatch/3 — 'close' selector (GH-3173)
-%%%
-%%% dispatch('close', [], Handle) was never called in tests; close/1 was always
-%%% invoked directly.  This test routes through dispatch to cover line 339.
+%%% close/1 (GH-3173)
 %%% ============================================================================
-
-dispatch_close_routes_to_handle_test() ->
-    with_temp_handle(<<"data">>, fun(Handle) ->
-        ?assertEqual(nil, ok_value(beamtalk_file_handle:dispatch('close', [], Handle))),
-        ?assertNot(beamtalk_file_handle:isOpen(Handle))
-    end).
 
 %%% ============================================================================
 %%% Internal helper edge cases (GH-3173)

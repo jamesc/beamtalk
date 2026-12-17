@@ -277,26 +277,6 @@
    "display": "true",
    "status": "ok"
   },
-  "Character>>< #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>><= #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>> #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>>= #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
   "Collection class>>withAll: #0 on Collection ~ Array": {
    "class": "Array",
    "display": "#[1, 2]",
@@ -481,11 +461,6 @@
    "class": "ArgRatchetRecord",
    "display": "ArgRatchetRecord(a: 1, b: 2, key: 1)",
    "status": "ok"
-  },
-  "Dictionary>>reject: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
   },
   "Dictionary>>select: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
    "form": "arg",
@@ -1074,17 +1049,17 @@
   },
   "Queue class>>withAll: #0 on Queue ~ Array": {
    "class": "Queue",
-   "display": "Queue(queue: {#(2), #(1)})",
+   "display": "Queue(1, 2)",
    "status": "ok"
   },
   "Queue class>>withAll: #0 on Queue ~ Interval": {
    "class": "Queue",
-   "display": "Queue(queue: {#(3, 2), #(1)})",
+   "display": "Queue(1, 2, 3)",
    "status": "ok"
   },
   "Queue class>>withAll: #0 on Queue ~ Set": {
    "class": "Queue",
-   "display": "Queue(queue: {#(2), #(1)})",
+   "display": "Queue(1, 2)",
    "status": "ok"
   },
   "Queue>>do: #0 on Queue new ~ user object implementing value": {
@@ -1739,26 +1714,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "Character>>< #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>><= #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>> #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>>= #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
   "Collection class>>withAll: #0 on Collection": {
    "form": "arg",
    "kind": "#type_error",
@@ -1964,21 +1919,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "DateTime>><= #0 on DateTime fromTimestamp: 0": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "DateTime>>> #0 on DateTime fromTimestamp: 0": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "DateTime>>>= #0 on DateTime fromTimestamp: 0": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
   "DateTime>>addDays: #0 on DateTime fromTimestamp: 0": {
    "form": "arg",
    "kind": "#type_error",
@@ -2060,11 +2000,6 @@
    "status": "error"
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2}": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Dictionary>>reject: #0 on #{#a => 1, #b => 2}": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -2155,21 +2090,6 @@
    "status": "error"
   },
   "Duration>>< #0 on Duration seconds: 5": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Duration>><= #0 on Duration seconds: 5": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Duration>>> #0 on Duration seconds: 5": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Duration>>>= #0 on Duration seconds: 5": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -3115,21 +3035,6 @@
    "status": "error"
   },
   "Uuid>>< #0 on Uuid v4": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Uuid>><= #0 on Uuid v4": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Uuid>>> #0 on Uuid v4": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Uuid>>>= #0 on Uuid v4": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
