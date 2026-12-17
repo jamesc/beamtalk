@@ -171,9 +171,7 @@ read(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Count) when
 read(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
     beamtalk_error:raise_type_error(
         'FileHandle', 'read:', <<"Byte count must be a non-negative Integer">>
-    );
-read(_, _) ->
-    beamtalk_error:raise_type_error('FileHandle', 'read:', <<"Expected a FileHandle">>).
+    ).
 
 -doc """
 Read from the current position to end-of-file.
@@ -188,9 +186,7 @@ that never reports end-of-file cannot reach this loop through that door.
 """.
 -spec readAll(t()) -> beamtalk_result:t().
 readAll(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
-    with_readable(Handle, 'readAll', fun(Fd) -> read_to_eof(Fd, []) end);
-readAll(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'readAll', <<"Expected a FileHandle">>).
+    with_readable(Handle, 'readAll', fun(Fd) -> read_to_eof(Fd, []) end).
 
 -doc """
 Write a String or Binary at the current position.
@@ -206,9 +202,7 @@ write(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, {beamtalk_string, Data}) wh
 write(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Data) when is_binary(Data) ->
     with_writable(Handle, 'write:', fun(Fd) -> file:write(Fd, Data) end);
 write(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
-    beamtalk_error:raise_type_error('FileHandle', 'write:', <<"Data must be a String or Binary">>);
-write(_, _) ->
-    beamtalk_error:raise_type_error('FileHandle', 'write:', <<"Expected a FileHandle">>).
+    beamtalk_error:raise_type_error('FileHandle', 'write:', <<"Data must be a String or Binary">>).
 
 -doc "Write a String or Binary followed by a newline. Returns `Result ok: nil`.".
 -spec writeLine(t(), beamtalk_binary:binary_or_string()) -> beamtalk_result:t().
@@ -221,16 +215,12 @@ writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Data) when is_binary(Da
 writeLine(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
     beamtalk_error:raise_type_error(
         'FileHandle', 'writeLine:', <<"Data must be a String or Binary">>
-    );
-writeLine(_, _) ->
-    beamtalk_error:raise_type_error('FileHandle', 'writeLine:', <<"Expected a FileHandle">>).
+    ).
 
 -doc "Current byte offset from the start of the file. Returns `Result ok: integer`.".
 -spec position(t()) -> beamtalk_result:t().
 position(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
-    with_open(Handle, 'position', fun(Fd) -> file:position(Fd, cur) end);
-position(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'position', <<"Expected a FileHandle">>).
+    with_open(Handle, 'position', fun(Fd) -> file:position(Fd, cur) end).
 
 -doc """
 Move to an absolute byte offset measured from the start of the file.
@@ -246,9 +236,7 @@ seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle, Offset) when
 seek(#{?BT_CLASS_TAG_KEY := 'FileHandle'}, _) ->
     beamtalk_error:raise_type_error(
         'FileHandle', 'seek:', <<"Offset must be a non-negative Integer">>
-    );
-seek(_, _) ->
-    beamtalk_error:raise_type_error('FileHandle', 'seek:', <<"Expected a FileHandle">>).
+    ).
 
 -doc """
 Push buffered writes to the operating system.
@@ -258,9 +246,7 @@ this succeeds immediately on an open handle. Use `sync` for durability.
 """.
 -spec flush(t()) -> beamtalk_result:t().
 flush(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
-    with_open(Handle, 'flush', fun(_Fd) -> ok end);
-flush(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'flush', <<"Expected a FileHandle">>).
+    with_open(Handle, 'flush', fun(_Fd) -> ok end).
 
 -doc """
 Force written data to physical storage via `file:sync/1` (fsync).
@@ -270,9 +256,7 @@ operation a crash-safe append-only log needs after each record.
 """.
 -spec sync(t()) -> beamtalk_result:t().
 sync(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
-    with_open(Handle, 'sync', fun(Fd) -> file:sync(Fd) end);
-sync(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'sync', <<"Expected a FileHandle">>).
+    with_open(Handle, 'sync', fun(Fd) -> file:sync(Fd) end).
 
 -doc """
 Close the handle. Idempotent — closing an already-closed handle returns
@@ -292,9 +276,7 @@ close(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
             {error, Reason} -> io_error(Handle, 'close', Reason)
         end,
     beamtalk_file_handle_registry:unregister(Handle),
-    Result;
-close(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'close', <<"Expected a FileHandle">>).
+    Result.
 
 -doc """
 Raise unless the handle is open and readable.
@@ -324,9 +306,7 @@ ensure_readable(Handle, Selector) ->
 -doc "Whether the handle is still open.".
 -spec isOpen(t()) -> boolean().
 isOpen(#{?BT_CLASS_TAG_KEY := 'FileHandle'} = Handle) ->
-    is_open(Handle);
-isOpen(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'isOpen', <<"Expected a FileHandle">>).
+    is_open(Handle).
 
 %%% ============================================================================
 %%% Dispatch
@@ -385,10 +365,9 @@ read_to_eof(Fd, Acc) ->
 
 -spec io_error(map(), atom(), term()) -> beamtalk_result:t().
 io_error(Handle, Selector, Reason) ->
-    Error0 = beamtalk_error:new(io_error, 'FileHandle'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_details(Error1, #{path => path_of(Handle), reason => Reason}),
-    beamtalk_result:from_tagged_tuple({error, Error2}).
+    Error0 = beamtalk_error:new(io_error, 'FileHandle', Selector),
+    Error = beamtalk_error:with_details(Error0, #{path => path_of(Handle), reason => Reason}),
+    beamtalk_result:from_tagged_tuple({error, Error}).
 
 -spec closed_error(map(), atom()) -> beamtalk_result:t().
 closed_error(Handle, Selector) ->
@@ -396,13 +375,14 @@ closed_error(Handle, Selector) ->
 
 -spec closed_error_record(map(), atom()) -> beamtalk_error:error().
 closed_error_record(Handle, Selector) ->
-    Error0 = beamtalk_error:new(io_error, 'FileHandle'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_message(Error1, <<"FileHandle is closed">>),
-    Error3 = beamtalk_error:with_details(Error2, #{path => path_of(Handle)}),
-    beamtalk_error:with_hint(
-        Error3, <<"The handle was already closed; reopen it with 'File open:mode:'">>
-    ).
+    Error0 = beamtalk_error:new(
+        io_error,
+        'FileHandle',
+        Selector,
+        <<"The handle was already closed; reopen it with 'File open:mode:'">>
+    ),
+    Error1 = beamtalk_error:with_message(Error0, <<"FileHandle is closed">>),
+    beamtalk_error:with_details(Error1, #{path => path_of(Handle)}).
 
 -spec mode_error(map(), atom(), mode(), binary()) -> beamtalk_result:t().
 mode_error(Handle, Selector, Mode, Intent) ->
@@ -412,14 +392,12 @@ mode_error(Handle, Selector, Mode, Intent) ->
 
 -spec mode_error_record(map(), atom(), mode(), binary()) -> beamtalk_error:error().
 mode_error_record(Handle, Selector, Mode, Intent) ->
-    Error0 = beamtalk_error:new(io_error, 'FileHandle'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_message(
-        Error1,
+    Error0 = beamtalk_error:new(io_error, 'FileHandle', Selector, mode_hint(Intent)),
+    Error1 = beamtalk_error:with_message(
+        Error0,
         iolist_to_binary([<<"FileHandle was not opened for ">>, Intent])
     ),
-    Error3 = beamtalk_error:with_details(Error2, #{path => path_of(Handle), mode => Mode}),
-    beamtalk_error:with_hint(Error3, mode_hint(Intent)).
+    beamtalk_error:with_details(Error1, #{path => path_of(Handle), mode => Mode}).
 
 -doc "Name the mode that grants the direction the caller was denied.".
 -spec mode_hint(binary()) -> binary().

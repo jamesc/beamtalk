@@ -217,10 +217,8 @@ parse(StrArg, PatternArg) ->
         {ok, Y, Mo, D, H, Mi, S} ->
             beamtalk_result:from_tagged_tuple({ok, make_datetime(Y, Mo, D, H, Mi, S, 0)});
         {error, Hint} ->
-            Error0 = beamtalk_error:new(parse_error, 'DateTime'),
-            Error1 = beamtalk_error:with_selector(Error0, 'parse:format:'),
-            Error2 = beamtalk_error:with_hint(Error1, Hint),
-            beamtalk_result:from_tagged_tuple({error, Error2})
+            Error = beamtalk_error:new(parse_error, 'DateTime', 'parse:format:', Hint),
+            beamtalk_result:from_tagged_tuple({error, Error})
     end.
 
 %%% ============================================================================

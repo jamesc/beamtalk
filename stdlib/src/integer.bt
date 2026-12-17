@@ -128,39 +128,6 @@ sealed typed Number subclass: Integer
 
   // === Comparison ===
 
-  /// Test strict equality with another integer.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 42 =:= 42       // => true
-  /// 1 =:= 2         // => false
-  /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
-  /// is not an error.
-  =:= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
-  /// Test strict inequality with another integer.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 1 =/= 2         // => true
-  /// 42 =/= 42       // => false
-  /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
-  /// is not an error.
-  =/= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
-  /// Test inequality with another integer.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 1 /= 2        // => true
-  /// 42 /= 42      // => false
-  /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
-  /// is not an error.
-  /= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
   /// Test if the receiver is less than another integer.
   ///
   /// ## Examples

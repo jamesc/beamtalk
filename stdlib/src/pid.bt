@@ -55,38 +55,6 @@ sealed typed Object subclass: Pid
   /// ```
   printString -> String => self asString
 
-  // === Comparison ===
-
-  /// Test strict equality with another pid.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `pid1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// pid1 =:= pid2          // => false
-  /// ```
-  =:= other -> Boolean => @primitive
-
-  /// Test strict inequality with another pid.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `pid1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// pid1 =/= pid2           // => true
-  /// ```
-  =/= other -> Boolean => @primitive
-
-  /// Test inequality with another pid.
-  ///
-  /// ## Examples
-  /// <!-- btskip: illustrative: `pid1` is a placeholder receiver, not bound in the example -->
-  /// ```beamtalk
-  /// pid1 /= pid2           // => true
-  /// ```
-  /= other -> Boolean => @primitive
-
-  /// Return a hash value for the pid.
-  hash -> Integer => @primitive
-
   // === Distribution ===
 
   /// The Node this process lives on (`erlang:node/1`, ADR 0126 §2).

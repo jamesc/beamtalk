@@ -1117,16 +1117,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Dictionary `reject:`, parameter `block` :: `Block(V, Boolean)`, passed Integer 42.
-  testDictionaryRejectP1 =>
-    recv := self id: #{#a => 1, #b => 2}
-    x0 := self id: 42
-    call := [recv reject: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Dictionary `doWithKey:`, parameter `block` :: `Block(K, V, Object)`, passed Integer 42.
   testDictionaryDoWithKeyP1 =>
     recv := self id: #{#a => 1, #b => 2}

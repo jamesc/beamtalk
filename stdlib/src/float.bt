@@ -103,39 +103,6 @@ sealed typed Number subclass: Float
 
   // === Comparison ===
 
-  /// Test strict equality with another number.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 3.14 =:= 3.14      // => true
-  /// 1.0 =:= 2.0        // => false
-  /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
-  /// is not an error.
-  =:= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
-  /// Test strict inequality with another number.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 1.0 =/= 2.0        // => true
-  /// 3.14 =/= 3.14      // => false
-  /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
-  /// is not an error.
-  =/= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
-  /// Test inequality with another number.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 1.0 /= 2.0       // => true
-  /// 3.14 /= 3.14     // => false
-  /// ```
-  /// unchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number
-  /// is not an error.
-  /= other :: ProtoObject -> Boolean @unchecked(other) => @primitive
-
   /// Test if the receiver is less than another number.
   ///
   /// ## Examples
@@ -284,16 +251,6 @@ sealed typed Number subclass: Float
   /// 3.14 isInfinite  // => false
   /// ```
   isInfinite -> Boolean => false
-
-  /// Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is
-  /// true.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 0.0 isZero       // => true
-  /// 1.0 isZero       // => false
-  /// ```
-  isZero -> Boolean => self == 0.0
 
   // === Conversion ===
 

@@ -17,8 +17,13 @@ other while keeping both DRY.
 
 * `split_lines/1` — split binary on newlines, return {Lines, Remainder}
 * `flush_and_collect/2` — prepend pending fragment, split on newlines
-* `bt_array_to_list/3` — coerce Beamtalk Array to Erlang list
-* `normalize_args/3`, `normalize_env/3` — validate text args/env and unwrap to bytes
+* `bt_array_to_list/4` — coerce Beamtalk Array to Erlang list
+* `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
+  (the raising form both classes use; `Hint` is the error hint, or `undefined`)
+* `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
+* `handle_write_line/4` — the `writeLine:` call: unwrap, sticky drop, closed check, submit
+* `handle_stdin_event/3` — answer parked callers from an exec-port event
+* `kill_and_close/2`, `cleanup_port/1` — tear the child and port down, best effort
 * `submit_write/6` — write a line to stdin and park the `writeLine:` caller
 * `write_queued/2`, `write_written/1`, `write_failed/3`, `write_dropped/3`,
   `fail_pending_writes/2` — answer parked callers from the port's events
@@ -26,12 +31,18 @@ other while keeping both DRY.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("kernel/include/logger.hrl").
 
 -export([
     flush_and_collect/2,
-    bt_array_to_list/3,
-    normalize_args/3,
-    normalize_env/3,
+    bt_array_to_list/4,
+    normalize_args/4,
+    normalize_env/4,
+    enter_call/1,
+    handle_write_line/4,
+    handle_stdin_event/3,
+    kill_and_close/2,
+    cleanup_port/1,
     submit_write/6,
     write_queued/2,
     write_written/1,
@@ -104,33 +115,138 @@ Array literals in Beamtalk method call arguments compile to plain Erlang
 lists; Array values returned from collection operations are tagged maps.
 Raises `type_error` via `beamtalk_error` on invalid input.
 """.
--spec bt_array_to_list(atom(), term(), atom()) -> list().
-bt_array_to_list(_Class, #{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data} = Arr, _Selector) when
+-spec bt_array_to_list(atom(), term(), atom(), term()) -> list().
+bt_array_to_list(
+    _Class, #{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data} = Arr, _Selector, _Hint
+) when
     is_map(Data)
 ->
     beamtalk_tagged_map:array_to_list(Arr);
-bt_array_to_list(Class, #{?BT_CLASS_TAG_KEY := 'Array'}, Selector) ->
-    beamtalk_error:raise_type_error(Class, Selector, undefined);
-bt_array_to_list(_Class, List, _Selector) when is_list(List) ->
+bt_array_to_list(Class, #{?BT_CLASS_TAG_KEY := 'Array'}, Selector, Hint) ->
+    beamtalk_error:raise_type_error(Class, Selector, Hint);
+bt_array_to_list(_Class, List, _Selector, _Hint) when is_list(List) ->
     List;
-bt_array_to_list(Class, _Other, Selector) ->
-    beamtalk_error:raise_type_error(Class, Selector, undefined).
+bt_array_to_list(Class, _Other, Selector, Hint) ->
+    beamtalk_error:raise_type_error(Class, Selector, Hint).
 
 -doc "Validate text args and unwrap each to its bytes for the exec port.".
--spec normalize_args(atom(), list(), atom()) -> [binary()].
-normalize_args(Class, Args, Selector) when is_list(Args) ->
-    [beamtalk_text:unwrap_or_raise(A, Class, Selector, undefined) || A <- Args].
+-spec normalize_args(atom(), list(), atom(), term()) -> [binary()].
+normalize_args(Class, Args, Selector, Hint) when is_list(Args) ->
+    [beamtalk_text:unwrap_or_raise(A, Class, Selector, Hint) || A <- Args].
 
 -doc "Validate a text env map and unwrap keys/values to bytes.".
--spec normalize_env(atom(), map(), atom()) -> #{binary() => binary()}.
-normalize_env(Class, Env, Selector) when is_map(Env) ->
+-spec normalize_env(atom(), map(), atom(), term()) -> #{binary() => binary()}.
+normalize_env(Class, Env, Selector, Hint) when is_map(Env) ->
     maps:from_list([
         {
-            beamtalk_text:unwrap_or_raise(K, Class, Selector, undefined),
-            beamtalk_text:unwrap_or_raise(V, Class, Selector, undefined)
+            beamtalk_text:unwrap_or_raise(K, Class, Selector, Hint),
+            beamtalk_text:unwrap_or_raise(V, Class, Selector, Hint)
         }
      || {K, V} <- maps:to_list(Env)
     ]).
+
+%%% ============================================================================
+%%% Shared gen_server steps
+%%% ============================================================================
+
+-doc """
+The `handle_call` prelude both subprocess servers share: every call starts
+without the session author an earlier call carried in, so a bare 2-tuple call
+never runs under it (BT-5857, BT-5860); a 3-tuple call then restores the
+context it carries (ADR 0069 Phase 2b). Answers the bare `{Selector, Args}`.
+""".
+-spec enter_call(term()) -> term().
+enter_call(Msg) ->
+    ok = beamtalk_actor:clear_propagated_author(),
+    strip_ctx(Msg).
+
+strip_ctx({Selector, Args, PropCtx}) when is_map(PropCtx) ->
+    beamtalk_actor:restore_propagated_ctx(PropCtx),
+    {Selector, Args};
+strip_ctx(Msg) ->
+    Msg.
+
+-doc """
+Write `Data` plus a newline to the child's stdin for the caller `From`.
+
+A String arrives tagged and is unwrapped to bytes (a tuple is not iodata). An
+earlier dropped line makes every later one raise (BT-5195); a closed port or
+exited child raises `port_closed`; non-iodata raises `type_error`. Otherwise the
+line is submitted (see `submit_write/6`), whose `{port_dead, Err, State}` result
+the owner finishes by tearing its readers down.
+""".
+-spec handle_write_line(atom(), term(), term(), map()) ->
+    {reply, {error, #beamtalk_error{}}, map()}
+    | {noreply, map()}
+    | {port_dead, #beamtalk_error{}, map()}.
+handle_write_line(Class, {beamtalk_string, Bin}, From, State) when is_binary(Bin) ->
+    handle_write_line(Class, Bin, From, State);
+handle_write_line(Class, _Data, _From, #{stdin_dropped := Reason} = State) ->
+    {reply, {error, stdin_dropped_error(Class, Reason)}, State};
+handle_write_line(Class, Data, From, #{port := Port, child_id := ChildId} = State) ->
+    case maps:get(port_closed, State, false) orelse maps:get(child_exited, State, false) of
+        true ->
+            {reply, {error, beamtalk_error:new(port_closed, Class, 'writeLine:')}, State};
+        false ->
+            try iolist_to_binary(Data) of
+                Bin -> submit_write(Class, Port, ChildId, <<Bin/binary, $\n>>, From, State)
+            catch
+                error:badarg ->
+                    {reply, {error, beamtalk_error:new(type_error, Class, 'writeLine:')}, State}
+            end
+    end.
+
+-doc """
+Answer the parked `writeLine:` callers from an exec-port event: `stdin_queued`,
+`stdin_written`, `stdin_failed`, and a dropped `write_stdin` (BT-5248,
+BT-5269). Any other `error` the port reports for a refused command is logged;
+every other event leaves the state alone.
+""".
+-spec handle_stdin_event(atom(), term(), map()) -> map().
+handle_stdin_event(Class, {stdin_queued, _ChildId}, State) ->
+    write_queued(Class, State);
+handle_stdin_event(_Class, {stdin_written, _ChildId}, State) ->
+    write_written(State);
+handle_stdin_event(Class, {stdin_failed, _ChildId, Reason}, State) ->
+    ?LOG_WARNING("~ts stdin write failed", [Class], #{
+        reason => Reason, domain => [beamtalk, stdlib]
+    }),
+    write_failed(Class, Reason, State);
+handle_stdin_event(Class, {error, _ChildId, write_stdin, Reason}, State) ->
+    ?LOG_WARNING("~ts stdin write dropped", [Class], #{
+        reason => Reason, domain => [beamtalk, stdlib]
+    }),
+    write_dropped(Class, Reason, State);
+handle_stdin_event(Class, {error, _ChildId, Command, Reason}, State) ->
+    ?LOG_WARNING("~ts command refused by exec port", [Class], #{
+        command => Command, reason => Reason, domain => [beamtalk, stdlib]
+    }),
+    State;
+handle_stdin_event(_Class, _Other, State) ->
+    State.
+
+-doc "Kill the child, then close the exec port; each is best effort.".
+-spec kill_and_close(port(), non_neg_integer()) -> ok.
+kill_and_close(Port, ChildId) ->
+    (try
+        beamtalk_exec_port:kill_child(Port, ChildId)
+    catch
+        _:_ -> ok
+    end),
+    (try
+        beamtalk_exec_port:close(Port)
+    catch
+        _:_ -> ok
+    end),
+    ok.
+
+-doc "Kill the child and close the port at shutdown, unless already closed.".
+-spec cleanup_port(map()) -> ok.
+cleanup_port(State) ->
+    case maps:get(port_closed, State, false) of
+        true -> ok;
+        false -> kill_and_close(maps:get(port, State), maps:get(child_id, State))
+    end.
 
 %%% ============================================================================
 %%% Parked writeLine: callers

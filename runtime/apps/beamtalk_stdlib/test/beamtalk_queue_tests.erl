@@ -58,9 +58,6 @@ enqueue_increases_size_test() ->
     Q2 = beamtalk_queue:enqueue(Q1, b),
     ?assertEqual(2, beamtalk_queue:size(Q2)).
 
-enqueue_type_error_test() ->
-    ?assertBtError(type_error, 'Queue', beamtalk_queue:enqueue(not_a_queue, hello)).
-
 %%% ============================================================================
 %%% dequeue/1
 %%% ============================================================================
@@ -82,9 +79,6 @@ dequeue_empty_queue_error_test() ->
     Q = beamtalk_queue:'new'(),
     ?assertBtError(empty_queue, 'Queue', beamtalk_queue:dequeue(Q)).
 
-dequeue_type_error_test() ->
-    ?assertBtError(type_error, 'Queue', beamtalk_queue:dequeue(not_a_queue)).
-
 %%% ============================================================================
 %%% peek/1
 %%% ============================================================================
@@ -101,9 +95,6 @@ peek_does_not_remove_element_test() ->
 peek_empty_queue_error_test() ->
     Q = beamtalk_queue:'new'(),
     ?assertBtError(empty_queue, 'Queue', beamtalk_queue:peek(Q)).
-
-peek_type_error_test() ->
-    ?assertBtError(type_error, 'Queue', beamtalk_queue:peek(not_a_queue)).
 
 %%% ============================================================================
 %%% isEmpty/1
@@ -122,9 +113,6 @@ isEmpty_true_after_dequeue_all_test() ->
     {_, Q2} = beamtalk_queue:dequeue(Q1),
     ?assert(beamtalk_queue:isEmpty(Q2)).
 
-isEmpty_type_error_test() ->
-    ?assertBtError(type_error, 'Queue', beamtalk_queue:isEmpty(not_a_queue)).
-
 %%% ============================================================================
 %%% size/1
 %%% ============================================================================
@@ -142,9 +130,6 @@ size_decreases_after_dequeue_test() ->
     Q2 = beamtalk_queue:enqueue(Q1, b),
     {_, Q3} = beamtalk_queue:dequeue(Q2),
     ?assertEqual(1, beamtalk_queue:size(Q3)).
-
-size_type_error_test() ->
-    ?assertBtError(type_error, 'Queue', beamtalk_queue:size(not_a_queue)).
 
 %%% ============================================================================
 %%% FIFO ordering

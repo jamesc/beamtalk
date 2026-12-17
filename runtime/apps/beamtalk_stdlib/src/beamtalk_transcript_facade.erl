@@ -42,12 +42,16 @@ show(Value) ->
     ok = beamtalk_eval_limits:charge_output(byte_size(Text)),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
-                log(Text)
-            end);
+            show_via(Pid, Text);
         none ->
             log(Text)
     end.
+
+-spec show_via(pid(), binary()) -> nil.
+show_via(Pid, Text) ->
+    via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
+        log(Text)
+    end).
 
 -doc "`Transcript cr` — a newline on the stream; a no-op on the Logger route.".
 -spec cr() -> nil.
@@ -68,9 +72,7 @@ showCr(Value) ->
     ok = beamtalk_eval_limits:charge_output(byte_size(Text) + 1),
     case stream() of
         {ok, Pid} ->
-            via_stream(Pid, 'show:', [beamtalk_primitive:string_from_binary(Text)], fun() ->
-                log(Text)
-            end),
+            show_via(Pid, Text),
             via_stream(Pid, cr, [], fun() -> ok end);
         none ->
             log(Text)

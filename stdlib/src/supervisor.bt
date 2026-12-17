@@ -231,10 +231,7 @@ abstract Object subclass: Supervisor
   /// `init`) and from outside; raises with kind `#stale_handle` when the
   /// supervisor is no longer running, and `#node_down` when a remote
   /// supervisor's node cannot be reached.
-  args -> Dynamic => self argsResult unwrap
-
-  /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped `args/1` call.
-  internal argsResult => (Erlang beamtalk_supervisor) args: self
+  args -> Dynamic => ((Erlang beamtalk_supervisor) args: self) unwrap
 
   /// Lifecycle hook called after all children have started.
   ///
@@ -290,12 +287,8 @@ abstract Object subclass: Supervisor
   /// app children first ping             // => #pong
   /// app whichChildren collect: [:c | c id]   // => #(#db, #router)
   /// ```
-  children -> List(Object) => self whichChildrenResult unwrap
-
-  /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped
-  /// `whichChildren/1` call. Keeps `children` pure Beamtalk.
-  internal whichChildrenResult -> Result(List(Object), Error) =>
-    (Erlang beamtalk_supervisor) whichChildren: self
+  children -> List(Object) =>
+    ((Erlang beamtalk_supervisor) whichChildren: self) unwrap
 
   /// Return one `SupervisorChild` per child spec, in declaration order.
   ///
@@ -310,12 +303,8 @@ abstract Object subclass: Supervisor
   /// (app whichChildren collect: [:c | c id])       // => #(#listener, #acceptorPool)
   /// (app whichChildren detect: [:c | c isRunning]) child
   /// ```
-  whichChildren -> List(SupervisorChild) => self childInfosResult unwrap
-
-  /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped
-  /// `childInfos/1` call.
-  internal childInfosResult -> Result(List(SupervisorChild), Error) =>
-    (Erlang beamtalk_supervisor) childInfos: self
+  whichChildren -> List(SupervisorChild) =>
+    ((Erlang beamtalk_supervisor) childInfos: self) unwrap
 
   /// Look up the running child with the given OTP child id.
   ///
@@ -436,12 +425,7 @@ abstract Object subclass: Supervisor
   /// BT-1997 / ADR 0080 Phase 1: `countChildren/1` returns a Result-shaped
   /// value; call `unwrap` at the FFI boundary to preserve the pre-migration
   /// user-facing signature.
-  count -> Integer => self countChildrenResult unwrap
-
-  /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped
-  /// `countChildren/1` call. Keeps `count` pure Beamtalk.
-  internal countChildrenResult -> Result(Integer, Error) =>
-    (Erlang beamtalk_supervisor) countChildren: self
+  count -> Integer => ((Erlang beamtalk_supervisor) countChildren: self) unwrap
 
   /// Is this supervisor running?
   ///
@@ -460,12 +444,7 @@ abstract Object subclass: Supervisor
   /// BT-1997 / ADR 0080 Phase 1: `stop/1` returns a Result-shaped value;
   /// call `unwrap` at the FFI boundary to preserve the pre-migration
   /// user-facing signature.
-  sealed stop -> Nil => self stopResult unwrap
-
-  /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped `stop/1`
-  /// call. Keeps `stop` pure Beamtalk.
-  internal stopResult -> Result(Nil, Error) =>
-    (Erlang beamtalk_supervisor) stop: self
+  sealed stop -> Nil => ((Erlang beamtalk_supervisor) stop: self) unwrap
 
   /// Stop this supervisor and all its children, waiting up to `ms`
   /// milliseconds (or `#infinity`) for the shutdown to finish
@@ -489,9 +468,4 @@ abstract Object subclass: Supervisor
   /// (busy stopWithin: 10) error kind   // => #timeout (still stopping in the background)
   /// ```
   sealed stopWithin: ms :: Timeout | Duration -> Result(Nil, Error) =>
-    self stopWithinResult: ((Erlang beamtalk_duration) to_timeout: ms)
-
-  /// Internal FFI seam (ADR 0101 Part 4): the raw `Result`-shaped
-  /// `stopWithin/2` call. Keeps `stopWithin:` pure Beamtalk.
-  internal stopWithinResult: ms :: Timeout -> Result(Nil, Error) =>
-    (Erlang beamtalk_supervisor) stopWithin: self ms: ms
+    (Erlang beamtalk_supervisor) stopWithin: self ms: ((Erlang beamtalk_duration) to_timeout: ms)

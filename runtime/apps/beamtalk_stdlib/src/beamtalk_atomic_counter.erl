@@ -133,9 +133,7 @@ increment(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
         ets:update_counter(TableName, value, 1)
     catch
         error:badarg -> stale_counter_error('increment', TableName)
-    end;
-increment(_Self) ->
-    receiver_type_error('increment').
+    end.
 
 -doc "Atomically add N. Returns the new value.".
 -spec incrementBy(t(), By :: integer()) -> integer().
@@ -148,9 +146,7 @@ incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}, N) when
 incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := _}, _N) ->
     beamtalk_error:raise_type_error(
         'AtomicCounter', 'incrementBy:', <<"Argument must be an Integer">>
-    );
-incrementBy(_Self, _N) ->
-    receiver_type_error('incrementBy:').
+    ).
 
 -doc "Atomically subtract 1. Returns the new value.".
 -spec decrement(t()) -> integer().
@@ -159,9 +155,7 @@ decrement(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
         ets:update_counter(TableName, value, -1)
     catch
         error:badarg -> stale_counter_error('decrement', TableName)
-    end;
-decrement(_Self) ->
-    receiver_type_error('decrement').
+    end.
 
 -doc "Atomically subtract N. Returns the new value.".
 -spec decrementBy(t(), By :: integer()) -> integer().
@@ -174,9 +168,7 @@ decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}, N) when
 decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := _}, _N) ->
     beamtalk_error:raise_type_error(
         'AtomicCounter', 'decrementBy:', <<"Argument must be an Integer">>
-    );
-decrementBy(_Self, _N) ->
-    receiver_type_error('decrementBy:').
+    ).
 
 -doc "Read the current value.".
 -spec value(t()) -> integer().
@@ -188,9 +180,7 @@ value(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
         end
     catch
         error:badarg -> stale_counter_error('value', TableName)
-    end;
-value(_Self) ->
-    receiver_type_error('value').
+    end.
 
 -doc """
 FFI shim for value/1 — called via (Erlang beamtalk_atomic_counter) readValue: self.
@@ -211,9 +201,7 @@ reset(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
         nil
     catch
         error:badarg -> stale_counter_error('reset', TableName)
-    end;
-reset(_Self) ->
-    receiver_type_error('reset').
+    end.
 
 -doc """
 Destroy the backing ETS table. Returns nil.
@@ -242,9 +230,7 @@ delete(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
                         )
                     )
             end
-    end;
-delete(_Self) ->
-    receiver_type_error('delete').
+    end.
 
 %%% ============================================================================
 %%% FFI Shims
@@ -278,11 +264,4 @@ stale_counter_error(Selector, TableName) ->
                 atom_to_binary(TableName, utf8)
             ])
         )
-    ).
-
--doc "Raise a type_error for a non-AtomicCounter receiver.".
--spec receiver_type_error(atom()) -> no_return().
-receiver_type_error(Selector) ->
-    beamtalk_error:raise_type_error(
-        'AtomicCounter', Selector, <<"Receiver must be an AtomicCounter instance">>
     ).

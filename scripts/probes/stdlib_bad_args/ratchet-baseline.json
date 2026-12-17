@@ -277,26 +277,6 @@
    "display": "true",
    "status": "ok"
   },
-  "Character>>< #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>><= #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>> #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>>= #0 on $a ~ user numeric type with the ADR 0116 hooks": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
   "Collection class>>withAll: #0 on Collection ~ Array": {
    "class": "Array",
    "display": "#[1, 2]",
@@ -481,11 +461,6 @@
    "class": "ArgRatchetRecord",
    "display": "ArgRatchetRecord(a: 1, b: 2, key: 1)",
    "status": "ok"
-  },
-  "Dictionary>>reject: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
   },
   "Dictionary>>select: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
    "form": "arg",
@@ -1719,26 +1694,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "Character>>< #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>><= #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>> #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
-  "Character>>>= #0 on $a": {
-   "form": "other",
-   "kind": "#does_not_understand",
-   "status": "error"
-  },
   "Collection class>>withAll: #0 on Collection": {
    "form": "arg",
    "kind": "#type_error",
@@ -2025,11 +1980,6 @@
    "status": "error"
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2}": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Dictionary>>reject: #0 on #{#a => 1, #b => 2}": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"

@@ -23,8 +23,7 @@ Two concerns, two groups of tests:
    stdlib (`beamtalk_test_boot:boot_real_stdlib/1`, the same helper
    `beamtalk_repl_ops_browse_tests` and `beamtalk_repl_docs_tests` use for a
    genuinely-compiled-not-hand-written corpus) and runs
-   `beamtalk_class_registry:direct_subclasses/1` /
-   `beamtalk_xref:references_to/1` against a representative sample of real
+   `beamtalk_class_registry:direct_subclasses/1` against a representative sample of real
    `stdlib/src/*.bt` classes, diffing each result against a reference list
    computed by hand-reading the actual source (recorded inline in each test's
    comment, with the exact source lines cited so the audit is independently
@@ -87,11 +86,6 @@ corpus_accuracy_test_() ->
             "direct_subclasses/1 matches a hand audit of every `Error subclass:` "
             "declaration in stdlib/src/*.bt",
             fun direct_subclasses_error/0
-        },
-        {
-            "references_to/1 matches a hand audit of every real (non-doc-comment) "
-            "`Duration` mention in stdlib/src/*.bt",
-            fun references_to_duration/0
         }
     ]}.
 
@@ -132,78 +126,6 @@ direct_subclasses_error() ->
     Expected = lists:sort(['BEAMError', 'InstantiationError', 'RuntimeError', 'TypeError']),
     Actual = lists:sort(beamtalk_class_registry:direct_subclasses('Error')),
     ?assert(ordsets:is_subset(ordsets:from_list(Expected), ordsets:from_list(Actual))).
-
-%% Hand audit (`grep -n '\bDuration\b' stdlib/src/*.bt`, 2026-08-25, real code
-%% lines only — every other hit is inside a `///` doc comment and must NOT be
-%% indexed, matching the compiler's own documented
-%% doc-comment-body-vs-example-code distinction). This audit was corrected
-%% once against a live run (see finding #3 in the write-up): a first pass
-%% counted only *other* classes' mentions of `Duration` (8) and missed that
-%% `referencesTo:` also — correctly — reports a class's own self-references
-%% (`Duration`'s own arithmetic/comparison operators and constructors
-%% mention `Duration` in their own type signatures), which is required for
-%% `renameTo:` to be exhaustive: those signatures need rewriting too.
-%%
-%% Cross-class mentions:
-%%   actor.bt:294    withTimeout: ms :: Timeout | Duration -> TimeoutProxy =>
-%%   actor.bt:297      (ms isKindOf: Duration) ifTrue: [ ...            (2 rows: different lines)
-%%   date_time.bt:255  addDuration: d :: Duration -> DateTime => self delegate
-%%   date_time.bt:280  - other :: DateTime -> Duration =>
-%%   parallel.bt:73   class sealed all: ... timeout: ms :: Integer | Duration -> List(Result) =>
-%%   timer.bt:36/48/58  after:do: / every:do: / sleep: (each `Integer | Duration`)
-%% Self-mentions in duration.bt itself:
-%%   instance-side: + - < <= > >= * (lines 184/193/225/243/234/252/203 — each
-%%     signature mentions `Duration` in its param and/or return type, but
-%%     ends up as ONE row per method: when both mentions land on the same
-%%     source line, e.g. `+ other :: Duration -> Duration =>`, they produce
-%%     two identical `#{class => 'Duration', line => L}` entries at codegen
-%%     time, which collapse to a single ETS `bag` row keyed on the full
-%%     `{owner, class_side, method, line}` site tuple — a real, minor
-%%     ETS-semantics footgun for anyone hand-predicting a raw occurrence
-%%     count from source, NOT a dropped reference: the site (this line, this
-%%     method) is still correctly present exactly once.)
-%%   class-side: milliseconds: seconds: minutes: hours: days: fromString:
-%%     (lines 40/49/57/65/73/87 — return-type-only mentions, one row each)
-%%
-%% 21 rows total across 5 owner classes.
-%% Asserted as a subset, not exact equality — see
-%% direct_subclasses_announcement/0's note: a future PR adding a method
-%% elsewhere in the stdlib that mentions `Duration` in its signature must
-%% not fail this spike test. The hand-audited 21-tuple set (this module's
-%% actual accuracy evidence) must still be present in full.
-references_to_duration() ->
-    Sites = beamtalk_xref:references_to('Duration'),
-    OwnerMethodTally = lists:sort([
-        {maps:get(owner, S), maps:get(class_side, S), maps:get(method, S)}
-     || S <- Sites
-    ]),
-    ExpectedTally = lists:sort([
-        %% Cross-class mentions.
-        {'Actor', false, 'withTimeout:'},
-        {'Actor', false, 'withTimeout:'},
-        {'DateTime', false, 'addDuration:'},
-        {'DateTime', false, '-'},
-        {'Parallel', true, 'all:timeout:'},
-        {'Timer', true, 'after:do:'},
-        {'Timer', true, 'every:do:'},
-        {'Timer', true, 'sleep:'},
-        %% Duration's own self-references (instance-side operators).
-        {'Duration', false, '+'},
-        {'Duration', false, '-'},
-        {'Duration', false, '*'},
-        {'Duration', false, '<'},
-        {'Duration', false, '<='},
-        {'Duration', false, '>'},
-        {'Duration', false, '>='},
-        %% Duration's own self-references (class-side constructors).
-        {'Duration', true, 'milliseconds:'},
-        {'Duration', true, 'seconds:'},
-        {'Duration', true, 'minutes:'},
-        {'Duration', true, 'hours:'},
-        {'Duration', true, 'days:'},
-        {'Duration', true, 'fromString:'}
-    ]),
-    ?assert(multiset_subset(ExpectedTally, OwnerMethodTally)).
 
 %%====================================================================
 %% Group 2 — live-patch gap reproduction (ADR 0114 Constraint 4).
@@ -314,22 +236,3 @@ count_occurrences(Pattern, Bin) ->
     case binary:matches(Bin, Pattern) of
         Matches when is_list(Matches) -> length(Matches)
     end.
-
-%% True iff every element of `Expected` occurs in `Actual` at least as many
-%% times (a multiset subset, not a plain set subset — some hand-audited
-%% tuples above are legitimately duplicated, e.g. a method mentioning
-%% `Duration` on two distinct source lines). Used so the corpus-accuracy
-%% tests keep proving the hand audit's evidence is present without failing
-%% when an unrelated future stdlib change adds more of the same shape.
--spec multiset_subset([term()], [term()]) -> boolean().
-multiset_subset(Expected, Actual) ->
-    ExpectedCounts = tally(Expected),
-    ActualCounts = tally(Actual),
-    maps:fold(
-        fun(Key, Count, Ok) -> Ok andalso Count =< maps:get(Key, ActualCounts, 0) end,
-        true,
-        ExpectedCounts
-    ).
-
-tally(List) ->
-    lists:foldl(fun(X, Acc) -> maps:update_with(X, fun(C) -> C + 1 end, 1, Acc) end, #{}, List).

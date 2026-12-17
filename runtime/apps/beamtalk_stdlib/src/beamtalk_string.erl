@@ -18,11 +18,13 @@ Representation (BT-4170): a `String` is the tagged term
 `{beamtalk_string, Bin}` — see `beamtalk_primitive:string_from_binary/1`,
 the single authority for constructing it. Every function here matches
 that tag in its head and wraps text results through that constructor.
-Receivers also accept a bare binary (pre-flip Erlang callers stay valid —
-see the `BT-4173` clauses); anything else raises `type_error` via
-`raise_not_string/2` or, for the unary accessors that forward a bare binary,
-`beamtalk_text:unwrap_or_raise/4`. Bare-binary join elements (`join_element/2`)
-raise via `raise_not_string/2`.
+The receiver is always the tagged `String`: dispatch has already chosen the
+class, so a bare binary or any other term as the receiver is not a supported
+call and fails with `function_clause`. Arguments that a selector declares as
+`Binary` (`includesSubstring:`, `startsWith:`, `split:`, ...) still accept a
+bare binary. A non-`String` argument raises `type_error` via
+`raise_not_string/2`, and a bare-binary join element (`join_element/2`) raises
+the same way.
 """.
 -type t() :: {beamtalk_string, binary()}.
 -define(NOT_STRING_HINT, <<"Expected a String">>).
@@ -82,7 +84,7 @@ Mirrors `beamtalk_list:at/2` — indexing an empty String is
 index below 1 is malformed whether or not the String is empty, so that clause
 is reached first (it is listed last, but `Idx >= 1` excludes it above).
 """.
--spec at(t() | binary(), integer()) -> t().
+-spec at(t(), integer()) -> t().
 at({beamtalk_string, <<>>}, Idx) when is_integer(Idx), Idx >= 1 ->
     raise_empty('at:');
 at({beamtalk_string, Str}, Idx) when is_binary(Str), is_integer(Idx), Idx >= 1 ->
@@ -102,8 +104,6 @@ at({beamtalk_string, Str}, Idx) when is_binary(Str), is_integer(Idx) ->
             index_out_of_bounds, 'String', 'at:', <<"Index must be >= 1 (1-based indexing)">>
         )
     );
-%% BT-4173: a bare binary spells the same text (pre-flip calls stay valid).
-at(Bin, Idx) when is_binary(Bin) -> at({beamtalk_string, Bin}, Idx);
 at(Str, _Idx) ->
     raise_not_string('at:', Str).
 
@@ -113,7 +113,7 @@ First grapheme cluster, as a String.
 Raises `empty_collection` on `""` — the same kind `List first` raises,
 so `on:do:` can handle both with one clause.
 """.
--spec first(t() | binary()) -> t().
+-spec first(t()) -> t().
 first({beamtalk_string, <<>>}) ->
     raise_empty('first');
 first({beamtalk_string, Str}) when is_binary(Str) ->
@@ -122,18 +122,14 @@ first({beamtalk_string, Str}) when is_binary(Str) ->
             beamtalk_primitive:string_from_binary(unicode:characters_to_binary([Grapheme]));
         [] ->
             raise_empty('first')
-    end;
-first(Bin) ->
-    first(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'first', ?NOT_STRING_HINT)}
-    ).
+    end.
 
 -doc """
 Last grapheme cluster, as a String.
 
 Raises `empty_collection` on `""` (see `first/1`).
 """.
--spec last(t() | binary()) -> t().
+-spec last(t()) -> t().
 last({beamtalk_string, <<>>}) ->
     raise_empty('last');
 last({beamtalk_string, Str}) when is_binary(Str) ->
@@ -144,9 +140,7 @@ last({beamtalk_string, Str}) when is_binary(Str) ->
     case string:slice(Str, string:length(Str) - 1, 1) of
         <<>> -> raise_empty('last');
         Grapheme -> beamtalk_primitive:string_from_binary(unicode:characters_to_binary(Grapheme))
-    end;
-last(Bin) ->
-    last({beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'last', ?NOT_STRING_HINT)}).
+    end.
 
 -doc "Raise `empty_collection` for an accessor called on an empty String.".
 -spec raise_empty(atom()) -> no_return().
@@ -158,10 +152,10 @@ raise_empty(Selector) ->
 Raise `type_error` for a non-`String` receiver or argument (BT-4170).
 
 A bare binary gets the downcast hint (`asString`); anything else gets
-the plain expectation. Used as the catch-all clause of the functions that do
-not forward a bare binary through `beamtalk_text:unwrap_or_raise/4`, so a `Binary` (or any other value) reaching a
-`String`-only operation fails with an actionable error instead of a
-bare `function_clause`.
+the plain expectation. Used as the catch-all clause of the functions that
+validate their arguments, and for non-`String` join elements, so a `Binary`
+(or any other value) reaching a `String`-only operation fails with an
+actionable error instead of a bare `function_clause`.
 """.
 -spec raise_not_string(atom(), term()) -> no_return().
 raise_not_string(Selector, X) ->
@@ -202,7 +196,7 @@ ASCII-only lowercase: only `A`-`Z` fold; every other byte passes through.
 UTF-8 multi-byte sequences consist solely of bytes >= 16#80, so non-ASCII
 characters are untouched. Single O(n) pass.
 """.
--spec ascii_lowercase(t() | binary()) -> t().
+-spec ascii_lowercase(t()) -> t().
 ascii_lowercase({beamtalk_string, Str}) when is_binary(Str) ->
     beamtalk_primitive:string_from_binary(<<
         <<
@@ -212,15 +206,10 @@ ascii_lowercase({beamtalk_string, Str}) when is_binary(Str) ->
             end)
         >>
      || <<C>> <= Str
-    >>);
-ascii_lowercase(Bin) ->
-    ascii_lowercase(
-        {beamtalk_string,
-            beamtalk_text:unwrap_or_raise(Bin, 'String', 'asciiLowercase', ?NOT_STRING_HINT)}
-    ).
+    >>).
 
 -doc "Capitalize the first grapheme, keep rest unchanged.".
--spec capitalize(t() | binary()) -> t().
+-spec capitalize(t()) -> t().
 capitalize({beamtalk_string, <<>>}) ->
     beamtalk_primitive:string_from_binary(<<>>);
 capitalize({beamtalk_string, Str}) when is_binary(Str) ->
@@ -233,39 +222,27 @@ capitalize({beamtalk_string, Str}) when is_binary(Str) ->
             beamtalk_primitive:string_from_binary(<<Upper/binary, RestBin/binary>>);
         [] ->
             beamtalk_primitive:string_from_binary(<<>>)
-    end;
-capitalize(Bin) ->
-    capitalize(
-        {beamtalk_string,
-            beamtalk_text:unwrap_or_raise(Bin, 'String', 'capitalize', ?NOT_STRING_HINT)}
-    ).
+    end.
 
 -doc "Grapheme-aware string reverse.".
--spec reverse(t() | binary()) -> t().
+-spec reverse(t()) -> t().
 reverse({beamtalk_string, Str}) when is_binary(Str) ->
-    beamtalk_primitive:string_from_binary(unicode:characters_to_binary(string:reverse(Str)));
-reverse(Bin) ->
-    reverse(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'reverse', ?NOT_STRING_HINT)}
-    ).
+    beamtalk_primitive:string_from_binary(unicode:characters_to_binary(string:reverse(Str))).
 
 -doc "Check if string contains substring.".
--spec includes(t() | binary(), t() | binary()) -> boolean().
+-spec includes(t(), t() | binary()) -> boolean().
 includes(_Str, {beamtalk_string, <<>>}) ->
     true;
 includes({beamtalk_string, Str}, {beamtalk_string, Sub}) when
     is_binary(Str), is_binary(Sub)
 ->
     binary:match(Str, Sub) =/= nomatch;
-includes(S, Sub) when is_binary(S), is_binary(Sub) ->
-    includes({beamtalk_string, S}, {beamtalk_string, Sub});
 includes({beamtalk_string, _} = S, Sub) when is_binary(Sub) -> includes(S, {beamtalk_string, Sub});
-includes(S, {beamtalk_string, _} = Sub) when is_binary(S) -> includes({beamtalk_string, S}, Sub);
 includes(Str, _) ->
     raise_not_string('includes:', Str).
 
 -doc "Check if string starts with prefix.".
--spec starts_with(t() | binary(), t() | binary()) -> boolean().
+-spec starts_with(t(), t() | binary()) -> boolean().
 starts_with(_Str, {beamtalk_string, <<>>}) ->
     true;
 starts_with({beamtalk_string, Str}, {beamtalk_string, Prefix}) when
@@ -276,17 +253,13 @@ starts_with({beamtalk_string, Str}, {beamtalk_string, Prefix}) when
         <<Prefix:PrefixSize/binary, _/binary>> -> true;
         _ -> false
     end;
-starts_with(S, Sub) when is_binary(S), is_binary(Sub) ->
-    starts_with({beamtalk_string, S}, {beamtalk_string, Sub});
 starts_with({beamtalk_string, _} = S, Sub) when is_binary(Sub) ->
     starts_with(S, {beamtalk_string, Sub});
-starts_with(S, {beamtalk_string, _} = Sub) when is_binary(S) ->
-    starts_with({beamtalk_string, S}, Sub);
 starts_with(Str, _) ->
     raise_not_string('startsWith:', Str).
 
 -doc "Check if string ends with suffix.".
--spec ends_with(t() | binary(), t() | binary()) -> boolean().
+-spec ends_with(t(), t() | binary()) -> boolean().
 ends_with(_Str, {beamtalk_string, <<>>}) ->
     true;
 ends_with({beamtalk_string, Str}, {beamtalk_string, Suffix}) when
@@ -304,16 +277,13 @@ ends_with({beamtalk_string, Str}, {beamtalk_string, Suffix}) when
         false ->
             false
     end;
-ends_with(S, Sub) when is_binary(S), is_binary(Sub) ->
-    ends_with({beamtalk_string, S}, {beamtalk_string, Sub});
 ends_with({beamtalk_string, _} = S, Sub) when is_binary(Sub) ->
     ends_with(S, {beamtalk_string, Sub});
-ends_with(S, {beamtalk_string, _} = Sub) when is_binary(S) -> ends_with({beamtalk_string, S}, Sub);
 ends_with(Str, _) ->
     raise_not_string('endsWith:', Str).
 
 -doc "Find first occurrence of substring, return 1-based grapheme index or nil.".
--spec index_of(t() | binary(), t() | binary()) -> integer() | 'nil'.
+-spec index_of(t(), t() | binary()) -> integer() | 'nil'.
 index_of(_Str, {beamtalk_string, <<>>}) ->
     nil;
 index_of({beamtalk_string, Str}, {beamtalk_string, Sub}) when
@@ -332,15 +302,12 @@ index_of({beamtalk_string, Str}, {beamtalk_string, Sub}) when
             SubGs = string:to_graphemes(Sub),
             index_of_graphemes(StrGs, SubGs, 1)
     end;
-index_of(S, Sub) when is_binary(S), is_binary(Sub) ->
-    index_of({beamtalk_string, S}, {beamtalk_string, Sub});
 index_of({beamtalk_string, _} = S, Sub) when is_binary(Sub) -> index_of(S, {beamtalk_string, Sub});
-index_of(S, {beamtalk_string, _} = Sub) when is_binary(S) -> index_of({beamtalk_string, S}, Sub);
 index_of(Str, _) ->
     raise_not_string('indexOf:', Str).
 
 -doc "Global `binary:split/3`, wrapping each part as a String (backs `split:`).".
--spec split(t() | binary(), t() | binary()) -> [t()].
+-spec split(t(), t() | binary()) -> [t()].
 split(Str, Sep) -> split_by(Str, Sep, 'split:').
 
 %% A bare-Binary separator may hold bytes that are not valid UTF-8, and splitting
@@ -360,11 +327,11 @@ require_utf8_separator(Sep, Selector) ->
     end.
 
 -doc "Split string by pattern (global split).".
--spec split_on(t() | binary(), t() | binary()) -> [t()].
+-spec split_on(t(), t() | binary()) -> [t()].
 split_on(Str, Sep) -> split_by(Str, Sep, 'splitOn:').
 
 %% Shared body of `split:` and `splitOn:`; only the selector in errors differs.
--spec split_by(t() | binary(), t() | binary(), atom()) -> [t()].
+-spec split_by(t(), t() | binary(), atom()) -> [t()].
 split_by({beamtalk_string, Str}, {beamtalk_string, <<>>}, _Selector) when is_binary(Str) ->
     [beamtalk_primitive:string_from_binary(Str)];
 split_by({beamtalk_string, Str}, {beamtalk_string, Sep}, Selector) when
@@ -372,17 +339,13 @@ split_by({beamtalk_string, Str}, {beamtalk_string, Sep}, Selector) when
 ->
     ok = require_utf8_separator(Sep, Selector),
     [beamtalk_primitive:string_from_binary(P) || P <- binary:split(Str, Sep, [global])];
-split_by(S, Sub, Selector) when is_binary(S), is_binary(Sub) ->
-    split_by({beamtalk_string, S}, {beamtalk_string, Sub}, Selector);
 split_by({beamtalk_string, _} = S, Sub, Selector) when is_binary(Sub) ->
     split_by(S, {beamtalk_string, Sub}, Selector);
-split_by(S, {beamtalk_string, _} = Sub, Selector) when is_binary(S) ->
-    split_by({beamtalk_string, S}, Sub, Selector);
 split_by(Str, _, Selector) ->
     raise_not_string(Selector, Str).
 
 -doc "Repeat string N times.".
--spec repeat(t() | binary(), integer()) -> t().
+-spec repeat(t(), integer()) -> t().
 repeat({beamtalk_string, Str}, N) when is_binary(Str), is_integer(N), N >= 0 ->
     beamtalk_primitive:string_from_binary(binary:copy(Str, N));
 repeat({beamtalk_string, Str}, N) when is_binary(Str), is_integer(N) ->
@@ -392,21 +355,16 @@ repeat({beamtalk_string, Str}, N) when is_binary(Str), is_integer(N) ->
             invalid_argument, 'String', 'repeat:', <<"Count must not be negative">>
         )
     );
-repeat(Bin, N) when is_binary(Bin) -> repeat({beamtalk_string, Bin}, N);
 repeat(Str, _) ->
     raise_not_string('repeat:', Str).
 
 -doc "Convert string to a list of grapheme Strings.".
--spec as_list(t() | binary()) -> [t()].
+-spec as_list(t()) -> [t()].
 as_list({beamtalk_string, Str}) when is_binary(Str) ->
     [
         beamtalk_primitive:string_from_binary(unicode:characters_to_binary([G]))
      || G <- string:to_graphemes(Str)
-    ];
-as_list(Bin) ->
-    as_list(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'asList', ?NOT_STRING_HINT)}
-    ).
+    ].
 
 -doc """
 Convert a String to an Erlang charlist of Unicode code points (BT-4380).
@@ -419,31 +377,18 @@ same conversion the FFI proxy applies when it retries a call with a
 `asStringUnchecked` from bytes that are not valid UTF-8 has no code-point
 reading and raises a `type_error` rather than answering a partial list.
 
-A bare binary is accepted too, for symmetry with this module's other
-`t() | binary()` entry points. Beamtalk never sends `asCharlist` to a
-`Binary` (BT-4380: raw bytes have no charlist reading), so this clause is
-reachable only from a direct Erlang call; it reads valid UTF-8 the same way,
-and its error names `Binary`, not `String` (BT-4382).
 """.
--spec as_charlist(t() | binary()) -> [char()].
+-spec as_charlist(t()) -> [char()].
 as_charlist({beamtalk_string, Str}) when is_binary(Str) ->
-    utf8_code_points(
-        Str, 'String', <<"String is not valid UTF-8; use toBytes for the raw bytes">>
-    );
-as_charlist(Bin) when is_binary(Bin) ->
-    utf8_code_points(
-        Bin,
-        'Binary',
-        <<"Binary is not valid UTF-8 and has no charlist reading; use toBytes for its bytes">>
-    );
-as_charlist(Str) ->
-    raise_not_string('asCharlist', Str).
-
--spec utf8_code_points(binary(), atom(), binary()) -> [char()].
-utf8_code_points(Bin, Class, Hint) ->
-    case unicode:characters_to_list(Bin, utf8) of
-        Chars when is_list(Chars) -> Chars;
-        _ -> beamtalk_error:raise_type_error(Class, asCharlist, Hint)
+    case unicode:characters_to_list(Str, utf8) of
+        Chars when is_list(Chars) ->
+            Chars;
+        _ ->
+            beamtalk_error:raise_type_error(
+                'String',
+                asCharlist,
+                <<"String is not valid UTF-8; use toBytes for the raw bytes">>
+            )
     end.
 
 -doc """
@@ -486,13 +431,9 @@ Join a list of `String`s, naming `Selector` in element errors (BT-4170).
 Backs `String withAll:` (via `join/1`) and `List join`/`join:` — one
 strict-join implementation, precise attribution per caller.
 """.
--spec join(term(), atom()) -> t().
+-spec join(list(), atom()) -> t().
 join(List, Selector) when is_list(List) ->
-    join('String', List, Selector);
-join(_, Selector) ->
-    beamtalk_error:raise_type_error(
-        'String', Selector, <<"Expected a List of Strings">>
-    ).
+    join('String', List, Selector).
 
 -doc """
 The one strict join: every element must be a `String`, and an element error
@@ -506,73 +447,61 @@ join(Class, List, Selector) ->
     ).
 
 -doc "Iterate over graphemes, applying block to each. Returns nil.".
--spec each(t() | binary(), function()) -> 'nil'.
+-spec each(t(), function()) -> 'nil'.
 each({beamtalk_string, _} = Str, Block) when is_function(Block, 1) ->
     lists:foreach(Block, as_list(Str)),
     nil;
-each(Bin, Block) when is_binary(Bin) -> each({beamtalk_string, Bin}, Block);
 each(Str, _) ->
     raise_not_string('do:', Str).
 
 -doc "Map over graphemes, applying block to each. Returns new string.".
--spec collect(t() | binary(), function()) -> t().
+-spec collect(t(), function()) -> t().
 collect({beamtalk_string, _} = Str, Block) when is_function(Block, 1) ->
     Mapped = [Block(C) || C <- as_list(Str)],
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([join_element(E, 'collect:') || E <- Mapped])
     );
-collect(Bin, Block) when is_binary(Bin) -> collect({beamtalk_string, Bin}, Block);
 collect(Str, _) ->
     raise_not_string('collect:', Str).
 
 -doc "Filter graphemes by block predicate. Returns new string.".
--spec select(t() | binary(), function()) -> t().
+-spec select(t(), function()) -> t().
 select({beamtalk_string, _} = Str, Block) when is_function(Block, 1) ->
     Graphemes = as_list(Str),
     Selected = lists:filter(Block, Graphemes),
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([join_element(E, 'select:') || E <- Selected])
     );
-select(Bin, Block) when is_binary(Bin) -> select({beamtalk_string, Bin}, Block);
 select(Str, _) ->
     raise_not_string('select:', Str).
 
 -doc "Reject graphemes for which block returns true. Returns new string.".
--spec reject(t() | binary(), function()) -> t().
+-spec reject(t(), function()) -> t().
 reject({beamtalk_string, _} = Str, Block) when is_function(Block, 1) ->
     Graphemes = as_list(Str),
     Kept = lists:filter(fun(G) -> not Block(G) end, Graphemes),
     beamtalk_primitive:string_from_binary(
         iolist_to_binary([join_element(E, 'reject:') || E <- Kept])
     );
-reject(Bin, Block) when is_binary(Bin) -> reject({beamtalk_string, Bin}, Block);
 reject(Str, _) ->
     raise_not_string('reject:', Str).
 
 -doc "Split string by newlines.".
--spec lines(t() | binary()) -> [t()].
+-spec lines(t()) -> [t()].
 lines({beamtalk_string, Str}) when is_binary(Str) ->
     [
         beamtalk_primitive:string_from_binary(P)
      || P <- binary:split(Str, [<<"\n">>, <<"\r\n">>], [global])
-    ];
-lines(Bin) ->
-    lines(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'lines', ?NOT_STRING_HINT)}
-    ).
+    ].
 
 -doc "Split string by whitespace, filtering empty segments.".
--spec words(t() | binary()) -> [t()].
+-spec words(t()) -> [t()].
 words({beamtalk_string, Str}) when is_binary(Str) ->
     Parts = binary:split(string:trim(Str), [<<" ">>, <<"\t">>, <<"\n">>, <<"\r">>], [global]),
-    [beamtalk_primitive:string_from_binary(P) || P <- Parts, P =/= <<>>];
-words(Bin) ->
-    words(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'words', ?NOT_STRING_HINT)}
-    ).
+    [beamtalk_primitive:string_from_binary(P) || P <- Parts, P =/= <<>>].
 
 -doc "First N graphemes.".
--spec take(t() | binary(), integer()) -> t().
+-spec take(t(), integer()) -> t().
 take(_Str, N) when is_integer(N), N =< 0 ->
     beamtalk_primitive:string_from_binary(<<>>);
 take({beamtalk_string, Bin} = Str, N) when is_integer(N) ->
@@ -587,12 +516,11 @@ take({beamtalk_string, Bin} = Str, N) when is_integer(N) ->
                 iolist_to_binary([join_element(E, 'take:') || E <- Taken])
             )
     end;
-take(Bin, N) when is_binary(Bin) -> take({beamtalk_string, Bin}, N);
 take(Str, _) ->
     raise_not_string('take:', Str).
 
 -doc "Skip first N graphemes.".
--spec drop(t() | binary(), integer()) -> t().
+-spec drop(t(), integer()) -> t().
 drop({beamtalk_string, _} = Str, N) when is_integer(N), N =< 0 -> Str;
 drop({beamtalk_string, Bin} = Str, N) when is_integer(N) ->
     case byte_per_grapheme(Bin) of
@@ -607,36 +535,25 @@ drop({beamtalk_string, Bin} = Str, N) when is_integer(N) ->
                 iolist_to_binary([join_element(E, 'drop:') || E <- Dropped])
             )
     end;
-drop(Bin, N) when is_binary(Bin) -> drop({beamtalk_string, Bin}, N);
 drop(Str, _) ->
     raise_not_string('drop:', Str).
 
 -doc "Test if string has zero bytes (O(1); no grapheme walk).".
--spec is_empty(t() | binary()) -> boolean().
-is_empty(<<>>) ->
-    true;
-is_empty(Bin) when is_binary(Bin) ->
-    false;
+-spec is_empty(t()) -> boolean().
 is_empty({beamtalk_string, Bin}) when is_binary(Bin) ->
-    Bin =:= <<>>;
-is_empty(Other) ->
-    is_empty(beamtalk_text:unwrap_or_raise(Other, 'String', 'isEmpty', ?NOT_STRING_HINT)).
+    Bin =:= <<>>.
 
 -doc "Test if string has at least one byte (O(1); no grapheme walk).".
--spec is_not_empty(t() | binary()) -> boolean().
+-spec is_not_empty(t()) -> boolean().
 is_not_empty(Str) -> not is_empty(Str).
 
 -doc "Test if string is empty or only whitespace.".
--spec is_blank(t() | binary()) -> boolean().
+-spec is_blank(t()) -> boolean().
 is_blank({beamtalk_string, Str}) when is_binary(Str) ->
-    string:trim(Str) =:= <<>>;
-is_blank(Bin) ->
-    is_blank(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'isBlank', ?NOT_STRING_HINT)}
-    ).
+    string:trim(Str) =:= <<>>.
 
 -doc "Test if all characters are digits.".
--spec is_digit(t() | binary()) -> boolean().
+-spec is_digit(t()) -> boolean().
 is_digit({beamtalk_string, <<>>}) ->
     false;
 is_digit({beamtalk_string, _} = Str) ->
@@ -648,14 +565,10 @@ is_digit({beamtalk_string, _} = Str) ->
             end
         end,
         as_list(Str)
-    );
-is_digit(Bin) ->
-    is_digit(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'isDigit', ?NOT_STRING_HINT)}
     ).
 
 -doc "Test if all characters are alphabetic.".
--spec is_alpha(t() | binary()) -> boolean().
+-spec is_alpha(t()) -> boolean().
 is_alpha({beamtalk_string, <<>>}) ->
     false;
 is_alpha({beamtalk_string, _} = Str) ->
@@ -668,10 +581,6 @@ is_alpha({beamtalk_string, _} = Str) ->
             end
         end,
         as_list(Str)
-    );
-is_alpha(Bin) ->
-    is_alpha(
-        {beamtalk_string, beamtalk_text:unwrap_or_raise(Bin, 'String', 'isAlpha', ?NOT_STRING_HINT)}
     ).
 
 -doc """
@@ -816,16 +725,11 @@ first_utf8([Data | Rest]) ->
 Percent-encode characters outside the URL-safe unreserved set (RFC 3986 §2.3:
 letters, digits, `-`, `.`, `_`, `~`) via `uri_string:quote/1`.
 """.
--spec urlEncoded(t() | binary()) -> t().
+-spec urlEncoded(t()) -> t().
 urlEncoded({beamtalk_string, Str}) when is_binary(Str) ->
     %% `uri_string:quote/1` output is ASCII by construction, so the wrap
     %% is sound without re-validating.
-    beamtalk_primitive:string_from_binary(uri_string:quote(Str));
-urlEncoded(Bin) ->
-    urlEncoded(
-        {beamtalk_string,
-            beamtalk_text:unwrap_or_raise(Bin, 'String', 'urlEncoded', ?NOT_STRING_HINT)}
-    ).
+    beamtalk_primitive:string_from_binary(uri_string:quote(Str)).
 
 -doc """
 Decode a percent-encoded string via `uri_string:unquote/1`.
@@ -841,7 +745,7 @@ BT-4170: `%XX` escapes decode to arbitrary bytes, so the result is only
 a `String` when it is valid UTF-8 — anything else raises `parse_error`
 (this is a text boundary: bytes become text here or not at all).
 """.
--spec urlDecoded(t() | binary()) -> t().
+-spec urlDecoded(t()) -> t().
 urlDecoded({beamtalk_string, Str}) when is_binary(Str) ->
     try
         Decoded = uri_string:unquote(Str),
@@ -858,12 +762,7 @@ urlDecoded({beamtalk_string, Str}) when is_binary(Str) ->
             raise_url_decode_error(
                 <<"Malformed percent-encoding; a '%' must be followed by two hex digits">>
             )
-    end;
-urlDecoded(Bin) ->
-    urlDecoded(
-        {beamtalk_string,
-            beamtalk_text:unwrap_or_raise(Bin, 'String', 'urlDecoded', ?NOT_STRING_HINT)}
-    ).
+    end.
 
 %%% ============================================================================
 %%% Internal Functions

@@ -8,14 +8,14 @@
 //! Contains BIF generators for BEAM process and concurrency types:
 //! `Pid`, `Port`, `Reference`, `Future`, `FileHandle`.
 
-use super::{binary_bif, param, wrap_string_result};
+use super::{param, wrap_string_result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
 
 /// Generates BIFs for opaque BEAM types (Pid, Port, Reference).
 ///
-/// These types share identical structure: equality, hash, and `asString`
+/// These types share identical structure: `asString`
 /// (which delegates to a type-specific function in `beamtalk_opaque_ops`).
 /// Extra selectors (e.g. `isAlive` for Pid) are handled via `extra_selector`.
 pub(crate) fn generate_opaque_bif(
@@ -25,13 +25,7 @@ pub(crate) fn generate_opaque_bif(
     extra_selector: fn(&str, &[String]) -> Option<Document<'static>>,
 ) -> Option<Document<'static>> {
     match selector {
-        "=:=" => binary_bif("=:=", params),
-        "/=" => binary_bif("/=", params),
-        // Strict-inequality completes the comparison set. For opaque
-        // identity types (Pid/Port/Reference) `=/=` is equivalent to `/=`.
-        "=/=" => binary_bif("=/=", params),
         "asString" => Some(wrap_string_result(Document::Str(to_string_fn))),
-        "hash" => Some(super::phash2_doc("Self")),
         _ => extra_selector(selector, params),
     }
 }
@@ -166,30 +160,5 @@ mod tests {
     #[test]
     fn test_no_extra_returns_none() {
         assert_eq!(doc_to_string(no_extra("anything", &[])), None);
-    }
-
-    // generate_opaque_bif comparison tests
-
-    #[test]
-    fn test_opaque_strict_not_equal() {
-        // `=/=` completes the comparison set for opaque identity types.
-        let result = doc_to_string(generate_opaque_bif(
-            "=/=",
-            &["Other".to_string()],
-            "call 'beamtalk_opaque_ops':'pid_to_string'(Self)",
-            no_extra,
-        ));
-        assert_eq!(result, Some("call 'erlang':'=/='(Self, Other)".to_string()));
-    }
-
-    #[test]
-    fn test_opaque_not_equal() {
-        let result = doc_to_string(generate_opaque_bif(
-            "/=",
-            &["Other".to_string()],
-            "call 'beamtalk_opaque_ops':'pid_to_string'(Self)",
-            no_extra,
-        ));
-        assert_eq!(result, Some("call 'erlang':'/='(Self, Other)".to_string()));
     }
 }

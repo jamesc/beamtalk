@@ -23,7 +23,7 @@ pub(crate) fn generate_symbol_bif(selector: &str, params: &[String]) -> Option<D
         // term order — alphabetical by name (BT-3924: symbols reach these via
         // dispatch, the comparison guard only keeps numbers/strings bare).
         // A non-Symbol argument raises a `type_error` (BT-5213).
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
+        "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::Symbol, selector, params)
         }
         // Conversion
@@ -36,8 +36,6 @@ pub(crate) fn generate_symbol_bif(selector: &str, params: &[String]) -> Option<D
         }
         // Display — delegate to runtime primitive for consistent formatting
         "printString" => Some(super::PRINT_STRING),
-        // Identity
-        "hash" => Some(super::phash2_doc("Self")),
         _ => None,
     }
 }

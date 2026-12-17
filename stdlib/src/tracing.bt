@@ -208,11 +208,7 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// profile methods  // => _
   /// ```
   class profile: block :: Block -> TracingProfile =>
-    report := (Erlang beamtalk_tracing) profile: block
-    TracingProfile
-      value: (report at: #value)
-      wallMs: (report at: #wall_ms)
-      methods: (report at: #methods)
+    self profileFrom: ((Erlang beamtalk_tracing) profile: block)
 
   /// Like `profile:`, with the `n` most expensive methods in the report
   /// instead of 10.
@@ -222,7 +218,10 @@ sealed typed Object subclass: Tracing native: beamtalk_tracing
   /// (Tracing profile: [Counter spawn increment] top: 3) methods size <= 3  // => true
   /// ```
   class profile: block :: Block top: n :: Integer -> TracingProfile =>
-    report := (Erlang beamtalk_tracing) profile: block top: n
+    self profileFrom: ((Erlang beamtalk_tracing) profile: block top: n)
+
+  /// Build the `TracingProfile` for a `beamtalk_tracing` profile report.
+  class internal profileFrom: report :: Dictionary -> TracingProfile =>
     TracingProfile
       value: (report at: #value)
       wallMs: (report at: #wall_ms)

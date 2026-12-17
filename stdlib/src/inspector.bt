@@ -120,12 +120,9 @@ sealed typed Object subclass: Inspector
   /// (Inspector on: (Point x: 3 y: 4)) size         // => 2
   /// ```
   size -> Integer =>
-    self kind == #collection ifTrue: [self sizeOfCollection] ifFalse: [self fields size]
-
-  /// Internal FFI seam (ADR 0101 Part 4): the cheap element count of a
-  /// `#collection` cursor. Keeps `size` pure Beamtalk.
-  internal sizeOfCollection -> Integer =>
-    (Erlang beamtalk_inspector) sizeOf: self
+    self kind == #collection
+      ifTrue: [(Erlang beamtalk_inspector) sizeOf: self]
+      ifFalse: [self fields size]
 
   // === Navigating ===
 

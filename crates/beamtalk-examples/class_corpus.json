@@ -959,7 +959,7 @@
       {
         "selector": "whichClassIncludesSelector:",
         "signature": "whichClassIncludesSelector: selector",
-        "doc": "Walk the hierarchy and return the class that defines the given selector,\nor nil if no class defines it.\n\nPure Beamtalk — walks self then allSuperclasses.\n\n## Examples\n```beamtalk\nCounter whichClassIncludesSelector: #class  // => Object\n```"
+        "doc": "Walk the hierarchy and return the class that defines the given selector,\nor nil if no class defines it.\n\nPure Beamtalk — walks self then allSuperclasses.\n\n## Examples\n```beamtalk\nCounter whichClassIncludesSelector: #class  // => ProtoObject\n```"
       },
       {
         "selector": "fieldNames",
@@ -1772,10 +1772,7 @@
       "activeEntries",
       "allEntries",
       "elements",
-      "size",
-      "isEmpty",
       "notEmpty",
-      "do:",
       "select:",
       "reject:",
       "dirtyMethods",
@@ -1802,34 +1799,19 @@
         "doc": "Required by `Enumerable(ChangeEntry)` — the active entries, the same\nset the default collection views (`size`, `isEmpty`, `do:`) already\noperate on. `select:` and `reject:` deliberately keep ranging over the\n*full* entry set (class wins, below) rather than this narrower snapshot.\n\n## Examples\n```beamtalk\nWorkspace changes elements == Workspace changes activeEntries   // => true\n```"
       },
       {
-        "selector": "size",
-        "signature": "size",
-        "doc": "The number of active (live, re-appliable) changes.\n\n## Examples\n```beamtalk\nWorkspace changes size   // => 0\n```"
-      },
-      {
-        "selector": "isEmpty",
-        "signature": "isEmpty",
-        "doc": "Whether there are no active changes.\n\n## Examples\n```beamtalk\nWorkspace changes isEmpty   // => true\n```"
-      },
-      {
         "selector": "notEmpty",
         "signature": "notEmpty",
         "doc": "Whether there is at least one active change.\n\n\"Is anything dirty?\" is `Workspace changes notEmpty`.\n\n## Examples\n```beamtalk\nWorkspace changes notEmpty   // => false\n```"
       },
       {
-        "selector": "do:",
-        "signature": "do: block",
-        "doc": "Iterate over each active entry, evaluating `block` with it.\n\nPrior-epoch and orphan entries are skipped — use `select:` to reach them.\n\n## Examples\n```beamtalk\nWorkspace changes do: [:e | Transcript show: e authorKind]\n```"
-      },
-      {
         "selector": "select:",
         "signature": "select: block",
-        "doc": "Select entries for which `block` returns true, over the *full* entry set.\n\nUnlike the other collection views, `select:` ranges over every entry —\nincluding prior-epoch and orphan entries — so it can still reach them.\n\n## Examples\n```beamtalk\nWorkspace changes select: [:e | e isOrphan]    // orphans only\nWorkspace changes select: [:e | e isAgent]     // agent changes only\n```"
+        "doc": "Select entries for which `block` returns true, over the *full* entry set.\n\nUnlike the other collection views, `select:` ranges over every entry —\nincluding prior-epoch and orphan entries — so it can still reach them.\nIt sees all of `allEntries`; `detect:`, `count:` and `anySatisfy:` see only\nthe active ones.\n\n## Examples\n```beamtalk\nWorkspace changes select: [:e | e isOrphan]    // orphans only\nWorkspace changes select: [:e | e isAgent]     // agent changes only\n```"
       },
       {
         "selector": "reject:",
         "signature": "reject: block",
-        "doc": "Reject entries for which `block` returns true, over the *full* entry set.\n\nThe complement of `select:`: `(select: b) size + (reject: b) size` is\n`allEntries size`. Like `select:`, and unlike the other collection views,\nit ranges over every entry — including prior-epoch and orphan entries.\n\n## Examples\n```beamtalk\nWorkspace changes reject: [:e | e isOrphan]    // everything but orphans\n```"
+        "doc": "Reject entries for which `block` returns true, over the *full* entry set.\n\nThe complement of `select:`: `(select: b) size + (reject: b) size` is\n`allEntries size`. Like `select:`, and unlike the other collection views,\nit ranges over every entry — including prior-epoch and orphan entries.\nIt sees all of `allEntries`; `detect:`, `count:` and `anySatisfy:` see only\nthe active ones.\n\n## Examples\n```beamtalk\nWorkspace changes reject: [:e | e isOrphan]    // everything but orphans\n```"
       },
       {
         "selector": "dirtyMethods",
@@ -1868,64 +1850,16 @@
   {
     "name": "Character",
     "superclass": "Integer",
-    "doc": "Character — Unicode character (codepoint) wrapper.\n\nCharacters in Beamtalk are integers (Unicode codepoints) at the BEAM\nlevel. The Character class provides OOP methods for working with\nindividual characters.\n\n## Examples\n```beamtalk\n$A class                 // => Character\n$A asInteger             // => 65\n$a isLetter              // => true\n```",
+    "doc": "Character — Unicode character (codepoint) wrapper.\n\nCharacters in Beamtalk are integers (Unicode codepoints) at the BEAM\nlevel. The Character class provides OOP methods for working with\nindividual characters.\n\n## Examples\n```beamtalk\n$A class                 // => Character\n$A asInteger             // => 65\n$a isLetter              // => true\n```\n\nComparison (`<`, `>`, `<=`, `>=`), `hash` and the predicates `isLetter`,\n`isDigit`, `isUppercase`, `isLowercase` and `isWhitespace` are inherited\nfrom `Integer` / `Object`; a character is its codepoint, so they behave\nthe same:\n\n```beamtalk\n$A < $B                  // => true\n$a < 98                  // => true\n$a hash =:= 97 hash      // => true\n$1 isDigit               // => true\n```",
     "methods": [
-      "=:=",
-      "=/=",
-      "/=",
-      "<",
-      ">",
-      "<=",
-      ">=",
       "asInteger",
       "asString",
       "printString",
-      "hash",
-      "isLetter",
-      "isDigit",
-      "isUppercase",
-      "isLowercase",
-      "isWhitespace",
       "uppercase",
       "lowercase",
       "value:"
     ],
     "method_details": [
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another object. A character is its code point, so `$A =:= 65`\nis true; any object of another kind answers false.\n\n## Examples\n```beamtalk\n$A =:= $A                  // => true\n$A =:= $B                  // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another object (true for one of another kind).\n\n## Examples\n```beamtalk\n$A =/= $B                  // => true\n$A =/= $A                  // => false\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another object (true for one of another kind).\n\n## Examples\n```beamtalk\n$A /= $B                 // => true\n$A /= $A                 // => false\n```"
-      },
-      {
-        "selector": "<",
-        "signature": "< other",
-        "doc": "Test if the receiver sorts before another character.\n\n## Examples\n```beamtalk\n$A < $B                  // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "Test if the receiver sorts after another character.\n\n## Examples\n```beamtalk\n$B > $A                  // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "Test if the receiver sorts before or equal to another character.\n\n## Examples\n```beamtalk\n$A <= $A                 // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "Test if the receiver sorts after or equal to another character.\n\n## Examples\n```beamtalk\n$A >= $A                 // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
       {
         "selector": "asInteger",
         "signature": "asInteger",
@@ -1940,36 +1874,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n$A printString           // => \"$A\"\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the character.\n\n## Examples\n```beamtalk\n$A hash\n```"
-      },
-      {
-        "selector": "isLetter",
-        "signature": "isLetter",
-        "doc": "Test if the character is a Unicode letter.\n\n## Examples\n```beamtalk\n$a isLetter              // => true\n$1 isLetter              // => false\n```"
-      },
-      {
-        "selector": "isDigit",
-        "signature": "isDigit",
-        "doc": "Test if the character is a Unicode digit.\n\n## Examples\n```beamtalk\n$1 isDigit               // => true\n$a isDigit               // => false\n```"
-      },
-      {
-        "selector": "isUppercase",
-        "signature": "isUppercase",
-        "doc": "Test if the character is uppercase.\n\n## Examples\n```beamtalk\n$A isUppercase           // => true\n$a isUppercase           // => false\n```"
-      },
-      {
-        "selector": "isLowercase",
-        "signature": "isLowercase",
-        "doc": "Test if the character is lowercase.\n\n## Examples\n```beamtalk\n$a isLowercase           // => true\n$A isLowercase           // => false\n```"
-      },
-      {
-        "selector": "isWhitespace",
-        "signature": "isWhitespace",
-        "doc": "Test if the character is whitespace.\n\n## Examples\n```beamtalk\n$  isWhitespace          // => true\n$a isWhitespace          // => false\n```"
       },
       {
         "selector": "uppercase",
@@ -2311,7 +2215,7 @@
       {
         "selector": "reject:",
         "signature": "reject: block",
-        "doc": "Reject elements for which `block` returns true.\n\n## Examples\n```beamtalk\n#(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)\n```"
+        "doc": "Reject elements for which `block` returns true.\n\n## Examples\n```beamtalk\n#(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)\n#{#a => 1, #b => 2} reject: [:v | v > 1]   // => #{#a => 1}\n```"
       },
       {
         "selector": "detect:",
@@ -2752,7 +2656,6 @@
       "do:",
       "collect:",
       "select:",
-      "reject:",
       "doWithKey:",
       "keysAndValuesDo:",
       "printString"
@@ -2832,11 +2735,6 @@
         "selector": "select:",
         "signature": "select: block",
         "doc": "Keep the entries whose value satisfies `block`, answering a Dictionary\nwith the keys preserved. `block` receives the value, as in `collect:`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} select: [:v | v > 1]   // => #{#b => 2}\n#{#a => 1} select: [:v | v > 5]            // => #{}\n```"
-      },
-      {
-        "selector": "reject:",
-        "signature": "reject: block",
-        "doc": "Drop the entries whose value satisfies `block`, answering a Dictionary\nwith the keys preserved. The complement of `select:`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} reject: [:v | v > 1]   // => #{#a => 1}\n```"
       },
       {
         "selector": "doWithKey:",
@@ -3289,7 +3187,6 @@
       "asDictionary",
       "isEmpty",
       "isNotEmpty",
-      "includes:",
       "removeAll",
       "size",
       "delete",
@@ -3390,11 +3287,6 @@
         "selector": "isNotEmpty",
         "signature": "isNotEmpty",
         "doc": "Return `true` if the table has at least one entry.\n\n## Examples\n```beamtalk\ncache isNotEmpty    // => false\n```"
-      },
-      {
-        "selector": "includes:",
-        "signature": "includes: value",
-        "doc": "Return `true` if any entry holds `value`. Scans a snapshot of the\nvalues.\n\n## Examples\n```beamtalk\ncache includes: 42    // => true or false\n```"
       },
       {
         "selector": "removeAll",
@@ -3902,9 +3794,6 @@
       "*",
       "/",
       "**",
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
@@ -3920,7 +3809,6 @@
       "truncateTo:",
       "isNaN",
       "isInfinite",
-      "isZero",
       "asInteger",
       "asString",
       "printString",
@@ -3970,21 +3858,6 @@
         "selector": "**",
         "signature": "** other",
         "doc": "Raise the receiver to a power. Same as `raisedTo:`; always answers a\nFloat, never a truncated value. A negative base with a fractional\nexponent raises a structured error.\n\n## Examples\n```beamtalk\n2.5 ** 2      // => 6.25\n6.25 ** 0.5   // => 2.5\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another number.\n\n## Examples\n```beamtalk\n3.14 =:= 3.14      // => true\n1.0 =:= 2.0        // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another number.\n\n## Examples\n```beamtalk\n1.0 =/= 2.0        // => true\n3.14 =/= 3.14      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another number.\n\n## Examples\n```beamtalk\n1.0 /= 2.0       // => true\n3.14 /= 3.14     // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "<",
@@ -4060,11 +3933,6 @@
         "selector": "isInfinite",
         "signature": "isInfinite",
         "doc": "Always returns false. BEAM has no Infinity representation.\n\n## Examples\n```beamtalk\n3.14 isInfinite  // => false\n```"
-      },
-      {
-        "selector": "isZero",
-        "signature": "isZero",
-        "doc": "Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is\ntrue.\n\n## Examples\n```beamtalk\n0.0 isZero       // => true\n1.0 isZero       // => false\n```"
       },
       {
         "selector": "asInteger",
@@ -4347,9 +4215,6 @@
       "div:",
       "%",
       "**",
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
@@ -4430,21 +4295,6 @@
         "selector": "**",
         "signature": "** other",
         "doc": "Raise the receiver to a power. Same as `raisedTo:`.\n\nAnswers an Integer when the exponent is a non-negative Integer, and a\nFloat otherwise (a negative or Float exponent), never a truncated value.\nA negative base with a fractional exponent raises a structured error.\n\n## Examples\n```beamtalk\n2 ** 10       // => 1024\n3 ** 3        // => 27\n2 ** -1       // => 0.5\n4 ** 0.5      // => 2.0\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another integer.\n\n## Examples\n```beamtalk\n42 =:= 42       // => true\n1 =:= 2         // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another integer.\n\n## Examples\n```beamtalk\n1 =/= 2         // => true\n42 =/= 42       // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another integer.\n\n## Examples\n```beamtalk\n1 /= 2        // => true\n42 /= 42      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "<",
@@ -5292,7 +5142,6 @@
       "allMethods",
       "classMethods",
       "localClassMethods",
-      "classIncludesSelector:",
       "packageName",
       "package",
       "new"
@@ -5347,11 +5196,6 @@
         "selector": "localClassMethods",
         "signature": "localClassMethods",
         "doc": "Return class-side selectors defined locally in the described class.\n\n## Examples\n```beamtalk\nCounter class class localClassMethods   // => #(#supervisionSpec)\n```"
-      },
-      {
-        "selector": "classIncludesSelector:",
-        "signature": "classIncludesSelector: selector",
-        "doc": "Test whether the described class defines the given class-side selector.\n\n## Examples\n```beamtalk\nInteger class classIncludesSelector: #parse:radix:   // => true\nInteger class classIncludesSelector: #new            // => false\n```"
       },
       {
         "selector": "packageName",
@@ -5585,7 +5429,7 @@
       {
         "selector": "isZero",
         "signature": "isZero",
-        "doc": "Test if the receiver is zero.\n\n## Examples\n```beamtalk\n0 isZero          // => true\n5 isZero          // => false\n```"
+        "doc": "Test if the receiver is zero. Uses numeric (not exact-term) comparison, so\n`0.0 isZero` and `-0.0 isZero` are true.\n\n## Examples\n```beamtalk\n0 isZero          // => true\n5 isZero          // => false\n0.0 isZero        // => true\n-0.0 isZero       // => true\n```"
       },
       {
         "selector": "isPositive",
@@ -5676,7 +5520,6 @@
     "superclass": "ProtoObject",
     "doc": "Object — Base class for all Beamtalk objects.\n\nObject inherits from ProtoObject and adds the standard protocol that\nalmost all objects need: reflection, nil testing, and debugging. Both\nvalue types and actors inherit from Object. Object itself is not\ninstantiable: instantiation is added by `Value` (`new`) and `Actor`\n(`spawn`).\n\n## Examples\n```beamtalk\n42 isNil              // => false\nnil notNil            // => false\n42 class              // => Integer\n```",
     "methods": [
-      "class",
       "isNil",
       "notNil",
       "ifNil:",
@@ -5709,11 +5552,6 @@
       "delegate"
     ],
     "method_details": [
-      {
-        "selector": "class",
-        "signature": "class",
-        "doc": "Return the class of the receiver.\n\n## Examples\n```beamtalk\n42 class              // => Integer\n\"hello\" class         // => String\n```"
-      },
       {
         "selector": "isNil",
         "signature": "isNil",
@@ -6043,10 +5881,6 @@
     "methods": [
       "asString",
       "printString",
-      "=:=",
-      "=/=",
-      "/=",
-      "hash",
       "node",
       "send:",
       "monitor",
@@ -6065,26 +5899,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\npid printString        // => \"#Pid<0.123.0>\"\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another pid.\n\n## Examples\n```beamtalk\npid1 =:= pid2          // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another pid.\n\n## Examples\n```beamtalk\npid1 =/= pid2           // => true\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another pid.\n\n## Examples\n```beamtalk\npid1 /= pid2           // => true\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the pid."
       },
       {
         "selector": "node",
@@ -6132,11 +5946,7 @@
     "doc": "Port — BEAM port identifier.\n\nPorts are opaque references to Erlang port objects (external programs,\ndrivers, etc.). They appear when calling Erlang code that creates ports.\nPorts support basic Object protocol methods for inspection and comparison.\n\n## BEAM Mapping\nBeamtalk Ports map directly to Erlang ports.\n\n## Examples\n```beamtalk\nport class             // => Port\nport printString       // => \"#Port<0.5>\"\n```",
     "methods": [
       "asString",
-      "printString",
-      "=:=",
-      "=/=",
-      "/=",
-      "hash"
+      "printString"
     ],
     "method_details": [
       {
@@ -6148,26 +5958,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\nport printString       // => \"#Port<0.5>\"\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another port.\n\n## Examples\n```beamtalk\nport1 =:= port2       // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another port.\n\n## Examples\n```beamtalk\nport1 =/= port2        // => true\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another port.\n\n## Examples\n```beamtalk\nport1 /= port2        // => true\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the port."
       }
     ],
     "is_sealed": true,
@@ -6425,13 +6215,14 @@
   {
     "name": "Queue",
     "superclass": "Value",
-    "doc": "Queue — O(1) amortised FIFO queue backed by Erlang's `:queue` module.\n\nQueue provides O(1) amortised enqueue and dequeue using Erlang's built-in\n`:queue` module. It is a value type: each operation (enqueue, dequeue)\nreturns a new Queue rather than modifying the receiver in place.\n\nUse Queue when you need a FIFO data structure with guaranteed O(1)\namortised head/tail access, distinct from List's O(n) append.\nNote: `size` is O(n) — it traverses the internal structure. Track size\nseparately if you need it in a hot path.\n\n## Examples\n```beamtalk\nq := Queue new\nq2 := q enqueue: 1\nq3 := q2 enqueue: 2\nresult := q3 dequeue       // => {1, Queue(queue: {#(), #(2)})}\nvalue := result at: 1     // => 1\nrest := result at: 2      // => Queue(queue: {#(), #(2)})\n```",
+    "doc": "Queue — O(1) amortised FIFO queue backed by Erlang's `:queue` module.\n\nQueue provides O(1) amortised enqueue and dequeue using Erlang's built-in\n`:queue` module. It is a value type: each operation (enqueue, dequeue)\nreturns a new Queue rather than modifying the receiver in place.\n\nUse Queue when you need a FIFO data structure with guaranteed O(1)\namortised head/tail access, distinct from List's O(n) append.\nNote: `size` is O(n) — it traverses the internal structure. Track size\nseparately if you need it in a hot path.\n\n## Examples\n```beamtalk\nq := Queue new\nq2 := q enqueue: 1\nq3 := q2 enqueue: 2\nresult := q3 dequeue       // => {1, Queue(2)}\nvalue := result at: 1     // => 1\nrest := result at: 2      // => Queue(2)\n```",
     "methods": [
       "enqueue:",
       "dequeue",
       "peek",
       "isEmpty",
       "size",
+      "printString",
       "new"
     ],
     "method_details": [
@@ -6459,6 +6250,11 @@
         "selector": "size",
         "signature": "size",
         "doc": "Return the number of elements in the queue.\n\nO(n) — traverses the internal list. Prefer tracking size separately if\ncalled frequently on large queues.\n\n## Examples\n```beamtalk\nq size    // => 3\n```"
+      },
+      {
+        "selector": "printString",
+        "signature": "printString",
+        "doc": "Return a developer-readable string with the elements in queue order\n(front first), in the same style as List, Set and Bag.\n\n## Examples\n```beamtalk\n(((Queue new) enqueue: 1) enqueue: 2) printString    // => \"Queue(1, 2)\"\nQueue new printString                                 // => \"Queue()\"\n```"
       },
       {
         "selector": "new",
@@ -6584,11 +6380,7 @@
     "methods": [
       "asString",
       "printString",
-      "=:=",
-      "=/=",
-      "/=",
       "demonitor",
-      "hash",
       "new"
     ],
     "method_details": [
@@ -6603,29 +6395,9 @@
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\nref printString        // => \"#Ref<0.1.2.3>\"\n```"
       },
       {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another reference.\n\n## Examples\n```beamtalk\nref1 =:= ref2         // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another reference.\n\n## Examples\n```beamtalk\nref1 =/= ref2          // => true\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another reference.\n\n## Examples\n```beamtalk\nref1 /= ref2          // => true\n```"
-      },
-      {
         "selector": "demonitor",
         "signature": "demonitor",
         "doc": "Cancel a monitor associated with this reference.\n\nIf this reference was returned by `Actor>>monitor`, calling `demonitor`\nprevents future `DOWN` messages from being delivered. Note that a `DOWN`\nmessage already in the caller's mailbox is not removed — use\n`Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.\n\n## Examples\n```beamtalk\nref := actor monitor\nref demonitor          // => true\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the reference."
       },
       {
         "selector": "new",
@@ -7378,15 +7150,11 @@
     "superclass": "Binary",
     "doc": "String — UTF-8 text operations.\n\nStrings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nBeamtalk strings map directly to Erlang binaries.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
     "methods": [
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
       ">=",
       "++",
-      ",",
       "length",
       "size",
       "at:",
@@ -7453,21 +7221,6 @@
     ],
     "method_details": [
       {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another string.\n\n## Examples\n```beamtalk\n\"abc\" =:= \"abc\"      // => true\n\"abc\" =:= \"xyz\"      // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another string.\n\n## Examples\n```beamtalk\n\"abc\" =/= \"xyz\"      // => true\n\"abc\" =/= \"abc\"      // => false\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another string.\n\n## Examples\n```beamtalk\n\"abc\" /= \"xyz\"     // => true\n\"abc\" /= \"abc\"     // => false\n```"
-      },
-      {
         "selector": "<",
         "signature": "< other",
         "doc": "Test if the receiver sorts before another string.\n\n`<`, `>`, `<=` and `>=` order a String only against a String: any other\nargument (a number, a Symbol, `nil`, ...) raises a `type_error` (BT-5213).\n\n## Examples\n```beamtalk\n\"abc\" < \"xyz\"      // => true\n\"xyz\" < \"abc\"      // => false\n```"
@@ -7491,11 +7244,6 @@
         "selector": "++",
         "signature": "++ other",
         "doc": "Concatenate the receiver with another string.\n\n## Examples\n```beamtalk\n\"hello\" ++ \" world\"  // => \"hello world\"\n\"a\" ++ \"b\"           // => \"ab\"\n```"
-      },
-      {
-        "selector": ",",
-        "signature": ", other",
-        "doc": "Concatenate the receiver with another string (Smalltalk-style comma).\n\nEquivalent to `++`. `,` is not a binary operator in Beamtalk expressions,\nso `\"foo\" , \"bar\"` does not parse; use `++` to concatenate.\n\n## Examples\n```beamtalk\n\"foo\" ++ \"bar\"   // => \"foobar\"\n```"
       },
       {
         "selector": "length",
@@ -8115,18 +7863,13 @@
   {
     "name": "SupervisionTree",
     "superclass": "Value",
-    "doc": "SupervisionTree — a navigable snapshot of the live supervision tree (ADR 0092).\n\nA `SupervisionTree` is a thin, immutable wrapper over a flat\n`List(SupervisionNode)` plus the parent/child adjacency captured at snapshot\ntime. It is the high-level view layered on the flat records: the full\ncollection protocol (`do:`, `select:`, `detect:`, `collect:`, plus\n`isNotEmpty`, `inject:into:`, `reject:`, `includes:`, `anySatisfy:`,\n`allSatisfy:`, `noneSatisfy:`, `count:` via\n`uses: Enumerable(SupervisionNode)`, ADR 0127 §9, all over the same nodes) plus tree\nnavigation (`root`, `nodesOfKind:`, `findClass:`). Reach one via\n`ProcessNavigation default tree` or `Node current processes`.\n\n`do:`, `select:`, `detect:`, `detect:ifNone:` and `collect:` stay this\nclass's own hand-written methods (class wins, ADR 0127 §3) rather than\n`Enumerable`'s provisions. `do:` in particular walks the enriched `nodes`\nrather than `Enumerable`'s `elements` (the flat records), which is why its\n`uses:` line excludes it explicitly. It is declared `-> Nil` like every\nother `do:` in the stdlib and answers `nil` (BT-4515); use a cascade\n(`tree do: [...]; do: [...]`) to walk the same tree twice.\n\nThe snapshot is *best-effort point-in-time*: iterating a tree never re-enters\nOTP (it is frozen), so the walk is internally consistent. To observe change,\ntake a new snapshot.\n\n## Examples\n```beamtalk\ntree := ProcessNavigation default tree\ntree root                          // => the snapshot root SupervisionNode\ntree size                          // => total node count\ntree do: [:node | Transcript showCr: node printString]\ntree select: [:node | node isSupervisor]\ntree nodesOfKind: #beamtalkActor   // => List(SupervisionNode)\ntree findClass: Counter            // => List(SupervisionNode) for Counter actors\n```",
+    "doc": "SupervisionTree — a navigable snapshot of the live supervision tree (ADR 0092).\n\nA `SupervisionTree` is a thin, immutable wrapper over a flat\n`List(SupervisionNode)` plus the parent/child adjacency captured at snapshot\ntime. It is the high-level view layered on the flat records: the full\ncollection protocol (`do:`, `select:`, `detect:`, `collect:`, plus\n`isNotEmpty`, `inject:into:`, `reject:`, `includes:`, `anySatisfy:`,\n`allSatisfy:`, `noneSatisfy:`, `count:` via\n`uses: Enumerable(SupervisionNode)`, ADR 0127 §9, all over the same nodes) plus tree\nnavigation (`root`, `nodesOfKind:`, `findClass:`). Reach one via\n`ProcessNavigation default tree` or `Node current processes`.\n\nEvery `Enumerable` method walks `elements`, which is the enriched `nodes`\nlist, so `children` / `parent` work on each node a block sees. `do:` is\ndeclared `-> Nil` like every other `do:` in the stdlib and answers `nil`\n(BT-4515); use a cascade (`tree do: [...]; do: [...]`) to walk the same\ntree twice.\n\nThe snapshot is *best-effort point-in-time*: iterating a tree never re-enters\nOTP (it is frozen), so the walk is internally consistent. To observe change,\ntake a new snapshot.\n\n## Examples\n```beamtalk\ntree := ProcessNavigation default tree\ntree root                          // => the snapshot root SupervisionNode\ntree size                          // => total node count\ntree do: [:node | Transcript showCr: node printString]\ntree select: [:node | node isSupervisor]\ntree nodesOfKind: #beamtalkActor   // => List(SupervisionNode)\ntree findClass: Counter            // => List(SupervisionNode) for Counter actors\n```",
     "methods": [
       "nodes",
       "root",
       "elements",
       "size",
       "isEmpty",
-      "do:",
-      "select:",
-      "detect:",
-      "detect:ifNone:",
-      "collect:",
       "nodesOfKind:",
       "findClass:",
       "asDictionaries",
@@ -8147,7 +7890,7 @@
       {
         "selector": "elements",
         "signature": "elements",
-        "doc": "Required by `Enumerable(SupervisionNode)` — the enriched node list\n(`nodes`), so `children` / `parent` work on every node an `Enumerable`\nmethod (`inject:into:`, `count:`, `anySatisfy:`, ...) sees, matching\n`do:` / `select:` / `detect:` / `collect:`.\n\n## Examples\n```beamtalk\ntree elements   // => tree nodes\n```"
+        "doc": "Required by `Enumerable(SupervisionNode)` — the enriched node list\n(`nodes`), so `children` / `parent` work on every node an `Enumerable`\nmethod (`do:`, `select:`, `inject:into:`, `count:`, ...) sees.\n\n## Examples\n```beamtalk\ntree elements   // => tree nodes\n```"
       },
       {
         "selector": "size",
@@ -8158,31 +7901,6 @@
         "selector": "isEmpty",
         "signature": "isEmpty",
         "doc": "Whether the snapshot is empty.\n\n## Examples\n```beamtalk\ntree isEmpty   // => false\n```"
-      },
-      {
-        "selector": "do:",
-        "signature": "do: aBlock",
-        "doc": "Pre-order walk: evaluate `aBlock` for every node in the snapshot.\nAnswers `nil`; cascade a second walk with `;`.\n\n## Examples\n```beamtalk\ntree do: [:node | Transcript showCr: node printString]\n```"
-      },
-      {
-        "selector": "select:",
-        "signature": "select: aBlock",
-        "doc": "The nodes for which `aBlock` answers `true`.\n\n## Examples\n```beamtalk\ntree select: [:node | node isSupervisor]\n```"
-      },
-      {
-        "selector": "detect:",
-        "signature": "detect: aBlock",
-        "doc": "The first node for which `aBlock` answers `true`. Raises `not_found` if\nnone match — use `detect:ifNone:` for a default.\n\n## Examples\n```beamtalk\ntree detect: [:node | node registeredName == #DatabasePool]\n```"
-      },
-      {
-        "selector": "detect:ifNone:",
-        "signature": "detect: aBlock ifNone: noneBlock",
-        "doc": "The first node for which `aBlock` answers `true`, or the value of\n`noneBlock` if none match.\n\n`noneBlock` is `Block(T)`, a fresh type param, so the result narrows\nto what it actually returns (`ifNone: [nil]` infers `SupervisionNode |\nNil`) instead of the previous bare `Object` — which didn't even\npreserve `SupervisionNode` in the result type (BT-3409).\n\n## Examples\n```beamtalk\ntree detect: [:n | n isSupervisor] ifNone: [nil]\n```"
-      },
-      {
-        "selector": "collect:",
-        "signature": "collect: aBlock",
-        "doc": "Collect the result of applying `aBlock` to every node.\n\n## Examples\n```beamtalk\ntree collect: [:node | node registeredName]\n```"
       },
       {
         "selector": "nodesOfKind:",
@@ -8434,15 +8152,11 @@
       "asAtom",
       "asBlock",
       "printString",
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
       ">=",
-      "displayString",
-      "hash"
+      "displayString"
     ],
     "method_details": [
       {
@@ -8464,21 +8178,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation (with `#` prefix).\n\n## Examples\n```beamtalk\n#hello printString     // => \"#hello\"\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
       },
       {
         "selector": "<",
@@ -8504,11 +8203,6 @@
         "selector": "displayString",
         "signature": "displayString",
         "doc": "Return a user-facing string representation without the `#` prefix.\n\n## Examples\n```beamtalk\n#hello displayString     // => \"hello\"\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the symbol.\n\n## Examples\n```beamtalk\n#hello hash\n```"
       }
     ],
     "is_sealed": true,
@@ -8763,7 +8457,7 @@
       {
         "selector": "requireClassName:selector:",
         "signature": "requireClassName: aClass selector: aSelector",
-        "doc": "Validate that `aClass` is a class/metaclass object and return its name\nSymbol, raising a typed error otherwise. `aSelector` names the calling\nquery for the message. Mirrors the argument guard in `referencesTo:`;\n`respondsTo: #subclasses` is the reliable \"is a class\" test (see that\nmethod for why `isKindOf: Behaviour` is not).",
+        "doc": "Validate that `aClass` is a class/metaclass object and return its name\nSymbol, raising a typed error otherwise. `aSelector` names the calling\nquery for the message. `respondsTo: #subclasses` is the reliable \"is a class\" test:\nthe metaclass parallel-hierarchy bottoms out at `Object class`, not at\nBehaviour, so `Integer isKindOf: Behaviour` is false at runtime.",
         "class_side": true
       },
       {

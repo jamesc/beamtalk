@@ -197,9 +197,9 @@ sealed typed Object subclass: SystemNavigation
 
   /// Validate that `aClass` is a class/metaclass object and return its name
   /// Symbol, raising a typed error otherwise. `aSelector` names the calling
-  /// query for the message. Mirrors the argument guard in `referencesTo:`;
-  /// `respondsTo: #subclasses` is the reliable "is a class" test (see that
-  /// method for why `isKindOf: Behaviour` is not).
+  /// query for the message. `respondsTo: #subclasses` is the reliable "is a class" test:
+  /// the metaclass parallel-hierarchy bottoms out at `Object class`, not at
+  /// Behaviour, so `Integer isKindOf: Behaviour` is false at runtime.
   class requireClassName: aClass :: Behaviour selector: aSelector :: String -> Symbol =>
     (aClass isKindOf: Symbol) ifTrue: [
       self error: "SystemNavigation " ++ aSelector
@@ -702,30 +702,9 @@ sealed typed Object subclass: SystemNavigation
   /// SystemNavigation referencesTo: NeverUsedClass  // => #()
   /// ```
   class referencesTo: aClass :: Behaviour -> List(Dictionary) =>
-    (aClass isKindOf: Symbol) ifTrue: [
-      self error: "SystemNavigation referencesTo: requires a class object, not a Symbol. Pass the class itself (e.g. Counter), not its name as a symbol (e.g. #Counter)."
-    ]
-    (aClass isKindOf: String) ifTrue: [
-      self error: "SystemNavigation referencesTo: requires a class object, not a String. Pass the class itself (e.g. Counter), not its name as a string."
-    ]
-    // Duck-type check: a class object responds to `subclasses` (declared on
-    // Behaviour). `isKindOf: Behaviour` is not the right gate because the
-    // metaclass parallel-hierarchy bottoms out at `Object class`, not at
-    // Behaviour, so `Integer isKindOf: Behaviour` is false at runtime.
-    // `respondsTo:` is the reliable test that admits Class and Metaclass
-    // (and any other Behaviour subclass) while rejecting ordinary values.
-    (aClass respondsTo: #subclasses)
-      ifFalse: [self error: "SystemNavigation referencesTo: requires a class/metaclass object."]
-    // Resolve the class name once, up front, rather than on every method.
-    // Defensive runtime guard: a registry-shaped value that responds to
-    // `subclasses` but not `name` (no known case today — every real
-    // `Behaviour` answers `name`) is rejected with the same error path rather
-    // than crashing on the downstream `aClass name` send.
-    (aClass respondsTo: #name)
-      ifFalse: [self error: "SystemNavigation referencesTo: requires a class/metaclass object."]
     // `name` is a Symbol for both Class and Metaclass. The xref index is keyed
     // by the class-name atom, so the Symbol drives the index read directly.
-    targetSymbol := aClass name
+    targetSymbol := self requireClassName: aClass selector: "referencesTo:"
     self indexedSiteRecordsFrom: (XrefIndex referencesTo: targetSymbol) into: List new
 
   // ===== Field Reader/Writer Queries =====
