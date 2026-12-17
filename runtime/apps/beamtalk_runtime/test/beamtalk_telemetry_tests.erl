@@ -53,6 +53,7 @@ telemetry_test_() ->
         fun dispatch_events_follow_beamtalk_dispatch_handlers/0,
         fun non_dispatch_attach_and_detach_skip_refresh/0,
         fun dispatch_span_survives_missing_trace_table/0,
+        fun restore_trace_events_table_tolerates_foreign_owner/0,
         fun leaves_dispatch_events_off/0
     ]}.
 
@@ -522,14 +523,62 @@ leaves_dispatch_events_off() ->
 
 %% Recreate the trace-events table the way the trace store does and give it
 %% back to the running trace store (its 'ETS-TRANSFER' clause accepts it).
+%% BT-6406: `ensure_table/2` only makes the caller the owner when it creates
+%% the table or reclaims it from the heir. If the trace store (or any other
+%% process) recreated the table after the test deleted it, that process still
+%% owns it and a bare `give_away` raises `badarg` (`not_owner`). Hand it over
+%% only when this process owns it; otherwise the table already has a live owner.
 restore_trace_events_table() ->
     ok = beamtalk_ets_heir:ensure_table(
         beamtalk_trace_events,
         [ordered_set, named_table, public, {write_concurrency, true}, {read_concurrency, true}]
     ),
-    case whereis(beamtalk_trace_store) of
-        undefined -> true;
-        Pid -> ets:give_away(beamtalk_trace_events, Pid, undefined)
+    Self = self(),
+    case {whereis(beamtalk_trace_store), ets:info(beamtalk_trace_events, owner)} of
+        {Pid, Self} when is_pid(Pid) -> ets:give_away(beamtalk_trace_events, Pid, undefined);
+        _ -> true
+    end.
+
+%% BT-6406: the restore must cope with a table some other process already
+%% owns (the store recreated it between the delete and the restore).
+restore_trace_events_table_tolerates_foreign_owner() ->
+    %% A running store is what the restore hands the table to; start one if
+    %% no earlier suite left it (stopped again below only if started here).
+    Server = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
+    %% White-box on purpose: drops the public trace-events table to recreate it under another owner; handed back afterwards.
+    true = ets:delete(beamtalk_trace_events),
+    Parent = self(),
+    Foreign = spawn(fun() ->
+        ok = beamtalk_ets_heir:ensure_table(
+            beamtalk_trace_events,
+            [ordered_set, named_table, public, {write_concurrency, true}, {read_concurrency, true}]
+        ),
+        Parent ! {created, self()},
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {created, Foreign} -> ok
+    after 5000 -> error(foreign_owner_not_started)
+    end,
+    try
+        ?assertEqual(Foreign, ets:info(beamtalk_trace_events, owner)),
+        restore_trace_events_table(),
+        ?assertEqual(Foreign, ets:info(beamtalk_trace_events, owner))
+    after
+        MRef = erlang:monitor(process, Foreign),
+        Foreign ! stop,
+        receive
+            {'DOWN', MRef, process, Foreign, _} -> ok
+        after 5000 -> error(foreign_owner_did_not_exit)
+        end,
+        %% The heir (or nobody) now holds it; hand it back to the store.
+        restore_trace_events_table(),
+        ?assertEqual(
+            whereis(beamtalk_trace_store), ets:info(beamtalk_trace_events, owner)
+        ),
+        beamtalk_test_boot:stop_server(Server)
     end.
 
 detach_rejects_bad_and_reserved_ids() ->
