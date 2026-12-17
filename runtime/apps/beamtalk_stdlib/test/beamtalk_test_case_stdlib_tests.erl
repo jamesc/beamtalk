@@ -295,7 +295,9 @@ decode_error_badmap_test() ->
     ),
     ?assertMatch({fail, testBadMap, Msg, _} when is_binary(Msg), Result),
     {fail, _, Msg, _} = Result,
-    ?assertNotEqual(nomatch, binary:match(Msg, <<"expected a Dictionary but got a non-map value">>)).
+    ?assertNotEqual(
+        nomatch, binary:match(Msg, <<"expected a Dictionary but got a non-map value">>)
+    ).
 
 decode_error_badmatch_test() ->
     Result = beamtalk_test_case:run_test_method(
