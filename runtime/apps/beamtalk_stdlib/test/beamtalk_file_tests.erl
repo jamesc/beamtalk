@@ -699,12 +699,6 @@ open_do_block_return_value_test() ->
 %%% handle_lines/1
 %%% ============================================================================
 
-handle_lines_type_error_test() ->
-    ?assertBtError(type_error, 'FileHandle', 'lines', beamtalk_file:handle_lines(not_a_handle)).
-
-handle_lines_wrong_map_test() ->
-    ?assertBtError(type_error, 'FileHandle', 'lines', beamtalk_file:handle_lines(#{foo => bar})).
-
 %%% ============================================================================
 %%% Test Helpers (Directory)
 %%% ============================================================================

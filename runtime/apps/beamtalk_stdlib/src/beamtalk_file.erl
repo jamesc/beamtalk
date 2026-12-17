@@ -1263,9 +1263,7 @@ handle_lines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
     %% the file_io_server, silently breaking every later write on the handle —
     %% and a closed one would surface only as a mysteriously empty stream.
     ok = beamtalk_file_handle:ensure_readable(Handle, 'lines'),
-    make_line_stream_from_fd(Fd);
-handle_lines(_) ->
-    beamtalk_error:raise_type_error('FileHandle', 'lines', <<"Expected a FileHandle">>).
+    make_line_stream_from_fd(Fd).
 
 %%% ============================================================================
 %%% Stream Generator Helpers

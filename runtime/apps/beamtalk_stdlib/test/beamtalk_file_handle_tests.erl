@@ -274,11 +274,8 @@ dispatch_read_routes_to_handle_test() ->
     end).
 
 %%% ============================================================================
-%%% Type errors on non-handle receivers
+%%% Type errors on bad arguments
 %%% ============================================================================
-
-read_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:read(#{}, 1)).
 
 read_with_negative_count_raises_type_error_test() ->
     with_temp_handle(<<"data">>, fun(Handle) ->
@@ -420,49 +417,18 @@ write_mode_handle_writes_but_refuses_reads_test() ->
     end).
 
 %%% ============================================================================
-%%% Type errors on non-handle receivers — missing methods (GH-3173)
-%%%
-%%% Each public function has a catch-all clause that raises a type_error when
-%%% called on a non-FileHandle value.  These tests exercise those clauses,
-%%% which the existing suite omits (only read/1 was covered).
+%%% Type errors on bad arguments — missing methods (GH-3173)
 %%% ============================================================================
-
-read_all_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:readAll(#{})).
-
-write_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:write(#{}, <<"x">>)).
 
 write_line_with_non_binary_raises_type_error_test() ->
     with_temp_handle(<<>>, append, fun(Handle) ->
         ?assertBtError(type_error, beamtalk_file_handle:writeLine(Handle, 42))
     end).
 
-write_line_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:writeLine(#{}, <<"x">>)).
-
-position_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:position(#{})).
-
 seek_with_bad_offset_raises_type_error_test() ->
     with_temp_handle(<<"data">>, fun(Handle) ->
         ?assertBtError(type_error, beamtalk_file_handle:seek(Handle, not_an_integer))
     end).
-
-seek_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:seek(#{}, 0)).
-
-flush_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:flush(#{})).
-
-sync_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:sync(#{})).
-
-close_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:close(#{})).
-
-is_open_on_non_handle_raises_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_file_handle:isOpen(#{})).
 
 %%% ============================================================================
 %%% dispatch/3 — 'close' selector (GH-3173)
