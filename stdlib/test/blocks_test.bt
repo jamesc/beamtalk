@@ -118,8 +118,10 @@ TestCase subclass: BlocksTest
     // a Tier 2 (stateful) 0-arg block is an arity-1 fun whose StateAcc a
     // generic call site can't supply. Laundering the block through an Erlang
     // tuple hides it from the call site, so the runtime guard is what fires.
-    laundered := (Erlang erlang element: 1
-      tuple: (Erlang erlang make_tuple: 1 initialvalue: [:acc | 42]))
+    laundered := (Erlang erlang
+      element: 1
+      tuple: (Erlang erlang make_tuple: 1 initialvalue: [:acc | 42])
+    )
     self should: [laundered value] raise: #stateful_block_dispatch
 
     // A pure 0-arg block through the same laundering keeps working.
@@ -211,8 +213,10 @@ TestCase subclass: BlocksTest
           )
       ]
       raise: #stateful_block_dispatch
-    launderedBody := (Erlang erlang element: 1
-      tuple: (Erlang erlang make_tuple: 1 initialvalue: statefulBody))
+    launderedBody := (Erlang erlang
+      element: 1
+      tuple: (Erlang erlang make_tuple: 1 initialvalue: statefulBody)
+    )
     self should: [launderedBody perform: #repeat withArguments: #()] raise: #stateful_block_dispatch
 
   testPerformOnStatefulExceptionBlockRaisesClearError =>
@@ -221,8 +225,10 @@ TestCase subclass: BlocksTest
     // arity stands in for one: see the note above
     // testPerformWithWrongArityOnPureBlockAlsoRaisesSameErrorKind.)
     statefulReceiver := [:acc | nil]
-    laundered := (Erlang erlang element: 1
-      tuple: (Erlang erlang make_tuple: 1 initialvalue: statefulReceiver))
+    laundered := (Erlang erlang
+      element: 1
+      tuple: (Erlang erlang make_tuple: 1 initialvalue: statefulReceiver)
+    )
     self
       should: [laundered perform: #on:do: withArguments: #(Error, [:e | "unused"])]
       raise: #stateful_block_dispatch

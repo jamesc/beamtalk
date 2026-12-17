@@ -97,8 +97,10 @@ TestCase subclass: InternalVisibilityTest
     self assert: (getCountInfo at: #visibility) equals: #public
 
   testDisambiguationMethodNotMarkedInternal =>
-    meta := Erlang erlang apply: #'bt@internal_disambig_service'
-      function: #__beamtalk_meta args: #()
+    meta := Erlang erlang
+      apply: #'bt@internal_disambig_service'
+      function: #__beamtalk_meta
+      args: #()
     methodInfo := meta at: #method_info
     // The method NAMED 'internal' should have visibility => public (it is NOT an internal method)
     internalInfo := methodInfo at: #internal
