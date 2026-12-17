@@ -104,3 +104,12 @@ TestCase subclass: ExceptionReasonTest
   testSignalReasonStringReason =>
     result := [Error signal: "x" reason: "disk full"] on: Error do: [:e | e reason]
     self assert: result equals: "disk full"
+
+  // BT-6401: `message` is always a String, so callers need no nil check.
+  testMessageIsAlwaysAString =>
+    classSide := [Error signal] on: Error do: [:e | e message]
+    self assert: classSide equals: "Error"
+    thrown := [Erlang erlang throw: #foo] on: Exception do: [:e | e message]
+    self assert: (thrown isKindOf: String)
+    exited := [Erlang erlang exit: #bye] on: Exception do: [:e | e message]
+    self assert: (exited isKindOf: String)
