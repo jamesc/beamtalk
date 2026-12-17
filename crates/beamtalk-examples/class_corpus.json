@@ -3843,8 +3843,6 @@
       "squared",
       "roundTo:",
       "truncateTo:",
-      "isNaN",
-      "isInfinite",
       "asInteger",
       "asFloat",
       "asString",
@@ -3867,8 +3865,7 @@
       "exp",
       "raisedTo:",
       "pi",
-      "e",
-      "infinity"
+      "e"
     ],
     "method_details": [
       {
@@ -3960,16 +3957,6 @@
         "selector": "truncateTo:",
         "signature": "truncateTo: quantum",
         "doc": "Truncate towards zero to a multiple of `quantum`.\n\n## Examples\n```beamtalk\n3.78 truncateTo: 0.5   // => 3.5\n```"
-      },
-      {
-        "selector": "isNaN",
-        "signature": "isNaN",
-        "doc": "Always returns false. BEAM has no NaN representation.\n\n## Examples\n```beamtalk\n3.14 isNaN       // => false\n```"
-      },
-      {
-        "selector": "isInfinite",
-        "signature": "isInfinite",
-        "doc": "Always returns false. BEAM has no Infinity representation.\n\n## Examples\n```beamtalk\n3.14 isInfinite  // => false\n```"
       },
       {
         "selector": "asInteger",
@@ -4086,12 +4073,6 @@
         "selector": "e",
         "signature": "e",
         "doc": "Euler's number (e ≈ 2.71828...).\n\n## Examples\n```beamtalk\nFloat e              // => 2.718281828459045\n```",
-        "class_side": true
-      },
-      {
-        "selector": "infinity",
-        "signature": "infinity",
-        "doc": "Positive infinity.\n\nNote: BEAM does not support IEEE 754 infinity. This method\nis provided for API completeness but will raise an error.\nUse `isInfinite` to check (always returns false on BEAM).\n\n## Examples\n```beamtalk\nFloat infinity       // => ERROR: BEAM does not support IEEE 754 infinity\n```",
         "class_side": true
       }
     ],
