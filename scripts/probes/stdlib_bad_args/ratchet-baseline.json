@@ -1944,21 +1944,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "DateTime>><= #0 on DateTime fromTimestamp: 0": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "DateTime>>> #0 on DateTime fromTimestamp: 0": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "DateTime>>>= #0 on DateTime fromTimestamp: 0": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
   "DateTime>>addDays: #0 on DateTime fromTimestamp: 0": {
    "form": "arg",
    "kind": "#type_error",
@@ -2135,21 +2120,6 @@
    "status": "error"
   },
   "Duration>>< #0 on Duration seconds: 5": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Duration>><= #0 on Duration seconds: 5": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Duration>>> #0 on Duration seconds: 5": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Duration>>>= #0 on Duration seconds: 5": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -3085,21 +3055,6 @@
    "status": "error"
   },
   "Uuid>>< #0 on Uuid v4": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Uuid>><= #0 on Uuid v4": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Uuid>>> #0 on Uuid v4": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Uuid>>>= #0 on Uuid v4": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"

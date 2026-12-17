@@ -159,6 +159,10 @@ TestCase subclass: UuidTest
     b := (Uuid fromString: "ffffffff-ffff-7fff-bfff-ffffffffffff") unwrap
     self assert: (a < b)
     self deny: (b < a)
+    self deny: (a < a)
+    self deny: (a > a)
+    self assert: (a =:= a)
+    self deny: (a =:= b)
     self assert: (b > a)
     self deny: (a > b)
     self assert: (a <= a)
@@ -169,7 +173,7 @@ TestCase subclass: UuidTest
     self deny: (a >= b)
 
   // BT-3594 (ADR 0127 §9): `uses: Comparable` provides `between:and:`,
-  // `min:`, `max:` on top of Uuid's own primitive `<`/`>`/`<=`/`>=`.
+  // `min:`, `max:` on top of Uuid's own primitive `<`.
   testComparableProvisions =>
     a := (Uuid fromString: "00000000-0000-7000-8000-000000000000") unwrap
     b := (Uuid fromString: "80000000-0000-7000-8000-000000000000") unwrap
@@ -185,10 +189,12 @@ TestCase subclass: UuidTest
     id := Uuid v4
     @expect type
     self should: [id < 5] raise: #type_error
+    // `>` and `<=` derive from Comparable as `other < self`, so the Integer
+    // receiver of `<` reports the failure (BT-6404); `>=` is `(self < other) not`.
     @expect type
-    self should: [id > 5] raise: #type_error
+    self should: [id > 5] raise: #does_not_understand
     @expect type
-    self should: [id <= 5] raise: #type_error
+    self should: [id <= 5] raise: #does_not_understand
     @expect type
     self should: [id >= 5] raise: #type_error
 

@@ -119,6 +119,10 @@ TestCase subclass: DateTimeTest
     e := DateTime year: 2026 month: 1 day: 2
     self assert: (d < e)
     self deny: (e < d)
+    self deny: (d < d)
+    self deny: (d > d)
+    self assert: (e >= d)
+    self deny: (e <= d)
     self deny: (d > e)
     self assert: (e > d)
     self assert: (d <= e)
@@ -131,9 +135,8 @@ TestCase subclass: DateTimeTest
     self deny: (d /= d)
 
   // BT-3594 (ADR 0127 §9): `uses: Comparable` provides `between:and:`,
-  // `min:`, `max:` on top of DateTime's own primitive `<`/`>`/`<=`/`>=`
-  // (unchanged — asserted above by `testComparison`, since a class's own
-  // method always wins over the trait's provision, ADR 0127 §3).
+  // `min:`, `max:` on top of DateTime's own primitive `<`
+  // (`>`, `<=`, `>=` come from Comparable too — asserted by `testComparison`).
   testComparableProvisions =>
     d := DateTime year: 2026 month: 1 day: 1
     e := DateTime year: 2026 month: 1 day: 2

@@ -2551,9 +2551,6 @@
       "diffSeconds:",
       "-",
       "<",
-      ">",
-      "<=",
-      ">=",
       "sameInstant:",
       "differentInstant:",
       "new:",
@@ -2666,21 +2663,6 @@
         "selector": "<",
         "signature": "< other",
         "doc": "True if this DateTime is earlier than `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2025 month: 1 day: 1) < (DateTime year: 2026 month: 1 day: 1)  // => true\n```"
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "True if this DateTime is later than `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) > (DateTime year: 2025 month: 1 day: 1)  // => true\n```"
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "True if this DateTime is earlier than or equal to `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) <= (DateTime year: 2026 month: 1 day: 1)  // => true\n```"
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "True if this DateTime is later than or equal to `other`.\n\n## Examples\n```beamtalk\n(DateTime year: 2026 month: 1 day: 1) >= (DateTime year: 2026 month: 1 day: 1)  // => true\n```"
       },
       {
         "selector": "sameInstant:",
@@ -2924,7 +2906,7 @@
   {
     "name": "Duration",
     "superclass": "Value",
-    "doc": "Duration — a span of time stored as total milliseconds (Integer).\n\nProvides class-side constructors from milliseconds/seconds/minutes/hours/\ndays, integer conversions, arithmetic, comparison, and formatting.\nTimeout-taking APIs (`Timer sleep:`, `Timer after:do:`, `Timer every:do:`,\n`Actor withTimeout:`) accept a Duration anywhere they\naccept Integer milliseconds.\n\nConstructors accept an Integer or a Float; Float inputs are scaled to\nmilliseconds and rounded to the nearest integer, so `Duration seconds: 1.5`\nis exactly 1500 ms. Unit conversions (`asSeconds`, `asMinutes`, `asHours`,\n`asDays`) return Integers truncated toward zero — exact Integer\narithmetic for deadlines was chosen over Float results.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Duration's own primitive `<`/`>`/`<=`/`>=`.\n\n## Examples\n```beamtalk\ntimeout := Duration seconds: 30\ntimeout asMilliseconds                           // => 30000\n(Duration hours: 1) + (Duration minutes: 30)     // => 1h 30m\n(Duration minutes: 90) asString                  // => \"PT1H30M\"\nTimer sleep: (Duration milliseconds: 10)         // => nil\n```",
+    "doc": "Duration — a span of time stored as total milliseconds (Integer).\n\nProvides class-side constructors from milliseconds/seconds/minutes/hours/\ndays, integer conversions, arithmetic, comparison, and formatting.\nTimeout-taking APIs (`Timer sleep:`, `Timer after:do:`, `Timer every:do:`,\n`Actor withTimeout:`) accept a Duration anywhere they\naccept Integer milliseconds.\n\nConstructors accept an Integer or a Float; Float inputs are scaled to\nmilliseconds and rounded to the nearest integer, so `Duration seconds: 1.5`\nis exactly 1500 ms. Unit conversions (`asSeconds`, `asMinutes`, `asHours`,\n`asDays`) return Integers truncated toward zero — exact Integer\narithmetic for deadlines was chosen over Float results.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Duration's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\ntimeout := Duration seconds: 30\ntimeout asMilliseconds                           // => 30000\n(Duration hours: 1) + (Duration minutes: 30)     // => 1h 30m\n(Duration minutes: 90) asString                  // => \"PT1H30M\"\nTimer sleep: (Duration milliseconds: 10)         // => nil\n```",
     "methods": [
       "asMilliseconds",
       "asSeconds",
@@ -2940,9 +2922,6 @@
       "-",
       "*",
       "<",
-      ">",
-      "<=",
-      ">=",
       "new:",
       "milliseconds:",
       "seconds:",
@@ -3021,21 +3000,6 @@
         "selector": "<",
         "signature": "< other",
         "doc": "True if this Duration is shorter than `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 1) < (Duration seconds: 2)  // => true\n```"
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "True if this Duration is longer than `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 2) > (Duration seconds: 1)  // => true\n```"
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "True if this Duration is shorter than or equal to `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 1) <= (Duration seconds: 1)  // => true\n```"
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "True if this Duration is longer than or equal to `other`.\n\n## Examples\n```beamtalk\n(Duration seconds: 2) >= (Duration seconds: 1)  // => true\n```"
       },
       {
         "selector": "new:",
@@ -10023,16 +9987,13 @@
   {
     "name": "Uuid",
     "superclass": "Value",
-    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own primitive `<`/`>`/`<=`/`>=`.\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
+    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
     "methods": [
       "asString",
       "asBinary",
       "version",
       "printString",
       "<",
-      ">",
-      "<=",
-      ">=",
       "new:",
       "v4",
       "v7",
@@ -10064,21 +10025,6 @@
         "selector": "<",
         "signature": "< other",
         "doc": "True if this Uuid sorts before `other` (byte-wise on the raw 16 bytes).\n\n## Examples\n```beamtalk\n(Uuid fromString: \"00000000-0000-7000-8000-000000000000\")\n  unwrap < (Uuid fromString: \"ffffffff-ffff-7fff-bfff-ffffffffffff\") unwrap\n// => true\n```"
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "True if this Uuid sorts after `other` (byte-wise on the raw 16 bytes)."
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "True if this Uuid sorts before or the same as `other`."
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "True if this Uuid sorts after or the same as `other`."
       },
       {
         "selector": "new:",

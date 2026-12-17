@@ -34,8 +34,7 @@ Float alternative was rejected so deadline arithmetic stays exact.
 `beamtalk_erlang_proxy:native_call` names the Erlang function with
 `selector_to_function/1`: the first keyword of the Beamtalk selector. Operator selectors (`+`, `<`, …)
 are not valid Erlang function names, so the Beamtalk operators dispatch
-through named shims (`add`, `subtract`, `multiply`, `lt`, `gt`, `lte`,
-`gte`). The equality operators have no shim — codegen lowers them to the
+through named shims (`add`, `subtract`, `multiply`). The equality operators have no shim — codegen lowers them to the
 Erlang BIFs without dispatching (ADR 0002).
 """.
 
@@ -50,7 +49,7 @@ Erlang BIFs without dispatching (ADR 0002).
 -export(['isZero'/1, 'isNegative'/1]).
 -export(['asString'/1, 'printString'/1]).
 -export(['+'/2, '-'/2, '*'/2]).
--export(['<'/2, '>'/2, '>='/2, '<='/2]).
+-export(['<'/2]).
 
 %% Shared call-boundary normaliser for time parameters (BT-5090).
 -export([to_timeout/1]).
@@ -270,16 +269,7 @@ Zero components are omitted; negative durations get a leading `-`.
 %%% ============================================================================
 
 -spec '<'(t(), t()) -> boolean().
-'<'(Self, Other) -> compare('<', Self, Other).
-
--spec '>'(t(), t()) -> boolean().
-'>'(Self, Other) -> compare('>', Self, Other).
-
--spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> compare('<=', Self, Other).
-
--spec '>='(t(), t()) -> boolean().
-'>='(Self, Other) -> compare('>=', Self, Other).
+'<'(Self, Other) -> compare(Self, Other).
 
 %%% ============================================================================
 %%% Internal Functions
@@ -376,15 +366,10 @@ pad_frac(B) when byte_size(B) =:= 1 -> <<B/binary, "00">>;
 pad_frac(B) when byte_size(B) =:= 2 -> <<B/binary, "0">>;
 pad_frac(B) -> B.
 
--spec compare('<' | '>' | '<=' | '>=', t(), t()) -> boolean().
-compare(Op, #{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, #{
+-spec compare(t(), t()) -> boolean().
+compare(#{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, #{
     ?BT_CLASS_TAG_KEY := 'Duration', millis := B
 }) ->
-    case Op of
-        '<' -> A < B;
-        '>' -> A > B;
-        '<=' -> A =< B;
-        '>=' -> A >= B
-    end;
-compare(Op, _, Other) ->
-    beamtalk_error:raise_arg_type('Duration', Op, 1, other, 'Duration', Other).
+    A < B;
+compare(_, Other) ->
+    beamtalk_error:raise_arg_type('Duration', '<', 1, other, 'Duration', Other).

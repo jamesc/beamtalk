@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `Uuid`, `DateTime` and `Duration` take `>`, `<=` and `>=` from `Comparable` instead of their own copies. For a wrong-typed argument, `>=` now names `<` in its `type_error` ("Argument 1 of '<' on Duration expects Duration, got Integer"), and `>` and `<=` raise `does_not_understand` for `lessThanFromNumber:` where they raised a `type_error` (BT-6404).
+
 ## 0.9.0 — 2026-12-17
 
 ### Upgrading from 0.8

@@ -74,6 +74,11 @@ TestCase subclass: DurationTest
     b := Duration seconds: 2
     self assert: (a < b)
     self deny: (b < a)
+    self deny: (a < a)
+    self deny: (a > a)
+    self assert: (a >= a)
+    self assert: (a =:= (Duration seconds: 1))
+    self deny: (a =:= b)
     self assert: (b > a)
     self deny: (a > b)
     self assert: (a <= a)
@@ -83,7 +88,7 @@ TestCase subclass: DurationTest
     self deny: (a >= b)
 
   // BT-3594 (ADR 0127 §9): `uses: Comparable` provides `between:and:`,
-  // `min:`, `max:` on top of Duration's own primitive `<`/`>`/`<=`/`>=`.
+  // `min:`, `max:` on top of Duration's own primitive `<`.
   testComparableProvisions =>
     a := Duration seconds: 1
     b := Duration seconds: 2
