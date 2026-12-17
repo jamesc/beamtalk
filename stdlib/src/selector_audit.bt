@@ -193,7 +193,8 @@ sealed typed Object subclass: SelectorAudit
   /// String for an instance-side scope, suffixed with `" class"` for a
   /// class-side scope. The same key
   /// `dnuHandlerScopesFrom:into:` records for a DNU-handling scope.
-  class internal dnuScopeKeyForOwner: ownerTag :: Symbol classSide: isClassSide :: Boolean -> String =>
+  class internal dnuScopeKeyForOwner: ownerTag :: Symbol
+      classSide: isClassSide :: Boolean -> String =>
     base := ownerTag asString
     isClassSide ifTrue: [base ++ " class"] ifFalse: [base]
 
@@ -390,7 +391,8 @@ sealed typed Object subclass: SelectorAudit
   /// `-> Set(Symbol)` return anchors element-type inference for the sent-set
   /// accumulator (mirrors `definedSetFromIndex:into:`), keeping `acc` strongly
   /// typed rather than `Dynamic` (BT-2303).
-  class internal sentSetFromIndex: indexedSent :: List(Symbol) into: result :: Set(Symbol) -> Set(Symbol) =>
+  class internal sentSetFromIndex: indexedSent :: List(Symbol)
+      into: result :: Set(Symbol) -> Set(Symbol) =>
     indexedSent inject: result into: [:acc :sel | acc add: sel]
 
   /// Selectors the runtime / framework invokes WITHOUT a source-visible Beamtalk

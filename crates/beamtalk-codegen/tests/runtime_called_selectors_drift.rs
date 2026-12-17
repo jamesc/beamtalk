@@ -28,7 +28,20 @@ use std::path::PathBuf;
 /// (`selector_audit_unused_test.bt`), so they stay until the owner decides to
 /// drop them. A listed entry that gains a manifest row, or leaves the `.bt`
 /// list, fails the test, so the list only shrinks.
-const KNOWN_DRIFT: &[&str] = &["inspect", "hash", "isSupervisor"];
+const KNOWN_DRIFT: &[(&str, &str)] = &[
+    (
+        "inspect",
+        "the runtime implements inspect itself and never calls a user override",
+    ),
+    (
+        "hash",
+        "the runtime implements hash itself and never calls a user override",
+    ),
+    (
+        "isSupervisor",
+        "an ordinary Beamtalk send from supervision_spec.bt, not a runtime call",
+    ),
+];
 
 fn repo_root() -> PathBuf {
     beamtalk_workspace::cargo_workspace_root!()
@@ -76,7 +89,7 @@ fn bt_list() -> BTreeSet<String> {
 fn bt_list_matches_manifest() {
     let from_manifest: BTreeSet<String> = manifest().into_iter().map(|r| r.0).collect();
     let mut from_bt = bt_list();
-    for known in KNOWN_DRIFT {
+    for (known, _reason) in KNOWN_DRIFT {
         assert!(
             from_bt.remove(*known) && !from_manifest.contains(*known),
             "KNOWN_DRIFT entry `{known}` is no longer drift: remove it from KNOWN_DRIFT"

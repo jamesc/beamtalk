@@ -960,7 +960,8 @@ sealed typed Object subclass: SystemNavigation
   /// Group xref FFI `bt_row()`s by owning class name, keeping only the rows of
   /// one side (`classSide` true = class-side methods). Internal helper for
   /// `ffiSitesFor:`.
-  class internal ffiRowsByOwner: rows :: List(Dictionary) classSide: isClassSide :: Boolean -> Dictionary =>
+  class internal ffiRowsByOwner: rows :: List(Dictionary)
+      classSide: isClassSide :: Boolean -> Dictionary =>
     rows
       inject: Dictionary new
       into: [:acc :row |
