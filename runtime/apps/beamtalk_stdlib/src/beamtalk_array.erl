@@ -150,14 +150,7 @@ element accessors with the same clause.
 first(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
     case maps:size(Data) of
         0 ->
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    empty_collection,
-                    'Array',
-                    'first',
-                    <<"Array is empty; guard with `isEmpty` before calling `first`">>
-                )
-            );
+            beamtalk_collection:raiseEmpty('Array', first);
         _ ->
             maps:get(0, Data)
     end.
@@ -172,14 +165,7 @@ last(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
     N = maps:size(Data),
     case N of
         0 ->
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    empty_collection,
-                    'Array',
-                    'last',
-                    <<"Array is empty; guard with `isEmpty` before calling `last`">>
-                )
-            );
+            beamtalk_collection:raiseEmpty('Array', last);
         _ ->
             maps:get(N - 1, Data)
     end.

@@ -140,7 +140,8 @@ make_queue(Q) ->
 -doc "Raise an empty_queue error for the given selector.".
 -spec empty_queue_error(atom()) -> no_return().
 empty_queue_error(Selector) ->
-    Error0 = beamtalk_error:new(empty_queue, 'Queue'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_hint(Error1, <<"Cannot dequeue or peek from an empty Queue">>),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            empty_queue, 'Queue', Selector, <<"Cannot dequeue or peek from an empty Queue">>
+        )
+    ).

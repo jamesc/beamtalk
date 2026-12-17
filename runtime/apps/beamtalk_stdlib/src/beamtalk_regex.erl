@@ -73,24 +73,7 @@ from(Source) ->
     Pattern = beamtalk_text:unwrap_or_raise(
         Source, 'Regex', 'from:', <<"Pattern must be a String">>
     ),
-    Tagged = {beamtalk_string, Pattern},
-    case re:compile(Pattern, text_opts(Source)) of
-        {ok, MP} ->
-            beamtalk_result:from_tagged_tuple(
-                {ok, #{
-                    ?BT_CLASS_TAG_KEY => 'Regex',
-                    source => Tagged,
-                    compiled => MP
-                }}
-            );
-        {error, {ErrStr, Pos}} ->
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("~ts at position ~tp", [ErrStr, Pos])
-            ),
-            beamtalk_result:from_tagged_tuple(
-                {error, compile_error('Regex', 'from:', Msg, {ErrStr, Pos})}
-            )
-    end.
+    compile_regex(Pattern, 'from:', text_opts(Source)).
 
 -doc """
 Compile a regex pattern string with PCRE options.
@@ -103,14 +86,20 @@ Unknown options still raise (programming error).
 from(Source, Options) ->
     Hint = <<"Pattern must be a String and options a List">>,
     Pattern = beamtalk_text:unwrap_or_raise(Source, 'Regex', 'from:options:', Hint),
-    Tagged = {beamtalk_string, Pattern},
-    ErlOpts = translate_options(Options) ++ text_opts(Source),
-    case re:compile(Pattern, ErlOpts) of
+    compile_regex(Pattern, 'from:options:', translate_options(Options) ++ text_opts(Source)).
+
+-doc """
+Compile `Pattern` for `from:` / `from:options:`: `Result ok: regex`, or a
+`Result error:` carrying the `regex_error` for `Selector`.
+""".
+-spec compile_regex(binary(), atom(), list()) -> beamtalk_result:t().
+compile_regex(Pattern, Selector, CompileOpts) ->
+    case re:compile(Pattern, CompileOpts) of
         {ok, MP} ->
             beamtalk_result:from_tagged_tuple(
                 {ok, #{
                     ?BT_CLASS_TAG_KEY => 'Regex',
-                    source => Tagged,
+                    source => {beamtalk_string, Pattern},
                     compiled => MP
                 }}
             );
@@ -119,7 +108,7 @@ from(Source, Options) ->
                 io_lib:format("~ts at position ~tp", [ErrStr, Pos])
             ),
             beamtalk_result:from_tagged_tuple(
-                {error, compile_error('Regex', 'from:options:', Msg, {ErrStr, Pos})}
+                {error, compile_error('Regex', Selector, Msg, {ErrStr, Pos})}
             )
     end.
 
@@ -159,14 +148,9 @@ matches_regex_options(Str, Pattern, Options) ->
     Bin = beamtalk_text:unwrap_or_raise(Str, 'String', 'matchesRegex:options:', Hint),
     PatternBin = beamtalk_text:unwrap_or_raise(Pattern, 'String', 'matchesRegex:options:', Hint),
     CompileOpts = translate_options(Options) ++ text_opts(Pattern),
-    case re:compile(PatternBin, CompileOpts) of
-        {ok, MP} ->
-            run_subject('matchesRegex:options:', Bin, fun() ->
-                re:run(Bin, MP, [{capture, none}]) =:= match
-            end);
-        {error, _} ->
-            raise_bad_pattern('matchesRegex:options:', PatternBin, CompileOpts)
-    end.
+    run_matcher({pattern, PatternBin, CompileOpts}, 'matchesRegex:options:', Bin, fun(MP) ->
+        re:run(Bin, MP, [{capture, none}]) =:= match
+    end).
 
 -doc "Find first match in string, return String or nil.".
 -spec first_match(beamtalk_string:t() | binary(), beamtalk_string:t() | binary() | map()) ->
@@ -265,15 +249,13 @@ run_matcher({compiled, MP}, Selector, Bin, Fun) ->
 run_matcher({pattern, Pattern, Opts}, Selector, Bin, Fun) ->
     case re:compile(Pattern, Opts) of
         {ok, MP} -> run_subject(Selector, Bin, fun() -> Fun(MP) end);
-        {error, _} -> raise_bad_pattern(Selector, Pattern, Opts)
+        {error, Error} -> raise_bad_pattern(Selector, Error)
     end.
 
 -doc "Raise the `parse_error` for a binary that is not text, naming `Selector` and carrying `Hint`.".
 -spec raise_not_text(atom(), binary()) -> no_return().
 raise_not_text(Selector, Hint) ->
-    Error0 = beamtalk_error:new(parse_error, 'String'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    beamtalk_error:raise(beamtalk_error:with_hint(Error1, Hint)).
+    beamtalk_error:raise(beamtalk_error:new(parse_error, 'String', Selector, Hint)).
 
 -doc """
 A replacement is text: raise `parse_error` naming `Selector` when it is not
@@ -343,24 +325,16 @@ validated_match(Selector, Bin) when is_binary(Bin) ->
     end.
 
 -doc """
-Raise the structured error for a call that compiled with `CompileOpts`: recompiling
-with the same options reproduces `re:compile`'s error (and its `reason`) for a
-pattern that is only invalid under them, e.g. `(#)` with `extended`.
+Raise the structured `regex_error` for `Selector` from the `{ErrStr, Pos}` error
+`re:compile` returned (it carries the `reason` for a pattern that is only invalid
+under the call's options, e.g. `(#)` with `extended`).
 """.
--spec raise_bad_pattern(atom(), binary(), list()) -> no_return().
-raise_bad_pattern(Selector, Pattern, CompileOpts) ->
-    %% Try re:compile to get a detailed error message
-    case re:compile(Pattern, CompileOpts) of
-        {error, {ErrStr, Pos}} ->
-            Hint = beamtalk_error:chars_to_binary(
-                io_lib:format("Invalid pattern: ~ts at position ~tp", [ErrStr, Pos])
-            ),
-            beamtalk_error:raise(compile_error('String', Selector, Hint, {ErrStr, Pos}));
-        _ ->
-            beamtalk_error:raise(
-                beamtalk_error:new(regex_error, 'String', Selector, <<"Invalid regex pattern">>)
-            )
-    end.
+-spec raise_bad_pattern(atom(), {string(), non_neg_integer()}) -> no_return().
+raise_bad_pattern(Selector, {ErrStr, Pos}) ->
+    Hint = beamtalk_error:chars_to_binary(
+        io_lib:format("Invalid pattern: ~ts at position ~tp", [ErrStr, Pos])
+    ),
+    beamtalk_error:raise(compile_error('String', Selector, Hint, {ErrStr, Pos})).
 
 -doc """
 The `regex_error` for a pattern `re:compile` rejected (BT-4236).

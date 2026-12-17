@@ -96,16 +96,16 @@ fromString(Arg) ->
         {ok, Bytes} ->
             beamtalk_result:from_tagged_tuple({ok, make_uuid(Bytes)});
         error ->
-            Error0 = beamtalk_error:new(parse_error, 'Uuid'),
-            Error1 = beamtalk_error:with_selector(Error0, 'fromString:'),
-            Error2 = beamtalk_error:with_hint(
-                Error1,
+            Error = beamtalk_error:new(
+                parse_error,
+                'Uuid',
+                'fromString:',
                 <<
                     "Expected canonical UUID format: "
                     "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (hex digits)"
                 >>
             ),
-            beamtalk_result:from_tagged_tuple({error, Error2})
+            beamtalk_result:from_tagged_tuple({error, Error})
     end.
 
 -doc """

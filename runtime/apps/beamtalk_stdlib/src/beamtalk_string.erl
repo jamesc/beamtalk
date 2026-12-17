@@ -341,19 +341,7 @@ index_of(Str, _) ->
 
 -doc "Global `binary:split/3`, wrapping each part as a String (backs `split:`).".
 -spec split(t() | binary(), t() | binary()) -> [t()].
-split({beamtalk_string, Str}, {beamtalk_string, <<>>}) when is_binary(Str) ->
-    [beamtalk_primitive:string_from_binary(Str)];
-split({beamtalk_string, Str}, {beamtalk_string, Sep}) when
-    is_binary(Str), is_binary(Sep)
-->
-    ok = require_utf8_separator(Sep, 'split:'),
-    [beamtalk_primitive:string_from_binary(P) || P <- binary:split(Str, Sep, [global])];
-split(S, Sub) when is_binary(S), is_binary(Sub) ->
-    split({beamtalk_string, S}, {beamtalk_string, Sub});
-split({beamtalk_string, _} = S, Sub) when is_binary(Sub) -> split(S, {beamtalk_string, Sub});
-split(S, {beamtalk_string, _} = Sub) when is_binary(S) -> split({beamtalk_string, S}, Sub);
-split(Str, _) ->
-    raise_not_string('split:', Str).
+split(Str, Sep) -> split_by(Str, Sep, 'split:').
 
 %% A bare-Binary separator may hold bytes that are not valid UTF-8, and splitting
 %% on it can cut inside a multi-byte character, leaving a String that is not
@@ -373,19 +361,25 @@ require_utf8_separator(Sep, Selector) ->
 
 -doc "Split string by pattern (global split).".
 -spec split_on(t() | binary(), t() | binary()) -> [t()].
-split_on({beamtalk_string, Str}, {beamtalk_string, <<>>}) when is_binary(Str) ->
+split_on(Str, Sep) -> split_by(Str, Sep, 'splitOn:').
+
+%% Shared body of `split:` and `splitOn:`; only the selector in errors differs.
+-spec split_by(t() | binary(), t() | binary(), atom()) -> [t()].
+split_by({beamtalk_string, Str}, {beamtalk_string, <<>>}, _Selector) when is_binary(Str) ->
     [beamtalk_primitive:string_from_binary(Str)];
-split_on({beamtalk_string, Str}, {beamtalk_string, Pattern}) when
-    is_binary(Str), is_binary(Pattern)
+split_by({beamtalk_string, Str}, {beamtalk_string, Sep}, Selector) when
+    is_binary(Str), is_binary(Sep)
 ->
-    ok = require_utf8_separator(Pattern, 'splitOn:'),
-    [beamtalk_primitive:string_from_binary(P) || P <- binary:split(Str, Pattern, [global])];
-split_on(S, Sub) when is_binary(S), is_binary(Sub) ->
-    split_on({beamtalk_string, S}, {beamtalk_string, Sub});
-split_on({beamtalk_string, _} = S, Sub) when is_binary(Sub) -> split_on(S, {beamtalk_string, Sub});
-split_on(S, {beamtalk_string, _} = Sub) when is_binary(S) -> split_on({beamtalk_string, S}, Sub);
-split_on(Str, _) ->
-    raise_not_string('splitOn:', Str).
+    ok = require_utf8_separator(Sep, Selector),
+    [beamtalk_primitive:string_from_binary(P) || P <- binary:split(Str, Sep, [global])];
+split_by(S, Sub, Selector) when is_binary(S), is_binary(Sub) ->
+    split_by({beamtalk_string, S}, {beamtalk_string, Sub}, Selector);
+split_by({beamtalk_string, _} = S, Sub, Selector) when is_binary(Sub) ->
+    split_by(S, {beamtalk_string, Sub}, Selector);
+split_by(S, {beamtalk_string, _} = Sub, Selector) when is_binary(S) ->
+    split_by({beamtalk_string, S}, Sub, Selector);
+split_by(Str, _, Selector) ->
+    raise_not_string(Selector, Str).
 
 -doc "Repeat string N times.".
 -spec repeat(t() | binary(), integer()) -> t().
@@ -700,13 +694,10 @@ parse_integer({beamtalk_string, Bin}, Base) when is_binary(Bin) ->
 parse_integer(Bin, Base) when is_binary(Bin), is_integer(Base) ->
     case Base >= 2 andalso Base =< 36 of
         false ->
-            Error0 = beamtalk_error:new(invalid_argument, 'Integer'),
-            Error1 = beamtalk_error:with_selector(Error0, 'parse:radix:'),
-            Error2 = beamtalk_error:with_details(Error1, #{got => Base}),
-            Error3 = beamtalk_error:with_hint(
-                Error2, <<"Radix must be between 2 and 36">>
+            Error0 = beamtalk_error:new(
+                invalid_argument, 'Integer', 'parse:radix:', <<"Radix must be between 2 and 36">>
             ),
-            beamtalk_error:raise(Error3);
+            beamtalk_error:raise(beamtalk_error:with_details(Error0, #{got => Base}));
         true when byte_size(Bin) =:= 0 ->
             parse_radix_error(<<"empty integer">>);
         true ->
@@ -724,10 +715,8 @@ parse_integer(Bin, Base) when is_binary(Bin), is_integer(Base) ->
 -doc "Wrap `Hint` in the `parse_error` `Result error:` `parse:radix:` answers.".
 -spec parse_radix_error(binary()) -> beamtalk_result:t().
 parse_radix_error(Hint) ->
-    Error0 = beamtalk_error:new(parse_error, 'Integer'),
-    Error1 = beamtalk_error:with_selector(Error0, 'parse:radix:'),
-    Error2 = beamtalk_error:with_hint(Error1, Hint),
-    beamtalk_result:from_tagged_tuple({error, Error2}).
+    Error = beamtalk_error:new(parse_error, 'Integer', 'parse:radix:', Hint),
+    beamtalk_result:from_tagged_tuple({error, Error}).
 
 -doc "Create a single-character UTF-8 String from a Unicode code point.".
 -spec from_code_point(integer()) -> t().
@@ -792,63 +781,36 @@ from_iolist(X) when is_binary(X) ->
     end;
 from_iolist(X) when is_list(X) ->
     Flat = beamtalk_primitive:deep_unwrap_strings(X),
-    case
-        try
-            {ok, iolist_to_binary(Flat)}
+    %% Bytes as UTF-8, else the list as code points, else raise.
+    Attempts =
+        try iolist_to_binary(Flat) of
+            Bytes -> [Bytes, Flat]
         catch
-            _:_ -> error
-        end
-    of
-        {ok, Bytes} when is_binary(Bytes) ->
-            %% Assemble bytes first; then validate/normalise as UTF-8.
-            case
-                try
-                    {ok, unicode:characters_to_binary(Bytes)}
-                catch
-                    _:_ -> error
-                end
-            of
-                {ok, UtfBin} when is_binary(UtfBin) ->
-                    beamtalk_primitive:string_from_binary(UtfBin);
-                _ ->
-                    %% Byte assembly succeeded but the bytes are not valid UTF-8.
-                    %% Fall back: interpret the original list as a charlist of code points.
-                    case
-                        try
-                            {ok, unicode:characters_to_binary(Flat)}
-                        catch
-                            _:_ -> error
-                        end
-                    of
-                        {ok, UtfBin2} when is_binary(UtfBin2) ->
-                            beamtalk_primitive:string_from_binary(UtfBin2);
-                        _ ->
-                            beamtalk_error:raise_type_error(
-                                'String', 'fromIolist:', <<"Could not convert iolist to String">>
-                            )
-                    end
-            end;
-        _ ->
-            %% iolist_to_binary/1 failed — try treating the list as a charlist directly.
-            case
-                try
-                    {ok, unicode:characters_to_binary(Flat)}
-                catch
-                    _:_ -> error
-                end
-            of
-                {ok, UtfBin} when is_binary(UtfBin) ->
-                    beamtalk_primitive:string_from_binary(UtfBin);
-                _ ->
-                    beamtalk_error:raise_type_error(
-                        'String', 'fromIolist:', <<"Could not convert iolist to String">>
-                    )
-            end
+            _:_ -> [Flat]
+        end,
+    case first_utf8(Attempts) of
+        {ok, UtfBin} ->
+            beamtalk_primitive:string_from_binary(UtfBin);
+        error ->
+            beamtalk_error:raise_type_error(
+                'String', 'fromIolist:', <<"Could not convert iolist to String">>
+            )
     end;
 from_iolist(_) ->
     beamtalk_error:raise_type_error(
         'String', 'fromIolist:', <<"Expected an iolist (List) or String">>
     ).
+
+-spec first_utf8([term()]) -> {ok, binary()} | error.
+first_utf8([]) ->
+    error;
+first_utf8([Data | Rest]) ->
+    try unicode:characters_to_binary(Data) of
+        Bin when is_binary(Bin) -> {ok, Bin};
+        _ -> first_utf8(Rest)
+    catch
+        _:_ -> first_utf8(Rest)
+    end.
 
 -doc """
 Percent-encode characters outside the URL-safe unreserved set (RFC 3986 §2.3:
@@ -910,10 +872,7 @@ urlDecoded(Bin) ->
 -doc "Raise a structured parse_error for a malformed percent-encoded string.".
 -spec raise_url_decode_error(binary()) -> no_return().
 raise_url_decode_error(Hint) ->
-    Error0 = beamtalk_error:new(parse_error, 'String'),
-    Error1 = beamtalk_error:with_selector(Error0, 'urlDecoded'),
-    Error2 = beamtalk_error:with_hint(Error1, Hint),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(beamtalk_error:new(parse_error, 'String', 'urlDecoded', Hint)).
 
 -doc """
 True when every byte of the binary is a whole grapheme cluster on its own (BT-4761).
