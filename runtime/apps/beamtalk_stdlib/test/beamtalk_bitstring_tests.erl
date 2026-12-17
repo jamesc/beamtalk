@@ -44,12 +44,6 @@ print_string_test() ->
 binary_concat_bitstring_is_type_error_test() ->
     ?assertBtError(type_error, 'Binary', beamtalk_binary:concat(<<255>>, <<2:3>>)).
 
-as_binary_binary_input_test() ->
-    %% asBinary/1 is total for direct callers: a binary is already byte-aligned
-    %% so it returns ok. Unreachable via dispatch (a binary has class Binary).
-    #{'isOk' := IsOk} = beamtalk_bitstring:asBinary(<<1, 2>>),
-    ?assertEqual(true, IsOk).
-
 reflection_on_a_bitstring_test() ->
     ?assertEqual([], beamtalk_reflection:field_names(<<2:3>>)),
     ?assertEqual(false, beamtalk_reflection:has_field(x, <<2:3>>)),

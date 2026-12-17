@@ -71,7 +71,7 @@ new_starts_at_zero_test() ->
     end),
     C = beamtalk_atomic_counter:new(bt_ac_test_zero),
     try
-        ?assertEqual(0, beamtalk_atomic_counter:value(C))
+        ?assertEqual(0, beamtalk_atomic_counter:readValue(C))
     after
         (try
             ets:delete(bt_ac_test_zero)
@@ -187,9 +187,9 @@ decrementBy_type_error_non_integer_test() ->
 
 value_returns_current_test() ->
     with_counter(bt_ac_test_value, fun(C) ->
-        ?assertEqual(0, beamtalk_atomic_counter:value(C)),
+        ?assertEqual(0, beamtalk_atomic_counter:readValue(C)),
         beamtalk_atomic_counter:increment(C),
-        ?assertEqual(1, beamtalk_atomic_counter:value(C))
+        ?assertEqual(1, beamtalk_atomic_counter:readValue(C))
     end).
 
 %%% ============================================================================
@@ -200,7 +200,7 @@ reset_sets_to_zero_test() ->
     with_counter(bt_ac_test_reset, fun(C) ->
         beamtalk_atomic_counter:incrementBy(C, 10),
         ?assertEqual(nil, beamtalk_atomic_counter:reset(C)),
-        ?assertEqual(0, beamtalk_atomic_counter:value(C))
+        ?assertEqual(0, beamtalk_atomic_counter:readValue(C))
     end).
 
 %%% ============================================================================
@@ -285,7 +285,7 @@ stale_counter_value_test() ->
     end),
     C = beamtalk_atomic_counter:new(bt_ac_test_stale_value),
     ets:delete(bt_ac_test_stale_value),
-    ?assertBtError(stale_counter, 'AtomicCounter', beamtalk_atomic_counter:value(C)).
+    ?assertBtError(stale_counter, 'AtomicCounter', beamtalk_atomic_counter:readValue(C)).
 
 stale_counter_decrement_test() ->
     (try
@@ -362,7 +362,7 @@ concurrent_increment_test() ->
             end,
             Pids
         ),
-        ?assertEqual(Expected, beamtalk_atomic_counter:value(C))
+        ?assertEqual(Expected, beamtalk_atomic_counter:readValue(C))
     after
         (try
             ets:delete(bt_ac_test_concurrent)
