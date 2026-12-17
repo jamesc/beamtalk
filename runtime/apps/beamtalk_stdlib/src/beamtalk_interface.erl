@@ -764,13 +764,7 @@ class_method_sig(ClassPid, Selector) ->
     SelBin = atom_to_binary(Selector, utf8),
     case beamtalk_object_class_read:compiled_method_safe(ClassPid, class, Selector) of
         MethodObj when is_map(MethodObj) ->
-            Sig =
-                case maps:get('__signature__', MethodObj, nil) of
-                    %% BT-4173: signatures arrive tagged — unwrap for rendering.
-                    {beamtalk_string, TaggedSig} when is_binary(TaggedSig) -> TaggedSig;
-                    SigBin when is_binary(SigBin) -> SigBin;
-                    _ -> SelBin
-                end,
+            Sig = method_signature(MethodObj, Selector),
             Sealed =
                 case maps:get('__method_info__', MethodObj, #{}) of
                     Info when is_map(Info) -> maps:get(is_sealed, Info, false);
@@ -1098,12 +1092,16 @@ render_own_methods_part(OwnDocs, Categories) ->
     ),
     iolist_to_binary([<<"\nInstance methods:\n">>, lists:join(<<"\n">>, CategoryParts)]).
 
--doc "Get method signature from a class pid.".
+-doc """
+Get a method's `{Signature, Doc}` from a class pid (instance side).
+
+BT-6391: `Signature` is the compiled `__signature__` (the same form
+`class_method_sig/2` answers for class methods), falling back to the bare
+selector when the method carries none.
+""".
 -spec get_method_sig(pid(), atom()) -> {binary(), binary() | none}.
 get_method_sig(ClassPid, Selector) ->
     case beamtalk_object_class_read:compiled_method_safe(ClassPid, instance, Selector) of
-        nil ->
-            {atom_to_binary(Selector, utf8), none};
         MethodObj when is_map(MethodObj) ->
             Doc =
                 case maps:get('__doc__', MethodObj, nil) of
@@ -1112,7 +1110,22 @@ get_method_sig(ClassPid, Selector) ->
                     {beamtalk_string, TaggedD} when is_binary(TaggedD) -> TaggedD;
                     D when is_binary(D) -> D
                 end,
-            {atom_to_binary(Selector, utf8), Doc}
+            {method_signature(MethodObj, Selector), Doc};
+        _ ->
+            {atom_to_binary(Selector, utf8), none}
+    end.
+
+-doc """
+The signature text of a compiled method object: its `__signature__`, or the
+bare selector when it carries none. Shared by the instance and class sides.
+""".
+-spec method_signature(map(), atom()) -> binary().
+method_signature(MethodObj, Selector) ->
+    case maps:get('__signature__', MethodObj, nil) of
+        %% BT-4173: signatures arrive tagged — unwrap for rendering.
+        {beamtalk_string, TaggedSig} when is_binary(TaggedSig) -> TaggedSig;
+        SigBin when is_binary(SigBin) -> SigBin;
+        _ -> atom_to_binary(Selector, utf8)
     end.
 
 -doc """
