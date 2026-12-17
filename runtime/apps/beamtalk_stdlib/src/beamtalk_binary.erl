@@ -153,15 +153,7 @@ fromBase64({beamtalk_string, Str}) when is_binary(Str) ->
         %% naming a specific reason.
         error:_ ->
             beamtalk_result:from_tagged_tuple({error, base64_decode_error('fromBase64:')})
-    end;
-fromBase64(Bin) when is_binary(Bin) ->
-    beamtalk_error:raise_type_error(
-        'Binary',
-        'fromBase64:',
-        <<"Argument must be a String; decode bytes via asString first">>
-    );
-fromBase64(_) ->
-    beamtalk_error:raise_type_error('Binary', 'fromBase64:', <<"Argument must be a String">>).
+    end.
 
 -doc """
 Decode a URL-safe (RFC 4648 §5) base64 string (`-`/`_` in place of `+`/`/`).
@@ -181,15 +173,7 @@ fromBase64Url({beamtalk_string, Str}) when is_binary(Str) ->
         %% not documented) — a catch-all is the only robust option.
         error:_ ->
             beamtalk_result:from_tagged_tuple({error, base64_decode_error('fromBase64Url:')})
-    end;
-fromBase64Url(Bin) when is_binary(Bin) ->
-    beamtalk_error:raise_type_error(
-        'Binary',
-        'fromBase64Url:',
-        <<"Argument must be a String; decode bytes via asString first">>
-    );
-fromBase64Url(_) ->
-    beamtalk_error:raise_type_error('Binary', 'fromBase64Url:', <<"Argument must be a String">>).
+    end.
 
 -doc """
 Decode a hexadecimal string (upper- or lower-case digits accepted). Returns
@@ -209,15 +193,7 @@ fromHex({beamtalk_string, Str}) when is_binary(Str) ->
                 <<"Expected a string of hexadecimal digits (even length, 0-9/a-f/A-F)">>
             ),
             beamtalk_result:from_tagged_tuple({error, Error2})
-    end;
-fromHex(Bin) when is_binary(Bin) ->
-    beamtalk_error:raise_type_error(
-        'Binary',
-        'fromHex:',
-        <<"Argument must be a String; decode bytes via asString first">>
-    );
-fromHex(_) ->
-    beamtalk_error:raise_type_error('Binary', 'fromHex:', <<"Argument must be a String">>).
+    end.
 
 %%% ============================================================================
 %%% Instance Methods (ADR 0086 Phase 1)
@@ -257,8 +233,6 @@ the byte at the index, the Binary semantics the super-send asked for.
 -spec at(binary() | beamtalk_string:t(), pos_integer()) -> non_neg_integer().
 at(Arg, Index) ->
     Bin = receiver_bytes(Arg, 'at:'),
-    is_integer(Index) orelse
-        beamtalk_error:raise_type_error('Binary', 'at:', <<"Index must be an Integer">>),
     Size = erlang:byte_size(Bin),
     if
         Size =:= 0 andalso Index >= 1 ->
@@ -287,8 +261,6 @@ unwraps here (a `String` is a `Binary` of its UTF-8 bytes).
 -spec byte_at(binary_or_string(), non_neg_integer()) -> non_neg_integer().
 byte_at(Arg, Index) ->
     Bin = receiver_bytes(Arg, 'byteAt:'),
-    is_integer(Index) orelse
-        beamtalk_error:raise_type_error('Binary', 'byteAt:', <<"Index must be an Integer">>),
     Size = erlang:byte_size(Bin),
     if
         Index < 0 orelse Index >= Size ->
@@ -311,10 +283,6 @@ byte_at(Arg, Index) ->
 -spec part(binary_or_string(), non_neg_integer(), non_neg_integer()) -> binary().
 part(Arg, Pos, Len) ->
     Bin = receiver_bytes(Arg, 'part:size:'),
-    (is_integer(Pos) andalso is_integer(Len)) orelse
-        beamtalk_error:raise_type_error(
-            'Binary', 'part:size:', <<"Position and length must be Integers">>
-        ),
     try
         binary:part(Bin, Pos, Len)
     catch
@@ -379,11 +347,7 @@ from_bytes(Bytes) when is_list(Bytes) ->
                 'fromBytes:',
                 <<"Argument must be a list of integers 0-255">>
             )
-    end;
-from_bytes(_) ->
-    beamtalk_error:raise_type_error(
-        'Binary', 'fromBytes:', <<"Argument must be a list of integers 0-255">>
-    ).
+    end.
 
 -doc """
 Validate UTF-8 and return a real Result (BT-4169, BT-4170).

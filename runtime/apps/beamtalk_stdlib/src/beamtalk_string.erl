@@ -678,7 +678,8 @@ Parse text as an integer in the given radix (BT-4544).
 
 Backs `Integer parse:radix:` — the fallible, `Result`-based counterpart to
 `String>>asInteger`/`asIntegerRadix:`. Accepts a `String` or a bare `Binary`
-(both spell the same bytes); anything else raises `type_error`.
+(both spell the same bytes); any other argument is rejected by the generated
+argument check of `Integer class>>parse:radix:` (ADR 0160).
 
 Radix must be between 2 and 36 (`invalid_argument` otherwise — a caller bug,
 not a parse failure). Digits above 9 are case-insensitive and a leading
@@ -711,15 +712,7 @@ parse_integer(Bin, Base) when is_binary(Bin), is_integer(Base) ->
                         <<"not a base-", (integer_to_binary(Base))/binary, " integer">>
                     )
             end
-    end;
-parse_integer(_Text, Base) when not is_integer(Base) ->
-    beamtalk_error:raise_type_error(
-        'Integer', 'parse:radix:', <<"Radix must be an Integer between 2 and 36">>
-    );
-parse_integer(_Text, _Base) ->
-    beamtalk_error:raise_type_error(
-        'Integer', 'parse:radix:', <<"Text must be a String or Binary">>
-    ).
+    end.
 
 -doc "Wrap `Hint` in the `parse_error` `Result error:` `parse:radix:` answers.".
 -spec parse_radix_error(binary()) -> beamtalk_result:t().
@@ -742,10 +735,6 @@ from_code_point(CodePoint) when is_integer(CodePoint), CodePoint >= 0 ->
 from_code_point(CodePoint) when is_integer(CodePoint) ->
     beamtalk_error:raise_type_error(
         'String', 'fromCodePoint:', <<"Code point must be a non-negative integer">>
-    );
-from_code_point(_) ->
-    beamtalk_error:raise_type_error(
-        'String', 'fromCodePoint:', <<"Code point must be an Integer">>
     ).
 
 -doc "Create a UTF-8 String from a list of Unicode code points.".
@@ -766,11 +755,7 @@ from_code_points(List) when is_list(List) ->
                 'fromCodePoints:',
                 <<"List must contain only non-negative integer code points">>
             )
-    end;
-from_code_points(_) ->
-    beamtalk_error:raise_type_error(
-        'String', 'fromCodePoints:', <<"Expected a List of Integer code points">>
-    ).
+    end.
 
 -doc """
 Coerce an Erlang iolist or charlist to a UTF-8 String.

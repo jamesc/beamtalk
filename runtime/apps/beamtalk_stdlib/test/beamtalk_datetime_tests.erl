@@ -43,9 +43,6 @@ year_month_day_basic_test() ->
 year_month_day_invalid_date_test() ->
     ?assertBtError(type_error, make_date(2024, 2, 30)).
 
-year_month_day_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_datetime:year(<<"2024">>, 1, 1)).
-
 %%% ============================================================================
 %%% Constructor — year:month:day:hour:minute:second:
 %%% ============================================================================
@@ -68,12 +65,6 @@ full_constructor_negative_minute_test() ->
 full_constructor_second_out_of_range_test() ->
     ?assertBtError(type_error, make_dt(2024, 1, 1, 0, 0, 60)).
 
-full_constructor_type_error_test() ->
-    ?assertBtError(
-        type_error,
-        beamtalk_datetime:year(<<"2024">>, 1, 1, 0, 0, 0)
-    ).
-
 %%% ============================================================================
 %%% Constructor — fromTimestamp:
 %%% ============================================================================
@@ -94,9 +85,6 @@ from_timestamp_known_test() ->
     ?assertEqual(2024, maps:get(year, DT)),
     ?assertEqual(1, maps:get(month, DT)),
     ?assertEqual(1, maps:get(day, DT)).
-
-from_timestamp_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_datetime:fromTimestamp(<<"1704067200">>)).
 
 %%% ============================================================================
 %%% Constructor — fromString:
@@ -181,20 +169,12 @@ add_seconds_negative_test() ->
     ?assertEqual(1, beamtalk_datetime:month(DT2)),
     ?assertEqual(1, beamtalk_datetime:day(DT2)).
 
-add_seconds_type_error_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:addSeconds(DT, <<"3600">>)).
-
 add_days_test() ->
     DT = make_dt(2024, 1, 1, 12, 0, 0),
     DT2 = beamtalk_datetime:addDays(DT, 30),
     ?assertEqual(2024, beamtalk_datetime:year(DT2)),
     ?assertEqual(1, beamtalk_datetime:month(DT2)),
     ?assertEqual(31, beamtalk_datetime:day(DT2)).
-
-add_days_type_error_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:addDays(DT, 1.5)).
 
 diff_seconds_test() ->
     DT1 = make_dt(2024, 1, 1, 1, 0, 0),

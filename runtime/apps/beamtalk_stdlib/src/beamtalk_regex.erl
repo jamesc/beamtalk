@@ -103,7 +103,6 @@ Unknown options still raise (programming error).
 from(Source, Options) ->
     Hint = <<"Pattern must be a String and options a List">>,
     Pattern = beamtalk_text:unwrap_or_raise(Source, 'Regex', 'from:options:', Hint),
-    is_list(Options) orelse beamtalk_error:raise_type_error('Regex', 'from:options:', Hint),
     Tagged = {beamtalk_string, Pattern},
     ErlOpts = translate_options(Options) ++ text_opts(Source),
     case re:compile(Pattern, ErlOpts) of
@@ -159,8 +158,6 @@ matches_regex_options(Str, Pattern, Options) ->
     Hint = <<"Receiver must be a String, pattern a String, options a List">>,
     Bin = beamtalk_text:unwrap_or_raise(Str, 'String', 'matchesRegex:options:', Hint),
     PatternBin = beamtalk_text:unwrap_or_raise(Pattern, 'String', 'matchesRegex:options:', Hint),
-    is_list(Options) orelse
-        beamtalk_error:raise_type_error('String', 'matchesRegex:options:', Hint),
     CompileOpts = translate_options(Options) ++ text_opts(Pattern),
     case re:compile(PatternBin, CompileOpts) of
         {ok, MP} ->

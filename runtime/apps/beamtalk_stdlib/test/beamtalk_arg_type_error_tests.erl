@@ -44,10 +44,6 @@ regex_from_test() ->
     ),
     ?assertEqual(
         type_error('Regex', 'from:options:', <<"Pattern must be a String and options a List">>),
-        raised(fun() -> beamtalk_regex:from({beamtalk_string, <<"a">>}, not_a_list) end)
-    ),
-    ?assertEqual(
-        type_error('Regex', 'from:options:', <<"Pattern must be a String and options a List">>),
         raised(fun() -> beamtalk_regex:from(42, []) end)
     ).
 
@@ -82,14 +78,6 @@ regex_string_methods_test() ->
     ?assertEqual(
         type_error('String', 'replaceAllRegex:with:', ReplHint),
         raised(fun() -> beamtalk_regex:replace_all_regex(42, S, S) end)
-    ),
-    ?assertEqual(
-        type_error(
-            'String',
-            'matchesRegex:options:',
-            <<"Receiver must be a String, pattern a String, options a List">>
-        ),
-        raised(fun() -> beamtalk_regex:matches_regex_options(S, S, not_a_list) end)
     ).
 
 regex_bare_binaries_still_accepted_test() ->
@@ -150,18 +138,6 @@ binary_receiver_test() ->
     ).
 
 binary_argument_test() ->
-    ?assertEqual(
-        type_error('Binary', 'at:', <<"Index must be an Integer">>),
-        raised(fun() -> beamtalk_binary:at(<<"a">>, x) end)
-    ),
-    ?assertEqual(
-        type_error('Binary', 'byteAt:', <<"Index must be an Integer">>),
-        raised(fun() -> beamtalk_binary:byte_at(<<"a">>, x) end)
-    ),
-    ?assertEqual(
-        type_error('Binary', 'part:size:', <<"Position and length must be Integers">>),
-        raised(fun() -> beamtalk_binary:part(<<"a">>, x, 1) end)
-    ),
     ?assertEqual(
         type_error('Binary', 'do:', <<"Argument must be a 1-argument block">>),
         raised(fun() -> beamtalk_binary:do(<<"a">>, not_a_fun) end)

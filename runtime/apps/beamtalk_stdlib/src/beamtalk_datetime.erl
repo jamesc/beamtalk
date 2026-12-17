@@ -106,11 +106,7 @@ now() ->
 -spec year(integer(), Month :: integer(), Day :: integer()) -> t().
 year(Y, Mo, D) when is_integer(Y), is_integer(Mo), is_integer(D) ->
     validate_date(Y, Mo, D, 'year:month:day:'),
-    make_datetime(Y, Mo, D, 0, 0, 0);
-year(_, _, _) ->
-    beamtalk_error:raise_type_error(
-        'DateTime', 'year:month:day:', <<"Arguments must be Integers">>
-    ).
+    make_datetime(Y, Mo, D, 0, 0, 0).
 
 -doc "Construct a DateTime from year, month, day, hour, minute, second.".
 -spec year(
@@ -131,11 +127,7 @@ year(Y, Mo, D, H, Mi, S) when
 ->
     validate_date(Y, Mo, D, 'year:month:day:hour:minute:second:'),
     validate_time(H, Mi, S, 'year:month:day:hour:minute:second:'),
-    make_datetime(Y, Mo, D, H, Mi, S);
-year(_, _, _, _, _, _) ->
-    beamtalk_error:raise_type_error(
-        'DateTime', 'year:month:day:hour:minute:second:', <<"Arguments must be Integers">>
-    ).
+    make_datetime(Y, Mo, D, H, Mi, S).
 
 -doc """
 Construct a DateTime from year, month, day, hour, minute, second, and a
@@ -171,22 +163,12 @@ year(Y, Mo, D, H, Mi, S, Off) when
     validate_date(Y, Mo, D, 'year:month:day:hour:minute:second:offsetMinutes:'),
     validate_time(H, Mi, S, 'year:month:day:hour:minute:second:offsetMinutes:'),
     validate_offset(Off, 'year:month:day:hour:minute:second:offsetMinutes:'),
-    make_datetime(Y, Mo, D, H, Mi, S, Off);
-year(_, _, _, _, _, _, _) ->
-    beamtalk_error:raise_type_error(
-        'DateTime',
-        'year:month:day:hour:minute:second:offsetMinutes:',
-        <<"Arguments must be Integers">>
-    ).
+    make_datetime(Y, Mo, D, H, Mi, S, Off).
 
 -doc "Construct a DateTime from a Unix epoch timestamp (seconds); UTC (offsetMinutes 0).".
 -spec fromTimestamp(integer()) -> t().
 fromTimestamp(Ts) when is_integer(Ts) ->
-    from_timestamp_with_offset(Ts, 0, 'fromTimestamp:');
-fromTimestamp(_) ->
-    beamtalk_error:raise_type_error(
-        'DateTime', 'fromTimestamp:', <<"Argument must be an Integer (Unix epoch seconds)">>
-    ).
+    from_timestamp_with_offset(Ts, 0, 'fromTimestamp:').
 
 -doc """
 Parse a strict ISO 8601 string into a DateTime.
@@ -341,11 +323,7 @@ offsetMinutes change.
 -spec toOffset(t(), OffsetMinutes :: integer()) -> t().
 toOffset(Self, Off) when is_integer(Off) ->
     validate_offset(Off, 'toOffset:'),
-    from_timestamp_with_offset('asTimestamp'(Self), Off, 'toOffset:');
-toOffset(_, _) ->
-    beamtalk_error:raise_type_error(
-        'DateTime', 'toOffset:', <<"Argument must be an Integer (offset minutes)">>
-    ).
+    from_timestamp_with_offset('asTimestamp'(Self), Off, 'toOffset:').
 
 -doc "Human-readable representation.".
 -spec 'printString'(t()) -> beamtalk_string:t().
@@ -394,16 +372,12 @@ format(Self, PatternArg) ->
 -doc "Add seconds, return new DateTime. Preserves self's offsetMinutes.".
 -spec addSeconds(t(), Secs :: integer()) -> t().
 addSeconds(Self, Secs) when is_integer(Secs) ->
-    add_seconds(Self, Secs, 'addSeconds:');
-addSeconds(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', 'addSeconds:', <<"Argument must be an Integer">>).
+    add_seconds(Self, Secs, 'addSeconds:').
 
 -doc "Add days, return new DateTime.".
 -spec addDays(t(), Days :: integer()) -> t().
 addDays(Self, Days) when is_integer(Days) ->
-    add_seconds(Self, Days * 86400, 'addDays:');
-addDays(_, _) ->
-    beamtalk_error:raise_type_error('DateTime', 'addDays:', <<"Argument must be an Integer">>).
+    add_seconds(Self, Days * 86400, 'addDays:').
 
 -doc """
 Add a Duration, return a new DateTime.

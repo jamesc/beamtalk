@@ -32,12 +32,10 @@ See: ADR 0007
 %% crates/beamtalk-codegen/src/core_erlang/primitives/value_types.rs) inlines
 %% this first clause and calls at/2 only for other indexes.
 %% `TupleTest>>testAtMatchesRuntimeHelper` checks the two agree.
--doc "Element at index (1-based) with bounds and type checking.".
+-doc "Element at index (1-based) with bounds checking.".
 -spec at(tuple(), integer()) -> term().
 at(Tuple, Idx) when is_integer(Idx), Idx >= 1, Idx =< tuple_size(Tuple) ->
     element(Idx, Tuple);
-at(_Tuple, Idx) when not is_integer(Idx) ->
-    beamtalk_error:raise_type_error('Tuple', 'at:', <<"Index must be an integer">>);
 at(Tuple, Idx) ->
     Error0 = beamtalk_error:new(does_not_understand, 'Tuple'),
     Error1 = beamtalk_error:with_selector(Error0, 'at:'),

@@ -87,9 +87,7 @@ data_to_list(Data) ->
 -doc "Create an Array from a list of elements.".
 -spec from_list(list()) -> map().
 from_list(List) when is_list(List) ->
-    new(data_from_list(List));
-from_list(_NonList) ->
-    beamtalk_error:raise_type_error('Array', 'withAll:', <<"Expected a List argument">>).
+    new(data_from_list(List)).
 
 %%% ============================================================================
 %%% Accessors
@@ -139,9 +137,7 @@ at(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Index) when is_integer(Index
 at(#{?BT_CLASS_TAG_KEY := 'Array'}, Index) when is_integer(Index) ->
     beamtalk_error:raise(
         beamtalk_error:new(index_out_of_bounds, 'Array', 'at:', <<"Index must be >= 1">>)
-    );
-at(#{?BT_CLASS_TAG_KEY := 'Array'}, _Index) ->
-    beamtalk_error:raise_type_error('Array', 'at:', <<"Index must be an Integer">>).
+    ).
 
 -doc """
 Return the first element of the Array.
@@ -217,9 +213,7 @@ at_put(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Index, Value) when
 at_put(#{?BT_CLASS_TAG_KEY := 'Array'}, Index, _Value) when is_integer(Index) ->
     beamtalk_error:raise(
         beamtalk_error:new(index_out_of_bounds, 'Array', 'at:put:', <<"Index must be >= 1">>)
-    );
-at_put(#{?BT_CLASS_TAG_KEY := 'Array'}, _Index, _Value) ->
-    beamtalk_error:raise_type_error('Array', 'at:put:', <<"Index must be an Integer">>).
+    ).
 
 %%% ============================================================================
 %%% Iteration
