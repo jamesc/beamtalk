@@ -959,7 +959,7 @@
       {
         "selector": "whichClassIncludesSelector:",
         "signature": "whichClassIncludesSelector: selector",
-        "doc": "Walk the hierarchy and return the class that defines the given selector,\nor nil if no class defines it.\n\nPure Beamtalk — walks self then allSuperclasses.\n\n## Examples\n```beamtalk\nCounter whichClassIncludesSelector: #class  // => Object\n```"
+        "doc": "Walk the hierarchy and return the class that defines the given selector,\nor nil if no class defines it.\n\nPure Beamtalk — walks self then allSuperclasses.\n\n## Examples\n```beamtalk\nCounter whichClassIncludesSelector: #class  // => ProtoObject\n```"
       },
       {
         "selector": "fieldNames",
@@ -1850,64 +1850,16 @@
   {
     "name": "Character",
     "superclass": "Integer",
-    "doc": "Character — Unicode character (codepoint) wrapper.\n\nCharacters in Beamtalk are integers (Unicode codepoints) at the BEAM\nlevel. The Character class provides OOP methods for working with\nindividual characters.\n\n## Examples\n```beamtalk\n$A class                 // => Character\n$A asInteger             // => 65\n$a isLetter              // => true\n```",
+    "doc": "Character — Unicode character (codepoint) wrapper.\n\nCharacters in Beamtalk are integers (Unicode codepoints) at the BEAM\nlevel. The Character class provides OOP methods for working with\nindividual characters.\n\n## Examples\n```beamtalk\n$A class                 // => Character\n$A asInteger             // => 65\n$a isLetter              // => true\n```\n\nComparison (`<`, `>`, `<=`, `>=`), `hash` and the predicates `isLetter`,\n`isDigit`, `isUppercase`, `isLowercase` and `isWhitespace` are inherited\nfrom `Integer` / `Object`; a character is its codepoint, so they behave\nthe same:\n\n```beamtalk\n$A < $B                  // => true\n$a < 98                  // => true\n$a hash =:= 97 hash      // => true\n$1 isDigit               // => true\n```",
     "methods": [
-      "=:=",
-      "=/=",
-      "/=",
-      "<",
-      ">",
-      "<=",
-      ">=",
       "asInteger",
       "asString",
       "printString",
-      "hash",
-      "isLetter",
-      "isDigit",
-      "isUppercase",
-      "isLowercase",
-      "isWhitespace",
       "uppercase",
       "lowercase",
       "value:"
     ],
     "method_details": [
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another object. A character is its code point, so `$A =:= 65`\nis true; any object of another kind answers false.\n\n## Examples\n```beamtalk\n$A =:= $A                  // => true\n$A =:= $B                  // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another object (true for one of another kind).\n\n## Examples\n```beamtalk\n$A =/= $B                  // => true\n$A =/= $A                  // => false\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another object (true for one of another kind).\n\n## Examples\n```beamtalk\n$A /= $B                 // => true\n$A /= $A                 // => false\n```"
-      },
-      {
-        "selector": "<",
-        "signature": "< other",
-        "doc": "Test if the receiver sorts before another character.\n\n## Examples\n```beamtalk\n$A < $B                  // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
-      {
-        "selector": ">",
-        "signature": "> other",
-        "doc": "Test if the receiver sorts after another character.\n\n## Examples\n```beamtalk\n$B > $A                  // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
-      {
-        "selector": "<=",
-        "signature": "<= other",
-        "doc": "Test if the receiver sorts before or equal to another character.\n\n## Examples\n```beamtalk\n$A <= $A                 // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
-      {
-        "selector": ">=",
-        "signature": ">= other",
-        "doc": "Test if the receiver sorts after or equal to another character.\n\n## Examples\n```beamtalk\n$A >= $A                 // => true\n```\nunchecked(other): as Integer's, a user numeric type is reached through the ADR 0116\nreflected hook, so `Number` is not narrowed to a primitive number."
-      },
       {
         "selector": "asInteger",
         "signature": "asInteger",
@@ -1922,36 +1874,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n$A printString           // => \"$A\"\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the character.\n\n## Examples\n```beamtalk\n$A hash\n```"
-      },
-      {
-        "selector": "isLetter",
-        "signature": "isLetter",
-        "doc": "Test if the character is a Unicode letter.\n\n## Examples\n```beamtalk\n$a isLetter              // => true\n$1 isLetter              // => false\n```"
-      },
-      {
-        "selector": "isDigit",
-        "signature": "isDigit",
-        "doc": "Test if the character is a Unicode digit.\n\n## Examples\n```beamtalk\n$1 isDigit               // => true\n$a isDigit               // => false\n```"
-      },
-      {
-        "selector": "isUppercase",
-        "signature": "isUppercase",
-        "doc": "Test if the character is uppercase.\n\n## Examples\n```beamtalk\n$A isUppercase           // => true\n$a isUppercase           // => false\n```"
-      },
-      {
-        "selector": "isLowercase",
-        "signature": "isLowercase",
-        "doc": "Test if the character is lowercase.\n\n## Examples\n```beamtalk\n$a isLowercase           // => true\n$A isLowercase           // => false\n```"
-      },
-      {
-        "selector": "isWhitespace",
-        "signature": "isWhitespace",
-        "doc": "Test if the character is whitespace.\n\n## Examples\n```beamtalk\n$  isWhitespace          // => true\n$a isWhitespace          // => false\n```"
       },
       {
         "selector": "uppercase",
@@ -2293,7 +2215,7 @@
       {
         "selector": "reject:",
         "signature": "reject: block",
-        "doc": "Reject elements for which `block` returns true.\n\n## Examples\n```beamtalk\n#(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)\n```"
+        "doc": "Reject elements for which `block` returns true.\n\n## Examples\n```beamtalk\n#(1, 2, 3, 4) reject: [:x | x > 2]  // => #(1, 2)\n#{#a => 1, #b => 2} reject: [:v | v > 1]   // => #{#a => 1}\n```"
       },
       {
         "selector": "detect:",
@@ -2752,7 +2674,6 @@
       "do:",
       "collect:",
       "select:",
-      "reject:",
       "doWithKey:",
       "keysAndValuesDo:",
       "printString"
@@ -2832,11 +2753,6 @@
         "selector": "select:",
         "signature": "select: block",
         "doc": "Keep the entries whose value satisfies `block`, answering a Dictionary\nwith the keys preserved. `block` receives the value, as in `collect:`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} select: [:v | v > 1]   // => #{#b => 2}\n#{#a => 1} select: [:v | v > 5]            // => #{}\n```"
-      },
-      {
-        "selector": "reject:",
-        "signature": "reject: block",
-        "doc": "Drop the entries whose value satisfies `block`, answering a Dictionary\nwith the keys preserved. The complement of `select:`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} reject: [:v | v > 1]   // => #{#a => 1}\n```"
       },
       {
         "selector": "doWithKey:",
@@ -3914,9 +3830,6 @@
       "*",
       "/",
       "**",
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
@@ -3932,7 +3845,6 @@
       "truncateTo:",
       "isNaN",
       "isInfinite",
-      "isZero",
       "asInteger",
       "asString",
       "printString",
@@ -3982,21 +3894,6 @@
         "selector": "**",
         "signature": "** other",
         "doc": "Raise the receiver to a power. Same as `raisedTo:`; always answers a\nFloat, never a truncated value. A negative base with a fractional\nexponent raises a structured error.\n\n## Examples\n```beamtalk\n2.5 ** 2      // => 6.25\n6.25 ** 0.5   // => 2.5\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another number.\n\n## Examples\n```beamtalk\n3.14 =:= 3.14      // => true\n1.0 =:= 2.0        // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another number.\n\n## Examples\n```beamtalk\n1.0 =/= 2.0        // => true\n3.14 =/= 3.14      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another number.\n\n## Examples\n```beamtalk\n1.0 /= 2.0       // => true\n3.14 /= 3.14     // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "<",
@@ -4072,11 +3969,6 @@
         "selector": "isInfinite",
         "signature": "isInfinite",
         "doc": "Always returns false. BEAM has no Infinity representation.\n\n## Examples\n```beamtalk\n3.14 isInfinite  // => false\n```"
-      },
-      {
-        "selector": "isZero",
-        "signature": "isZero",
-        "doc": "Test if the receiver is zero. Uses numeric (not exact-term) comparison, so `-0.0 isZero` is\ntrue.\n\n## Examples\n```beamtalk\n0.0 isZero       // => true\n1.0 isZero       // => false\n```"
       },
       {
         "selector": "asInteger",
@@ -4359,9 +4251,6 @@
       "div:",
       "%",
       "**",
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
@@ -4442,21 +4331,6 @@
         "selector": "**",
         "signature": "** other",
         "doc": "Raise the receiver to a power. Same as `raisedTo:`.\n\nAnswers an Integer when the exponent is a non-negative Integer, and a\nFloat otherwise (a negative or Float exponent), never a truncated value.\nA negative base with a fractional exponent raises a structured error.\n\n## Examples\n```beamtalk\n2 ** 10       // => 1024\n3 ** 3        // => 27\n2 ** -1       // => 0.5\n4 ** 0.5      // => 2.0\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another integer.\n\n## Examples\n```beamtalk\n42 =:= 42       // => true\n1 =:= 2         // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another integer.\n\n## Examples\n```beamtalk\n1 =/= 2         // => true\n42 =/= 42       // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another integer.\n\n## Examples\n```beamtalk\n1 /= 2        // => true\n42 /= 42      // => false\n```\nunchecked(other): equality answers `false` for any argument (ADR 0160 Rule B), so a non-number\nis not an error."
       },
       {
         "selector": "<",
@@ -5591,7 +5465,7 @@
       {
         "selector": "isZero",
         "signature": "isZero",
-        "doc": "Test if the receiver is zero.\n\n## Examples\n```beamtalk\n0 isZero          // => true\n5 isZero          // => false\n```"
+        "doc": "Test if the receiver is zero. Uses numeric (not exact-term) comparison, so\n`0.0 isZero` and `-0.0 isZero` are true.\n\n## Examples\n```beamtalk\n0 isZero          // => true\n5 isZero          // => false\n0.0 isZero        // => true\n-0.0 isZero       // => true\n```"
       },
       {
         "selector": "isPositive",
@@ -5682,7 +5556,6 @@
     "superclass": "ProtoObject",
     "doc": "Object — Base class for all Beamtalk objects.\n\nObject inherits from ProtoObject and adds the standard protocol that\nalmost all objects need: reflection, nil testing, and debugging. Both\nvalue types and actors inherit from Object. Object itself is not\ninstantiable: instantiation is added by `Value` (`new`) and `Actor`\n(`spawn`).\n\n## Examples\n```beamtalk\n42 isNil              // => false\nnil notNil            // => false\n42 class              // => Integer\n```",
     "methods": [
-      "class",
       "isNil",
       "notNil",
       "ifNil:",
@@ -5715,11 +5588,6 @@
       "delegate"
     ],
     "method_details": [
-      {
-        "selector": "class",
-        "signature": "class",
-        "doc": "Return the class of the receiver.\n\n## Examples\n```beamtalk\n42 class              // => Integer\n\"hello\" class         // => String\n```"
-      },
       {
         "selector": "isNil",
         "signature": "isNil",
@@ -6049,10 +5917,6 @@
     "methods": [
       "asString",
       "printString",
-      "=:=",
-      "=/=",
-      "/=",
-      "hash",
       "node",
       "send:",
       "monitor",
@@ -6071,26 +5935,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\npid printString        // => \"#Pid<0.123.0>\"\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another pid.\n\n## Examples\n```beamtalk\npid1 =:= pid2          // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another pid.\n\n## Examples\n```beamtalk\npid1 =/= pid2           // => true\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another pid.\n\n## Examples\n```beamtalk\npid1 /= pid2           // => true\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the pid."
       },
       {
         "selector": "node",
@@ -6138,11 +5982,7 @@
     "doc": "Port — BEAM port identifier.\n\nPorts are opaque references to Erlang port objects (external programs,\ndrivers, etc.). They appear when calling Erlang code that creates ports.\nPorts support basic Object protocol methods for inspection and comparison.\n\n## BEAM Mapping\nBeamtalk Ports map directly to Erlang ports.\n\n## Examples\n```beamtalk\nport class             // => Port\nport printString       // => \"#Port<0.5>\"\n```",
     "methods": [
       "asString",
-      "printString",
-      "=:=",
-      "=/=",
-      "/=",
-      "hash"
+      "printString"
     ],
     "method_details": [
       {
@@ -6154,26 +5994,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\nport printString       // => \"#Port<0.5>\"\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another port.\n\n## Examples\n```beamtalk\nport1 =:= port2       // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another port.\n\n## Examples\n```beamtalk\nport1 =/= port2        // => true\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another port.\n\n## Examples\n```beamtalk\nport1 /= port2        // => true\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the port."
       }
     ],
     "is_sealed": true,
@@ -6596,11 +6416,7 @@
     "methods": [
       "asString",
       "printString",
-      "=:=",
-      "=/=",
-      "/=",
       "demonitor",
-      "hash",
       "new"
     ],
     "method_details": [
@@ -6615,29 +6431,9 @@
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\nref printString        // => \"#Ref<0.1.2.3>\"\n```"
       },
       {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another reference.\n\n## Examples\n```beamtalk\nref1 =:= ref2         // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another reference.\n\n## Examples\n```beamtalk\nref1 =/= ref2          // => true\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another reference.\n\n## Examples\n```beamtalk\nref1 /= ref2          // => true\n```"
-      },
-      {
         "selector": "demonitor",
         "signature": "demonitor",
         "doc": "Cancel a monitor associated with this reference.\n\nIf this reference was returned by `Actor>>monitor`, calling `demonitor`\nprevents future `DOWN` messages from being delivered. Note that a `DOWN`\nmessage already in the caller's mailbox is not removed — use\n`Erlang erlang demonitor: ref arg: #(#flush)` if you need to flush it.\n\n## Examples\n```beamtalk\nref := actor monitor\nref demonitor          // => true\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the reference."
       },
       {
         "selector": "new",
@@ -7390,9 +7186,6 @@
     "superclass": "Binary",
     "doc": "String — UTF-8 text operations.\n\nStrings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nBeamtalk strings map directly to Erlang binaries.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
     "methods": [
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
@@ -7463,21 +7256,6 @@
       "fromIolist:"
     ],
     "method_details": [
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another string.\n\n## Examples\n```beamtalk\n\"abc\" =:= \"abc\"      // => true\n\"abc\" =:= \"xyz\"      // => false\n```"
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another string.\n\n## Examples\n```beamtalk\n\"abc\" =/= \"xyz\"      // => true\n\"abc\" =/= \"abc\"      // => false\n```"
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another string.\n\n## Examples\n```beamtalk\n\"abc\" /= \"xyz\"     // => true\n\"abc\" /= \"abc\"     // => false\n```"
-      },
       {
         "selector": "<",
         "signature": "< other",
@@ -8410,15 +8188,11 @@
       "asAtom",
       "asBlock",
       "printString",
-      "=:=",
-      "=/=",
-      "/=",
       "<",
       ">",
       "<=",
       ">=",
-      "displayString",
-      "hash"
+      "displayString"
     ],
     "method_details": [
       {
@@ -8440,21 +8214,6 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation (with `#` prefix).\n\n## Examples\n```beamtalk\n#hello printString     // => \"#hello\"\n```"
-      },
-      {
-        "selector": "=:=",
-        "signature": "=:= other",
-        "doc": "Test strict equality with another symbol.\n\n## Examples\n```beamtalk\n#hello =:= #hello        // => true\n#hello =:= #world        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
-      },
-      {
-        "selector": "=/=",
-        "signature": "=/= other",
-        "doc": "Test strict inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello =/= #world        // => true\n#hello =/= #hello        // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
-      },
-      {
-        "selector": "/=",
-        "signature": "/= other",
-        "doc": "Test inequality with another symbol.\n\n## Examples\n```beamtalk\n#hello /= #world       // => true\n#hello /= #hello       // => false\n```\nunchecked(other): equality is call-site lowered and accepts any argument by design (ADR 0160\nRule B)."
       },
       {
         "selector": "<",
@@ -8480,11 +8239,6 @@
         "selector": "displayString",
         "signature": "displayString",
         "doc": "Return a user-facing string representation without the `#` prefix.\n\n## Examples\n```beamtalk\n#hello displayString     // => \"hello\"\n```"
-      },
-      {
-        "selector": "hash",
-        "signature": "hash",
-        "doc": "Return a hash value for the symbol.\n\n## Examples\n```beamtalk\n#hello hash\n```"
       }
     ],
     "is_sealed": true,

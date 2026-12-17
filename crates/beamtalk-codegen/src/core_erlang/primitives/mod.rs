@@ -174,7 +174,6 @@ pub(in crate::core_erlang) const REGISTRY: &[(&str, PrimitiveLowerFn)] = &[
 const RUNTIME_DISPATCHED_PRIMITIVES: &[(&str, &str)] = &[
     ("ProtoObject", "class"),
     ("ProtoObject", "perform:withArguments:"),
-    ("Object", "class"),
 ];
 
 /// Returns `true` if `(class_name, selector)` is an intentionally
@@ -188,7 +187,7 @@ pub(crate) fn is_runtime_dispatched_primitive(class_name: &str, selector: &str) 
 
 /// Generates a comparison BIF call for the standard Erlang comparison operators.
 ///
-/// The bare BIF for all seven operators; [`generate_ordering_comparison_bif`]
+/// The bare BIF for the four ordering operators; [`generate_ordering_comparison_bif`]
 /// wraps the ordering ones in the right-operand test (ADR 0002: Erlang
 /// operators).
 pub(crate) fn generate_comparison_bif(
@@ -196,9 +195,6 @@ pub(crate) fn generate_comparison_bif(
     params: &[String],
 ) -> Option<Document<'static>> {
     match selector {
-        "=:=" => binary_bif("=:=", params),
-        "/=" => binary_bif("/=", params),
-        "=/=" => binary_bif("=/=", params),
         "<" => binary_bif("<", params),
         ">" => binary_bif(">", params),
         "<=" => binary_bif("=<", params),
@@ -209,7 +205,7 @@ pub(crate) fn generate_comparison_bif(
 
 /// The comparison bodies of an ordered builtin of `kind` (ADR 0116
 /// § Addendum → Primitive path, BT-5211, BT-5213), for the `@primitive`
-/// bodies of `Integer`, `Float` and `Character` ([`OrderingKind::Number`]),
+/// bodies of `Integer` and `Float` ([`OrderingKind::Number`]),
 /// `String` and `Symbol`. A dynamic send (`perform:`, a send the compiler
 /// cannot inline) reaches these bodies, so they give `< <= > >=` the same
 /// right-operand test as the inlined path (`operators::right_tested_comparison`):
@@ -468,12 +464,12 @@ mod tests {
     }
 
     /// BT-5211 (ADR 0116 § Addendum → Primitive path): the `@primitive`
-    /// `< > <= >=` bodies of `Integer`, `Float` and `Character` test their
+    /// `< > <= >=` bodies of `Integer` and `Float` test their
     /// argument and send a non-number its reflected hook, as the inlined path
-    /// does; their equality bodies stay the bare BIF.
+    /// does; equality is inherited from `ProtoObject` (BT-6402).
     #[test]
     fn numeric_ordering_primitives_test_the_argument() {
-        for class in ["Integer", "Float", "Character"] {
+        for class in ["Integer", "Float"] {
             for (sel, erl, hook) in [
                 ("<", "<", "lessThanFromNumber:"),
                 (">", ">", "greaterThanFromNumber:"),
@@ -497,11 +493,9 @@ mod tests {
             for sel in ["=:=", "/=", "=/="] {
                 let result =
                     doc_to_string(generate_primitive_bif(class, sel, &["Other".to_string()]));
-                assert_eq!(
-                    result,
-                    Some(format!("call 'erlang':'{sel}'(Self, Other)")),
-                    "{class} {sel}"
-                );
+                // BT-6402: equality is inherited from `ProtoObject`
+                // (`test_proto_object_equality_lowers_to_bif`), not lowered per class.
+                assert_eq!(result, None, "{class} {sel}");
             }
         }
     }
@@ -509,7 +503,7 @@ mod tests {
     /// BT-5213: the `@primitive` `< > <= >=` bodies of `String` and `Symbol`
     /// test their argument with their class's routing guard and raise the
     /// frame-free `type_error` term for any other kind, as the inlined path
-    /// does; their equality bodies stay the bare BIF.
+    /// does; equality is inherited from `ProtoObject` (BT-6402).
     #[test]
     fn string_and_symbol_ordering_primitives_test_the_argument() {
         let string_test = "call 'erlang':'is_record'(Other, 'beamtalk_string', 2)";
@@ -536,11 +530,9 @@ mod tests {
             for sel in ["=:=", "/=", "=/="] {
                 let result =
                     doc_to_string(generate_primitive_bif(class, sel, &["Other".to_string()]));
-                assert_eq!(
-                    result,
-                    Some(format!("call 'erlang':'{sel}'(Self, Other)")),
-                    "{class} {sel}"
-                );
+                // BT-6402: equality is inherited from `ProtoObject`
+                // (`test_proto_object_equality_lowers_to_bif`), not lowered per class.
+                assert_eq!(result, None, "{class} {sel}");
             }
         }
     }
@@ -568,7 +560,8 @@ mod tests {
             "ProtoObject",
             "perform:withArguments:"
         ));
-        assert!(is_runtime_dispatched_primitive("Object", "class"));
+        // BT-6402: `Object` no longer redeclares `class`; `ProtoObject` owns it.
+        assert!(!is_runtime_dispatched_primitive("Object", "class"));
         // Not allowlisted: mapped primitives and unrelated pairs.
         assert!(!is_runtime_dispatched_primitive("Integer", "+"));
         assert!(!is_runtime_dispatched_primitive(
@@ -954,20 +947,6 @@ mod tests {
             ),
             ("test_symbol_as_atom", "Symbol", "asAtom", &[], "Self"),
             (
-                "test_symbol_equality",
-                "Symbol",
-                "=:=",
-                &["Other"],
-                "call 'erlang':'=:='(Self, Other)",
-            ),
-            (
-                "test_symbol_hash",
-                "Symbol",
-                "hash",
-                &[],
-                "call 'erlang':'phash2'(Self)",
-            ),
-            (
                 "test_symbol_print_string",
                 "Symbol",
                 "printString",
@@ -1011,60 +990,11 @@ mod tests {
                 "call 'beamtalk_primitive':'string_from_binary'(call 'beamtalk_character':'print_string'(Self))",
             ),
             (
-                "test_character_equality",
-                "Character",
-                "=:=",
-                &["Other"],
-                "call 'erlang':'=:='(Self, Other)",
-            ),
-            (
-                "test_character_is_letter",
-                "Character",
-                "isLetter",
-                &[],
-                "call 'beamtalk_character':'is_letter'(Self)",
-            ),
-            (
-                "test_character_is_digit",
-                "Character",
-                "isDigit",
-                &[],
-                "call 'beamtalk_character':'is_digit'(Self)",
-            ),
-            (
                 "test_character_value_factory",
                 "Character",
                 "value:",
                 &["CP"],
                 "call 'beamtalk_character':'value'(CP)",
-            ),
-            (
-                "test_character_hash",
-                "Character",
-                "hash",
-                &[],
-                "call 'erlang':'phash2'(Self)",
-            ),
-            (
-                "test_character_is_uppercase",
-                "Character",
-                "isUppercase",
-                &[],
-                "call 'beamtalk_character':'is_uppercase'(Self)",
-            ),
-            (
-                "test_character_is_lowercase",
-                "Character",
-                "isLowercase",
-                &[],
-                "call 'beamtalk_character':'is_lowercase'(Self)",
-            ),
-            (
-                "test_character_is_whitespace",
-                "Character",
-                "isWhitespace",
-                &[],
-                "call 'beamtalk_character':'is_whitespace'(Self)",
             ),
             (
                 "test_character_uppercase",
@@ -1592,27 +1522,6 @@ mod tests {
                 "call 'beamtalk_string':'from_iolist'(IoList)",
             ),
             // String primitive tests — comparison group
-            (
-                "test_string_equality",
-                "String",
-                "=:=",
-                &["Other"],
-                "call 'erlang':'=:='(Self, Other)",
-            ),
-            (
-                "test_string_not_equal",
-                "String",
-                "/=",
-                &["Other"],
-                "call 'erlang':'/='(Self, Other)",
-            ),
-            (
-                "test_string_strict_not_equal",
-                "String",
-                "=/=",
-                &["Other"],
-                "call 'erlang':'=/='(Self, Other)",
-            ),
             // String ordering (`< > <= >=`) is pinned by
             // `string_and_symbol_ordering_primitives_test_the_argument` (BT-5213).
             // String primitive tests — regex group
@@ -1752,27 +1661,6 @@ mod tests {
                 "call 'beamtalk_primitive':'power'(Self, Other)",
             ),
             // Integer comparisons — all 7 operators
-            (
-                "test_integer_eq",
-                "Integer",
-                "=:=",
-                &["Other"],
-                "call 'erlang':'=:='(Self, Other)",
-            ),
-            (
-                "test_integer_neq",
-                "Integer",
-                "/=",
-                &["Other"],
-                "call 'erlang':'/='(Self, Other)",
-            ),
-            (
-                "test_integer_strict_neq",
-                "Integer",
-                "=/=",
-                &["Other"],
-                "call 'erlang':'=/='(Self, Other)",
-            ),
             // Integer conversions — asFloat and printString
             (
                 "test_integer_as_float",

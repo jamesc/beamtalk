@@ -219,7 +219,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter whichClassIncludesSelector: #class  // => Object
+  /// Counter whichClassIncludesSelector: #class  // => ProtoObject
   /// ```
   sealed whichClassIncludesSelector: selector :: Symbol -> Behaviour | Nil =>
     (self includesSelector: selector) ifTrue: [^self]

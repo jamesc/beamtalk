@@ -20,7 +20,7 @@ pub(crate) fn generate_float_bif(selector: &str, params: &[String]) -> Option<Do
         "*" => binary_bif("*", params),
         "/" => binary_bif("/", params),
         // Comparison (ADR 0002: Erlang operators)
-        "=:=" | "/=" | "=/=" | "<" | ">" | "<=" | ">=" => {
+        "<" | ">" | "<=" | ">=" => {
             generate_ordering_comparison_bif(OrderingKind::Number, selector, params)
         }
         // Rounding

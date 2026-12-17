@@ -13,6 +13,18 @@
 /// $A asInteger             // => 65
 /// $a isLetter              // => true
 /// ```
+///
+/// Comparison (`<`, `>`, `<=`, `>=`), `hash` and the predicates `isLetter`,
+/// `isDigit`, `isUppercase`, `isLowercase` and `isWhitespace` are inherited
+/// from `Integer` / `Object`; a character is its codepoint, so they behave
+/// the same:
+///
+/// ```beamtalk
+/// $A < $B                  // => true
+/// $a < 98                  // => true
+/// $a hash =:= 97 hash      // => true
+/// $1 isDigit               // => true
+/// ```
 sealed typed Integer subclass: Character
 
   /// Create a Character from a Unicode codepoint integer (class method).
@@ -22,76 +34,6 @@ sealed typed Integer subclass: Character
   /// Character value: 65      // => $A
   /// ```
   class value: codepoint :: Integer -> Character => @primitive
-
-  // === Comparing ===
-
-  /// Test strict equality with another object. A character is its code point, so `$A =:= 65`
-  /// is true; any object of another kind answers false.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A =:= $A                  // => true
-  /// $A =:= $B                  // => false
-  /// ```
-  =:= other :: ProtoObject -> Boolean => @primitive
-
-  /// Test strict inequality with another object (true for one of another kind).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A =/= $B                  // => true
-  /// $A =/= $A                  // => false
-  /// ```
-  =/= other :: ProtoObject -> Boolean => @primitive
-
-  /// Test inequality with another object (true for one of another kind).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A /= $B                 // => true
-  /// $A /= $A                 // => false
-  /// ```
-  /= other :: ProtoObject -> Boolean => @primitive
-
-  /// Test if the receiver sorts before another character.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A < $B                  // => true
-  /// ```
-  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
-  /// reflected hook, so `Number` is not narrowed to a primitive number.
-  < other :: Number -> Boolean @unchecked(other) => @primitive
-
-  /// Test if the receiver sorts after another character.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $B > $A                  // => true
-  /// ```
-  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
-  /// reflected hook, so `Number` is not narrowed to a primitive number.
-  > other :: Number -> Boolean @unchecked(other) => @primitive
-
-  /// Test if the receiver sorts before or equal to another character.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A <= $A                 // => true
-  /// ```
-  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
-  /// reflected hook, so `Number` is not narrowed to a primitive number.
-  <= other :: Number -> Boolean @unchecked(other) => @primitive
-
-  /// Test if the receiver sorts after or equal to another character.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A >= $A                 // => true
-  /// ```
-  /// unchecked(other): as Integer's, a user numeric type is reached through the ADR 0116
-  /// reflected hook, so `Number` is not narrowed to a primitive number.
-  >= other :: Number -> Boolean @unchecked(other) => @primitive
 
   // === Converting ===
 
@@ -118,63 +60,6 @@ sealed typed Integer subclass: Character
   /// $A printString           // => "$A"
   /// ```
   printString -> String => @primitive
-
-  // === Hashing ===
-
-  /// Return a hash value for the character.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A hash
-  /// ```
-  hash -> Integer => @primitive
-
-  // === Testing ===
-
-  /// Test if the character is a Unicode letter.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $a isLetter              // => true
-  /// $1 isLetter              // => false
-  /// ```
-  isLetter -> Boolean => @primitive
-
-  /// Test if the character is a Unicode digit.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $1 isDigit               // => true
-  /// $a isDigit               // => false
-  /// ```
-  isDigit -> Boolean => @primitive
-
-  /// Test if the character is uppercase.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $A isUppercase           // => true
-  /// $a isUppercase           // => false
-  /// ```
-  isUppercase -> Boolean => @primitive
-
-  /// Test if the character is lowercase.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $a isLowercase           // => true
-  /// $A isLowercase           // => false
-  /// ```
-  isLowercase -> Boolean => @primitive
-
-  /// Test if the character is whitespace.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// $  isWhitespace          // => true
-  /// $a isWhitespace          // => false
-  /// ```
-  isWhitespace -> Boolean => @primitive
 
   // === Case conversion ===
 
