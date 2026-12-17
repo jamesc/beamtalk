@@ -137,22 +137,22 @@ to_timeout(Other) -> Other.
 -doc "Total whole seconds (Integer, truncated toward zero).".
 -spec 'asSeconds'(t()) -> integer().
 'asSeconds'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_SECOND).
+    Ms div ?MS_PER_SECOND.
 
 -doc "Total whole minutes (Integer, truncated toward zero).".
 -spec 'asMinutes'(t()) -> integer().
 'asMinutes'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_MINUTE).
+    Ms div ?MS_PER_MINUTE.
 
 -doc "Total whole hours (Integer, truncated toward zero).".
 -spec 'asHours'(t()) -> integer().
 'asHours'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_HOUR).
+    Ms div ?MS_PER_HOUR.
 
 -doc "Total whole days (Integer, truncated toward zero).".
 -spec 'asDays'(t()) -> integer().
 'asDays'(#{?BT_CLASS_TAG_KEY := 'Duration', millis := Ms}) ->
-    trunc_div(Ms, ?MS_PER_DAY).
+    Ms div ?MS_PER_DAY.
 
 -doc "Deprecated alias of `asDays/1` (BT-5090), kept for existing callers.".
 -spec 'totalDays'(t()) -> integer().
@@ -294,11 +294,6 @@ from_scaled(N, Scale, _Selector) when is_integer(N) ->
     make_duration(N * Scale);
 from_scaled(N, Scale, _Selector) when is_float(N) ->
     make_duration(round(N * Scale)).
-
-%% Integer division truncating toward zero (Erlang `div` already truncates
-%% toward zero for mixed-sign operands).
--spec trunc_div(integer(), pos_integer()) -> integer().
-trunc_div(A, B) -> A div B.
 
 -spec decompose(non_neg_integer()) ->
     {non_neg_integer(), 0..23, 0..59, 0..59, 0..999}.

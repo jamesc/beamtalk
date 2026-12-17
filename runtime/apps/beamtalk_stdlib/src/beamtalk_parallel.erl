@@ -360,13 +360,13 @@ gather_all(CallRef, Pending, PendingByRef, Deadline, Acc) ->
 
 -spec make_timeout_result() -> worker_result().
 make_timeout_result() ->
-    Error0 = beamtalk_error:new(timeout, 'Parallel'),
-    Error1 = beamtalk_error:with_selector(Error0, 'all:timeout:'),
-    Error2 = beamtalk_error:with_hint(
-        Error1,
+    Error = beamtalk_error:new(
+        timeout,
+        'Parallel',
+        'all:timeout:',
         <<"Increase the timeout, or make the block itself faster/cancellable">>
     ),
-    beamtalk_result:from_tagged_tuple({error, Error2}).
+    beamtalk_result:from_tagged_tuple({error, Error}).
 
 %%% ============================================================================
 %%% Internal — any:

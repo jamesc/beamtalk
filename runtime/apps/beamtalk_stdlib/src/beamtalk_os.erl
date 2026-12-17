@@ -126,14 +126,13 @@ collect(Port, Acc, Timer, Selector) ->
                 {ok, Valid} ->
                     beamtalk_primitive:string_from_binary(Valid);
                 {error, Offset} ->
-                    Error0 = beamtalk_error:new(parse_error, 'OS'),
-                    Error1 = beamtalk_error:with_selector(Error0, Selector),
-                    Error2 = beamtalk_error:with_details(Error1, #{offset => Offset}),
-                    Error3 = beamtalk_error:with_hint(
-                        Error2,
+                    Error = beamtalk_error:new(
+                        parse_error,
+                        'OS',
+                        Selector,
                         <<"Command output is not valid UTF-8; use Subprocess for byte output">>
                     ),
-                    beamtalk_error:raise(Error3)
+                    beamtalk_error:raise(beamtalk_error:with_details(Error, #{offset => Offset}))
             end;
         {timeout, Timer, os_run_timeout} ->
             port_close(Port),
@@ -165,14 +164,14 @@ flush_timer(Timer) ->
 
 -spec raise_timeout(atom()) -> no_return().
 raise_timeout(Selector) ->
-    Error0 = beamtalk_error:new(timeout, 'OS'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_hint(Error1, <<"Command exceeded time limit">>),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(
+        beamtalk_error:new(timeout, 'OS', Selector, <<"Command exceeded time limit">>)
+    ).
 
 -spec raise_output_too_large(atom()) -> no_return().
 raise_output_too_large(Selector) ->
-    Error0 = beamtalk_error:new(output_too_large, 'OS'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_hint(Error1, <<"Command output exceeded 10 MB limit">>),
-    beamtalk_error:raise(Error2).
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            output_too_large, 'OS', Selector, <<"Command output exceeded 10 MB limit">>
+        )
+    ).
