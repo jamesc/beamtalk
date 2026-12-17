@@ -34,7 +34,8 @@ Float alternative was rejected so deadline arithmetic stays exact.
 `beamtalk_erlang_proxy:native_call` names the Erlang function with
 `selector_to_function/1`: the first keyword of the Beamtalk selector. Operator selectors (`+`, `<`, …)
 are not valid Erlang function names, so the Beamtalk operators dispatch
-through named shims (`add`, `subtract`, `multiply`). The equality operators have no shim — codegen lowers them to the
+through named shims (`add`, `subtract`, `multiply`). The equality operators
+have no shim — codegen lowers them to the
 Erlang BIFs without dispatching (ADR 0002).
 """.
 

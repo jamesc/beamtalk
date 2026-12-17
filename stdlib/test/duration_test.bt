@@ -164,6 +164,13 @@ TestCase subclass: DurationTest
     // Comparison with non-Duration raises error
     @expect type
     self should: [(Duration seconds: 1) < 5] raise: #type_error
+    // `>` and `<=` derive from Comparable as `other < self`, `>=` as `(self < other) not` (BT-6404)
+    @expect type
+    self should: [(Duration seconds: 1) > 5] raise: #does_not_understand
+    @expect type
+    self should: [(Duration seconds: 1) <= 5] raise: #does_not_understand
+    @expect type
+    self should: [(Duration seconds: 1) >= 5] raise: #type_error
 
   // BT-2998: bare `new` used to build a tagged-but-empty map — a Duration
   // holds beamtalk_duration's millis, not a BT field, so there is nothing for

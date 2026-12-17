@@ -150,6 +150,18 @@ TestCase subclass: DateTimeTest
     self assert: (DateTime usesProtocol: #Comparable)
     self assert: (DateTime >> #between:and:) origin equals: #Comparable
 
+  // `>` and `<=` derive from Comparable as `other < self`, `>=` as `(self < other) not` (BT-6404)
+  testComparisonRejectsNonDateTimeArgument =>
+    d := DateTime year: 2026 month: 1 day: 1
+    @expect type
+    self should: [d < 5] raise: #type_error
+    @expect type
+    self should: [d > 5] raise: #does_not_understand
+    @expect type
+    self should: [d <= 5] raise: #does_not_understand
+    @expect type
+    self should: [d >= 5] raise: #type_error
+
   testErrorHandling =>
     // Invalid date raises error
     self
