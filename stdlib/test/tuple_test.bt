@@ -169,10 +169,10 @@ TestCase subclass: TupleTest
 
   testAtOutOfRangeRaises =>
     t := {#a, #b, #c}
-    self should: [t at: 0] raise: #does_not_understand
-    self should: [t at: 4] raise: #does_not_understand
-    self should: [self tupleAt: t index: 4] raise: #does_not_understand
-    self should: [(Tuple new) at: 1] raise: #does_not_understand
+    self should: [t at: 0] raise: #index_out_of_bounds
+    self should: [t at: 4] raise: #index_out_of_bounds
+    self should: [self tupleAt: t index: 4] raise: #index_out_of_bounds
+    self should: [(Tuple new) at: 1] raise: #index_out_of_bounds
 
   testAtNonIntegerRaises =>
     t := {#a, #b, #c}
