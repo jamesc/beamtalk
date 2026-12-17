@@ -7,18 +7,18 @@ terminate:	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	SupClass, '
 doesNotUnderstand:args:	runtime/apps/beamtalk_runtime/src/beamtalk_class_dispatch.erl	class_send(ClassPid, 'doesNotUnderstand:args:'
 printString	runtime/apps/beamtalk_runtime/src/beamtalk_dispatch.erl	invoke_resolved(PrintOwner, PrintModule, 'printString', []
 displayString	runtime/apps/beamtalk_runtime/src/beamtalk_tagged_map.erl	beamtalk_primitive:send(Map, 'displayString', [])
-handleInfo:	crates/beamtalk-codegen/src/core_erlang/gen_server/callbacks/messages.rs	info_dispatch_doc("handleI
+handleInfo:	crates/beamtalk-codegen/src/core_erlang/gen_server/callbacks/messages.rs	self.info_dispatch_doc("handleInfo:", "[Msg]", state_keys)
 onLinkedExit:reason:	crates/beamtalk-codegen/src/core_erlang/gen_server/callbacks/messages.rs	"onLinkedExit:reason:"
 asJson	runtime/apps/beamtalk_stdlib/src/beamtalk_json.erl	beamtalk_message_dispatch:send(Value, 'asJson', [])
 childSpecs	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childSpecs)
-strategy	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_init_config.erl	strategy must be #oneForOne
+strategy	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, strategy)
 maxRestarts	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_init_config.erl	read_config(Self, ClassName, maxRestarts)
 restartWindow	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_init_config.erl	read_config(Self, ClassName, restartWindow)
-childClass	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childClass
-maxChildren	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, maxC
-childShutdown	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, chil
+childClass	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childClass)
+maxChildren	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, maxChildren)
+childShutdown	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor.erl	read_config(Self, ClassName, childShutdown)
 supervisionSpec	runtime/apps/beamtalk_runtime/src/beamtalk_supervisor_spec.erl	class_send(ChildClassPid, 'supervisionSpec', [])
 equals:	runtime/apps/beamtalk_runtime/src/beamtalk_equality.erl	beamtalk_primitive:send(X, 'equals:', [Y])
-supervisionPolicy	crates/beamtalk-codegen/src/core_erlang/actor_codegen.rs	class_supervisionPolicy
+supervisionPolicy	crates/beamtalk-codegen/src/core_erlang/actor_codegen.rs	":'class_supervisionPolicy'(ClassSelf) in\n"
 secretState	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_STATE_SELECTOR: &str = "secretState"
 secretSelectors	crates/beamtalk-core/src/semantic_analysis/actor_secrets.rs	SECRET_SELECTORS_SELECTOR: &str = "secretSelectors"
