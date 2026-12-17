@@ -67,7 +67,6 @@ A use the table's protection forbids raises `access_denied`, never a raw
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 %% Class methods
--define(RECEIVER_HINT, <<"Receiver must be an Ets instance">>).
 
 -export([new/2, named/1, exists/1, newOrExisting/2]).
 -export([private/1, protected/1]).
@@ -288,9 +287,7 @@ at(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
             end
         end,
         stale
-    );
-at(_Self, _Key) ->
-    beamtalk_error:raise_type_error('Ets', 'at:', ?RECEIVER_HINT).
+    ).
 
 -doc """
 Insert or update a key-value pair. Returns nil.
@@ -317,9 +314,7 @@ insert(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Value) ->
             nil
         end,
         stale
-    );
-insert(_Self, _Key, _Value) ->
-    beamtalk_error:raise_type_error('Ets', 'at:put:', ?RECEIVER_HINT).
+    ).
 
 -doc "Look up a key; if absent, evaluate the block and return its result.".
 -spec lookupIfAbsent(t(), Key :: term(), Block :: function()) -> term().
@@ -331,16 +326,12 @@ lookupIfAbsent(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) wh
         [] -> call_block(Block, [], 'at:ifAbsent:')
     end;
 lookupIfAbsent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
-    beamtalk_error:raise_type_error('Ets', 'at:ifAbsent:', <<"Third argument must be a Block">>);
-lookupIfAbsent(_Self, _Key, _Block) ->
-    beamtalk_error:raise_type_error('Ets', 'at:ifAbsent:', ?RECEIVER_HINT).
+    beamtalk_error:raise_type_error('Ets', 'at:ifAbsent:', <<"Third argument must be a Block">>).
 
 -doc "Test whether a key exists in the table.".
 -spec includesKey(t(), Key :: term()) -> boolean().
 includesKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
-    guarded(TableName, 'includesKey:', fun() -> ets:member(TableName, Key) end, stale);
-includesKey(_Self, _Key) ->
-    beamtalk_error:raise_type_error('Ets', 'includesKey:', ?RECEIVER_HINT).
+    guarded(TableName, 'includesKey:', fun() -> ets:member(TableName, Key) end, stale).
 
 -doc "Remove the entry for key. Returns nil.".
 -spec removeKey(t(), Key :: term()) -> nil.
@@ -353,9 +344,7 @@ removeKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
             nil
         end,
         stale
-    );
-removeKey(_Self, _Key) ->
-    beamtalk_error:raise_type_error('Ets', 'removeKey:', ?RECEIVER_HINT).
+    ).
 
 -doc """
 Atomically remove the entry for Key and answer its value (`ets:take/2`); if
@@ -376,10 +365,6 @@ removeKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) when
 removeKey(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
     beamtalk_error:raise_type_error(
         'Ets', 'removeKey:ifAbsent:', <<"Second argument must be a Block">>
-    );
-removeKey(_Self, _Key, _Block) ->
-    beamtalk_error:raise_type_error(
-        'Ets', 'removeKey:ifAbsent:', ?RECEIVER_HINT
     ).
 
 -doc """
@@ -395,9 +380,7 @@ keys(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
         'keys',
         fun() -> lists:usort(ets:select(TableName, [{{'$1', '_'}, [], ['$1']}])) end,
         stale
-    );
-keys(_Self) ->
-    beamtalk_error:raise_type_error('Ets', 'keys', ?RECEIVER_HINT).
+    ).
 
 -doc """
 Return the number of entries in the table.
@@ -419,9 +402,7 @@ tableSize(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
                 undefined -> stale_table_error('size', TableName);
                 Size -> Size
             end
-    end;
-tableSize(_Self) ->
-    beamtalk_error:raise_type_error('Ets', 'size', ?RECEIVER_HINT).
+    end.
 
 -doc """
 Destroy the ETS table. Returns nil.
@@ -445,9 +426,7 @@ deleteTable(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
             nil
         end,
         stale
-    );
-deleteTable(_Self) ->
-    beamtalk_error:raise_type_error('Ets', 'delete', ?RECEIVER_HINT).
+    ).
 
 -doc """
 Marker read by `beamtalk_erlang_proxy:coerce_ffi_result/2`: results of this
@@ -475,9 +454,7 @@ removeAll(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
             nil
         end,
         stale
-    );
-removeAll(_Self) ->
-    beamtalk_error:raise_type_error('Ets', 'removeAll', ?RECEIVER_HINT).
+    ).
 
 -doc """
 Return all values as a List. A point-in-time `ets:tab2list/1` read: order is
@@ -486,9 +463,7 @@ one value per stored entry.
 """.
 -spec values(t()) -> list().
 values(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
-    [V || {_K, V} <- entries(TableName, 'values')];
-values(_Self) ->
-    beamtalk_error:raise_type_error('Ets', 'values', ?RECEIVER_HINT).
+    [V || {_K, V} <- entries(TableName, 'values')].
 
 -doc """
 Evaluate Block(Key, Value) for every entry of a snapshot taken up front, so
@@ -506,10 +481,6 @@ keysAndValuesDo(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Block) when
 keysAndValuesDo(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Block) ->
     beamtalk_error:raise_type_error(
         'Ets', 'keysAndValuesDo:', <<"Argument must be a two-argument Block">>
-    );
-keysAndValuesDo(_Self, _Block) ->
-    beamtalk_error:raise_type_error(
-        'Ets', 'keysAndValuesDo:', ?RECEIVER_HINT
     ).
 
 -doc """
@@ -518,11 +489,7 @@ tables, the last entry read for a key wins.
 """.
 -spec asDictionary(t()) -> map().
 asDictionary(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
-    maps:from_list(entries(TableName, 'asDictionary'));
-asDictionary(_Self) ->
-    beamtalk_error:raise_type_error(
-        'Ets', 'asDictionary', ?RECEIVER_HINT
-    ).
+    maps:from_list(entries(TableName, 'asDictionary')).
 
 -doc "If Key is present evaluate Block(Value) and answer its result, else nil.".
 -spec ifPresent(t(), Key :: term(), function()) -> term().
@@ -536,10 +503,6 @@ ifPresent(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) when
 ifPresent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
     beamtalk_error:raise_type_error(
         'Ets', 'at:ifPresent:', <<"Third argument must be a one-argument Block">>
-    );
-ifPresent(_Self, _Key, _Block) ->
-    beamtalk_error:raise_type_error(
-        'Ets', 'at:ifPresent:', ?RECEIVER_HINT
     ).
 
 -doc """
@@ -560,9 +523,7 @@ ifPresent(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _PresentBlock, _AbsentBlock) ->
         'Ets',
         'at:ifPresent:ifAbsent:',
         <<"Third argument must be a one-argument Block and fourth a zero-argument Block">>
-    );
-ifPresent(_Self, _Key, _PresentBlock, _AbsentBlock) ->
-    beamtalk_error:raise_type_error('Ets', 'at:ifPresent:ifAbsent:', ?RECEIVER_HINT).
+    ).
 
 -doc """
 Atomically add N to the integer stored at Key (missing key starts at 0) via
@@ -580,10 +541,6 @@ incrementAt(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, N) when is_i
 incrementAt(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _N) ->
     beamtalk_error:raise_type_error(
         'Ets', 'at:increment:', <<"Increment must be an Integer">>
-    );
-incrementAt(_Self, _Key, _N) ->
-    beamtalk_error:raise_type_error(
-        'Ets', 'at:increment:', ?RECEIVER_HINT
     ).
 
 -doc """
@@ -603,10 +560,6 @@ updateAt(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Block) when
 updateAt(#{?BT_CLASS_TAG_KEY := 'Ets'}, _Key, _Block) ->
     beamtalk_error:raise_type_error(
         'Ets', 'at:update:', <<"Second argument must be a one-argument Block">>
-    );
-updateAt(_Self, _Key, _Block) ->
-    beamtalk_error:raise_type_error(
-        'Ets', 'at:update:', ?RECEIVER_HINT
     ).
 
 -doc """

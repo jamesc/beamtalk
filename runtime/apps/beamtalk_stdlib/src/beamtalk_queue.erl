@@ -46,8 +46,6 @@ Queue objects are represented as tagged maps:
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 %% Class methods
--define(RECEIVER_HINT, <<"Receiver must be a Queue instance">>).
-
 -export(['new'/0]).
 
 %% Instance methods — no-colon forms used by the FFI proxy
@@ -80,9 +78,7 @@ O(1) amortised.
 """.
 -spec enqueue(t(), Elem :: term()) -> t().
 enqueue(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}, Elem) ->
-    make_queue(queue:in(Elem, Q));
-enqueue(_Self, _Elem) ->
-    beamtalk_error:raise_type_error('Queue', 'enqueue:', ?RECEIVER_HINT).
+    make_queue(queue:in(Elem, Q)).
 
 -doc """
 Remove and return the front element as `{Value, NewQueue}`.
@@ -97,9 +93,7 @@ dequeue(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
             empty_queue_error('dequeue');
         {{value, Value}, NewQ} ->
             {Value, make_queue(NewQ)}
-    end;
-dequeue(_Self) ->
-    beamtalk_error:raise_type_error('Queue', 'dequeue', ?RECEIVER_HINT).
+    end.
 
 -doc """
 Return the front element without removing it.
@@ -111,23 +105,17 @@ peek(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     case queue:peek(Q) of
         empty -> empty_queue_error('peek');
         {value, Value} -> Value
-    end;
-peek(_Self) ->
-    beamtalk_error:raise_type_error('Queue', 'peek', ?RECEIVER_HINT).
+    end.
 
 -doc "Return true if the queue contains no elements.".
 -spec isEmpty(t()) -> boolean().
 isEmpty(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
-    queue:is_empty(Q);
-isEmpty(_Self) ->
-    beamtalk_error:raise_type_error('Queue', 'isEmpty', ?RECEIVER_HINT).
+    queue:is_empty(Q).
 
 -doc "Return the number of elements in the queue.".
 -spec size(t()) -> non_neg_integer().
 size(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
-    queue:len(Q);
-size(_Self) ->
-    beamtalk_error:raise_type_error('Queue', 'size', ?RECEIVER_HINT).
+    queue:len(Q).
 
 -doc """
 Return `Queue(a, b, c)` with the elements in queue order (front first), the
@@ -137,9 +125,7 @@ same style as List, Set and Bag.
 printString(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     beamtalk_primitive:string_from_binary(
         beamtalk_primitive:print_collection(<<"Queue">>, queue:to_list(Q))
-    );
-printString(_Self) ->
-    beamtalk_error:raise_type_error('Queue', 'printString', ?RECEIVER_HINT).
+    ).
 
 %%% ============================================================================
 %%% Internal Helpers

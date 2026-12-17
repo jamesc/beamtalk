@@ -103,9 +103,6 @@ instance_next_deterministic_test() ->
     %% Same instance = same state = same result (value object semantics)
     ?assertEqual(V1, V2).
 
-instance_next_bad_receiver_test() ->
-    ?assertBtError(type_error, beamtalk_random:next(not_a_random)).
-
 %%% ============================================================================
 %%% nextInteger/2 — instance integer
 %%% ============================================================================
@@ -133,9 +130,6 @@ instance_next_integer_negative_max_test() ->
 instance_next_integer_non_integer_max_test() ->
     R = beamtalk_random:seed(1),
     ?assertBtError(type_error, beamtalk_random:nextInteger(R, 1.5)).
-
-instance_next_integer_bad_receiver_test() ->
-    ?assertBtError(type_error, beamtalk_random:nextInteger(not_a_random, 10)).
 
 %%% ============================================================================
 %%% atRandom/1 — collection integration

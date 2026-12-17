@@ -18,42 +18,60 @@ Tests string operations: indexing, slicing, searching, casing, and trimming.
 %%% ============================================================================
 
 at_first_char_test() ->
-    ?assertEqual({beamtalk_string, <<"h">>}, beamtalk_string:at(<<"hello">>, 1)).
+    ?assertEqual({beamtalk_string, <<"h">>}, beamtalk_string:at({beamtalk_string, <<"hello">>}, 1)).
 
 at_last_char_test() ->
-    ?assertEqual({beamtalk_string, <<"o">>}, beamtalk_string:at(<<"hello">>, 5)).
+    ?assertEqual({beamtalk_string, <<"o">>}, beamtalk_string:at({beamtalk_string, <<"hello">>}, 5)).
 
 at_middle_char_test() ->
-    ?assertEqual({beamtalk_string, <<"l">>}, beamtalk_string:at(<<"hello">>, 3)).
+    ?assertEqual({beamtalk_string, <<"l">>}, beamtalk_string:at({beamtalk_string, <<"hello">>}, 3)).
 
 at_utf8_grapheme_test() ->
-    ?assertEqual({beamtalk_string, <<"\x{E9}"/utf8>>}, beamtalk_string:at(<<"caf\x{E9}"/utf8>>, 4)).
+    ?assertEqual(
+        {beamtalk_string, <<"\x{E9}"/utf8>>},
+        beamtalk_string:at({beamtalk_string, <<"caf\x{E9}"/utf8>>}, 4)
+    ).
 
 at_emoji_test() ->
     ?assertEqual(
-        {beamtalk_string, <<"\x{1F44B}"/utf8>>}, beamtalk_string:at(<<"hi\x{1F44B}"/utf8>>, 3)
+        {beamtalk_string, <<"\x{1F44B}"/utf8>>},
+        beamtalk_string:at({beamtalk_string, <<"hi\x{1F44B}"/utf8>>}, 3)
     ).
 
 at_out_of_bounds_test() ->
-    ?assertBtError(index_out_of_bounds, 'String', 'at:', beamtalk_string:at(<<"hi">>, 10)).
+    ?assertBtError(
+        index_out_of_bounds, 'String', 'at:', beamtalk_string:at({beamtalk_string, <<"hi">>}, 10)
+    ).
 
 at_zero_index_test() ->
-    ?assertBtError(index_out_of_bounds, 'String', 'at:', beamtalk_string:at(<<"hi">>, 0)).
+    ?assertBtError(
+        index_out_of_bounds, 'String', 'at:', beamtalk_string:at({beamtalk_string, <<"hi">>}, 0)
+    ).
 
 at_negative_index_test() ->
-    ?assertBtError(index_out_of_bounds, 'String', 'at:', beamtalk_string:at(<<"hi">>, -1)).
+    ?assertBtError(
+        index_out_of_bounds, 'String', 'at:', beamtalk_string:at({beamtalk_string, <<"hi">>}, -1)
+    ).
 
 %% Indexing an *empty* String is `empty_collection`, matching
 %% `List at:`; an index below 1 stays `index_out_of_bounds` even when empty,
 %% since it is malformed either way.
 at_empty_string_test() ->
     ?assertBtErrorTagged(
-        'RuntimeError', empty_collection, 'String', 'at:', beamtalk_string:at(<<>>, 1)
+        'RuntimeError',
+        empty_collection,
+        'String',
+        'at:',
+        beamtalk_string:at({beamtalk_string, <<>>}, 1)
     ).
 
 at_empty_string_zero_index_test() ->
     ?assertBtErrorTagged(
-        'RuntimeError', index_out_of_bounds, 'String', 'at:', beamtalk_string:at(<<>>, 0)
+        'RuntimeError',
+        index_out_of_bounds,
+        'String',
+        'at:',
+        beamtalk_string:at({beamtalk_string, <<>>}, 0)
     ).
 
 %%% ============================================================================
@@ -64,35 +82,50 @@ at_empty_string_zero_index_test() ->
 %%% ============================================================================
 
 first_returns_first_grapheme_test() ->
-    ?assertEqual({beamtalk_string, <<"h">>}, beamtalk_string:first(<<"hello">>)).
+    ?assertEqual({beamtalk_string, <<"h">>}, beamtalk_string:first({beamtalk_string, <<"hello">>})).
 
 last_returns_last_grapheme_test() ->
-    ?assertEqual({beamtalk_string, <<"o">>}, beamtalk_string:last(<<"hello">>)).
+    ?assertEqual({beamtalk_string, <<"o">>}, beamtalk_string:last({beamtalk_string, <<"hello">>})).
 
 first_single_character_test() ->
-    ?assertEqual({beamtalk_string, <<"x">>}, beamtalk_string:first(<<"x">>)),
-    ?assertEqual({beamtalk_string, <<"x">>}, beamtalk_string:last(<<"x">>)).
+    ?assertEqual({beamtalk_string, <<"x">>}, beamtalk_string:first({beamtalk_string, <<"x">>})),
+    ?assertEqual({beamtalk_string, <<"x">>}, beamtalk_string:last({beamtalk_string, <<"x">>})).
 
 %% Grapheme-aware, not byte-aware: these are multi-byte in UTF-8.
 first_utf8_grapheme_test() ->
-    ?assertEqual({beamtalk_string, <<"\x{FC}"/utf8>>}, beamtalk_string:first(<<"\x{FC}ber"/utf8>>)).
+    ?assertEqual(
+        {beamtalk_string, <<"\x{FC}"/utf8>>},
+        beamtalk_string:first({beamtalk_string, <<"\x{FC}ber"/utf8>>})
+    ).
 
 last_utf8_grapheme_test() ->
-    ?assertEqual({beamtalk_string, <<"\x{E9}"/utf8>>}, beamtalk_string:last(<<"caf\x{E9}"/utf8>>)).
+    ?assertEqual(
+        {beamtalk_string, <<"\x{E9}"/utf8>>},
+        beamtalk_string:last({beamtalk_string, <<"caf\x{E9}"/utf8>>})
+    ).
 
 last_emoji_test() ->
     ?assertEqual(
-        {beamtalk_string, <<"\x{1F44B}"/utf8>>}, beamtalk_string:last(<<"hi\x{1F44B}"/utf8>>)
+        {beamtalk_string, <<"\x{1F44B}"/utf8>>},
+        beamtalk_string:last({beamtalk_string, <<"hi\x{1F44B}"/utf8>>})
     ).
 
 first_empty_string_test() ->
     ?assertBtErrorTagged(
-        'RuntimeError', empty_collection, 'String', 'first', beamtalk_string:first(<<>>)
+        'RuntimeError',
+        empty_collection,
+        'String',
+        'first',
+        beamtalk_string:first({beamtalk_string, <<>>})
     ).
 
 last_empty_string_test() ->
     ?assertBtErrorTagged(
-        'RuntimeError', empty_collection, 'String', 'last', beamtalk_string:last(<<>>)
+        'RuntimeError',
+        empty_collection,
+        'String',
+        'last',
+        beamtalk_string:last({beamtalk_string, <<>>})
     ).
 
 %%% ============================================================================
@@ -101,35 +134,49 @@ last_empty_string_test() ->
 
 ascii_lowercase_test() ->
     ?assertEqual(
-        {beamtalk_string, <<"content-type">>}, beamtalk_string:ascii_lowercase(<<"Content-TYPE">>)
+        {beamtalk_string, <<"content-type">>},
+        beamtalk_string:ascii_lowercase({beamtalk_string, <<"Content-TYPE">>})
     ),
     ?assertEqual(
-        {beamtalk_string, <<"abc xyz 123">>}, beamtalk_string:ascii_lowercase(<<"ABC XYZ 123">>)
+        {beamtalk_string, <<"abc xyz 123">>},
+        beamtalk_string:ascii_lowercase({beamtalk_string, <<"ABC XYZ 123">>})
     ),
-    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:ascii_lowercase(<<>>)),
-    ?assertEqual({beamtalk_string, <<"already">>}, beamtalk_string:ascii_lowercase(<<"already">>)).
+    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:ascii_lowercase({beamtalk_string, <<>>})),
+    ?assertEqual(
+        {beamtalk_string, <<"already">>},
+        beamtalk_string:ascii_lowercase({beamtalk_string, <<"already">>})
+    ).
 
 ascii_lowercase_non_ascii_untouched_test() ->
     ?assertEqual(
         {beamtalk_string, unicode:characters_to_binary([$a, 16#C9, $b, 16#130])},
-        beamtalk_string:ascii_lowercase(unicode:characters_to_binary([$A, 16#C9, $B, 16#130]))
+        beamtalk_string:ascii_lowercase(
+            {beamtalk_string, unicode:characters_to_binary([$A, 16#C9, $B, 16#130])}
+        )
     ).
 
 capitalize_lowercase_test() ->
-    ?assertEqual({beamtalk_string, <<"Hello">>}, beamtalk_string:capitalize(<<"hello">>)).
+    ?assertEqual(
+        {beamtalk_string, <<"Hello">>}, beamtalk_string:capitalize({beamtalk_string, <<"hello">>})
+    ).
 
 capitalize_already_upper_test() ->
-    ?assertEqual({beamtalk_string, <<"Hello">>}, beamtalk_string:capitalize(<<"Hello">>)).
+    ?assertEqual(
+        {beamtalk_string, <<"Hello">>}, beamtalk_string:capitalize({beamtalk_string, <<"Hello">>})
+    ).
 
 capitalize_empty_test() ->
-    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:capitalize(<<>>)).
+    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:capitalize({beamtalk_string, <<>>})).
 
 capitalize_single_char_test() ->
-    ?assertEqual({beamtalk_string, <<"A">>}, beamtalk_string:capitalize(<<"a">>)).
+    ?assertEqual(
+        {beamtalk_string, <<"A">>}, beamtalk_string:capitalize({beamtalk_string, <<"a">>})
+    ).
 
 capitalize_utf8_test() ->
     ?assertEqual(
-        {beamtalk_string, <<"\x{DC}ber"/utf8>>}, beamtalk_string:capitalize(<<"\x{FC}ber"/utf8>>)
+        {beamtalk_string, <<"\x{DC}ber"/utf8>>},
+        beamtalk_string:capitalize({beamtalk_string, <<"\x{FC}ber"/utf8>>})
     ).
 
 %%% ============================================================================
@@ -137,17 +184,20 @@ capitalize_utf8_test() ->
 %%% ============================================================================
 
 reverse_simple_test() ->
-    ?assertEqual({beamtalk_string, <<"olleh">>}, beamtalk_string:reverse(<<"hello">>)).
+    ?assertEqual(
+        {beamtalk_string, <<"olleh">>}, beamtalk_string:reverse({beamtalk_string, <<"hello">>})
+    ).
 
 reverse_empty_test() ->
-    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:reverse(<<>>)).
+    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:reverse({beamtalk_string, <<>>})).
 
 reverse_single_char_test() ->
-    ?assertEqual({beamtalk_string, <<"a">>}, beamtalk_string:reverse(<<"a">>)).
+    ?assertEqual({beamtalk_string, <<"a">>}, beamtalk_string:reverse({beamtalk_string, <<"a">>})).
 
 reverse_utf8_test() ->
     ?assertEqual(
-        {beamtalk_string, <<"\x{E9}fac"/utf8>>}, beamtalk_string:reverse(<<"caf\x{E9}"/utf8>>)
+        {beamtalk_string, <<"\x{E9}fac"/utf8>>},
+        beamtalk_string:reverse({beamtalk_string, <<"caf\x{E9}"/utf8>>})
     ).
 
 %%% ============================================================================
@@ -155,16 +205,16 @@ reverse_utf8_test() ->
 %%% ============================================================================
 
 includes_found_test() ->
-    ?assertEqual(true, beamtalk_string:includes(<<"hello">>, <<"ell">>)).
+    ?assertEqual(true, beamtalk_string:includes({beamtalk_string, <<"hello">>}, <<"ell">>)).
 
 includes_not_found_test() ->
-    ?assertEqual(false, beamtalk_string:includes(<<"hello">>, <<"xyz">>)).
+    ?assertEqual(false, beamtalk_string:includes({beamtalk_string, <<"hello">>}, <<"xyz">>)).
 
 includes_empty_substr_test() ->
-    ?assertEqual(true, beamtalk_string:includes(<<"hello">>, <<>>)).
+    ?assertEqual(true, beamtalk_string:includes({beamtalk_string, <<"hello">>}, <<>>)).
 
 includes_full_match_test() ->
-    ?assertEqual(true, beamtalk_string:includes(<<"hello">>, <<"hello">>)).
+    ?assertEqual(true, beamtalk_string:includes({beamtalk_string, <<"hello">>}, <<"hello">>)).
 
 %%% ============================================================================
 %%% starts_with/2
@@ -180,11 +230,11 @@ table(Group, Fun, Cases) ->
 
 starts_with_test_() ->
     table("starts_with", starts_with, [
-        {"true", true, [<<"hello">>, <<"hel">>]},
-        {"false", false, [<<"hello">>, <<"world">>]},
-        {"empty prefix", true, [<<"hello">>, <<>>]},
-        {"full string", true, [<<"hello">>, <<"hello">>]},
-        {"longer prefix", false, [<<"hi">>, <<"hello">>]}
+        {"true", true, [{beamtalk_string, <<"hello">>}, <<"hel">>]},
+        {"false", false, [{beamtalk_string, <<"hello">>}, <<"world">>]},
+        {"empty prefix", true, [{beamtalk_string, <<"hello">>}, <<>>]},
+        {"full string", true, [{beamtalk_string, <<"hello">>}, <<"hello">>]},
+        {"longer prefix", false, [{beamtalk_string, <<"hi">>}, <<"hello">>]}
     ]).
 
 %%% ============================================================================
@@ -193,11 +243,11 @@ starts_with_test_() ->
 
 ends_with_test_() ->
     table("ends_with", ends_with, [
-        {"true", true, [<<"hello">>, <<"llo">>]},
-        {"false", false, [<<"hello">>, <<"world">>]},
-        {"empty suffix", true, [<<"hello">>, <<>>]},
-        {"full string", true, [<<"hello">>, <<"hello">>]},
-        {"longer suffix", false, [<<"hi">>, <<"hello">>]}
+        {"true", true, [{beamtalk_string, <<"hello">>}, <<"llo">>]},
+        {"false", false, [{beamtalk_string, <<"hello">>}, <<"world">>]},
+        {"empty suffix", true, [{beamtalk_string, <<"hello">>}, <<>>]},
+        {"full string", true, [{beamtalk_string, <<"hello">>}, <<"hello">>]},
+        {"longer suffix", false, [{beamtalk_string, <<"hi">>}, <<"hello">>]}
     ]).
 
 %%% ============================================================================
@@ -205,20 +255,20 @@ ends_with_test_() ->
 %%% ============================================================================
 
 index_of_found_test() ->
-    ?assertEqual(1, beamtalk_string:index_of(<<"hello">>, <<"h">>)).
+    ?assertEqual(1, beamtalk_string:index_of({beamtalk_string, <<"hello">>}, <<"h">>)).
 
 index_of_middle_test() ->
-    ?assertEqual(3, beamtalk_string:index_of(<<"hello">>, <<"ll">>)).
+    ?assertEqual(3, beamtalk_string:index_of({beamtalk_string, <<"hello">>}, <<"ll">>)).
 
 index_of_not_found_test() ->
-    ?assertEqual(nil, beamtalk_string:index_of(<<"hello">>, <<"xyz">>)).
+    ?assertEqual(nil, beamtalk_string:index_of({beamtalk_string, <<"hello">>}, <<"xyz">>)).
 
 index_of_empty_substr_test() ->
-    ?assertEqual(nil, beamtalk_string:index_of(<<"hello">>, <<>>)).
+    ?assertEqual(nil, beamtalk_string:index_of({beamtalk_string, <<"hello">>}, <<>>)).
 
 index_of_utf8_test() ->
     %% "caf\x{E9}" (U+00E9) - 'f' is at grapheme position 3
-    ?assertEqual(3, beamtalk_string:index_of(<<"caf\x{E9}"/utf8>>, <<"f">>)).
+    ?assertEqual(3, beamtalk_string:index_of({beamtalk_string, <<"caf\x{E9}"/utf8>>}, <<"f">>)).
 
 %%% ============================================================================
 %%% split_on/2
@@ -227,25 +277,25 @@ index_of_utf8_test() ->
 split_on_comma_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}],
-        beamtalk_string:split_on(<<"a,b,c">>, <<",">>)
+        beamtalk_string:split_on({beamtalk_string, <<"a,b,c">>}, <<",">>)
     ).
 
 split_on_no_match_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"hello">>}],
-        beamtalk_string:split_on(<<"hello">>, <<",">>)
+        beamtalk_string:split_on({beamtalk_string, <<"hello">>}, <<",">>)
     ).
 
 split_on_multi_char_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}],
-        beamtalk_string:split_on(<<"a::b">>, <<"::">>)
+        beamtalk_string:split_on({beamtalk_string, <<"a::b">>}, <<"::">>)
     ).
 
 split_on_empty_pattern_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"hello">>}],
-        beamtalk_string:split_on(<<"hello">>, <<>>)
+        beamtalk_string:split_on({beamtalk_string, <<"hello">>}, <<>>)
     ).
 
 %%% ============================================================================
@@ -253,15 +303,21 @@ split_on_empty_pattern_test() ->
 %%% ============================================================================
 
 repeat_test() ->
-    ?assertEqual({beamtalk_string, <<"abcabcabc">>}, beamtalk_string:repeat(<<"abc">>, 3)).
+    ?assertEqual(
+        {beamtalk_string, <<"abcabcabc">>}, beamtalk_string:repeat({beamtalk_string, <<"abc">>}, 3)
+    ).
 
 repeat_zero_test() ->
-    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:repeat(<<"abc">>, 0)).
+    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:repeat({beamtalk_string, <<"abc">>}, 0)).
 
 repeat_negative_count_is_argument_error_test() ->
     %% BT-6390: a negative count is a bad argument, not "Expected a String".
     ?assertBtErrorHintContains(
-        invalid_argument, 'String', 'repeat:', <<"negative">>, beamtalk_string:repeat(<<"a">>, -1)
+        invalid_argument,
+        'String',
+        'repeat:',
+        <<"negative">>,
+        beamtalk_string:repeat({beamtalk_string, <<"a">>}, -1)
     ),
     ?assertBtErrorHintContains(
         invalid_argument,
@@ -272,10 +328,14 @@ repeat_negative_count_is_argument_error_test() ->
     ).
 
 repeat_non_integer_count_still_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'repeat:', beamtalk_string:repeat(<<"a">>, <<"x">>)).
+    ?assertBtError(
+        type_error, 'String', 'repeat:', beamtalk_string:repeat({beamtalk_string, <<"a">>}, <<"x">>)
+    ).
 
 repeat_one_test() ->
-    ?assertEqual({beamtalk_string, <<"abc">>}, beamtalk_string:repeat(<<"abc">>, 1)).
+    ?assertEqual(
+        {beamtalk_string, <<"abc">>}, beamtalk_string:repeat({beamtalk_string, <<"abc">>}, 1)
+    ).
 
 %%% ============================================================================
 %%% as_charlist/1 (BT-4380: code points, not UTF-8 bytes)
@@ -303,15 +363,6 @@ as_charlist_invalid_utf8_test() ->
         beamtalk_string:as_charlist({beamtalk_string, <<255, 254>>})
     ).
 
-as_charlist_bare_binary_test() ->
-    %% Direct Erlang callers only (BT-4382): valid UTF-8 reads as code points,
-    %% and invalid UTF-8 names Binary, not String.
-    ?assertEqual([233], beamtalk_string:as_charlist(<<"\x{E9}"/utf8>>)),
-    ?assertBtError(type_error, 'Binary', asCharlist, beamtalk_string:as_charlist(<<255, 254>>)).
-
-as_charlist_non_string_test() ->
-    ?assertBtError(type_error, _, asCharlist, beamtalk_string:as_charlist(42)).
-
 %%% ============================================================================
 %%% as_list/1
 %%% ============================================================================
@@ -325,11 +376,11 @@ as_list_simple_test() ->
             {beamtalk_string, <<"l">>},
             {beamtalk_string, <<"o">>}
         ],
-        beamtalk_string:as_list(<<"hello">>)
+        beamtalk_string:as_list({beamtalk_string, <<"hello">>})
     ).
 
 as_list_empty_test() ->
-    ?assertEqual([], beamtalk_string:as_list(<<>>)).
+    ?assertEqual([], beamtalk_string:as_list({beamtalk_string, <<>>})).
 
 as_list_utf8_test() ->
     ?assertEqual(
@@ -339,7 +390,7 @@ as_list_utf8_test() ->
             {beamtalk_string, <<"f">>},
             {beamtalk_string, <<"\x{E9}"/utf8>>}
         ],
-        beamtalk_string:as_list(<<"caf\x{E9}"/utf8>>)
+        beamtalk_string:as_list({beamtalk_string, <<"caf\x{E9}"/utf8>>})
     ).
 
 %%% ============================================================================
@@ -347,12 +398,12 @@ as_list_utf8_test() ->
 %%% ============================================================================
 
 each_returns_nil_test() ->
-    ?assertEqual(nil, beamtalk_string:each(<<"hi">>, fun(_) -> ok end)).
+    ?assertEqual(nil, beamtalk_string:each({beamtalk_string, <<"hi">>}, fun(_) -> ok end)).
 
 each_calls_block_test() ->
     Ref = make_ref(),
     Self = self(),
-    beamtalk_string:each(<<"ab">>, fun(G) -> Self ! {Ref, G} end),
+    beamtalk_string:each({beamtalk_string, <<"ab">>}, fun(G) -> Self ! {Ref, G} end),
     ?assertEqual(
         {beamtalk_string, <<"a">>},
         receive
@@ -376,7 +427,7 @@ collect_uppercase_test() ->
     ?assertEqual(
         {beamtalk_string, <<"HI">>},
         beamtalk_string:collect(
-            <<"hi">>,
+            {beamtalk_string, <<"hi">>},
             fun({beamtalk_string, G}) ->
                 beamtalk_primitive:string_from_binary(
                     unicode:characters_to_binary(string:uppercase(G))
@@ -386,10 +437,15 @@ collect_uppercase_test() ->
     ).
 
 collect_identity_test() ->
-    ?assertEqual({beamtalk_string, <<"abc">>}, beamtalk_string:collect(<<"abc">>, fun(X) -> X end)).
+    ?assertEqual(
+        {beamtalk_string, <<"abc">>},
+        beamtalk_string:collect({beamtalk_string, <<"abc">>}, fun(X) -> X end)
+    ).
 
 collect_empty_test() ->
-    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:collect(<<>>, fun(X) -> X end)).
+    ?assertEqual(
+        {beamtalk_string, <<>>}, beamtalk_string:collect({beamtalk_string, <<>>}, fun(X) -> X end)
+    ).
 
 %%% ============================================================================
 %%% select/2
@@ -407,7 +463,7 @@ select_vowels_test() ->
     ?assertEqual(
         {beamtalk_string, <<"eoo">>},
         beamtalk_string:select(
-            <<"hello world">>,
+            {beamtalk_string, <<"hello world">>},
             fun(G) -> lists:member(G, Vowels) end
         )
     ).
@@ -415,13 +471,13 @@ select_vowels_test() ->
 select_all_test() ->
     ?assertEqual(
         {beamtalk_string, <<"hi">>},
-        beamtalk_string:select(<<"hi">>, fun(_) -> true end)
+        beamtalk_string:select({beamtalk_string, <<"hi">>}, fun(_) -> true end)
     ).
 
 select_none_test() ->
     ?assertEqual(
         {beamtalk_string, <<>>},
-        beamtalk_string:select(<<"hi">>, fun(_) -> false end)
+        beamtalk_string:select({beamtalk_string, <<"hi">>}, fun(_) -> false end)
     ).
 
 %%% ============================================================================
@@ -440,7 +496,7 @@ reject_vowels_test() ->
     ?assertEqual(
         {beamtalk_string, <<"hll wrld">>},
         beamtalk_string:reject(
-            <<"hello world">>,
+            {beamtalk_string, <<"hello world">>},
             fun(G) -> lists:member(G, Vowels) end
         )
     ).
@@ -448,17 +504,19 @@ reject_vowels_test() ->
 reject_none_test() ->
     ?assertEqual(
         {beamtalk_string, <<"hi">>},
-        beamtalk_string:reject(<<"hi">>, fun(_) -> false end)
+        beamtalk_string:reject({beamtalk_string, <<"hi">>}, fun(_) -> false end)
     ).
 
 reject_all_test() ->
     ?assertEqual(
         {beamtalk_string, <<>>},
-        beamtalk_string:reject(<<"hi">>, fun(_) -> true end)
+        beamtalk_string:reject({beamtalk_string, <<"hi">>}, fun(_) -> true end)
     ).
 
 reject_empty_test() ->
-    ?assertEqual({beamtalk_string, <<>>}, beamtalk_string:reject(<<>>, fun(_) -> true end)).
+    ?assertEqual(
+        {beamtalk_string, <<>>}, beamtalk_string:reject({beamtalk_string, <<>>}, fun(_) -> true end)
+    ).
 
 %%% ============================================================================
 %%% lines/1
@@ -467,31 +525,31 @@ reject_empty_test() ->
 lines_newline_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}],
-        beamtalk_string:lines(<<"a\nb\nc">>)
+        beamtalk_string:lines({beamtalk_string, <<"a\nb\nc">>})
     ).
 
 lines_crlf_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}],
-        beamtalk_string:lines(<<"a\r\nb">>)
+        beamtalk_string:lines({beamtalk_string, <<"a\r\nb">>})
     ).
 
 lines_mixed_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}],
-        beamtalk_string:lines(<<"a\r\nb\nc">>)
+        beamtalk_string:lines({beamtalk_string, <<"a\r\nb\nc">>})
     ).
 
 lines_single_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"hello">>}],
-        beamtalk_string:lines(<<"hello">>)
+        beamtalk_string:lines({beamtalk_string, <<"hello">>})
     ).
 
 lines_empty_test() ->
     ?assertEqual(
         [{beamtalk_string, <<>>}],
-        beamtalk_string:lines(<<>>)
+        beamtalk_string:lines({beamtalk_string, <<>>})
     ).
 
 %%% ============================================================================
@@ -501,14 +559,16 @@ lines_empty_test() ->
 words_test_() ->
     table("words", words, [
         {"basic", [{beamtalk_string, <<"hello">>}, {beamtalk_string, <<"world">>}], [
-            <<"hello world">>
+            {beamtalk_string, <<"hello world">>}
         ]},
         {"extra spaces", [{beamtalk_string, <<"hello">>}, {beamtalk_string, <<"world">>}], [
-            <<"  hello   world  ">>
+            {beamtalk_string, <<"  hello   world  ">>}
         ]},
-        {"tabs", [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}], [<<"a\tb">>]},
-        {"single", [{beamtalk_string, <<"hello">>}], [<<"hello">>]},
-        {"empty", [], [<<>>]}
+        {"tabs", [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}], [
+            {beamtalk_string, <<"a\tb">>}
+        ]},
+        {"single", [{beamtalk_string, <<"hello">>}], [{beamtalk_string, <<"hello">>}]},
+        {"empty", [], [{beamtalk_string, <<>>}]}
     ]).
 
 %%% ============================================================================
@@ -517,12 +577,12 @@ words_test_() ->
 
 take_test_() ->
     table("take", take, [
-        {"basic", {beamtalk_string, <<"hel">>}, [<<"hello">>, 3]},
-        {"more than length", {beamtalk_string, <<"hello">>}, [<<"hello">>, 10]},
-        {"zero", {beamtalk_string, <<>>}, [<<"hello">>, 0]},
-        {"negative", {beamtalk_string, <<>>}, [<<"hello">>, -1]},
+        {"basic", {beamtalk_string, <<"hel">>}, [{beamtalk_string, <<"hello">>}, 3]},
+        {"more than length", {beamtalk_string, <<"hello">>}, [{beamtalk_string, <<"hello">>}, 10]},
+        {"zero", {beamtalk_string, <<>>}, [{beamtalk_string, <<"hello">>}, 0]},
+        {"negative", {beamtalk_string, <<>>}, [{beamtalk_string, <<"hello">>}, -1]},
         {"utf8", {beamtalk_string, unicode:characters_to_binary("h\x{E9}")}, [
-            unicode:characters_to_binary("h\x{E9}llo"), 2
+            {beamtalk_string, unicode:characters_to_binary("h\x{E9}llo")}, 2
         ]}
     ]).
 
@@ -532,11 +592,13 @@ take_test_() ->
 
 drop_test_() ->
     table("drop", drop, [
-        {"basic", {beamtalk_string, <<"llo">>}, [<<"hello">>, 2]},
-        {"more than length", {beamtalk_string, <<>>}, [<<"hello">>, 10]},
-        {"zero", {beamtalk_string, <<"hello">>}, [<<"hello">>, 0]},
-        {"negative", {beamtalk_string, <<"hello">>}, [<<"hello">>, -1]},
-        {"utf8", {beamtalk_string, <<"llo">>}, [unicode:characters_to_binary("h\x{E9}llo"), 2]}
+        {"basic", {beamtalk_string, <<"llo">>}, [{beamtalk_string, <<"hello">>}, 2]},
+        {"more than length", {beamtalk_string, <<>>}, [{beamtalk_string, <<"hello">>}, 10]},
+        {"zero", {beamtalk_string, <<"hello">>}, [{beamtalk_string, <<"hello">>}, 0]},
+        {"negative", {beamtalk_string, <<"hello">>}, [{beamtalk_string, <<"hello">>}, -1]},
+        {"utf8", {beamtalk_string, <<"llo">>}, [
+            {beamtalk_string, unicode:characters_to_binary("h\x{E9}llo")}, 2
+        ]}
     ]).
 
 %%% ============================================================================
@@ -544,22 +606,20 @@ drop_test_() ->
 %%% ============================================================================
 
 is_empty_test() ->
-    ?assertEqual(true, beamtalk_string:is_empty(<<>>)),
     ?assertEqual(true, beamtalk_string:is_empty({beamtalk_string, <<>>})),
-    ?assertEqual(false, beamtalk_string:is_empty(<<"a">>)),
     ?assertEqual(false, beamtalk_string:is_empty({beamtalk_string, <<"a">>})).
 
 is_not_empty_test() ->
-    ?assertEqual(false, beamtalk_string:is_not_empty(<<>>)),
-    ?assertEqual(true, beamtalk_string:is_not_empty(<<"é"/utf8>>)).
+    ?assertEqual(false, beamtalk_string:is_not_empty({beamtalk_string, <<>>})),
+    ?assertEqual(true, beamtalk_string:is_not_empty({beamtalk_string, <<"é"/utf8>>})).
 
 is_blank_test_() ->
     table("is_blank", is_blank, [
-        {"empty", true, [<<>>]},
-        {"spaces", true, [<<"   ">>]},
-        {"tab and newline", true, [<<"\t\n">>]},
-        {"content", false, [<<"hello">>]},
-        {"mixed", false, [<<"  hi  ">>]}
+        {"empty", true, [{beamtalk_string, <<>>}]},
+        {"spaces", true, [{beamtalk_string, <<"   ">>}]},
+        {"tab and newline", true, [{beamtalk_string, <<"\t\n">>}]},
+        {"content", false, [{beamtalk_string, <<"hello">>}]},
+        {"mixed", false, [{beamtalk_string, <<"  hi  ">>}]}
     ]).
 
 %%% ============================================================================
@@ -567,35 +627,35 @@ is_blank_test_() ->
 %%% ============================================================================
 
 is_digit_all_digits_test() ->
-    ?assertEqual(true, beamtalk_string:is_digit(<<"12345">>)).
+    ?assertEqual(true, beamtalk_string:is_digit({beamtalk_string, <<"12345">>})).
 
 is_digit_mixed_test() ->
-    ?assertEqual(false, beamtalk_string:is_digit(<<"12a">>)).
+    ?assertEqual(false, beamtalk_string:is_digit({beamtalk_string, <<"12a">>})).
 
 is_digit_empty_test() ->
-    ?assertEqual(false, beamtalk_string:is_digit(<<>>)).
+    ?assertEqual(false, beamtalk_string:is_digit({beamtalk_string, <<>>})).
 
 is_digit_alpha_test() ->
-    ?assertEqual(false, beamtalk_string:is_digit(<<"abc">>)).
+    ?assertEqual(false, beamtalk_string:is_digit({beamtalk_string, <<"abc">>})).
 
 %%% ============================================================================
 %%% is_alpha/1
 %%% ============================================================================
 
 is_alpha_lowercase_test() ->
-    ?assertEqual(true, beamtalk_string:is_alpha(<<"hello">>)).
+    ?assertEqual(true, beamtalk_string:is_alpha({beamtalk_string, <<"hello">>})).
 
 is_alpha_uppercase_test() ->
-    ?assertEqual(true, beamtalk_string:is_alpha(<<"HELLO">>)).
+    ?assertEqual(true, beamtalk_string:is_alpha({beamtalk_string, <<"HELLO">>})).
 
 is_alpha_mixed_case_test() ->
-    ?assertEqual(true, beamtalk_string:is_alpha(<<"Hello">>)).
+    ?assertEqual(true, beamtalk_string:is_alpha({beamtalk_string, <<"Hello">>})).
 
 is_alpha_with_digits_test() ->
-    ?assertEqual(false, beamtalk_string:is_alpha(<<"hello1">>)).
+    ?assertEqual(false, beamtalk_string:is_alpha({beamtalk_string, <<"hello1">>})).
 
 is_alpha_empty_test() ->
-    ?assertEqual(false, beamtalk_string:is_alpha(<<>>)).
+    ?assertEqual(false, beamtalk_string:is_alpha({beamtalk_string, <<>>})).
 
 %%% ============================================================================
 %%% from_code_point/1
@@ -718,61 +778,6 @@ from_iolist_non_binary_non_list_raises_test() ->
     ?assertBtError(type_error, 'String', 'fromIolist:', beamtalk_string:from_iolist(42)).
 
 %%% ============================================================================
-%%% raise_not_string/2 — non-string receiver (generic type_error clause)
-%%% ============================================================================
-
-%% These tests pass an integer (not a binary and not a tagged String), so they
-%% exercise the generic raise_not_string clause that emits a plain type_error
-%% with no downcast hint.
-at_non_string_bare_binary_raises_test() ->
-    ?assertBtError(type_error, 'String', 'at:', beamtalk_string:at(42, 1)).
-
-first_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'first', beamtalk_string:first(42)).
-
-last_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'last', beamtalk_string:last(42)).
-
-ascii_lowercase_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'asciiLowercase', beamtalk_string:ascii_lowercase(42)).
-
-capitalize_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'capitalize', beamtalk_string:capitalize(42)).
-
-reverse_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'reverse', beamtalk_string:reverse(42)).
-
-as_list_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'asList', beamtalk_string:as_list(42)).
-
-lines_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'lines', beamtalk_string:lines(42)).
-
-words_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'words', beamtalk_string:words(42)).
-
-take_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'take:', beamtalk_string:take(42, 3)).
-
-drop_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'drop:', beamtalk_string:drop(42, 3)).
-
-is_blank_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'isBlank', beamtalk_string:is_blank(42)).
-
-is_digit_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'isDigit', beamtalk_string:is_digit(42)).
-
-is_alpha_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'isAlpha', beamtalk_string:is_alpha(42)).
-
-urlEncoded_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'urlEncoded', beamtalk_string:urlEncoded(42)).
-
-urlDecoded_non_string_raises_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'urlDecoded', beamtalk_string:urlDecoded(42)).
-
-%%% ============================================================================
 %%% raise_not_string/2 — non-string receiver on two-arg functions
 %%% ============================================================================
 
@@ -841,42 +846,29 @@ split_on_non_string_receiver_raises_test() ->
     ).
 
 %%% ============================================================================
-%%% BT-4173 compat clauses: mixed tagged/bare binary two-arg forms
+%%% Tagged receiver, bare-binary argument (`Binary`-declared arguments)
 %%% ============================================================================
 
-%% tagged receiver, bare binary argument (line 238 for includes, 258 for starts_with, etc.)
 includes_tagged_receiver_bare_binary_arg_test() ->
     ?assert(beamtalk_string:includes({beamtalk_string, <<"hello">>}, <<"ell">>)).
-
-includes_bare_binary_receiver_tagged_arg_test() ->
-    ?assert(beamtalk_string:includes(<<"hello">>, {beamtalk_string, <<"ell">>})).
 
 starts_with_tagged_receiver_bare_binary_arg_test() ->
     ?assert(beamtalk_string:starts_with({beamtalk_string, <<"hello">>}, <<"hel">>)).
 
-starts_with_bare_binary_receiver_tagged_arg_test() ->
-    ?assert(beamtalk_string:starts_with(<<"hello">>, {beamtalk_string, <<"hel">>})).
-
 ends_with_tagged_receiver_bare_binary_arg_test() ->
     ?assert(beamtalk_string:ends_with({beamtalk_string, <<"hello">>}, <<"llo">>)).
 
-ends_with_bare_binary_receiver_tagged_arg_test() ->
-    ?assert(beamtalk_string:ends_with(<<"hello">>, {beamtalk_string, <<"llo">>})).
-
 index_of_tagged_receiver_bare_binary_arg_test() ->
     ?assertEqual(2, beamtalk_string:index_of({beamtalk_string, <<"hello">>}, <<"el">>)).
-
-index_of_bare_binary_receiver_tagged_arg_test() ->
-    ?assertEqual(2, beamtalk_string:index_of(<<"hello">>, {beamtalk_string, <<"el">>})).
 
 %%% ============================================================================
 %%% split/2 — EUnit coverage (all existing tests use BUnit tagged strings)
 %%% ============================================================================
 
-split_bare_binary_both_test() ->
+split_bare_binary_separator_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}],
-        beamtalk_string:split(<<"a,b,c">>, <<",">>)
+        beamtalk_string:split({beamtalk_string, <<"a,b,c">>}, <<",">>)
     ).
 
 split_tagged_receiver_bare_binary_sep_test() ->
@@ -885,26 +877,14 @@ split_tagged_receiver_bare_binary_sep_test() ->
         beamtalk_string:split({beamtalk_string, <<"a-b">>}, <<"-">>)
     ).
 
-split_bare_binary_receiver_tagged_sep_test() ->
-    ?assertEqual(
-        [{beamtalk_string, <<"x">>}, {beamtalk_string, <<"y">>}],
-        beamtalk_string:split(<<"x/y">>, {beamtalk_string, <<"/">>})
-    ).
-
 %%% ============================================================================
-%%% split_on/2 — mixed tagged/bare binary compat clauses
+%%% split_on/2 — tagged receiver, bare-binary separator
 %%% ============================================================================
 
 split_on_tagged_receiver_bare_binary_sep_test() ->
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}],
         beamtalk_string:split_on({beamtalk_string, <<"a,b">>}, <<",">>)
-    ).
-
-split_on_bare_binary_receiver_tagged_sep_test() ->
-    ?assertEqual(
-        [{beamtalk_string, <<"x">>}, {beamtalk_string, <<"y">>}],
-        beamtalk_string:split_on(<<"x|y">>, {beamtalk_string, <<"|">>})
     ).
 
 %%% ============================================================================
@@ -928,16 +908,6 @@ join_element_non_string_raises_type_error_test() ->
         'String class',
         'withAll:',
         beamtalk_string:join([{beamtalk_string, <<"a">>}, <<"b">>])
-    ).
-
-%%% ============================================================================
-%%% urlEncoded/1 — bare binary compat clause (line 659)
-%%% ============================================================================
-
-urlEncoded_bare_binary_compat_test() ->
-    ?assertEqual(
-        {beamtalk_string, <<"hello%20world">>},
-        beamtalk_string:urlEncoded(<<"hello world">>)
     ).
 
 %%% ============================================================================
@@ -1009,17 +979,17 @@ fast_paths_property_test_() ->
                 N = rand:uniform(16) - 3,
                 ?assertEqual(
                     oracle_index_of(Str, Sub),
-                    beamtalk_string:index_of(Str, Sub),
+                    beamtalk_string:index_of({beamtalk_string, Str}, Sub),
                     {index_of, Str, Sub}
                 ),
                 ?assertEqual(
                     {beamtalk_string, oracle_drop(Str, max(N, 0))},
-                    beamtalk_string:drop(Str, N),
+                    beamtalk_string:drop({beamtalk_string, Str}, N),
                     {drop, Str, N}
                 ),
                 ?assertEqual(
                     {beamtalk_string, oracle_take(Str, max(N, 0))},
-                    beamtalk_string:take(Str, N),
+                    beamtalk_string:take({beamtalk_string, Str}, N),
                     {take, Str, N}
                 )
             end
@@ -1029,20 +999,27 @@ fast_paths_property_test_() ->
 
 fast_paths_edge_cases_test() ->
     %% CRLF is one grapheme: bare \n / \r never match inside it.
-    ?assertEqual(nil, beamtalk_string:index_of(<<"a\r\nb">>, <<"\n">>)),
-    ?assertEqual(nil, beamtalk_string:index_of(<<"a\r\nb">>, <<"\r">>)),
-    ?assertEqual(2, beamtalk_string:index_of(<<"a\r\nb">>, <<"\r\n">>)),
-    ?assertEqual(3, beamtalk_string:index_of(<<"a\r\nb">>, <<"b">>)),
+    ?assertEqual(nil, beamtalk_string:index_of({beamtalk_string, <<"a\r\nb">>}, <<"\n">>)),
+    ?assertEqual(nil, beamtalk_string:index_of({beamtalk_string, <<"a\r\nb">>}, <<"\r">>)),
+    ?assertEqual(2, beamtalk_string:index_of({beamtalk_string, <<"a\r\nb">>}, <<"\r\n">>)),
+    ?assertEqual(3, beamtalk_string:index_of({beamtalk_string, <<"a\r\nb">>}, <<"b">>)),
     %% Combining mark right after a match joins the last matched grapheme.
-    ?assertEqual(nil, beamtalk_string:index_of(<<"ae\x{301}"/utf8>>, <<"ae">>)),
+    ?assertEqual(nil, beamtalk_string:index_of({beamtalk_string, <<"ae\x{301}"/utf8>>}, <<"ae">>)),
     %% ZWJ sequence stays one grapheme.
     Family = <<"\x{1F468}\x{200D}\x{1F469}"/utf8>>,
     ?assertEqual(
-        {beamtalk_string, <<"b">>}, beamtalk_string:drop(<<Family/binary, "b">>, 1)
+        {beamtalk_string, <<"b">>},
+        beamtalk_string:drop({beamtalk_string, <<Family/binary, "b">>}, 1)
     ),
-    ?assertEqual({beamtalk_string, <<"ab">>}, beamtalk_string:drop(<<"a\r\nab">>, 2)),
-    ?assertEqual({beamtalk_string, <<"abc">>}, beamtalk_string:take(<<"abcdef">>, 3)),
-    ?assertEqual({beamtalk_string, <<"abcdef">>}, beamtalk_string:take(<<"abcdef">>, 99)).
+    ?assertEqual(
+        {beamtalk_string, <<"ab">>}, beamtalk_string:drop({beamtalk_string, <<"a\r\nab">>}, 2)
+    ),
+    ?assertEqual(
+        {beamtalk_string, <<"abc">>}, beamtalk_string:take({beamtalk_string, <<"abcdef">>}, 3)
+    ),
+    ?assertEqual(
+        {beamtalk_string, <<"abcdef">>}, beamtalk_string:take({beamtalk_string, <<"abcdef">>}, 99)
+    ).
 
 %%% ===========================================================================
 %%% byte_per_grapheme/1 word-at-a-time scan vs per-byte reference (BT-4773)

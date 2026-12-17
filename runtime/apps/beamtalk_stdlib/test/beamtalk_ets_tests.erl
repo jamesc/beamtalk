@@ -349,9 +349,6 @@ lookup_absent_returns_nil_test() ->
         ?assertEqual(nil, beamtalk_ets:at(Table, <<"missing">>))
     end).
 
-lookup_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:at(not_an_ets, <<"key">>)).
-
 %%% ============================================================================
 %%% insert/3
 %%% ============================================================================
@@ -368,9 +365,6 @@ insert_update_test() ->
         beamtalk_ets:insert(Table, <<"key">>, <<"updated">>),
         ?assertEqual([{<<"key">>, <<"updated">>}], ets:lookup(bt_ets_test_insert_update, <<"key">>))
     end).
-
-insert_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:insert(not_an_ets, <<"key">>, <<"val">>)).
 
 %%% ============================================================================
 %%% lookupIfAbsent/3
@@ -419,11 +413,6 @@ lookupIfAbsent_type_error_not_block_test() ->
         )
     end).
 
-lookupIfAbsent_type_error_not_ets_test() ->
-    ?assertBtError(
-        type_error, 'Ets', beamtalk_ets:lookupIfAbsent(not_an_ets, <<"key">>, fun() -> 0 end)
-    ).
-
 %%% ============================================================================
 %%% includesKey/2
 %%% ============================================================================
@@ -438,9 +427,6 @@ includesKey_absent_test() ->
     with_table(bt_ets_test_includes_absent, fun(Table) ->
         ?assertNot(beamtalk_ets:includesKey(Table, <<"missing">>))
     end).
-
-includesKey_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:includesKey(not_an_ets, <<"key">>)).
 
 %%% ============================================================================
 %%% removeKey/2
@@ -459,9 +445,6 @@ removeKey_missing_is_idempotent_test() ->
         ?assertEqual(nil, beamtalk_ets:removeKey(Table, <<"no_such_key">>))
     end).
 
-removeKey_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:removeKey(not_an_ets, <<"key">>)).
-
 %%% ============================================================================
 %%% keys/1
 %%% ============================================================================
@@ -479,9 +462,6 @@ keys_multiple_test() ->
         Keys = beamtalk_ets:keys(Table),
         ?assertEqual([<<"a">>, <<"b">>, <<"c">>], lists:sort(Keys))
     end).
-
-keys_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:keys(not_an_ets)).
 
 %%% ============================================================================
 %%% tableSize/1
@@ -507,9 +487,6 @@ tableSize_after_update_does_not_increase_test() ->
         ?assertEqual(1, beamtalk_ets:tableSize(Table))
     end).
 
-tableSize_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:tableSize(not_an_ets)).
-
 %%% ============================================================================
 %%% deleteTable/1
 %%% ============================================================================
@@ -523,9 +500,6 @@ deleteTable_success_test() ->
     Table = beamtalk_ets:new(bt_ets_test_delete, set),
     ?assertEqual(nil, beamtalk_ets:deleteTable(Table)),
     ?assertEqual(undefined, ets:whereis(bt_ets_test_delete)).
-
-deleteTable_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:deleteTable(not_an_ets)).
 
 %%% ============================================================================
 %%% FFI shims: new/2, named/1
