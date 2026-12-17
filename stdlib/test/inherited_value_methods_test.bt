@@ -9,6 +9,8 @@
 
 TestCase subclass: InheritedValueMethodsTest
 
+  id: x => x
+
   testEqualityPerformOnInteger =>
     three := 3
     self assert: (three perform: #'=:=' withArguments: #(3))
@@ -116,3 +118,17 @@ TestCase subclass: InheritedValueMethodsTest
     blk := [:v | v > 1]
     self assert: (d perform: #reject: withArguments: #(blk)) equals: #{#a => 1}
     self assert: (d respondsTo: #reject:)
+
+  // The ADR 0160 ratchet rows for `Dictionary>>reject:` went with its redeclaration;
+  // the inherited `Collection>>reject:` must keep the same two behaviours.
+  testDictionaryRejectBadBlockStillRaisesTypeError =>
+    d := #{#a => 1, #b => 2}
+    bad := self id: 42
+    self should: [d reject: bad] raise: #type_error
+    out := [d reject: bad] on: Error do: [:e | e message]
+    self assert: (out startsWith: "Argument ")
+
+  testDictionaryRejectUserValueObjectIsRejected =>
+    d := #{#a => 1, #b => 2}
+    thunk := self id: ArgRatchetThunk new
+    self should: [d reject: thunk] raise: #type_error
