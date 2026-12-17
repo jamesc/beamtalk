@@ -88,11 +88,16 @@ colon stripped. The colon-free functions (`'after'/2`, `every/2`, `sleep/1`,
 -doc """
 Evaluate `Block` once after the given delay. Returns a Timer.
 
-The delay is Integer milliseconds or a Duration.
+The delay is Integer milliseconds or a Duration, at most 4294967295 ms
+(about 49.7 days); a longer delay raises a type error.
 """.
 -spec 'after'(integer() | beamtalk_duration:t(), Do :: function()) -> t().
 'after'(#{?BT_CLASS_TAG_KEY := 'Duration'} = D, Block) ->
     'after'(beamtalk_duration:'asMilliseconds'(D), Block);
+'after'(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
+    beamtalk_error:raise_type_error(
+        'Timer', 'after:do:', <<"Delay must be an Integer or a Duration from 0 to 4294967295 ms">>
+    );
 'after'(Ms, Block) when is_integer(Ms), Ms >= 0, is_function(Block, 0) ->
     %% BT-5842: the timer runs `Block` for the session author that set it.
     Pid = spawn_link(
@@ -127,11 +132,18 @@ The delay is Integer milliseconds or a Duration.
 -doc """
 Evaluate `Block` at the given repeat interval. Returns a Timer.
 
-The interval is Integer milliseconds or a Duration.
+The interval is Integer milliseconds or a Duration, at most 4294967295 ms
+(about 49.7 days); a longer interval raises a type error.
 """.
 -spec every(integer() | beamtalk_duration:t(), Do :: function()) -> t().
 every(#{?BT_CLASS_TAG_KEY := 'Duration'} = D, Block) ->
     every(beamtalk_duration:'asMilliseconds'(D), Block);
+every(Ms, _Block) when is_integer(Ms), Ms > ?MAX_TIMEOUT_MS ->
+    beamtalk_error:raise_type_error(
+        'Timer',
+        'every:do:',
+        <<"Interval must be an Integer or a Duration from 1 to 4294967295 ms">>
+    );
 every(Ms, Block) when is_integer(Ms), Ms > 0, is_function(Block, 0) ->
     %% BT-5842: each tick runs `Block` for the session author that set it.
     Pid = spawn_link(

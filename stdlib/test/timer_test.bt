@@ -21,6 +21,25 @@ TestCase subclass: TimerTest
     self assert: t class equals: Timer
     t cancel
 
+  testAfterDelayAboveLimitRaises =>
+    // BT-6388: above 4294967295 ms is rejected, not a linked-process crash
+    self should: [Timer after: (Duration days: 60) do: [1]] raise: #type_error
+    self should: [Timer after: 4294967296 do: [1]] raise: #type_error
+
+  testAfterLargestDelayWorks =>
+    t := Timer after: 4294967295 do: [1]
+    self assert: t class equals: Timer
+    self assert: t cancel equals: true
+
+  testEveryIntervalAboveLimitRaises =>
+    self should: [Timer every: (Duration days: 60) do: [1]] raise: #type_error
+    self should: [Timer every: 4294967296 do: [1]] raise: #type_error
+
+  testEveryLargestIntervalWorks =>
+    t := Timer every: 4294967295 do: [1]
+    self assert: t class equals: Timer
+    self assert: t cancel equals: true
+
   testEveryReturnsTimer =>
     // Timer every:do: returns a Timer instance
     t := Timer every: 10000 do: []

@@ -11,7 +11,8 @@
 /// (`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,
 /// which a Server receives in `handleInfo:` — the shape for periodic work.
 ///
-/// Delays and intervals are Integer milliseconds or a Duration.
+/// Delays and intervals are Integer milliseconds or a Duration, at most
+/// 4294967295 ms (about 49.7 days); a longer one raises a `type_error`.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -34,7 +35,8 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   // function (the native_validators reserved-word check would reject it).
 
   /// Evaluate `block` once after `ms` (Integer milliseconds or a Duration).
-  /// Returns a cancellable Timer.
+  /// Returns a cancellable Timer. `ms` is at most 4294967295 ms; a longer
+  /// delay raises a `type_error`.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -47,7 +49,8 @@ sealed typed Object subclass: Timer native: beamtalk_timer
     (Erlang beamtalk_timer) after: ms do: block
 
   /// Evaluate `block` every `ms` (Integer milliseconds or a Duration).
-  /// Returns a cancellable Timer.
+  /// Returns a cancellable Timer. `ms` is at most 4294967295 ms; a longer
+  /// interval raises a `type_error`.
   ///
   /// ## Examples
   /// ```beamtalk
