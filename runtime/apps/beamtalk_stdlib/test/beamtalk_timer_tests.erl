@@ -58,6 +58,31 @@ after_do_zero_delay_test() ->
 after_do_negative_delay_test() ->
     ?assertBtError(type_error, beamtalk_timer:'after'(-1, fun() -> ok end)).
 
+%% BT-6388: a delay above the receive-after limit is rejected before spawning
+%% (it used to crash the linked timer process with `timeout_value`).
+after_do_delay_too_large_test() ->
+    Self = self(),
+    ?assertBtError(type_error, beamtalk_timer:'after'(4294967296, fun() -> ok end)),
+    ?assertBtError(
+        type_error,
+        beamtalk_timer:'after'(beamtalk_duration:days(60), fun() -> ok end)
+    ),
+    ?assert(is_process_alive(Self)).
+
+after_do_max_delay_test() ->
+    T = beamtalk_timer:'after'(4294967295, fun() -> ok end),
+    ?assertEqual('Timer', maps:get('$beamtalk_class', T)),
+    ?assert(beamtalk_timer:cancel(T)).
+
+every_do_interval_too_large_test() ->
+    ?assertBtError(type_error, beamtalk_timer:every(4294967296, fun() -> ok end)),
+    ?assert(is_process_alive(self())).
+
+every_do_max_interval_test() ->
+    T = beamtalk_timer:every(4294967295, fun() -> ok end),
+    ?assertEqual('Timer', maps:get('$beamtalk_class', T)),
+    ?assert(beamtalk_timer:cancel(T)).
+
 after_do_non_integer_delay_test() ->
     ?assertBtError(type_error, beamtalk_timer:'after'(1.5, fun() -> ok end)).
 
