@@ -11,8 +11,8 @@
 //! or every class reference ([`find_all_references_in_source`]). Both functions
 //! are needed by two DDD contexts:
 //!
-//! - **Language Service** (`queries::all_sends_query`, `queries::references_to_query`)
-//!   for `SelectorAudit unimplementedSelectors` / `referencesTo:` queries.
+//! - **Language Service** (`queries::all_sends_query`)
+//!   for `SelectorAudit unimplementedSelectors` queries.
 //! - **Code Generation** (`codegen::core_erlang::gen_server::methods`)
 //!   to bake per-method xref data into `register_class/0` (ADR 0087 Phase 2).
 //!
@@ -51,8 +51,7 @@ use crate::source_analysis::{
 /// For a keyword selector with at least one part, merges the span of the first
 /// and last keyword tokens. Returns `None` for unary and binary selectors.
 ///
-/// Used by `beamtalk-language-service`'s `queries` siblings (`senders_query`,
-/// `all_sends_query`, `announce_sites_query`, `ffi_sites_query`) and by the
+/// Used by `beamtalk-language-service`'s `queries` siblings (`all_sends_query`, `announce_sites_query`, `ffi_sites_query`) and by the
 /// send-walker in this module so the single implementation can be shared
 /// without reaching upward into `queries`.
 ///
@@ -980,9 +979,7 @@ impl SendVisitor for SelfSendVisitor<'_> {
 /// A single class reference discovered while walking a method's AST.
 ///
 /// Used by the xref codegen (ADR 0087 Phase 2) to bake per-method
-/// `references` rows into `register_class/0`, and re-exported by
-/// `beamtalk-language-service`'s `queries::references_to_query` for Language
-/// Service use.
+/// `references` rows into `register_class/0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenceHit {
     /// The referenced class name (as written in source).
@@ -998,8 +995,7 @@ pub struct ReferenceHit {
 /// emitting one [`ReferenceHit`] per mention. A class referenced multiple
 /// times produces one entry per occurrence.
 ///
-/// Shares the parsing strategy and coordinate translation of
-/// `find_references_to_in_source` — the input is wrapped in a synthetic
+/// The input is wrapped in a synthetic
 /// class header, walked, and line numbers are translated back to input-source
 /// space (dropping any match inside the wrapper header).
 ///

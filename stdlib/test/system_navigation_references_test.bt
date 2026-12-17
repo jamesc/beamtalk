@@ -26,9 +26,8 @@ TestCase subclass: SystemNavigationReferencesTest
   //
   // Behavioural assertions (does the metaclass walk produce hits?) live in
   // the REPL-protocol E2E suite — same reason as `sendersOf:`: the BUnit
-  // harness does not start the compiler-port process, so
-  // `findReferencesToIn:class:` returns `[]` here regardless of input. The
-  // checks below only require the parts that work without the port.
+  // harness does not start the compiler-port process. The checks below only
+  // require the parts that work without the port.
 
   // The metaclass scope must respond to the iteration primitives the
   // walker relies on: `methods` returns class-side selectors, and `>>`

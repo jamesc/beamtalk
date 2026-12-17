@@ -39,6 +39,5 @@ pub(crate) use module_name::handle_module_name_for_path;
 pub(crate) use source_queries::{
     handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
-    handle_find_field_writers_in_source, handle_find_references_to_in_source,
-    handle_find_senders_in_source,
+    handle_find_field_writers_in_source,
 };

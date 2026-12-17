@@ -380,28 +380,6 @@ interface_test() ->
     ),
     ?assertEqual(
         type_error(
-            'MethodSourceScan',
-            'findSendersIn:selector:',
-            <<
-                "findSendersIn:selector: expects a binary source and an atom or "
-                "binary selector"
-            >>
-        ),
-        raised(fun() -> beamtalk_method_source_scan:findSendersIn(<<"x">>, 1) end)
-    ),
-    ?assertEqual(
-        type_error(
-            'MethodSourceScan',
-            'findReferencesToIn:class:',
-            <<
-                "findReferencesToIn:class: expects a binary source and an atom or "
-                "binary class name"
-            >>
-        ),
-        raised(fun() -> beamtalk_method_source_scan:findReferencesToIn(1, 'Foo') end)
-    ),
-    ?assertEqual(
-        type_error(
             'Beamtalk', 'erlangHelp:', <<"erlangHelp: expects a binary module name">>
         ),
         raised(fun() -> beamtalk_interface:erlangHelp(1) end)

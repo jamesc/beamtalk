@@ -28,8 +28,7 @@ TestCase subclass: SystemNavigationSendersTest
   //
   // Behavioural assertions (does the metaclass walk produce hits?) live in
   // the REPL-protocol E2E suite — the BUnit harness does not start the
-  // compiler-port process, so `findSendersIn:` returns `[]` here regardless
-  // of the source's contents. The BUnit checks below cover the parts that
+  // compiler-port process. The BUnit checks below cover the parts that
   // do not require the compiler port: that `>>` on a metaclass returns a
   // CompiledMethod with non-empty source, and that the underlying
   // primitives `methods` / `respondsTo:` work on a metaclass scope.
