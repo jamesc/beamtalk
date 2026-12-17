@@ -135,7 +135,7 @@ direct_subclasses_error() ->
 
 %% Hand audit (`grep -n '\bDuration\b' stdlib/src/*.bt`, 2026-08-25, real code
 %% lines only — every other hit is inside a `///` doc comment and must NOT be
-%% indexed, matching `find_references_to_in_source`'s own documented
+%% indexed, matching the compiler's own documented
 %% doc-comment-body-vs-example-code distinction). This audit was corrected
 %% once against a live run (see finding #3 in the write-up): a first pass
 %% counted only *other* classes' mentions of `Duration` (8) and missed that

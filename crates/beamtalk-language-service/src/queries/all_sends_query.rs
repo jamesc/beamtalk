@@ -5,8 +5,7 @@
 //!
 //! **DDD Context:** Language Service
 //!
-//! Backs `SelectorAudit unimplementedSelectors`. Where
-//! [`crate::queries::senders_query`] filters by one known selector, this query
+//! Backs `SelectorAudit unimplementedSelectors`. This query
 //! collects EVERY [`Expression::MessageSend`] and [`Cascade`] message in a
 //! single pass — selector name, 1-based line number (relative to the input
 //! source), and the syntactic kind of receiver

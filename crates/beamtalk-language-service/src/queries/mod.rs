@@ -44,10 +44,8 @@ pub mod folding_range_provider;
 pub mod hover_provider;
 pub mod implementors_provider;
 pub mod references_provider;
-pub mod references_to_query;
 pub mod return_value_fix_provider;
 pub mod selector_rename_query;
-pub mod senders_query;
 pub(crate) mod shape_keys;
 pub mod signature_help_provider;
 pub(crate) mod signature_text;
@@ -60,7 +58,7 @@ use beamtalk_core::semantic_analysis::{
 use std::sync::Arc;
 
 /// Re-exported from [`beamtalk_core::method_source_walker`] so sibling query modules
-/// (`senders_query`, `all_sends_query`, `announce_sites_query`, `ffi_sites_query`)
+/// (`all_sends_query`, `announce_sites_query`, `ffi_sites_query`)
 /// can reach them via `super::selector_span` / `super::selector_line` without
 /// importing across layers.
 pub(crate) use beamtalk_core::method_source_walker::selector_line;

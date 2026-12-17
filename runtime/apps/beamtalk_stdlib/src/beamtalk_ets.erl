@@ -290,7 +290,7 @@ lookup(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
             [] -> nil
         end
     catch
-        error:badarg -> badarg_error('lookup:key:', TableName)
+        error:badarg -> badarg_error('at:', TableName)
     end;
 lookup(_Self, _Key) ->
     beamtalk_error:raise_type_error('Ets', 'at:', ?RECEIVER_HINT).
@@ -319,7 +319,7 @@ insert(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Value) ->
         ets:insert(TableName, {Key, Value}),
         nil
     catch
-        error:badarg -> badarg_error('insert:key:value:', TableName)
+        error:badarg -> badarg_error('at:put:', TableName)
     end;
 insert(_Self, _Key, _Value) ->
     beamtalk_error:raise_type_error('Ets', 'at:put:', ?RECEIVER_HINT).
@@ -344,7 +344,7 @@ includesKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
     try
         ets:member(TableName, Key)
     catch
-        error:badarg -> badarg_error('includesKey:key:', TableName)
+        error:badarg -> badarg_error('includesKey:', TableName)
     end;
 includesKey(_Self, _Key) ->
     beamtalk_error:raise_type_error('Ets', 'includesKey:', ?RECEIVER_HINT).
@@ -356,7 +356,7 @@ removeKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
         ets:delete(TableName, Key),
         nil
     catch
-        error:badarg -> badarg_error('removeKey:key:', TableName)
+        error:badarg -> badarg_error('removeKey:', TableName)
     end;
 removeKey(_Self, _Key) ->
     beamtalk_error:raise_type_error('Ets', 'removeKey:', ?RECEIVER_HINT).
@@ -397,7 +397,7 @@ keys(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
     try
         lists:usort(ets:select(TableName, [{{'$1', '_'}, [], ['$1']}]))
     catch
-        error:badarg -> badarg_error('keys:', TableName)
+        error:badarg -> badarg_error('keys', TableName)
     end;
 keys(_Self) ->
     beamtalk_error:raise_type_error('Ets', 'keys', ?RECEIVER_HINT).
@@ -413,13 +413,13 @@ tableSize(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
     %% explicitly rather than relying on a `badarg`.
     case table_fault(TableName, read) of
         stale ->
-            stale_table_error('tableSize:', TableName);
+            stale_table_error('size', TableName);
         access_denied ->
-            access_denied_error('tableSize:', TableName);
+            access_denied_error('size', TableName);
         ok ->
             %% The table may be deleted between the probe and this read.
             case ets:info(TableName, size) of
-                undefined -> stale_table_error('tableSize:', TableName);
+                undefined -> stale_table_error('size', TableName);
                 Size -> Size
             end
     end;

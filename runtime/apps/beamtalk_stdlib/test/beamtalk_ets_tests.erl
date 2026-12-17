@@ -1099,3 +1099,31 @@ bt4576_remove_key_if_absent_on_bag_removes_all_entries_test() ->
     ?assertEqual(a, beamtalk_ets:removeKey(T, k, fun() -> nil end)),
     ?assertNot(beamtalk_ets:includesKey(T, k)),
     beamtalk_ets:deleteTable(T).
+
+%%% ============================================================================
+%%% BT-6390 — argument errors name the selector the user wrote
+%%% ============================================================================
+
+stale_table_errors_name_user_selectors_test_() ->
+    Cases = [
+        {'at:', fun(T) -> beamtalk_ets:lookup(T, k) end},
+        {'at:put:', fun(T) -> beamtalk_ets:insert(T, k, v) end},
+        {'includesKey:', fun(T) -> beamtalk_ets:includesKey(T, k) end},
+        {'removeKey:', fun(T) -> beamtalk_ets:removeKey(T, k) end},
+        {'keys', fun(T) -> beamtalk_ets:keys(T) end},
+        {'size', fun(T) -> beamtalk_ets:tableSize(T) end}
+    ],
+    [
+        {atom_to_list(Sel), fun() ->
+            Name = list_to_atom("bt6390_sel_" ++ atom_to_list(Sel)),
+            (try
+                ets:delete(Name)
+            catch
+                _:_ -> ok
+            end),
+            Table = beamtalk_ets:new(Name, set),
+            beamtalk_ets:deleteTable(Table),
+            ?assertBtError(stale_table, 'Ets', Sel, Fun(Table))
+        end}
+     || {Sel, Fun} <- Cases
+    ].

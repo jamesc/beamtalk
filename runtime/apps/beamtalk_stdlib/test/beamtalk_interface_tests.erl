@@ -273,12 +273,6 @@ live_registry_test_() ->
             {"erlangHelp:selector: non-binary module raises type_error", fun() ->
                 ?assertBtError(type_error, beamtalk_interface:erlangHelp(123, <<"reverse">>))
             end},
-            {"findSendersIn on real source returns a list", fun() ->
-                R = beamtalk_method_source_scan:findSendersIn(
-                    <<"self foo: 1. self foo: 2">>, 'foo:'
-                ),
-                ?assert(is_list(R))
-            end},
             {"dispatch allClasses routes to allClasses/0", fun() ->
                 R = beamtalk_interface:dispatch(
                     allClasses, [], beamtalk_test_repl:fake_self(beamtalk, self())

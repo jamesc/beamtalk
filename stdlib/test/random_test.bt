@@ -71,14 +71,14 @@ TestCase subclass: RandomTest
     self assert: (#(10, 20, 30) includes: elem)
     // Single-element list always returns that element
     self assert: #(42) atRandom equals: 42
-    // Empty list atRandom raises type_error
-    self should: [#() atRandom] raise: #type_error
+    // Empty list atRandom raises empty_collection
+    self should: [#() atRandom] raise: #empty_collection
     // Tuple atRandom via Erlang interop — deterministic non-empty case
     tuple := Erlang erlang list_to_tuple: #(7, 7, 7)
     self assert: tuple atRandom equals: 7
-    // Tuple atRandom via Erlang interop — empty tuple raises type_error
+    // Tuple atRandom via Erlang interop — empty tuple raises empty_collection
     emptyTuple := Erlang erlang list_to_tuple: #()
-    self should: [emptyTuple atRandom] raise: #type_error
+    self should: [emptyTuple atRandom] raise: #empty_collection
 
   testErrorHandling =>
     // nextInteger: with zero raises type_error
