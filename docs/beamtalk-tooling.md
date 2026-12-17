@@ -469,7 +469,7 @@ Connected to REPL backend on port 45215.
 >
 ```
 
-A release build prints its plain version (for example `Beamtalk v0.8.0`).
+A release build prints its plain version (for example `Beamtalk v0.9.0`).
 
 If a workspace is already running (from a previous session or another terminal), the REPL reconnects to it. All previously loaded classes and running actors are still available.
 
