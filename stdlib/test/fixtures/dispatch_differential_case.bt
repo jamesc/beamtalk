@@ -16,14 +16,14 @@ abstract TestCase subclass: DispatchDifferentialCase
 
   // `beamtalk_message_dispatch:send/3`, called explicitly: the dynamic path.
   dynamic: selector :: Symbol args: args :: List to: receiver =>
-    Erlang erlang apply: #beamtalk_message_dispatch module: #send args: #(receiver, selector, args)
+    Erlang erlang apply: #beamtalk_message_dispatch function: #send args: #(receiver, selector, args)
 
   // `Module:dispatch/3`, called explicitly: exactly the call the tag-matched
   // arm of a guarded direct call emits. The module is a method argument, not
   // a literal at the `apply` site, so erlc cannot fold it into a static remote
   // call (BT-4150 reads its test module's import table).
   rawDispatch: selector :: Symbol args: args :: List to: receiver in: module :: Symbol =>
-    Erlang erlang apply: module module: #dispatch args: #(selector, args, receiver)
+    Erlang erlang apply: module function: #dispatch args: #(selector, args, receiver)
 
   // The observable outcome of a block: its value, or the full structured
   // shape of the error it raised.

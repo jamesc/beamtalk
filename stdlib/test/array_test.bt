@@ -95,7 +95,7 @@ TestCase subclass: ArrayTest
         #[1, 2, 3]
           perform: #do:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulDoBlock)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulDoBlock)
           )
       ]
       raise: #stateful_block_dispatch
@@ -106,7 +106,7 @@ TestCase subclass: ArrayTest
         #[1, 2, 3]
           perform: #collect:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulBlock)
           )
       ]
       raise: #stateful_block_dispatch
@@ -117,7 +117,7 @@ TestCase subclass: ArrayTest
         #[1, 2, 3]
           perform: #select:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulSelectBlock)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulSelectBlock)
           )
       ]
       raise: #stateful_block_dispatch
@@ -129,7 +129,7 @@ TestCase subclass: ArrayTest
           perform: #inject:into:
           withArguments: (Erlang erlang tuple_to_list: (Erlang erlang
             setelement: 1
-            of: (Erlang erlang make_tuple: 2 init: statefulInjectBlock)
+            tuple1: (Erlang erlang make_tuple: 2 initialvalue: statefulInjectBlock)
             value: 0
           )
           )

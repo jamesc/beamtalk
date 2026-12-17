@@ -98,7 +98,7 @@ DispatchDifferentialCase subclass: GuardedDispatchDifferentialTest
     // `Result ok: {Module, [{imports, Imports}]}`.
     reply := Erlang erlang
       apply: #beam_lib
-      module: #chunks
+      function: #chunks
       args: #(Erlang erlang binary_to_atom: path, #(#imports))
     (reply value at: 2) first at: 2
 

@@ -85,7 +85,7 @@ TestCase subclass: NodeTest
   // ===== Pid>>node =====
   testPidNodeIsCurrent =>
     // A short-lived raw process: erlang:node/1 works on a dead pid too.
-    pid := Erlang erlang spawn: #timer module: #sleep args: #(0)
+    pid := Erlang erlang spawn: #timer function: #sleep args: #(0)
     self assert: pid node =:= Node current
 
   // ===== Actor>>node / isRemote =====

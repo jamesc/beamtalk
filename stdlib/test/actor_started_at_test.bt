@@ -74,8 +74,8 @@ TestCase subclass: ActorStartedAtTest
   testResolveGlobalConflictKeepsLowerPidWhenLowerIsFirst =>
     a := Counter spawn
     b := Counter spawn
-    low := Erlang erlang min: a pid arg: b pid
-    high := Erlang erlang max: a pid arg: b pid
+    low := Erlang erlang min: a pid term2: b pid
+    high := Erlang erlang max: a pid term2: b pid
     winner := Erlang beamtalk_actor_registry
       resolve_global_conflict: #bt5729First
       pid1: low
@@ -88,8 +88,8 @@ TestCase subclass: ActorStartedAtTest
   testResolveGlobalConflictKeepsLowerPidWhenLowerIsSecond =>
     a := Counter spawn
     b := Counter spawn
-    low := Erlang erlang min: a pid arg: b pid
-    high := Erlang erlang max: a pid arg: b pid
+    low := Erlang erlang min: a pid term2: b pid
+    high := Erlang erlang max: a pid term2: b pid
     winner := Erlang beamtalk_actor_registry
       resolve_global_conflict: #bt5729Second
       pid1: high

@@ -131,7 +131,7 @@ DispatchDifferentialCase subclass: SealedDirectDispatchDifferentialTest
     // `Result ok: {Module, [{imports, Imports}]}`.
     reply := Erlang erlang
       apply: #beam_lib
-      module: #chunks
+      function: #chunks
       args: #(Erlang erlang binary_to_atom: path, #(#imports))
     imports := (reply value at: 2) first at: 2
     self assert: (imports includes: {self widgetModule, #dispatch, 3})

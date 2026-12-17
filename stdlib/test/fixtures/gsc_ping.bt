@@ -15,4 +15,4 @@ Object subclass: GscPing
     @expect class_method_process_resource "reads the caller's own stack size"
     me := Erlang erlang self
     info := Erlang erlang process_info: me item: #stack_size
-    Erlang erlang element: 2 of: info
+    Erlang erlang element: 2 tuple: info

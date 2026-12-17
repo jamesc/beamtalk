@@ -427,7 +427,7 @@ TestCase subclass: FileHandleIoTest
           open: "target/bt-test-tmp/handle_close_raise.txt"
           mode: #read
           do: [:h |
-            (Erlang erlang) put: #btHandleCloseProbe value: h
+            (Erlang erlang) put: #btHandleCloseProbe val: h
             h read: -1
           ]
       ]

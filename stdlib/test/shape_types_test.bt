@@ -87,7 +87,9 @@ TestCase subclass: ShapeTypesTest
   testFfiMapResultReadThroughAShape =>
     // `uri_string:parse/1` returns a map with seven optional atom keys; the
     // FFI spec reader types it as a closed shape (ADR 0147).
-    parts :: ShapeTestUri := (Erlang uri_string) parse: "https://example.com:8443/a?b=c"
+    // Via Dynamic: the spec is `uri_map() | error()`, the shape read is under test.
+    raw :: Dynamic := (Erlang uri_string) parse: "https://example.com:8443/a?b=c"
+    parts :: ShapeTestUri := raw
     self assert: (parts at: #port ifAbsent: [80]) equals: 8443
     // The text fields are `unicode:chardata()`: normalise before comparing.
     rawScheme := parts at: #scheme ifAbsent: [""]

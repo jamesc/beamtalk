@@ -98,7 +98,7 @@ TestCase subclass: DictionaryTest
         #{#a => 1, #b => 2}
           perform: #do:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulBlock)
           )
       ]
       raise: #stateful_block_dispatch
@@ -117,7 +117,7 @@ TestCase subclass: DictionaryTest
         #{#a => 1, #b => 2}
           perform: #doWithKey:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulBlock)
           )
       ]
       raise: #stateful_block_dispatch
@@ -128,7 +128,7 @@ TestCase subclass: DictionaryTest
         #{#a => 1, #b => 2}
           perform: #keysAndValuesDo:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock2)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulBlock2)
           )
       ]
       raise: #stateful_block_dispatch
