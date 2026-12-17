@@ -3,8 +3,8 @@
 
 // BT-3251: a real TestCase subclass compiled through the actual Beamtalk
 // pipeline (Core Erlang → `compile:forms(..., [from_core | Opts])`) — used
-// to exercise `beamtalk_test_case`'s "BIF fallback" path (`run_all/1`,
-// `run_single/2`, `run_all_structured/1`) against a genuinely compiled
+// to exercise `beamtalk_test_case`'s test run (`execute_tests/5`, `run_timed/4`,
+// with `FlatMethods` from `class_test_plan/1`) against a genuinely compiled
 // module. It was added when such modules had no `module_info/1` (codegen
 // emits it since BT-4067); a hand-written `.erl` test double (like
 // `bt@tc_stub.erl`) always had it and could not reproduce that bug.

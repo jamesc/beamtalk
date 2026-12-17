@@ -356,35 +356,7 @@ result_summary(#{
     skipped := Skipped,
     duration := Duration
 }) ->
-    case {Failed, Skipped} of
-        {0, 0} ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed (~.1fs)", [Total, Passed, Duration]
-                )
-            );
-        {0, _} ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed, ~tp skipped (~.1fs)",
-                    [Total, Passed, Skipped, Duration]
-                )
-            );
-        {_, 0} ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed, ~tp failed (~.1fs)",
-                    [Total, Passed, Failed, Duration]
-                )
-            );
-        _ ->
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "~tp tests, ~tp passed, ~tp skipped, ~tp failed (~.1fs)",
-                    [Total, Passed, Skipped, Failed, Duration]
-                )
-            )
-    end.
+    beamtalk_test_case:summary_line(Total, Passed, Skipped, Failed, Duration).
 
 -doc """
 printString representation for REPL display.
@@ -678,23 +650,8 @@ run_class_by_name(ClassName) ->
         [] ->
             make_test_result(0, 0, 0, 0, 0.0, []);
         _ ->
-            StartTime = erlang:monotonic_time(millisecond),
-            Timed = beamtalk_test_case:run_suite_lifecycle(
-                ClassName,
-                Module,
-                FlatMethods,
-                TestMethods,
-                fun(SuiteFixture) ->
-                    [
-                        beamtalk_test_case:run_test_method_timed(
-                            ClassName, Module, Method, FlatMethods, SuiteFixture
-                        )
-                     || Method <- TestMethods
-                    ]
-                end
-            ),
-            EndTime = erlang:monotonic_time(millisecond),
-            Duration = (EndTime - StartTime) / 1000.0,
+            {Timed, Duration} =
+                beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, TestMethods),
             Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
             structured_to_test_result(Structured)
     end.
@@ -703,22 +660,8 @@ run_class_by_name(ClassName) ->
 -spec run_method_by_name(atom(), atom()) -> map().
 run_method_by_name(ClassName, TestName) ->
     {_TestMethods, FlatMethods, Module} = discover_methods_via_registry(ClassName),
-    StartTime = erlang:monotonic_time(millisecond),
-    Timed = beamtalk_test_case:run_suite_lifecycle(
-        ClassName,
-        Module,
-        FlatMethods,
-        [TestName],
-        fun(SuiteFixture) ->
-            [
-                beamtalk_test_case:run_test_method_timed(
-                    ClassName, Module, TestName, FlatMethods, SuiteFixture
-                )
-            ]
-        end
-    ),
-    EndTime = erlang:monotonic_time(millisecond),
-    Duration = (EndTime - StartTime) / 1000.0,
+    {Timed, Duration} =
+        beamtalk_test_case:run_timed(ClassName, Module, FlatMethods, [TestName]),
     Structured = beamtalk_test_case:structure_timed_results(ClassName, Timed, Duration),
     structured_to_test_result(Structured).
 

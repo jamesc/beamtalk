@@ -901,29 +901,32 @@ inherited_tests_test_() ->
                 ?assertEqual(1, maps:get(total, R)),
                 ?assertEqual(1, maps:get(passed, R))
             end},
-            %% BT-3786: the BIF-fallback entry points see inherited tests and
-            %% the inherited setUp (testInherited only passes once setUp ran).
-            {"run_all/1 runs an inherited test with the inherited setUp", fun() ->
+            %% BT-3786: `TestCase runAll` / `run:` (execute_tests/5) see inherited
+            %% tests and the inherited setUp (testInherited only passes once
+            %% setUp ran).
+            {"runAll runs an inherited test with the inherited setUp", fun() ->
+                {_, Flat, Mod} = beamtalk_test_case:class_test_plan(?INH_CONCRETE),
                 ?assertMatch(
                     <<"1 tests, 1 passed", _/binary>>,
-                    beamtalk_test_case:run_all(?INH_CONCRETE)
+                    beamtalk_test_case:execute_tests(runAll, [], ?INH_CONCRETE, Mod, Flat)
                 )
             end},
-            {"run_single/2 runs an inherited test with the inherited setUp", fun() ->
+            {"run: runs an inherited test with the inherited setUp", fun() ->
+                {_, Flat, Mod} = beamtalk_test_case:class_test_plan(?INH_CONCRETE),
                 ?assertMatch(
                     <<"1 tests, 1 passed", _/binary>>,
-                    beamtalk_test_case:run_single(?INH_CONCRETE, testInherited)
+                    beamtalk_test_case:execute_tests(
+                        'run:', [testInherited], ?INH_CONCRETE, Mod, Flat
+                    )
                 )
             end},
-            {"run_all_structured/1 runs an inherited test", fun() ->
-                R = beamtalk_test_case:run_all_structured(?INH_CONCRETE),
+            {"structured results of an inherited test", fun() ->
+                {Tests, Flat, Mod} = beamtalk_test_case:class_test_plan(?INH_CONCRETE),
+                {Timed, Duration} = beamtalk_test_case:run_timed(?INH_CONCRETE, Mod, Flat, Tests),
+                R = beamtalk_test_case:structure_timed_results(?INH_CONCRETE, Timed, Duration),
                 ?assertEqual(1, maps:get(total, R)),
                 ?assertEqual(1, maps:get(passed, R)),
                 ?assertMatch([#{name := testInherited, status := pass}], maps:get(tests, R))
-            end},
-            {"run_single_structured/2 runs an inherited test", fun() ->
-                R = beamtalk_test_case:run_single_structured(?INH_CONCRETE, testInherited),
-                ?assertEqual(1, maps:get(passed, R))
             end}
         ]
     end}.
