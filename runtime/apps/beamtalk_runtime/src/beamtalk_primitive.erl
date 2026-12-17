@@ -33,6 +33,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     class_name_from_tag/1,
     runtime_instance_method/2,
     print_string/1,
+    print_collection/2,
     symbol_literal/1,
     display_string/1,
     process_label/1,
@@ -513,6 +514,12 @@ sym_keyword_tail(<<C, _/binary>> = Bin) when
 sym_keyword_tail(_) ->
     false.
 
+-doc "Render `Name(e1, e2, ...)` with each element's `printString`.".
+-spec print_collection(binary(), [term()]) -> binary().
+print_collection(Name, Elems) ->
+    Parts = [print_string(E) || E <- Elems],
+    iolist_to_binary([Name, <<"(">>, lists:join(<<", ">>, Parts), <<")">>]).
+
 -doc """
 Return the printString representation of any value.
 
@@ -596,8 +603,7 @@ print_string(X) ->
 print_string_map(X) ->
     case beamtalk_tagged_map:class_of(X) of
         'Set' ->
-            ElemStrs = [print_string(E) || E <- maps:get(elements, X, [])],
-            iolist_to_binary([<<"Set(">>, lists:join(<<", ">>, ElemStrs), <<")">>]);
+            print_collection(<<"Set">>, maps:get(elements, X, []));
         'Array' ->
             Elements = beamtalk_tagged_map:array_to_list(X),
             Parts = [print_string(E) || E <- Elements],

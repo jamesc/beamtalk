@@ -135,9 +135,8 @@ same style as List, Set and Bag.
 """.
 -spec printString(t()) -> {beamtalk_string, binary()}.
 printString(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
-    Parts = [beamtalk_primitive:print_string(E) || E <- queue:to_list(Q)],
     beamtalk_primitive:string_from_binary(
-        iolist_to_binary(["Queue(", lists:join(<<", ">>, Parts), ")"])
+        beamtalk_primitive:print_collection(<<"Queue">>, queue:to_list(Q))
     );
 printString(_Self) ->
     beamtalk_error:raise_type_error('Queue', 'printString', ?RECEIVER_HINT).
