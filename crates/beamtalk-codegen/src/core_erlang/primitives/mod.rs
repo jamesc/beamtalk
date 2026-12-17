@@ -174,7 +174,6 @@ pub(in crate::core_erlang) const REGISTRY: &[(&str, PrimitiveLowerFn)] = &[
 const RUNTIME_DISPATCHED_PRIMITIVES: &[(&str, &str)] = &[
     ("ProtoObject", "class"),
     ("ProtoObject", "perform:withArguments:"),
-    ("Object", "class"),
 ];
 
 /// Returns `true` if `(class_name, selector)` is an intentionally
@@ -561,7 +560,8 @@ mod tests {
             "ProtoObject",
             "perform:withArguments:"
         ));
-        assert!(is_runtime_dispatched_primitive("Object", "class"));
+        // BT-6402: `Object` no longer redeclares `class`; `ProtoObject` owns it.
+        assert!(!is_runtime_dispatched_primitive("Object", "class"));
         // Not allowlisted: mapped primitives and unrelated pairs.
         assert!(!is_runtime_dispatched_primitive("Integer", "+"));
         assert!(!is_runtime_dispatched_primitive(
