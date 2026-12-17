@@ -313,7 +313,11 @@ repeat_zero_test() ->
 repeat_negative_count_is_argument_error_test() ->
     %% BT-6390: a negative count is a bad argument, not "Expected a String".
     ?assertBtErrorHintContains(
-        invalid_argument, 'String', 'repeat:', <<"negative">>, beamtalk_string:repeat(<<"a">>, -1)
+        invalid_argument,
+        'String',
+        'repeat:',
+        <<"negative">>,
+        beamtalk_string:repeat({beamtalk_string, <<"a">>}, -1)
     ),
     ?assertBtErrorHintContains(
         invalid_argument,
@@ -324,7 +328,9 @@ repeat_negative_count_is_argument_error_test() ->
     ).
 
 repeat_non_integer_count_still_type_error_test() ->
-    ?assertBtError(type_error, 'String', 'repeat:', beamtalk_string:repeat(<<"a">>, <<"x">>)).
+    ?assertBtError(
+        type_error, 'String', 'repeat:', beamtalk_string:repeat({beamtalk_string, <<"a">>}, <<"x">>)
+    ).
 
 repeat_one_test() ->
     ?assertEqual(
