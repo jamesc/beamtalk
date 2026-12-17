@@ -36,6 +36,7 @@ Queue objects are represented as tagged maps:
 | `peek`         | Return front element without removing              |
 | `isEmpty`      | True if the queue has no elements                  |
 | `size`         | Number of elements                                 |
+| `asList`       | Elements as a List, front first                    |
 
 ## References
 
@@ -50,7 +51,7 @@ Queue objects are represented as tagged maps:
 -export(['new'/0]).
 
 %% Instance methods — no-colon forms used by the FFI proxy
--export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1]).
+-export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1, asList/1, printString/1]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Queue', atom() => term()}.
 -export_type([t/0]).
@@ -127,6 +128,20 @@ size(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     queue:len(Q);
 size(_Self) ->
     beamtalk_error:raise_type_error('Queue', 'size', ?RECEIVER_HINT).
+
+-doc "Return the elements as a List, front first.".
+-spec asList(t()) -> [term()].
+asList(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
+    queue:to_list(Q);
+asList(_Self) ->
+    beamtalk_error:raise_type_error('Queue', 'asList', ?RECEIVER_HINT).
+
+-doc "Debug representation, the one a Value without its own `printString` gets.".
+-spec printString(t()) -> term().
+printString(#{?BT_CLASS_TAG_KEY := 'Queue'} = Self) ->
+    beamtalk_primitive:string_from_binary(beamtalk_object_printer:structural_from_state(Self));
+printString(_Self) ->
+    beamtalk_error:raise_type_error('Queue', 'printString', ?RECEIVER_HINT).
 
 %%% ============================================================================
 %%% Internal Helpers

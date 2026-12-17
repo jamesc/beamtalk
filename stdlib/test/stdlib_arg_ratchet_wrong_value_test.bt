@@ -2128,6 +2128,26 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Queue class `withAll:`, parameter `list` :: `List(E)`, passed Integer 42.
+  testQueueClassWithAllP1 =>
+    recv := self id: Queue
+    x0 := self id: 42
+    call := [recv withAll: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Queue `do:`, parameter `block` :: `Block(E, Object)`, passed Integer 42.
+  testQueueDoP1 =>
+    recv := self id: (Queue new)
+    x0 := self id: 42
+    call := [recv do: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Regex class `from:`, parameter `pattern` :: `Binary`, passed Integer 42.
   testRegexClassFromP1 =>
     recv := self id: Regex

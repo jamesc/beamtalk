@@ -380,7 +380,7 @@ ProtoObject (minimal — identity, DNU)
        │    ├─ Collection(E) (abstract)
        │    │    ├─ Binary
        │    │    │    └─ String
-       │    │    └─ Set(E), Bag(E), Interval
+       │    │    └─ Set(E), Bag(E), Queue(E), Interval
        │    └─ TestCase (BUnit test base)
        └─ Actor (process-based — state: + spawn)
             └─ Counter, Server (actors)
@@ -9013,7 +9013,7 @@ See [ADR 0071](ADR/0071-class-visibility-internal-modifier.md) for the full desi
 | **Set** | Unordered unique elements |
 | **Bag** | Multiset — allows duplicate elements, counts occurrences |
 | **Tuple** | Fixed-size heterogeneous container |
-| **Queue** | O(1) amortised FIFO queue |
+| **Queue** | O(1) amortised FIFO queue — a `Collection`: `do:`, `collect:`, `select:`, `inject:into:` and the rest iterate front first; `collect:`/`select:`/`reject:` answer a new Queue |
 | **Interval** | Arithmetic sequence (`1 to: 10`, `1 to: 10 by: 2`) |
 | **Stream** | Lazy, closure-based sequences ([ADR 0021](ADR/0021-streams-and-io-design.md)) |
 | **Ets** | Shared in-memory tables (BEAM ETS wrapper) |

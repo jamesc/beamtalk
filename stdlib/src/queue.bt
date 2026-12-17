@@ -7,6 +7,12 @@
 /// `:queue` module. It is a value type: each operation (enqueue, dequeue)
 /// returns a new Queue rather than modifying the receiver in place.
 ///
+/// Queue is a `Collection`: it answers `do:`, `collect:`, `select:`, `reject:`,
+/// `detect:ifNone:`, `inject:into:`, `includes:` and the rest of the collection
+/// protocol, iterating in queue order (front first). `collect:`, `select:` and
+/// `reject:` answer a new Queue, in the same order. Mutation is unchanged:
+/// `enqueue:` and `dequeue` answer new queues.
+///
 /// Use Queue when you need a FIFO data structure with guaranteed O(1)
 /// amortised head/tail access, distinct from List's O(n) append.
 /// Note: `size` is O(n) — it traverses the internal structure. Track size
@@ -21,7 +27,7 @@
 /// value := result at: 1     // => 1
 /// rest := result at: 2      // => Queue(queue: {#(), #(2)})
 /// ```
-typed Value subclass: Queue native: beamtalk_queue
+typed Collection(E) subclass: Queue(E) native: beamtalk_queue
 
   /// Create an empty Queue (class method).
   ///
@@ -29,7 +35,28 @@ typed Value subclass: Queue native: beamtalk_queue
   /// ```beamtalk
   /// q := Queue new
   /// ```
-  class sealed new -> Queue => self delegate
+  class sealed new -> Queue(E) => self delegate
+
+  /// Create a Queue holding the elements of `list` in order (front first).
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Queue withAll: #(1, 2, 3)) asList   // => #(1, 2, 3)
+  /// ```
+  /// unchecked(list): the declared `List(E)` is narrower than the contract: any `Collection`
+  /// (an `Array`, `Interval`, `Set`) is accepted, and the body rejects anything else by hand.
+  class withAll: list :: List(E) -> Queue(E) @unchecked(list) =>
+    list match: [
+      collection :: Collection -> collection inject: Queue new into: [:q :each | q enqueue: each];
+      other :: Object ->
+        (self
+          rejectArgument: list
+          selector: #withAll:
+          position: 1
+          parameter: #list
+          expected: #Collection
+        )
+    ]
 
   // === Queue Operations ===
 
@@ -41,7 +68,7 @@ typed Value subclass: Queue native: beamtalk_queue
   /// ```beamtalk
   /// q2 := q enqueue: 42
   /// ```
-  enqueue: elem :: Object -> Queue => self delegate
+  enqueue: elem :: E -> Queue(E) => self delegate
 
   /// Remove and return the front element as a `{value, newQueue}` Tuple.
   ///
@@ -64,7 +91,7 @@ typed Value subclass: Queue native: beamtalk_queue
   /// ```beamtalk
   /// front := q peek    // => first element
   /// ```
-  peek -> Object => self delegate
+  peek -> E => self delegate
 
   // === Inspecting ===
 
@@ -87,3 +114,24 @@ typed Value subclass: Queue native: beamtalk_queue
   /// q size    // => 3
   /// ```
   size -> Integer => self delegate
+
+  // === Collection protocol ===
+
+  /// Answer the elements as a List, front first.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Queue new enqueue: 1) enqueue: 2) asList   // => #(1, 2)
+  /// ```
+  asList -> List(E) => self delegate
+
+  /// Evaluate `block` with each element, front first.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Queue new enqueue: 1) enqueue: 2) do: [:x | x]   // => nil
+  /// ```
+  do: block :: Block(E, Object) -> Nil => self asList do: block
+
+  /// Debug representation of the queue.
+  printString -> String => self delegate

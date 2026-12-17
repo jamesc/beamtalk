@@ -76,3 +76,79 @@ TestCase subclass: QueueTest
   testEnqueueMultipleTypes =>
     q2 := ((self.q enqueue: 1) enqueue: "two") enqueue: #three
     self assert: q2 size equals: 3
+
+  // === Collection protocol (BT-6407) ===
+  testIsACollection => self assert: (self.q isKindOf: Collection)
+
+  testDoIteratesFrontFirst =>
+    q := ((Queue new enqueue: 1) enqueue: 2) enqueue: 3
+    seen := #()
+    q do: [:x | seen := seen ++ #(x)]
+    self assert: seen equals: #(1, 2, 3)
+
+  testDoOnEmptyQueueNeverCallsBlock =>
+    count := 0
+    self.q do: [:x | count := count + 1]
+    self assert: count equals: 0
+
+  testCollectKeepsOrder =>
+    q := ((Queue new enqueue: 1) enqueue: 2) enqueue: 3
+    self assert: (q collect: [:x | x * 10]) asList equals: #(10, 20, 30)
+
+  testCollectAnswersQueue =>
+    q := (Queue new enqueue: 1) enqueue: 2
+    self assert: ((q collect: [:x | x]) isKindOf: Queue)
+
+  testCollectOnEmpty => self assert: (self.q collect: [:x | x]) isEmpty
+
+  testSelect =>
+    q := (((Queue new enqueue: 1) enqueue: 2) enqueue: 3) enqueue: 4
+    self assert: (q select: [:x | x isEven]) asList equals: #(2, 4)
+
+  testSelectOnEmpty => self assert: (self.q select: [:x | true]) isEmpty
+
+  testReject =>
+    q := (((Queue new enqueue: 1) enqueue: 2) enqueue: 3) enqueue: 4
+    self assert: (q reject: [:x | x isEven]) asList equals: #(1, 3)
+
+  testRejectOnEmpty => self assert: (self.q reject: [:x | true]) isEmpty
+
+  testDetectIfNoneFindsFirstMatch =>
+    q := ((Queue new enqueue: 5) enqueue: 6) enqueue: 8
+    self assert: (q detect: [:x | x isEven] ifNone: [0]) equals: 6
+
+  testDetectIfNoneUsesNoneBlock =>
+    q := (Queue new enqueue: 1) enqueue: 3
+    self assert: (q detect: [:x | x isEven] ifNone: [#none]) equals: #none
+
+  testDetectIfNoneOnEmpty =>
+    self assert: (self.q detect: [:x | true] ifNone: [#none]) equals: #none
+
+  testInjectIntoFoldsFrontFirst =>
+    q := ((Queue new enqueue: "a") enqueue: "b") enqueue: "c"
+    self assert: (q inject: "" into: [:acc :x | acc ++ x]) equals: "abc"
+
+  testInjectIntoOnEmptyAnswersInitial =>
+    self assert: (self.q inject: 7 into: [:acc :x | acc + x]) equals: 7
+
+  testIncludes =>
+    q := (Queue new enqueue: 1) enqueue: 2
+    self assert: (q includes: 2)
+    self deny: (q includes: 9)
+
+  testIncludesOnEmpty => self deny: (self.q includes: 1)
+
+  testSizeAndIsEmptyOnPopulatedQueue =>
+    q := (Queue new enqueue: 1) enqueue: 2
+    self assert: q size equals: 2
+    self deny: q isEmpty
+
+  testWithAllKeepsOrder =>
+    self assert: (Queue withAll: #(3, 1, 2)) asList equals: #(3, 1, 2)
+
+  testAsListOnEmpty => self assert: self.q asList equals: #()
+
+  testPrintStringUnchanged =>
+    q := (Queue new) enqueue: 2
+    self assert: (q printString startsWith: "Queue(queue: ")
+    self assert: (q printString includesSubstring: "#(2)")

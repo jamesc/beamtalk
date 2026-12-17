@@ -1072,6 +1072,26 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Queue class>>withAll: #0 on Queue ~ Array": {
+   "class": "Queue",
+   "display": "Queue(queue: {#(2), #(1)})",
+   "status": "ok"
+  },
+  "Queue class>>withAll: #0 on Queue ~ Interval": {
+   "class": "Queue",
+   "display": "Queue(queue: {#(3, 2), #(1)})",
+   "status": "ok"
+  },
+  "Queue class>>withAll: #0 on Queue ~ Set": {
+   "class": "Queue",
+   "display": "Queue(queue: {#(2), #(1)})",
+   "status": "ok"
+  },
+  "Queue>>do: #0 on Queue new ~ user object implementing value": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Regex class>>from: #0 on Regex ~ Binary": {
    "class": "Result",
    "display": "Result ok: Regex(ab)",
@@ -2708,6 +2728,16 @@
    "class": "False",
    "display": "false",
    "status": "ok"
+  },
+  "Queue class>>withAll: #0 on Queue": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Queue>>do: #0 on Queue new": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Regex class>>from: #0 on Regex": {
    "form": "arg",

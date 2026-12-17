@@ -3773,13 +3773,13 @@ fn class_info_Protocol() -> ClassInfo {
 fn class_info_Queue() -> ClassInfo {
     ClassInfo {
             name: "Queue".into(),
-            superclass: Some("Value".into()),
+            superclass: Some("Collection".into()),
             is_sealed: false,
             is_abstract: false,
             is_typed: true,
             is_internal: false,
             package: Some("stdlib".into()),
-            is_value: true,
+            is_value: false,
             is_native: true,
             handle_scope: None,
             surface_incomplete: false,
@@ -3793,17 +3793,21 @@ fn class_info_Queue() -> ClassInfo {
             initialize_assigns: BTreeSet::new(),
             has_dynamic_field_writer: false,
             methods: vec![
-                MethodInfo { selector: "enqueue:".into(), arity: 1, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Queue")), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["elem".into()], unchecked_params: BTreeSet::new(), doc: Some("Add an element to the back of the queue. Returns a new Queue.\n\nO(1) amortised.\n\n## Examples\n```beamtalk\nq2 := q enqueue: 42\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "enqueue:".into(), arity: 1, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Queue", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::simple("E"))], param_names: vec!["elem".into()], unchecked_params: BTreeSet::new(), doc: Some("Add an element to the back of the queue. Returns a new Queue.\n\nO(1) amortised.\n\n## Examples\n```beamtalk\nq2 := q enqueue: 42\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "dequeue".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Tuple")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Remove and return the front element as a `{value, newQueue}` Tuple.\n\nO(1) amortised. Raises `empty_queue` if the queue is empty.\n\n## Examples\n```beamtalk\nresult := q dequeue\nvalue := result at: 1\nrest := result at: 2\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
-                MethodInfo { selector: "peek".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Object")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return the front element without removing it.\n\nRaises `empty_queue` if the queue is empty.\n\n## Examples\n```beamtalk\nfront := q peek    // => first element\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "peek".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("E")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return the front element without removing it.\n\nRaises `empty_queue` if the queue is empty.\n\n## Examples\n```beamtalk\nfront := q peek    // => first element\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "isEmpty".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return `true` if the queue contains no elements.\n\n## Examples\n```beamtalk\nQueue new isEmpty    // => true\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
                 MethodInfo { selector: "size".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Integer")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Return the number of elements in the queue.\n\nO(n) — traverses the internal list. Prefer tracking size separately if\ncalled frequently on large queues.\n\n## Examples\n```beamtalk\nq size    // => 3\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "asList".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Answer the elements as a List, front first.\n\n## Examples\n```beamtalk\n((Queue new enqueue: 1) enqueue: 2) asList   // => #(1, 2)\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "do:".into(), arity: 1, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Nil")), param_types: vec![Some(DeclaredType::generic("Block", vec![DeclaredType::simple("E"), DeclaredType::simple("Object")]))], param_names: vec!["block".into()], unchecked_params: BTreeSet::new(), doc: Some("Evaluate `block` with each element, front first.\n\n## Examples\n```beamtalk\n((Queue new enqueue: 1) enqueue: 2) do: [:x | x]   // => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "printString".into(), arity: 0, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Debug representation of the queue.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
             class_methods: vec![
-                MethodInfo { selector: "new".into(), arity: 0, defined_in: "Queue".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Queue")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Create an empty Queue (class method).\n\n## Examples\n```beamtalk\nq := Queue new\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "new".into(), arity: 0, defined_in: "Queue".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Queue", vec![DeclaredType::simple("E")])), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Create an empty Queue (class method).\n\n## Examples\n```beamtalk\nq := Queue new\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
+                MethodInfo { selector: "withAll:".into(), arity: 1, defined_in: "Queue".into(), is_sealed: false, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::generic("Queue", vec![DeclaredType::simple("E")])), param_types: vec![Some(DeclaredType::generic("List", vec![DeclaredType::simple("E")]))], param_names: vec!["list".into()], unchecked_params: BTreeSet::from(["list".into()]), doc: Some("Create a Queue holding the elements of `list` in order (front first).\n\n## Examples\n```beamtalk\n(Queue withAll: #(1, 2, 3)) asList   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: any `Collection`\n(an `Array`, `Interval`, `Set`) is accepted, and the body rejects anything else by hand.".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false },
             ],
-            type_params: vec![],
-            superclass_type_args: vec![],
+            type_params: vec!["E".into()],
+            superclass_type_args: vec![SuperclassTypeArg::ParamRef { param_index: 0 }],
     }
 }
 
