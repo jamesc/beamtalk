@@ -391,6 +391,13 @@ split_on(Str, _) ->
 -spec repeat(t() | binary(), integer()) -> t().
 repeat({beamtalk_string, Str}, N) when is_binary(Str), is_integer(N), N >= 0 ->
     beamtalk_primitive:string_from_binary(binary:copy(Str, N));
+repeat({beamtalk_string, Str}, N) when is_binary(Str), is_integer(N) ->
+    %% BT-6390: a negative count is a bad argument, not a wrong-typed receiver.
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            invalid_argument, 'String', 'repeat:', <<"Count must not be negative">>
+        )
+    );
 repeat(Bin, N) when is_binary(Bin) -> repeat({beamtalk_string, Bin}, N);
 repeat(Str, _) ->
     raise_not_string('repeat:', Str).

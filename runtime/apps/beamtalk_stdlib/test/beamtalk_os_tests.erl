@@ -119,6 +119,8 @@ run_invalid_utf8_output_test() ->
             %% inside collect/4 and the parse_error raise path.
             ?assertBtError(
                 parse_error,
+                'OS',
+                'run:',
                 beamtalk_os:run(<<"printf '\\200'">>)
             );
         {win32, _} ->
@@ -135,4 +137,33 @@ run_timeout_invalid_utf8_output_test() ->
             );
         {win32, _} ->
             {skip, "Unix-only: octal printf escapes unavailable on Windows"}
+    end.
+
+%%% ============================================================================
+%%% BT-6390 — class name and non-ASCII commands
+%%% ============================================================================
+
+run_invalid_utf8_output_timeout_variant_class_is_os_test() ->
+    case os:type() of
+        {unix, _} ->
+            ?assertBtError(
+                parse_error,
+                'OS',
+                'run:timeout:',
+                beamtalk_os:run(<<"printf '\\200'">>, 5000)
+            );
+        {win32, _} ->
+            {skip, "Unix-only: octal printf escapes unavailable on Windows"}
+    end.
+
+run_non_ascii_command_is_sent_as_utf8_test() ->
+    %% BT-6390: `binary_to_list/1` sent the UTF-8 bytes as Latin-1 code points,
+    %% so a Unicode VM re-encoded them (mojibake).
+    case os:type() of
+        {unix, _} ->
+            Text = <<"héllo ✓"/utf8>>,
+            Cmd = <<"printf '%s' '", Text/binary, "'">>,
+            ?assertEqual({beamtalk_string, Text}, beamtalk_os:run(Cmd));
+        {win32, _} ->
+            {skip, "Unix-only: relies on printf"}
     end.

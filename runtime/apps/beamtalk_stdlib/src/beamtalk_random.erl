@@ -145,8 +145,13 @@ Used by List atRandom and Tuple atRandom.
 """.
 -spec 'atRandom'(list() | tuple()) -> term().
 'atRandom'([]) ->
-    beamtalk_error:raise_type_error(
-        'List', 'atRandom', <<"Cannot select random element from empty collection">>
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            empty_collection,
+            'List',
+            'atRandom',
+            <<"Cannot select random element from empty collection">>
+        )
     );
 'atRandom'(List) when is_list(List) ->
     Len = length(List),
@@ -156,8 +161,13 @@ Used by List atRandom and Tuple atRandom.
     Index = rand:uniform(tuple_size(Tuple)),
     element(Index, Tuple);
 'atRandom'(Tuple) when is_tuple(Tuple) ->
-    beamtalk_error:raise_type_error(
-        'Tuple', 'atRandom', <<"Cannot select random element from empty collection">>
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            empty_collection,
+            'Tuple',
+            'atRandom',
+            <<"Cannot select random element from empty collection">>
+        )
     ).
 
 %%% ============================================================================

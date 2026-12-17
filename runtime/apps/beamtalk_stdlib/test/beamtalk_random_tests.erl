@@ -158,10 +158,10 @@ at_random_single_element_tuple_test() ->
     ?assertEqual(sole, beamtalk_random:'atRandom'({sole})).
 
 at_random_empty_list_test() ->
-    ?assertBtError(type_error, beamtalk_random:'atRandom'([])).
+    ?assertBtError(empty_collection, 'List', 'atRandom', beamtalk_random:'atRandom'([])).
 
 at_random_empty_tuple_test() ->
-    ?assertBtError(type_error, beamtalk_random:'atRandom'({})).
+    ?assertBtError(empty_collection, 'Tuple', 'atRandom', beamtalk_random:'atRandom'({})).
 
 %%% ============================================================================
 %%% FFI shims

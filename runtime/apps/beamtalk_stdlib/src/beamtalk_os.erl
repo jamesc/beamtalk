@@ -89,7 +89,7 @@ run_cmd(Cmd, TimeoutMs, Selector) ->
 -doc "Open a port through the platform shell.".
 -spec open_shell_port(binary()) -> port().
 open_shell_port(Cmd) ->
-    CmdStr = binary_to_list(Cmd),
+    CmdStr = beamtalk_native_text:to_native(Cmd),
     case os:type() of
         {win32, _} ->
             ComSpec = os:getenv("COMSPEC", "cmd.exe"),
@@ -126,7 +126,7 @@ collect(Port, Acc, Timer, Selector) ->
                 {ok, Valid} ->
                     beamtalk_primitive:string_from_binary(Valid);
                 {error, Offset} ->
-                    Error0 = beamtalk_error:new(parse_error, 'Os'),
+                    Error0 = beamtalk_error:new(parse_error, 'OS'),
                     Error1 = beamtalk_error:with_selector(Error0, Selector),
                     Error2 = beamtalk_error:with_details(Error1, #{offset => Offset}),
                     Error3 = beamtalk_error:with_hint(
