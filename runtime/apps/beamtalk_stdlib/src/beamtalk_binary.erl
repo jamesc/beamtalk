@@ -409,9 +409,7 @@ as_string(Bin) when is_binary(Bin) ->
             beamtalk_result:from_tagged_tuple({error, invalid_utf8_error(Offset)})
     end;
 as_string({beamtalk_string, _} = Str) ->
-    beamtalk_result:from_tagged_tuple({ok, Str});
-as_string(_) ->
-    beamtalk_error:raise_type_error('Binary', as_string, <<"Receiver must be a Binary">>).
+    beamtalk_result:from_tagged_tuple({ok, Str}).
 
 -doc """
 Return these bytes as a `String`, without UTF-8 validation.
@@ -423,9 +421,7 @@ BT-4170: a bare binary wraps unchecked (trust the source); a tagged
 as_string_unchecked({beamtalk_string, _} = Str) ->
     Str;
 as_string_unchecked(Bin) when is_binary(Bin) ->
-    beamtalk_primitive:string_from_binary(Bin);
-as_string_unchecked(_) ->
-    beamtalk_error:raise_type_error('Binary', as_string_unchecked, <<"Receiver must be a Binary">>).
+    beamtalk_primitive:string_from_binary(Bin).
 
 -doc "Encode as a standard (RFC 4648 §4) base64 string, with `=` padding.".
 -spec asBase64(binary_or_string()) -> beamtalk_string:t().

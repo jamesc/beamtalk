@@ -34,16 +34,12 @@ protocol of `Binary`/`Collection` is not understood (see
 -doc "Number of bits in the bitstring (`erlang:bit_size/1`).".
 -spec bitSize(bitstring()) -> non_neg_integer().
 bitSize(Bits) when is_bitstring(Bits) ->
-    bit_size(Bits);
-bitSize(_) ->
-    beamtalk_error:raise_type_error('Bitstring', bitSize, <<"Receiver must be a Bitstring">>).
+    bit_size(Bits).
 
 -doc "The bits as a list of 0/1 Integers, most significant bit first.".
 -spec toBits(bitstring()) -> [0 | 1].
 toBits(Bits) when is_bitstring(Bits) ->
-    [B || <<B:1>> <= Bits];
-toBits(_) ->
-    beamtalk_error:raise_type_error('Bitstring', toBits, <<"Receiver must be a Bitstring">>).
+    [B || <<B:1>> <= Bits].
 
 -doc """
 Join the receiver's bits with the argument's.
@@ -58,9 +54,7 @@ concat(A, {beamtalk_string, Raw}) when is_bitstring(A), is_binary(Raw) ->
     <<A/bitstring, Raw/binary>>;
 concat(A, B) when is_bitstring(A), is_bitstring(B) ->
     <<A/bitstring, B/bitstring>>;
-concat(A, _B) when not is_bitstring(A) ->
-    beamtalk_error:raise_type_error('Bitstring', concat, <<"Receiver must be a Bitstring">>);
-concat(_A, _B) ->
+concat(A, _B) when is_bitstring(A) ->
     beamtalk_error:raise_type_error(
         'Bitstring', concat, <<"Argument must be a Bitstring, Binary or String">>
     ).
@@ -93,23 +87,17 @@ asBinary(Bits) when is_bitstring(Bits) ->
             io_lib:format("Bitstring of ~B bits is not byte-aligned", [bit_size(Bits)])
         )
     ),
-    beamtalk_result:from_tagged_tuple({error, beamtalk_error:with_hint(Error2, Hint)});
-asBinary(_) ->
-    beamtalk_error:raise_type_error('Bitstring', asBinary, <<"Receiver must be a Bitstring">>).
+    beamtalk_result:from_tagged_tuple({error, beamtalk_error:with_hint(Error2, Hint)}).
 
 -doc "Erlang notation, e.g. `<<2:3>>`.".
 -spec printString(bitstring()) -> beamtalk_string:t().
 printString(Bits) when is_bitstring(Bits) ->
-    beamtalk_primitive:string_from_binary(beamtalk_primitive:print_string(Bits));
-printString(_) ->
-    beamtalk_error:raise_type_error('Bitstring', printString, <<"Receiver must be a Bitstring">>).
+    beamtalk_primitive:string_from_binary(beamtalk_primitive:print_string(Bits)).
 
 -doc "Same as `printString/1`: a Bitstring has no text reading.".
 -spec displayString(bitstring()) -> beamtalk_string:t().
 displayString(Bits) when is_bitstring(Bits) ->
-    beamtalk_primitive:string_from_binary(beamtalk_primitive:display_string(Bits));
-displayString(_) ->
-    beamtalk_error:raise_type_error('Bitstring', displayString, <<"Receiver must be a Bitstring">>).
+    beamtalk_primitive:string_from_binary(beamtalk_primitive:display_string(Bits)).
 
 %%% ============================================================================
 %%% Internal

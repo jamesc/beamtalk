@@ -111,9 +111,7 @@ instance always returns the same value.
 -spec next(t()) -> float().
 next(#{state := State0}) ->
     {Value, _State1} = rand:uniform_s(State0),
-    Value;
-next(_) ->
-    beamtalk_error:raise_type_error('Random', 'next', <<"Receiver must be a Random instance">>).
+    Value.
 
 -doc """
 Return a random integer between 1 and Max from instance state.
@@ -129,11 +127,7 @@ nextInteger(#{state := _}, Max) when is_integer(Max) ->
         'Random', 'nextInteger:', <<"Argument must be a positive Integer">>
     );
 nextInteger(#{state := _}, _) ->
-    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>);
-nextInteger(_, _) ->
-    beamtalk_error:raise_type_error(
-        'Random', 'nextInteger:', <<"Receiver must be a Random instance">>
-    ).
+    beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>).
 
 %%% ============================================================================
 %%% Collection Integration

@@ -446,9 +446,6 @@ as_string_valid_four_byte_test() ->
         beamtalk_binary:as_string(Bin)
     ).
 
-as_string_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_binary:as_string(not_a_binary)).
-
 %%% ============================================================================
 %%% as_string_unchecked/1
 %%% ============================================================================
@@ -463,9 +460,6 @@ as_string_unchecked_invalid_utf8_test() ->
 
 as_string_unchecked_empty_test() ->
     ?assertEqual({beamtalk_string, <<>>}, beamtalk_binary:as_string_unchecked(<<>>)).
-
-as_string_unchecked_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_binary:as_string_unchecked(not_a_binary)).
 
 %%% ============================================================================
 %%% print_string/1
