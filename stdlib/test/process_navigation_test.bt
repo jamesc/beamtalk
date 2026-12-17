@@ -174,7 +174,7 @@ TestCase subclass: ProcessNavigationTest
   testUsesEnumerableProtocol =>
     self assert: (SupervisionTree usesProtocol: #Enumerable)
     self assert: (SupervisionTree >> #isNotEmpty) origin equals: #Enumerable
-    self assert: (SupervisionTree >> #do:) origin equals: nil
+    self assert: (SupervisionTree >> #do:) origin equals: #Enumerable
 
   // === ProcessNavigation: constructors over the live tree (FFI, no workspace) ===
   testDefaultIsProcessNavigation =>
