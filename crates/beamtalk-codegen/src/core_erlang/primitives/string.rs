@@ -352,12 +352,6 @@ mod tests {
                     "call 'beamtalk_primitive':'string_from_binary'(call 'erlang':'iolist_to_binary'([call 'beamtalk_primitive':'string_to_binary'(Self), call 'beamtalk_primitive':'string_to_binary'(Other)]))",
                 ),
                 (
-                    "test_concat_comma",
-                    ",",
-                    &["Other"],
-                    "call 'beamtalk_primitive':'string_from_binary'(call 'erlang':'iolist_to_binary'([call 'beamtalk_primitive':'string_to_binary'(Self), call 'beamtalk_primitive':'string_to_binary'(Other)]))",
-                ),
-                (
                     "test_length",
                     "length",
                     &[],

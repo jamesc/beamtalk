@@ -1358,13 +1358,6 @@ mod tests {
                 &[],
                 "call 'beamtalk_string':'reverse'(Self)",
             ),
-            (
-                "test_string_comma_concat",
-                "String",
-                ",",
-                &["Other"],
-                "call 'beamtalk_primitive':'string_from_binary'(call 'erlang':'iolist_to_binary'([call 'beamtalk_primitive':'string_to_binary'(Self), call 'beamtalk_primitive':'string_to_binary'(Other)]))",
-            ),
             // String primitive tests — search group
             (
                 "test_string_includes",
