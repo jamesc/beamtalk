@@ -1,9 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Single-compiled-method source queries: `find_senders_in_source`,
-//! `find_all_sends_in_source`, `find_announce_sites_in_source`,
-//! `find_references_to_in_source`, `find_field_readers_in_source`,
+//! Single-compiled-method source queries: `find_all_sends_in_source`,
+//! `find_announce_sites_in_source`, `find_field_readers_in_source`,
 //! `find_field_writers_in_source`, and `find_ffi_sites_in_source`.
 
 use beamtalk_etf::{
@@ -12,32 +11,6 @@ use beamtalk_etf::{
 use eetf::{List, Map, Term};
 
 use crate::respond::error_response;
-
-/// Handle a `find_senders_in_source` request.
-///
-/// Backs `SystemNavigation sendersOf:` — parses the source of a single compiled method
-/// and reports 1-based line numbers (relative to the input source) where a
-/// `MessageSend` or `Cascade` with the given selector appears.
-///
-/// Request fields:
-/// - `source` (binary): the method source text as returned by `CompiledMethod source`
-/// - `selector` (binary): the target selector name (without the leading `#`)
-///
-/// Response: `#{status => ok, lines => [Line, ...]}`. Returns an empty list
-/// when no senders are found or the source cannot be parsed.
-pub(crate) fn handle_find_senders_in_source(request: &Map) -> Term {
-    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'source' field".to_string()]);
-    };
-    let Some(selector) = map_get(request, "selector").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'selector' field".to_string()]);
-    };
-
-    let lines = beamtalk_language_service::queries::senders_query::find_senders_in_source(
-        &source, &selector,
-    );
-    ok_lines_response(&lines)
-}
 
 /// Handle a `find_all_sends_in_source` request.
 ///
@@ -143,35 +116,6 @@ pub(crate) fn handle_find_announce_sites_in_source(request: &Map) -> Term {
         (atom("status"), atom("ok")),
         (atom("sites"), Term::from(List::from(site_terms))),
     ]))
-}
-
-/// Handle a `find_references_to_in_source` request.
-///
-/// Backs `SystemNavigation referencesTo:` — parses the source of a single
-/// compiled method and reports 1-based line numbers (relative to the input
-/// source) where a `ClassReference` AST node with the given class name
-/// appears.
-///
-/// Request fields:
-/// - `source` (binary): the method source text as returned by `CompiledMethod source`
-/// - `class_name` (binary): the target class name (without the leading `#`)
-///
-/// Response: `#{status => ok, lines => [Line, ...]}`. Returns an empty list
-/// when no references are found or the source cannot be parsed.
-pub(crate) fn handle_find_references_to_in_source(request: &Map) -> Term {
-    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'source' field".to_string()]);
-    };
-    let Some(class_name) = map_get(request, "class_name").and_then(term_to_string) else {
-        return error_response(&["Missing or invalid 'class_name' field".to_string()]);
-    };
-
-    let lines =
-        beamtalk_language_service::queries::references_to_query::find_references_to_in_source(
-            &source,
-            &class_name,
-        );
-    ok_lines_response(&lines)
 }
 
 /// Handle a `find_field_readers_in_source` request.

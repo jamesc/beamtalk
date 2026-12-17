@@ -23,9 +23,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     compile_expression/4, compile_expression/5,
     compile_expression_trace/4, compile_expression_trace/5,
     resolve_completion_type/3,
-    find_senders_in_source/3,
     find_all_sends_in_source/2,
-    find_references_to_in_source/3,
     find_field_readers_in_source/3,
     find_field_writers_in_source/3,
     find_ffi_sites_in_source/5,
@@ -363,44 +361,9 @@ resolve_completion_type(Port, Expression, ClassHierarchy) ->
     ).
 
 -doc """
-Find call sites of a selector in a single method's source.
-
-Sends an ETF-encoded `find_senders_in_source' request and returns
-`{ok, [Line]}' on success or `{error, [Diagnostic]}' on failure. Each
-line is a 1-based line number relative to `Source'.
-
-Used by `SystemNavigation sendersOf:' via `beamtalk_interface' to power
-System Browser-style "who calls this method?" navigation.
-""".
--spec find_senders_in_source(port(), binary(), atom() | binary()) ->
-    {ok, [pos_integer()]} | {error, [map()]}.
-find_senders_in_source(Port, Source, Selector) when
-    is_atom(Selector) orelse is_binary(Selector)
-->
-    SelectorBin =
-        case Selector of
-            A when is_atom(A) -> atom_to_binary(A, utf8);
-            B when is_binary(B) -> B
-        end,
-    Request = #{
-        command => find_senders_in_source,
-        source => Source,
-        selector => SelectorBin
-    },
-    port_roundtrip(Port, Request, senders, ?PORT_TIMEOUT_MS, fun handle_senders_response/1, diag);
-find_senders_in_source(_Port, _Source, _Selector) ->
-    {error, [
-        #{
-            message =>
-                <<"find_senders_in_source: selector must be an atom or binary">>
-        }
-    ]}.
-
--doc """
 Find every message send within a single method's source.
 
-Single-pass companion to `find_senders_in_source/3': instead of filtering by
-one known selector, returns EVERY send. Sends an ETF-encoded
+Returns EVERY send. Sends an ETF-encoded
 `find_all_sends_in_source' request and returns `{ok, [Send]}' on success or
 `{error, [Diagnostic]}' on failure. Each `Send' is a map
 `#{selector := binary(), line := pos_integer(), recv := self | super | erlang_ffi | other}'.
@@ -452,44 +415,6 @@ find_announce_sites_in_source(_Port, _Source) ->
         #{
             message =>
                 <<"find_announce_sites_in_source: source must be a binary">>
-        }
-    ]}.
-
--doc """
-Find references to a class within a single method's source.
-
-Sends an ETF-encoded `find_references_to_in_source' request and returns
-`{ok, [Line]}' on success or `{error, [Diagnostic]}' on failure. Each
-line is a 1-based line number relative to `Source'.
-
-Used by `SystemNavigation referencesTo:' via `beamtalk_interface' to power
-System Browser-style "who mentions this class?" navigation. Mirrors
-`find_senders_in_source/3' but the visitor matches `ClassReference'
-AST nodes (and class names in type annotations) instead of `MessageSend' nodes.
-""".
--spec find_references_to_in_source(port(), binary(), atom() | binary()) ->
-    {ok, [pos_integer()]} | {error, [map()]}.
-find_references_to_in_source(Port, Source, ClassName) when
-    is_atom(ClassName) orelse is_binary(ClassName)
-->
-    ClassNameBin =
-        case ClassName of
-            A when is_atom(A) -> atom_to_binary(A, utf8);
-            B when is_binary(B) -> B
-        end,
-    Request = #{
-        command => find_references_to_in_source,
-        source => Source,
-        class_name => ClassNameBin
-    },
-    port_roundtrip(
-        Port, Request, references, ?PORT_TIMEOUT_MS, fun handle_references_response/1, diag
-    );
-find_references_to_in_source(_Port, _Source, _ClassName) ->
-    {error, [
-        #{
-            message =>
-                <<"find_references_to_in_source: class name must be an atom or binary">>
         }
     ]}.
 
@@ -1606,18 +1531,6 @@ handle_resolve_response(_) ->
     {error, type_unknown}.
 
 -doc """
-Handle ETF response from a find_senders_in_source request.
-Returns `{ok, [Line]}' on success, `{error, [Diagnostic]}' on failure.
-""".
--spec handle_senders_response(map()) -> {ok, [non_neg_integer()]} | {error, [map()]}.
-handle_senders_response(#{status := ok, lines := Lines}) when is_list(Lines) ->
-    {ok, Lines};
-handle_senders_response(#{status := error, diagnostics := Diagnostics}) ->
-    {error, normalize_diagnostics(Diagnostics)};
-handle_senders_response(Other) ->
-    unexpected_diag_response("Unexpected senders response", Other).
-
--doc """
 Handle ETF response from a find_all_sends_in_source request.
 Returns `{ok, [Send]}' on success (each `Send' a
 `#{selector := binary(), line := pos_integer(), recv := atom(),
@@ -1646,18 +1559,6 @@ handle_announce_sites_response(#{status := error, diagnostics := Diagnostics}) -
     {error, normalize_diagnostics(Diagnostics)};
 handle_announce_sites_response(Other) ->
     unexpected_diag_response("Unexpected announce-sites response", Other).
-
--doc """
-Handle ETF response from a find_references_to_in_source request.
-Returns `{ok, [Line]}' on success, `{error, [Diagnostic]}' on failure.
-""".
--spec handle_references_response(map()) -> {ok, [pos_integer()]} | {error, [map()]}.
-handle_references_response(#{status := ok, lines := Lines}) when is_list(Lines) ->
-    {ok, Lines};
-handle_references_response(#{status := error, diagnostics := Diagnostics}) ->
-    {error, normalize_diagnostics(Diagnostics)};
-handle_references_response(Other) ->
-    unexpected_diag_response("Unexpected references response", Other).
 
 -doc """
 Handle ETF response from a find_field_readers/writers_in_source request.

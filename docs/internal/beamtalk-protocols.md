@@ -43,7 +43,7 @@ and replies (`crates/beamtalk-etf`).
 
 | Module | Job |
 |---|---|
-| `beamtalk_compiler_port` | Opens the port. One function per request kind (`compile_expression/4`, `find_senders_in_source/3`, `resolve_method_span/5`, and so on). |
+| `beamtalk_compiler_port` | Opens the port. One function per request kind (`compile_expression/4`, `find_all_sends_in_source/2`, `resolve_method_span/5`, and so on). |
 | `beamtalk_compiler_server` | `gen_server` that owns the port. Default call budget is 30 s. |
 | `beamtalk_compiler_sup` | Supervises the server. A crash budget is shared by all users. |
 | `beamtalk_build_worker` | Build-time compilation of files. |

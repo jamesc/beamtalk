@@ -11,8 +11,8 @@
 //! or every class reference ([`find_all_references_in_source`]). Both functions
 //! are needed by two DDD contexts:
 //!
-//! - **Language Service** (`queries::all_sends_query`, `queries::references_to_query`)
-//!   for `SelectorAudit unimplementedSelectors` / `referencesTo:` queries.
+//! - **Language Service** (`queries::all_sends_query`)
+//!   for `SelectorAudit unimplementedSelectors` queries.
 //! - **Code Generation** (`codegen::core_erlang::gen_server::methods`)
 //!   to bake per-method xref data into `register_class/0` (ADR 0087 Phase 2).
 //!
@@ -51,8 +51,7 @@ use crate::source_analysis::{
 /// For a keyword selector with at least one part, merges the span of the first
 /// and last keyword tokens. Returns `None` for unary and binary selectors.
 ///
-/// Used by `beamtalk-language-service`'s `queries` siblings (`senders_query`,
-/// `all_sends_query`, `announce_sites_query`, `ffi_sites_query`) and by the
+/// Used by `beamtalk-language-service`'s `queries` siblings (`all_sends_query`, `announce_sites_query`, `ffi_sites_query`) and by the
 /// send-walker in this module so the single implementation can be shared
 /// without reaching upward into `queries`.
 ///
@@ -980,9 +979,7 @@ impl SendVisitor for SelfSendVisitor<'_> {
 /// A single class reference discovered while walking a method's AST.
 ///
 /// Used by the xref codegen (ADR 0087 Phase 2) to bake per-method
-/// `references` rows into `register_class/0`, and re-exported by
-/// `beamtalk-language-service`'s `queries::references_to_query` for Language
-/// Service use.
+/// `references` rows into `register_class/0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenceHit {
     /// The referenced class name (as written in source).
@@ -998,8 +995,7 @@ pub struct ReferenceHit {
 /// emitting one [`ReferenceHit`] per mention. A class referenced multiple
 /// times produces one entry per occurrence.
 ///
-/// Shares the parsing strategy and coordinate translation of
-/// `find_references_to_in_source` — the input is wrapped in a synthetic
+/// The input is wrapped in a synthetic
 /// class header, walked, and line numbers are translated back to input-source
 /// space (dropping any match inside the wrapper header).
 ///
@@ -1139,6 +1135,7 @@ fn collect_all_type_refs(annotation: &TypeAnnotation, source: &str, hits: &mut V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::method_source_parse::METHOD_SCOPE_CLASS;
 
     fn slice(source: &str, span: Span) -> &str {
         &source[span.start() as usize..span.end() as usize]
@@ -1517,6 +1514,362 @@ mod tests {
             find_definition_selector_spans(src, "D", "at:put:", "setAt:", MethodSide::Instance)
                 .expect("resolves");
         assert!(spans.is_empty(), "got {spans:?}");
+    }
+
+    // ---- find_all_references_in_source ----
+    //
+    // Moved from the deleted `references_to_query` (BT-6396): the filtered
+    // query is gone, but the walker it wrapped still bakes the xref `references`
+    // rows, so its cases are pinned here through a class filter.
+
+    /// Line numbers (sorted) of the references to `class` in `src`.
+    fn refs_to(src: &str, class: &str) -> Vec<u32> {
+        let mut lines: Vec<u32> = find_all_references_in_source(src)
+            .into_iter()
+            .filter(|h| h.class == class)
+            .map(|h| h.line)
+            .collect();
+        lines.sort_unstable();
+        lines
+    }
+
+    // BT-4908: one table for the `find_references_to_in_source` cases.
+    // Rows are `(name, source, class, expected lines)`.
+    const CASES: &[(&str, &str, &str, &[u32])] = &[
+        // `Integer new` — the receiver is a ClassReference.
+        (
+            "finds_class_reference_in_send",
+            "make => Integer new",
+            "Integer",
+            &[1],
+        ),
+        (
+            "finds_class_reference_as_argument",
+            "check: x => x isKindOf: Counter",
+            "Counter",
+            &[1],
+        ),
+        (
+            "finds_multiple_references_in_one_method",
+            "buildPair =>\n  a := Counter new\n  b := Counter new\n  Counter reset",
+            "Counter",
+            &[2, 3, 4],
+        ),
+        (
+            "finds_reference_inside_block",
+            "spawn =>\n  [:x | Counter new value: x] value: 42",
+            "Counter",
+            &[2],
+        ),
+        // Counter appears once on line 3 (the cascade's first show: argument).
+        // Transcript on line 2 is a different class.
+        (
+            "finds_reference_in_cascade_argument",
+            "log =>\n  Transcript\n    show: Counter new printString;\n    show: \"!\"",
+            "Counter",
+            &[3],
+        ),
+        (
+            "finds_reference_in_list_literal",
+            "classes => #(Integer, Float, String)",
+            "Float",
+            &[1],
+        ),
+        (
+            "finds_reference_in_map_literal",
+            "kinds => #{#int => Integer, #str => String}",
+            "String",
+            &[1],
+        ),
+        (
+            "returns_empty_when_no_references",
+            "greet => self name",
+            "Counter",
+            &[],
+        ),
+        (
+            "handles_unparseable_source_without_panicking",
+            ")@!",
+            "Counter",
+            &[],
+        ),
+        // A local variable named `counter` is parsed as an Identifier, not a
+        // ClassReference, so it must not match a query for `Counter`.
+        (
+            "does_not_match_lowercase_identifier_of_same_name",
+            "use => counter := 1\n  counter + 1",
+            "counter",
+            &[],
+        ),
+        // Counter appears twice on line 1: once in the return type, once in
+        // the body. Both should be reported.
+        (
+            "finds_reference_in_return_type_annotation",
+            "make -> Counter => Counter new",
+            "Counter",
+            &[1, 1],
+        ),
+        (
+            "finds_reference_in_parameter_type_annotation",
+            "use: x :: Counter -> Integer =>\n  x value",
+            "Counter",
+            &[1],
+        ),
+        (
+            "finds_reference_in_generic_type_parameter",
+            "items -> List(Counter) =>\n  List new",
+            "Counter",
+            &[1],
+        ),
+        // Querying for the synthetic wrapper class name must return nothing —
+        // the wrapper is an implementation detail, not a real reference.
+        (
+            "does_not_match_synthetic_wrapper_class",
+            "noop => self",
+            METHOD_SCOPE_CLASS,
+            &[],
+        ),
+        (
+            "finds_reference_with_leading_doc_comment",
+            "/// Builds an Integer.\nmake => Integer new",
+            "Integer",
+            &[2],
+        ),
+        // The only mention of `Result` is inside a match-arm constructor
+        // pattern. Without walking patterns this would be missed.
+        (
+            "finds_reference_in_match_arm_pattern",
+            "classify: x =>\n  x match: [\n    Result ok: v -> v;\n    _ -> nil]",
+            "Result",
+            &[3],
+        ),
+        // The synthetic wrapper begins with `Object subclass: __Synthetic...`.
+        // `Object` is part of the class definition header (not a method body),
+        // so it must not contribute a false-positive reference when the caller
+        // queries for `Object`.
+        (
+            "does_not_match_object_in_synthetic_header",
+            "noop => self",
+            "Object",
+            &[],
+        ),
+        (
+            "finds_reference_in_destructure_assignment",
+            "make =>\n  {a, b} := Counter new",
+            "Counter",
+            &[2],
+        ),
+        (
+            "finds_reference_in_early_return",
+            "get: flag =>\n  flag ifTrue: [^ Counter new]\n  nil",
+            "Counter",
+            &[2],
+        ),
+        // The FieldAccess branch recurses into the receiver; Counter is found
+        // in a later statement on the same method body walk.
+        (
+            "walks_through_field_access_to_find_reference",
+            "get =>\n  x := self.count\n  Counter new",
+            "Counter",
+            &[3],
+        ),
+        (
+            "finds_reference_in_match_arm_guard",
+            "classify: x =>\n  x match: [\n    v when: [v isKindOf: Counter] -> true;\n    _ -> false]",
+            "Counter",
+            &[3],
+        ),
+        (
+            "finds_reference_in_string_interpolation",
+            "describe =>\n  \"count: {Counter new}\"",
+            "Counter",
+            &[2],
+        ),
+        (
+            "finds_reference_in_binary_construction",
+            "encode =>\n  <<(Counter new):8>>",
+            "Counter",
+            &[2],
+        ),
+        (
+            "finds_reference_in_list_literal_tail",
+            "cons =>\n  #(1 | Counter new)",
+            "Counter",
+            &[2],
+        ),
+        (
+            "finds_reference_in_array_literal",
+            "arr =>\n  #[Counter new, 1]",
+            "Counter",
+            &[2],
+        ),
+        (
+            "finds_reference_in_tuple_literal",
+            "tup =>\n  {Counter new, 1}",
+            "Counter",
+            &[2],
+        ),
+        // Pattern::Tuple containing a Constructor pattern referencing Result.
+        (
+            "finds_reference_in_match_pattern_tuple",
+            "classify: x =>\n  x match: [\n    {Result ok: v, 1} -> v;\n    _ -> nil]",
+            "Result",
+            &[3],
+        ),
+        // Pattern::Array containing a Constructor pattern referencing Result.
+        (
+            "finds_reference_in_match_pattern_array",
+            "classify: x =>\n  x match: [\n    #[Result ok: v] -> v;\n    _ -> nil]",
+            "Result",
+            &[3],
+        ),
+        // Pattern::Map branch is exercised; Counter is found in the match value.
+        (
+            "walks_through_map_pattern_finds_reference_in_value",
+            "classify =>\n  (Counter new) match: [\n    #{#key => v} -> v;\n    _ -> nil]",
+            "Counter",
+            &[2],
+        ),
+        // Pattern::Binary branch is exercised; Counter is found in the match value.
+        (
+            "walks_through_binary_pattern_finds_reference_in_value",
+            "classify =>\n  (Counter new) match: [\n    <<_:8>> -> nil;\n    _ -> nil]",
+            "Counter",
+            &[2],
+        ),
+        // Pattern::Type carries a class name and is reported when it matches.
+        (
+            "finds_reference_in_match_pattern_type",
+            "classify: x =>\n  x match: [\n    v :: Counter -> v;\n    _ -> nil]",
+            "Counter",
+            &[3],
+        ),
+        // BT-5284: an annotated destructuring element names a class too.
+        (
+            "finds_reference_in_destructure_type_pattern",
+            "classify: x =>\n  {_, v :: Counter} := x\n  v",
+            "Counter",
+            &[2],
+        ),
+        (
+            "finds_reference_in_union_type_annotation",
+            "use: x :: Counter | Integer -> Boolean =>\n  true",
+            "Counter",
+            &[1],
+        ),
+        // The existing generic-parameter test covers `List(Counter)`.
+        // This test covers the base (`Counter`) in `Counter(Integer)`.
+        (
+            "finds_reference_in_generic_base_type_annotation",
+            "use: x :: Counter(Integer) -> Boolean =>\n  true",
+            "Counter",
+            &[1],
+        ),
+        (
+            "finds_reference_in_difference_type_annotation",
+            "use: x :: Counter \\ Integer -> Boolean =>\n  true",
+            "Counter",
+            &[1],
+        ),
+        (
+            "finds_reference_in_intersection_type_annotation",
+            "use: x :: Counter & Integer -> Boolean =>\n  true",
+            "Counter",
+            &[1],
+        ),
+        (
+            "finds_reference_in_class_of_type_annotation",
+            "use: cls :: Counter class -> Boolean =>\n  true",
+            "Counter",
+            &[1],
+        ),
+        // `Counter >> selector` — the walker processes param types, return
+        // type, and body; Counter appears in param type (line 1), return type
+        // (line 1), and the body (line 2).
+        (
+            "finds_reference_in_standalone_method_definition",
+            "Counter >> increment: x :: Counter -> Counter =>\n  Counter new",
+            "Counter",
+            &[1, 1, 2],
+        ),
+    ];
+
+    #[test]
+    fn references_to_cases() {
+        for (name, src, class, expected) in CASES {
+            assert_eq!(refs_to(src, class), *expected, "[{name}] {src:?}");
+        }
+    }
+
+    #[test]
+    fn finds_reference_in_nested_match_arm_pattern() {
+        // Class appears only inside a nested constructor pattern.
+        let src =
+            "unwrap: x =>\n  x match: [\n    Result ok: (Wrapper value: v) -> v;\n    _ -> nil]";
+        let lines = refs_to(src, "Wrapper");
+        assert_eq!(lines, vec![3]);
+    }
+
+    /// Class-side method sources (as unparsed for `class_method_source`)
+    /// carry the same shape as instance methods — no `class ` prefix is emitted
+    /// by `unparse_method`. The references walker must still find class
+    /// references in their bodies and signatures.
+    #[test]
+    fn bt2195_finds_reference_in_class_method_source() {
+        let src = "/// doc\ndefault -> SystemNavigation =>\n  @expect dnu\n  self new";
+        let lines = refs_to(src, "SystemNavigation");
+        // The return-type annotation on line 2 references SystemNavigation.
+        assert!(
+            !lines.is_empty(),
+            "expected at least one reference, got {lines:?}"
+        );
+    }
+
+    // ADR 0087 Phase 2: find_all_references_in_source collects every
+    // class reference in one pass for the xref codegen.
+
+    #[test]
+    fn all_refs_collects_multiple_distinct_classes() {
+        let src = "build =>\n  a := Counter new\n  b := Integer new";
+        let hits = find_all_references_in_source(src);
+        let names: Vec<&str> = hits.iter().map(|h| h.class.as_str()).collect();
+        assert!(names.contains(&"Counter"), "got {hits:?}");
+        assert!(names.contains(&"Integer"), "got {hits:?}");
+        let counter = hits.iter().find(|h| h.class == "Counter").unwrap();
+        assert_eq!(counter.line, 2);
+        let integer = hits.iter().find(|h| h.class == "Integer").unwrap();
+        assert_eq!(integer.line, 3);
+    }
+
+    #[test]
+    fn all_refs_collects_type_annotation_references() {
+        let src = "use: x :: Counter -> Integer =>\n  x value";
+        let hits = find_all_references_in_source(src);
+        let names: Vec<&str> = hits.iter().map(|h| h.class.as_str()).collect();
+        assert!(names.contains(&"Counter"), "got {hits:?}");
+        assert!(names.contains(&"Integer"), "got {hits:?}");
+    }
+
+    #[test]
+    fn all_refs_does_not_leak_synthetic_wrapper() {
+        // The wrapper header `Object subclass: __SyntheticMethodScope` must
+        // never appear in the all-references output.
+        let hits = find_all_references_in_source("noop => self");
+        let names: Vec<&str> = hits.iter().map(|h| h.class.as_str()).collect();
+        assert!(
+            !names.contains(&"Object"),
+            "wrapper Object leaked: {hits:?}"
+        );
+        assert!(
+            !names.contains(&METHOD_SCOPE_CLASS),
+            "wrapper class leaked: {hits:?}"
+        );
+    }
+
+    #[test]
+    fn all_refs_empty_when_no_references() {
+        let hits = find_all_references_in_source("greet => self name");
+        assert!(hits.is_empty(), "got {hits:?}");
     }
 }
 

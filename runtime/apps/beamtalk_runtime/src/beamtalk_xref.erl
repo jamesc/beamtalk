@@ -432,9 +432,8 @@ Phase 4).
 This is the *runtime* counterpart to the compile-time `build_method_xref_entry`
 in `crates/.../gen_server/methods.rs`: it re-parses the one method's `Source`
 via the existing compiler AST FFI walkers (`find_all_sends_in_source/1` for
-sent selectors + receiver kind, `find_references_to_in_source/2` — there is no
-runtime "all references" walker, so class references are left empty for live
-edits; the class-reference channel is fully populated only at compile time).
+sent selectors + receiver kind — there is no runtime "all references"
+walker, so class references are left empty for live edits; the class-reference channel is fully populated only at compile time).
 
 Used by the entry points that re-index a single method (`beamtalk_class_builder`).
 

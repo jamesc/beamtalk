@@ -52,9 +52,7 @@ to avoid temp files on disk.
     get_aliases/0,
     resolve_completion_type/1,
     resolve_completion_type/2,
-    find_senders_in_source/2,
     find_all_sends_in_source/1,
-    find_references_to_in_source/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -95,9 +93,7 @@ to avoid temp files on disk.
 %% The `beamtalk_compiler_port` functions the `{port_call, F, Args}` request may
 %% forward to, as `{Function, Arity}` (arity counts the leading port argument).
 -define(PORT_FORWARDS, [
-    {find_senders_in_source, 3},
     {find_all_sends_in_source, 2},
-    {find_references_to_in_source, 3},
     {find_field_readers_in_source, 3},
     {find_field_writers_in_source, 3},
     {find_ffi_sites_in_source, 5},
@@ -480,24 +476,6 @@ resolve_completion_type(Expression, TimeoutMs) ->
     ).
 
 -doc """
-Find call sites of a selector in a single method's source.
-
-Backs `SystemNavigation sendersOf:' — parses the method source and returns a list
-of 1-based line numbers (relative to `Source') where the selector appears
-as a `MessageSend' or `Cascade'. Returns `{ok, []}' if no senders are
-found; returns `{error, Diagnostics}' if the compiler port is unavailable.
-""".
--spec find_senders_in_source(binary(), atom() | binary()) ->
-    {ok, [pos_integer()]} | {error, [map()]}.
-find_senders_in_source(Source, Selector) ->
-    safe_call(
-        {port_call, find_senders_in_source, [Source, Selector]},
-        ?CALL_TIMEOUT_MS,
-        ?DIAG_DOWN,
-        ?DIAG_TIMEOUT
-    ).
-
--doc """
 Find every message send in a single method's source.
 
 Backs `SelectorAudit unimplementedSelectors' — parses the method source and
@@ -527,25 +505,6 @@ emissions; returns `{error, Diagnostics}' if the compiler port is unavailable.
 find_announce_sites_in_source(Source) ->
     safe_call(
         {port_call, find_announce_sites_in_source, [Source]},
-        ?CALL_TIMEOUT_MS,
-        ?DIAG_DOWN,
-        ?DIAG_TIMEOUT
-    ).
-
--doc """
-Find references to a class in a single method's source.
-
-Backs `SystemNavigation referencesTo:' — parses the method source and returns a
-list of 1-based line numbers (relative to `Source') where the class is named
-as a `ClassReference' AST node or in a type annotation. Returns `{ok, []}' if
-no references are found; returns `{error, Diagnostics}' if the compiler port
-is unavailable.
-""".
--spec find_references_to_in_source(binary(), atom() | binary()) ->
-    {ok, [pos_integer()]} | {error, [map()]}.
-find_references_to_in_source(Source, ClassName) ->
-    safe_call(
-        {port_call, find_references_to_in_source, [Source, ClassName]},
         ?CALL_TIMEOUT_MS,
         ?DIAG_DOWN,
         ?DIAG_TIMEOUT
