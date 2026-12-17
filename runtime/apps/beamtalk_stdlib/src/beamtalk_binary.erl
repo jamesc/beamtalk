@@ -178,13 +178,13 @@ fromHex({beamtalk_string, Str}) when is_binary(Str) ->
             beamtalk_result:from_tagged_tuple({ok, Decoded})
     catch
         error:badarg ->
-            Error0 = beamtalk_error:new(parse_error, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'fromHex:'),
-            Error2 = beamtalk_error:with_hint(
-                Error1,
+            Error = beamtalk_error:new(
+                parse_error,
+                'Binary',
+                'fromHex:',
                 <<"Expected a string of hexadecimal digits (even length, 0-9/a-f/A-F)">>
             ),
-            beamtalk_result:from_tagged_tuple({error, Error2})
+            beamtalk_result:from_tagged_tuple({error, Error})
     end.
 
 %%% ============================================================================
@@ -228,18 +228,19 @@ at(Arg, Index) ->
     Size = erlang:byte_size(Bin),
     if
         Size =:= 0 andalso Index >= 1 ->
-            Error0 = beamtalk_error:new(empty_collection, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'at:'),
-            Error2 = beamtalk_error:with_hint(
-                Error1, <<"Binary is empty; guard with `isEmpty` before indexing">>
-            ),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    empty_collection,
+                    'Binary',
+                    'at:',
+                    <<"Binary is empty; guard with `isEmpty` before indexing">>
+                )
+            );
         Index < 1 orelse Index > Size ->
-            Error0 = beamtalk_error:new(index_out_of_bounds, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'at:'),
             Msg = io_lib:format("Index ~B is out of bounds (1..~B)", [Index, Size]),
-            Error2 = beamtalk_error:with_hint(Error1, iolist_to_binary(Msg)),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:new(index_out_of_bounds, 'Binary', 'at:', iolist_to_binary(Msg))
+            );
         true ->
             binary:at(Bin, Index - 1)
     end.
@@ -256,8 +257,6 @@ byte_at(Arg, Index) ->
     Size = erlang:byte_size(Bin),
     if
         Index < 0 orelse Index >= Size ->
-            Error0 = beamtalk_error:new(index_out_of_bounds, 'Binary'),
-            Error1 = beamtalk_error:with_selector(Error0, 'byteAt:'),
             Msg =
                 case Size of
                     0 ->
@@ -265,8 +264,11 @@ byte_at(Arg, Index) ->
                     _ ->
                         io_lib:format("Index ~B is out of bounds (0..~B)", [Index, Size - 1])
                 end,
-            Error2 = beamtalk_error:with_hint(Error1, iolist_to_binary(Msg)),
-            beamtalk_error:raise(Error2);
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    index_out_of_bounds, 'Binary', 'byteAt:', iolist_to_binary(Msg)
+                )
+            );
         true ->
             binary:at(Bin, Index)
     end.
@@ -549,9 +551,9 @@ bytes_to_hex(Bin) ->
 -doc "Build a structured parse_error for a malformed base64 string.".
 -spec base64_decode_error(atom()) -> beamtalk_error:error().
 base64_decode_error(Selector) ->
-    Error0 = beamtalk_error:new(parse_error, 'Binary'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    beamtalk_error:with_hint(
-        Error1,
+    beamtalk_error:new(
+        parse_error,
+        'Binary',
+        Selector,
         <<"Expected a well-formed base64 string (correct alphabet and padding)">>
     ).

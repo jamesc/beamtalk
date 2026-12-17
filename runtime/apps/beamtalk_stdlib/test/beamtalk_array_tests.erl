@@ -507,3 +507,20 @@ destructure_fits_is_bounded_test() ->
     Long = lists:seq(1, 1000) ++ improper_tail,
     ?assert(beamtalk_array:destructure_fits(Long, 2, at_least)),
     ?assertNot(beamtalk_array:destructure_fits(Long, 2, exact)).
+
+%%% first/1, last/1 raise exactly what `beamtalk_collection:raiseEmpty/2` raises
+%%% (BT-6394): same record, so the shared helper can replace the hand-built one.
+
+first_empty_error_matches_raise_empty_test() ->
+    ?assertEqual(
+        beamtalk_test_assert:raised_error(fun() ->
+            beamtalk_collection:raiseEmpty('Array', first)
+        end),
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_array:first(make_array([])) end)
+    ).
+
+last_empty_error_matches_raise_empty_test() ->
+    ?assertEqual(
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_collection:raiseEmpty('Array', last) end),
+        beamtalk_test_assert:raised_error(fun() -> beamtalk_array:last(make_array([])) end)
+    ).
