@@ -422,6 +422,18 @@ sealed typed Number subclass: Integer
   /// ```
   asFloat -> Float => @primitive
 
+  /// Answer the receiver itself — an `Integer` is already an integer.
+  ///
+  /// The identity conversion, so code that normalises a `Number` with
+  /// `asInteger` works for any `Integer` without a type test.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// 42 asInteger    // => 42
+  /// -7 asInteger    // => -7
+  /// ```
+  asInteger -> Integer => self
+
   /// Convert the receiver to its String representation.
   ///
   /// ## Examples

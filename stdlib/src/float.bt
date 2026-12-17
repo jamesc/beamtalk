@@ -262,6 +262,17 @@ sealed typed Number subclass: Float
   /// ```
   asInteger -> Integer => @primitive
 
+  /// Answer the receiver itself — a `Float` is already a float.
+  ///
+  /// The identity conversion, so code that normalises a `Number` with
+  /// `asFloat` works for any `Float` without a type test.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// 3.5 asFloat    // => 3.5
+  /// ```
+  asFloat -> Float => self
+
   /// Convert the receiver to its string representation.
   ///
   /// ## Examples

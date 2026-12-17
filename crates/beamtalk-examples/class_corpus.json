@@ -3846,6 +3846,7 @@
       "isNaN",
       "isInfinite",
       "asInteger",
+      "asFloat",
       "asString",
       "printString",
       "sin",
@@ -3974,6 +3975,11 @@
         "selector": "asInteger",
         "signature": "asInteger",
         "doc": "Convert the receiver to an integer (truncates).\n\n## Examples\n```beamtalk\n3.7 asInteger    // => 3\n```"
+      },
+      {
+        "selector": "asFloat",
+        "signature": "asFloat",
+        "doc": "Answer the receiver itself — a `Float` is already a float.\n\nThe identity conversion, so code that normalises a `Number` with\n`asFloat` works for any `Float` without a type test.\n\n## Examples\n```beamtalk\n3.5 asFloat    // => 3.5\n```"
       },
       {
         "selector": "asString",
@@ -4272,6 +4278,7 @@
       "to:",
       "to:by:",
       "asFloat",
+      "asInteger",
       "asString",
       "printString",
       "bitAnd:",
@@ -4436,6 +4443,11 @@
         "selector": "asFloat",
         "signature": "asFloat",
         "doc": "Convert the receiver to a Float.\n\n## Examples\n```beamtalk\n42 asFloat    // => 42.0\n```"
+      },
+      {
+        "selector": "asInteger",
+        "signature": "asInteger",
+        "doc": "Answer the receiver itself — an `Integer` is already an integer.\n\nThe identity conversion, so code that normalises a `Number` with\n`asInteger` works for any `Integer` without a type test.\n\n## Examples\n```beamtalk\n42 asInteger    // => 42\n-7 asInteger    // => -7\n```"
       },
       {
         "selector": "asString",
