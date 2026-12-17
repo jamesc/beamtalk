@@ -540,13 +540,20 @@ restore_trace_events_table() ->
     end.
 
 %% BT-6406: the restore must cope with a table some other process already
-%% owns (the store recreated it between the delete and the restore).
+%% owns (the store re-created it, or another process did, after the delete).
+%% Stops the store so its table goes to the heir (or is destroyed), re-creates
+%% it under a foreign owner, then starts a store that finds it owned elsewhere.
+%% Skipped under a live runtime supervisor: it would restart the store behind
+%% this test's back.
 restore_trace_events_table_tolerates_foreign_owner() ->
-    %% A running store is what the restore hands the table to; start one if
-    %% no earlier suite left it (stopped again below only if started here).
-    Server = beamtalk_test_boot:ensure_server(beamtalk_trace_store),
-    %% White-box on purpose: drops the public trace-events table to recreate it under another owner; handed back afterwards.
-    true = ets:delete(beamtalk_trace_events),
+    case whereis(beamtalk_runtime_sup) of
+        Sup when is_pid(Sup) -> ok;
+        undefined -> restore_with_foreign_owner()
+    end.
+
+restore_with_foreign_owner() ->
+    WasRunning = whereis(beamtalk_trace_store) =/= undefined,
+    ok = beamtalk_test_proc:stop_registered(beamtalk_trace_store),
     Parent = self(),
     Foreign = spawn(fun() ->
         ok = beamtalk_ets_heir:ensure_table(
@@ -562,6 +569,8 @@ restore_trace_events_table_tolerates_foreign_owner() ->
         {created, Foreign} -> ok
     after 5000 -> error(foreign_owner_not_started)
     end,
+    %% The store's init finds the table owned by `Foreign` and leaves it there.
+    Server = beamtalk_test_boot:ensure_server(beamtalk_trace_store, [], #{unlink => WasRunning}),
     try
         ?assertEqual(Foreign, ets:info(beamtalk_trace_events, owner)),
         restore_trace_events_table(),
@@ -578,7 +587,7 @@ restore_trace_events_table_tolerates_foreign_owner() ->
         ?assertEqual(
             whereis(beamtalk_trace_store), ets:info(beamtalk_trace_events, owner)
         ),
-        beamtalk_test_boot:stop_server(Server)
+        WasRunning orelse beamtalk_test_boot:stop_server(Server)
     end.
 
 detach_rejects_bad_and_reserved_ids() ->
