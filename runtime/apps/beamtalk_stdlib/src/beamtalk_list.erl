@@ -32,13 +32,35 @@ beyond simple BIF calls (bounds checking, error formatting, iteration).
     from_to/3,
     reverse_group_values/1,
     unique/1,
-    strict_member_sorted/2
+    strict_member_sorted/2,
+    'indexOf'/2
 ]).
 
 %% Exported for white-box tests only (no production caller).
 -ifdef(TEST).
 -export([sorted_strict_unique/1]).
 -endif.
+
+-doc """
+Return the 1-based index of the first element equal to `Item`, or `nil`.
+
+The one implementation behind `List>>indexOf:` and `Array>>indexOf:` (BT-6405).
+Equality is `beamtalk_equality:eq/2`, not a bare `equals:` send: sending to an
+actor element would be a blocking `gen_server:call` per element, and an element
+class's `equals:` override is honoured. See `Collection>>includes:`.
+""".
+-spec 'indexOf'(list(), term()) -> pos_integer() | 'nil'.
+'indexOf'(List, Item) when is_list(List) ->
+    index_of(List, Item, 1).
+
+-spec index_of(list(), term(), pos_integer()) -> pos_integer() | 'nil'.
+index_of([], _Item, _N) ->
+    nil;
+index_of([Elem | Rest], Item, N) ->
+    case beamtalk_equality:eq(Elem, Item) of
+        true -> N;
+        _ -> index_of(Rest, Item, N + 1)
+    end.
 
 -doc """
 Access element at 1-based index with bounds checking.

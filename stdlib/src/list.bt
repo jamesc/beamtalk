@@ -400,17 +400,7 @@ sealed typed Collection(E) subclass: List(E)
   /// #(10, 20, 30) indexOf: 99        // => nil
   /// ```
   indexOf: item :: Object -> Integer | Nil =>
-    self
-      inject: 0
-      into: [:i :each |
-        newI := i + 1
-        // `beamtalk_equality:eq/2`, not a bare `equals:` send: sending to an
-        // actor element would be a blocking `gen_server:call` per element.
-        // See `Collection>>includes:`.
-        ((Erlang beamtalk_equality) eq: each with: item) ifTrue: [^newI]
-        newI
-      ]
-    nil
+    (Erlang beamtalk_list) indexOf: self item: item
 
   // `eachWithIndex:` is inherited from Collection (pure-BT, built on inject:into:).
 

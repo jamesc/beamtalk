@@ -281,21 +281,12 @@ reversed(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}) ->
 -doc """
 Return the 1-based index of the first element equal to `Item`, or `nil`.
 
-Equality is `beamtalk_equality:eq/2`, as `List>>indexOf:` uses, so an element
-class's `equals:` override is honoured.
+Delegates to `beamtalk_list:indexOf/2`, the one implementation `List>>indexOf:`
+shares, so an element class's `equals:` override is honoured identically.
 """.
 -spec 'indexOf'(term(), term()) -> pos_integer() | 'nil'.
 'indexOf'(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data}, Item) ->
-    index_of(data_to_list(Data), Item, 1).
-
--spec index_of(list(), term(), pos_integer()) -> pos_integer() | 'nil'.
-index_of([], _Item, _N) ->
-    nil;
-index_of([Elem | Rest], Item, N) ->
-    case beamtalk_equality:eq(Elem, Item) of
-        true -> N;
-        _ -> index_of(Rest, Item, N + 1)
-    end.
+    beamtalk_list:'indexOf'(data_to_list(Data), Item).
 
 -doc "Return a new Array of the first `N` elements (fewer if the Array is shorter).".
 -spec take(term(), term()) -> term().

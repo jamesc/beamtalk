@@ -199,6 +199,8 @@ TestCase subclass: ArrayTest
     arr := Array withAll: xs
     self assert: arr reversed asList equals: xs reversed
     self assert: (arr indexOf: 9) equals: (xs indexOf: 9)
+    self assert: (arr indexOf: 99) equals: (xs indexOf: 99)
+    self assert: (#[] indexOf: 1) equals: (#() indexOf: 1)
     self assert: (arr take: 2) asList equals: (xs take: 2)
     self assert: (arr drop: 2) asList equals: (xs drop: 2)
     self assert: arr sort asList equals: xs sort
