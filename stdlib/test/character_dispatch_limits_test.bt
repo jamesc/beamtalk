@@ -1,0 +1,78 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6400: pins where a Character stops dispatching as a Character.
+//
+// At run time a Character is its Integer code point. Only statically
+// Character-typed forms (a literal, `Character value:`, chained
+// `uppercase`/`lowercase`, ...) dispatch as Character. A value stored and read
+// back somewhere the compiler cannot see its type dispatches as Integer, so
+// `class` answers Integer and `printString` shows the number. This is the
+// documented rule (docs/beamtalk-language-features.md "Character Methods",
+// docs/known-limitations.md). These tests make a change to it deliberate: if
+// one fails because a case now answers Character, update the docs with it.
+
+TestCase subclass: CharacterDispatchLimitsTest
+
+  // --- Statically Character-typed: dispatches as Character -----------------
+  testLiteralIsCharacter =>
+    self assert: $a class printString equals: "Character"
+    self assert: $a printString equals: "$a"
+
+  testCharacterValueIsCharacter =>
+    self assert: (Character value: 97) class printString equals: "Character"
+    self assert: (Character value: 97) printString equals: "$a"
+
+  testUppercaseOfLiteralIsCharacter =>
+    self assert: $a uppercase class printString equals: "Character"
+    self assert: $a uppercase printString equals: "$A"
+
+  // --- Out of sight of the compiler: dispatches as Integer -----------------
+  testLocalAssignedFromLiteralIsInteger =>
+    x := $a
+    self assert: x class printString equals: "Integer"
+    self assert: x printString equals: "97"
+
+  testLocalAssignedFromCharacterValueIsInteger =>
+    x := Character value: 97
+    self assert: x class printString equals: "Integer"
+    self assert: x printString equals: "97"
+
+  testListElementIsInteger =>
+    self assert: #($a) first class printString equals: "Integer"
+    self assert: #($a) first printString equals: "97"
+
+  testDictionaryValueIsInteger =>
+    self assert: CharacterDispatchProbe viaDictionary equals: "Integer 97"
+
+  testBlockParameterIsInteger =>
+    self assert: CharacterDispatchProbe viaBlockParam equals: "Integer 97"
+
+  testTypedParameterIsInteger =>
+    // `:: Character` is not enforced at run time and does not change dispatch.
+    self assert: (CharacterDispatchProbe viaTypedParam: $a) equals: "Integer 97"
+
+  testTypedFieldIsInteger =>
+    self assert: CharacterDispatchProbe new typedFieldView equals: "Integer 97"
+
+  testUntypedFieldIsInteger =>
+    self assert: CharacterDispatchProbe new untypedFieldView equals: "Integer 97"
+
+  testTypedReturnIsInteger =>
+    self assert: CharacterDispatchProbe viaTypedReturn equals: "Integer 97"
+
+  testTypedReturnAssignedToLocalIsInteger =>
+    self assert: CharacterDispatchProbe viaReturnLocal equals: "Integer 97"
+
+  // --- A String is not a collection of Characters ---------------------------
+  testStringElementsAreStrings =>
+    self assert: "abc" first class printString equals: "String"
+    self assert: ("abc" at: 1) class printString equals: "String"
+    self assert: CharacterDispatchProbe viaStringDo equals: "String ""c"""
+
+  // --- Getting the Character view back --------------------------------------
+  testCharacterValueRestoresCharacterView =>
+    x := $a
+    self assert: (Character value: x) class printString equals: "Character"
+    self assert: (Character value: x) printString equals: "$a"
+    self assert: (Character value: #($a) first) printString equals: "$a"
