@@ -208,7 +208,7 @@ newOrExisting_returns_existing_test() ->
             #{'$beamtalk_class' := 'Ets', table := bt_ets_test_new_or_existing_reuse}, Table
         ),
         %% Data should still be there
-        ?assertEqual(<<"value">>, beamtalk_ets:lookup(Table, <<"key">>))
+        ?assertEqual(<<"value">>, beamtalk_ets:at(Table, <<"key">>))
     after
         ets:delete(bt_ets_test_new_or_existing_reuse)
     end.
@@ -295,7 +295,7 @@ newOrExisting_concurrent_creators_test() ->
         %% Verify the table is functional
         Table = hd(Results),
         beamtalk_ets:insert(Table, <<"marker">>, <<"present">>),
-        ?assertEqual(<<"present">>, beamtalk_ets:lookup(Table, <<"marker">>)),
+        ?assertEqual(<<"present">>, beamtalk_ets:at(Table, <<"marker">>)),
         %% Release spawned processes
         [P ! stop || P <- Pids]
     after
@@ -323,7 +323,7 @@ newOrExisting_reuse_with_different_type_test() ->
         Table2 = beamtalk_ets:newOrExisting(Name, orderedSet),
         ?assertMatch(#{'$beamtalk_class' := 'Ets', table := bt_ets_test_reuse_diff_type}, Table2),
         %% Original data should still be there (it's the same table)
-        ?assertEqual(<<"value">>, beamtalk_ets:lookup(Table2, <<"key">>)),
+        ?assertEqual(<<"value">>, beamtalk_ets:at(Table2, <<"key">>)),
         %% Underlying type is still set (not orderedSet)
         ?assertEqual(set, ets:info(Name, type))
     after
@@ -341,16 +341,16 @@ newOrExisting_reuse_with_different_type_test() ->
 lookup_present_test() ->
     with_table(bt_ets_test_lookup, fun(Table) ->
         ets:insert(bt_ets_test_lookup, {<<"key">>, <<"value">>}),
-        ?assertEqual(<<"value">>, beamtalk_ets:lookup(Table, <<"key">>))
+        ?assertEqual(<<"value">>, beamtalk_ets:at(Table, <<"key">>))
     end).
 
 lookup_absent_returns_nil_test() ->
     with_table(bt_ets_test_lookup_absent, fun(Table) ->
-        ?assertEqual(nil, beamtalk_ets:lookup(Table, <<"missing">>))
+        ?assertEqual(nil, beamtalk_ets:at(Table, <<"missing">>))
     end).
 
 lookup_type_error_test() ->
-    ?assertBtError(type_error, 'Ets', beamtalk_ets:lookup(not_an_ets, <<"key">>)).
+    ?assertBtError(type_error, 'Ets', beamtalk_ets:at(not_an_ets, <<"key">>)).
 
 %%% ============================================================================
 %%% insert/3
@@ -594,7 +594,7 @@ bag_lookup_returns_value_test() ->
     Table = beamtalk_ets:new(bt_ets_test_bag_lookup, bag),
     try
         beamtalk_ets:insert(Table, <<"key">>, <<"value">>),
-        ?assertEqual(<<"value">>, beamtalk_ets:lookup(Table, <<"key">>))
+        ?assertEqual(<<"value">>, beamtalk_ets:at(Table, <<"key">>))
     after
         (try
             ets:delete(bt_ets_test_bag_lookup)
@@ -636,7 +636,7 @@ stale_table_lookup_test() ->
     end),
     Table = beamtalk_ets:new(bt_ets_test_stale_lookup, set),
     beamtalk_ets:deleteTable(Table),
-    ?assertBtError(stale_table, 'Ets', beamtalk_ets:lookup(Table, <<"key">>)).
+    ?assertBtError(stale_table, 'Ets', beamtalk_ets:at(Table, <<"key">>)).
 
 stale_table_insert_test() ->
     (try
@@ -735,7 +735,7 @@ bt3831_update_test() ->
         ?assertEqual(1, beamtalk_ets:updateAt(T, k, fun(nil) -> 1 end)),
         ?assertEqual(2, beamtalk_ets:updateAt(T, k, fun(O) -> O + 1 end)),
         ?assertError(_, beamtalk_ets:updateAt(T, k, fun(_) -> error(boom) end)),
-        ?assertEqual(2, beamtalk_ets:lookup(T, k))
+        ?assertEqual(2, beamtalk_ets:at(T, k))
     end).
 
 bt3831_update_contention_gives_up_test() ->
@@ -841,7 +841,7 @@ bt3831_update_map_key_rejected_test() ->
         beamtalk_ets:insert(T, #{a => 1}, 0),
         beamtalk_ets:insert(T, #{a => 1, b => 2}, 0),
         ?assertBtError(type_error, beamtalk_ets:updateAt(T, #{a => 1}, fun(O) -> O + 1 end)),
-        ?assertEqual(0, beamtalk_ets:lookup(T, #{a => 1, b => 2}))
+        ?assertEqual(0, beamtalk_ets:at(T, #{a => 1, b => 2}))
     end).
 
 bt3836_if_absent_block_badarg_runs_once_test() ->
@@ -885,11 +885,11 @@ bt3836_user_values_are_not_result_coerced_test() ->
         lists:foreach(
             fun(V) ->
                 beamtalk_ets:insert(T, k, V),
-                ?assertEqual(V, beamtalk_erlang_proxy:direct_call(beamtalk_ets, lookup, [T, k])),
+                ?assertEqual(V, beamtalk_erlang_proxy:direct_call(beamtalk_ets, at, [T, k])),
                 ?assertEqual(
                     V,
                     beamtalk_erlang_proxy:native_call(
-                        beamtalk_ets, lookup, [T, k], {'Ets', 'at:'}
+                        beamtalk_ets, at, [T, k], {'Ets', 'at:'}
                     )
                 ),
                 ?assertEqual(
@@ -948,18 +948,18 @@ bt4576_private_table_is_unnamed_and_owner_usable_test() ->
     ?assertNot(is_atom(Tid)),
     ?assertEqual(private, ets:info(Tid, protection)),
     ?assertEqual(nil, beamtalk_ets:insert(T, k, v)),
-    ?assertEqual(v, beamtalk_ets:lookup(T, k)),
+    ?assertEqual(v, beamtalk_ets:at(T, k)),
     ?assertEqual(1, beamtalk_ets:tableSize(T)),
     %% Two private tables coexist independently.
     T2 = beamtalk_ets:private(orderedSet),
-    ?assertEqual(nil, beamtalk_ets:lookup(T2, k)),
+    ?assertEqual(nil, beamtalk_ets:at(T2, k)),
     beamtalk_ets:deleteTable(T),
     beamtalk_ets:deleteTable(T2).
 
 bt4576_private_table_denies_other_processes_test() ->
     T = beamtalk_ets:private(set),
     beamtalk_ets:insert(T, k, secret),
-    ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:lookup(T, k) end)),
+    ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:at(T, k) end)),
     ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:insert(T, k, x) end)),
     ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:tableSize(T) end)),
     ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:values(T) end)),
@@ -974,17 +974,17 @@ bt4576_private_table_denies_other_processes_test() ->
     {error, #{error := Err}} = in_other_process(fun() -> beamtalk_ets:keys(T) end),
     ?assertMatch(#beamtalk_error{kind = access_denied}, Err),
     ?assertNotEqual(undefined, Err#beamtalk_error.hint),
-    ?assertEqual(secret, beamtalk_ets:lookup(T, k)),
+    ?assertEqual(secret, beamtalk_ets:at(T, k)),
     beamtalk_ets:deleteTable(T).
 
 bt4576_protected_table_allows_other_readers_only_test() ->
     T = beamtalk_ets:protected(set),
     beamtalk_ets:insert(T, k, 1),
-    ?assertEqual({ok, 1}, in_other_process(fun() -> beamtalk_ets:lookup(T, k) end)),
+    ?assertEqual({ok, 1}, in_other_process(fun() -> beamtalk_ets:at(T, k) end)),
     ?assertEqual({ok, 1}, in_other_process(fun() -> beamtalk_ets:tableSize(T) end)),
     ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:insert(T, k, 2) end)),
     ?assertAccessDenied(in_other_process(fun() -> beamtalk_ets:incrementAt(T, k, 1) end)),
-    ?assertEqual(1, beamtalk_ets:lookup(T, k)),
+    ?assertEqual(1, beamtalk_ets:at(T, k)),
     beamtalk_ets:deleteTable(T).
 
 bt4576_delete_unnamed_table_errors_test() ->
@@ -1058,7 +1058,7 @@ bt4604_delete_badarg_name_reuse_test() ->
 bt4576_deleted_private_table_is_stale_test() ->
     T = beamtalk_ets:private(set),
     beamtalk_ets:deleteTable(T),
-    ?assertBtError(stale_table, beamtalk_ets:lookup(T, k)),
+    ?assertBtError(stale_table, beamtalk_ets:at(T, k)),
     ?assertBtError(stale_table, beamtalk_ets:tableSize(T)).
 
 bt4576_private_rejects_bad_type_test() ->
@@ -1106,7 +1106,7 @@ bt4576_remove_key_if_absent_on_bag_removes_all_entries_test() ->
 
 stale_table_errors_name_user_selectors_test_() ->
     Cases = [
-        {'at:', fun(T) -> beamtalk_ets:lookup(T, k) end},
+        {'at:', fun(T) -> beamtalk_ets:at(T, k) end},
         {'at:put:', fun(T) -> beamtalk_ets:insert(T, k, v) end},
         {'includesKey:', fun(T) -> beamtalk_ets:includesKey(T, k) end},
         {'removeKey:', fun(T) -> beamtalk_ets:removeKey(T, k) end},

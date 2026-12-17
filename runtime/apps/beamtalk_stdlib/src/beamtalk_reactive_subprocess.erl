@@ -216,9 +216,9 @@ init(Config) ->
     Args = maps:get(args, Config, []),
     Options = maps:with([env, dir], Config),
     Notify = maps:get(notify, Config),
-    Port = beamtalk_subprocess_port:open(),
+    Port = beamtalk_exec_port:open(),
     ChildId = 0,
-    beamtalk_subprocess_port:spawn_child(Port, ChildId, Executable, Args, Options),
+    beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
     ?LOG_INFO("ReactiveSubprocess spawned", #{executable => Executable, child_id => ChildId}),
     SelfRef = #beamtalk_object{
         class = 'ReactiveSubprocess',
@@ -308,7 +308,7 @@ handle_port_info({Port, {data, Packet}}, #{port := Port} = State) ->
             S0 = push_pending(stdout, fail_pending_writes(State)),
             S1 = push_pending(stderr, S0),
             (try
-                beamtalk_subprocess_port:close(Port)
+                beamtalk_exec_port:close(Port)
             catch
                 _:_ -> ok
             end),
@@ -375,12 +375,12 @@ terminate(_Reason, State) ->
             Port = maps:get(port, State),
             ChildId = maps:get(child_id, State),
             (try
-                beamtalk_subprocess_port:kill_child(Port, ChildId)
+                beamtalk_exec_port:kill_child(Port, ChildId)
             catch
                 _:_ -> ok
             end),
             (try
-                beamtalk_subprocess_port:close(Port)
+                beamtalk_exec_port:close(Port)
             catch
                 _:_ -> ok
             end),
@@ -447,12 +447,12 @@ handle_close(State) ->
         false ->
             #{port := Port, child_id := ChildId} = State,
             (try
-                beamtalk_subprocess_port:kill_child(Port, ChildId)
+                beamtalk_exec_port:kill_child(Port, ChildId)
             catch
                 _:_ -> ok
             end),
             (try
-                beamtalk_subprocess_port:close(Port)
+                beamtalk_exec_port:close(Port)
             catch
                 _:_ -> ok
             end),

@@ -25,7 +25,7 @@ Commands (BEAM → binary) — ETF maps:
                           env => #{Bin => Bin}, dir => Bin}
 #{command => kill,        child_id => N}
 #{command => write_stdin, child_id => N, data => Bin}
-#{command => close_stdin, child_id => N}
+#{command => close_stdin, child_id => N}   %% accepted by the binary; no Erlang caller
 ```
 
 Events (binary → BEAM) — ETF tuples on the port:
@@ -83,7 +83,6 @@ grandchildren, but not a process that started its own session (`setsid`).
     spawn_child/5,
     kill_child/2,
     write_stdin/3,
-    close_stdin/2,
     close/1
 ]).
 
@@ -161,12 +160,6 @@ kill_child(Port, ChildId) ->
 -spec write_stdin(port(), non_neg_integer(), binary()) -> true.
 write_stdin(Port, ChildId, Data) ->
     Cmd = #{command => write_stdin, child_id => ChildId, data => Data},
-    port_command(Port, term_to_binary(Cmd)).
-
--doc "Close a subprocess's stdin (sends EOF).".
--spec close_stdin(port(), non_neg_integer()) -> true.
-close_stdin(Port, ChildId) ->
-    Cmd = #{command => close_stdin, child_id => ChildId},
     port_command(Port, term_to_binary(Cmd)).
 
 -doc "Close the exec port (terminates all managed subprocesses).".

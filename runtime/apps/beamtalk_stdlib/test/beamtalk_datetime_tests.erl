@@ -211,22 +211,12 @@ greater_than_test() ->
 less_equal_true_test() ->
     DT1 = make_dt(2024, 1, 1, 0, 0, 0),
     DT2 = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assert(beamtalk_datetime:'=<'(DT1, DT2)).
+    ?assert(beamtalk_datetime:'<='(DT1, DT2)).
 
 greater_equal_true_test() ->
     DT1 = make_dt(2024, 1, 2, 0, 0, 0),
     DT2 = make_dt(2024, 1, 1, 0, 0, 0),
     ?assert(beamtalk_datetime:'>='(DT1, DT2)).
-
-equal_test() ->
-    DT1 = make_dt(2024, 6, 15, 10, 30, 45),
-    DT2 = make_dt(2024, 6, 15, 10, 30, 45),
-    ?assert(beamtalk_datetime:'=:='(DT1, DT2)).
-
-not_equal_test() ->
-    DT1 = make_dt(2024, 1, 1, 0, 0, 0),
-    DT2 = make_dt(2024, 1, 2, 0, 0, 0),
-    ?assert(beamtalk_datetime:'/='(DT1, DT2)).
 
 comparison_type_error_lt_test() ->
     DT = make_dt(2024, 1, 1, 0, 0, 0),
@@ -238,19 +228,11 @@ comparison_type_error_gt_test() ->
 
 comparison_type_error_le_test() ->
     DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:'=<'(DT, <<"other">>)).
+    ?assertBtError(type_error, beamtalk_datetime:'<='(DT, <<"other">>)).
 
 comparison_type_error_ge_test() ->
     DT = make_dt(2024, 1, 1, 0, 0, 0),
     ?assertBtError(type_error, beamtalk_datetime:'>='(DT, <<"other">>)).
-
-comparison_type_error_eq_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:'=:='(DT, <<"other">>)).
-
-comparison_type_error_ne_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:'/='(DT, <<"other">>)).
 
 %%% ============================================================================
 %%% FFI shims
@@ -286,22 +268,6 @@ ffi_shim_diffSeconds_test() ->
     Dt0 = beamtalk_datetime:year(2026, 1, 1),
     Dt1 = beamtalk_datetime:year(2026, 1, 2),
     ?assertEqual(86400, beamtalk_datetime:diffSeconds(Dt1, Dt0)).
-
-ffi_shim_comparisons_test() ->
-    Dt1 = beamtalk_datetime:year(2025, 1, 1),
-    Dt2 = beamtalk_datetime:year(2026, 1, 1),
-    ?assert(beamtalk_datetime:lt(Dt1, Dt2)),
-    ?assert(beamtalk_datetime:gt(Dt2, Dt1)),
-    ?assert(beamtalk_datetime:lte(Dt1, Dt1)),
-    ?assert(beamtalk_datetime:gte(Dt2, Dt2)),
-    ?assert(beamtalk_datetime:eql(Dt1, Dt1)),
-    ?assert(beamtalk_datetime:neq(Dt1, Dt2)),
-    ?assert(beamtalk_datetime:sneq(Dt1, Dt2)),
-    ?assertNot(beamtalk_datetime:sneq(Dt1, Dt1)).
-
-ffi_shim_sneq_type_error_test() ->
-    Dt = beamtalk_datetime:year(2026, 1, 1),
-    ?assertBtError(type_error, beamtalk_datetime:sneq(Dt, <<"other">>)).
 
 %%% ============================================================================
 %%% monotonicNow

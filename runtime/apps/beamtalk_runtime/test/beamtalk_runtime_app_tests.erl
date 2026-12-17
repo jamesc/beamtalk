@@ -100,14 +100,14 @@ system_dictionary_loaded_after_start_test() ->
     Result = start_runtime(),
 
     %% The Beamtalk class provides system reflection (allClasses, classNamed:, etc.).
-    %% The primitives are dispatched via beamtalk_interface (Phase 2).
-    %% Verify the dispatch module is available and can handle allClasses (selector with no args).
+    %% The primitives are implemented by beamtalk_interface's direct exports.
+    %% Verify the module is available and allClasses/0 answers.
     ?assertEqual(
         {module, beamtalk_interface},
         code:ensure_loaded(beamtalk_interface)
     ),
-    %% Verify that allClasses is a valid selector (dispatch doesn't raise)
-    ClassList = beamtalk_interface:dispatch(allClasses, [], undefined),
+    %% Verify that allClasses is a valid selector (doesn't raise)
+    ClassList = beamtalk_interface:allClasses(),
     ?assert(is_list(ClassList)),
 
     %% Clean up only if we started it

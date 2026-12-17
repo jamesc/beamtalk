@@ -34,7 +34,10 @@ nested inside a larger value is not detected.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([getOrPut/2, getOrElse/2, includesKey/1, erase/1]).
+%% Exported for white-box tests only (no production caller).
+-ifdef(TEST).
 -export([lock_key/1]).
+-endif.
 
 %% Default bound on waiting behind another process's build of the same key.
 %% Override with the `beamtalk_runtime` env

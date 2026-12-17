@@ -13,8 +13,6 @@ a `sealed Object subclass:` (value type, no gen_server process). Methods
 are called from the compiled Beamtalk module via `native:` delegation or the
 ErlangModule proxy pattern: `(Erlang beamtalk_interface) fn: arg`.
 
-The `dispatch/3` function is used by EUnit tests and runtime bootstrap.
-
 All methods are stateless reads from the class registry; no process
 dictionary or ETS state is required.
 
@@ -33,7 +31,6 @@ dictionary or ETS state is required.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
--export([dispatch/3]).
 %% Direct exports for Erlang FFI calls from sealed Object Beamtalk
 -export([
     allClasses/0,
@@ -54,42 +51,6 @@ dictionary or ETS state is required.
     render_own_methods_part/2
 ]).
 -endif.
-
-%%% ============================================================================
-%%% dispatch/3 — called from compiled bt@stdlib@beamtalk_interface for @primitives
-%%% ============================================================================
-
--doc """
-Dispatch a primitive method call for Beamtalk.
-
-Called by the compiled `bt@stdlib@beamtalk_interface:dispatch/3`.
-""".
--spec dispatch(atom(), list(), term()) -> term().
-dispatch(allClasses, [], _Self) ->
-    allClasses();
-dispatch('classNamed:', [ClassName], _Self) ->
-    handle_class_named(ClassName);
-dispatch('help:', [ClassArg], _Self) ->
-    case handle_help(ClassArg) of
-        {error, Err} -> beamtalk_error:raise(Err);
-        Result -> beamtalk_primitive:string_from_binary(Result)
-    end;
-dispatch('help:selector:', [ClassArg, SelectorArg], _Self) ->
-    case handle_help_selector(ClassArg, SelectorArg) of
-        {error, Err} -> beamtalk_error:raise(Err);
-        Result -> beamtalk_primitive:string_from_binary(Result)
-    end;
-dispatch('erlangHelp:', [ModuleArg], _Self) ->
-    beamtalk_primitive:string_from_binary(handle_erlang_help(ModuleArg));
-dispatch('erlangHelp:selector:', [ModuleArg, SelectorArg], _Self) ->
-    beamtalk_primitive:string_from_binary(handle_erlang_help(ModuleArg, SelectorArg));
-dispatch(version, [], _Self) ->
-    %% `version/0` already answers a String — return it directly.
-    version();
-dispatch(Selector, _Args, _Self) ->
-    Err0 = beamtalk_error:new(does_not_understand, 'Beamtalk'),
-    Err1 = beamtalk_error:with_selector(Err0, Selector),
-    beamtalk_error:raise(Err1).
 
 %%% ============================================================================
 %%% Direct exports for Erlang FFI (called via ErlangModule proxy from sealed Object)

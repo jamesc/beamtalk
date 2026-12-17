@@ -74,8 +74,8 @@ A use the table's protection forbids raises `access_denied`, never a raw
 
 %% Instance methods — no-colon forms used by the FFI proxy
 %% The (Erlang beamtalk_ets) dispatch strips the first keyword from the selector
-%% e.g. `lookup: self key: key` → selector `lookup:key:` → function `lookup/2`
--export([lookup/2, insert/3, lookupIfAbsent/3, includesKey/2, removeKey/2, removeKey/3]).
+%% e.g. `lookupIfAbsent: self key: key block: block` → function `lookupIfAbsent/3`
+-export([insert/3, lookupIfAbsent/3, includesKey/2, removeKey/2, removeKey/3]).
 -export([keys/1, tableSize/1, deleteTable/1]).
 
 -ifdef(TEST).

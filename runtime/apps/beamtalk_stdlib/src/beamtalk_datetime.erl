@@ -58,22 +58,13 @@ adopted.
 -export([
     '<'/2,
     '>'/2,
-    '=<'/2,
     '>='/2,
-    '=:='/2,
-    '/='/2,
     '-'/2,
     '<='/2,
     'sameInstant'/2,
     'differentInstant'/2
 ]).
 -export(['toUtc'/1, toOffset/2, format/2]).
-
-%% Entry points for (Erlang beamtalk_datetime) dispatch — also the functions
-%% `self delegate` actually calls for keyword selectors (first keyword,
-%% colon stripped; see docs/beamtalk-native-erlang.md "The naming rule").
--export([subtract/2]).
--export([lt/2, gt/2, lte/2, gte/2, eql/2, neq/2, sneq/2]).
 
 -type field() :: year | month | day | hour | minute | second.
 -type t() :: #{?BT_CLASS_TAG_KEY := 'DateTime', atom() => term()}.
@@ -425,72 +416,21 @@ diffSeconds(_, Other) ->
 '>'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', '>', 1, other, 'DateTime', Other).
 
--spec '=<'(t(), t()) -> boolean().
-'=<'(Self, Other) -> less_or_equal(Self, Other).
-
 -spec '>='(t(), t()) -> boolean().
 '>='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) >= 'asTimestamp'(Other);
 '>='(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', '>=', 1, other, 'DateTime', Other).
 
-%% Beamtalk spells "less-or-equal" `<=`, not `=<` — this is the same-named
-%% function `self delegate` needs to reach for the `<=` method (a quoted
-%% atom is a valid Erlang function name for any selector, operators included).
 -spec '<='(t(), t()) -> boolean().
-'<='(Self, Other) -> less_or_equal(Self, Other).
-
-%% One implementation for `<=` and its Erlang spelling `=<`; a wrong argument
-%% is reported under the selector the user wrote, `<=`.
--spec less_or_equal(t(), term()) -> boolean().
-less_or_equal(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
+'<='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
     'asTimestamp'(Self) =< 'asTimestamp'(Other);
-less_or_equal(_, Other) ->
+'<='(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', '<=', 1, other, 'DateTime', Other).
 
--spec '=:='(t(), t()) -> boolean().
-'=:='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) =:= 'asTimestamp'(Other);
-'=:='(_, Other) ->
-    beamtalk_error:raise_arg_type('DateTime', '=:=', 1, other, 'DateTime', Other).
-
--spec '/='(t(), t()) -> boolean().
-'/='(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) /= 'asTimestamp'(Other);
-'/='(_, Other) ->
-    beamtalk_error:raise_arg_type('DateTime', '/=', 1, other, 'DateTime', Other).
-
 %%% ============================================================================
-%%% FFI Shims — (Erlang beamtalk_datetime) dispatch
+%%% Instance Methods — Instant comparison
 %%% ============================================================================
-%%
-%% selector_to_function/1 extracts the first keyword segment as the function name.
-%% The operator selectors have no valid Erlang function name, so these shims
-%% bridge the FFI names to the operator-named implementations.
-
-%% `subtract:with:` → strips to `subtract`, arity 2 (DateTime difference)
--spec subtract(t(), t()) -> beamtalk_duration:t().
-subtract(Self, Other) -> '-'(Self, Other).
-
-%% `lt:with:` → strips to `lt`, arity 2
--spec lt(t(), t()) -> boolean().
-lt(Self, Other) -> '<'(Self, Other).
-
-%% `gt:with:` → strips to `gt`, arity 2
--spec gt(t(), t()) -> boolean().
-gt(Self, Other) -> '>'(Self, Other).
-
-%% `lte:with:` → strips to `lte`, arity 2
--spec lte(t(), t()) -> boolean().
-lte(Self, Other) -> '=<'(Self, Other).
-
-%% `gte:with:` → strips to `gte`, arity 2
--spec gte(t(), t()) -> boolean().
-gte(Self, Other) -> '>='(Self, Other).
-
-%% `eql:with:` → strips to `eql`, arity 2
--spec eql(t(), t()) -> boolean().
-eql(Self, Other) -> '=:='(Self, Other).
 
 %% `sameInstant:` → strips to `sameInstant`, arity 2
 -spec 'sameInstant'(t(), t()) -> boolean().
@@ -506,17 +446,6 @@ eql(Self, Other) -> '=:='(Self, Other).
     'asTimestamp'(Self) =/= 'asTimestamp'(Other);
 'differentInstant'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', 'differentInstant:', 1, other, 'DateTime', Other).
-
-%% `neq:with:` → strips to `neq`, arity 2
--spec neq(t(), t()) -> boolean().
-neq(Self, Other) -> '/='(Self, Other).
-
-%% `sneq:with:` → strips to `sneq`, arity 2 (strict inequality)
--spec sneq(t(), t()) -> boolean().
-sneq(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) =/= 'asTimestamp'(Other);
-sneq(_, Other) ->
-    beamtalk_error:raise_arg_type('DateTime', '=/=', 1, other, 'DateTime', Other).
 
 %%% ============================================================================
 %%% Internal Functions

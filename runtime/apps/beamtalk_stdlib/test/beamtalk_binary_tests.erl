@@ -10,8 +10,8 @@ EUnit tests for beamtalk_binary module.
 
 Tests cover class methods (serialize/1, deserialize/1, fromIolist/1),
 FFI no-colon aliases, and instance methods (do/2, at/2, byte_at/2,
-part/3, concat/2, to_bytes/1, from_bytes/1, as_string/1, as_string_unchecked/1,
-print_string/1, deserialize_with_used/1).
+part/3, concat/2, to_bytes/1, fromBytes/1, as_string/1, as_string_unchecked/1,
+print_string/1, deserializeWithUsed/1).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -292,20 +292,20 @@ to_bytes_type_error_test() ->
 %%% ============================================================================
 
 from_bytes_basic_test() ->
-    ?assertEqual(<<"hello">>, beamtalk_binary:from_bytes([104, 101, 108, 108, 111])).
+    ?assertEqual(<<"hello">>, beamtalk_binary:fromBytes([104, 101, 108, 108, 111])).
 
 from_bytes_empty_test() ->
-    ?assertEqual(<<>>, beamtalk_binary:from_bytes([])).
+    ?assertEqual(<<>>, beamtalk_binary:fromBytes([])).
 
 from_bytes_single_byte_test() ->
-    ?assertEqual(<<255>>, beamtalk_binary:from_bytes([255])).
+    ?assertEqual(<<255>>, beamtalk_binary:fromBytes([255])).
 
 from_bytes_type_error_invalid_bytes_test() ->
-    ?assertBtError(type_error, beamtalk_binary:from_bytes([256])).
+    ?assertBtError(type_error, beamtalk_binary:fromBytes([256])).
 
 from_bytes_round_trip_test() ->
     Bin = <<0, 42, 127, 200, 255>>,
-    ?assertEqual(Bin, beamtalk_binary:from_bytes(beamtalk_binary:to_bytes(Bin))).
+    ?assertEqual(Bin, beamtalk_binary:fromBytes(beamtalk_binary:to_bytes(Bin))).
 
 %%% ============================================================================
 %%% as_string/1 — UTF-8 validation (BT-4169: real Result on both arms)
@@ -504,22 +504,22 @@ print_string_type_error_test() ->
 
 deserialize_with_used_basic_test() ->
     Bin = erlang:term_to_binary(42),
-    {Value, Used} = beamtalk_binary:deserialize_with_used(Bin),
+    {Value, Used} = beamtalk_binary:deserializeWithUsed(Bin),
     ?assertEqual(42, Value),
     ?assertEqual(erlang:byte_size(Bin), Used).
 
 deserialize_with_used_with_trailing_data_test() ->
     Bin = erlang:term_to_binary(hello),
     Extended = <<Bin/binary, "extra data">>,
-    {Value, Used} = beamtalk_binary:deserialize_with_used(Extended),
+    {Value, Used} = beamtalk_binary:deserializeWithUsed(Extended),
     ?assertEqual(hello, Value),
     ?assertEqual(erlang:byte_size(Bin), Used).
 
 deserialize_with_used_invalid_binary_test() ->
-    ?assertBtError(type_error, beamtalk_binary:deserialize_with_used(<<0, 1, 2, 3>>)).
+    ?assertBtError(type_error, beamtalk_binary:deserializeWithUsed(<<0, 1, 2, 3>>)).
 
 deserialize_with_used_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_binary:deserialize_with_used(not_a_binary)).
+    ?assertBtError(type_error, beamtalk_binary:deserializeWithUsed(not_a_binary)).
 
 %%% ============================================================================
 %%% Substring search (BT-4190)
