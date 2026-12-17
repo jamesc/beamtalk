@@ -541,7 +541,15 @@ impl CoreErlangGenerator {
             raised_args.push(leaf::atom("none"));
             raised_args.push(context.clone());
         }
-        let raised = form::call("beamtalk_erlang_proxy", "ffi_call_raised", raised_args);
+        // BT-6410: an error raised below `ffi_call_raised` (the badarg retry
+        // fails inside it) names the method's frame by this call's location, so
+        // the call carries the send's line itself (BT-4356), as the proxy
+        // form's `direct_call` does. Bare, the frame answered no line.
+        let raised = self.annotate_current_send_call(form::call(
+            "beamtalk_erlang_proxy",
+            "ffi_call_raised",
+            raised_args,
+        ));
         let handler = form::let_in(
             leaf::var(built_var),
             form::primop("build_stacktrace", [leaf::var(stk_var)]),
