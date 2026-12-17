@@ -124,6 +124,30 @@ $a uppercase asString            // => "A"
 (false ifTrue: [$A]) class       // => False
 ```
 
+**A Character is an Integer code point at run time.** There is no run-time tag that tells `$a` from `97`. The forms listed above are Character-typed because the compiler sees them; once the value is stored and read back somewhere the compiler cannot see its type, it dispatches as an `Integer`, so `class` answers `Integer` and `printString` shows the number. This is the case for:
+
+- a local assigned from a Character (`x := $a` then `x class`), in a method and in the REPL;
+- an element read from a collection (`#($a) first`), a `Dictionary` value, or a block parameter in `do:`;
+- a method parameter, a field or a method result declared `:: Character` or `-> Character`: a declared type is not enforced at run time and does not change dispatch, so the value still dispatches as an `Integer`;
+- a value returned from a send the compiler cannot type as a Character, and the result of any user method, even one that answers `$a`.
+
+A `String` is not a collection of Characters: `"abc" first`, `"abc" at: 1` and `"abc" do:` answer one-grapheme `String`s, not Characters or code points.
+
+To get the Character view back, pass the code point through `Character value:`, which is Character-typed wherever it is written:
+
+```beamtalk
+x := $a
+x class                          // => Integer
+x printString                    // => "97"
+(Character value: x) class       // => Character
+(Character value: x) printString // => "$a"
+#($a) first printString          // => "97"
+(Character value: #($a) first) printString // => "$a"
+"abc" first class                // => String
+```
+
+Pinned by `stdlib/test/character_dispatch_limits_test.bt`; see also [Known Limitations](known-limitations.md#a-character-is-an-integer-once-its-type-is-out-of-sight).
+
 ### String Operations (Grapheme-Aware)
 
 String operations respect Unicode grapheme clusters (user-perceived characters):
