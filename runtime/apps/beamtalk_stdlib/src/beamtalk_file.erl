@@ -53,8 +53,6 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     writeBinary/2,
     appendBinary/2,
     lines/1,
-    'open:do:'/2,
-    'open:mode:'/2,
     open/3,
     isDirectory/1,
     isFile/1,
@@ -70,7 +68,6 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     'tempDirectory'/0,
     'openHandles'/0
 ]).
--export([handle_lines/1, handle_has_method/1]).
 
 %% Shared with beamtalk_file_handle for its error details (BT-4229).
 -export([text_detail/1]).
@@ -83,7 +80,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -ifdef(TEST).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
 %% provoked portably from a test that may run as root.
--export([file_error/5]).
+-export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -280,21 +277,6 @@ write_with_mode(Selector, Path, Contents, Modes) ->
                 Selector, path_detail(Path), Reason, [], <<"Could not create directory">>
             )
     end.
-
--doc "Check if FileHandle responds to the given selector.".
--spec handle_has_method(atom()) -> boolean().
-handle_has_method('lines') -> true;
-handle_has_method('read:') -> true;
-handle_has_method('readAll') -> true;
-handle_has_method('write:') -> true;
-handle_has_method('writeLine:') -> true;
-handle_has_method('position') -> true;
-handle_has_method('seek:') -> true;
-handle_has_method('flush') -> true;
-handle_has_method('sync') -> true;
-handle_has_method('close') -> true;
-handle_has_method('isOpen') -> true;
-handle_has_method(_) -> false.
 
 %%% ============================================================================
 %%% File Streaming
@@ -1242,8 +1224,6 @@ open(_Path, _Other) ->
             >>
         )
     ).
--spec handleLines(file_handle()) -> beamtalk_stream:t().
-handleLines(Handle) -> handle_lines(Handle).
 
 %%% ============================================================================
 %%% Internal Helpers
@@ -1256,15 +1236,15 @@ The Stream reads lines from the already-open file handle, so it is bounded by
 that handle's lifetime — the enclosing block for `open:do:` / `open:mode:do:`,
 or the caller's `close` for a handle from `open:mode:`.
 """.
--spec handle_lines(file_handle()) -> beamtalk_stream:t().
-handle_lines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
+-spec handleLines(file_handle()) -> beamtalk_stream:t().
+handleLines(#{?BT_CLASS_TAG_KEY := 'FileHandle', fd := Fd} = Handle) ->
     %% `lines` returns a Stream, not a Result, so a closed or
     %% write-only handle has to raise. Reading a write-only descriptor crashes
     %% the file_io_server, silently breaking every later write on the handle —
     %% and a closed one would surface only as a mysteriously empty stream.
     ok = beamtalk_file_handle:ensure_readable(Handle, 'lines'),
     make_line_stream_from_fd(Fd);
-handle_lines(_) ->
+handleLines(_) ->
     beamtalk_error:raise_type_error('FileHandle', 'lines', <<"Expected a FileHandle">>).
 
 %%% ============================================================================

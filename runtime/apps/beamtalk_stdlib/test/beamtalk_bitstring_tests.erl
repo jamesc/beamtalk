@@ -59,12 +59,6 @@ concat_receiver_type_error_test() ->
     %% argument type error tested in concat_type_error_test.
     ?assertBtError(type_error, 'Bitstring', beamtalk_bitstring:concat(42, <<1:1>>)).
 
-as_binary_binary_input_test() ->
-    %% asBinary/1 is total for direct callers: a binary is already byte-aligned
-    %% so it returns ok. Unreachable via dispatch (a binary has class Binary).
-    #{'isOk' := IsOk} = beamtalk_bitstring:asBinary(<<1, 2>>),
-    ?assertEqual(true, IsOk).
-
 as_binary_receiver_type_error_test() ->
     ?assertBtError(type_error, 'Bitstring', beamtalk_bitstring:asBinary(42)).
 

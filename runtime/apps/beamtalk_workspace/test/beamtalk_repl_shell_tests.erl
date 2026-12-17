@@ -572,7 +572,7 @@ named_ets_table_outlives_eval_worker_and_ends_with_session() ->
     %% Evaluation 1 creates the table and exits; evaluation 2 uses it.
     Run(fun() -> beamtalk_ets:insert(beamtalk_ets:new(Name, set), a, 1) end),
     ?assertEqual(Shell, ets:info(Name, owner)),
-    ?assertEqual(1, Run(fun() -> beamtalk_ets:lookup(beamtalk_ets:named(Name), a) end)),
+    ?assertEqual(1, Run(fun() -> beamtalk_ets:at(beamtalk_ets:named(Name), a) end)),
     %% Ending the session deletes the table.
     beamtalk_repl_shell:stop(Shell),
     beamtalk_test_wait:until(fun() -> ets:whereis(Name) =:= undefined end).

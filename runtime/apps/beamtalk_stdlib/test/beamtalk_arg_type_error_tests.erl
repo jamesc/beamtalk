@@ -131,7 +131,7 @@ binary_receiver_test() ->
     ),
     ?assertEqual(
         type_error('Binary', 'deserializeWithUsed:', R),
-        raised(fun() -> beamtalk_binary:deserialize_with_used(1) end)
+        raised(fun() -> beamtalk_binary:deserializeWithUsed(1) end)
     ),
     ?assertEqual(
         type_error('Binary', 'do:', R), raised(fun() -> beamtalk_binary:do(1, fun(_) -> ok end) end)

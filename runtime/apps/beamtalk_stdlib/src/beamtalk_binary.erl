@@ -34,11 +34,11 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `part/3`              | Zero-copy slice via binary:part/3              |
 | `concat/2`            | Concatenate two binaries                       |
 | `to_bytes/1`          | Binary → list of byte integers                 |
-| `from_bytes/1`        | Byte list → binary                             |
+| `fromBytes/1`        | Byte list → binary                             |
 | `as_string/1`         | Validate UTF-8, return Result ok:/error:        |
 | `as_string_unchecked/1` | Return binary as-is (no validation)           |
 | `print_string/1`      | Printable representation                       |
-| `deserialize_with_used/1` | binary_to_term with byte count             |
+| `deserializeWithUsed/1` | binary_to_term with byte count             |
 | `asBase64:/1`         | Standard base64 encode                         |
 | `asBase64Url:/1`      | URL-safe base64 encode                         |
 | `asHex:/1`            | Lowercase hex encode                           |
@@ -75,14 +75,6 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 
 %% Instance methods — bit size, shared with Bitstring (ADR 0141, BT-4139)
 -export([bitSize/1]).
-
-%% Exported for white-box tests only (no production caller).
--ifdef(TEST).
--export([
-    from_bytes/1,
-    deserialize_with_used/1
-]).
--endif.
 
 %%% ============================================================================
 %%% Public API
@@ -336,8 +328,8 @@ to_bytes(Bin) ->
     binary:bin_to_list(receiver_bytes(Bin, 'toBytes')).
 
 -doc "Create binary from list of byte integers.".
--spec from_bytes([non_neg_integer()]) -> binary().
-from_bytes(Bytes) when is_list(Bytes) ->
+-spec fromBytes([non_neg_integer()]) -> binary().
+fromBytes(Bytes) when is_list(Bytes) ->
     try
         list_to_binary(Bytes)
     catch
@@ -455,8 +447,8 @@ print_string(Arg) ->
 Deserialize binary using binary_to_term/2 with [safe, used].
 Returns {Value, BytesConsumed}.
 """.
--spec deserialize_with_used(binary_or_string()) -> {term(), non_neg_integer()}.
-deserialize_with_used(Arg) ->
+-spec deserializeWithUsed(binary_or_string()) -> {term(), non_neg_integer()}.
+deserializeWithUsed(Arg) ->
     Bin = receiver_bytes(Arg, 'deserializeWithUsed:'),
     try
         erlang:binary_to_term(Bin, [safe, used])
@@ -563,15 +555,3 @@ base64_decode_error(Selector) ->
         Error1,
         <<"Expected a well-formed base64 string (correct alphabet and padding)">>
     ).
-
-%%% ============================================================================
-%%% Additional class methods
-%%% ============================================================================
-
--doc "Build a Binary from a list of byte values.".
--spec fromBytes([non_neg_integer()]) -> binary().
-fromBytes(Bytes) -> from_bytes(Bytes).
-
--doc "Class method wrapper for deserialize_with_used/1.".
--spec deserializeWithUsed(binary_or_string()) -> {term(), non_neg_integer()}.
-deserializeWithUsed(Bin) -> deserialize_with_used(Bin).

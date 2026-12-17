@@ -23,28 +23,13 @@
 %% erlangHelp: dispatch — happy path
 %%====================================================================
 
-erlang_help_dispatch_known_module_test() ->
-    Result = beamtalk_interface:dispatch(
-        'erlangHelp:', [<<"lists">>], beamtalk_test_repl:fake_self(beamtalk, self())
-    ),
-    {beamtalk_string, Raw} = Result,
-    ?assertNotEqual(nomatch, binary:match(Raw, <<"lists">>)).
-
 erlang_help_dispatch_known_module_selector_atom_test() ->
-    Result = beamtalk_interface:dispatch(
-        'erlangHelp:selector:',
-        [<<"lists">>, reverse],
-        beamtalk_test_repl:fake_self(beamtalk, self())
-    ),
+    Result = beamtalk_interface:erlangHelp(<<"lists">>, reverse),
     {beamtalk_string, Raw} = Result,
     ?assertNotEqual(nomatch, binary:match(Raw, <<"reverse">>)).
 
 erlang_help_dispatch_known_module_selector_binary_test() ->
-    Result = beamtalk_interface:dispatch(
-        'erlangHelp:selector:',
-        [<<"lists">>, <<"reverse">>],
-        beamtalk_test_repl:fake_self(beamtalk, self())
-    ),
+    Result = beamtalk_interface:erlangHelp(<<"lists">>, <<"reverse">>),
     {beamtalk_string, Raw} = Result,
     ?assertNotEqual(nomatch, binary:match(Raw, <<"reverse">>)).
 
@@ -56,37 +41,7 @@ erlang_help_dispatch_non_binary_module_raises_type_error_test() ->
     ?assertBtError(
         type_error,
         'Beamtalk',
-        beamtalk_interface:dispatch(
-            'erlangHelp:', [42], beamtalk_test_repl:fake_self(beamtalk, self())
-        )
-    ).
-
-erlang_help_dispatch_unknown_module_raises_not_found_test() ->
-    ?assertBtError(
-        not_found,
-        beamtalk_interface:dispatch(
-            'erlangHelp:',
-            [<<"no_such_module_xyz99">>],
-            beamtalk_test_repl:fake_self(beamtalk, self())
-        )
-    ).
-
-erlang_help_selector_dispatch_non_binary_module_raises_type_error_test() ->
-    ?assertBtError(
-        type_error,
-        beamtalk_interface:dispatch(
-            'erlangHelp:selector:', [42, reverse], beamtalk_test_repl:fake_self(beamtalk, self())
-        )
-    ).
-
-erlang_help_selector_dispatch_integer_selector_raises_type_error_test() ->
-    ?assertBtError(
-        type_error,
-        beamtalk_interface:dispatch(
-            'erlangHelp:selector:',
-            [<<"lists">>, 42],
-            beamtalk_test_repl:fake_self(beamtalk, self())
-        )
+        beamtalk_interface:erlangHelp(42)
     ).
 
 %%====================================================================

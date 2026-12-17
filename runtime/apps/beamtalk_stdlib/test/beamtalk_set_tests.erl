@@ -26,10 +26,6 @@ eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
 %%% Creation Tests
 %%% ============================================================================
 
-new_test() ->
-    Set = beamtalk_set:new(),
-    ?assertEqual(#{'$beamtalk_class' => 'Set', elements => []}, Set).
-
 from_list_test() ->
     Set = beamtalk_set:from_list([3, 1, 2]),
     %% ordsets sorts elements
@@ -48,7 +44,7 @@ from_list_empty_test() ->
 %%% ============================================================================
 
 size_empty_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     ?assertEqual(0, beamtalk_set:size(Set)).
 
 size_test() ->
@@ -60,7 +56,7 @@ size_test() ->
 %%% ============================================================================
 
 is_empty_true_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     ?assertEqual(true, beamtalk_set:is_empty(Set)).
 
 is_empty_false_test() ->
@@ -80,7 +76,7 @@ includes_false_test() ->
     ?assertEqual(false, beamtalk_set:includes(Set, 5)).
 
 includes_empty_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     ?assertEqual(false, beamtalk_set:includes(Set, 1)).
 
 %%% ============================================================================
@@ -98,7 +94,7 @@ add_existing_element_test() ->
     ?assertEqual(#{'$beamtalk_class' => 'Set', elements => [1, 2, 3]}, Result).
 
 add_to_empty_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     Result = beamtalk_set:add(Set, 42),
     ?assertEqual(#{'$beamtalk_class' => 'Set', elements => [42]}, Result).
 
@@ -128,7 +124,7 @@ union_test() ->
 
 union_empty_test() ->
     A = beamtalk_set:from_list([1, 2]),
-    B = beamtalk_set:new(),
+    B = beamtalk_set:from_list([]),
     ?assertEqual(A, beamtalk_set:union(A, B)).
 
 intersection_test() ->
@@ -174,7 +170,7 @@ is_subset_of_equal_test() ->
     ?assertEqual(true, beamtalk_set:is_subset_of(A, B)).
 
 is_subset_of_empty_test() ->
-    A = beamtalk_set:new(),
+    A = beamtalk_set:from_list([]),
     B = beamtalk_set:from_list([1, 2]),
     ?assertEqual(true, beamtalk_set:is_subset_of(A, B)).
 
@@ -187,7 +183,7 @@ as_list_test() ->
     ?assertEqual([1, 2, 3], beamtalk_set:as_list(Set)).
 
 as_list_empty_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     ?assertEqual([], beamtalk_set:as_list(Set)).
 
 %%% ============================================================================
@@ -214,7 +210,7 @@ set_dispatch_class_test() ->
     ?assertEqual('Set', 'bt@stdlib@set':dispatch('class', [], Set)).
 
 set_dispatch_class_empty_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     ?assertEqual('Set', 'bt@stdlib@set':dispatch('class', [], Set)).
 
 set_dispatch_size_test() ->
@@ -297,7 +293,7 @@ primitive_print_string_test() ->
     ?assertEqual(<<"Set(1, 2, 3)">>, Result).
 
 primitive_print_string_empty_test() ->
-    Set = beamtalk_set:new(),
+    Set = beamtalk_set:from_list([]),
     ?assertEqual(<<"Set()">>, beamtalk_primitive:print_string(Set)).
 
 %%% ============================================================================

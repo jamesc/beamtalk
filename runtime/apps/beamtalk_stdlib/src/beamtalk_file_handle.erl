@@ -6,7 +6,7 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-FileHandle instance-side implementation and dispatch.
+FileHandle instance-side implementation.
 
 A `FileHandle` is a tagged map wrapping an open `file:io_device()` plus the
 mode it was opened with, the path it came from, and an `atomics` cell holding
@@ -42,8 +42,6 @@ See also: beamtalk_file for File class-side methods (`open:mode:`, `readAll:`, e
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
-
--export([dispatch/3, has_method/1]).
 
 %% FFI shims for (Erlang beamtalk_file_handle) dispatch
 -export([
@@ -333,50 +331,6 @@ isOpen(_) ->
 %%% ============================================================================
 %%% Dispatch
 %%% ============================================================================
-
--doc """
-Dispatch a message to a FileHandle instance.
-
-Handles the FileHandle selectors directly and falls through to the base
-Object protocol for everything else.
-""".
--spec dispatch(atom(), list(), map()) -> term().
-dispatch('lines', [], X) ->
-    beamtalk_file:handle_lines(X);
-dispatch('read:', [Count], X) ->
-    read(X, Count);
-dispatch('readAll', [], X) ->
-    readAll(X);
-dispatch('write:', [Data], X) ->
-    write(X, Data);
-dispatch('writeLine:', [Data], X) ->
-    writeLine(X, Data);
-dispatch('position', [], X) ->
-    position(X);
-dispatch('seek:', [Offset], X) ->
-    seek(X, Offset);
-dispatch('flush', [], X) ->
-    flush(X);
-dispatch('sync', [], X) ->
-    sync(X);
-dispatch('close', [], X) ->
-    close(X);
-dispatch('isOpen', [], X) ->
-    isOpen(X);
-dispatch(Selector, Args, X) ->
-    case beamtalk_object_ops:try_dispatch(Selector, Args, X) of
-        {ok, Result} ->
-            Result;
-        false ->
-            %% Defensive fallback: direct callers can reach this with an
-            %% unknown selector (previously crashed with case_clause).
-            beamtalk_error:raise(beamtalk_error:new(does_not_understand, 'FileHandle', Selector))
-    end.
-
--doc "Check if a FileHandle responds to the given selector.".
--spec has_method(atom()) -> boolean().
-has_method(Selector) ->
-    beamtalk_file:handle_has_method(Selector) orelse beamtalk_object_ops:has_method(Selector).
 
 %%% ============================================================================
 %%% Internal helpers

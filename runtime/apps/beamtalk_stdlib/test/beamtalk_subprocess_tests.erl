@@ -467,7 +467,7 @@ lines_stream_yields_correct_sequence_test() ->
         args => ShArgs
     }),
     Stream = gen_server:call(Pid, {lines, []}),
-    Lines = beamtalk_stream:as_list(Stream),
+    Lines = beamtalk_stream:asList(Stream),
     ?assertEqual(
         [
             {beamtalk_string, <<"alpha">>},
@@ -520,7 +520,7 @@ stderrLines_stream_yields_correct_sequence_test() ->
         args => ShArgs
     }),
     Stream = gen_server:call(Pid, {stderrLines, []}),
-    Lines = beamtalk_stream:as_list(Stream),
+    Lines = beamtalk_stream:asList(Stream),
     ?assertEqual(
         [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}], Lines
     ),

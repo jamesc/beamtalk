@@ -14,8 +14,8 @@ and beamtalk_reactive_subprocess:
   * split_lines/1       — binary line-splitter
   * flush_and_collect/2 — buffered-fragment combiner + splitter
   * bt_array_to_list/3  — Beamtalk Array / list coercion
-  * ensure_binary_args/3 — argument-list binary validator
-  * ensure_binary_env/3  — env-map binary validator
+  * normalize_args/3 — argument-list text validator
+  * normalize_env/3  — env-map text validator
 
 Port-delegation functions (open/0, spawn_child/*, kill_child/2,
 write_stdin/3, close/1) require a running OS port and are not covered here.
@@ -156,80 +156,76 @@ bt_array_to_list_atom_raises_test() ->
     ).
 
 %%% ============================================================================
-%%% ensure_binary_args/3
+%%% normalize_args/3
 %%% ============================================================================
 
-ensure_binary_args_all_binaries_test() ->
-    %% All-binary list succeeds with ok
+normalize_args_all_binaries_test() ->
+    %% All-binary list is returned unchanged
     ?assertEqual(
-        ok,
-        beamtalk_subprocess_port:ensure_binary_args('Subprocess', [<<"a">>, <<"b">>], 'run:')
+        [<<"a">>, <<"b">>],
+        beamtalk_subprocess_port:normalize_args('Subprocess', [<<"a">>, <<"b">>], 'run:')
     ).
 
-ensure_binary_args_empty_list_test() ->
+normalize_args_empty_list_test() ->
     %% Empty list is valid
-    ?assertEqual(ok, beamtalk_subprocess_port:ensure_binary_args('Subprocess', [], 'run:')).
+    ?assertEqual([], beamtalk_subprocess_port:normalize_args('Subprocess', [], 'run:')).
 
-ensure_binary_args_non_binary_element_test() ->
+normalize_args_non_binary_element_test() ->
     %% A non-binary element raises type_error
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:ensure_binary_args('Subprocess', [<<"ok">>, 42], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [<<"ok">>, 42], 'run:')
     ).
 
-ensure_binary_args_atom_element_test() ->
+normalize_args_atom_element_test() ->
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:ensure_binary_args('Subprocess', [not_a_binary], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [not_a_binary], 'run:')
     ).
 
-ensure_binary_args_mixed_first_non_binary_test() ->
+normalize_args_mixed_first_non_binary_test() ->
     %% First element is non-binary — must also raise
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:ensure_binary_args('Subprocess', [123, <<"ok">>], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [123, <<"ok">>], 'run:')
     ).
 
 %%% ============================================================================
-%%% ensure_binary_env/3
+%%% normalize_env/3
 %%% ============================================================================
 
-ensure_binary_env_empty_map_test() ->
+normalize_env_empty_map_test() ->
     %% Empty env map is always valid
-    ?assertEqual(ok, beamtalk_subprocess_port:ensure_binary_env('Subprocess', #{}, 'run:')).
+    ?assertEqual(#{}, beamtalk_subprocess_port:normalize_env('Subprocess', #{}, 'run:')).
 
-ensure_binary_env_all_binary_pairs_test() ->
+normalize_env_all_binary_pairs_test() ->
     %% All keys and values are binaries
-    ?assertEqual(
-        ok,
-        beamtalk_subprocess_port:ensure_binary_env(
-            'Subprocess', #{<<"PATH">> => <<"usr/bin">>, <<"HOME">> => <<"/home/user">>}, 'run:'
-        )
-    ).
+    Env = #{<<"PATH">> => <<"usr/bin">>, <<"HOME">> => <<"/home/user">>},
+    ?assertEqual(Env, beamtalk_subprocess_port:normalize_env('Subprocess', Env, 'run:')).
 
-ensure_binary_env_non_binary_key_test() ->
+normalize_env_non_binary_key_test() ->
     %% Atom key raises type_error
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:ensure_binary_env(
+        beamtalk_subprocess_port:normalize_env(
             'Subprocess', #{path => <<"/usr/bin">>}, 'run:'
         )
     ).
 
-ensure_binary_env_non_binary_value_test() ->
+normalize_env_non_binary_value_test() ->
     %% Integer value raises type_error
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:ensure_binary_env(
+        beamtalk_subprocess_port:normalize_env(
             'Subprocess', #{<<"KEY">> => 42}, 'run:'
         )
     ).
 
-ensure_binary_env_mixed_valid_invalid_test() ->
+normalize_env_mixed_valid_invalid_test() ->
     %% One valid pair, one invalid pair — must still raise
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:ensure_binary_env(
+        beamtalk_subprocess_port:normalize_env(
             'Subprocess',
             #{<<"GOOD">> => <<"val">>, <<"BAD">> => not_binary},
             'run:'

@@ -16,7 +16,6 @@ Tests cover:
 - File rename and overwrite (rename:to:/2)
 - Permission denied error paths (Unix)
 - FFI shims (exists/1, readAll/1, handleLines/1, etc.)
-- handle_has_method/1
 - strip_newline/1 edge cases
 - Type error guards
 - Absolute path operations and normalization (ADR 0063)
@@ -168,19 +167,6 @@ ffi_shim_absolutePath_test() ->
     ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
     #{'okValue' := AbsPath} = R,
     ?assertMatch({beamtalk_string, _}, AbsPath).
-
-%%% ============================================================================
-%%% handle_has_method/1
-%%% ============================================================================
-
-handle_has_method_lines_test() ->
-    ?assert(beamtalk_file:handle_has_method('lines')).
-
-handle_has_method_unknown_test() ->
-    ?assertNot(beamtalk_file:handle_has_method('foo')).
-
-handle_has_method_readAll_test() ->
-    ?assertNot(beamtalk_file:handle_has_method('readAll:')).
 
 %%% ============================================================================
 %%% exists:/1
@@ -570,7 +556,7 @@ lines_success_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("test_lines.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{'okValue' := Stream} = R,
-        Result = beamtalk_stream:as_list(Stream),
+        Result = beamtalk_stream:asList(Stream),
         ?assertEqual(
             [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}],
             Result
@@ -589,7 +575,7 @@ lines_empty_file_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("test_empty_lines.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{'okValue' := Stream} = R,
-        Result = beamtalk_stream:as_list(Stream),
+        Result = beamtalk_stream:asList(Stream),
         ?assertEqual([], Result)
     end).
 
@@ -598,7 +584,7 @@ lines_no_trailing_newline_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("test_notrail.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{'okValue' := Stream} = R,
-        Result = beamtalk_stream:as_list(Stream),
+        Result = beamtalk_stream:asList(Stream),
         ?assertEqual([{beamtalk_string, <<"first">>}, {beamtalk_string, <<"second">>}], Result)
     end).
 
@@ -607,7 +593,7 @@ lines_windows_crlf_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("test_crlf.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{'okValue' := Stream} = R,
-        Result = beamtalk_stream:as_list(Stream),
+        Result = beamtalk_stream:asList(Stream),
         ?assertEqual(
             [{beamtalk_string, <<"a">>}, {beamtalk_string, <<"b">>}, {beamtalk_string, <<"c">>}],
             Result
@@ -619,7 +605,7 @@ lines_single_line_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("test_single.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{'okValue' := Stream} = R,
-        Result = beamtalk_stream:as_list(Stream),
+        Result = beamtalk_stream:asList(Stream),
         ?assertEqual([{beamtalk_string, <<"only">>}], Result)
     end).
 
@@ -631,7 +617,7 @@ open_do_success_test() ->
     with_temp_file(bt_path("test_open.txt"), <<"line1\nline2\n">>, fun() ->
         R = beamtalk_file:'open:do:'(
             list_to_binary(bt_path("test_open.txt")),
-            fun(Handle) -> beamtalk_stream:as_list(beamtalk_file:handle_lines(Handle)) end
+            fun(Handle) -> beamtalk_stream:asList(beamtalk_file:handleLines(Handle)) end
         ),
         ?assertMatch(
             #{
@@ -696,14 +682,14 @@ open_do_block_return_value_test() ->
     end).
 
 %%% ============================================================================
-%%% handle_lines/1
+%%% handleLines/1
 %%% ============================================================================
 
 handle_lines_type_error_test() ->
-    ?assertBtError(type_error, 'FileHandle', 'lines', beamtalk_file:handle_lines(not_a_handle)).
+    ?assertBtError(type_error, 'FileHandle', 'lines', beamtalk_file:handleLines(not_a_handle)).
 
 handle_lines_wrong_map_test() ->
-    ?assertBtError(type_error, 'FileHandle', 'lines', beamtalk_file:handle_lines(#{foo => bar})).
+    ?assertBtError(type_error, 'FileHandle', 'lines', beamtalk_file:handleLines(#{foo => bar})).
 
 %%% ============================================================================
 %%% Test Helpers (Directory)
@@ -1373,7 +1359,7 @@ lines_large_file_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("test_large_lines.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{'okValue' := Stream} = R,
-        Result = beamtalk_stream:as_list(Stream),
+        Result = beamtalk_stream:asList(Stream),
         ?assertEqual(1000, length(Result)),
         ?assertEqual({beamtalk_string, <<"1">>}, hd(Result)),
         ?assertEqual({beamtalk_string, <<"1000">>}, lists:last(Result))
@@ -1406,7 +1392,7 @@ ffi_shim_handleLines_test() ->
     with_temp_file(bt_path("test_handlelines.txt"), <<"a\nb\n">>, fun() ->
         R = beamtalk_file:'open:do:'(
             list_to_binary(bt_path("test_handlelines.txt")),
-            fun(Handle) -> beamtalk_stream:as_list(beamtalk_file:handleLines(Handle)) end
+            fun(Handle) -> beamtalk_stream:asList(beamtalk_file:handleLines(Handle)) end
         ),
         ?assertMatch(
             #{
@@ -1501,8 +1487,8 @@ open_do_handle_lines_success_test() ->
         R = beamtalk_file:'open:do:'(
             list_to_binary(bt_path("test_open_handle_lines.txt")),
             fun(Handle) ->
-                Stream = beamtalk_file:handle_lines(Handle),
-                beamtalk_stream:as_list(Stream)
+                Stream = beamtalk_file:handleLines(Handle),
+                beamtalk_stream:asList(Stream)
             end
         ),
         ?assertMatch(
@@ -1666,7 +1652,7 @@ lines_empty_trailing_newline_only_test() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("eunit_lines_empty_newline.txt"))),
         ?assertMatch(#{'$beamtalk_class' := 'Result', 'isOk' := true}, R),
         #{okValue := Stream} = R,
-        Lines = beamtalk_stream:as_list(Stream),
+        Lines = beamtalk_stream:asList(Stream),
         %% Expect a single empty line
         ?assertEqual([{beamtalk_string, <<>>}], Lines)
     end).
@@ -1676,7 +1662,7 @@ lines_bare_cr_in_middle_test() ->
     with_temp_file(bt_path("eunit_lines_bare_cr.txt"), <<"ab\rcd\nef\n">>, fun() ->
         R = beamtalk_file:lines(list_to_binary(bt_path("eunit_lines_bare_cr.txt"))),
         #{okValue := Stream} = R,
-        Lines = beamtalk_stream:as_list(Stream),
+        Lines = beamtalk_stream:asList(Stream),
         ?assertEqual([{beamtalk_string, <<"ab\rcd">>}, {beamtalk_string, <<"ef">>}], Lines)
     end).
 

@@ -383,15 +383,3 @@ try_do_2_nlr_passes_through_test() ->
         Nlr,
         beamtalk_result:tryDo(fun(_Acc) -> throw(Nlr) end, #{})
     ).
-
-try_do_2_non_fun_raises_type_error_test() ->
-    try
-        beamtalk_result:tryDo(fun() -> ok end, #{}),
-        ?assert(false, "tryDo/2 should have raised a type_error")
-    catch
-        error:Caught ->
-            #{error := Inner} = Caught,
-            ?assertEqual(type_error, Inner#beamtalk_error.kind),
-            ?assertEqual('Result', Inner#beamtalk_error.class),
-            ?assertEqual('tryDo:', Inner#beamtalk_error.selector)
-    end.

@@ -186,10 +186,7 @@ sealed typed Value subclass: Duration native: beamtalk_duration
   //
   // `+`, `-`, `*` are `self delegate` straight to `beamtalk_duration`'s
   // same-named `'+'`/`'-'`/`'*'` functions — a quoted atom is a valid Erlang
-  // function name for any selector, operators included. `add`/`subtract`/
-  // `multiply` remain as the word-shaped `(Erlang beamtalk_duration) add: …`
-  // keyword-FFI surface (a keyword send can't spell an operator); nothing in
-  // stdlib calls them any more — they're pinned by `beamtalk_duration_tests`.
+  // function name for any selector, operators included.
 
   /// Sum of two Durations.
   ///
@@ -220,9 +217,7 @@ sealed typed Value subclass: Duration native: beamtalk_duration
   //
   // Ordering (`< > <= >=`) is message-dispatched (BT-2709/2710), so these
   // overrides are real. `<`, `>`, `>=`, `<=` are all `self delegate` straight
-  // to `beamtalk_duration`'s same-named functions. Erlang spells
-  // "less-or-equal" `=<`, not `<=`, so `'<='/2` is a small alias next to
-  // `'=<'/2` purely so `self delegate` has a same-named function to reach.
+  // to `beamtalk_duration`'s same-named functions.
   // Equality is not overridden here, and deliberately has no
   // declaration: per ADR 0002 the compiler lowers `=:=`, `=/=`, `==` and `/=`
   // straight to the Erlang BIFs with no method dispatch, so a method for any

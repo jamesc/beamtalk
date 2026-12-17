@@ -144,20 +144,6 @@ spawn_child_false_exits_nonzero_test() ->
     ?assertNotEqual(0, ExitCode).
 
 %%% ============================================================================
-%%% write_stdin — data flows through stdin
-%%% ============================================================================
-
-write_stdin_cat_test() ->
-    {CatExe, CatArgs} = cat_cmd(),
-    Port = beamtalk_exec_port:open(),
-    beamtalk_exec_port:spawn_child(Port, 3, CatExe, CatArgs),
-    beamtalk_exec_port:write_stdin(Port, 3, <<"hello\n">>),
-    beamtalk_exec_port:close_stdin(Port, 3),
-    Stdout = receive_stdout(Port, 3, 5000),
-    beamtalk_exec_port:close(Port),
-    ?assertEqual(<<"hello\n">>, Stdout).
-
-%%% ============================================================================
 %%% kill_child — process is terminated
 %%% ============================================================================
 

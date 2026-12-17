@@ -50,15 +50,10 @@ Erlang BIFs without dispatching (ADR 0002).
 -export(['isZero'/1, 'isNegative'/1]).
 -export(['asString'/1, 'printString'/1]).
 -export(['+'/2, '-'/2, '*'/2]).
--export(['<'/2, '>'/2, '=<'/2, '>='/2, '=:='/2, '/='/2, '<='/2]).
-
-%% Entry points for (Erlang beamtalk_duration) dispatch
-
--export([add/2, subtract/2, multiply/2]).
+-export(['<'/2, '>'/2, '>='/2, '<='/2]).
 
 %% Shared call-boundary normaliser for time parameters (BT-5090).
 -export([to_timeout/1]).
--export([lt/2, gt/2, lte/2, gte/2]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Duration', millis := integer()}.
 -export_type([t/0]).
@@ -280,60 +275,11 @@ Zero components are omitted; negative durations get a leading `-`.
 -spec '>'(t(), t()) -> boolean().
 '>'(Self, Other) -> compare('>', Self, Other).
 
--spec '=<'(t(), t()) -> boolean().
-'=<'(Self, Other) -> compare('=<', Self, Other).
-
-%% Beamtalk spells "less-or-equal" `<=`, not `=<` — this is the same-named
-%% function `self delegate` needs to reach for the `<=` method (a quoted
-%% atom is a valid Erlang function name for any selector, operators included).
 -spec '<='(t(), t()) -> boolean().
 '<='(Self, Other) -> compare('<=', Self, Other).
 
 -spec '>='(t(), t()) -> boolean().
 '>='(Self, Other) -> compare('>=', Self, Other).
-
--spec '=:='(t(), t()) -> boolean().
-'=:='(Self, Other) -> compare('=:=', Self, Other).
-
--spec '/='(t(), t()) -> boolean().
-'/='(Self, Other) -> compare('/=', Self, Other).
-
-%%% ============================================================================
-%%% FFI Shims — (Erlang beamtalk_duration) dispatch
-%%% ============================================================================
-
-%% `add:with:` → strips to `add`, arity 2
--spec add(t(), t()) -> t().
-add(Self, Other) -> '+'(Self, Other).
-
-%% `subtract:with:` → strips to `subtract`, arity 2
--spec subtract(t(), t()) -> t().
-subtract(Self, Other) -> '-'(Self, Other).
-
-%% `multiply:with:` → strips to `multiply`, arity 2
--spec multiply(t(), number()) -> t().
-multiply(Self, Scalar) -> '*'(Self, Scalar).
-
-%% `lt:with:` → strips to `lt`, arity 2
--spec lt(t(), t()) -> boolean().
-lt(Self, Other) -> '<'(Self, Other).
-
-%% `gt:with:` → strips to `gt`, arity 2
--spec gt(t(), t()) -> boolean().
-gt(Self, Other) -> '>'(Self, Other).
-
-%% `lte:with:` → strips to `lte`, arity 2
--spec lte(t(), t()) -> boolean().
-lte(Self, Other) -> '=<'(Self, Other).
-
-%% `gte:with:` → strips to `gte`, arity 2
--spec gte(t(), t()) -> boolean().
-gte(Self, Other) -> '>='(Self, Other).
-
-%% No `eql`/`neq`/`sneq` shims: the `=:=`, `/=` and `=/=` operators are lowered
-%% directly to the Erlang BIFs by codegen and never dispatch to a method (ADR
-%% 0002), so nothing could reach them. Duration canonicalises to a
-%% single `millis` field, which makes raw term equality already correct.
 
 %%% ============================================================================
 %%% Internal Functions
@@ -430,24 +376,15 @@ pad_frac(B) when byte_size(B) =:= 1 -> <<B/binary, "00">>;
 pad_frac(B) when byte_size(B) =:= 2 -> <<B/binary, "0">>;
 pad_frac(B) -> B.
 
--spec compare(atom(), t(), t()) -> boolean().
+-spec compare('<' | '>' | '<=' | '>=', t(), t()) -> boolean().
 compare(Op, #{?BT_CLASS_TAG_KEY := 'Duration', millis := A}, #{
     ?BT_CLASS_TAG_KEY := 'Duration', millis := B
 }) ->
     case Op of
         '<' -> A < B;
         '>' -> A > B;
-        '=<' -> A =< B;
         '<=' -> A =< B;
-        '>=' -> A >= B;
-        '=:=' -> A =:= B;
-        '/=' -> A /= B
+        '>=' -> A >= B
     end;
 compare(Op, _, Other) ->
-    %% The user's selector is `<=`; `=<` is only the Erlang spelling.
-    Selector =
-        case Op of
-            '=<' -> '<=';
-            _ -> Op
-        end,
-    beamtalk_error:raise_arg_type('Duration', Selector, 1, other, 'Duration', Other).
+    beamtalk_error:raise_arg_type('Duration', Op, 1, other, 'Duration', Other).
