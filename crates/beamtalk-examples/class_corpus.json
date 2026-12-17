@@ -7093,6 +7093,9 @@
       "asList",
       "anySatisfy:",
       "allSatisfy:",
+      "noneSatisfy:",
+      "count:",
+      "isEmpty",
       "printString",
       "new:",
       "from:",
@@ -7159,6 +7162,21 @@
         "selector": "allSatisfy:",
         "signature": "allSatisfy: predicate",
         "doc": "Return true if all elements satisfy predicate (terminal).\n\n## Examples\n```beamtalk\n(Stream on: #(1, 2, 3)) allSatisfy: [:n | n > 0]  // => true\n```"
+      },
+      {
+        "selector": "noneSatisfy:",
+        "signature": "noneSatisfy: predicate",
+        "doc": "Return true if no element satisfies predicate (terminal).\n\nThe negation of `anySatisfy:`, matching `Collection>>noneSatisfy:`. Stops\nat the first match, so it finishes on an infinite stream that has one.\n\n## Examples\n```beamtalk\n(Stream on: #(1, 2, 3)) noneSatisfy: [:n | n > 5]  // => true\n(Stream on: #(1, 2, 3)) noneSatisfy: [:n | n > 2]  // => false\n```"
+      },
+      {
+        "selector": "count:",
+        "signature": "count: predicate",
+        "doc": "Return how many elements satisfy predicate (terminal).\n\nMatches `Collection>>count:`. It consumes the stream, so it does not\nreturn on an infinite one.\n\n## Examples\n```beamtalk\n(Stream on: #(1, 2, 3, 4)) count: [:n | n isEven]  // => 2\n```"
+      },
+      {
+        "selector": "isEmpty",
+        "signature": "isEmpty",
+        "doc": "Return true if the stream has no elements (terminal).\n\nLooks at one element at most and keeps it buffered, so the stream still\nyields it afterwards: `isEmpty` followed by `do:`, `take:` or `asList`\nsees every element. It answers at once on an infinite stream. The buffer\nbelongs to the calling process, like the stream's other steps.\n\n## Examples\n```beamtalk\n(Stream on: #()) isEmpty                  // => true\n(Stream on: #(1, 2)) isEmpty              // => false\n(Stream from: 1) isEmpty                  // => false\ns := Stream on: #(1, 2, 3)\ns isEmpty                                  // => false\ns asList                                   // => #(1, 2, 3)\n```"
       },
       {
         "selector": "printString",

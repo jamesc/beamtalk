@@ -163,6 +163,47 @@ sealed typed Object subclass: Stream(E) native: beamtalk_stream
   /// ```
   allSatisfy: predicate :: Block(E, Boolean) -> Boolean => self delegate
 
+  /// Return true if no element satisfies predicate (terminal).
+  ///
+  /// The negation of `anySatisfy:`, matching `Collection>>noneSatisfy:`. Stops
+  /// at the first match, so it finishes on an infinite stream that has one.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Stream on: #(1, 2, 3)) noneSatisfy: [:n | n > 5]  // => true
+  /// (Stream on: #(1, 2, 3)) noneSatisfy: [:n | n > 2]  // => false
+  /// ```
+  noneSatisfy: predicate :: Block(E, Boolean) -> Boolean => self delegate
+
+  /// Return how many elements satisfy predicate (terminal).
+  ///
+  /// Matches `Collection>>count:`. It consumes the stream, so it does not
+  /// return on an infinite one.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Stream on: #(1, 2, 3, 4)) count: [:n | n isEven]  // => 2
+  /// ```
+  count: predicate :: Block(E, Boolean) -> Integer => self delegate
+
+  /// Return true if the stream has no elements (terminal).
+  ///
+  /// Looks at one element at most and keeps it buffered, so the stream still
+  /// yields it afterwards: `isEmpty` followed by `do:`, `take:` or `asList`
+  /// sees every element. It answers at once on an infinite stream. The buffer
+  /// belongs to the calling process, like the stream's other steps.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Stream on: #()) isEmpty                  // => true
+  /// (Stream on: #(1, 2)) isEmpty              // => false
+  /// (Stream from: 1) isEmpty                  // => false
+  /// s := Stream on: #(1, 2, 3)
+  /// s isEmpty                                  // => false
+  /// s asList                                   // => #(1, 2, 3)
+  /// ```
+  isEmpty -> Boolean => self delegate
+
   // === Printing ===
 
   /// Return a developer-readable string showing pipeline structure.
