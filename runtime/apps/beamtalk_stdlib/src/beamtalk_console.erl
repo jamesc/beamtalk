@@ -72,10 +72,12 @@ story; inside the REPL prefer `Transcript`.
 
 -export([print/1, printLine/1, error/1, errorLine/1]).
 -export([flush/0, readLine/0, readLine/1]).
+%% Shared with beamtalk_file (line streams).
+-export([strip_eol/1]).
 
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
--export([closed_device/1, to_binary/1, strip_eol/1]).
+-export([closed_device/1, to_binary/1]).
 -endif.
 
 %%% ============================================================================
@@ -258,8 +260,7 @@ strip_eol(Bin) ->
 
 -spec raise_io_error(atom(), term()) -> no_return().
 raise_io_error(Selector, Reason) ->
-    Error0 = beamtalk_error:new(io_error, 'Console'),
-    Error1 = beamtalk_error:with_selector(Error0, Selector),
-    Error2 = beamtalk_error:with_details(Error1, #{reason => Reason}),
-    Error3 = beamtalk_error:with_hint(Error2, <<"Console I/O operation failed">>),
-    beamtalk_error:raise(Error3).
+    Error = beamtalk_error:new(
+        io_error, 'Console', Selector, <<"Console I/O operation failed">>
+    ),
+    beamtalk_error:raise(beamtalk_error:with_details(Error, #{reason => Reason})).

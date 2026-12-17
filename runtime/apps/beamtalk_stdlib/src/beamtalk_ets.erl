@@ -92,9 +92,7 @@ A use the table's protection forbids raises `access_denied`, never a raw
     updateAt/3
 ]).
 
-%% `at/2` is a same-named alias for `self delegate` on `at:` to reach —
-%% kept separate from `lookup/2` (the FFI-proxy shim name above) purely so
-%% the exported name matches the Beamtalk selector.
+%% `at/2` is what `self delegate` on `at:` reaches.
 -export([at/2]).
 
 %% Opt-out of the FFI proxy's ok/error -> Result coercion: Ets returns user data.
@@ -122,7 +120,7 @@ Raises `type_error` if arguments are not atoms.
 """.
 -spec new(atom(), Type :: atom()) -> t().
 new(Name, TableType) when is_atom(Name), is_atom(TableType) ->
-    EtsType = map_table_type(TableType),
+    EtsType = map_table_type_for('new:type:', TableType),
     try
         ets:new(Name, named_public_opts(EtsType)),
         make_ets(Name)
@@ -137,11 +135,7 @@ new(Name, TableType) when is_atom(Name), is_atom(TableType) ->
 new(Name, _TableType) when not is_atom(Name) ->
     beamtalk_error:raise_type_error('Ets', 'new:type:', <<"Table name must be a Symbol">>);
 new(_Name, _TableType) ->
-    beamtalk_error:raise_type_error(
-        'Ets',
-        'new:type:',
-        <<"Table type must be a Symbol (#set, #orderedSet, #bag, #duplicateBag)">>
-    ).
+    raise_table_type_not_symbol('new:type:').
 
 -doc """
 Look up an existing named ETS table.
@@ -213,11 +207,7 @@ newOrExisting(Name, _TableType) when not is_atom(Name) ->
         'Ets', 'newOrExisting:type:', <<"Table name must be a Symbol">>
     );
 newOrExisting(_Name, _TableType) ->
-    beamtalk_error:raise_type_error(
-        'Ets',
-        'newOrExisting:type:',
-        <<"Table type must be a Symbol (#set, #orderedSet, #bag, #duplicateBag)">>
-    ).
+    raise_table_type_not_symbol('newOrExisting:type:').
 
 -doc """
 Create an unnamed `private` ETS table owned by the caller (BT-4576).
@@ -262,6 +252,10 @@ new_unnamed(Access, Selector, TableType) when is_atom(TableType) ->
     %% The name atom is ignored for an unnamed table; the tid is the handle.
     make_ets(ets:new(beamtalk_ets, [EtsType, Access, {keypos, 1}]));
 new_unnamed(_Access, Selector, _TableType) ->
+    raise_table_type_not_symbol(Selector).
+
+-spec raise_table_type_not_symbol(atom()) -> no_return().
+raise_table_type_not_symbol(Selector) ->
     beamtalk_error:raise_type_error(
         'Ets',
         Selector,
@@ -273,7 +267,7 @@ new_unnamed(_Access, Selector, _TableType) ->
 %%%
 %%% All instance methods receive the Ets tagged map as the first argument.
 %%% The FFI proxy calls these by stripping the first keyword from the selector:
-%%%   `lookup: self key: key` → selector `lookup:key:` → `lookup(Self, Key)`
+%%%   `includesKey: self key: key` → selector `includesKey:key:` → `includesKey(Self, Key)`
 %%% ============================================================================
 
 -doc """
@@ -282,21 +276,21 @@ Look up a key. Returns the value, or nil if the key is absent.
 For bag/duplicate_bag tables with multiple values for a key, returns
 the first stored value. The wrapper exposes only one value per key.
 """.
--spec lookup(t(), Key :: term()) -> term().
-lookup(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
-    try
-        case ets:lookup(TableName, Key) of
-            [{_K, Value} | _] -> Value;
-            [] -> nil
-        end
-    catch
-        error:badarg -> badarg_error('at:', TableName)
-    end;
-lookup(_Self, _Key) ->
-    beamtalk_error:raise_type_error('Ets', 'at:', ?RECEIVER_HINT).
-
 -spec at(t(), Key :: term()) -> term().
-at(Self, Key) -> lookup(Self, Key).
+at(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
+    guarded(
+        TableName,
+        'at:',
+        fun() ->
+            case ets:lookup(TableName, Key) of
+                [{_K, Value} | _] -> Value;
+                [] -> nil
+            end
+        end,
+        stale
+    );
+at(_Self, _Key) ->
+    beamtalk_error:raise_type_error('Ets', 'at:', ?RECEIVER_HINT).
 
 -doc """
 Insert or update a key-value pair. Returns nil.
@@ -309,18 +303,21 @@ result in multiple entries for the same key.
 """.
 -spec insert(t(), Key :: term(), Value :: term()) -> nil.
 insert(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key, Value) ->
-    try
-        case ets:info(TableName, type) of
-            T when T =:= bag; T =:= duplicate_bag ->
-                ets:delete(TableName, Key);
-            _ ->
-                ok
+    guarded(
+        TableName,
+        'at:put:',
+        fun() ->
+            case ets:info(TableName, type) of
+                T when T =:= bag; T =:= duplicate_bag ->
+                    ets:delete(TableName, Key);
+                _ ->
+                    ok
+            end,
+            ets:insert(TableName, {Key, Value}),
+            nil
         end,
-        ets:insert(TableName, {Key, Value}),
-        nil
-    catch
-        error:badarg -> badarg_error('at:put:', TableName)
-    end;
+        stale
+    );
 insert(_Self, _Key, _Value) ->
     beamtalk_error:raise_type_error('Ets', 'at:put:', ?RECEIVER_HINT).
 
@@ -341,23 +338,22 @@ lookupIfAbsent(_Self, _Key, _Block) ->
 -doc "Test whether a key exists in the table.".
 -spec includesKey(t(), Key :: term()) -> boolean().
 includesKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
-    try
-        ets:member(TableName, Key)
-    catch
-        error:badarg -> badarg_error('includesKey:', TableName)
-    end;
+    guarded(TableName, 'includesKey:', fun() -> ets:member(TableName, Key) end, stale);
 includesKey(_Self, _Key) ->
     beamtalk_error:raise_type_error('Ets', 'includesKey:', ?RECEIVER_HINT).
 
 -doc "Remove the entry for key. Returns nil.".
 -spec removeKey(t(), Key :: term()) -> nil.
 removeKey(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}, Key) ->
-    try
-        ets:delete(TableName, Key),
-        nil
-    catch
-        error:badarg -> badarg_error('removeKey:', TableName)
-    end;
+    guarded(
+        TableName,
+        'removeKey:',
+        fun() ->
+            ets:delete(TableName, Key),
+            nil
+        end,
+        stale
+    );
 removeKey(_Self, _Key) ->
     beamtalk_error:raise_type_error('Ets', 'removeKey:', ?RECEIVER_HINT).
 
@@ -394,11 +390,12 @@ appears only once. Order is unspecified for set/bag tables; sorted for orderedSe
 """.
 -spec keys(t()) -> list().
 keys(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
-    try
-        lists:usort(ets:select(TableName, [{{'$1', '_'}, [], ['$1']}]))
-    catch
-        error:badarg -> badarg_error('keys', TableName)
-    end;
+    guarded(
+        TableName,
+        'keys',
+        fun() -> lists:usort(ets:select(TableName, [{{'$1', '_'}, [], ['$1']}])) end,
+        stale
+    );
 keys(_Self) ->
     beamtalk_error:raise_type_error('Ets', 'keys', ?RECEIVER_HINT).
 
@@ -433,20 +430,22 @@ Named `deleteTable` to avoid shadowing `ets:delete/1` in call sites.
 """.
 -spec deleteTable(t()) -> nil.
 deleteTable(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
-    try
-        ets:delete(TableName),
-        nil
-    catch
-        error:badarg ->
-            %% ETS lets any process delete a public table and only the owner
-            %% a protected/private one: the same rule as a write, so the
-            %% `write` classification applies. A named table's name can be
-            %% reused before the probe; a replacement the caller could delete
-            %% (its own, or public) means the original is gone (`stale_table`),
-            %% and one it cannot delete gives `access_denied`, the stated
-            %% default since it cannot be told apart from the original.
-            badarg_error('delete', TableName)
-    end;
+    %% ETS lets any process delete a public table and only the owner
+    %% a protected/private one: the same rule as a write, so the
+    %% `write` classification applies. A named table's name can be
+    %% reused before the probe; a replacement the caller could delete
+    %% (its own, or public) means the original is gone (`stale_table`),
+    %% and one it cannot delete gives `access_denied`, the stated
+    %% default since it cannot be told apart from the original.
+    guarded(
+        TableName,
+        'delete',
+        fun() ->
+            ets:delete(TableName),
+            nil
+        end,
+        stale
+    );
 deleteTable(_Self) ->
     beamtalk_error:raise_type_error('Ets', 'delete', ?RECEIVER_HINT).
 
@@ -468,12 +467,15 @@ beamtalk_ffi_raw_results() -> true.
 -doc "Remove every entry, keeping the table. Returns nil.".
 -spec removeAll(t()) -> nil.
 removeAll(#{?BT_CLASS_TAG_KEY := 'Ets', table := TableName}) ->
-    try
-        ets:delete_all_objects(TableName),
-        nil
-    catch
-        error:badarg -> badarg_error('removeAll', TableName)
-    end;
+    guarded(
+        TableName,
+        'removeAll',
+        fun() ->
+            ets:delete_all_objects(TableName),
+            nil
+        end,
+        stale
+    );
 removeAll(_Self) ->
     beamtalk_error:raise_type_error('Ets', 'removeAll', ?RECEIVER_HINT).
 
@@ -669,12 +671,18 @@ the operation under a different key).
 guarded(TableName, Selector, Fun) ->
     guarded(TableName, Selector, Fun, <<"ETS operation rejected its arguments">>).
 
--doc "As `guarded/3`, with the message used for a `type_error` when the table is not stale.".
--spec guarded(table(), atom(), fun(() -> term()), binary()) -> term().
-guarded(TableName, Selector, Fun, BadArgMessage) ->
+-doc """
+As `guarded/3`, with the message used for a `type_error` when the table is
+neither stale nor access-denied. The atom `stale` means such a `badarg` is
+reported as `stale_table` instead (the historical meaning on the direct paths).
+""".
+-spec guarded(table(), atom(), fun(() -> term()), binary() | stale) -> term().
+guarded(TableName, Selector, Fun, BadArg) ->
     try
         Fun()
     catch
+        error:badarg when BadArg =:= stale ->
+            badarg_error(Selector, TableName);
         error:badarg ->
             case table_fault(TableName, write) of
                 stale ->
@@ -682,7 +690,7 @@ guarded(TableName, Selector, Fun, BadArgMessage) ->
                 access_denied ->
                     access_denied_error(Selector, TableName);
                 ok ->
-                    beamtalk_error:raise_type_error('Ets', Selector, BadArgMessage)
+                    beamtalk_error:raise_type_error('Ets', Selector, BadArg)
             end
     end.
 
@@ -880,16 +888,6 @@ table_label(_Tid) -> <<"(unnamed table)">>.
 -spec make_ets(table()) -> t().
 make_ets(Name) ->
     #{?BT_CLASS_TAG_KEY => 'Ets', table => Name}.
-
--doc """
-Map Beamtalk table type symbols to OTP ets type atoms.
-
-Beamtalk uses camelCase symbols matching the Smalltalk convention.
-OTP uses snake_case atoms.
-""".
--spec map_table_type(atom()) -> set | ordered_set | bag | duplicate_bag.
-map_table_type(TableType) ->
-    map_table_type_for('new:type:', TableType).
 
 -doc """
 Map Beamtalk table type symbols to OTP ets type atoms, with caller selector for errors.

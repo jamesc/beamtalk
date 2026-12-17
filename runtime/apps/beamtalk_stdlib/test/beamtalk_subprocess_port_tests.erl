@@ -13,9 +13,9 @@ and beamtalk_reactive_subprocess:
 
   * split_lines/1       — binary line-splitter
   * flush_and_collect/2 — buffered-fragment combiner + splitter
-  * bt_array_to_list/3  — Beamtalk Array / list coercion
-  * normalize_args/3 — argument-list text validator
-  * normalize_env/3  — env-map text validator
+  * bt_array_to_list/4  — Beamtalk Array / list coercion
+  * normalize_args/4 — argument-list text validator
+  * normalize_env/4  — env-map text validator
 
 Port-delegation functions (open/0, spawn_child/*, kill_child/2,
 write_stdin/3, close/1) require a running OS port and are not covered here.
@@ -120,95 +120,103 @@ flush_and_collect_both_empty_test() ->
     ?assertEqual({[], <<>>}, beamtalk_subprocess_port:flush_and_collect(<<>>, <<>>)).
 
 %%% ============================================================================
-%%% bt_array_to_list/3
+%%% bt_array_to_list/4
 %%% ============================================================================
 
 bt_array_to_list_plain_list_test() ->
     %% Plain Erlang lists pass through unchanged
-    ?assertEqual([1, 2, 3], beamtalk_subprocess_port:bt_array_to_list('C', [1, 2, 3], 'sel:')).
+    ?assertEqual(
+        [1, 2, 3], beamtalk_subprocess_port:bt_array_to_list('C', [1, 2, 3], 'sel:', undefined)
+    ).
 
 bt_array_to_list_empty_list_test() ->
-    ?assertEqual([], beamtalk_subprocess_port:bt_array_to_list('C', [], 'sel:')).
+    ?assertEqual([], beamtalk_subprocess_port:bt_array_to_list('C', [], 'sel:', undefined)).
 
 bt_array_to_list_tagged_array_test() ->
     %% Beamtalk Array (canonical map-backed tagged map) is converted to a list
     Tagged = beamtalk_array:from_list([a, b, c]),
-    ?assertEqual([a, b, c], beamtalk_subprocess_port:bt_array_to_list('C', Tagged, 'sel:')).
+    ?assertEqual(
+        [a, b, c], beamtalk_subprocess_port:bt_array_to_list('C', Tagged, 'sel:', undefined)
+    ).
 
 bt_array_to_list_empty_array_test() ->
     Tagged = beamtalk_array:from_list([]),
-    ?assertEqual([], beamtalk_subprocess_port:bt_array_to_list('C', Tagged, 'sel:')).
+    ?assertEqual([], beamtalk_subprocess_port:bt_array_to_list('C', Tagged, 'sel:', undefined)).
 
 bt_array_to_list_invalid_data_field_test() ->
     %% Tagged map with non-array 'data' field raises type_error
     Tagged = #{'$beamtalk_class' => 'Array', 'data' => not_an_array},
     ?assertBtError(
-        type_error, beamtalk_subprocess_port:bt_array_to_list('Subprocess', Tagged, 'run:')
+        type_error,
+        beamtalk_subprocess_port:bt_array_to_list('Subprocess', Tagged, 'run:', undefined)
     ).
 
 bt_array_to_list_non_list_non_array_test() ->
     %% Any other type raises type_error
-    ?assertBtError(type_error, beamtalk_subprocess_port:bt_array_to_list('Subprocess', 42, 'run:')).
+    ?assertBtError(
+        type_error, beamtalk_subprocess_port:bt_array_to_list('Subprocess', 42, 'run:', undefined)
+    ).
 
 bt_array_to_list_atom_raises_test() ->
     ?assertBtError(
-        type_error, beamtalk_subprocess_port:bt_array_to_list('Subprocess', not_a_list, 'run:')
+        type_error,
+        beamtalk_subprocess_port:bt_array_to_list('Subprocess', not_a_list, 'run:', undefined)
     ).
 
 %%% ============================================================================
-%%% normalize_args/3
+%%% normalize_args/4
 %%% ============================================================================
 
 normalize_args_all_binaries_test() ->
     %% All-binary list is returned unchanged
     ?assertEqual(
         [<<"a">>, <<"b">>],
-        beamtalk_subprocess_port:normalize_args('Subprocess', [<<"a">>, <<"b">>], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [<<"a">>, <<"b">>], 'run:', undefined)
     ).
 
 normalize_args_empty_list_test() ->
     %% Empty list is valid
-    ?assertEqual([], beamtalk_subprocess_port:normalize_args('Subprocess', [], 'run:')).
+    ?assertEqual([], beamtalk_subprocess_port:normalize_args('Subprocess', [], 'run:', undefined)).
 
 normalize_args_non_binary_element_test() ->
     %% A non-binary element raises type_error
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:normalize_args('Subprocess', [<<"ok">>, 42], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [<<"ok">>, 42], 'run:', undefined)
     ).
 
 normalize_args_atom_element_test() ->
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:normalize_args('Subprocess', [not_a_binary], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [not_a_binary], 'run:', undefined)
     ).
 
 normalize_args_mixed_first_non_binary_test() ->
     %% First element is non-binary — must also raise
     ?assertBtError(
         type_error,
-        beamtalk_subprocess_port:normalize_args('Subprocess', [123, <<"ok">>], 'run:')
+        beamtalk_subprocess_port:normalize_args('Subprocess', [123, <<"ok">>], 'run:', undefined)
     ).
 
 %%% ============================================================================
-%%% normalize_env/3
+%%% normalize_env/4
 %%% ============================================================================
 
 normalize_env_empty_map_test() ->
     %% Empty env map is always valid
-    ?assertEqual(#{}, beamtalk_subprocess_port:normalize_env('Subprocess', #{}, 'run:')).
+    ?assertEqual(#{}, beamtalk_subprocess_port:normalize_env('Subprocess', #{}, 'run:', undefined)).
 
 normalize_env_all_binary_pairs_test() ->
     %% All keys and values are binaries
     Env = #{<<"PATH">> => <<"usr/bin">>, <<"HOME">> => <<"/home/user">>},
-    ?assertEqual(Env, beamtalk_subprocess_port:normalize_env('Subprocess', Env, 'run:')).
+    ?assertEqual(Env, beamtalk_subprocess_port:normalize_env('Subprocess', Env, 'run:', undefined)).
 
 normalize_env_non_binary_key_test() ->
     %% Atom key raises type_error
     ?assertBtError(
         type_error,
         beamtalk_subprocess_port:normalize_env(
-            'Subprocess', #{path => <<"/usr/bin">>}, 'run:'
+            'Subprocess', #{path => <<"/usr/bin">>}, 'run:', undefined
         )
     ).
 
@@ -217,7 +225,7 @@ normalize_env_non_binary_value_test() ->
     ?assertBtError(
         type_error,
         beamtalk_subprocess_port:normalize_env(
-            'Subprocess', #{<<"KEY">> => 42}, 'run:'
+            'Subprocess', #{<<"KEY">> => 42}, 'run:', undefined
         )
     ).
 
@@ -228,7 +236,8 @@ normalize_env_mixed_valid_invalid_test() ->
         beamtalk_subprocess_port:normalize_env(
             'Subprocess',
             #{<<"GOOD">> => <<"val">>, <<"BAD">> => not_binary},
-            'run:'
+            'run:',
+            undefined
         )
     ).
 
@@ -336,3 +345,18 @@ fail_pending_writes_answers_queued_unwritten_callers_test() ->
     after 1000 -> error(no_close_reply)
     end,
     ?assertEqual(0, queue:len(maps:get(stdin_unwritten, S2))).
+
+%%% ============================================================================
+%%% Hint pass-through (the raising normalisers serve both subprocess classes)
+%%% ============================================================================
+
+normalize_args_carries_hint_test() ->
+    ?assertBtErrorHint(
+        type_error,
+        'Subprocess',
+        'spawnWith:',
+        {beamtalk_string, <<"Config key args must be a List of Strings">>},
+        beamtalk_subprocess_port:normalize_args(
+            'Subprocess', [42], 'spawnWith:', <<"Config key args must be a List of Strings">>
+        )
+    ).

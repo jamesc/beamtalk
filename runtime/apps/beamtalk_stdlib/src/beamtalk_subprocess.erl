@@ -63,7 +63,10 @@ this module only exports `start_link/1` and gen_server callbacks.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% Public API
--export([start_link/1, start/1]).
+-export([start_link/1]).
+-ifdef(TEST).
+-export([start/1]).
+-endif.
 
 %% gen_server callbacks
 -export([
@@ -105,10 +108,12 @@ Called by the native facade's `spawn/1` via `spawnWith:`.
 start_link(Config) ->
     gen_server:start_link(?MODULE, Config, []).
 
--doc "Start an unlinked subprocess gen_server (useful in tests).".
+-ifdef(TEST).
+-doc "Start an unlinked subprocess gen_server (tests only).".
 -spec start(config()) -> {ok, pid()} | {error, term()}.
 start(Config) ->
     gen_server:start(?MODULE, Config, []).
+-endif.
 
 %%% ============================================================================
 %%% gen_server callbacks
@@ -124,8 +129,8 @@ field has its `$beamtalk_class` key stripped if present.
 -spec init(config()) -> {ok, map()} | {stop, term()}.
 init(Config) ->
     ok = beamtalk_logging_config:set_domain(stdlib),
-    case validate_config(Config) of
-        {ok, #{executable := Executable, args := Args} = ValidConfig} ->
+    try validate_config(Config) of
+        #{executable := Executable, args := Args} = ValidConfig ->
             Options = maps:with([env, dir], ValidConfig),
             Port = beamtalk_exec_port:open(),
             ChildId = 0,
@@ -146,59 +151,21 @@ init(Config) ->
                 child_exited => false,
                 port_closed => false
             },
-            {ok, State};
-        {error, Reason} ->
-            {stop, config_error(Reason)}
+            {ok, State}
+    catch
+        %% A bad `spawnWith:` config reaches the caller as a structured error,
+        %% not a bare tuple.
+        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
     end.
-
--doc """
-Translate a `validate_config/1` reason into a `#beamtalk_error{}` so a bad
-`spawnWith:` config reaches the caller as a structured error, not a bare tuple.
-""".
--spec config_error(term()) -> #beamtalk_error{}.
-config_error({missing_key, Key}) ->
-    config_type_error(<<"Missing required config key: ", (atom_to_binary(Key, utf8))/binary>>);
-config_error({type_error, Field, Expected}) ->
-    config_type_error(
-        iolist_to_binary([
-            <<"Config key ">>,
-            atom_to_binary(Field, utf8),
-            <<" ">>,
-            config_expectation(Expected)
-        ])
-    ).
-
-%% Beamtalk-facing wording for the reasons `validate_config/1` returns.
--spec config_expectation(atom()) -> binary().
-config_expectation(expected_binary) -> <<"must be a String">>;
-config_expectation(expected_binary_elements) -> <<"must be a List of Strings">>;
-config_expectation(expected_binary_keys_and_values) -> <<"must be a Dictionary of Strings">>;
-config_expectation(expected_list_or_array) -> <<"must be a List or Array">>;
-config_expectation(invalid_array) -> <<"must be a valid Array">>;
-config_expectation(expected_map) -> <<"must be a Dictionary">>.
-
-%% A missing or ill-typed config key is reported as a `type_error`, like every
-%% other `Subprocess` argument problem.
--spec config_type_error(binary()) -> #beamtalk_error{}.
-config_type_error(Hint) ->
-    beamtalk_error:new(type_error, 'Subprocess', 'spawnWith:', Hint).
 
 -doc "Dispatch sync calls.".
 -spec handle_call(term(), term(), map()) ->
     {reply, term(), map()} | {noreply, map()}.
-%% Every call starts without the session author an earlier call carried in, so
-%% a bare 2-tuple call never runs under it (BT-5860); the 3-tuple clause then
-%% restores the author its own context carries.
 handle_call(Msg, From, State) ->
-    ok = beamtalk_actor:clear_propagated_author(),
-    dispatch_call(Msg, From, State).
+    dispatch_call(beamtalk_subprocess_port:enter_call(Msg), From, State).
 
 -spec dispatch_call(term(), term(), map()) ->
     {reply, term(), map()} | {noreply, map()}.
-%% Strip propagated context from 3-tuple messages (ADR 0069 Phase 2b)
-dispatch_call({Selector, Args, PropCtx}, From, State) when is_map(PropCtx) ->
-    beamtalk_actor:restore_propagated_ctx(PropCtx),
-    dispatch_call({Selector, Args}, From, State);
 dispatch_call({'writeLine:', [Data]}, From, State) ->
     handle_writeLine(Data, From, State);
 dispatch_call({readLine, []}, From, State) ->
@@ -250,47 +217,17 @@ handle_port_info({Port, {data, Packet}}, #{port := Port} = State) ->
             %% the output pipes close, or after a bounded drain if a
             %% grandchild holds them (BT-5195), and drops anything later.
             %% Flush any partial line and close the port now.
-            S0 = flush_pending(stdout, fail_pending_writes(State)),
-            S1 = flush_pending(stderr, S0),
             (try
                 beamtalk_exec_port:close(Port)
             catch
                 _:_ -> ok
             end),
-            NewState = S1#{exit_code => Code, child_exited => true, port_closed => true},
-            S2 = maybe_reply_eof(stdout, NewState),
-            S3 = maybe_reply_eof(stderr, S2),
-            {noreply, S3};
-        {stdin_queued, _ChildId} ->
-            %% BT-5248: the oldest writeLine: was accepted; it waits on for
-            %% the writer thread's report (BT-5269).
-            {noreply, beamtalk_subprocess_port:write_queued('Subprocess', State)};
-        {stdin_written, _ChildId} ->
-            %% BT-5269: the oldest queued line is in the child's stdin pipe.
-            {noreply, beamtalk_subprocess_port:write_written(State)};
-        {stdin_failed, _ChildId, Reason} ->
-            %% BT-5269: the child exited or closed its stdin before taking the
-            %% oldest queued line: it and every line queued behind it raise,
-            %% and so does every later writeLine:.
-            ?LOG_WARNING("Subprocess stdin write failed", #{
-                reason => Reason, domain => [beamtalk, stdlib]
-            }),
-            {noreply, beamtalk_subprocess_port:write_failed('Subprocess', Reason, State)};
-        {error, _ChildId, write_stdin, Reason} ->
-            %% A line was not delivered (the child is not reading its input,
-            %% or closed it): that writeLine: raises, and so does every later
-            %% one, since the stream the child sees is broken (BT-5248).
-            ?LOG_WARNING("Subprocess stdin write dropped", #{
-                reason => Reason, domain => [beamtalk, stdlib]
-            }),
-            {noreply, beamtalk_subprocess_port:write_dropped('Subprocess', Reason, State)};
-        {error, _ChildId, Command, Reason} ->
-            ?LOG_WARNING("Subprocess command refused by exec port", #{
-                command => Command, reason => Reason, domain => [beamtalk, stdlib]
-            }),
-            {noreply, State};
-        _Other ->
-            {noreply, State}
+            {noreply,
+                close_readers(
+                    (fail_pending_writes(State))#{exit_code => Code, child_exited => true}
+                )};
+        Event ->
+            {noreply, beamtalk_subprocess_port:handle_stdin_event('Subprocess', Event, State)}
     end;
 handle_port_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true} = State) ->
     %% Port was already closed cleanly via the {exit} handler.  OTP delivers
@@ -300,12 +237,7 @@ handle_port_info({Port, {exit_status, _N}}, #{port := Port, port_closed := true}
 handle_port_info({Port, {exit_status, _N}}, #{port := Port} = State) ->
     %% beamtalk_exec binary itself exited unexpectedly — treat all channels as EOF.
     ?LOG_WARNING("Exec port exited unexpectedly", #{domain => [beamtalk, stdlib]}),
-    S0 = flush_pending(stdout, fail_pending_writes(State)),
-    S1 = flush_pending(stderr, S0),
-    NewState = S1#{port_closed => true},
-    S2 = maybe_reply_eof(stdout, NewState),
-    S3 = maybe_reply_eof(stderr, S2),
-    {noreply, S3};
+    {noreply, close_readers(fail_pending_writes(State))};
 handle_port_info({read_timeout, Channel}, State) ->
     WaitKey = {Channel, waiting},
     case maps:get(WaitKey, State, undefined) of
@@ -329,125 +261,72 @@ code_change(_OldVsn, State, _Extra) ->
 -doc "Clean up the port and child when the gen_server stops.".
 -spec terminate(term(), map()) -> ok.
 terminate(_Reason, State) ->
-    cleanup_port(State),
-    ok.
+    beamtalk_subprocess_port:cleanup_port(State).
 
 %%% ============================================================================
-%%% Config validation (moved from dispatch/3)
+%%% Config validation
 %%% ============================================================================
 
 -doc """
 Validate and normalize the config map from spawnWith:.
 
 Coerces Beamtalk Arrays to Erlang lists, strips $beamtalk_class from env,
-and validates types. Returns {ok, CleanConfig} or {error, Reason}.
+and unwraps text to bytes with the raising normalisers `ReactiveSubprocess`
+shares (`beamtalk_subprocess_port`). A bad value raises a `type_error` whose
+hint names the config key. A missing or ill-typed key is a `type_error`, like
+every other `Subprocess` argument problem.
 """.
--spec validate_config(map()) -> {ok, config()} | {error, term()}.
+-spec validate_config(term()) -> config() | no_return().
 validate_config(Config) when is_map(Config) ->
-    %% BT-4173: paths arrive tagged from Beamtalk — unwrap to bytes.
-    case text_bytes(maps:get(executable, Config, undefined)) of
-        {ok, Executable} ->
-            validate_config_args(Config, Executable);
-        undefined ->
-            {error, {missing_key, executable}};
-        error ->
-            {error, {type_error, executable, expected_binary}}
+    Executable =
+        case maps:get(executable, Config, undefined) of
+            undefined -> config_error(<<"Missing required config key: executable">>);
+            Exe -> config_text(Exe, executable, <<"must be a String">>)
+        end,
+    RawArgs = beamtalk_subprocess_port:bt_array_to_list(
+        'Subprocess',
+        maps:get(args, Config, []),
+        'spawnWith:',
+        config_hint(args, <<"must be a List or Array">>)
+    ),
+    Args = beamtalk_subprocess_port:normalize_args(
+        'Subprocess', RawArgs, 'spawnWith:', config_hint(args, <<"must be a List of Strings">>)
+    ),
+    Base = #{executable => Executable, args => Args},
+    WithEnv =
+        case maps:get(env, Config, undefined) of
+            undefined ->
+                Base;
+            Env when is_map(Env) ->
+                Base#{
+                    env => beamtalk_subprocess_port:normalize_env(
+                        'Subprocess',
+                        maps:without([?BT_CLASS_TAG_KEY], Env),
+                        'spawnWith:',
+                        config_hint(env, <<"must be a Dictionary of Strings">>)
+                    )
+                };
+            _Other ->
+                config_error(config_hint(env, <<"must be a Dictionary">>))
+        end,
+    case maps:get(dir, Config, undefined) of
+        undefined -> WithEnv;
+        Dir -> WithEnv#{dir => config_text(Dir, dir, <<"must be a String">>)}
     end;
 validate_config(_Other) ->
-    {error, {type_error, config, expected_map}}.
+    config_error(config_hint(config, <<"must be a Dictionary">>)).
 
-%% Unwrap one text value to bytes; `undefined` and junk stay distinct so
-%% callers can tell "missing" from "wrong type".
-text_bytes(undefined) -> undefined;
-text_bytes(Value) -> beamtalk_text:unwrap(Value).
+%% BT-4173: paths arrive tagged from Beamtalk — unwrap to bytes.
+config_text(Value, Key, Expectation) ->
+    beamtalk_text:unwrap_or_raise(Value, 'Subprocess', 'spawnWith:', config_hint(Key, Expectation)).
 
--doc "Validate and coerce the args field.".
--spec validate_config_args(map(), binary()) -> {ok, config()} | {error, term()}.
-validate_config_args(Config, Executable) ->
-    RawArgs = maps:get(args, Config, []),
-    case coerce_args(RawArgs) of
-        {ok, ArgsList} ->
-            case normalize_text_list(ArgsList) of
-                {ok, BinArgs} ->
-                    validate_config_env(Config, Executable, BinArgs);
-                error ->
-                    {error, {type_error, args, expected_binary_elements}}
-            end;
-        {error, _} = Err ->
-            Err
-    end.
+-spec config_hint(atom(), binary()) -> binary().
+config_hint(Key, Expectation) ->
+    <<"Config key ", (atom_to_binary(Key, utf8))/binary, " ", Expectation/binary>>.
 
-normalize_text_list(List) ->
-    normalize_text_list(List, []).
-
-normalize_text_list([], Acc) ->
-    {ok, lists:reverse(Acc)};
-normalize_text_list([H | T], Acc) ->
-    case beamtalk_text:unwrap(H) of
-        {ok, B} -> normalize_text_list(T, [B | Acc]);
-        error -> error
-    end.
-
--doc "Validate and clean the env field.".
--spec validate_config_env(map(), binary(), [binary()]) -> {ok, config()} | {error, term()}.
-validate_config_env(Config, Executable, ArgsList) ->
-    Base = #{executable => Executable, args => ArgsList},
-    case maps:get(env, Config, undefined) of
-        undefined ->
-            maybe_add_dir(Config, Base);
-        Env when is_map(Env) ->
-            CleanEnv = maps:without([?BT_CLASS_TAG_KEY], Env),
-            case normalize_text_env(CleanEnv) of
-                {ok, BinEnv} ->
-                    maybe_add_dir(Config, Base#{env => BinEnv});
-                {error, _} = Err ->
-                    Err
-            end;
-        _Other ->
-            {error, {type_error, env, expected_map}}
-    end.
-
--doc "Optionally add the dir field.".
--spec maybe_add_dir(map(), config()) -> {ok, config()} | {error, term()}.
-maybe_add_dir(Config, Base) ->
-    case text_bytes(maps:get(dir, Config, undefined)) of
-        undefined ->
-            {ok, Base};
-        {ok, Dir} ->
-            {ok, Base#{dir => Dir}};
-        error ->
-            {error, {type_error, dir, expected_binary}}
-    end.
-
--doc "Coerce a Beamtalk Array (tagged map) or plain list to an Erlang list.".
--spec coerce_args(term()) -> {ok, list()} | {error, term()}.
-coerce_args(#{?BT_CLASS_TAG_KEY := 'Array', 'data' := Data} = Arr) when is_map(Data) ->
-    {ok, beamtalk_tagged_map:array_to_list(Arr)};
-coerce_args(#{?BT_CLASS_TAG_KEY := 'Array'}) ->
-    {error, {type_error, args, invalid_array}};
-coerce_args(List) when is_list(List) ->
-    {ok, List};
-coerce_args(_Other) ->
-    {error, {type_error, args, expected_list_or_array}}.
-
--doc "Validate env keys/values are text and unwrap each to bytes.".
--spec normalize_text_env(map()) -> {ok, map()} | {error, term()}.
-normalize_text_env(Env) ->
-    try
-        {ok,
-            maps:from_list([
-                {unwrap_text_entry(K), unwrap_text_entry(V)}
-             || {K, V} <- maps:to_list(Env)
-            ])}
-    catch
-        error:bad_text -> {error, {type_error, env, expected_binary_keys_and_values}}
-    end.
-
-unwrap_text_entry(Value) ->
-    case beamtalk_text:unwrap(Value) of
-        {ok, Bin} -> Bin;
-        error -> error(bad_text)
-    end.
+-spec config_error(binary()) -> no_return().
+config_error(Hint) ->
+    beamtalk_error:raise_type_error('Subprocess', 'spawnWith:', Hint).
 
 %%% ============================================================================
 %%% Internal handlers
@@ -456,42 +335,13 @@ unwrap_text_entry(Value) ->
 -doc "Write Data + newline to subprocess stdin.".
 -spec handle_writeLine(iodata() | beamtalk_string:t(), term(), map()) ->
     {reply, {error, #beamtalk_error{}}, map()} | {noreply, map()}.
-%% BT-4173: a String arrives tagged — unwrap to bytes (a tuple is not iodata).
-handle_writeLine({beamtalk_string, Bin}, From, State) when is_binary(Bin) ->
-    handle_writeLine(Bin, From, State);
-handle_writeLine(_Data, _From, #{stdin_dropped := Reason} = State) ->
-    %% BT-5195: an earlier line could not be delivered (the child is not
-    %% reading its input, or closed it), so the stream it sees is broken.
-    Err = beamtalk_subprocess_port:stdin_dropped_error('Subprocess', Reason),
-    {reply, {error, Err}, State};
-handle_writeLine(Data, From, State) ->
-    #{port_closed := PortClosed, child_exited := ChildExited} = State,
-    case PortClosed orelse ChildExited of
-        true ->
-            Err = beamtalk_error:new(port_closed, 'Subprocess', 'writeLine:'),
-            {reply, {error, Err}, State};
-        false ->
-            try iolist_to_binary(Data) of
-                Bin -> submit_line(<<Bin/binary, $\n>>, From, State)
-            catch
-                error:badarg ->
-                    Err = beamtalk_error:new(type_error, 'Subprocess', 'writeLine:'),
-                    {reply, {error, Err}, State}
-            end
-    end.
-
 %% BT-5248: the reply is the port's answer (queued or dropped).
 %% BT-5259: a dead port is an error reply and the same teardown as an
 %% unexpected exit_status, not a gen_server crash.
-submit_line(Line, From, #{port := Port, child_id := ChildId} = State) ->
-    case beamtalk_subprocess_port:submit_write('Subprocess', Port, ChildId, Line, From, State) of
-        {port_dead, Err, S0} ->
-            S1 = flush_pending(stdout, S0),
-            S2 = flush_pending(stderr, S1),
-            S3 = maybe_reply_eof(stdout, S2#{port_closed => true}),
-            {reply, {error, Err}, maybe_reply_eof(stderr, S3)};
-        Noreply ->
-            Noreply
+handle_writeLine(Data, From, State) ->
+    case beamtalk_subprocess_port:handle_write_line('Subprocess', Data, From, State) of
+        {port_dead, Err, S0} -> {reply, {error, Err}, close_readers(S0)};
+        Result -> Result
     end.
 
 -doc "Fail the `writeLine:` callers still awaiting the port's answer.".
@@ -507,15 +357,22 @@ handle_close(State) ->
             {reply, nil, State};
         false ->
             #{port := Port, child_id := ChildId} = State,
-            S0 = flush_pending(stdout, fail_pending_writes(State)),
-            S1 = flush_pending(stderr, S0),
-            beamtalk_exec_port:kill_child(Port, ChildId),
-            beamtalk_exec_port:close(Port),
-            NewState = S1#{port_closed => true},
-            S2 = maybe_reply_eof(stdout, NewState),
-            S3 = maybe_reply_eof(stderr, S2),
-            {reply, nil, S3}
+            S0 = fail_pending_writes(State),
+            beamtalk_subprocess_port:kill_and_close(Port, ChildId),
+            {reply, nil, close_readers(S0)}
     end.
+
+-doc """
+Tear the readers down once the port is gone: flush both channels' partial
+lines, mark the port closed, and answer any waiting reader (EOF, or the line
+just flushed).
+""".
+-spec close_readers(map()) -> map().
+close_readers(State) ->
+    S0 = flush_pending(stdout, State),
+    S1 = flush_pending(stderr, S0),
+    S2 = maybe_reply_eof(stdout, S1#{port_closed => true}),
+    maybe_reply_eof(stderr, S2).
 
 -doc """
 Deferred-reply read for Channel (stdout or stderr).
@@ -677,26 +534,4 @@ make_readline_gen(Pid, CallKey) ->
             nil -> done;
             Line -> {Line, make_readline_gen(Pid, CallKey)}
         end
-    end.
-
--doc "Kill child and close the exec port during shutdown.".
--spec cleanup_port(map()) -> ok.
-cleanup_port(State) ->
-    case maps:get(port_closed, State, false) of
-        true ->
-            ok;
-        false ->
-            Port = maps:get(port, State),
-            ChildId = maps:get(child_id, State),
-            (try
-                beamtalk_exec_port:kill_child(Port, ChildId)
-            catch
-                _:_ -> ok
-            end),
-            (try
-                beamtalk_exec_port:close(Port)
-            catch
-                _:_ -> ok
-            end),
-            ok
     end.
