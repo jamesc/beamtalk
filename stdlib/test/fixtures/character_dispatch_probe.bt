@@ -1,0 +1,41 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6400 fixture for `../character_dispatch_limits_test.bt`: each method reads a
+// Character back through a place the compiler cannot type as a Character
+// (a `:: Character` parameter, field or result, a Dictionary, a block parameter).
+
+Value subclass: CharacterDispatchProbe
+  field: held :: Character = $a
+  field: untypedHeld = $a
+
+  class makeTyped -> Character => $a
+
+  class viaTypedParam: c :: Character =>
+    c class printString ++ " " ++ c printString
+
+  class viaTypedReturn =>
+    CharacterDispatchProbe makeTyped class printString ++ " "
+      ++ CharacterDispatchProbe makeTyped printString
+
+  class viaReturnLocal =>
+    x := CharacterDispatchProbe makeTyped
+    x class printString ++ " " ++ x printString
+
+  class viaDictionary =>
+    d := Dictionary new at: #k put: $a
+    (d at: #k) class printString ++ " " ++ (d at: #k) printString
+
+  class viaBlockParam =>
+    #($a) do: [:c | ^c class printString ++ " " ++ c printString]
+    "none"
+
+  class viaStringDo =>
+    r := ""
+    "abc" do: [:c | r := c class printString ++ " " ++ c printString]
+    r
+
+  typedFieldView => held class printString ++ " " ++ held printString
+
+  untypedFieldView =>
+    untypedHeld class printString ++ " " ++ untypedHeld printString
