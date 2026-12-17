@@ -51,9 +51,6 @@ float_constructor_rounds_test() ->
 negative_constructor_test() ->
     ?assertEqual(-1000, maps:get(millis, beamtalk_duration:seconds(-1))).
 
-constructor_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_duration:seconds(<<"5">>)).
-
 %%% ============================================================================
 %%% Conversions
 %%% ============================================================================

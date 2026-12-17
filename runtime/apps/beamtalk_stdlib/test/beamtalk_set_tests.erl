@@ -304,9 +304,6 @@ primitive_print_string_empty_test() ->
 %%% Type Error Tests
 %%% ============================================================================
 
-from_list_type_error_test() ->
-    ?assertBtError(type_error, 'Set', 'fromList:', beamtalk_set:from_list(42)).
-
 union_type_error_test() ->
     Set = beamtalk_set:from_list([1, 2]),
     ?assertBtError(type_error, 'Set', 'union:', beamtalk_set:union(Set, not_a_set)).

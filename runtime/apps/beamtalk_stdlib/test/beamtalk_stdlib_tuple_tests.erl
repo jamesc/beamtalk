@@ -40,12 +40,6 @@ at_out_of_bounds_zero_test() ->
 at_out_of_bounds_negative_test() ->
     ?assertBtError(index_out_of_bounds, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, -1)).
 
-at_type_error_non_integer_index_test() ->
-    ?assertBtError(type_error, beamtalk_tuple:at({a, b}, <<"1">>)).
-
-at_type_error_atom_index_test() ->
-    ?assertBtError(type_error, beamtalk_tuple:at({a, b}, first)).
-
 %%% ============================================================================
 %%% as_string/1
 %%% ============================================================================

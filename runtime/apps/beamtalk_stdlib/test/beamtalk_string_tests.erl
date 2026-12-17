@@ -631,19 +631,6 @@ from_code_points_multibyte_test() ->
         {beamtalk_string, <<"\x{20AC}\x{A3}"/utf8>>}, beamtalk_string:from_code_points([8364, 163])
     ).
 
-from_code_point_non_integer_raises_test() ->
-    ?assertBtError(
-        type_error,
-        'String',
-        'fromCodePoint:',
-        beamtalk_string:from_code_point(<<"not_an_integer">>)
-    ).
-
-from_code_points_non_list_raises_test() ->
-    ?assertBtError(
-        type_error, 'String', 'fromCodePoints:', beamtalk_string:from_code_points(not_a_list)
-    ).
-
 from_code_points_non_integer_elements_raises_test() ->
     ?assertBtError(
         type_error,

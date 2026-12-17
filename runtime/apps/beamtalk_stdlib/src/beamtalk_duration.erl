@@ -347,9 +347,7 @@ make_duration(Ms) when is_integer(Ms) ->
 from_scaled(N, Scale, _Selector) when is_integer(N) ->
     make_duration(N * Scale);
 from_scaled(N, Scale, _Selector) when is_float(N) ->
-    make_duration(round(N * Scale));
-from_scaled(Other, _, Selector) ->
-    beamtalk_error:raise_arg_type('Duration class', Selector, 1, n, 'Number', Other).
+    make_duration(round(N * Scale)).
 
 %% Integer division truncating toward zero (Erlang `div` already truncates
 %% toward zero for mixed-sign operands).

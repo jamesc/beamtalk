@@ -32,9 +32,6 @@ at_out_of_bounds_test() ->
 at_empty_tuple_test() ->
     ?assertBtError(index_out_of_bounds, 'Tuple', 'at:', beamtalk_tuple:at({}, 1)).
 
-at_non_integer_index_test() ->
-    ?assertBtError(type_error, 'Tuple', 'at:', beamtalk_tuple:at({a, b}, foo)).
-
 %%% ============================================================================
 %%% as_string/1 Tests
 %%% ============================================================================

@@ -194,7 +194,9 @@ TestCase subclass: TupleTest
     viaMethod := [:tup :i | tup at: i]
     viaHelper := [:tup :i | Erlang beamtalk_tuple at: tup idx: i]
     #({#a, #b, #c}, {}) do: [:t |
-      #(-1, 0, 1, 2, 3, 4, 1.0, #a, nil) do: [:i |
+      // Integer indexes only: a non-Integer index is rejected by the generated
+      // argument check (ADR 0160) before either path, and the helper has no clause for it.
+      #(-1, 0, 1, 2, 3, 4) do: [:i |
         self
           assert: (self outcomeOf: [viaMethod value: t value: i])
           equals: (self outcomeOf: [viaHelper value: t value: i])

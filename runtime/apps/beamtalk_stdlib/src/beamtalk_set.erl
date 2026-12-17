@@ -60,9 +60,7 @@ new() ->
 -doc "Create a Set from a list of elements.".
 -spec from_list(list()) -> map().
 from_list(List) when is_list(List) ->
-    #{?BT_CLASS_TAG_KEY => 'Set', elements => beamtalk_list:unique(List)};
-from_list(_NonList) ->
-    beamtalk_error:raise_type_error('Set', 'fromList:', <<"Expected a List argument">>).
+    #{?BT_CLASS_TAG_KEY => 'Set', elements => beamtalk_list:unique(List)}.
 
 %%% ============================================================================
 %%% Accessors

@@ -182,9 +182,6 @@ at_index_too_large_error_test() ->
 at_type_error_not_binary_test() ->
     ?assertBtError(type_error, beamtalk_binary:at(not_a_binary, 1)).
 
-at_type_error_not_integer_test() ->
-    ?assertBtError(type_error, beamtalk_binary:at(<<"hello">>, <<"1">>)).
-
 %% Indexing an empty Binary is `empty_collection`, matching the other
 %% collection `at:` implementations.
 at_empty_binary_error_test() ->
@@ -218,9 +215,6 @@ byte_at_too_large_error_test() ->
 byte_at_type_error_not_binary_test() ->
     ?assertBtError(type_error, beamtalk_binary:byte_at(not_a_binary, 0)).
 
-byte_at_type_error_not_integer_test() ->
-    ?assertBtError(type_error, beamtalk_binary:byte_at(<<1>>, <<"0">>)).
-
 byte_at_empty_binary_error_test() ->
     ?assertBtError(index_out_of_bounds, beamtalk_binary:byte_at(<<>>, 0)).
 
@@ -248,9 +242,6 @@ part_out_of_bounds_error_test() ->
 
 part_type_error_not_binary_test() ->
     ?assertBtError(type_error, beamtalk_binary:part(not_a_binary, 0, 1)).
-
-part_type_error_not_integer_test() ->
-    ?assertBtError(type_error, beamtalk_binary:part(<<"hello">>, <<"0">>, 1)).
 
 %%% ============================================================================
 %%% concat/2 — concatenation
@@ -308,9 +299,6 @@ from_bytes_empty_test() ->
 
 from_bytes_single_byte_test() ->
     ?assertEqual(<<255>>, beamtalk_binary:from_bytes([255])).
-
-from_bytes_type_error_not_list_test() ->
-    ?assertBtError(type_error, beamtalk_binary:from_bytes(not_a_list)).
 
 from_bytes_type_error_invalid_bytes_test() ->
     ?assertBtError(type_error, beamtalk_binary:from_bytes([256])).

@@ -36,9 +36,6 @@ from_list_empty_test() ->
     A = make_array([]),
     ?assertEqual(0, beamtalk_array:size(A)).
 
-from_list_type_error_test() ->
-    ?assertBtError(type_error, beamtalk_array:from_list(not_a_list)).
-
 %%% ============================================================================
 %%% size/1 and is_empty/1
 %%% ============================================================================
@@ -89,10 +86,6 @@ at_empty_array_test() ->
 at_empty_array_zero_index_test() ->
     A = make_array([]),
     ?assertBtError(index_out_of_bounds, beamtalk_array:at(A, 0)).
-
-at_non_integer_index_test() ->
-    A = make_array([1, 2, 3]),
-    ?assertBtError(type_error, beamtalk_array:at(A, <<"1">>)).
 
 %%% ============================================================================
 %%% first/1, last/1
@@ -145,10 +138,6 @@ at_put_out_of_bounds_test() ->
 at_put_zero_index_test() ->
     A = make_array([1, 2, 3]),
     ?assertBtError(index_out_of_bounds, beamtalk_array:at_put(A, 0, 99)).
-
-at_put_non_integer_index_test() ->
-    A = make_array([1, 2, 3]),
-    ?assertBtError(type_error, beamtalk_array:at_put(A, <<"1">>, 99)).
 
 %% at_put must return an Array whose internal representation is
 %% structurally identical (=:=) to a literal-equivalent Array, so that
