@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`String ,` removed.** `String` declared a `,` method that no expression could call (`,` is not a binary operator; use `++`). The declaration is gone (BT-6401).
+- **`Queue printString` shows the elements in queue order,** `Queue(1, 2, 3)`, like List, Set and Bag, instead of the Erlang representation (BT-6401).
+- **`Exception message` is always a `String`.** No path produces a nil message, so the declared type stays `-> String`; `JsonMapping` no longer nil-checks it behind a `Dynamic` cast (BT-6401).
+
 ## 0.9.0 — 2026-12-17
 
 ### Upgrading from 0.8

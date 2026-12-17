@@ -144,17 +144,6 @@ sealed typed Binary subclass: String
   /// ```
   ++ other :: String -> String => @primitive
 
-  /// Concatenate the receiver with another string (Smalltalk-style comma).
-  ///
-  /// Equivalent to `++`. `,` is not a binary operator in Beamtalk expressions,
-  /// so `"foo" , "bar"` does not parse; use `++` to concatenate.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// "foo" ++ "bar"   // => "foobar"
-  /// ```
-  , other :: String -> String => @primitive
-
   // === Length and access ===
 
   /// Number of grapheme clusters in the string.

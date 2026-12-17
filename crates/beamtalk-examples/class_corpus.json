@@ -6461,13 +6461,14 @@
   {
     "name": "Queue",
     "superclass": "Value",
-    "doc": "Queue — O(1) amortised FIFO queue backed by Erlang's `:queue` module.\n\nQueue provides O(1) amortised enqueue and dequeue using Erlang's built-in\n`:queue` module. It is a value type: each operation (enqueue, dequeue)\nreturns a new Queue rather than modifying the receiver in place.\n\nUse Queue when you need a FIFO data structure with guaranteed O(1)\namortised head/tail access, distinct from List's O(n) append.\nNote: `size` is O(n) — it traverses the internal structure. Track size\nseparately if you need it in a hot path.\n\n## Examples\n```beamtalk\nq := Queue new\nq2 := q enqueue: 1\nq3 := q2 enqueue: 2\nresult := q3 dequeue       // => {1, Queue(queue: {#(), #(2)})}\nvalue := result at: 1     // => 1\nrest := result at: 2      // => Queue(queue: {#(), #(2)})\n```",
+    "doc": "Queue — O(1) amortised FIFO queue backed by Erlang's `:queue` module.\n\nQueue provides O(1) amortised enqueue and dequeue using Erlang's built-in\n`:queue` module. It is a value type: each operation (enqueue, dequeue)\nreturns a new Queue rather than modifying the receiver in place.\n\nUse Queue when you need a FIFO data structure with guaranteed O(1)\namortised head/tail access, distinct from List's O(n) append.\nNote: `size` is O(n) — it traverses the internal structure. Track size\nseparately if you need it in a hot path.\n\n## Examples\n```beamtalk\nq := Queue new\nq2 := q enqueue: 1\nq3 := q2 enqueue: 2\nresult := q3 dequeue       // => {1, Queue(2)}\nvalue := result at: 1     // => 1\nrest := result at: 2      // => Queue(2)\n```",
     "methods": [
       "enqueue:",
       "dequeue",
       "peek",
       "isEmpty",
       "size",
+      "printString",
       "new"
     ],
     "method_details": [
@@ -6495,6 +6496,11 @@
         "selector": "size",
         "signature": "size",
         "doc": "Return the number of elements in the queue.\n\nO(n) — traverses the internal list. Prefer tracking size separately if\ncalled frequently on large queues.\n\n## Examples\n```beamtalk\nq size    // => 3\n```"
+      },
+      {
+        "selector": "printString",
+        "signature": "printString",
+        "doc": "Return a developer-readable string with the elements in queue order\n(front first), in the same style as List, Set and Bag.\n\n## Examples\n```beamtalk\n(((Queue new) enqueue: 1) enqueue: 2) printString    // => \"Queue(1, 2)\"\nQueue new printString                                 // => \"Queue()\"\n```"
       },
       {
         "selector": "new",
@@ -7422,7 +7428,6 @@
       "<=",
       ">=",
       "++",
-      ",",
       "length",
       "size",
       "at:",
@@ -7527,11 +7532,6 @@
         "selector": "++",
         "signature": "++ other",
         "doc": "Concatenate the receiver with another string.\n\n## Examples\n```beamtalk\n\"hello\" ++ \" world\"  // => \"hello world\"\n\"a\" ++ \"b\"           // => \"ab\"\n```"
-      },
-      {
-        "selector": ",",
-        "signature": ", other",
-        "doc": "Concatenate the receiver with another string (Smalltalk-style comma).\n\nEquivalent to `++`. `,` is not a binary operator in Beamtalk expressions,\nso `\"foo\" , \"bar\"` does not parse; use `++` to concatenate.\n\n## Examples\n```beamtalk\n\"foo\" ++ \"bar\"   // => \"foobar\"\n```"
       },
       {
         "selector": "length",
