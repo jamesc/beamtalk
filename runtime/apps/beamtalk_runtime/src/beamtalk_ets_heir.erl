@@ -175,25 +175,29 @@ the tables are `public`, so reads and writes still work.
 -spec ensure_table(atom(), [term()]) -> ok.
 ensure_table(Name, Opts) ->
     case ets:whereis(Name) of
-        undefined ->
-            create_table(Name, Opts);
-        _Tid ->
-            %% Skip the round-trip to the heir when this process already owns
-            %% the table (e.g. a hot code upgrade on a live owner).
-            _ =
-                case ets:info(Name, owner) =:= self() of
-                    true -> ok;
-                    false -> reclaim_awaiting_exit(Name)
-                end,
-            %% BT-6131: the heir can exit while the call is in flight (the
-            %% runtime supervisor shutting down), and the tables it owned go
-            %% with it. `reclaim_awaiting_exit/1` returns only once such a
-            %% heir is gone, so look again: carrying on would leave the caller
-            %% alive without the table.
-            case ets:whereis(Name) of
-                undefined -> create_table(Name, Opts);
-                _Tid2 -> maybe_set_heir(Name)
-            end
+        undefined -> create_table(Name, Opts);
+        _Tid -> claim_existing(Name, Opts)
+    end.
+
+%% The table exists: take it back from the heir (unless the caller owns it) and
+%% make sure it still has the heir.
+-spec claim_existing(atom(), [term()]) -> ok.
+claim_existing(Name, Opts) ->
+    %% Skip the round-trip to the heir when this process already owns
+    %% the table (e.g. a hot code upgrade on a live owner).
+    _ =
+        case ets:info(Name, owner) =:= self() of
+            true -> ok;
+            false -> reclaim_awaiting_exit(Name)
+        end,
+    %% BT-6131: the heir can exit while the call is in flight (the
+    %% runtime supervisor shutting down), and the tables it owned go
+    %% with it. `reclaim_awaiting_exit/1` returns only once such a
+    %% heir is gone, so look again: carrying on would leave the caller
+    %% alive without the table.
+    case ets:whereis(Name) of
+        undefined -> create_table(Name, Opts);
+        _Tid2 -> maybe_set_heir(Name)
     end.
 
 %% `reclaim/1`, and when the heir that owned `Name` fails to answer because it
@@ -224,8 +228,20 @@ reclaim_awaiting_exit(Name) ->
 
 -spec create_table(atom(), [term()]) -> ok.
 create_table(Name, Opts) ->
-    _ = ets:new(Name, Opts ++ heir_option()),
-    ok.
+    try
+        _ = ets:new(Name, Opts ++ heir_option()),
+        ok
+    catch
+        %% BT-6417: another process created `Name` between the caller's
+        %% `ets:whereis/1` and here (two claimants of one name). Claim the
+        %% table that now exists, as if it had been there all along. A
+        %% `badarg` that leaves no such table is a real one (bad options).
+        error:badarg:Stack ->
+            case ets:whereis(Name) of
+                undefined -> erlang:raise(error, badarg, Stack);
+                _Tid -> claim_existing(Name, Opts)
+            end
+    end.
 
 -doc """
 Create a named table, or adopt one that already exists (BT-4891).

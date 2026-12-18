@@ -41,6 +41,7 @@ fi
 EBIN_PG="$WORK/ebin_pg"
 rm -rf "$EBIN" "$EBIN_PG"
 "$HERE/build_jobs.sh" "$EBIN"
+"$HERE/build_heir.sh" "$EBIN"
 "$HERE/build_stop.sh" "$EBIN"
 "$HERE/build_pg.sh" "$EBIN_PG"
 
@@ -61,6 +62,9 @@ run() {
 
 cd "$WORK"
 run cc_jobs_tests interrupt_vs_finish
+run cc_heir_tests claim_vs_death
+run cc_heir_tests kill_while_claiming
+run cc_heir_tests two_claimants
 run cc_stops_tests cancel_vs_blocking_run
 run cc_stops_tests cancel_vs_finishing_run
 run cc_stop_tests stops_in_time
