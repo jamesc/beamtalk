@@ -2830,6 +2830,17 @@ coverage-runtime: coverage-build
     echo "  📁 HTML report: runtime/_build/test/cover/index.html"
     echo "  📁 XML reports: runtime/_build/test/covertool/*.covertool.xml"
 
+# A measurement, not a gate (BT-6413). To re-print without re-running: `coverage-runtime-modules-report`.
+# Runs `coverage-runtime` (EUnit over the runtime apps plus the stdlib Erlang tests, ~12 min).
+# Per-module Erlang line coverage, lowest first, with module size
+[unix]
+coverage-runtime-modules: coverage-runtime coverage-runtime-modules-report
+
+# Print the per-module table from the last `coverage-runtime` run (no tests run).
+[unix]
+coverage-runtime-modules-report:
+    @python3 -I scripts/coverage-runtime-modules.py runtime/_build/test/covertool
+
 # Unix-only: uses bash constructs (wc, file size checks)
 # Collect E2E test coverage (runs E2E tests with Erlang cover instrumentation)
 [unix]
