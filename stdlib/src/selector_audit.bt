@@ -146,7 +146,7 @@ sealed typed Object subclass: SelectorAudit
   /// `beamtalk_xref:definedSelectors/0`) answer rows for every indexed class,
   /// loaded or not, and a class can be removed after that. For send rows,
   /// `groupIndexedSends:` also drops an owner that no longer resolves.
-  class liveRowsOf: rows :: List(Dictionary) -> List(Dictionary) =>
+  class internal liveRowsOf: rows :: List(Dictionary) -> List(Dictionary) =>
     liveness := rows
       inject: Dictionary new
       into: [:acc :row |
@@ -162,7 +162,7 @@ sealed typed Object subclass: SelectorAudit
   /// return anchors element-type inference for the defined-set accumulator
   /// (mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather
   /// than `Dynamic` (BT-2303).
-  class definedSetFromIndex: definedRows :: List(Dictionary)
+  class internal definedSetFromIndex: definedRows :: List(Dictionary)
       into: result :: Set(Symbol) -> Set(Symbol) =>
     definedRows inject: result into: [:acc :row | acc add: (row at: #selector)]
 
@@ -177,7 +177,7 @@ sealed typed Object subclass: SelectorAudit
   /// `doesNotUnderstand:args:` marks its `owner`/`class_side` scope). Keying on
   /// owner + side keeps the side-specific semantics: instance-side DNU
   /// suppresses instance-side sends, class-side DNU suppresses class-side sends.
-  class dnuHandlerScopesFrom: definedRows :: List(Dictionary)
+  class internal dnuHandlerScopesFrom: definedRows :: List(Dictionary)
       into: result :: Set(String) -> Set(String) =>
     definedRows
       inject: result
@@ -193,7 +193,8 @@ sealed typed Object subclass: SelectorAudit
   /// String for an instance-side scope, suffixed with `" class"` for a
   /// class-side scope. The same key
   /// `dnuHandlerScopesFrom:into:` records for a DNU-handling scope.
-  class dnuScopeKeyForOwner: ownerTag :: Symbol classSide: isClassSide :: Boolean -> String =>
+  class internal dnuScopeKeyForOwner: ownerTag :: Symbol
+      classSide: isClassSide :: Boolean -> String =>
     base := ownerTag asString
     isClassSide ifTrue: [base ++ " class"] ifFalse: [base]
 
@@ -208,7 +209,7 @@ sealed typed Object subclass: SelectorAudit
   /// in `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU and `#recv` is
   /// `#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer
   /// resolves (class removed since the rows were read) is dropped too (BT-4111).
-  class groupIndexedSends: sendRows :: List(Dictionary)
+  class internal groupIndexedSends: sendRows :: List(Dictionary)
       excluding: excluded :: Set(Symbol)
       dnuScopes: dnuScopes :: Set(String)
       into: result :: Dictionary -> Dictionary =>
@@ -242,7 +243,7 @@ sealed typed Object subclass: SelectorAudit
   /// the protocol declares the selector. The registry spells a class-side
   /// requirement `#'class foo'`; the prefix is dropped because the defined set is
   /// selector-only.
-  class protocolRequiredSelectors -> List(Symbol) =>
+  class internal protocolRequiredSelectors -> List(Symbol) =>
     Protocol allProtocols
       inject: List new
       into: [:acc :protocol |
@@ -267,7 +268,7 @@ sealed typed Object subclass: SelectorAudit
   ///
   /// (Currently empty. Entries are added here with a comment explaining the
   /// runtime mechanism that provides them.)
-  class runtimeProvidedSelectors -> List(Symbol) => #()
+  class internal runtimeProvidedSelectors -> List(Symbol) => #()
 
   // ===== Unused Selectors (dead-method finder, ADR 0087 / BT-2303) =====
 
@@ -390,7 +391,8 @@ sealed typed Object subclass: SelectorAudit
   /// `-> Set(Symbol)` return anchors element-type inference for the sent-set
   /// accumulator (mirrors `definedSetFromIndex:into:`), keeping `acc` strongly
   /// typed rather than `Dynamic` (BT-2303).
-  class sentSetFromIndex: indexedSent :: List(Symbol) into: result :: Set(Symbol) -> Set(Symbol) =>
+  class internal sentSetFromIndex: indexedSent :: List(Symbol)
+      into: result :: Set(Symbol) -> Set(Symbol) =>
     indexedSent inject: result into: [:acc :sel | acc add: sel]
 
   /// Selectors the runtime / framework invokes WITHOUT a source-visible Beamtalk
@@ -412,10 +414,10 @@ sealed typed Object subclass: SelectorAudit
   /// - `printString` — invoked by the REPL / transcript display path to render
   ///   a value; an override is reached through display, not a source send.
   /// - `displayString` — invoked by user-facing display surfaces.
-  /// - `inspect` — invoked by the inspector surface (ADR 0095): `anObject
-  ///   inspect` opens an `Inspector` cursor, which the REPL/MCP surfaces render.
-  /// - `hash` — invoked by hashed collections (Set / Dictionary) when storing
-  ///   or comparing elements, not via a source-level send.
+  /// - `inspect` — kept for compatibility; not a runtime call (BT-6408). The
+  ///   runtime implements `inspect` itself (ADR 0095).
+  /// - `hash` — kept for compatibility; not a runtime call (BT-6408). The
+  ///   runtime implements `hash` itself.
   /// - `handleInfo:` / `onLinkedExit:reason:` — `Server` hooks the runtime
   ///   calls for raw messages and linked-process exits.
   /// - `asJson` — `JsonRepresentable` hook called by the JSON encoder.
@@ -425,9 +427,17 @@ sealed typed Object subclass: SelectorAudit
   /// - `supervisionSpec` — class-side hook `beamtalk_supervisor_spec` sends.
   /// - `equals:` — sent by `beamtalk_equality` from `includes:`, `indexOf:`
   ///   and `assert:equals:`.
-  /// - `supervisionPolicy` / `isSupervisor` / `secretState` /
-  ///   `secretSelectors` — class-side hooks the runtime queries on a class.
-  class runtimeCalledSelectors -> List(Symbol) =>
+  /// - `supervisionPolicy` / `secretState` / `secretSelectors` — class-side
+  ///   hooks the runtime queries on a class.
+  /// - `isSupervisor` — kept for compatibility; not a runtime call (BT-6408).
+  ///   `SupervisionSpec` sends it from Beamtalk source.
+  ///
+  /// The list is checked against `runtime/runtime-called-selectors.tsv`, which
+  /// names a call site for each entry, by
+  /// `crates/beamtalk-codegen/tests/runtime_called_selectors_drift.rs`. That
+  /// test lists `inspect`, `hash` and `isSupervisor` as known drift: no runtime
+  /// or compiler code calls them on a user object (BT-6408).
+  class internal runtimeCalledSelectors -> List(Symbol) =>
     #(
       #initialize, #terminate:, #doesNotUnderstand:args:, #printString, #displayString, #inspect,
       #hash, #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
@@ -452,7 +462,7 @@ sealed typed Object subclass: SelectorAudit
   /// matters: `TestCase` itself defines `setUp` / `tearDown`, which the runner
   /// invokes reflectively just like on a subclass, so they must be excluded on
   /// the base class too.
-  class collectUnusedFor: aScope :: Behaviour
+  class internal collectUnusedFor: aScope :: Behaviour
       owner: owner :: Object
       sent: sent :: Set(Symbol)
       excluded: excluded :: Set(Symbol)
@@ -480,7 +490,7 @@ sealed typed Object subclass: SelectorAudit
   /// single expression. A selector is excluded when it is sent somewhere, is a
   /// runtime-called override, is a TestCase test-runner method, or is a
   /// primitive / intrinsic (see `unusedSelectors`).
-  class recordUnused: methodSel :: Symbol
+  class internal recordUnused: methodSel :: Symbol
       scope: aScope :: Behaviour
       owner: owner :: Object
       isTestCase: isTestCase :: Boolean
@@ -498,7 +508,7 @@ sealed typed Object subclass: SelectorAudit
   /// source send: `setUp`, `tearDown`, or any selector whose name starts with
   /// `test`. Only meaningful for selectors in the TestCase hierarchy — the caller
   /// gates this behind `includesBehaviour: TestCase`.
-  class isTestRunnerSelector: aSelector :: Symbol -> Boolean =>
+  class internal isTestRunnerSelector: aSelector :: Symbol -> Boolean =>
     name := aSelector asString
     (name == "setUp") or: [(name == "tearDown") or: [name startsWith: "test"]]
 
@@ -511,7 +521,7 @@ sealed typed Object subclass: SelectorAudit
   /// Guards the `>>` send with `respondsTo:` (a scope without `>>` support is
   /// treated as primitive — its body cannot be inspected so it is conservatively
   /// excluded rather than flagged).
-  class isPrimitiveMethod: methodSel :: Symbol in: aScope :: Behaviour -> Boolean =>
+  class internal isPrimitiveMethod: methodSel :: Symbol in: aScope :: Behaviour -> Boolean =>
     (aScope respondsTo: #'>>') ifFalse: [^true]
     method := aScope >> methodSel
     method isNil ifTrue: [^true]

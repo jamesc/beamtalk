@@ -6635,20 +6635,7 @@
     "doc": "SelectorAudit — System-wide selector audits over the loaded class registry.\n\nHome for the two selector audits that previously lived on\n`SystemNavigation` (BT-6268): `unimplementedSelectors` (the typo finder)\nand `unusedSelectors` (the dead-method finder). They are audits, not\nnavigation queries, and compile to a file of their own. A stateless,\nsingle-scope service, so it is a class-side facade (ADR 0129): every query\nis a `class` method and there is no instance to construct.\n\nThe tolerant class walk and the per-class helpers the audits share with\nthe navigation queries stay on `SystemNavigation`; this class calls them,\nit does not copy them.\n\n## Examples\n```beamtalk\nSelectorAudit unimplementedSelectors\nSelectorAudit unusedSelectors\n```",
     "methods": [
       "unimplementedSelectors",
-      "liveRowsOf:",
-      "definedSetFromIndex:into:",
-      "dnuHandlerScopesFrom:into:",
-      "dnuScopeKeyForOwner:classSide:",
-      "groupIndexedSends:excluding:dnuScopes:into:",
-      "protocolRequiredSelectors",
-      "runtimeProvidedSelectors",
-      "unusedSelectors",
-      "sentSetFromIndex:into:",
-      "runtimeCalledSelectors",
-      "collectUnusedFor:owner:sent:excluded:into:",
-      "recordUnused:scope:owner:isTestCase:sent:excluded:into:",
-      "isTestRunnerSelector:",
-      "isPrimitiveMethod:in:"
+      "unusedSelectors"
     ],
     "method_details": [
       {
@@ -6658,87 +6645,9 @@
         "class_side": true
       },
       {
-        "selector": "liveRowsOf:",
-        "signature": "liveRowsOf: rows",
-        "doc": "Drop every audit row whose owner class has been removed since the index\nwas read (D13). Each distinct `#owner` is resolved once through\n`Beamtalk classNamed:`; a `nil` answer marks the owner removed and all of\nits rows are discarded. Row order is preserved.\n\nThis is the audits' own liveness guard. The runtime readers apply no\nloaded-class filter (step 2d of\n`docs/development/system-navigation-native-wrappers.md`), so this check is\nthe only one. The readers (`beamtalk_xref:allSends/0`,\n`beamtalk_xref:definedSelectors/0`) answer rows for every indexed class,\nloaded or not, and a class can be removed after that. For send rows,\n`groupIndexedSends:` also drops an owner that no longer resolves.",
-        "class_side": true
-      },
-      {
-        "selector": "definedSetFromIndex:into:",
-        "signature": "definedSetFromIndex: definedRows into: result",
-        "doc": "Add each indexed `definedSelectors` row's `#selector` Symbol to the Set\n`result`. Returns the (possibly extended) Set. The explicit `-> Set(Symbol)`\nreturn anchors element-type inference for the defined-set accumulator\n(mirrors `indexedSelectorsFrom:into:`), keeping `acc` strongly typed rather\nthan `Dynamic` (BT-2303).",
-        "class_side": true
-      },
-      {
-        "selector": "dnuHandlerScopesFrom:into:",
-        "signature": "dnuHandlerScopesFrom: definedRows into: result",
-        "doc": "Build the set of scope keys (`ownerName` for an instance-side scope,\n`ownerName ++ \" class\"` for a class-side scope) whose methods include\n`doesNotUnderstand:args:` — the classes the coarse DNU heuristic must\nsuppress `self`/`super` sends in (see `unimplementedSelectors`). Returns the\n(possibly extended) Set of String keys.\n\nThe handler set is read from the SAME indexed `definedSelectors` rows\nthe defined set comes from (a row whose `#selector` is\n`doesNotUnderstand:args:` marks its `owner`/`class_side` scope). Keying on\nowner + side keeps the side-specific semantics: instance-side DNU\nsuppresses instance-side sends, class-side DNU suppresses class-side sends.",
-        "class_side": true
-      },
-      {
-        "selector": "dnuScopeKeyForOwner:classSide:",
-        "signature": "dnuScopeKeyForOwner: ownerTag classSide: isClassSide",
-        "doc": "The DNU-scope key for an xref owner-tag / class-side pair: the owner name\nString for an instance-side scope, suffixed with `\" class\"` for a\nclass-side scope. The same key\n`dnuHandlerScopesFrom:into:` records for a DNU-handling scope.",
-        "class_side": true
-      },
-      {
-        "selector": "groupIndexedSends:excluding:dnuScopes:into:",
-        "signature": "groupIndexedSends: sendRows excluding: excluded dnuScopes: dnuScopes into: result",
-        "doc": "Group indexed send rows (`beamtalk_xref:allSends/0`) by their sent\nselector into `result` (`selector -> [sites]`), dropping any send that is\nexcluded. Returns the (possibly extended) Dictionary.\n\nInternal helper for `unimplementedSelectors`. Each `row` is a Dictionary with atom keys\n`#sent` (the sent selector), `#owner` (class-name Symbol), `#class_side` (Boolean), `#method`\n(the containing method's selector), `#line` (positive Integer), and `#recv` (the receiver tag\n`#self` / `#super` / `#erlang_ffi` / `#other`). A send is dropped when its `#sent` selector is\nin `excluded`, when `#recv` is `#erlang_ffi`, or when its scope handles DNU and `#recv` is\n`#self` / `#super` — the three exclusions the audit applies. A send whose owner no longer\nresolves (class removed since the rows were read) is dropped too (BT-4111).",
-        "class_side": true
-      },
-      {
-        "selector": "protocolRequiredSelectors",
-        "signature": "protocolRequiredSelectors",
-        "doc": "Every selector a registered protocol requires, instance- and class-side\n(BT-6196). A protocol's required signature has no body, so it is in no\nmethod table, yet a send of it through a conforming receiver\n(`aClass jsonMapping` where `aClass` uses `JsonMappable`) is legitimate:\nthe protocol declares the selector. The registry spells a class-side\nrequirement `#'class foo'`; the prefix is dropped because the defined set is\nselector-only.",
-        "class_side": true
-      },
-      {
-        "selector": "runtimeProvidedSelectors",
-        "signature": "runtimeProvidedSelectors",
-        "doc": "Selectors that are genuinely resolvable at runtime but are NOT surfaced\nthrough the compile-time `methods` dictionary, so `unimplementedSelectors`\nwould otherwise flag them as typos.\n\nKeep this list small and documented — each entry must be a real framework\nselector, never a way to silence an actual typo. Empirically derived by\nrunning `unimplementedSelectors` against the live stdlib and confirming\neach entry is inlined / registered under a different name.\n\n(Currently empty. Entries are added here with a comment explaining the\nruntime mechanism that provides them.)",
-        "class_side": true
-      },
-      {
         "selector": "unusedSelectors",
         "signature": "unusedSelectors",
         "doc": "Return a List of dead-method *candidates* — selectors that are DEFINED on\nsome class but SENT nowhere in the loaded class registry. The conservative\ninverse of `unimplementedSelectors`.\n\nEach result is a Dictionary with two keys:\n- `#class` — the class object for an instance-side definition, or the\n  metaclass object for a class-side definition (mirrors how the other\n  navigation queries report `#class`)\n- `#selector` — the defined-but-unsent selector (a Symbol)\n\n## A diagnostic, not a delete list\n\nThis is deliberately framed as \"worth a look\", NOT \"definitely dead\".\nA static source scan cannot see every way a method is reached, so several\ncategories of genuinely-live methods are *invisible* to it. Rather than\nflag those as false positives, the query excludes the known-invisible\ncategories up front (see Exclusions). What remains is a high-signal set of\ncandidates for an IDE \"unused methods\" pane — each one still warrants human\njudgement before deletion.\n\n## Index-backed design (ADR 0087, BT-2303)\n\nComputes `allDefinedSelectors − allSentSelectors`. The sent set is read\nfrom the runtime-maintained xref index via `beamtalk_xref:allSentSelectors/0`\n(the distinct set of selectors sent somewhere, Erlang-FFI sends already\nexcluded runtime-side) rather than re-parsed. The defined\ncandidates are built by walking `cls methods` (instance-side, owner `cls`)\nand `cls class methods` (class-side, owner `cls class`) over the live class\nregistry — a reflective method-dictionary read, NOT a source re-parse — so\neach candidate remembers its *owning* class object for the `#class` field.\nA candidate survives into the result only if its selector is absent from\nthe sent set and survives every exclusion below.\n\nThere is no source-scan fallback: a loaded class the index misses\ncontributes no sends. Candidates come from the live class walk, so a class\nremoved mid-query is never reported.\n\n## Exclusions (and their limits)\n\n- **Erlang FFI sends are NOT counted as Beamtalk uses.** `Erlang module …`\n  / `(Erlang module) sel: …` are Erlang function calls (tagged\n  `#erlang_ffi` at the AST), so the \"selectors\" they carry are Erlang\n  module/function names, not Beamtalk selectors. They are dropped from the\n  sent set wholesale — counting them would let an Erlang function name that\n  happens to match a Beamtalk selector spuriously mark that selector as\n  used. `#self` / `#super` / `#other` sends ARE counted: a self-send of\n  `foo` means `foo` is used.\n- **Runtime-called overrides** (`runtimeCalledSelectors`) — framework\n  selectors the runtime invokes without a source-visible send (lifecycle\n  hooks, the DNU handler, display/hash protocols). Overrides of these are\n  never flagged. See that method for the list and the per-entry rationale.\n- **TestCase test-runner methods** — for `TestCase` and any class that\n  inherits from it (an `includesBehaviour: TestCase` check, self-inclusive),\n  the methods `setUp` / `tearDown` and every `test…` method are invoked\n  reflectively by `beamtalk_test_case`, never via a source send, so they are\n  excluded. The pattern exclusion is scoped to the TestCase hierarchy\n  specifically, so a normal class with an unrelated method literally named\n  `test…` is still eligible to be flagged.\n- **Primitive / intrinsic methods** — a method whose source is `nil` or\n  whose body contains `@primitive` / `@intrinsic` is implemented in (or\n  dispatched from) the runtime and is reachable in ways the source scan\n  cannot see, so it is excluded. This is a heuristic: it keys off the\n  `@primitive` / `@intrinsic` annotation text in the method source rather\n  than a structural AST flag.\n- **`perform:` is invisible.** A selector reached only via\n  `self perform: #foo` / `perform:withArguments:` is a Symbol *literal*, never an AST\n  send, so it is never added to the sent set — such a method WILL appear as\n  a false positive. This is an inherent limit of a static scan; no special\n  casing is attempted.\n\n## Performance\n\nOne ETS read (`allSentSelectors`) for the sent set (it has no owner column, so a class removed\nmid-query is dropped by the live class walk, not by `liveRowsOf:`; sends from a dead\nmodule-less `ClassBuilder` class stay counted until its teardown removes its rows, so a\nselector only that class sends can be missed) plus the reflective\ndefined-candidate walk, in place of the former per-call AST walk over every method source\n(same migration as `sendersOf:`; see `docs/development/benchmarks.md`).\n\nReturns `#()` when nothing qualifies. Note that a real stdlib has many\npublic selectors that are part of the API surface but sent nowhere in the\nlibrary itself, so the live result is expected to be non-empty.\n\n## Examples\n```beamtalk\nSelectorAudit unusedSelectors\n  // => #(#{#class => Foo, #selector => #neverCalledHelper}, ...)\n```",
-        "class_side": true
-      },
-      {
-        "selector": "sentSetFromIndex:into:",
-        "signature": "sentSetFromIndex: indexedSent into: result",
-        "doc": "Add each indexed `allSentSelectors` selector Symbol to the Set\n`result`. Returns the (possibly extended) Set. Each indexed element is\n`Dynamic` (it comes through the FFI), so the explicit\n`-> Set(Symbol)` return anchors element-type inference for the sent-set\naccumulator (mirrors `definedSetFromIndex:into:`), keeping `acc` strongly\ntyped rather than `Dynamic` (BT-2303).",
-        "class_side": true
-      },
-      {
-        "selector": "runtimeCalledSelectors",
-        "signature": "runtimeCalledSelectors",
-        "doc": "Selectors the runtime / framework invokes WITHOUT a source-visible Beamtalk\nsend, so an override of one would otherwise look unused to `unusedSelectors`.\n\nKeep this list small and documented — each entry must be a real selector\nthe runtime dispatches on its own; never a way to silence a genuinely dead\nmethod. Each name below was verified against the live stdlib (e.g. the DNU\noverride is `doesNotUnderstand:args:`, NOT the Smalltalk-classic\n`doesNotUnderstand:`; Beamtalk has no `printOn:` or `=` selectors).\n\n- `initialize` — Actor lifecycle hook called automatically after spawn\n  (see `Actor >> #initialize`).\n- `terminate:` — Actor lifecycle hook called by the runtime on shutdown\n  (see `Actor >> #terminate:`).\n- `doesNotUnderstand:args:` — the DNU handler, invoked by the message\n  dispatch runtime when a selector is not understood (ProtoObject, Erlang,\n  ErlangModule, TimeoutProxy define it).\n- `printString` — invoked by the REPL / transcript display path to render\n  a value; an override is reached through display, not a source send.\n- `displayString` — invoked by user-facing display surfaces.\n- `inspect` — invoked by the inspector surface (ADR 0095): `anObject\n  inspect` opens an `Inspector` cursor, which the REPL/MCP surfaces render.\n- `hash` — invoked by hashed collections (Set / Dictionary) when storing\n  or comparing elements, not via a source-level send.\n- `handleInfo:` / `onLinkedExit:reason:` — `Server` hooks the runtime\n  calls for raw messages and linked-process exits.\n- `asJson` — `JsonRepresentable` hook called by the JSON encoder.\n- `childSpecs` / `strategy` / `maxRestarts` / `restartWindow` /\n  `childClass` / `maxChildren` / `childShutdown` — supervisor\n  configuration hooks read by the supervisor runtime when it starts.\n- `supervisionSpec` — class-side hook `beamtalk_supervisor_spec` sends.\n- `equals:` — sent by `beamtalk_equality` from `includes:`, `indexOf:`\n  and `assert:equals:`.\n- `supervisionPolicy` / `isSupervisor` / `secretState` /\n  `secretSelectors` — class-side hooks the runtime queries on a class.",
-        "class_side": true
-      },
-      {
-        "selector": "collectUnusedFor:owner:sent:excluded:into:",
-        "signature": "collectUnusedFor: aScope owner: owner sent: sent excluded: excluded into: result",
-        "doc": "Append a `#{#class, #selector}` record for every locally-defined selector\nof `aScope` that is unused, recording `owner` as the reported `#class`.\nReturns the (possibly extended) result List.\n\nInternal helper for `unusedSelectors`. `aScope` is the scope to iterate\n(`cls` for instance-side, `cls class` for class-side); `owner` is the class\nobject to report (the same value, but threaded separately to match the\n`#class` reporting convention and keep the `inject:into:` body a single\nexpression). A selector is reported only when none of the exclusions in\n`unusedSelectors` apply.\n\nWhether the test-runner pattern applies is decided once per scope via\n`includesBehaviour: TestCase`, so it is not recomputed per method. Using\n`includesBehaviour:` (self-inclusive) rather than `inheritsFrom:` (strict)\nmatters: `TestCase` itself defines `setUp` / `tearDown`, which the runner\ninvokes reflectively just like on a subclass, so they must be excluded on\nthe base class too.",
-        "class_side": true
-      },
-      {
-        "selector": "recordUnused:scope:owner:isTestCase:sent:excluded:into:",
-        "signature": "recordUnused: methodSel scope: aScope owner: owner isTestCase: isTestCase sent: sent excluded: excluded into: result",
-        "doc": "Add a single `#{#class => owner, #selector => methodSel}` record to\n`result` unless `methodSel` is excluded. Returns `result` unchanged when\nthe selector is excluded.\n\nInternal helper for `collectUnusedFor:owner:sent:excluded:into:`. Splitting\nthe per-selector decision out keeps the surrounding `inject:into:` body a\nsingle expression. A selector is excluded when it is sent somewhere, is a\nruntime-called override, is a TestCase test-runner method, or is a\nprimitive / intrinsic (see `unusedSelectors`).",
-        "class_side": true
-      },
-      {
-        "selector": "isTestRunnerSelector:",
-        "signature": "isTestRunnerSelector: aSelector",
-        "doc": "Whether `aSelector` is invoked by the BUnit test runner rather than via a\nsource send: `setUp`, `tearDown`, or any selector whose name starts with\n`test`. Only meaningful for selectors in the TestCase hierarchy — the caller\ngates this behind `includesBehaviour: TestCase`.",
-        "class_side": true
-      },
-      {
-        "selector": "isPrimitiveMethod:in:",
-        "signature": "isPrimitiveMethod: methodSel in: aScope",
-        "doc": "Whether the method `methodSel` on `aScope` is a primitive / intrinsic, and\ntherefore reachable in ways the source scan cannot see. Treated as such\nwhen the source is `nil` (no AST-visible body) or contains the\n`@primitive` / `@intrinsic` annotation text. Heuristic — see\n`unusedSelectors`.\n\nGuards the `>>` send with `respondsTo:` (a scope without `>>` support is\ntreated as primitive — its body cannot be inspected so it is conservatively\nexcluded rather than flagged).",
         "class_side": true
       }
     ],
@@ -8368,40 +8277,22 @@
       "liveClassesIn:inject:into:",
       "liveClassesIn:select:",
       "isRemoved:",
-      "sortedByName:",
-      "sortKeyOf:",
       "actorClasses",
       "dnuHandlers",
       "usersOf:",
-      "requireClassName:selector:",
       "classesInPackage:",
       "subclassesOf:in:",
-      "requirePackage:",
       "implementorsOf:",
-      "indexedImplementorsFrom:",
       "messagesSentBy:",
       "sendersOf:",
       "senderClassFor:classSide:",
-      "indexedSiteRecordsFrom:into:",
-      "indexedSelectorsFrom:into:",
       "announcementsSentBy:",
       "announcementSitesSentBy:",
-      "collectAnnounceSitesIn:into:",
-      "appendAnnounceSitesIn:class:methodSelector:into:",
-      "isAnnouncementClass:",
       "referencesTo:",
       "fieldReadersOf:in:",
       "fieldWritersOf:in:",
-      "collectFieldAccessesOf:in:readers:",
-      "collectFieldAccessesFor:in:readers:into:",
-      "appendFieldAccessesIn:field:owner:methodSelector:readers:into:",
       "ffiSitesFor:",
-      "parseFfiSpec:",
-      "raiseFfiSpecError:",
-      "ffiRowsByOwner:classSide:",
-      "ffiRecordsFrom:in:into:",
       "methodsMatching:",
-      "collectMethodsMatching:in:into:",
       "selectorsMatching:"
     ],
     "method_details": [
@@ -8436,18 +8327,6 @@
         "class_side": true
       },
       {
-        "selector": "sortedByName:",
-        "signature": "sortedByName: classes",
-        "doc": "Sort `classes` by class name, dropping any class removed since it was\ncollected. Names come from the registry's metadata, so a class removed\nbetween the walk and the sort cannot make the comparator raise (one\nremoved during the sort itself keeps its place under the key `\"\"`).",
-        "class_side": true
-      },
-      {
-        "selector": "sortKeyOf:",
-        "signature": "sortKeyOf: aClass",
-        "doc": "The sort key `sortedByName:` uses: the registered class name as a String,\nor `\"\"` for a class removed since the caller's check.",
-        "class_side": true
-      },
-      {
         "selector": "actorClasses",
         "signature": "actorClasses",
         "doc": "Return every class that participates in the actor model — i.e. each class\nwhose `superclassChain` includes `Actor`.\n\nIncludes `Actor` itself (the abstract root); callers wanting only concrete\nactors can filter it out. Iterates `allClasses`, so stdlib and\nuser-defined actor classes are both in scope. Returns `#()` if `Actor` is\nnot in the loaded image (defensive).\n\nSorted alphabetically by class name for a stable, snapshot-friendly order.\n`name` is read directly on the `Behaviour`-typed elements (it lives on\n`Behaviour` per BT-2232), so no dnu suppression is needed.\n\n## Examples\n```beamtalk\nSystemNavigation actorClasses  // => #(Actor, ClassBuilder, ...)\n```",
@@ -8466,12 +8345,6 @@
         "class_side": true
       },
       {
-        "selector": "requireClassName:selector:",
-        "signature": "requireClassName: aClass selector: aSelector",
-        "doc": "Validate that `aClass` is a class/metaclass object and return its name\nSymbol, raising a typed error otherwise. `aSelector` names the calling\nquery for the message. `respondsTo: #subclasses` is the reliable \"is a class\" test:\nthe metaclass parallel-hierarchy bottoms out at `Object class`, not at\nBehaviour, so `Integer isKindOf: Behaviour` is false at runtime.",
-        "class_side": true
-      },
-      {
         "selector": "classesInPackage:",
         "signature": "classesInPackage: aPackageName",
         "doc": "Return the class objects belonging to package `aPackageName` (ADR 0070).\n\nDelegates to `Package classes:` (which returns class-name Symbols) and\nresolves each to a class object via `Beamtalk classNamed:`. The package argument may\nbe a Symbol or String. Raises a typed error if the package is not loaded\n(so a typo surfaces rather than silently returning `#()`); returns `#()` if\nthe package exists but is empty.\n\n## Examples\n```beamtalk\nSystemNavigation classesInPackage: #stdlib  // => #(Actor, Array, ...)\n```",
@@ -8484,21 +8357,9 @@
         "class_side": true
       },
       {
-        "selector": "requirePackage:",
-        "signature": "requirePackage: aPackageName",
-        "doc": "Normalise `aPackageName` (Symbol or String) to a package-name String,\nraising the dedicated `#package_not_found` error (via `Package named:`) if\nit is not a currently-loaded package. Lets the package queries distinguish\n\"package doesn't exist\" (a typo) from \"package has no matching classes\" (a\nlegitimately empty result), and reuses the same error type callers already\nget from `Package named:`.",
-        "class_side": true
-      },
-      {
         "selector": "implementorsOf:",
         "signature": "implementorsOf: aSelector",
         "doc": "Return all classes that locally define the given selector.\n\nSearches both instance-side and class-side definitions:\ninstance-side hits appear as class objects (e.g. `Integer`),\nclass-side hits appear as metaclass objects (e.g. `Counter class`).\nA class that defines the selector on both sides appears twice — once\nas the class and once as the metaclass.\n\nDoes NOT walk inherited methods — only classes with their own\ndefinition of the selector are returned.\n\nMatches Pharo's `SystemNavigation >> #allImplementorsOf:`.\n\n## Maintained index (ADR 0087, BT-2302)\n\nThe implementors are read from the runtime-maintained xref methods table\n(`beamtalk_xref`), populated at class-load time by codegen's baked\n`register_class/0` payload — one `methods` row per `{class, side,\nselector}` definition. This is a sub-millisecond ETS read in place of the\nformer `includesSelector:` probe over every class in the scope.\n\nA class's rows are purged when it is removed, and the runtime drops rows of\na stale generation. The rows come from `beamtalk_xref:implementorsOf/1`.\n\nRaises an error if the argument is not a Symbol.\n\n## Examples\n```beamtalk\nSystemNavigation implementorsOf: #asString    // => #(Integer, Float, String, ...)\nSystemNavigation implementorsOf: #new         // => #(..., Counter class, ...)\nSystemNavigation implementorsOf: #nonExistent // => #()\n```",
-        "class_side": true
-      },
-      {
-        "selector": "indexedImplementorsFrom:",
-        "signature": "indexedImplementorsFrom: indexedRows",
-        "doc": "Map indexed implementor rows (`#{#owner, #class_side}`) to the class\nobject (instance side) or metaclass object (class side). Uses the same\nowner-tag/class-side resolver as `sendersOf:`.\n\nBT-4111: a row whose owner no longer resolves (the class was removed\nafter the xref partition was read) is dropped, so the result only ever\nholds classes, never a raw owner Symbol.",
         "class_side": true
       },
       {
@@ -8520,18 +8381,6 @@
         "class_side": true
       },
       {
-        "selector": "indexedSiteRecordsFrom:into:",
-        "signature": "indexedSiteRecordsFrom: indexedRows into: result",
-        "doc": "Map the xref index `bt_row()`s returned by `beamtalk_xref:sendersOf/1`\nor `referencesTo/1` onto `#{#class, #selector, #line}` result records,\nappending to `result`.\n\nEach `row` is a Dictionary with atom keys `#owner` (class-name Symbol),\n`#class_side` (Boolean), `#method` (Symbol), and `#line` (positive\nInteger). `#class` is resolved via `senderClassFor:classSide:` so the\nrecord shape is byte-for-byte identical to the legacy source-scan path.\nA row whose owner no longer resolves (class removed since the rows were\nread) is dropped (BT-4111).\nThe `bt_row()` shape is shared by senders and references (both index a\nsite to the *containing* method's selector), so the same mapper backs both\n`sendersOf:` and `referencesTo:` (BT-2302). The explicit\n`-> List(Dictionary)` return anchors element-type inference for the\naccumulator.",
-        "class_side": true
-      },
-      {
-        "selector": "indexedSelectorsFrom:into:",
-        "signature": "indexedSelectorsFrom: indexedRows into: result",
-        "doc": "Map the indexed `definedSelectors` rows to their `#selector` Symbols,\nappending to `result`. Each row's `at: #selector` access is `Dynamic`, so\nthe explicit `-> List(Symbol)` return anchors element-type inference for\nthe `selectorsMatching:` fallback accumulator (mirrors\n`indexedSiteRecordsFrom:into:`), keeping `acc` strongly typed rather than\n`Dynamic` (BT-2302).",
-        "class_side": true
-      },
-      {
         "selector": "announcementsSentBy:",
         "signature": "announcementsSentBy: aClass",
         "doc": "Return the distinct `Announcement` subclasses that `aClass` statically\nemits — the publisher-side dual of `AnnouncementNavigation` (ADR 0093 §7,\nBT-2475).\n\nWhere `AnnouncementNavigation` answers \"who *listens* for which events\" from the live runtime\nETS subscription table, this answers \"which event classes does `aClass` *publish*\" by mining\nthe `announce:` / `announceAndWait:` / `announceAndWait:timeout:` call sites out of `aClass`'s\nown method bodies (instance side + class side). The result is the distinct set of resolved\nannouncement classes, sorted by name for a stable snapshot; `#()` when `aClass` emits nothing\nstatically resolvable.\n\n## Advisory, not a complete contract\n\nThis is a *static* analysis of a dynamic language: it reports an emission\nonly when the event argument resolves to a concrete `Announcement`\nsubclass at the call site — a constructor call on a bare class reference\n(`announce: (PriceChanged newPrice: 42)` or `announce: PriceChanged new`).\nA `Dynamic`-typed or indirect argument (`announce: someVar`,\n`perform:`-style dispatch) is **unresolvable by construction** and is\nsilently skipped — it is a documented limitation, never an error. Treat\nthe result as advisory discoverability, not a sound or exhaustive emission\ncontract.\n\nRaises a typed error if `aClass` is a Symbol/String rather than a class\nobject (argument-validation parity with `referencesTo:`).\n\n## Examples\n```beamtalk\nSystemNavigation announcementsSentBy: PriceTracker  // => #(PriceChanged, ...)\nSystemNavigation announcementsSentBy: SilentClass    // => #()\n```",
@@ -8541,24 +8390,6 @@
         "selector": "announcementSitesSentBy:",
         "signature": "announcementSitesSentBy: aClass",
         "doc": "Return a collection of the announcement emission sites within `aClass` —\nthe site-level form of `announcementsSentBy:` for IDE / event-graph use\n(BT-2475).\n\nEach result is a Dictionary with four keys, the `sendersOf:` shape plus the\nresolved announcement class:\n- `#class` — the publisher class whose method contains the emission (the\n  class object for an instance-side hit, the metaclass object for a\n  class-side hit)\n- `#selector` — the selector of the method that contains the emission\n- `#line` — the 1-based line number within the method source where the\n  `announce:` send appears\n- `#announcementClass` — the resolved `Announcement` subclass being emitted\n\nA method that emits the same announcement multiple times produces one\nrecord per occurrence. Only sites whose event argument resolves to a\nconcrete `Announcement` subclass are reported; unresolvable\n(`Dynamic`-typed / indirect) sites are skipped (see `announcementsSentBy:`\nfor the advisory-analysis discipline).\n\nScope mirrors `sendersOf:`'s source-scan: `aClass`'s instance side and\nclass side. Unlike `sendersOf:`, this query is not index-backed: the\nxref index records selectors and lines but not argument types, so each\nmethod source is re-parsed via the compiler to resolve the event argument.\n\nRaises a typed error if `aClass` is a Symbol/String rather than a class\nobject. Returns an empty collection if no resolvable emissions are found.\n\n## Examples\n```beamtalk\nSystemNavigation announcementSitesSentBy: PriceTracker\n  // => #(#{#class => PriceTracker, #selector => #notify, #line => 4,\n  //      #announcementClass => PriceChanged}, ...)\n```",
-        "class_side": true
-      },
-      {
-        "selector": "collectAnnounceSitesIn:into:",
-        "signature": "collectAnnounceSitesIn: aScope into: result",
-        "doc": "Append announcement emission sites found in any method of `aScope` (a class\nor metaclass) to `result`. Returns the (possibly extended) result list.\n\nInternal helper for `announcementSitesSentBy:`. Iterates `aScope methods`,\nfetches each method's source via `>>`, and asks the compiler for the\n`announce:` sites in it (with their resolved argument classes). Mirrors\n`walkMethodsOf:do:into:`; the `>>` send is guarded with `respondsTo:`\nso a scope for which `>>` is not yet supported (e.g. metaclass-shaped\nregistry entries) is silently skipped, and a `nil` source (a primitive\nregistered without source text) contributes nothing.",
-        "class_side": true
-      },
-      {
-        "selector": "appendAnnounceSitesIn:class:methodSelector:into:",
-        "signature": "appendAnnounceSitesIn: methodSource class: aClass methodSelector: methodSel into: result",
-        "doc": "Append one record per resolvable announcement emission found in\n`methodSource`.\n\nInternal helper for `collectAnnounceSitesIn:into:`. Splits the per-method\nFFI call out so the surrounding `inject:into:` body stays a single\nexpression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.\n\nThe compiler hands back one `{Line, ClassNameBinary}` tuple per announce\nsite; the class-name binary is resolved to a live class via `Beamtalk classNamed:`\n(which answers `nil` for the empty-binary \"unresolvable\" marker). A site is\nrecorded only when its argument resolves to a class that *is* an\n`Announcement` subclass — unresolvable arguments and non-announcement\nreceivers (a misclassified constructor send) are both skipped.",
-        "class_side": true
-      },
-      {
-        "selector": "isAnnouncementClass:",
-        "signature": "isAnnouncementClass: aClass",
-        "doc": "Whether `aClass` is a loaded `Announcement` subclass (self-inclusive of\n`Announcement` itself) — the gate that keeps `announcementsSentBy:` from\nreporting a non-announcement class that a heuristic constructor match\nhappened to resolve.\n\n`nil` (an unresolvable argument) and any value that does not respond to\n`superclassChain` (not a class object) answer `false`. Returns `false`\ndefensively if `Announcement` is not in the loaded image. Uses\n`superclassChain includes:` exactly as `actorClasses` tests membership of\n`Actor`.\n\nBT-4111: the class is probed through the tolerant walk, so a class\nremoved before or during the probe answers `false` instead of raising.",
         "class_side": true
       },
       {
@@ -8580,63 +8411,15 @@
         "class_side": true
       },
       {
-        "selector": "collectFieldAccessesOf:in:readers:",
-        "signature": "collectFieldAccessesOf: aSym in: aClass readers: wantReaders",
-        "doc": "Shared driver for `fieldReadersOf:in:` and `fieldWritersOf:in:`.\n\n`wantReaders` selects which access kind to collect (reads when `true`,\nwrites when `false`). Validates the arguments, builds the scope (`aClass`\n+ `aClass allSubclasses`), walks the instance side of each scope, then\napplies slot validation: `aSym` must be a declared field of `aClass`\n(`allFieldNames`, inherited included). An undeclared name raises a typed\nerror (typo guard); a real-but-untouched slot returns `#()`.",
-        "class_side": true
-      },
-      {
-        "selector": "collectFieldAccessesFor:in:readers:into:",
-        "signature": "collectFieldAccessesFor: aSym in: aScope readers: wantReaders into: result",
-        "doc": "Append field access records found in any method of `aScope`\n(a class or metaclass) to `result`. Returns the (possibly extended) list.\n\nInternal helper for `collectFieldAccessesOf:in:readers:`. Iterates\n`aScope methods`, fetches each method's source via `>>`, and asks the\ncompiler to find matching read or write line numbers. Guards the `>>`\nsend with `respondsTo:` so a scope for which `>>` is not yet supported\n(e.g. metaclass-shaped registry entries) is silently skipped rather than\naborting the whole walk — mirrors `walkMethodsOf:do:into:`.",
-        "class_side": true
-      },
-      {
-        "selector": "appendFieldAccessesIn:field:owner:methodSelector:readers:into:",
-        "signature": "appendFieldAccessesIn: methodSource field: aSym owner: ownerClass methodSelector: methodSel readers: wantReaders into: result",
-        "doc": "Append one record per matching field access found in\n`methodSource`.\n\nInternal helper for `collectFieldAccessesFor:in:readers:into:`. Splits\nthe per-method FFI call out so the surrounding `inject:into:` body stays a\nsingle expression — same shape as `appendSendersIn:selector:class:methodSelector:into:`.\n`wantReaders` picks the reader vs writer FFI entry point.",
-        "class_side": true
-      },
-      {
         "selector": "ffiSitesFor:",
         "signature": "ffiSitesFor: aSpec",
         "doc": "Return a collection of the Erlang FFI call sites that invoke the named\nErlang function across the loaded class registry.\n\n`aSpec` is a String naming the target function in `\"module:function\"` form\n(e.g. `\"lists:reverse\"`), optionally arity-qualified as\n`\"module:function/arity\"` (e.g. `\"lists:reverse/1\"`). When an arity is\ngiven, only call sites with exactly that argument count match; without it,\nthe function matches at any arity. A spec that does not match the\n`module:function[/arity]` shape raises a typed error (kind `#user_error`).\n\nAn FFI call site is a send routed through the `Erlang` bridge —\n`(Erlang lists) reverse: xs` or `Erlang lists reverse: xs`. There is no\ndedicated AST node for these; the compiler recognises the\n`Erlang <module> <function>` send shape, recovers the module/function/arity\nthe same way codegen lowers the call, and matches them against the spec.\n\nEach result is a Dictionary with three keys:\n- `#class` — the class whose method contains the call (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the method that contains the call\n- `#line` — the 1-based line number within the method source where the\n  call appears\n\nA method that calls the function multiple times produces one record per occurrence, except\nthat identical calls on the *same line* collapse into one (the index stores a site once, as\n`sendersOf:` does). Iterates the navigation scope (`allClasses`) and walks both instance-side\nand class-side method dictionaries (BT-2195), so stdlib and user classes are covered on both.\nReturns an empty collection if no call sites are found (not an error).\n\n## Examples\n```beamtalk\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn\"\n  // => #(#{#class => Actor class, #line => 13, #selector => #spawn})\nSystemNavigation ffiSitesFor: \"beamtalk_actor_ffi:doSpawn/1\"   // arity-qualified\nSystemNavigation ffiSitesFor: \"lists:noSuchFunctionXyzzy\"  // => #()\n```",
         "class_side": true
       },
       {
-        "selector": "parseFfiSpec:",
-        "signature": "parseFfiSpec: aSpec",
-        "doc": "Parse an FFI spec String into its components, raising on a malformed shape.\n\nReturns a Dictionary `#{#module => String, #function => String,\n#arity => Integer | #any}`. The `#arity` value is the special Symbol\n`#any` when the spec omits the `/arity` suffix (the conventional encoding\nthe underlying FFI accepts for \"match any arity\"), otherwise the parsed\nnon-negative Integer.\n\nAccepts `\"module:function\"` and `\"module:function/arity\"`. Raises a typed\nerror (kind `#user_error`) for any other shape: a missing/extra `:`, an\nempty module or function, more than one `/`, or a non-numeric arity.",
-        "class_side": true
-      },
-      {
-        "selector": "raiseFfiSpecError:",
-        "signature": "raiseFfiSpecError: aSpec",
-        "doc": "Raise the shared malformed-spec error for `ffiSitesFor:` / `parseFfiSpec:`.\n\nAlways raises (kind `#user_error`); declared `-> Never` so `^self\nraiseFfiSpecError:` in `parseFfiSpec:` is not an `Object` return.",
-        "class_side": true
-      },
-      {
-        "selector": "ffiRowsByOwner:classSide:",
-        "signature": "ffiRowsByOwner: rows classSide: isClassSide",
-        "doc": "Group xref FFI `bt_row()`s by owning class name, keeping only the rows of\none side (`classSide` true = class-side methods). Internal helper for\n`ffiSitesFor:`.",
-        "class_side": true
-      },
-      {
-        "selector": "ffiRecordsFrom:in:into:",
-        "signature": "ffiRecordsFrom: rows in: aScope into: result",
-        "doc": "Append one `#{#class, #selector, #line}` record per FFI row of `aScope`,\nin `aScope methods` order and, within a method, line order. `aScope` is the\nclass (instance side) or metaclass (class side) the rows belong to. Rows\nwhose method is not in `aScope methods` are dropped. Internal helper for\n`ffiSitesFor:`.",
-        "class_side": true
-      },
-      {
         "selector": "methodsMatching:",
         "signature": "methodsMatching: aRegex",
         "doc": "Return a collection of `{class, selector}` records for every method\nwhose source text matches `aRegex`.\n\nSource-text grep across the whole loaded class registry — answers\n\"show me every method whose body mentions X.\" Each result is a\nDictionary with two keys:\n- `#class` — the class that defines the method (the class object for\n  an instance-side hit, the metaclass object for a class-side hit)\n- `#selector` — the selector of the matching method\n\nIterates the navigation scope (`allClasses`) and walks both\ninstance-side and class-side method dictionaries (BT-2195). Methods\nwhose source is missing (e.g. generated primitives, methods registered\nwithout source text) are skipped, not raised. One match per method\nsuffices — `methodsMatching:` does not enumerate every match position\nwithin a single method.\n\nThe argument must be a compiled `Regex` instance. Callers that have a\npattern string should compile it explicitly via `Regex from: ...\nunwrap`; passing a String raises a typed error. Matches Pharo's\n`SystemNavigation >> #allMethodsWithSourceString:` in spirit, but\nrequires an explicit regex object rather than guessing literal vs\nregex from the input.\n\nPerformance: O(N x source-length). Fine for on-demand IDE search; not\nfor hot live-highlight paths. A maintained index is a follow-up\noptimisation (see ADR 0033 / BT-2201).\n\n## Examples\n```beamtalk\npat := (Regex from: \"ifTrue:\") unwrap\nSystemNavigation methodsMatching: pat\n  // => #(#{#class => String, #selector => #min:}, ...)\n// The pattern is built from two halves so that this comment, which is part\n// of the method source being searched, does not match it:\nSystemNavigation methodsMatching:\n  (Regex from: \"xyzzy\" ++ \"NeverAppearsInAnyMethodBody\") unwrap\n  // => #()\n```",
-        "class_side": true
-      },
-      {
-        "selector": "collectMethodsMatching:in:into:",
-        "signature": "collectMethodsMatching: aRegex in: aScope into: result",
-        "doc": "Append `{class, selector}` records for methods of `aScope` whose source\nmatches `aRegex` to `result`. Returns the (possibly extended) result.\n\nInternal helper for `methodsMatching:`. Iterates `aScope methods`,\nfetches each via `>>`, and tests `aRegex` against the source. Methods\nwith no source (nil) — or classes whose method lookup is unsupported\n(e.g. metaclass-shaped registry entries; see `sendersOf:`) — are\nskipped silently.",
         "class_side": true
       },
       {
