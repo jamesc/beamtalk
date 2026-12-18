@@ -12,3 +12,8 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   `beamtalk_workspace_install_job`) and the shim. They are only ever compiled by `run.sh`,
   never into the runtime.
 - `cc_jobs_tests.erl`: the job finishing while an interrupt for it arrives (BT-6414).
+- `build_stop.sh`, `cc_stop_tests.erl`: the bounded-wait stop `beamtalk_stop:stop/3` (BT-6415).
+  The real module is compiled with its one `sys:terminate/3` call routed through
+  `stubs/cc_sys.erl` (the real call uses `erlang:monitor/3`, which Concuerror does not support
+  with a finite timeout). Three tests: stop in time, target ignores the stop past the deadline,
+  target dies by itself mid-stop.
