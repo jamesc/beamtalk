@@ -12,8 +12,11 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   `beamtalk_workspace_install_job`) and the shim. They are only ever compiled by `run.sh`,
   never into the runtime.
 - `cc_jobs_tests.erl`: the job finishing while an interrupt for it arrives (BT-6414).
+- `cc_stops_tests.erl`: `cancel-tests` racing a stoppable test run that registers late, starts, or
+  finishes by itself (BT-6416). Runs the real `beamtalk_repl_test_runs`; `beamtalk_repl_test_stops`
+  is compiled from a copy (see `build_jobs.sh`).
 - `build_heir.sh`, `cc_heir_tests.erl`: the real `beamtalk_ets_heir` (BT-6417), with its one
-  `gen_server:call` routed through `stubs/cc_call_shim.erl` (Concuerror does not support the
+  `gen_server:call` routed through `stubs/cc_shim.erl` (Concuerror does not support the
   `erlang:monitor/3` OTP 28's `gen:call` uses) and `beamtalk_logging_config` stubbed. Three
   tests: an owner dying while the restart claims, an owner killed at any point of its claim, and
   two owners claiming one table name. Each checks the table survives, the restarted owner owns

@@ -1434,7 +1434,7 @@ remove_from_system_locked(ClassName, Author) ->
                             stop_class_actors(ActorPids),
                             %% Stop the class gen_server
                             %% (terminate/2 in beamtalk_object_class removes ETS entry and pg group)
-                            gen_server:stop(ClassPid),
+                            ok = stop_class_gen_server(ClassName, ClassPid),
                             %% Fully unload the BEAM module.
                             %% soft_purge removes any old-slot code from a prior reload.
                             %% delete moves current code to the old slot.
@@ -2183,6 +2183,59 @@ marked actors are killed whether or not an actor list is running.
 -spec stop_class_actors([pid()]) -> ok.
 stop_class_actors(ActorPids) ->
     lists:foreach(fun kill_and_wait/1, ActorPids).
+
+-doc """
+Stop the class gen_server, tolerating a class process that is already dead.
+
+The class monitor is unwatched before this runs, so nothing restarts a class
+that dies in the window between the unwatch and this stop. A bare
+`gen_server:stop/1` would then exit `noproc` (or with the crash reason, if the
+process dies mid-stop) into the caller of `removeFromSystem`. The class is gone
+either way, so a dead process answers `ok`; an exit from a process that is
+still alive is a real failure and is re-raised.
+
+A process that died without a deliberate stop never ran `terminate/2`, so its
+registration (metadata row, pid index rows, restart allowance, `ClassRemoved`
+announcement) is still in place and would let lazy recovery revive the removed
+class. The same teardown is run here for the dead pid (owner-scoped, so a no-op
+for rows a replacement owns; `ClassRemoved` may be announced twice if a
+`terminate/2` that ran then crashed).
+""".
+-spec stop_class_gen_server(atom(), pid()) -> ok.
+stop_class_gen_server(ClassName, ClassPid) ->
+    try
+        gen_server:stop(ClassPid)
+    catch
+        exit:Reason:Stacktrace ->
+            case is_process_alive(ClassPid) of
+                false ->
+                    beamtalk_object_class_teardown:remove_registration_of(ClassName, ClassPid),
+                    stop_lazily_recovered_class(ClassName);
+                true ->
+                    erlang:raise(exit, Reason, Stacktrace)
+            end
+    end.
+
+-doc """
+Lazy recovery does not take the class edit lock, so a send to the class from
+another process can restart the dead class (and put it back under the class
+monitor) before the dead-pid teardown above ran. That replacement must not
+survive the removal, or the module is deleted under a live class. Unwatch and
+stop whatever now holds the name, until nothing does. This only sees a
+replacement that has already registered its name: a restart still part-way
+through (past `recover_class/1`'s metadata check, name not yet registered) is
+not caught. That narrower window is open; closing it needs lazy recovery itself
+to re-check its dead owner after `start/2` (follow-up, not part of BT-6420).
+""".
+-spec stop_lazily_recovered_class(atom()) -> ok.
+stop_lazily_recovered_class(ClassName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        NewPid when is_pid(NewPid) ->
+            beamtalk_class_monitor:unwatch(ClassName),
+            stop_class_gen_server(ClassName, NewPid);
+        undefined ->
+            ok
+    end.
 
 -spec kill_and_wait(pid()) -> ok.
 kill_and_wait(Pid) ->

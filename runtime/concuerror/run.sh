@@ -42,14 +42,14 @@ rm -rf "$EBIN"
 "$HERE/build_jobs.sh" "$EBIN"
 "$HERE/build_heir.sh" "$EBIN"
 
-# Each test must explore its whole schedule space with no error. `killed` is the job being
-# killed by the interrupt, which is what that test provokes. --depth_bound keeps a runaway
+# Each test must explore its whole schedule space with no error. `killed` is the job or run being
+# killed by the interrupt or cancel, and `stopped` the run that saw its stop; both are what the tests provoke. --depth_bound keeps a runaway
 # test from running forever; the space is far inside it.
 run() {
     local module=$1 test=$2
     echo "🧪 Concuerror: $module:$test"
     local out rc=0
-    out="$("$BIN" -pa "$EBIN" -m "$module" -t "$test" --treat_as_normal killed --depth_bound 500 2>&1 | tr '\r' '\n')" || rc=$?
+    out="$("$BIN" -pa "$EBIN" -m "$module" -t "$test" --treat_as_normal killed --treat_as_normal stopped --depth_bound 500 2>&1 | tr '\r' '\n')" || rc=$?
     echo "$out" | grep -a "Summary" || true
     if [[ $rc -ne 0 ]] || ! echo "$out" | grep -aq "Exit status: ok"; then
         echo "❌ $module:$test: Concuerror found an error (see $WORK/concuerror_report.txt)" >&2
@@ -62,4 +62,6 @@ run cc_jobs_tests interrupt_vs_finish
 run cc_heir_tests claim_vs_death
 run cc_heir_tests kill_while_claiming
 run cc_heir_tests two_claimants
+run cc_stops_tests cancel_vs_blocking_run
+run cc_stops_tests cancel_vs_finishing_run
 echo "✅ Concuerror tests passed"
