@@ -16,12 +16,12 @@ The Erlang runtime (`runtime/apps`) is the most concurrent part of Beamtalk and 
 | EUnit test modules (`*_tests.erl`) | 334 (390 Erlang files under the test directories) |
 | Property-based tests | 0 |
 | Stateful model tests | 0 |
-| Tests that explore more than one schedule | 0 |
+| Tests that explore more than one schedule | 0 (BT-6412's Concuerror test of the job interrupt is in review) |
 | `exit(Pid, kill)` sites in tests, each written by hand | 206, in 73 files (`grep -rnE 'exit\([^()]*, *kill\)'`; a looser pattern gives 208) |
 
 Every runtime test is one hand-picked sequence run under whichever schedule the machine gives it. The Rust side has `proptest` (`Cargo.toml`) and the state-threading corpus tier. The Erlang side has no property library. It has a few seeded random inputs (`beamtalk_string_tests`) and one generated scenario test, described below.
 
-The races found in the last review round were found by accident. Three appeared because a second OTP version scheduled differently. Others were found by reading the code: `methods` and `respondsTo:` disagreeing after a runtime install (BT-6234), a send by name to a crashed class answering "no such class" (BT-6250), and an install killed part-way leaving the image and the stored source in disagreement (BT-5923, fixed by ADR 0157). Each was fixed, and each fix came with one more hand-written test of the one sequence that had been noticed.
+The races found in the last review round were found by accident. Three appeared because a second OTP version scheduled differently. Others were found by reading the code: `methods` and `respondsTo:` disagreeing after a runtime install (BT-6234), a send by name to a crashed class answering "no such class" (BT-6250), and an install killed part-way leaving the image and the stored source in disagreement (BT-5923, fixed by ADR 0157). Each was fixed, and each fix came with one more hand-written test of the one sequence that had been noticed. The first race found by a tool that explores schedules came from the Concuerror spike (BT-6412) on the day this ADR was written: a job interrupt racing a job that finishes by itself (BT-6414).
 
 ### The two cores
 
@@ -54,7 +54,7 @@ The short form:
 1. Stateful model tests are written with PropEr's `proper_statem`, sequential and parallel. PropEr is a test-profile dependency only.
 2. Two models, in this order: the class registry, then the edit executor. Each has a stated abstract state, command set and postconditions.
 3. Fault injection is a generated command inside those models, not a separate property.
-4. The sequential property runs on every pull request with fixed generation. The parallel property and the large random runs are nightly.
+4. The sequential property runs on every pull request with fixed generation and with each kill settled before the next command. The parallel property, the recovery window and the large random runs are nightly.
 5. A failure saves its shrunk command sequence as a file, and that file is what is replayed. A counterexample becomes a permanent example test before the fix merges.
 6. A model failure is never re-run to green. It is replayed, classified as one of four things, and acted on.
 7. Everything outside the two cores is out of scope, by a stated list.
@@ -75,9 +75,9 @@ The short form:
 
 PropEr is added to the `test` profile of `runtime/rebar.config` with an exact version, next to `meck`. It is never in a release: the test profile is not part of the bundle.
 
-**Properties run from EUnit, not through a plugin.** A property is called from an ordinary `_test_` function, so it runs in the node groups ADR 0159 decision 3 set up, under the same timeout rule, and is found by the same module discovery. `rebar3_proper` is not adopted: its last release is from 2020, it adds a second runner beside the node-group runner, and ADR 0159 decided against a second runner.
+**Properties run from EUnit, not through a plugin.** A property is called from an ordinary `_test_` function, so it runs wherever EUnit runs (today one `rebar3 eunit` node for `test-runtime`, with ADR 0159 decision 3's node groups still a shadow run until BT-6084), under the same timeout rule, and is found by the same module discovery. `rebar3_proper` is not adopted: its last release is from 2020, it adds a second runner beside the node-group runner, and ADR 0159 decided against a second runner.
 
-**One shared helper.** A new `beamtalk_test_model` module in `beamtalk_test_support` is the only place that calls PropEr. It sets the case count, pins or prints the seed, bounds shrinking, saves a counterexample and replays one. If the interleaving corpus is later replaced (stage 3), its seed plumbing moves there, so there is one seed convention and not two.
+**One shared helper.** A new `beamtalk_test_model` module is the only place that calls PropEr. It cannot sit in `beamtalk_test_support/src` with the other helpers: that directory is compiled in the default profile and checked by dialyzer, and PropEr exists only in the `test` profile. It goes in a source directory of `beamtalk_test_support` that only the `test` profile compiles (`extra_src_dirs`), and phase 1's gate includes `just build` and `just dialyzer` passing unchanged. It sets the case count, pins or prints the seed, bounds shrinking, saves a counterexample and replays one. If the interleaving corpus is later replaced (stage 3), its seed plumbing moves there, so there is one seed convention and not two.
 
 A model module includes `proper/include/proper.hrl` before `eunit/include/eunit.hrl`: both define `?LET`, and EUnit's definition is the guarded one.
 
@@ -109,19 +109,23 @@ A model is three things: an abstract state small enough to read, a set of genera
 |---|---|---|---|
 | `define(Name, Sels)` | `beamtalk_object_class:start/2`, then `update_class/2` on `already_started`, as `beamtalk_class_builder:start_or_update/2` does | the class exists with `Sels` | answers `ok` |
 | `redefine(Name, Sels)` | `beamtalk_object_class:update_class/2` | `Sels` if the class exists | `ok`, or not found exactly when the model has no such class |
-| `remove(Name)` | a deliberate stop of the class process | the class is gone | answers `ok` |
+| `remove(Name)` | the class removal's own order: `beamtalk_class_monitor:unwatch/1`, then a stop of the class process | the class is gone | answers `ok` |
 | `kill(Name)` | `exit(Pid, kill)`, then wait for the `'DOWN'` and nothing else | a class with a module is restarted from it and loses its runtime redefinitions; a class without a module is removed (BT-4646) | none: two killers may both find the process alive |
 | `lookup(Name)` | `beamtalk_class_registry:ensure_class/1` | none | a pid exactly when the class exists |
 | `methods(Name)` | `ensure_class/1`, then `beamtalk_object_class:methods/1` | none | the model's selectors |
 | `responds(Name, Sel)` | `ensure_class/1`, then `beamtalk_object_class:has_method/2` | none | `Sel` is one of the model's selectors |
 
-**The monitor is a third actor.** `beamtalk_class_monitor` restarts a killed class on its own, and it is not a command. The model treats a kill and the restart as one step. That is sound only for callers that resolve the class by name through the recovering resolver, because they either see the old process or wait for the new one. So the reader and writer commands are by-name entry points. A command that resolves a pid and then uses it is two runtime calls that the model counts as one, and finding 6 of the Evidence is what that looks like.
+**The monitor is a third actor.** `beamtalk_class_monitor` restarts a killed class on its own, and it is not a command. The model treats a kill and the restart as one step. That is sound only for callers that resolve the class by name through the recovering resolver, because they either see the old process or wait for the new one. So a reader or writer command is one step only when its entry point takes the class name and resolves it itself. A call that takes a class object or a pid reads the row by that pid, and is modelled as two commands, resolve and then use, with a kill allowed between them. Finding 6 of the Evidence is what counting those two as one looks like.
 
 **The invariant** is the issue's "every reader sees one consistent row", made checkable: every answer of a reader equals what the model says at some point between the reader's call and its return. In the sequential property that is one point. In the parallel property it is PropEr's linearizability check.
 
-**What the first implementation changes from the throwaway.** The readers become the by-name reflection entry points of `beamtalk_behaviour_intrinsics` that BT-6234 was about (`methods`, `selectors`, `includesSelector:`, `respondsTo:`, `>>`), each with the same postcondition; this is part of the first version and not an extension, for the reason above. A killed class with a real backing module comes back with that module's compiled selectors, not with none: the empty list in the code below is right only for the throwaway's stub modules. Later additions, each a command: a superclass edge (inherited selectors, `canUnderstand:`), class-side methods, rename. The restart limit is not modelled, because it depends on a time window.
+**What the first implementation changes from the throwaway.** The readers become the reflection entry points of `beamtalk_behaviour_intrinsics` that BT-6234 was about (`methods`, `selectors`, `includesSelector:`, `respondsTo:`, `>>`), each with the same postcondition; this is part of the first version and not an extension. Most of them take a class object and read by pid (`classMethods/1` does); only the `...FromName` functions take a name. So each is modelled by the rule above: one command where the runtime resolves the name, two where the caller holds the class object. A killed class with a real backing module comes back with that module's compiled selectors, not with none: the empty list in the code below is right only for the throwaway's stub modules. Later additions, each a command: a superclass edge (inherited selectors, `canUnderstand:`), class-side methods, rename. The restart limit is not modelled, because it depends on a time window.
 
-**Fixture rules, because the node is shared with other test modules.** Class names are unique to the model. The restart limit is lifted with `beamtalk_test_boot:with_app_env/4` and restored. Log output from the kills is captured with `beamtalk_test_log:quietly/1`, not by changing the node's log level. The kill command is `beamtalk_test_proc:kill_and_wait/1`. Stub modules are built with `beamtalk_test_module`. Teardown removes the model's classes, forgets their restart history, and calls `beamtalk_test_wait:sync/1` on the monitor before unloading the stubs, so that no restart of a model class lands in the next module's time.
+**Fixture rules, because the node is shared with other test modules.** Class names are unique to the model. Stub modules are built with `beamtalk_test_module`. The kill command is `beamtalk_test_proc:kill_and_wait/1`. Three rules come from how the runtime keeps restart state:
+
+- *The restart limit.* `beamtalk_class_monitor` reads its limit once, in `init/1`, and keeps a crash history per class in its own state, so lifting the limit with `beamtalk_test_boot:with_app_env/4` reaches `beamtalk_class_restart_limit` and not a monitor that is already running. The throwaway started its own monitor after setting the variable; a model in a shared node cannot. So the limit is not lifted. Every case starts clean instead: before each generated case, and in teardown, each model class is removed with `beamtalk_test_class_teardown:stop_class_process/1` (which unwatches before it stops, and the unwatch drops the monitor's history for that class), and its `beamtalk_class_restart_limit` history is forgotten. The generator allows at most two kills of one class per case, under the limit of three. Without the per-case reset a case's answers would depend on the cases before it, and neither shrinking nor replay would be sound.
+- *Log output.* `beamtalk_test_log:quietly/1` sets the node's primary log level for the length of the call and restores it, with a guard for a killed caller. That is node-wide, so it wraps one case and not the whole property, and it is the same cost the existing kill tests pay.
+- *Teardown order.* Unwatch, stop, forget, then `beamtalk_test_wait:sync/1` on the monitor, then unload the stubs, so that no queued `'DOWN'` restarts a model class in the next module's time.
 
 ```erlang
 %% The model's side of two commands (from the throwaway, unchanged).
@@ -151,8 +155,9 @@ The executor is modelled in two layers, because an edit that compiles costs abou
 **Layer 1: the queue.** `run/2` takes any fun, so the edit is a stub that records that it ran, in an ETS table the test owns.
 
 - *Abstract state:* the list of edits that must have run, in order; the set that must not have run; whether an edit is in progress.
-- *Commands:* `submit(Wait)` with `infinity`, `no_wait` or `{deadline, Ms}`; `submit_nested` from inside an edit; `submit_from_class_process`; `kill_submitter`; `kill_job`; `kill_executor`; `interrupt(Id)`; `queued()`.
-- *Postconditions:* edits submitted as jobs never overlap; started edits run in submission order; an edit whose submitter died before it started never runs; an edit that started always finishes, whatever was killed; `no_wait` is refused exactly when something is running or queued; after any sequence the queue drains and the next edit runs at once.
+- *Commands:* `submit(Wait)` with `infinity`, `no_wait` or `{deadline, Ms}`; `submit_nested` from inside an edit; `submit_from_class_process`; `kill_submitter`; `kill_executor`; `queued()`.
+- *Postconditions:* edits submitted as jobs never overlap; started edits run in submission order; an edit whose submitter died before it started never runs; an edit that started finishes although its submitter was killed; `no_wait` is refused exactly when something is running or queued; after any sequence the queue drains and the next edit runs at once.
+- *Not in this layer:* `kill_job` and `interrupt`. What a killed or interrupted job leaves depends on its commit claim (`beamtalk_workspace_install_job:claim_commit/0`) and its journal markers, which only a real install writes. A killed stub is simply gone, so a stub cannot test roll-forward. Both belong to layer 2.
 
 Three things in the executor as it is today shape this layer, and each is settled before the model asserts on it:
 
@@ -163,7 +168,7 @@ Three things in the executor as it is today shape this layer, and each is settle
 **Layer 2: the image and the stored source.** Real edits through the compiler.
 
 - *Abstract state:* for each class of a small pool, the set of selectors it should have.
-- *Commands:* save a method, remove a method, load a file, install a protocol, rename a class, remove a class, register through `ClassBuilder`, and interrupt the request.
+- *Commands:* save a method, remove a method, load a file, install a protocol, rename a class, remove a class, register through `ClassBuilder`, and interrupt the request before and after the job's commit claim.
 - *Job kills are enumerated, not sampled.* The journal has six markers. A table-driven test kills the job at each marker for each kind of edit and checks the invariant after recovery. That is a finite set, and sampling it would only find its members slowly.
 - *The invariant* is the issue's "the image and the disk agree after every sequence", checked after every command at quiescence and not only at the end: a selector is live in the image exactly when it is in the stored source, both equal the model's set, and the ChangeLog has one entry per edit that the model says landed.
 
@@ -177,7 +182,7 @@ Neither layer was built for this ADR. Their cost is an estimate, and [Open quest
 
 Two rules make the fault usable.
 
-- **The fault is complete when the process is dead, not when the system has recovered.** The command waits for the `'DOWN'` and returns (`beamtalk_test_proc:kill_and_wait/1`). The commands that follow run inside the recovery window. Without the wait for the `'DOWN'`, the model cannot say whether a following read came before or after the kill; with a wait for recovery, the window that BT-6250 was about is never tested.
+- **The fault is complete when the process is dead, not when the system has recovered.** This is the nightly form; the pull-request form waits for the restart to settle (decision 4). The command waits for the `'DOWN'` and returns (`beamtalk_test_proc:kill_and_wait/1`). The commands that follow run inside the recovery window. Without the wait for the `'DOWN'`, the model cannot say whether a following read came before or after the kill; with a wait for recovery, the window that BT-6250 was about is never tested.
 - **The model says what a kill does to the state.** For the registry: a restart from the module, or a removal. For the executor: nothing for a kill of the submitter after the edit started, a dropped edit before, and a roll-forward for a kill of the job.
 
 Which process a kill command may target is fixed per model: the class process for the registry; the submitter, the install job and the executor for the executor model. `beamtalk_class_monitor`, `beamtalk_class_sup` and the ETS heir are not targets in the first version.
@@ -190,20 +195,20 @@ Which process a kill command may target is fixed per model: the class process fo
 | `beamtalk_workspace_edit_executor_tests`, `beamtalk_workspace_install_job_tests`, `beamtalk_repl_loader_tests` | 12 | the executor and submitter kills are candidates for layer 1; the tests that kill at a named point stay, because they are deterministic at a point the generator only reaches by chance |
 | Everything else: supervisors (23), actors (11), announcements (11), IO capture, tracing, sessions, the WebSocket handler, and the rest | 171 | out of scope (decision 7); unchanged |
 
-So at most about 35 of 206. A hand-written kill test is deleted only when two things are shown in the pull request that deletes it: the model generates its sequence (the command set covers it), and the model fails when the fix that the test guards is reverted. Otherwise it stays. The count is a ceiling, not a target.
+So at most about 35 of 206. The 206 count only literal `exit(Pid, kill)`; another 90 call sites kill through `kill_and_wait`, and the same rule applies to them. A hand-written kill test is deleted only when two things are shown in the pull request that deletes it: the model generates its sequence (the command set covers it), and the model fails when the fix that the test guards is reverted. Otherwise it stays. The count is a ceiling, not a target.
 
 ### 4. Where it runs, and for how long
 
 | | Pull request and push to `main` | Nightly |
 |---|---|---|
 | What | The **sequential** property of each model that is green (decision 9) | The sequential and the **parallel** property of every model |
-| Where | Inside EUnit, as an ordinary test | The same test modules, run by `eunit-isolation.escript` with `BT_MODEL_CASES` set, as a step in `nightly.yml` beside `eunit-isolation` |
+| Where | Inside EUnit, as an ordinary test | The same test modules, run by `eunit-isolation.escript` with `BT_MODEL_CASES` set, as a job in `nightly.yml` beside `eunit-isolation`, on the newest OTP of the window |
 | Cases | 100 | 20,000 per property to start; set from the first ten nights |
 | Generation | Fixed | Random; the seed is printed first |
-| Purpose | The model still compiles, still matches the runtime's contract, and still passes the sequences it passed yesterday | Find new sequences and new schedules |
-| On failure | Fails the pull request | Fails the nightly step; `ci-triage.yml` files it with the counterexample file |
+| Purpose | The model still compiles and still matches the runtime's contract on the same sequences as yesterday (the same only while the generator is unchanged: a new command or weight re-rolls all of them) | Find new sequences and new schedules |
+| On failure | Fails the pull request | Fails the nightly job and prints the counterexample term in the log; `ci-triage.yml` files the issue from the log. It does not replay: the person who picks the issue up does (decision 6) |
 
-**Why only the sequential property on a pull request.** A pull request should fail for what it changed. A sequential property with fixed generation is a deterministic test: the same commands, one process, the same answers. A parallel property is not, whatever the seed: its schedule is the machine's, and an EUnit test runs several times per pull request and again in every nightly order and on every OTP (see Constraints). A parallel failure on an unrelated pull request would leave its author with a red run and, under decision 6, no permitted re-run. So the parallel property never runs on a pull request. This costs the pull request nothing the evidence shows: the first finding came from the sequential property with a kill command.
+**Why only the sequential property on a pull request.** A pull request should fail for what it changed. A sequential property with fixed generation is close to a deterministic test, with one exception that the evidence itself shows: after a kill, `beamtalk_class_monitor` restarts the class from its own process while the test's next command runs, and finding 1 was found by a sequential run for that reason. So the kill command has two forms. On a pull request it waits, with `beamtalk_test_wait`, until the class is a live process again or its row is gone, and only then returns; the sequence is then one process talking to a settled system. In the nightly run it returns at the `'DOWN'` (decision 3), and the commands after it run inside the recovery window. A parallel property is not deterministic, whatever the seed: its schedule is the machine's, and an EUnit test runs several times per pull request and again in every nightly order and on every OTP (see Constraints). A parallel failure on an unrelated pull request would leave its author with a red run and, under decision 6, no permitted re-run. So the parallel property never runs on a pull request. The cost is stated plainly: the pull request no longer tests the recovery window at all, and finding 1 would have been a nightly finding, not a pull-request one.
 
 **How generation is fixed.** `proper:quickcheck/2` in 1.5.0 has no seed option; its seed defaults to the clock. It does not reseed a process whose `rand` state is already set, so seeding `rand` before the call pins generation. That was checked for this ADR (two runs seeded alike generated the same 50 command lists; a different seed generated different ones), and it is undocumented. `beamtalk_test_model` owns the mechanism and has a test that two pinned runs generate the same sequences, so a PropEr release that changes it fails that test and not a model. The fallback is a checked-in file of generated command lists, run with `proper_statem:run_commands/2`.
 
@@ -211,7 +216,7 @@ So at most about 35 of 206. A hand-written kill test is deleted only when two th
 
 **Shrinking is bounded on the pull request.** A failing property that is still shrinking when EUnit's 5 second timeout fires prints nothing. On a pull request the helper writes the unshrunk failing case before shrinking starts and passes `{max_shrinks, N}` with a small N. Full shrinking happens in the nightly run or locally, from the saved case.
 
-**The nightly run is not a second runner.** It is the model test modules, run one per fresh node by the script that already does that, with `BT_MODEL_CASES` and optionally `BT_MODEL_SEED` in the environment. Each model module carries one raised EUnit timeout for that mode, with its line in `scripts/ci/eunit-timeout-allowlist.txt`. The step is a row in `scripts/ci/ci-table.toml` and a `just test-models-soak` recipe, and has a 10 minute job timeout for all models together. At the measured rate, 20,000 parallel cases of the registry model take about a minute.
+**The nightly run is not a second runner.** It is the model test modules, run one per fresh node by the script that already does that, with `BT_MODEL_CASES` and optionally `BT_MODEL_SEED` in the environment. Each model module carries one raised EUnit timeout for that mode, with its line in `scripts/ci/eunit-timeout-allowlist.txt`. It is a `nightly.yml` job that calls a `.github/actions/beam-suite-*` action and a `just test-models-soak` recipe. It has no row in `scripts/ci/ci-table.toml`, which holds one row per `ci.yml` job. The 10 minute limit is on the soak step, not the job, because a nightly job builds for itself first. At the measured rate, 20,000 parallel cases of the registry model take about a minute.
 
 ### 5. Reproducing a failure
 
@@ -232,7 +237,7 @@ beamtalk_class_registry_model_tests: parallel property failed after 189 of 20000
   replay 200 times: just test-models-replay <that file>
 ```
 
-The nightly step uploads the file with the job's other artifacts. `beamtalk_test_model:replay/3` runs one saved case N times and reports how many failed. A sequential case fails every time or is not a counterexample. In the throwaway, a shrunk parallel counterexample failed 497 of 500 replays.
+The nightly job prints the term in its log, where `ci-triage.yml` can read it (that workflow reads logs and cannot download artifacts), and also uploads the file. `beamtalk_test_model:replay/3` runs one saved case N times and reports how many failed. A sequential case in the settled form fails every time or is not a counterexample; one with a kill in the nightly form may not, and is replayed like a parallel one. In the throwaway, a shrunk parallel counterexample failed 497 of 500 replays.
 
 **From counterexample to permanent test.** Before the fix merges, the counterexample becomes an example test in the core's own `_tests` module:
 
@@ -246,7 +251,7 @@ The pinned pull-request generation is not changed to make room for a fix.
 
 A model test that fails one run in fifty is one of four things. Which one is decided by replay and by the written contract, and never by re-running the job until it is green.
 
-1. **Replay** the saved counterexample 200 times on the commit that failed.
+1. **Replay** the saved counterexample 200 times on the commit that failed. Triage in CI does not do this (`ci-triage.yml` is triage only, with no reproduction); the replay and the classification are done by whoever takes the issue it files, with `just test-models-replay`.
 2. **Classify.**
 
 | Kind | How it is told | Action |
@@ -268,7 +273,7 @@ Modelled: the class registry and class row, and the edit executor with its job a
 
 | Area | Why not | What covers it |
 |---|---|---|
-| Actor message dispatch, mailboxes, futures, call timeouts | The state is the user's program; there is no small model of "an actor" | BUnit, and BT-6412's first Concuerror target |
+| Actor message dispatch, mailboxes, futures, call timeouts | The state is the user's program; there is no small model of "an actor" | BUnit. BT-6412 tried an actor's call with a timeout under Concuerror, and it failed the spike's stub gate |
 | Supervisors and `Supervisor` classes | OTP's supervisor is the mechanism, and it is OTP's to test | The existing supervisor tests, with their 23 kills |
 | Hot reload state migration (`beamtalk_hot_reload`, shape versions) | The result depends on user data and `code_change`; the model would be the feature | Its own tests, and ADR 0157's kill-during-reload gate test |
 | REPL sessions, the WebSocket handler, request jobs (ADR 0157 Part B) | A protocol with clients; the surface is the wire | `tests/repl-protocol`, the parity tests |
@@ -281,7 +286,17 @@ A third model is a new decision, made by amendment to this ADR with the same thr
 
 ### 8. Relationship to Concuerror
 
-BT-6412 is a spike on Concuerror for three short protocols. The two tools answer different questions.
+BT-6412 was a time-boxed spike on Concuerror for three short protocols, with a gate of about ten minutes of exploration and about 100 lines of stubs per target. It reported on 2026-12-18:
+
+| Target | Result |
+|---|---|
+| The job registry's interrupt racing a job that finishes by itself | Ran: about 3 seconds, 19 interleavings to the first error, about 50 lines of scaffolding. Found a real ordering bug (BT-6414, the verdict reaching the owner after the job's `'DOWN'`), since fixed. The test is in review behind a `just concuerror` recipe, off the pull-request path (pull request #6680) |
+| An actor's synchronous call with a timeout | Failed the gate: the real path goes through telemetry, class resolution, call-stack context and the error modules, more than 100 lines of stubs |
+| The install journal's write, kill and recover | Failed the gate: the recovery rule calls about eight modules (ChangeLog, loader support, activation, recheck, the code server). The journal bookkeeping alone was about 40 lines and is the trivial part |
+
+Concuerror was built from `parapluu/Concuerror` at `0cbd2fc` (June 2026, untagged) and ran on OTP 28.5; OTP 29 was not checked. One seam was needed: Concuerror rejects `process_info(Pid, parent)`, so the spike's build copies the module with that call swapped, and production code is untouched. The spike recommends Concuerror as a local-only tool for small message protocols, not nightly yet, and filed four more such protocols as follow-ups (BT-6415 to BT-6418: the bounded-wait stop, test-run stops, the ETS heir handoff, `beamtalk_local_pg`).
+
+The two tools answer different questions.
 
 | | PropEr state machines (this ADR) | Concuerror (BT-6412) |
 |---|---|---|
@@ -291,11 +306,11 @@ BT-6412 is a spike on Concuerror for three short protocols. The two tools answer
 | Finds | Wrong answers after unusual sequences, and races wide enough to hit by sampling | Races of any width in a small protocol, with the exact interleaving |
 | Says "no bug" | Never | Yes, for that test and that bound |
 
-**The division.** The models own the two cores end to end. Concuerror owns protocols of at most four processes that can be isolated with few stubs. BT-6412's second target, the install journal, sits inside the executor core: Concuerror checks the journal's write, kill and recover rule exhaustively, and executor layer 2 treats the journal as a part of the job and checks only that the image and the stored source agree after a job is killed at each marker.
+**The division.** The models own the two cores end to end. Concuerror owns message protocols of at most four processes that can be isolated with few stubs, which the spike showed means protocols whose processes mostly talk to each other: the job interrupt and the BT-6415 to BT-6418 list. The spike's result moves one thing onto the models. The install journal failed the gate, so nothing checks its write, kill and recover rule exhaustively; executor layer 2's enumerated job kills (a kill at each of the six markers, for each kind of edit) and the two existing kill-point tests are its coverage. That makes the enumerated kills part of layer 2's first version, not an extension.
 
-**The hand-off.** A parallel counterexample that replays rarely (under 1 in 20) and involves at most four processes and no port is a candidate Concuerror test: PropEr found that a race exists, and Concuerror can give the interleaving. A Concuerror finding becomes an example test under decision 5, the same as a PropEr one.
+**The hand-off.** A parallel counterexample that replays rarely (under 1 in 20) and involves at most four processes, no port and no call into the class registry or the compiler is a candidate Concuerror test: PropEr found that a race exists, and Concuerror can give the interleaving. The spike's experience is that most registry races will not qualify, because a class process calls into ETS, the code server and the class supervisor. A Concuerror finding becomes an example test under decision 5, the same as a PropEr one.
 
-Concuerror's README states OTP 20.3 to 23.3 and its last hex release is from 2020. Whether it runs on OTP 28 is BT-6412's to find out. This ADR does not depend on it.
+Concuerror's README states OTP 20.3 to 23.3 and its last hex release is from 2020, but a build from its default branch ran on OTP 28.5 in the spike. Concuerror is a local tool built from a pinned commit, not a rebar dependency, and this ADR does not depend on it.
 
 ### 9. Staging
 
@@ -303,9 +318,9 @@ The evidence supports the registry model. It does not yet support the rest, so t
 
 | Stage | What | Starts when |
 |---|---|---|
-| **1** | PropEr and `beamtalk_test_model`. The registry model: both properties nightly from the day it lands; the sequential property on the pull request once findings 1 and 5 of the Evidence are fixed or decided and the nightly run has been green for ten nights | Acceptance, and the answer to open question 1 |
+| **1** | PropEr and `beamtalk_test_model`. The registry model: both properties nightly from the day it lands; the sequential property on the pull request once finding 1 of the Evidence is fixed or decided and the nightly run, both properties, has been green for ten nights | Acceptance, and the answer to open question 1 |
 | **2** | Executor layer 1, nightly; on the pull request (sequential) by the same rule | Stage 1's nightly run has produced findings and each is classified. If it has produced none in thirty nights, this ADR is revisited before more is built |
-| **3** | Executor layer 2 with the enumerated job kills; the decision on the interleaving corpus; the kill-test review of decision 3; the Concuerror hand-off of decision 8 | Stage 2 is on the pull request, and BT-6412 has reported |
+| **3** | Executor layer 2 with the enumerated job kills; the decision on the interleaving corpus; the kill-test review of decision 3; the Concuerror hand-off of decision 8 | Stage 2 is on the pull request, and the `just concuerror` recipe of BT-6412 is merged |
 
 A model cannot merge into the pull-request run while it fails on `main`. The registry model as the throwaway had it does fail on `main`, on finding 1. So the order inside stage 1 is: the model lands nightly-only and red, the findings are fixed or decided, the model goes green, and then its sequential property joins the pull request.
 
@@ -345,16 +360,16 @@ A failing run costs more than a passing one, because of shrinking and of calls t
 | 2 | 95 sequential cases | `define(A, _)`, `kill(A)`, `define(A, _)` | **Model bug.** The model said a second `define` of a crashed class answers "already there". The runtime starts it fresh, which is what `start_or_update/2` relies on. The command became register-or-update |
 | 3 | 23 parallel cases | `define(C, _)`, then `kill(C)` beside `kill(C)` | **Model bug.** Two killers both found the process alive. The kill's answer is not part of the contract |
 | 4 | 189 parallel cases | `kill(B)` beside `define(B, _)` | **Contract gap.** `start/2` answered `{error, killed}`: the kill landed inside `init/1`. A separate probe killed a starting class 300 times; all 300 died before the row was published and left nothing behind. A kill later in `init/1`, after the row is published and before `beamtalk_class_monitor:watch/2`, was not reached and is not ruled out |
-| 5 | under 300 parallel cases (count not recorded) | `define(B, _)`, then `kill(B)` beside `remove(B)`, `redefine(B, _)` | **Runtime finding, seen through the wrapper only.** A stop that loses a race with a crash exits, and the monitor restarts the class: the removal did not happen. `removeFromSystem` calls `gen_server:stop/1` bare at the same point (`beamtalk_behaviour_intrinsics.erl`, the class removal). Not reproduced through `removeFromSystem` itself |
-| 6 | under 300 parallel cases (count not recorded) | `kill(B)`, `methods(B)` beside `remove(B)` | **Contract gap.** `methods/1` exits `noproc` for a pid whose class was removed. The function's documentation says so |
+| 5 | under 300 parallel cases (count not recorded) | `define(B, _)`, then `kill(B)` beside `remove(B)`, `redefine(B, _)` | **Model bug: the wrapper did not remove the way the runtime does.** The throwaway's `remove` called `gen_server:stop/1` on a watched class. A stop that loses a race with a crash exits, and the monitor restarts the class, so the removal did not happen. The runtime's own removal calls `beamtalk_class_monitor:unwatch/1` before the stop for exactly this reason (`beamtalk_behaviour_intrinsics.erl`, the class removal), and `beamtalk_test_class_teardown:stop_class_process/1` does the same in tests (BT-3810). What is left for the real path is narrower and was not reproduced: the stop there is still a bare `gen_server:stop/1`, which exits if the class dies between the unwatch and the stop |
+| 6 | under 300 parallel cases (count not recorded) | `kill(B)`, `methods(B)` beside `remove(B)` | **Contract gap.** `methods/1` exits `noproc` for a pid whose class was removed. `beamtalk_object_class_read:instance_methods_safe/1`, which `methods/1` calls, documents the exit |
 | 7 | between 2,700 and 3,000 parallel cases in one series of runs, and 3,959 in another | `define(B, _)`, then `define(B, _)` beside three `kill(B)` | Finding 1 again, past the two retries the wrapper had been given. This counterexample failed 497 of 500 replays |
 
 Also one scaffolding bug (the `remove` wrapper did not expect the exit shape of a stop that was killed).
 
 **What the numbers say.**
 
-- Two runtime findings in a core that had two audits and two bug-fix issues in the same fortnight, from 290 lines and about a second of machine time each. Neither is severe: both need a crash at the same moment as a reload or a removal. Both are the kind the issue describes, a window nobody wrote a test for.
-- Four of the seven failures were the model or the contract, not the runtime. That ratio is the real cost of a model, and it is paid mostly in the first days. It is also the product: after it, the model is a written statement of what each call answers after a crash, which the runtime did not have.
+- One runtime finding (finding 1, seen twice) in a core that had two audits and two bug-fix issues in the same fortnight, from 290 lines and about a second of machine time. It is not severe: it needs a crash at the same moment as a reload. It is the kind the issue describes, a window nobody wrote a test for.
+- Five of the seven failures were the model or the contract, not the runtime. One of them (finding 5) was the model removing a class in a way the runtime deliberately does not, which is the wrapper-fidelity risk of decision 2 in its plainest form. That ratio is the real cost of a model, and it is paid mostly in the first days. It is also the product: after it, the model is a written statement of what each call answers after a crash, which the runtime did not have.
 - Sequential cases with a kill command found the first bug. The parallel property was needed for findings 3 to 7.
 - Shrinking worked: 27 sequential commands to 3, and a parallel case of 20 commands to 3.
 - Sampling is slow at narrow races. Finding 7's sequence was generated once in about 3,000 cases, and then failed almost every replay. A 100-case run would not have found it; a nightly run of 20,000 would, most nights.
@@ -363,7 +378,7 @@ Also one scaffolding bug (the `remove` wrapper did not expect the exit shape of 
 
 - It did not drive `beamtalk_behaviour_intrinsics`, so it could not have found BT-6234. The extensions in decision 2 are for that.
 - It was not run against the commits before the BT-6250 and BT-6234 fixes. Whether the model would have found those two bugs is not known. The implementation's first gate is that check.
-- It was not run on OTP 29, on a CI runner, under cover, or inside an EUnit node group beside other modules. It changed the node's log level and left the restart limit lifted, which the fixture rules of decision 2 do not allow.
+- It was not run on OTP 29, on a CI runner, under cover, or inside an EUnit node group beside other modules. It started its own class monitor with the restart limit lifted and silenced the logger for the whole run; the fixture rules of decision 2 allow neither, and the per-case reset they require instead was not measured.
 - It never pinned generation. The seeding mechanism of decision 4 was checked separately, on generation only.
 - No edit executor model was built. Its cost is estimated from ADR 0157's measurements, not measured.
 
@@ -377,7 +392,7 @@ Also one scaffolding bug (the `remove` wrapper did not expect the exit shape of 
 
 **Elixir.** `StreamData` (Apache-2.0, maintained) has generators and shrinking and no state machines. `PropCheck` wraps PropEr and inherits its licence. Neither adds anything for an Erlang test suite.
 
-**Concuerror.** Stateless model checking of Erlang programs (BSD-2-Clause). See decision 8.
+**Concuerror.** Stateless model checking of Erlang programs (BSD-2-Clause). Tried in this repository by BT-6412; see decision 8.
 
 **Pharo and Squeak.** No maintained property-based or model-based testing library was found; SUnit example tests are the practice. Beamtalk's BUnit follows SUnit. Nothing to adopt, and this ADR adds nothing at the Beamtalk language level.
 
@@ -410,9 +425,9 @@ The cohorts are the people this ADR affects (see User Impact): a contributor, a 
 ### Keep hand-written example tests only
 
 - **Contributor:** "Every test in the suite has a name that says what it checks and fails at a line. A model test fails with a term I have to decode, in code I did not touch."
-- **BEAM veteran:** "The two real findings need a crash in a microsecond window. OTP systems survive those by restarting. The hours are better spent on the supervision tree."
+- **BEAM veteran:** "The one real finding needs a crash in a microsecond window. OTP systems survive those by restarting. The hours are better spent on the supervision tree."
 - **Operator:** "Nothing here changes what ships. The 206 kill tests already cover the crashes that have happened."
-- **Maintainer:** "Four of seven failures were the model. That is a second codebase to keep correct, written against a runtime that is still changing weekly."
+- **Maintainer:** "Five of seven failures were the model or the contract. That is a second codebase to keep correct, written against a runtime that is still changing weekly."
 
 ### Write the generator in the repository, with no dependency
 
@@ -423,7 +438,7 @@ The cohorts are the people this ADR affects (see User Impact): a contributor, a 
 ### Concuerror only
 
 - **BEAM veteran:** "Sampling found finding 7 once in 3,000 cases. Concuerror would find it in the first run of a four-process test, with the interleaving printed, and can say when there is no race left."
-- **Contributor:** "A failing interleaving is exactly reproducible. No replay rate, no flake policy."
+- **Contributor:** "A failing interleaving is exactly reproducible. No replay rate, no flake policy. And it has a record here: BT-6412 found BT-6414 in three seconds with 50 lines of scaffolding."
 
 ### Nightly only, nothing on the pull request
 
@@ -434,7 +449,7 @@ The cohorts are the people this ADR affects (see User Impact): a contributor, a 
 
 - The strongest objection is the maintainer's: a model is a second statement of the contract, and it is wrong about as often as the runtime in its first days. The answer given here is that the runtime had no first statement for "what does this call answer during a restart", and the model's wrong guesses were how the answer got written down. That holds only if the model stays small. Decision 7's limit and the three-names, three-selectors pool are what keep it small.
 - In-house against PropEr is a real choice, and the licence could force it. What PropEr gives that the 571-line corpus does not is shrinking and the linearizability check. Shrinking took finding 1 from 27 commands to 3. Both are a few hundred lines each to write and harder than that to get right.
-- Concuerror and sampling disagree about narrow races, and Concuerror is right about them. It cannot run the real class registry (ETS tables with an heir, a supervisor, the code server), which is where findings 1 and 5 were.
+- Concuerror and sampling disagree about narrow races, and Concuerror is right about them. It cannot run the real class registry (ETS tables with an heir, a supervisor, the code server), which is where finding 1 was, and BT-6412 showed the same for the install journal. The two tools found one real bug each on the same day, in different places, which is the division of decision 8 rather than a contest.
 - Nightly-only loses one thing: the model rots. A contract change that breaks the model would be found the next morning by someone else. The decision takes the half of this argument that holds: the parallel property is nightly-only, and the deterministic sequential one stays on the pull request to catch the rot.
 
 ## Alternatives Considered
@@ -459,7 +474,7 @@ Rejected as the first choice: it has no shrinking and no per-step check, so a fa
 
 ### Concuerror for the two cores
 
-Rejected for these cores, kept for small protocols (decision 8): the registry and the executor rest on ETS tables shared with an heir process, the code server and, for the executor, a port. Concuerror cannot instrument NIF-backed modules and BT-6412's own gate stops at about 100 lines of stubs. Its stated OTP support ends at 23.3.
+Rejected for these cores, kept for small protocols (decision 8): the registry and the executor rest on ETS tables shared with an heir process, the code server and, for the executor, a port. Concuerror cannot instrument NIF-backed modules. BT-6412 measured this rather than predicting it: the install journal, the smallest piece of the executor core, failed the spike's 100-line stub gate because its recovery rule calls about eight modules, while the job interrupt, a protocol of a few processes messaging each other, ran in 3 seconds with 50 lines and found a bug.
 
 ### `rebar3_proper` and a separate `prop_*` suite
 
@@ -468,6 +483,10 @@ The conventional layout: properties in `test/prop_*.erl`, run by `rebar3 proper`
 ### A random seed on every pull request
 
 More sequences explored per day, for free, and no reliance on pinning PropEr's generator. Rejected: a pull request would fail on a sequence unrelated to its diff, and the person least able to classify the failure would be holding it. The nightly run explores; the pull request guards.
+
+### Checked-in command sequences as the pull-request form
+
+Generate a set of command lists once, check the file in, and have the pull request run exactly those with `proper_statem:run_commands/2`; regenerate on purpose. It is deterministic by construction, readable in a diff, and relies on nothing undocumented in PropEr. Not chosen as the first form, and kept as the stated fallback of decision 4: a checked-in list does not exercise a new command until someone regenerates it, and a regeneration is a large diff nobody reviews. It becomes the form if the pinning guard test ever fails, or if pinned generation proves to shift for a reason outside the generator (any use of `rand` in the test process between cases moves every later case). Open question 10.
 
 ### Fault injection as a separate property
 
@@ -499,13 +518,14 @@ Run the parallel property under `erl +T 9`, or with `erlang:yield/0` injected at
 - A parallel failure cannot be replayed exactly. Triage costs a replay loop and a classification, and some failures will not replay at all.
 - Parallel findings arrive the morning after the change that caused them, for whoever is looking, and not on the pull request that caused them.
 - Narrow races are found slowly: once in thousands of cases for one of the findings.
-- Fixed generation rests on undocumented PropEr behaviour, guarded by one test.
+- Fixed generation rests on undocumented PropEr behaviour, guarded by one test, and every sequence changes when the generator does.
+- The pull request does not test the recovery window. A race there is found the next morning.
 - Whatever joins EUnit runs in every EUnit job: both pull-request runs, three nightly orders, the OTP window, Windows and cover.
 - PropEr's last hex release predates OTP 29. If it does not build cleanly there, the dependency is a git ref and not a hex version.
 - The staging is slow on purpose. The executor, which is the core ADR 0157 was written for, gets no model until the registry model has shown its worth.
 
 ### Neutral
-- No production code changes. The two runtime findings are bugs to file and fix on their own.
+- No production code changes. Finding 1 is a bug to file and fix on its own.
 - No hand-written test is deleted by this ADR. At most about 35 kill tests become candidates in stage 3, each by its own proof. The interleaving corpus stays unless stage 3 replaces it.
 - EUnit stays the default layer for a runtime test. ADR 0159's layer table gains no row; a model is an EUnit test.
 - The per-class process is assumed, not questioned.
@@ -516,17 +536,17 @@ Staged as decision 9 says; each phase is shippable alone. `/plan-adr` cuts the i
 
 | Stage | # | Phase | Effort | Components | Gate |
 |---|---|---|---|---|---|
-| 1 | 0 | **Settle open question 1** (licence). File findings 1 and 5 as issues: the two exits as bugs, the "no such class" answer as a contract question | S | none | a recorded answer |
-| 1 | 1 | **Dependency and helper.** PropEr in the `test` profile; `beamtalk_test_model` (`check/2`, `replay/3`, pinned generation and its own test, bounded shrinking, the counterexample file); the nightly step, its `ci-table.toml` row and `just test-models-soak` / `just test-models-replay` | M | `runtime/rebar.config`, `beamtalk_test_support`, `Justfile`, `scripts/ci/ci-table.toml`, `nightly.yml`, `ci-triage.yml` | builds without warnings on every OTP in the window (the `rebar.config` change runs the window on that pull request); the Windows `rebar3 eunit` leg passes |
+| 1 | 0 | **Settle open question 1** (licence). File finding 1 as issues: the two exits as a bug, the "no such class" answer as a contract question | S | none | a recorded answer |
+| 1 | 1 | **Dependency and helper.** PropEr in the `test` profile; `beamtalk_test_model` (`check/2`, `replay/3`, pinned generation and its own test, bounded shrinking, the counterexample file); the nightly job, its `beam-suite` action and `just test-models-soak` / `just test-models-replay` | M | `runtime/rebar.config`, `beamtalk_test_support`, `Justfile`, `.github/actions`, `nightly.yml` | builds without warnings on every OTP in the window (the `rebar.config` change runs the window on that pull request); the Windows `rebar3 eunit` leg passes |
 | 1 | 2 | **Registry model**, nightly only, with the by-name readers and the fixture rules of decision 2 | M | `runtime/apps/beamtalk_runtime/test` | the model fails on the parent commits of the BT-6250 and BT-6234 fixes, and on finding 1 on `main`; passes `just test-isolation alone`, `reverse` and `random` beside the other modules |
-| 1 | 3 | **Fix or decide findings 1 and 5**, each with its example test (decision 5). Then the sequential property joins the pull request | S to M | `beamtalk_object_class`, `beamtalk_class_builder`, `beamtalk_behaviour_intrinsics` | ten green nights; 100 sequential cases under 1 s under `rebar3 eunit` with cover on a CI runner. One night with `erl +T 9` and one without, compared |
+| 1 | 3 | **Fix or decide finding 1**, with its example test (decision 5). Then the sequential property joins the pull request | S to M | `beamtalk_object_class`, `beamtalk_class_builder` | ten green nights; 100 sequential cases under 1 s under `rebar3 eunit` with cover on a CI runner. One night with `erl +T 9` and one without, compared |
 | 2 | 4 | **Executor layer 1** (queue, stub edits), nightly, then the pull request by the same rule. Includes the short restart-gap wait as an argument or application variable | M | `runtime/apps/beamtalk_workspace/test`, `beamtalk_workspace_edit_executor` | fails when the submitter-monitor drop is removed and when `no_wait` is made to queue |
 | 3 | 5 | **Executor layer 2** (real edits) and the enumerated job kills | L | the same | covers the corpus's five checks; fails with the journal's roll-forward disabled; its measured cost decides whether the corpus is replaced or kept as the pull-request guard |
 | 3 | 6 | **Kill-test review.** For each candidate in decision 3's table: delete with the two proofs, or keep with a one-line reason | M | the seven test modules named there | none; the count deleted is reported |
 
 Documentation: `docs/development/testing-strategy.md` gains a section on model tests (what a model is, the four kinds of failure, the replay command). `AGENTS.md` gains one rule line: a model failure is classified, never re-run.
 
-**Single sources of truth.** `beamtalk_test_model` is the only caller of PropEr and the only reader of `BT_MODEL_CASES` and `BT_MODEL_SEED`. Models wait with `beamtalk_test_wait`, start and stop classes with `beamtalk_test_class`, kill with `beamtalk_test_proc:kill_and_wait/1`, build stub modules with `beamtalk_test_module`, set application variables with `beamtalk_test_boot:with_app_env/4` and quiet the log with `beamtalk_test_log:quietly/1`. They add no helper for any of those. The nightly run uses `eunit-isolation.escript`; there is no second runner. Nothing crosses the Rust and Erlang boundary.
+**Single sources of truth.** `beamtalk_test_model` is the only caller of PropEr and the only reader of `BT_MODEL_CASES` and `BT_MODEL_SEED`. Models wait with `beamtalk_test_wait`, start and stop classes with `beamtalk_test_class`, kill with `beamtalk_test_proc:kill_and_wait/1`, remove classes in teardown with `beamtalk_test_class_teardown:stop_class_process/1`, build stub modules with `beamtalk_test_module`, set application variables with `beamtalk_test_boot:with_app_env/4` (the executor's restart-gap wait) and quiet the log with `beamtalk_test_log:quietly/1`. They add no helper for any of those. The nightly run uses `eunit-isolation.escript`; there is no second runner. Nothing crosses the Rust and Erlang boundary.
 
 ### Open questions
 
@@ -541,6 +561,7 @@ Each has a recommendation. Questions 1 and 2 are decisions; the rest are settled
 7. **Does `+T` widen the races enough to matter?** Not tried. *Recommendation:* the two nights of phase 3, compared on cases-to-first-failure. Adopt the flag for the nightly run only if it is at least twice as fast.
 8. **How large is the nightly run?** 20,000 cases per property is a starting figure from one machine. *Recommendation:* set it after ten nights so that the step takes about five minutes, half its timeout.
 9. **May an edit overlap a class process that held the executor's slot when the executor died?** The executor's documentation says it can. *Recommendation:* decide it as a contract question before phase 4 asserts anything about it; layer 1 excludes the sequence until then.
+10. **Pinned generation or checked-in sequences on the pull request?** Both are deterministic; the first follows the generator, the second is independent of PropEr's internals. *Recommendation:* pinned generation, with the guard test, and the switch to checked-in sequences on the first failure of that guard or the first pull-request failure traced to shifted generation.
 
 ## Migration Path
 
@@ -549,7 +570,7 @@ No user-visible behaviour changes and no user code migrates.
 Inside the test suite there is one possible migration, in stage 3: if executor layer 2 is fast enough for the pull request, `beamtalk_workspace_edit_interleaving_tests` is replaced by it, its `BT_CORPUS_SEEDS` and `BT_CORPUS_SEED` variables are replaced by `BT_MODEL_CASES` and `BT_MODEL_SEED`, and its line in `scripts/ci/eunit-timeout-allowlist.txt` is removed in the same change. Until then, and otherwise, the corpus stays as it is.
 
 ## References
-- Related issues: BT-6411 (this ADR), BT-6412 (Concuerror spike), BT-6413 (coverage per runtime module), BT-6234, BT-6250, BT-5923 (the bugs in the Context), BT-5957 (the interleaving corpus), BT-5938 (class row atomic writes), BT-6052 and BT-6066 (test hygiene), BT-6071 (ADR 0159 epic), BT-6232 (runtime complexity audit)
+- Related issues: BT-6411 (this ADR), BT-6412 (Concuerror spike, report of 2026-12-18), BT-6414 (the race the spike found), BT-6415 to BT-6418 (Concuerror follow-ups), pull request #6680 (`just concuerror`), BT-6413 (coverage per runtime module), BT-6234, BT-6250, BT-5923 (the bugs in the Context), BT-5957 (the interleaving corpus), BT-5938 (class row atomic writes), BT-6052 and BT-6066 (test hygiene), BT-6071 (ADR 0159 epic), BT-6232 (runtime complexity audit)
 - Related ADRs: [ADR 0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) (edit executor), [ADR 0158](0158-class-row-as-single-store-for-class-facts.md) (class row), [ADR 0159](0159-how-tests-are-built-split-and-run.md) (how tests are built and run, budgets), [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md) (the state-threading verifier the corpus tier runs), [ADR 0154](0154-uat-external-acceptance-gate-for-full-environments.md) (UAT)
 - Documentation: `docs/development/testing-strategy.md`, `docs/development/architecture-principles.md` (dependency rule)
 - PropEr: <https://github.com/proper-testing/proper>, <https://hex.pm/packages/proper>, `proper_statem`: <https://proper.hexdocs.pm/proper_statem.html>
