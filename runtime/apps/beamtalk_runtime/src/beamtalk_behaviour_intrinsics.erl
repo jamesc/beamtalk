@@ -1434,7 +1434,7 @@ remove_from_system_locked(ClassName, Author) ->
                             stop_class_actors(ActorPids),
                             %% Stop the class gen_server
                             %% (terminate/2 in beamtalk_object_class removes ETS entry and pg group)
-                            gen_server:stop(ClassPid),
+                            ok = stop_class_gen_server(ClassPid),
                             %% Fully unload the BEAM module.
                             %% soft_purge removes any old-slot code from a prior reload.
                             %% delete moves current code to the old slot.
@@ -2183,6 +2183,28 @@ marked actors are killed whether or not an actor list is running.
 -spec stop_class_actors([pid()]) -> ok.
 stop_class_actors(ActorPids) ->
     lists:foreach(fun kill_and_wait/1, ActorPids).
+
+-doc """
+Stop the class gen_server, tolerating a class process that is already dead.
+
+The class monitor is unwatched before this runs, so nothing restarts a class
+that dies in the window between the unwatch and this stop. A bare
+`gen_server:stop/1` would then exit `noproc` (or with the crash reason, if the
+process dies mid-stop) into the caller of `removeFromSystem`. The class is gone
+either way, so a dead process answers `ok`; an exit from a process that is
+still alive is a real failure and is re-raised.
+""".
+-spec stop_class_gen_server(pid()) -> ok.
+stop_class_gen_server(ClassPid) ->
+    try
+        gen_server:stop(ClassPid)
+    catch
+        exit:Reason:Stacktrace ->
+            case is_process_alive(ClassPid) of
+                false -> ok;
+                true -> erlang:raise(exit, Reason, Stacktrace)
+            end
+    end.
 
 -spec kill_and_wait(pid()) -> ok.
 kill_and_wait(Pid) ->

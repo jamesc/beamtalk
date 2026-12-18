@@ -977,6 +977,44 @@ class_remove_from_system_waits_for_busy_class_test_() ->
             end)}
     ]}.
 
+%%% --- classRemoveFromSystemByName/1 — class dies between unwatch and stop (BT-6420) ---
+%%% The class monitor is unwatched, then the class process is stopped. A class
+%%% that dies in that window must not make the stop exit `noproc` into the
+%%% caller: the class is gone either way. meck (passthrough) on
+%%% beamtalk_class_monitor:unwatch/1 kills the class right after the real
+%%% unwatch, which lands the kill exactly in the window.
+
+class_remove_from_system_class_dies_after_unwatch_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {timeout, 30,
+            ?_test(begin
+                {_ClassObj, Pid} = register_class('BT6420DiesAfterUnwatch', #{}, #{}),
+                beamtalk_test_class:with_class(Pid, fun() ->
+                    ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
+                    try
+                        meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
+                            ok = meck:passthrough([Name]),
+                            exit(Pid, kill),
+                            ok = beamtalk_test_wait:dead(Pid, 1000)
+                        end),
+                        ?assertEqual(
+                            nil,
+                            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
+                                'BT6420DiesAfterUnwatch'
+                            )
+                        )
+                    after
+                        meck:unload(beamtalk_class_monitor)
+                    end,
+                    ?assertEqual(
+                        undefined,
+                        beamtalk_class_registry:whereis_class('BT6420DiesAfterUnwatch')
+                    ),
+                    ?assertNot(is_process_alive(Pid))
+                end)
+            end)}
+    ]}.
+
 %%% --- classRemoveFromSystem/1 — dynamic (ClassBuilder) class, no BEAM module ---
 %%% BT-3895: a dynamic class has no loaded module behind it, so code:delete
 %%% answers false. That is not an unload failure; removal must succeed and
