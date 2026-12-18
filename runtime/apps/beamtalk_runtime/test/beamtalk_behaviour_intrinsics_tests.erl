@@ -1365,7 +1365,7 @@ compile_source_non_binary_raises_type_error_test_() ->
         end),
         %% A binary body that cannot be compiled (syntactic garbage) drives the full
         %% do_compile_source/4 path: current_author_context/0 (default repl/human),
-        %% the erlang:apply into beamtalk_repl_eval:compile_method/6, and the
+        %% the erlang:apply into beamtalk_repl_eval:compile_method/7, and the
         %% {error, #beamtalk_error{}} re-raise (BT-5882: compile_error, not compile_failed).
         ?_test(begin
             {ClassObj, Pid} = register_class('BTCompileSrcInvalid', #{}, #{}),

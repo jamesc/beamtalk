@@ -139,7 +139,12 @@ fn compute_diagnostic_summary_clean_file() {
 fn try_method_expr_compiles_ephemeral_patch() {
     // `try_method` → `aClass tryCompile: #selector source: body`.
     assert_eq!(
-        try_method_expr("Counter", "doubled", "^ self value * 2"),
+        try_method_expr(
+            "Counter",
+            "doubled",
+            "^ self value * 2",
+            MethodSide::Instance
+        ),
         "Counter tryCompile: #doubled source: \"^ self value * 2\"",
     );
 }

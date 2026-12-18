@@ -624,12 +624,14 @@ impl ReplClient {
         class: &str,
         selector: &str,
         source: &str,
+        class_side: bool,
     ) -> Result<ReplResponse, String> {
-        self.send_with_timeout(
-            &RequestBuilder::save_method_by(class, selector, source, MCP_SAVE_METHOD_AUTHOR),
-            eval_io_timeout(),
-        )
-        .await
+        let mut request =
+            RequestBuilder::save_method_by(class, selector, source, MCP_SAVE_METHOD_AUTHOR);
+        if class_side {
+            request = RequestBuilder::on_class_side(request);
+        }
+        self.send_with_timeout(&request, eval_io_timeout()).await
     }
 
     /// Send a `save-class` operation: create a class from source at a path

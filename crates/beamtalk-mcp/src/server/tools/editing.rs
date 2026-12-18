@@ -23,7 +23,7 @@ use beamtalk_core::unparse::escape_string_literal;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
 use crate::server::params::{
-    PrecheckMethodParams, ReloadClassParams, RemoveClassParams, RemoveMethodParams,
+    MethodSide, PrecheckMethodParams, ReloadClassParams, RemoveClassParams, RemoveMethodParams,
     RenameClassParams, RenameMethodParams, SaveClassParams, SaveMethodParams, TryMethodParams,
 };
 use crate::server::{
@@ -32,10 +32,16 @@ use crate::server::{
 
 /// Build the Beamtalk expression for the `try_method` MCP tool — ephemeral
 /// patch path (ADR 0082 Phase 3). Selector is the bare form (no leading `#`).
-pub(crate) fn try_method_expr(class: &str, selector: &str, body: &str) -> String {
+/// A class-side patch is sent to the metaclass
+/// (`Counter class tryCompile: ...`, BT-5165).
+pub(crate) fn try_method_expr(class: &str, selector: &str, body: &str, side: MethodSide) -> String {
+    let receiver = match side {
+        MethodSide::Instance => class.to_string(),
+        MethodSide::Class => format!("{class} class"),
+    };
     format!(
         "{} tryCompile: #{} source: \"{}\"",
-        class,
+        receiver,
         selector,
         escape_string_literal(body),
     )
@@ -93,7 +99,7 @@ impl BeamtalkMcp {
     /// in memory and appends a durable `ChangeLog` entry that can be written to
     /// disk by a subsequent `flush`.
     #[tool(
-        description = "Durably install a method on a Beamtalk class. The method patch installs in memory and appends a durable ChangeLog entry that 'flush' will later write to disk (when the class is backed by an in-project .bt file). The 'body' argument is the source on the right-hand side of '=>' and is passed as a String value — no escaping or quoting required from the caller. Use 'try_method' for ephemeral spikes you may discard. (ADR 0082 Phase 3, BT-2288.)",
+        description = "Durably install a method on a Beamtalk class. The method patch installs in memory and appends a durable ChangeLog entry that 'flush' will later write to disk (when the class is backed by an in-project .bt file). The 'body' argument is the source on the right-hand side of '=>' and is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). Use 'try_method' for ephemeral spikes you may discard. (ADR 0082 Phase 3, BT-2288.)",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn save_method(
@@ -120,7 +126,12 @@ impl BeamtalkMcp {
         // is the same implementation the LiveView method editor dispatches.
         let response = self
             .client
-            .save_method(&params.class, selector, &params.body)
+            .save_method(
+                &params.class,
+                selector,
+                &params.body,
+                params.side == Some(MethodSide::Class),
+            )
             .await
             .internal_err()?;
 
@@ -148,7 +159,7 @@ impl BeamtalkMcp {
     /// auto-prunes on workspace restart. Promote a successful spike by calling
     /// `save_method` with the same source.
     #[tool(
-        description = "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. The 'body' argument is the source on the right-hand side of '=>' and is passed as a String value — no escaping or quoting required from the caller. (ADR 0082 Phase 3, BT-2288.)",
+        description = "Ephemerally install a method on a Beamtalk class for exploration. Installs in memory and logs an ephemeral ChangeLog entry that 'flush' skips and auto-prunes on workspace restart. Use this for spike fixes you may discard; promote a successful spike by calling 'save_method' with the same body to upgrade the intent to durable. The 'body' argument is the source on the right-hand side of '=>' and is passed as a String value — no escaping or quoting required from the caller. Pass side \"class\" to install a class-side method (default \"instance\"). (ADR 0082 Phase 3, BT-2288.)",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     pub(crate) async fn try_method(
@@ -171,7 +182,12 @@ impl BeamtalkMcp {
         );
 
         // `aClass tryCompile: #selector source: "body"`.
-        let expr = try_method_expr(&params.class, selector, &params.body);
+        let expr = try_method_expr(
+            &params.class,
+            selector,
+            &params.body,
+            params.side.unwrap_or_default(),
+        );
         let response = self
             .client
             .evaluate_with_options(&expr, false)

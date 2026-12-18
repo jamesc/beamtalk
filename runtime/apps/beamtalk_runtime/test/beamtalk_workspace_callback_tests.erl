@@ -26,7 +26,7 @@ wrapper fails the test.
 -export([
     reload_class_file/2,
     eval_with_self/2,
-    compile_method/6,
+    compile_method/7,
     precheck_method/4,
     remove_method/4,
     emit_remove_change_entry/5,
@@ -43,7 +43,7 @@ wrapper fails the test.
 
 reload_class_file(P, C) -> {echo, reload_class_file, [P, C]}.
 eval_with_self(S, Src) -> {echo, eval_with_self, [S, Src]}.
-compile_method(A, B, C, D, E, F) -> {echo, compile_method, [A, B, C, D, E, F]}.
+compile_method(A, B, C, D, E, F, G) -> {echo, compile_method, [A, B, C, D, E, F, G]}.
 precheck_method(A, B, C, D) -> {echo, precheck_method, [A, B, C, D]}.
 remove_method(A, B, C, D) -> {echo, remove_method, [A, B, C, D]}.
 emit_remove_change_entry(A, B, C, D, E) -> {echo, emit_remove_change_entry, [A, B, C, D, E]}.
@@ -66,7 +66,7 @@ calls() ->
     [
         {reload_class_file, ["a.bt", 'Foo']},
         {eval_with_self, [self, <<"1">>]},
-        {compile_method, [<<"Foo">>, bar, <<"src">>, durable, <<"a">>, human]},
+        {compile_method, [<<"Foo">>, bar, <<"src">>, durable, <<"a">>, human, class]},
         {precheck_method, [<<"Foo">>, bar, <<"src">>, instance]},
         {remove_method, [<<"Foo">>, bar, class, allow_stdlib]},
         {emit_remove_change_entry, [<<"Foo">>, bar, instance, <<"a">>, agent]},

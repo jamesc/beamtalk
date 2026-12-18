@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-5165: `compile:source:` / `tryCompile:source:` sent to a metaclass install a
+// class-side method (the side follows the receiver, as `removeSelector:` does).
+// Sent to the class itself they still install instance-side. Requires E2E
+// because the install path only runs in a live workspace.
+
+Value subclass: ClsSideCompile
+  class greeting => "before"
+// => "ClsSideCompile"
+
+ClsSideCompile >> label => "instance"
+// => _
+
+ClsSideCompile greeting
+// => "before"
+
+// Durable, class-side: install through the metaclass receiver.
+ClsSideCompile class compile: #greeting source: "greeting => \"after\""
+// => _
+
+ClsSideCompile greeting
+// => "after"
+
+// The instance side is unchanged.
+ClsSideCompile new label
+// => "instance"
+
+// A brand-new class-side selector via tryCompile:source: (ephemeral).
+ClsSideCompile class tryCompile: #answer source: "answer => 42"
+// => _
+
+ClsSideCompile answer
+// => 42
+
+// Neither selector leaked onto the instance side.
+ClsSideCompile new respondsTo: #answer
+// => false
+
+ClsSideCompile new respondsTo: #greeting
+// => false
+
+// The ChangeLog entry for the patch is tagged class side.
+(Workspace changes select: [:e | (e className =:= #ClsSideCompile) and: [e selector =:= #greeting]]) first side
+// => #class
+
+// Sent to the class itself, compile:source: still installs instance-side.
+ClsSideCompile compile: #label source: "label => \"patched\""
+// => ClsSideCompile
+
+ClsSideCompile new label
+// => "patched"
+
+// Stdlib classes are still refused through the metaclass.
+Integer class compile: #zork source: "zork => 1"
+// => ERROR: read-only

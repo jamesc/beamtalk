@@ -35,7 +35,7 @@ introspection; the code moved verbatim.
   above it). Calls into the registered workspace callback module `beamtalk_workspace_callback_impl` (`rewrite_sites/2`,
   `validate_sites/2`, `emit_rewrite_change_entry/2`, `remove_method/4`,
   `emit_remove_change_entry/5`,
-  `compile_method/6`, `precheck_method/4`) go through
+  `compile_method/7`, `precheck_method/4`) go through
   `beamtalk_workspace_callback`, which xref sees and which answers
   `{error, no_workspace}` when no workspace is running. The remaining
   dynamic `erlang:apply/3` calls (invisible to `rebar3 xref`) are
@@ -1329,12 +1329,15 @@ compile_source_op(durable) -> 'compile:source:';
 compile_source_op(ephemeral) -> 'tryCompile:source:'.
 
 %% Shared compile-and-install path for compile:source: / tryCompile:source:.
-%% Routes to the workspace's compile_method/6 via beamtalk_workspace_callback
+%% Routes to the workspace's compile_method/7 via beamtalk_workspace_callback
 %% (beamtalk_runtime has no compile-time dependency on beamtalk_workspace).
+%% The side follows the receiver (BT-5165): a metaclass object
+%% (`Counter class compile: #sel source: ...`) installs class-side, any other
+%% class object installs instance-side — the same rule as removal_target/1.
 -spec do_compile_source(beamtalk_class_object:t(), atom(), binary(), durable | ephemeral) ->
     beamtalk_class_object:t().
 do_compile_source(Self, Selector, Source, Intent) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    {Side, ClassPid} = removal_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, compile_source_op(Intent)),
     ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
     ok = beamtalk_capability:require_workspace(compile_source_op(Intent), ClassName),
@@ -1346,7 +1349,7 @@ do_compile_source(Self, Selector, Source, Intent) ->
     {Author, AuthorKind} = beamtalk_refactor_support:current_author_context(),
     case
         beamtalk_workspace_callback:compile_method(
-            ClassNameBin, Selector, SourceBin, Intent, Author, AuthorKind
+            ClassNameBin, Selector, SourceBin, Intent, Author, AuthorKind, Side
         )
     of
         {ok, _ClassNameBin} ->
@@ -1396,9 +1399,9 @@ classPrecheckCompileSource(Self, Selector, Source) ->
     ),
     ClassNameBin = atom_to_binary(ClassName, utf8),
     SourceBin = ensure_precheck_source_binary(Source, ClassName),
-    %% instance-side only: like classCompileSource/3, the class-side
-    %% patch path (`Class class >> sel') does not route through this
-    %% primitive — see beamtalk_repl_loader's patch_side/1 callers.
+    %% instance-side only: unlike classCompileSource/3 (BT-5165), precheck
+    %% does not follow a metaclass receiver; the class-side patch path
+    %% (`Class class >> sel') does not route through this primitive — see beamtalk_repl_loader's patch_side/1 callers.
     case beamtalk_workspace_callback:precheck_method(ClassNameBin, Selector, SourceBin, instance) of
         {ok, Result} ->
             precheck_result_to_dictionary(Result);

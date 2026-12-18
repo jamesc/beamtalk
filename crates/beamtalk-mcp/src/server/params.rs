@@ -375,6 +375,17 @@ pub struct PrecheckMethodParams {
     pub body: String,
 }
 
+/// Which side of a class a method edit targets (BT-5165).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MethodSide {
+    /// Instance-side method (the default).
+    #[default]
+    Instance,
+    /// Class-side method (`Counter class >> sel`).
+    Class,
+}
+
 /// Parameters for the `save_method` MCP tool (ADR 0082 Phase 3).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct SaveMethodParams {
@@ -393,6 +404,12 @@ pub struct SaveMethodParams {
         description = "The method body source as a String value (the right-hand side of '=>'). Sent verbatim in the `save-method` op — no escaping required by the caller."
     )]
     pub body: String,
+    /// Which side of the class the method belongs to.
+    #[serde(default)]
+    #[schemars(
+        description = "Which side of the class to install the method on: \"instance\" (default) or \"class\" for a class-side method (the 'Counter class >> sel' form)."
+    )]
+    pub side: Option<MethodSide>,
 }
 
 /// Parameters for the `try_method` MCP tool (ADR 0082 Phase 3).
@@ -413,6 +430,12 @@ pub struct TryMethodParams {
         description = "The method body source as a String value (the right-hand side of '=>'). Passed verbatim to Behaviour>>tryCompile:source: — no escaping required by the caller."
     )]
     pub body: String,
+    /// Which side of the class the method belongs to.
+    #[serde(default)]
+    #[schemars(
+        description = "Which side of the class to install the method on: \"instance\" (default) or \"class\" for a class-side method (the 'Counter class >> sel' form)."
+    )]
+    pub side: Option<MethodSide>,
 }
 
 /// Parameters for the `save_class` MCP tool (ADR 0082 Phase 3).
