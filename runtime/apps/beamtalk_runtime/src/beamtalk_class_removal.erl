@@ -27,7 +27,7 @@ good. The marks live in a shared ETS table (the callers are arbitrary
 processes); the row is `{ClassName, Generation, Remover | none}`.
 """.
 
--export([mark/1, unmark/1, in_progress/1, generation/1, changed_since/2]).
+-export([mark/1, unmark/1, in_progress/1, generation/1, changed_since/2, ensure_table/0]).
 
 -define(TABLE, beamtalk_class_removals).
 
@@ -76,6 +76,13 @@ generation(ClassName) ->
 changed_since(ClassName, Generation) ->
     generation(ClassName) =/= Generation orelse in_progress(ClassName).
 
+-doc """
+Create the marks table. `beamtalk_runtime_app` calls it at start so the app
+master owns the table and `beamtalk_ets_heir` adopts it: created lazily by the
+first remover, a short-lived eval process would own it and its death would reset
+every generation to 0. `mark/1` still calls it as a fallback for a runtime
+started without the app (tests).
+""".
 -spec ensure_table() -> ok.
 ensure_table() ->
     case ets:whereis(?TABLE) of
