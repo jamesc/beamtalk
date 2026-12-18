@@ -369,14 +369,20 @@ require_https_only_wget() {
     fi
 }
 
+# A transfer that stalls (a rolling release being republished can leave a
+# connection open with no bytes) must fail, not hang: the --edge/--nightly
+# retry loop only runs once a download returns. No overall --max-time, so a
+# slow but moving link on a big archive still finishes. curl aborts below
+# 1 KB/s for 30 s; wget's --timeout is its connect/read idle timeout.
 download() {
     URL="$1"
     DEST="$2"
     if command -v curl >/dev/null 2>&1; then
-        curl --proto '=https' --proto-redir '=https' -LsSf "${URL}" -o "${DEST}"
+        curl --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+            --speed-limit 1000 --speed-time 30 -LsSf "${URL}" -o "${DEST}"
     elif command -v wget >/dev/null 2>&1; then
         require_https_only_wget
-        wget -qO "${DEST}" --https-only "${URL}"
+        wget -qO "${DEST}" --https-only --timeout=30 --tries=1 "${URL}"
     else
         echo "Error: curl or wget required"
         exit 1

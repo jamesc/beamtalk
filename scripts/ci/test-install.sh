@@ -505,7 +505,7 @@ out=""; url=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -o) out="$2"; shift 2 ;;
-        --proto|--proto-redir) shift 2 ;;
+        --proto|--proto-redir|--connect-timeout|--speed-limit|--speed-time) printf '%s %s\n' "$1" "$2" >> "$FLAKY_ARGS"; shift 2 ;;
         -*) shift ;;
         *) url="$1"; shift ;;
     esac
@@ -529,11 +529,11 @@ chmod +x "$T/flakybin/curl"
 
 run_flaky() { # prefix, suffix, mode, fails, args...
     prefix="$1"; fsuf="$2"; fmode="$3"; ffails="$4"; shift 4
-    rm -f "$T/flaky.count"
+    rm -f "$T/flaky.count" "$T/flaky.args"
     read -r s m <<<"$(uname_for linux-x86_64)"
     PATH="$T/unamebin:$T/flakybin:$PATH" FAKE_UNAME_S="$s" FAKE_UNAME_M="$m" \
         FAKE_RELEASE_DIR="$T/edge" FLAKY_SUFFIX="$fsuf" FLAKY_MODE="$fmode" FLAKY_FAILS="$ffails" \
-        FLAKY_COUNT="$T/flaky.count" BEAMTALK_RETRY_DELAY=0 \
+        FLAKY_COUNT="$T/flaky.count" FLAKY_ARGS="$T/flaky.args" BEAMTALK_RETRY_DELAY=0 \
         BEAMTALK_PREFIX="$prefix" sh "$SCRIPT" "$@" >"$T/out" 2>&1
 }
 
@@ -556,5 +556,14 @@ P="$T/p14-nonedge"
 run_flaky "$P" tar.gz missing 1 --version 9.9.9; rc=$?
 [ $rc -ne 0 ] && ! grep -q "Retrying in" "$T/out" && [ "$(cat "$T/flaky.count")" -eq 1 ]
 check "a non-edge install makes a single attempt" $?
+
+# BT-6429: a download must not hang on a stalled connection (the UAT's install step hit
+# its 5-minute test timeout, so the retry loop never ran). curl gets a connect timeout
+# and a minimum-speed abort, and no overall --max-time.
+P="$T/p14-stall"
+run_flaky "$P" tar.gz missing 0 --edge; rc=$?
+[ $rc -eq 0 ] && grep -q '^--connect-timeout ' "$T/flaky.args" \
+    && grep -q '^--speed-limit ' "$T/flaky.args" && grep -q '^--speed-time ' "$T/flaky.args"
+check "downloads pass a connect timeout and a stall (min speed) abort to curl" $?
 
 exit $FAILED
