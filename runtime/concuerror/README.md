@@ -8,8 +8,8 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   (git-ignored), builds the scaffolding, runs each test.
 - `build_jobs.sh`: compiles the **real** `beamtalk_repl_jobs.erl` with its one
   `process_info(Pid, parent)` call (unsupported by Concuerror) routed through `stubs/cc_shim.erl`.
-- `stubs/`: stand-ins for the two modules `beamtalk_repl_jobs` calls (`beamtalk_local_pg`,
-  `beamtalk_workspace_install_job`) and the shim. They are only ever compiled by `run.sh`,
+- `stubs/`: stand-ins for the modules the tested code calls (`beamtalk_local_pg`,
+  `beamtalk_workspace_install_job`, `beamtalk_logging_config`, `cc_sys`) and the shims. They are only ever compiled by `run.sh`,
   never into the runtime.
 - `cc_jobs_tests.erl`: the job finishing while an interrupt for it arrives (BT-6414).
 - `build_stop.sh`, `cc_stop_tests.erl`: the bounded-wait stop `beamtalk_stop:stop/3` (BT-6415).

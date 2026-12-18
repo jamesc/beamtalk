@@ -3,6 +3,8 @@
 # gen_server:call is routed through cc_shim:call/2: Concuerror does not support the
 # erlang:monitor/3 that OTP 28's gen:call uses) and the real beamtalk_call_failure.
 # NOLOGGER turns the heir's ?LOG_DEBUG calls into no-ops: the logger is not under test.
+# Limit: the shim reads heir_pid() a second time, so a test that stops the heir between the two
+# reads would hit badarg in the shim, not the noproc the real call raises. None does today.
 set -e
 OUT=$1; D=$(dirname "$0"); S="$D/../apps/beamtalk_runtime"
 mkdir -p "$OUT"
@@ -14,4 +16,4 @@ grep -q 'cc_shim:call(heir_pid(), {reclaim, Table})' "$OUT/beamtalk_ets_heir.erl
 }
 erlc -DNOLOGGER -I "$S/include" -I "$S/.." -o "$OUT" \
   "$OUT/beamtalk_ets_heir.erl" "$S/src/beamtalk_call_failure.erl" \
-  "$D"/cc_heir_tests.erl "$D/stubs/beamtalk_logging_config.erl"
+  "$D"/cc_heir_tests.erl "$D/stubs/beamtalk_logging_config.erl" "$D/stubs/cc_shim.erl"
