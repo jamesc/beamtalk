@@ -278,6 +278,16 @@ The gate is atomic only for a caller that has not loaded the new code yet
 `beamtalk_class_builder` or `beamtalk_bootstrap_stub` that has already loaded
 the new module code before calling this keeps that code loaded when the gate
 refuses, though the class process keeps its previous metadata.
+
+A class whose process crashed but whose row survives is restarted first
+(`beamtalk_class_registry:recover_class/1`, BT-6419). This function never
+exits. It answers `{error, {class_not_found, Name}}` only when there is no row
+(including a removal racing the call); `{error, {class_unavailable, Name,
+Reason}}` when the class cannot be recovered (restart limit, a caller that is
+itself a class process while the class is down, a rename or reload in flight)
+or the call lost its race `retries_exhausted`; `{error, {class_timeout, Name}}`
+when the class did not answer in time (the update may still be applied); and
+`{error, {class_crashed, Name, Reason}}` when it died handling the update.
 """.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
@@ -294,7 +304,7 @@ update_class(ClassName, ClassInfo) ->
 -spec update_class_resolved(class_name(), map(), non_neg_integer()) ->
     {ok, [atom()]} | {error, term()}.
 update_class_resolved(ClassName, _ClassInfo, 0) ->
-    {error, {class_unavailable, ClassName}};
+    {error, {class_unavailable, ClassName, retries_exhausted}};
 update_class_resolved(ClassName, ClassInfo, Attempts) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
@@ -305,8 +315,13 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
                     case is_gone_reason(Reason) of
                         true ->
                             update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                        false when Reason =:= timeout ->
+                            %% The class is alive and the queued update may still
+                            %% be applied: the outcome is unknown.
+                            {error, {class_timeout, ClassName}};
                         false ->
-                            %% The class crashed handling the update: not a race.
+                            %% Any other exit (the class crashed handling the
+                            %% update, or a linked process took it down).
                             {error, {class_crashed, ClassName, Reason}}
                     end
             end;
@@ -320,6 +335,7 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
 is_gone_reason(noproc) -> true;
 is_gone_reason(normal) -> true;
 is_gone_reason(shutdown) -> true;
+is_gone_reason(killed) -> true;
 is_gone_reason({shutdown, _}) -> true;
 is_gone_reason(_) -> false.
 
