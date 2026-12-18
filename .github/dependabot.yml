@@ -78,6 +78,7 @@ updates:
       - "/.github/actions/beam-suite-beam"
       - "/.github/actions/beam-suite-dialyzer"
       - "/.github/actions/beam-suite-order"
+      - "/.github/actions/beam-suite-models-soak"
       - "/.github/actions/beam-suite-runtime"
       - "/"
       - "/.github/actions/claude-triage"
