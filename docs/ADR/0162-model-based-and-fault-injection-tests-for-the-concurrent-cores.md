@@ -67,7 +67,7 @@ The short form:
 
 | | |
 |---|---|
-| Licence | GPL-3.0-or-later, no linking exception. See [Open questions](#open-questions), question 1 |
+| Licence | GPL-3.0-or-later, no linking exception. Accepted as a test-only dependency on 2026-12-18; see [Open questions](#open-questions), question 1 |
 | Latest release | 1.5.0 on hex.pm, 2025-04-02 (the previous one was 2021-05-18) |
 | Maintenance | Active: commits on `master` through 2026-10-27, including "Extend CI to 29.1" and OTP 29 warning fixes in May 2026. Those are after 1.5.0 |
 | OTP window | The README states OTP 21.3 to 29.1. 1.5.0 was used on OTP 28 for the evidence below. It has not been run on OTP 29 here |
@@ -79,12 +79,20 @@ PropEr is added to the `test` profile of `runtime/rebar.config` with an exact ve
 
 **One shared helper.** A new `beamtalk_test_model` module is the only place that calls PropEr. It cannot sit in `beamtalk_test_support/src` with the other helpers: that directory is compiled in the default profile and checked by dialyzer, and PropEr exists only in the `test` profile. It goes in a source directory of `beamtalk_test_support` that only the `test` profile compiles (`extra_src_dirs`), and phase 1's gate includes `just build` and `just dialyzer` passing unchanged. It sets the case count, pins or prints the seed, bounds shrinking, saves a counterexample and replays one. If the interleaving corpus is later replaced (stage 3), its seed plumbing moves there, so there is one seed convention and not two.
 
-A model module includes `proper/include/proper.hrl` before `eunit/include/eunit.hrl`: both define `?LET`, and EUnit's definition is the guarded one.
+**A model module includes no PropEr header and calls no PropEr function.** It exports the plain state-machine callbacks (`initial_state/0`, `command/1`, `precondition/2`, `next_state/3`, `postcondition/3`) and builds its generators through functions of `beamtalk_test_model` (`oneof/1`, `elements/1`, `call/3` and the like), which wrap `proper_types`. PropEr's macros (`?FORALL`, `?LET`) expand into the module that uses them, so they are used in `beamtalk_test_model` only. That keeps the code that touches a GPL library to one module, and it is the condition the licence decision was made on (question 1). `beamtalk_test_model` includes `proper.hrl` before `eunit.hrl` if it needs both: both define `?LET`, and EUnit's definition is the guarded one.
 
 ```erlang
 %% runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_model_tests.erl (proposed)
--include_lib("proper/include/proper.hrl").
 -include_lib("eunit/include/eunit.hrl").
+
+%% No PropEr include: generators come from beamtalk_test_model.
+command(S) ->
+    M = beamtalk_test_model,
+    M:oneof([
+        M:call(?MODULE, define, [name(), selectors()]),
+        M:call(?MODULE, kill, [name()])
+        | reader_commands(S)
+    ]).
 
 %% Always: 100 sequential cases, pinned generation (decision 4).
 sequential_test_() ->
@@ -318,7 +326,7 @@ The evidence supports the registry model. It does not yet support the rest, so t
 
 | Stage | What | Starts when |
 |---|---|---|
-| **1** | PropEr and `beamtalk_test_model`. The registry model: both properties nightly from the day it lands; the sequential property on the pull request once finding 1 of the Evidence is fixed and the nightly run, both properties, has been green for ten nights | Acceptance, and the answer to open question 1 |
+| **1** | PropEr and `beamtalk_test_model`. The registry model: both properties nightly from the day it lands; the sequential property on the pull request once finding 1 of the Evidence is fixed and the nightly run, both properties, has been green for ten nights | Acceptance |
 | **2** | Executor layer 1, nightly; on the pull request (sequential) by the same rule | Stage 1's nightly run has produced findings and each is classified. If it has produced none in thirty nights, this ADR is revisited before more is built |
 | **3** | Executor layer 2 with the enumerated job kills; the decision on the interleaving corpus; the kill-test review of decision 3; the Concuerror hand-off of decision 8 | Stage 2 is on the pull request, and the `just concuerror` recipe of BT-6412 is merged |
 
@@ -470,7 +478,7 @@ run_seed(Fixture, Seed) ->
     check_end_state(Fixture, Scripts, Results).
 ```
 
-Rejected as the first choice: it has no shrinking and no per-step check, so a failure is "seed 5 disagrees at the end" over twenty operations, and it has no notion of which interleavings are acceptable beyond the end state. Writing those is writing `proper_statem`. It becomes the choice if question 1 below is answered against PropEr, and decision 1's helper module is where it would go, so that the models do not change.
+Rejected as the first choice: it has no shrinking and no per-step check, so a failure is "seed 5 disagrees at the end" over twenty operations, and it has no notion of which interleavings are acceptable beyond the end state. Writing those is writing `proper_statem`. It becomes the choice if the answer to question 1 is ever reversed, and decision 1's helper module is where it would go, so that the models do not change.
 
 ### Concuerror for the two cores
 
@@ -513,7 +521,7 @@ Run the parallel property under `erl +T 9`, or with `erlang:yield/0` injected at
 - The pull-request addition is deterministic and costs well under a second per model at the measured rate.
 
 ### Negative
-- A GPL-3.0-or-later test dependency in an Apache-2.0 repository. It is not distributed, and the question is still open (question 1).
+- A GPL-3.0-or-later test dependency in an Apache-2.0 repository, accepted as a written exception to the dependency rule (question 1). It is not distributed. A contributor or adopter whose own policy forbids any GPL dependency is affected all the same, and the answer for them is the one-module boundary.
 - A model is a second place where a contract change must be made, and in its first weeks it is wrong about as often as the runtime.
 - A parallel failure cannot be replayed exactly. Triage costs a replay loop and a classification, and some failures will not replay at all.
 - Parallel findings arrive the morning after the change that caused them, for whoever is looking, and not on the pull request that caused them.
@@ -536,7 +544,7 @@ Staged as decision 9 says; each phase is shippable alone. `/plan-adr` cuts the i
 
 | Stage | # | Phase | Effort | Components | Gate |
 |---|---|---|---|---|---|
-| 1 | 0 | **Settle open question 1** (licence). File finding 1 as one bug: the two exits and the "no such class" answer for a restarting class (question 2) | S | none | a recorded answer |
+| 1 | 0 | **Record the licence exception** of question 1 in `architecture-principles.md`. File finding 1 as one bug: the two exits and the "no such class" answer for a restarting class (question 2) | S | `docs/development/architecture-principles.md` | the exception is written beside the dependency rule |
 | 1 | 1 | **Dependency and helper.** PropEr in the `test` profile; `beamtalk_test_model` (`check/2`, `replay/3`, pinned generation and its own test, bounded shrinking, the counterexample file); the nightly job, its `beam-suite` action and `just test-models-soak` / `just test-models-replay` | M | `runtime/rebar.config`, `beamtalk_test_support`, `Justfile`, `.github/actions`, `nightly.yml` | builds without warnings on every OTP in the window (the `rebar.config` change runs the window on that pull request); the Windows `rebar3 eunit` leg passes |
 | 1 | 2 | **Registry model**, nightly only, with the by-name readers and the fixture rules of decision 2 | M | `runtime/apps/beamtalk_runtime/test` | the model fails on the parent commits of the BT-6250 and BT-6234 fixes, and on finding 1 on `main`; passes `just test-isolation alone`, `reverse` and `random` beside the other modules |
 | 1 | 3 | **Fix finding 1**, with its example test (decision 5). Then the sequential property joins the pull request | S to M | `beamtalk_object_class`, `beamtalk_class_builder` | ten green nights; 100 sequential cases under 1 s under `rebar3 eunit` with cover on a CI runner. One night with `erl +T 9` and one without, compared |
@@ -550,9 +558,9 @@ Documentation: `docs/development/testing-strategy.md` gains a section on model t
 
 ### Open questions
 
-Each has a recommendation. Question 1 is a decision still to be made. Questions 2 and 10 were decided on 2026-12-18 and are kept here with their answers. The rest are settled by measurement in the phase named.
+Questions 1, 2 and 10 were decided on 2026-12-18 and are kept here with their answers. The rest are settled by measurement in the phase named.
 
-1. **Is a GPL-3.0-or-later test-only dependency acceptable in this Apache-2.0 repository?** PropEr is not linked into, bundled with or distributed in any Beamtalk artifact. The model modules include its header and call its functions, and they would sit in the repository under Apache-2.0 headers. Other permissively licensed Erlang projects do this (`ra`, `khepri`); Apache CouchDB chose not to; no written justification from either side was found, and the mailing-list opinions disagree. *Recommendation:* accept it as a test-only dependency, record the decision in `architecture-principles.md` beside the dependency rule it is an exception to, and keep every PropEr call behind `beamtalk_test_model` so that the fallback (the in-repository runner of the Alternatives) replaces one module. If the answer is no, the stages stand with that runner and phase 1 grows from M to L.
+1. **Is a GPL-3.0-or-later test-only dependency acceptable in this Apache-2.0 repository?** PropEr is not linked into, bundled with or distributed in any Beamtalk artifact; rebar fetches it into the test profile. Other permissively licensed Erlang projects use it this way (`ra`, `khepri`); Apache CouchDB chose not to; no written justification from either side was found, and the mailing-list opinions disagree. *Decided (2026-12-18):* accepted as a test-only dependency, on three conditions. The exception is recorded in `architecture-principles.md` beside the dependency rule. Only `beamtalk_test_model` includes a PropEr header or calls a PropEr function (decision 1), so the fallback, the in-repository runner of the Alternatives, replaces one module. And PropEr never enters a release, a bundle or the default profile. This is a project decision and not a legal opinion. If it is reversed, the stages stand with the in-repository runner and phase 1 grows from M to L.
 2. **What should `update_class/2` answer for a class that is restarting?** Today, "no such class". *Decided (2026-12-18):* it resolves through `ensure_class/1`, as the read paths do since BT-6250, and answers "no such class" only when there is no row. All three forms of finding 1 are therefore bugs, and phase 3 fixes them.
 3. **What do the executor models cost?** Not measured. Layer 1 has no compile and should be near the registry model's cost. Layer 2 at about 100 ms an edit and ten edits a case is about a second a case, which is nightly-only. *Recommendation:* build layer 1 and measure; decide layer 2's tier, and so the corpus's fate, from layer 2's own first run (phase 5).
 4. **Hex 1.5.0 or a git ref of PropEr?** 1.5.0 predates PropEr's OTP 29 CI. *Recommendation:* 1.5.0 if phase 1's window run is clean on OTP 29, because a hex version is what `rebar.lock` and the hex bridge handle today; otherwise a pinned commit, replaced by the next hex release.
