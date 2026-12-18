@@ -16,7 +16,7 @@ The Erlang runtime (`runtime/apps`) is the most concurrent part of Beamtalk and 
 | EUnit test modules (`*_tests.erl`) | 334 (390 Erlang files under the test directories) |
 | Property-based tests | 0 |
 | Stateful model tests | 0 |
-| Tests that explore more than one schedule | 0 (BT-6412's Concuerror test of the job interrupt is in review) |
+| Tests that explore more than one schedule | 0 on 8e555fa. Since then, one: BT-6412's Concuerror test of the job interrupt, behind `just concuerror` and off the pull-request path (#6680, merged 2026-12-18) |
 | `exit(Pid, kill)` sites in tests, each written by hand | 206, in 73 files (`grep -rnE 'exit\([^()]*, *kill\)'`; a looser pattern gives 208) |
 
 Every runtime test is one hand-picked sequence run under whichever schedule the machine gives it. The Rust side has `proptest` (`Cargo.toml`) and the state-threading corpus tier. The Erlang side has no property library. It has a few seeded random inputs (`beamtalk_string_tests`) and one generated scenario test, described below.
@@ -300,7 +300,7 @@ This ADR has two companion issues, filed with it: BT-6412, the Concuerror spike 
 
 | Target | Result |
 |---|---|
-| The job registry's interrupt racing a job that finishes by itself | Ran: about 3 seconds, 19 interleavings to the first error, about 50 lines of scaffolding. Found a real ordering bug (BT-6414, the verdict reaching the owner after the job's `'DOWN'`), since fixed. The test is in review behind a `just concuerror` recipe, off the pull-request path (pull request #6680) |
+| The job registry's interrupt racing a job that finishes by itself | Ran: about 3 seconds, 19 interleavings to the first error, about 50 lines of scaffolding. Found a real ordering bug (BT-6414, the verdict reaching the owner after the job's `'DOWN'`), since fixed (#6679). The test is merged behind a `just concuerror` recipe, under `runtime/concuerror/` and off the pull-request path (#6680). It is not under `runtime/test/`: rebar3 compiles that directory into every EUnit run, and the spike's stub modules shadowed the real ones there |
 | An actor's synchronous call with a timeout | Failed the gate: the real path goes through telemetry, class resolution, call-stack context and the error modules, more than 100 lines of stubs |
 | The install journal's write, kill and recover | Failed the gate: the recovery rule calls about eight modules (ChangeLog, loader support, activation, recheck, the code server). The journal bookkeeping alone was about 40 lines and is the trivial part |
 
