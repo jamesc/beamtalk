@@ -264,6 +264,8 @@ rename(OldName, NewName) ->
             end
     end.
 
+-define(UPDATE_CLASS_ATTEMPTS, 3).
+
 -doc """
 Update an existing class process with new metadata after redefinition.
 
@@ -276,20 +278,68 @@ The gate is atomic only for a caller that has not loaded the new code yet
 `beamtalk_class_builder` or `beamtalk_bootstrap_stub` that has already loaded
 the new module code before calling this keeps that code loaded when the gate
 refuses, though the class process keeps its previous metadata.
+
+A class whose process crashed but whose row survives is restarted first
+(`beamtalk_class_registry:recover_class/1`, BT-6419). This function never
+exits. It answers `{error, {class_not_found, Name}}` only when there is no row
+(including a removal racing the call); `{error, {class_unavailable, Name,
+Reason}}` when the class cannot be recovered (restart limit, a caller that is
+itself a class process while the class is down, a rename or reload in flight)
+or the call lost its race `retries_exhausted`; `{error, {class_timeout, Name}}`
+when the class did not answer in time (the update may still be applied); and
+`{error, {class_crashed, Name, Reason}}` when it died handling the update.
+A retry after a lost race applies this caller's `ClassInfo` again; concurrent
+reloads of one class are not ordered.
 """.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    {error, {class_not_found, ClassName}};
-                Pid ->
-                    gen_server:call(Pid, {update_class, ClassInfo})
-            end;
-        {error, _} = Refused ->
-            Refused
+        ok -> update_class_resolved(ClassName, ClassInfo, ?UPDATE_CLASS_ATTEMPTS);
+        {error, _} = Refused -> Refused
     end.
+
+%% BT-6419: resolve through `recover_class/1` (as the read paths do since
+%% BT-6250), so a crashed class that still has its row is restarted and updated.
+%% The class can die between that lookup and the call (`noproc`), or be removed
+%% under it (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say
+%% whether the class is gone. No exit reaches the caller.
+-spec update_class_resolved(class_name(), map(), non_neg_integer()) ->
+    {ok, [atom()]} | {error, term()}.
+update_class_resolved(ClassName, _ClassInfo, 0) ->
+    {error, {class_unavailable, ClassName, retries_exhausted}};
+update_class_resolved(ClassName, ClassInfo, Attempts) ->
+    case beamtalk_class_registry:recover_class(ClassName) of
+        {ok, Pid} ->
+            try
+                gen_server:call(Pid, {update_class, ClassInfo})
+            catch
+                exit:{Reason, {gen_server, call, _}} ->
+                    case is_gone_reason(Reason) of
+                        true ->
+                            update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                        false when Reason =:= timeout ->
+                            %% The class is alive and the queued update may still
+                            %% be applied: the outcome is unknown.
+                            {error, {class_timeout, ClassName}};
+                        false ->
+                            %% Any other exit (the class crashed handling the
+                            %% update, or a linked process took it down).
+                            {error, {class_crashed, ClassName, Reason}}
+                    end
+            end;
+        {error, not_registered} ->
+            {error, {class_not_found, ClassName}};
+        {error, Reason} ->
+            {error, {class_unavailable, ClassName, Reason}}
+    end.
+
+%% `noproc` and `killed` leave the row, so the retry restarts the class; a
+%% deliberate stop has already removed the row, so the retry answers
+%% `class_not_found`. The deliberate-stop rule is the registry's.
+-spec is_gone_reason(term()) -> boolean().
+is_gone_reason(noproc) -> true;
+is_gone_reason(killed) -> true;
+is_gone_reason(Reason) -> beamtalk_class_registry:is_deliberate_stop(Reason).
 
 -doc "Create a new instance of this class.".
 -spec new(pid()) -> {ok, #beamtalk_object{}} | {error, term()}.

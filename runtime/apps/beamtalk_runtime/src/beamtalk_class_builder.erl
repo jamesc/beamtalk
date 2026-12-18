@@ -53,7 +53,7 @@ timeout. The builder is single-use: create, configure, register, done.
 -export([is_keyword_selector/1, selector_arity/1, is_binary_selector_char/1]).
 
 -ifdef(TEST).
--export([builder_method_xref/1]).
+-export([builder_method_xref/1, start_or_update/2]).
 -endif.
 
 %%% ============================================================================
