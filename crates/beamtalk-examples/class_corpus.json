@@ -6207,16 +6207,19 @@
   },
   {
     "name": "Queue",
-    "superclass": "Value",
-    "doc": "Queue — O(1) amortised FIFO queue backed by Erlang's `:queue` module.\n\nQueue provides O(1) amortised enqueue and dequeue using Erlang's built-in\n`:queue` module. It is a value type: each operation (enqueue, dequeue)\nreturns a new Queue rather than modifying the receiver in place.\n\nUse Queue when you need a FIFO data structure with guaranteed O(1)\namortised head/tail access, distinct from List's O(n) append.\nNote: `size` is O(n) — it traverses the internal structure. Track size\nseparately if you need it in a hot path.\n\n## Examples\n```beamtalk\nq := Queue new\nq2 := q enqueue: 1\nq3 := q2 enqueue: 2\nresult := q3 dequeue       // => {1, Queue(2)}\nvalue := result at: 1     // => 1\nrest := result at: 2      // => Queue(2)\n```",
+    "superclass": "Collection",
+    "doc": "Queue — O(1) amortised FIFO queue backed by Erlang's `:queue` module.\n\nQueue provides O(1) amortised enqueue and dequeue using Erlang's built-in\n`:queue` module. It is a value type: each operation (enqueue, dequeue)\nreturns a new Queue rather than modifying the receiver in place.\n\nQueue is a `Collection`: it answers `do:`, `collect:`, `select:`, `reject:`,\n`detect:ifNone:`, `inject:into:`, `includes:` and the rest of the collection\nprotocol, iterating in queue order (front first). `collect:`, `select:` and\n`reject:` answer a new Queue, in the same order. Mutation is unchanged:\n`enqueue:` and `dequeue` answer new queues.\n\nUse Queue when you need a FIFO data structure with guaranteed O(1)\namortised head/tail access, distinct from List's O(n) append.\nNote: `size` is O(n) — it traverses the internal structure. Track size\nseparately if you need it in a hot path.\n\n## Examples\n```beamtalk\nq := Queue new\nq2 := q enqueue: 1\nq3 := q2 enqueue: 2\nresult := q3 dequeue       // => {1, Queue(2)}\nvalue := result at: 1     // => 1\nrest := result at: 2      // => Queue(2)\n```",
     "methods": [
       "enqueue:",
       "dequeue",
       "peek",
       "isEmpty",
       "size",
+      "asList",
+      "do:",
       "printString",
-      "new"
+      "new",
+      "withAll:"
     ],
     "method_details": [
       {
@@ -6245,6 +6248,16 @@
         "doc": "Return the number of elements in the queue.\n\nO(n) — traverses the internal list. Prefer tracking size separately if\ncalled frequently on large queues.\n\n## Examples\n```beamtalk\nq size    // => 3\n```"
       },
       {
+        "selector": "asList",
+        "signature": "asList",
+        "doc": "Answer the elements as a List, front first.\n\n## Examples\n```beamtalk\n((Queue new enqueue: 1) enqueue: 2) asList   // => #(1, 2)\n```"
+      },
+      {
+        "selector": "do:",
+        "signature": "do: block",
+        "doc": "Evaluate `block` with each element, front first.\n\n## Examples\n```beamtalk\n((Queue new enqueue: 1) enqueue: 2) do: [:x | x]   // => nil\n```"
+      },
+      {
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string with the elements in queue order\n(front first), in the same style as List, Set and Bag.\n\n## Examples\n```beamtalk\n(((Queue new) enqueue: 1) enqueue: 2) printString    // => \"Queue(1, 2)\"\nQueue new printString                                 // => \"Queue()\"\n```"
@@ -6253,6 +6266,12 @@
         "selector": "new",
         "signature": "new",
         "doc": "Create an empty Queue (class method).\n\n## Examples\n```beamtalk\nq := Queue new\n```",
+        "class_side": true
+      },
+      {
+        "selector": "withAll:",
+        "signature": "withAll: list",
+        "doc": "Create a Queue holding the elements of `list` in order (front first).\n\n## Examples\n```beamtalk\n(Queue withAll: #(1, 2, 3)) asList   // => #(1, 2, 3)\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: any `Collection`\n(an `Array`, `Interval`, `Set`) is accepted, and the body rejects anything else by hand.",
         "class_side": true
       }
     ],

@@ -82,7 +82,7 @@
             #{name => 'Program', module => 'bt@stdlib@program', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
             #{name => 'ProtoObject', module => 'bt@stdlib@proto_object', parent => 'none', package => 'stdlib', kind => object, type_params => []},
             #{name => 'Protocol', module => 'bt@stdlib@protocol', parent => 'Object', package => 'stdlib', kind => object, type_params => []},
-            #{name => 'Queue', module => 'bt@stdlib@queue', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
+            #{name => 'Queue', module => 'bt@stdlib@queue', parent => 'Collection', package => 'stdlib', kind => object, type_params => ['E']},
             #{name => 'Random', module => 'bt@stdlib@random', parent => 'Value', package => 'stdlib', kind => value, type_params => []},
             #{name => 'ReactiveSubprocess', module => 'bt@stdlib@reactive_subprocess', parent => 'Actor', package => 'stdlib', kind => actor, type_params => []},
             #{name => 'Reference', module => 'bt@stdlib@reference', parent => 'Object', package => 'stdlib', kind => object, type_params => []},

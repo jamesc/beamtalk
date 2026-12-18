@@ -36,6 +36,7 @@ Queue objects are represented as tagged maps:
 | `peek`         | Return front element without removing              |
 | `isEmpty`      | True if the queue has no elements                  |
 | `size`         | Number of elements                                 |
+| `asList`       | Elements as a List, front first                    |
 | `printString`  | `Queue(1, 2, 3)`, elements in queue order          |
 
 ## References
@@ -46,10 +47,10 @@ Queue objects are represented as tagged maps:
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 %% Class methods
--export(['new'/0]).
+-export(['new'/0, from_list/1]).
 
 %% Instance methods — no-colon forms used by the FFI proxy
--export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1, printString/1]).
+-export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1, asList/1, printString/1]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Queue', atom() => term()}.
 -export_type([t/0]).
@@ -62,6 +63,15 @@ Queue objects are represented as tagged maps:
 -spec 'new'() -> t().
 'new'() ->
     make_queue(queue:new()).
+
+-doc """
+Build a Queue holding `List` in order (front first). Used by
+`beamtalk_collection:from_list_like/2`, which rebuilds the receiver's class after
+a writing `collect:`/`select:`/`reject:` folds in place.
+""".
+-spec from_list(list()) -> t().
+from_list(List) when is_list(List) ->
+    make_queue(queue:from_list(List)).
 
 %%% ============================================================================
 %%% Instance Methods
@@ -126,6 +136,11 @@ printString(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
     beamtalk_primitive:string_from_binary(
         beamtalk_primitive:print_collection(<<"Queue">>, queue:to_list(Q))
     ).
+
+-doc "Return the elements as a List, front first.".
+-spec asList(t()) -> [term()].
+asList(#{?BT_CLASS_TAG_KEY := 'Queue', queue := Q}) ->
+    queue:to_list(Q).
 
 %%% ============================================================================
 %%% Internal Helpers
