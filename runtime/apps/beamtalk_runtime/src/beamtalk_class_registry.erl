@@ -1210,7 +1210,7 @@ restart_compiled_class(ClassName, Module, Superclass, Meta, Generation) ->
     {ok, pid()} | {error, term()}.
 start_restarted_class(ClassName, Module, ClassInfo, Generation) ->
     %% BT-6427: a class being removed is not restarted. The mark is read again
-    %% after `start/2` (`stop_if_removed/3`): a removal that began while the
+    %% after `start/2` (`stop_if_removed/4`): a removal that began while the
     %% start was running finds the registered name or is seen here.
     case beamtalk_class_removal:changed_since(ClassName, Generation) of
         true -> {error, {class_being_removed, ClassName}};
