@@ -12,3 +12,6 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   `beamtalk_workspace_install_job`) and the shim. They are only ever compiled by `run.sh`,
   never into the runtime.
 - `cc_jobs_tests.erl`: the job finishing while an interrupt for it arrives (BT-6414).
+- `cc_stops_tests.erl`: `cancel-tests` racing a stoppable test run that registers late, starts, or
+  finishes by itself (BT-6416). Runs the real `beamtalk_repl_test_runs`; `beamtalk_repl_test_stops`
+  is compiled from a copy (see `build_jobs.sh`).
