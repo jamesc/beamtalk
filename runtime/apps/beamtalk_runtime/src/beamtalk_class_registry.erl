@@ -1222,10 +1222,12 @@ start_restarted_class(ClassName, Module, ClassInfo, Generation) ->
 start_restarted_class_1(ClassName, Module, ClassInfo, Generation) ->
     case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, NewPid} ->
-            ok = beamtalk_class_restart_limit:record(ClassName),
-            case stop_if_removed(ClassName, NewPid, Generation) of
-                {error, _} = Removing -> Removing;
-                ok -> log_restarted_class(ClassName, Module, NewPid)
+            case stop_if_removed(ClassName, Module, NewPid, Generation) of
+                {error, _} = Removing ->
+                    Removing;
+                ok ->
+                    ok = beamtalk_class_restart_limit:record(ClassName),
+                    log_restarted_class(ClassName, Module, NewPid)
             end;
         {error, {already_started, ExistingPid}} ->
             %% Another caller already restarted this class (concurrent race).
@@ -1263,9 +1265,18 @@ log_restarted_class(ClassName, Module, NewPid) ->
 
 %% BT-6427: a restart that finished while the class was removed must not
 %% leave it live. Unwatch it (the restarted class is on the class monitor) and
-%% stop it; its `terminate/2` drops the registration it just wrote.
--spec stop_if_removed(class_name(), pid(), non_neg_integer()) -> ok | {error, term()}.
-stop_if_removed(ClassName, NewPid, Generation) ->
+%% stop it; its `terminate/2` drops the metadata and index rows it just wrote.
+%% Its `init/1` also registered the derived registries (xref, compiler cache,
+%% protocol index) after the removal's own purge ran, and `terminate/2` does not
+%% purge them, so the purge runs again here (idempotent) once nothing holds the
+%% name. A stopped restart spends no slot of the restart limit.
+%%
+%% Known, narrow window: the check is the removal generation alone. A class the
+%% user redefines in place between the restart's `start/2` registering the name
+%% and this check (after a removal completed) is stopped too; the user's next
+%% definition recreates it.
+-spec stop_if_removed(class_name(), module(), pid(), non_neg_integer()) -> ok | {error, term()}.
+stop_if_removed(ClassName, Module, NewPid, Generation) ->
     case beamtalk_class_removal:changed_since(ClassName, Generation) of
         false ->
             ok;
@@ -1275,6 +1286,10 @@ stop_if_removed(ClassName, NewPid, Generation) ->
                 gen_server:stop(NewPid)
             catch
                 exit:_ -> ok
+            end,
+            case whereis_class(ClassName) of
+                undefined -> ok = beamtalk_class_lifecycle:class_removed(ClassName, Module);
+                _ -> ok
             end,
             {error, {class_being_removed, ClassName}}
     end.

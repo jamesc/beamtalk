@@ -37,11 +37,16 @@ setup() ->
 
 teardown(#{monitor := Monitor}) ->
     %% Not every test mocks it: unloading a module that is not mocked raises.
-    try
-        meck:unload(beamtalk_object_class)
-    catch
-        error:{not_mocked, _} -> ok
-    end,
+    lists:foreach(
+        fun(M) ->
+            try
+                meck:unload(M)
+            catch
+                error:{not_mocked, _} -> ok
+            end
+        end,
+        [beamtalk_object_class, beamtalk_class_lifecycle]
+    ),
     application:unset_env(beamtalk_runtime, class_restart_limit),
     beamtalk_test_class_teardown:stop_class_processes(),
     ok = beamtalk_test_module:unload(?MOD),
