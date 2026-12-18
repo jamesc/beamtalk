@@ -780,7 +780,7 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 - **The guard test** in `beamtalk_test_model_tests` checks that the same seeds generate the same command
   lists, and pins one generation, so a PropEr release that changes `pick/3` fails there and not in a model.
 - `beamtalk_test_model` is the only reader of `BT_MODEL_CASES` and `BT_MODEL_SEED`. The replay tooling
-  (`just test-models-replay`) is built when the first nightly counterexample needs it.
+  (a replay recipe and `beamtalk_test_model:replay/3`) is built when the first nightly counterexample needs it.
 
 ### 6. Integration Tests
 
