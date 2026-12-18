@@ -8,6 +8,8 @@
 
 ### Standard Library
 
+- **`Queue` is a `Collection`.** It answers `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:`, `includes:` and `do:` front first, plus `asList` and `Queue withAll:`. `collect:`, `select:` and `reject:` answer a new `Queue` (BT-6407, #6670).
+- **`SelectorAudit` and `SystemNavigation` helper methods are marked `internal`,** so `:help` shows them as `[internal]`; the documented API is unchanged (BT-6408, #6669).
 - **`Integer asInteger` and `Float asFloat`** answer the receiver, so a `Number` can be normalised with either conversion (BT-6405).
 - **`Stream count:`, `noneSatisfy:` and `isEmpty`** match the collection selectors. `isEmpty` looks at one element and keeps it, so a later `do:`, `take:` or `asList` still sees it, including on a file's line stream (BT-6405).
 - **Parameter names are aligned** across the collection classes: `detect:ifNone:` takes `block` and `noneBlock`, `includes:` takes `element` (`List`, `Stream` and `Dictionary` used `default`, `predicate`, `item` and `value`). Names only; no behaviour change (BT-6405).
@@ -17,6 +19,10 @@
 - **`Queue printString` shows the elements in queue order,** `Queue(1, 2, 3)`, like List, Set and Bag, instead of the Erlang representation (BT-6401).
 - **`Exception message` is always a `String`.** No path produces a nil message, so the declared type stays `-> String`; `JsonMapping` no longer nil-checks it behind a `Dynamic` cast (BT-6401).
 - `Uuid`, `DateTime` and `Duration` take `>`, `<=` and `>=` from `Comparable` instead of their own copies. For a wrong-typed argument all three still raise `type_error`, but the message now names `<` ("Argument 1 of '<' on Duration expects Duration, got Integer") (BT-6404). `Comparable`'s derived `>` and `<=` now send `self < other` first, for every `uses: Comparable` class, at the cost of two `<` sends instead of one. A class with the ADR 0116 reflected hooks whose `<` takes only its own kind now raises from its own `<` for `aMoney > 5` and `aMoney <= 5`, where it answered through `lessThanFromNumber:`.
+
+### Runtime
+
+- **Fix: a direct FFI call reports the caller's source line in a stack trace (BT-6410, #6672).** An error raised under an inline Erlang call that package builds compile to the direct form (or its run-time guard fallback) left the method's frame without a line; the frame now carries the line of the send.
 
 ## 0.9.0 — 2026-12-17
 
