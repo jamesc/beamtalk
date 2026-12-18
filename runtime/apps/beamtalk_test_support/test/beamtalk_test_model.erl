@@ -428,7 +428,7 @@ seed_from_env() ->
     case os:getenv(?SEED_ENV) of
         Text when Text =:= false; Text =:= "" ->
             {A, B, C} = os:timestamp(),
-            {A, B, C + erlang:unique_integer([positive])};
+            {A, B, C + erlang:phash2(beamtalk_test_unique:id())};
         Text ->
             case [string:to_integer(string:trim(P)) || P <- string:split(Text, ",", all)] of
                 [{A, ""}, {B, ""}, {C, ""}] when A >= 0, B >= 0, C >= 0 -> {A, B, C};
