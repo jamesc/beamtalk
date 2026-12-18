@@ -1590,7 +1590,7 @@ fmt-check-beamtalk:
 # runtime/_build/concuerror on first use (needs network once). Unix-only.
 # See docs/development/testing-strategy.md § Concuerror.
 concuerror:
-    @{{py}} -I scripts/ci/just_recipes.py unix-only concuerror bash runtime/test/concuerror/run.sh
+    @{{py}} -I scripts/ci/just_recipes.py unix-only concuerror bash runtime/concuerror/run.sh
 
 # Run Dialyzer on Erlang runtime
 [working-directory: 'runtime']

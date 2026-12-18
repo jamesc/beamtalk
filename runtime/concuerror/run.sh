@@ -12,14 +12,17 @@
 # it was built and run on OTP 28 only, which is the pinned window's lower bound.
 # Moving the pin: change CONCUERROR_REF, rerun, and check the state-space counts below.
 #
-# Usage: runtime/test/concuerror/run.sh
+# Usage: runtime/concuerror/run.sh
+#
+# This directory is deliberately not under runtime/test/: rebar3 compiles the root `test/`
+# dir into every EUnit run, and the stubs here reuse production module names.
 set -euo pipefail
 
 CONCUERROR_REPO="https://github.com/parapluu/Concuerror"
 CONCUERROR_REF="0cbd2fc2acd7e1e01dc92c41c303f7f37b13dcca"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../../.." && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="$ROOT/runtime/_build/concuerror"
 SRC="$WORK/src"
 EBIN="$WORK/ebin"

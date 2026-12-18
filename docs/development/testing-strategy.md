@@ -2707,7 +2707,7 @@ generator coverage rather than adding a second generator elsewhere.
 
 ## Concuerror (Exhaustive Schedules of Small Protocols)
 
-[Concuerror](https://github.com/parapluu/Concuerror) runs a short test under every interleaving of its processes and reports the ones that fail. `just concuerror` runs the tests in `runtime/test/concuerror/`. It is a **local tool, not a CI job**: nothing in PR CI, nightly or `just ci` runs it (BT-6412).
+[Concuerror](https://github.com/parapluu/Concuerror) runs a short test under every interleaving of its processes and reports the ones that fail. `just concuerror` runs the tests in `runtime/concuerror/`. It is a **local tool, not a CI job**: nothing in PR CI, nightly or `just ci` runs it (BT-6412).
 
 **When to use it:** a protocol between two to four processes, where the bug is an ordering (a reply racing a `'DOWN'`, a verdict racing a kill, a timeout racing a reply) that a normal test passes by luck. The first use found BT-6414: `beamtalk_repl_jobs:interrupt/2` against a job finishing by itself.
 

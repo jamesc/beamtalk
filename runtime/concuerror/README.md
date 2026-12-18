@@ -2,7 +2,7 @@
 
 Exhaustive-schedule tests of a few small message protocols, run with
 [Concuerror](https://github.com/parapluu/Concuerror) by `just concuerror`. Local tool,
-not part of PR CI. See `docs/development/testing-strategy.md` § Concuerror.
+not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles that directory into every EUnit run, and the stubs reuse production module names. See `docs/development/testing-strategy.md` § Concuerror.
 
 - `run.sh`: installs Concuerror at a pinned commit under `runtime/_build/concuerror`
   (git-ignored), builds the scaffolding, runs each test.
