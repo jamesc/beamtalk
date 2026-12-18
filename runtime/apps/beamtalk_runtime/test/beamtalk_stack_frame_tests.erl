@@ -311,6 +311,8 @@ module_to_class_resolves_acronym_class_via_registry_test_() ->
 -define(OLD_B, 'bt@bt4815o2@bt4815_old').
 -define(NEST_A, 'bt@bt4815n@a@bt4815_nest').
 -define(NEST_B, 'bt@bt4815n@b@bt4815_nest').
+-define(LATE_A, 'bt@bt5989a@bt5989_late').
+-define(LATE_B, 'bt@bt5989b@bt5989_late').
 
 frame_table_test_() ->
     {setup,
@@ -448,6 +450,81 @@ frame_table_test_() ->
                         unload_module(?OLD_B)
                     end
                 end},
+                {"a twin class module loaded or removed between two renders is seen (BT-5989)",
+                    fun() ->
+                        %% The shared-segment scan is cached: both renders below use
+                        %% the same frame, so only the loaded modules change.
+                        Frame = {?LATE_A, go, 1, []},
+                        load_empty_module(?LATE_A),
+                        register_class('Bt5989Late', ?LATE_A),
+                        try
+                            ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                            ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                            load_empty_module(?LATE_B),
+                            ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame)),
+                            ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame)),
+                            unload_module(?LATE_B),
+                            ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                            %% and back again after a full unload and reload
+                            load_empty_module(?LATE_B),
+                            ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
+                        after
+                            beamtalk_test_class:stop_graceful('Bt5989Late'),
+                            unload_module(?LATE_A),
+                            unload_module(?LATE_B)
+                        end
+                    end},
+                {"a twin deleted without a purge and then loaded again is seen (BT-5989)", fun() ->
+                    Frame = {?LATE_A, go, 1, []},
+                    load_empty_module(?LATE_A),
+                    load_empty_module(?LATE_B),
+                    register_class('Bt5989Late', ?LATE_A),
+                    try
+                        ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame)),
+                        %% old code only: still listed by erlang:loaded/0
+                        code:delete(?LATE_B),
+                        ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                        ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                        %% back to current code: the module list is unchanged
+                        %% and no class was written in between
+                        load_empty_module(?LATE_B),
+                        ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
+                    after
+                        beamtalk_test_class:stop_graceful('Bt5989Late'),
+                        unload_module(?LATE_A),
+                        unload_module(?LATE_B)
+                    end
+                end},
+                {"a render against a resolved cwd reads the cwd once and matches /1 (BT-5989)",
+                    fun() ->
+                        Cwd = beamtalk_stack_frame:render_cwd(),
+                        ?assertEqual({ok, Cwd}, file:get_cwd()),
+                        File = filename:join(Cwd, "src/Counter.bt"),
+                        [Wrapped] = beamtalk_stack_frame:wrap([
+                            {?SOLO_MOD, run, 0, [{file, File}, {line, 3}]}
+                        ]),
+                        ?assertEqual(
+                            beamtalk_stack_frame:format_frame(Wrapped),
+                            beamtalk_stack_frame:format_frame(Wrapped, Cwd)
+                        ),
+                        ?assertEqual(
+                            beamtalk_stack_frame:structured_frame(Wrapped),
+                            beamtalk_stack_frame:structured_frame(Wrapped, Cwd)
+                        ),
+                        ?assertEqual(
+                            <<"Bt4815Solo>>run (src/Counter.bt:3)">>,
+                            beamtalk_stack_frame:format_frame(Wrapped, Cwd)
+                        ),
+                        %% the cwd is the argument, not a cached value
+                        ?assertEqual(
+                            <<"Bt4815Solo>>run (Counter.bt:3)">>,
+                            beamtalk_stack_frame:format_frame(Wrapped, "/not/the/cwd")
+                        ),
+                        ?assertEqual(
+                            <<"Bt4815Solo>>run (Counter.bt:3)">>,
+                            beamtalk_stack_frame:format_frame(Wrapped, undefined)
+                        )
+                    end},
                 {"the single-frame path resolves like wrap/1", fun() ->
                     Frame = {?DUPE_A, go, 1, []},
                     ?assertEqual(

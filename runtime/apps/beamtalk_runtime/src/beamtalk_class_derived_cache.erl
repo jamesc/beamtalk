@@ -177,6 +177,7 @@ so they share an owner and heir and are lost together.
     fetch/2,
     fetch/3,
     fetch_cold/2,
+    fetch_cold/3,
     generation/0,
     inherits_from/2
 ]).
@@ -268,6 +269,25 @@ fetch_cold(Key, Compute) ->
     end.
 
 -doc """
+`fetch_cold/2` with a validity check on hits, like `fetch/3`: a cached value
+for which `Valid(Value)` is false is recomputed and the ETS row overwritten.
+Neither a hit nor a repair touches the warm tier, so a repair on a caller's
+path never pays the global GC of a `persistent_term:put/2` (BT-6104).
+
+For a fact whose validity is checked on every read against state that changes
+without a class write (e.g. the loaded-module list), so repairs are frequent.
+""".
+-spec fetch_cold(term(), fun(() -> {cache | nocache, Value}), fun((Value) -> boolean())) -> Value.
+fetch_cold(Key, Compute, Valid) ->
+    case persistent_term:get(?GEN_KEY, undefined) of
+        undefined ->
+            {_, Value} = Compute(),
+            Value;
+        Ref ->
+            fetch_ets(Key, atomics:get(Ref, ?GEN_SLOT), Ref, Compute, Valid, cold)
+    end.
+
+-doc """
 `fetch/2` with a validity check on hits: a cached value for which
 `Valid(Value)` is false is recomputed (and, if `Compute` says `cache`,
 overwritten), so a stale entry is repaired once rather than re-derived on
@@ -296,7 +316,7 @@ fetch_valid(Key, Compute, Valid) ->
                 {Gen, Value} ->
                     case Valid(Value) of
                         true -> Value;
-                        false -> recompute(Key, Gen, Ref, Compute)
+                        false -> recompute(Key, Gen, Ref, Compute, warm)
                     end;
                 _ ->
                     fetch_ets(Key, Gen, Ref, Compute, Valid, warm)
@@ -323,7 +343,7 @@ fetch_ets(Key, Gen, Ref, Compute, Valid, Tier) ->
                     promote(Tier, Key, Gen, Ref, Value),
                     Value;
                 false ->
-                    recompute(Key, Gen, Ref, Compute)
+                    recompute(Key, Gen, Ref, Compute, Tier)
             end;
         _ ->
             compute_and_store(Key, Gen, Compute)
@@ -333,9 +353,11 @@ fetch_ets(Key, Gen, Ref, Compute, Valid, Tier) ->
 
 %% A hit that failed its `Valid` check: recompute, and overwrite both tiers so
 %% the repair is paid once.
--spec recompute(term(), integer(), atomics:atomics_ref(), fun(() -> {cache | nocache, Value})) ->
+-spec recompute(
+    term(), integer(), atomics:atomics_ref(), fun(() -> {cache | nocache, Value}), warm | cold
+) ->
     Value.
-recompute(Key, Gen, Ref, Compute) ->
+recompute(Key, Gen, Ref, Compute, Tier) ->
     case Compute() of
         {cache, Value} ->
             try
@@ -343,7 +365,7 @@ recompute(Key, Gen, Ref, Compute) ->
             catch
                 error:badarg -> ok
             end,
-            store_warm(Key, Gen, Ref, Value),
+            Tier =:= warm andalso store_warm(Key, Gen, Ref, Value),
             Value;
         {nocache, Value} ->
             Value

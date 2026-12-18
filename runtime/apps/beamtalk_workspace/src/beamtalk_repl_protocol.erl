@@ -211,7 +211,11 @@ frames_metadata({eval_error, _Class, ExObj}) when is_map(ExObj) ->
     %% The whole build is protected: a frame that cannot be rendered must cost
     %% the `frames`, never the error response.
     try
-        [beamtalk_stack_frame:structured_frame(F) || F <- beamtalk_exception_handler:frames(ExObj)]
+        Cwd = beamtalk_stack_frame:render_cwd(),
+        [
+            beamtalk_stack_frame:structured_frame(F, Cwd)
+         || F <- beamtalk_exception_handler:frames(ExObj)
+        ]
     of
         [] -> #{};
         Frames -> #{<<"frames">> => Frames}

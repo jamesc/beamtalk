@@ -108,20 +108,29 @@ loaded class modules share it. Which frames are listed is not decided here.
     visible_frames/1,
     hidden_note/1,
     format_frame/1,
+    format_frame/2,
     format_frame_raw/1,
+    format_frame_raw/2,
     render_mfa/1,
     render_mfas/1,
     raw_mfa/1,
     frame_parts/1,
+    frame_parts/2,
     structured_frame/1,
+    structured_frame/2,
     structured_frames/1,
+    render_cwd/0,
     frame_source_path/1,
     lookup_method_line/2
 ]).
 
+-export_type([render_cwd/0]).
+
 -ifdef(TEST).
 -export([relative_to/3]).
 -endif.
+
+-type render_cwd() :: string() | undefined.
 
 -doc """
 Convert an Erlang stacktrace (list of tuples) to a list of StackFrame objects.
@@ -226,11 +235,20 @@ raw MFA side by side, plus the `hidden` verdict (see the module doc table).
 """.
 -spec structured_frame(map()) -> #{binary() => term()}.
 structured_frame(Frame) ->
-    Parts = frame_parts(Frame),
+    structured_frame(Frame, render_cwd()).
+
+-doc """
+`structured_frame/1` against an already-resolved `render_cwd/0`, for callers
+that render many frames. The display string is built from the same `frame_parts`
+the `file` and `line` fields come from, so a frame is analysed once.
+""".
+-spec structured_frame(map(), render_cwd()) -> #{binary() => term()}.
+structured_frame(Frame, Cwd) ->
+    Parts = frame_parts(Frame, Cwd),
     Module = maps:get(module, Frame, undefined),
     Function = maps:get(function, Frame, undefined),
     #{
-        <<"display">> => format_frame(Frame),
+        <<"display">> => display_of(Parts),
         <<"module">> => atom_or_null(Module),
         <<"function">> => atom_or_null(Function),
         <<"arity">> => maps:get(arity, Frame, 0),
@@ -245,7 +263,8 @@ hidden ones flagged and kept (the complete unfiltered list).
 """.
 -spec structured_frames(list()) -> [#{binary() => term()}].
 structured_frames(Stacktrace) ->
-    [structured_frame(F) || F <- wrap(Stacktrace)].
+    Cwd = render_cwd(),
+    [structured_frame(F, Cwd) || F <- wrap(Stacktrace)].
 
 %% Binaries, never atoms: `json:encode/1` writes the atoms `null`, `true` and
 %% `false` as JSON literals, and a Beamtalk method can be named any of them.
@@ -409,7 +428,11 @@ resolve_class_name(_, _ModuleToClass) ->
 The class-name segments (the last `@`-separated segment of a `bt@...` module)
 carried by more than one loaded class module, as `#{Segment => true}`. Empty
 unless some frame resolved to a class in a package, so a trace of plain
-Erlang or unpackaged frames never scans the loaded modules.
+Erlang or unpackaged frames never looks at the loaded modules.
+
+The scan over every loaded module runs once and is cached in
+`beamtalk_class_derived_cache`'s cold tier (BT-5989); each render re-checks the
+cached answer against the current modules (see `shared_snapshot_valid/1`).
 """.
 -spec shared_class_segments(list(), #{atom() => atom()}) -> #{binary() => true}.
 shared_class_segments(Frames, ModuleToClass) ->
@@ -427,28 +450,71 @@ shared_class_segments(Frames, ModuleToClass) ->
         false ->
             #{};
         true ->
-            Counts = lists:foldl(
-                fun(Loaded, Acc) ->
-                    case class_segment(Loaded) of
-                        undefined ->
-                            Acc;
-                        Seg ->
-                            %% `erlang:loaded/0` also lists modules with only old
-                            %% code (a removed class awaiting a purge); they are
-                            %% not loaded class modules.
-                            case erlang:module_loaded(Loaded) of
-                                true -> Acc#{Seg => maps:get(Seg, Acc, 0) + 1};
-                                false -> Acc
-                            end
-                    end
-                end,
-                #{},
-                %% The BIF, not code:all_loaded/0: no code_server round trip while
-                %% an exception is being read or a log line formatted.
-                erlang:loaded()
-            ),
-            maps:filter(fun(_, N) -> N > 1 end, Counts)
+            %% BT-5989: the loaded-module scan runs once, not once per render. The
+            %% cached answer is checked on every hit (`shared_snapshot_valid/1`), so a
+            %% class module that loads or goes away between two renders is seen. Cold
+            %% tier: a load that is no class write fails the check, and the repair must
+            %% not be a `persistent_term:put/2` (a global GC) on the render path.
+            {_Fingerprint, _Counted, _OldOnly, Shared} =
+                beamtalk_class_derived_cache:fetch_cold(
+                    shared_class_segments,
+                    fun scan_shared_class_segments/0,
+                    fun shared_snapshot_valid/1
+                ),
+            Shared
     end.
+
+%% `{Fingerprint, Counted, OldOnly, Shared}`: the loaded-module list's length
+%% and hash, the class modules counted (current code), the class modules the scan
+%% skipped because only old code is left, and the shared segments.
+-type shared_snapshot() ::
+    {{non_neg_integer(), non_neg_integer()}, [module()], [module()], #{binary() => true}}.
+
+%% The scan behind `shared_class_segments/2`: every loaded class module's segment,
+%% kept when more than one carries it.
+-spec scan_shared_class_segments() -> {cache, shared_snapshot()}.
+scan_shared_class_segments() ->
+    %% The BIF, not code:all_loaded/0: no code_server round trip while
+    %% an exception is being read or a log line formatted.
+    Loaded = erlang:loaded(),
+    {Counts, Counted, OldOnly} = lists:foldl(
+        fun(Module, {Acc, Cur, Old} = All) ->
+            case class_segment(Module) of
+                undefined ->
+                    All;
+                Seg ->
+                    %% `erlang:loaded/0` also lists modules with only old
+                    %% code (a removed class awaiting a purge); they are
+                    %% not loaded class modules.
+                    case erlang:module_loaded(Module) of
+                        true -> {Acc#{Seg => maps:get(Seg, Acc, 0) + 1}, [Module | Cur], Old};
+                        false -> {Acc, Cur, [Module | Old]}
+                    end
+            end
+        end,
+        {#{}, [], []},
+        Loaded
+    ),
+    Shared = maps:filter(fun(_, N) -> N > 1 end, Counts),
+    {cache, {loaded_fingerprint(Loaded), Counted, OldOnly, Shared}}.
+
+%% Length and hash instead of the whole module list: the snapshot holds two integers
+%% for it, not thousands of atoms. A hit still copies the counted class-module list out
+%% of the table and checks each with `module_loaded/1`.
+-spec loaded_fingerprint([module()]) -> {non_neg_integer(), non_neg_integer()}.
+loaded_fingerprint(Loaded) ->
+    {length(Loaded), erlang:phash2(Loaded, 1 bsl 32)}.
+
+%% A snapshot answers while the loaded-module list is the one it was taken from, every
+%% class module it counted is still current code, and every class module it skipped
+%% is still old-only. `code:delete/1` keeps a module in the list as old code, and
+%% loading it again does too, so the list alone sees neither a removal nor a
+%% return. All BIF reads: no file or code-server access.
+-spec shared_snapshot_valid(shared_snapshot()) -> boolean().
+shared_snapshot_valid({Fingerprint, Counted, OldOnly, _Shared}) ->
+    loaded_fingerprint(erlang:loaded()) =:= Fingerprint andalso
+        lists:all(fun erlang:module_loaded/1, Counted) andalso
+        not lists:any(fun erlang:module_loaded/1, OldOnly).
 
 %% Everything between `bt@` and the class segment (`bt@json@a@parser` is
 %% `json@a`), so nested packages with the same class name stay distinguishable.
@@ -591,7 +657,19 @@ no location part.
 """.
 -spec format_frame(map()) -> binary().
 format_frame(Frame) ->
-    #{file := File, line := Line} = Parts = frame_parts(Frame),
+    format_frame(Frame, render_cwd()).
+
+-doc """
+`format_frame/1` against an already-resolved `render_cwd/0`. A caller that
+renders many frames resolves the cwd once and passes it to each.
+""".
+-spec format_frame(map(), render_cwd()) -> binary().
+format_frame(Frame, Cwd) ->
+    display_of(frame_parts(Frame, Cwd)).
+
+%% The `format_frame/1` text of already-built `frame_parts/2`.
+-spec display_of(map()) -> binary().
+display_of(#{file := File, line := Line} = Parts) ->
     LocationPart =
         case File of
             nil ->
@@ -612,13 +690,18 @@ the consumer, never a node setting. A frame with no module or function shows
 the display form alone.
 """.
 -spec format_frame_raw(map()) -> binary().
-format_frame_raw(#{module := Module, function := Function, arity := Arity} = Frame) when
+format_frame_raw(Frame) ->
+    format_frame_raw(Frame, render_cwd()).
+
+-doc "`format_frame_raw/1` against an already-resolved `render_cwd/0`.".
+-spec format_frame_raw(map(), render_cwd()) -> binary().
+format_frame_raw(#{module := Module, function := Function, arity := Arity} = Frame, Cwd) when
     is_atom(Module), is_atom(Function), Module =/= undefined, Function =/= undefined
 ->
     Raw = raw_mfa({Module, Function, Arity}),
-    <<(format_frame(Frame))/binary, "  [", Raw/binary, "]">>;
-format_frame_raw(Frame) ->
-    format_frame(Frame).
+    <<(format_frame(Frame, Cwd))/binary, "  [", Raw/binary, "]">>;
+format_frame_raw(Frame, Cwd) ->
+    format_frame(Frame, Cwd).
 
 -doc """
 Render a bare `{Module, Function, Arity}` for a human, in the same notation as
@@ -700,7 +783,16 @@ An `erlang` frame also carries `arity`, and its `class` is the module and
         line := pos_integer() | nil,
         arity => non_neg_integer()
     }.
-frame_parts(#{module := Module, function := Function} = Frame) ->
+frame_parts(Frame) ->
+    frame_parts(Frame, render_cwd()).
+
+-doc """
+`frame_parts/1` against an already-resolved `render_cwd/0`: the current
+directory is read once per render, not once per frame (each read is a
+`file_server` round trip).
+""".
+-spec frame_parts(map(), render_cwd()) -> map().
+frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
     ClassName = maps:get(class_name, Frame, nil),
     Kind = frame_kind(Module, ClassName),
     Line =
@@ -711,7 +803,7 @@ frame_parts(#{module := Module, function := Function} = Frame) ->
     File =
         case frame_file(Module, maps:get(file, Frame, nil)) of
             nil -> nil;
-            Path -> unicode:characters_to_binary(format_file_path(Module, Path))
+            Path -> unicode:characters_to_binary(format_file_path(Module, Path, Cwd))
         end,
     Base = #{kind => Kind, file => File, line => Line},
     case Kind of
@@ -877,21 +969,27 @@ frame_file(Module, _) when is_atom(Module), Module =/= undefined ->
 frame_file(_, _) ->
     nil.
 
--spec format_file_path(atom(), string()) -> string().
-format_file_path(Module, File) ->
+-spec format_file_path(atom(), string(), render_cwd()) -> string().
+format_file_path(Module, File, Cwd) ->
     case beamtalk_module_name:is_stdlib_module(Module) of
         true -> filename:basename(File);
-        false -> make_relative(File)
+        false -> relative_to(File, Cwd, os:type() =:= {win32, nt})
     end.
 
--spec make_relative(string()) -> string().
-make_relative(File) ->
-    Cwd =
-        case file:get_cwd() of
-            {ok, Dir} -> Dir;
-            _ -> undefined
-        end,
-    relative_to(File, Cwd, os:type() =:= {win32, nt}).
+-doc """
+The current directory a render shows file paths relative to, `undefined` when
+it cannot be read. `file:get_cwd/0` is a `file_server` round trip, so a caller
+rendering a whole stacktrace reads it once here and hands the result to the
+`/2` renderers (`frame_parts/2`, `format_frame/2`, `structured_frame/2`)
+instead of paying it per frame. Never cache it across renders: the directory
+can change between two of them.
+""".
+-spec render_cwd() -> render_cwd().
+render_cwd() ->
+    case file:get_cwd() of
+        {ok, Dir} -> Dir;
+        _ -> undefined
+    end.
 
 -doc """
 Render an absolute `File` relative to `Cwd` with `/` separators (a relative
