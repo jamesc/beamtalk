@@ -453,6 +453,16 @@ impl RequestBuilder {
         Self::with_author(Self::save_method(class, selector, source), author)
     }
 
+    /// Mark a method-edit request (`save-method`) as targeting the class side
+    /// (BT-5165). The instance side is the default and sends no `side`, so an
+    /// instance-side request is byte-identical to one built before the field
+    /// existed.
+    #[must_use]
+    pub fn on_class_side(mut req: serde_json::Value) -> serde_json::Value {
+        req["side"] = "class".into();
+        req
+    }
+
     /// [`save_class`](Self::save_class), recorded in the `ChangeLog` as
     /// `author`.
     #[must_use]
@@ -1756,7 +1766,7 @@ mod tests {
         let impl_start = src.find("impl RequestBuilder {").expect("impl block");
         let impl_end = src.find("#[cfg(test)]").expect("test module");
         // Builders that only decorate another request are not constructors.
-        let decorators = ["with_package_name"];
+        let decorators = ["with_package_name", "on_class_side"];
         let constructors: BTreeSet<&str> = src[impl_start..impl_end]
             .lines()
             .filter_map(|l| l.trim_start().strip_prefix("pub fn "))

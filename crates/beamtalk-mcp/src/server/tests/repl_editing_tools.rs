@@ -15,6 +15,7 @@ async fn save_method_success_default_message() {
             class: "Counter".to_string(),
             selector: "#increment".to_string(),
             body: "self value: self value + 1".to_string(),
+            side: None,
         }))
         .await
         .unwrap();
@@ -30,6 +31,7 @@ async fn save_method_rejects_invalid_selector() {
             class: "Counter".to_string(),
             selector: "bad selector".to_string(),
             body: "1".to_string(),
+            side: None,
         }))
         .await
         .expect_err("selector with a space should be rejected");
@@ -44,6 +46,7 @@ async fn save_method_error() {
             class: "Counter".to_string(),
             selector: "increment".to_string(),
             body: "bogus".to_string(),
+            side: None,
         }))
         .await
         .unwrap();
@@ -67,6 +70,7 @@ async fn save_method_interrupted_after_commit_says_the_edit_landed() {
             class: "Counter".to_string(),
             selector: "increment".to_string(),
             body: "1".to_string(),
+            side: None,
         }))
         .await
         .unwrap();
@@ -103,11 +107,67 @@ async fn save_method_dispatches_the_save_method_op_with_structured_params() {
             class: "Counter".to_string(),
             selector: "#at:put:".to_string(),
             body: body.to_string(),
+            side: None,
         }))
         .await
         .unwrap();
     assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
     assert_eq!(call_text(&result), "Counter");
+}
+
+#[tokio::test]
+async fn save_method_with_class_side_sends_side_class() {
+    // BT-5165: `side: "class"` reaches the workspace as `side` in the request.
+    let (_fake, mcp) = fake_mcp(respond_only_to(
+        serde_json::json!({
+            "op": "save-method",
+            "class": "Counter",
+            "selector": "ofSize:",
+            "source": "ofSize: n => n",
+            "side": "class",
+            "author": "mcp:save_method",
+            "author_kind": "agent"
+        }),
+        serde_json::json!({"value": {"class": "Counter", "selector": "ofSize:"}}),
+    ))
+    .await;
+    let result = mcp
+        .save_method(Parameters(SaveMethodParams {
+            class: "Counter".to_string(),
+            selector: "ofSize:".to_string(),
+            body: "ofSize: n => n".to_string(),
+            side: Some(MethodSide::Class),
+        }))
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", call_text(&result));
+}
+
+#[test]
+fn method_side_deserializes_lowercase_and_defaults_to_instance() {
+    let p: SaveMethodParams = serde_json::from_value(serde_json::json!({
+        "class": "C", "selector": "s", "body": "1", "side": "class"
+    }))
+    .unwrap();
+    assert_eq!(p.side, Some(MethodSide::Class));
+    let p: TryMethodParams = serde_json::from_value(serde_json::json!({
+        "class": "C", "selector": "s", "body": "1"
+    }))
+    .unwrap();
+    assert_eq!(p.side.unwrap_or_default(), MethodSide::Instance);
+}
+
+#[test]
+fn try_method_expr_on_class_side_targets_the_metaclass() {
+    assert_eq!(
+        crate::server::tools::editing::try_method_expr(
+            "Counter",
+            "answer",
+            "42",
+            MethodSide::Class
+        ),
+        "Counter class tryCompile: #answer source: \"42\""
+    );
 }
 
 #[tokio::test]
@@ -150,6 +210,7 @@ async fn save_method_reports_changelog_warnings() {
             class: "Counter".to_string(),
             selector: "inc".to_string(),
             body: "1".to_string(),
+            side: None,
         }))
         .await
         .unwrap();
@@ -193,6 +254,7 @@ async fn try_method_success_and_error() {
             class: "Counter".to_string(),
             selector: "increment".to_string(),
             body: "1".to_string(),
+            side: None,
         }))
         .await
         .unwrap();
@@ -204,6 +266,7 @@ async fn try_method_success_and_error() {
             class: "Counter".to_string(),
             selector: "increment".to_string(),
             body: "bogus".to_string(),
+            side: None,
         }))
         .await
         .unwrap();

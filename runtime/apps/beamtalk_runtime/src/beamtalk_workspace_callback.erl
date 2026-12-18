@@ -36,7 +36,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -export([
     reload_class_file/2,
     eval_with_self/2,
-    compile_method/6,
+    compile_method/7,
     precheck_method/4,
     remove_method/4,
     emit_remove_change_entry/5,
@@ -64,7 +64,13 @@ the workspace's compile-and-install pipeline. This module is that seam:
 -callback eval_with_self(term(), binary() | string()) ->
     {ok, term()} | {error, term()}.
 -callback compile_method(
-    binary(), atom() | binary(), binary(), durable | ephemeral, binary(), human | agent
+    binary(),
+    atom() | binary(),
+    binary(),
+    durable | ephemeral,
+    binary(),
+    human | agent,
+    instance | class
 ) -> {ok, binary()} | {error, term()}.
 -callback precheck_method(binary(), atom() | binary(), binary(), instance | class) ->
     {ok, term()} | {error, term()}.
@@ -162,10 +168,16 @@ eval_with_self(Self, Source) ->
     invoke(eval_with_self, [Self, Source]).
 
 -spec compile_method(
-    binary(), atom() | binary(), binary(), durable | ephemeral, binary(), human | agent
+    binary(),
+    atom() | binary(),
+    binary(),
+    durable | ephemeral,
+    binary(),
+    human | agent,
+    instance | class
 ) -> {ok, binary()} | {error, term()} | no_workspace().
-compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind) ->
-    invoke(compile_method, [ClassNameBin, Selector, Source, Intent, Author, AuthorKind]).
+compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side) ->
+    invoke(compile_method, [ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side]).
 
 -spec precheck_method(binary(), atom() | binary(), binary(), instance | class) ->
     {ok, term()} | {error, term()} | no_workspace().

@@ -309,7 +309,8 @@ callback_compile_failure_is_structured_error_test_() ->
                         <<"foo => 1">>,
                         durable,
                         <<"tester">>,
-                        human
+                        human,
+                        instance
                     ),
                     ?assertMatch({beamtalk_error, _, _, _, _, _, _}, Err),
                     {beamtalk_string, Msg} = element(5, Err),

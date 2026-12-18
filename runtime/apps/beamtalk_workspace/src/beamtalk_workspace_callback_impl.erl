@@ -24,7 +24,7 @@ removal) forward there.
 -export([
     reload_class_file/2,
     eval_with_self/2,
-    compile_method/6,
+    compile_method/7,
     precheck_method/4,
     remove_method/4,
     emit_remove_change_entry/5,
@@ -52,12 +52,18 @@ eval_with_self(Self, Source) ->
     beamtalk_repl_eval:eval_with_self(Self, Source).
 
 -spec compile_method(
-    binary(), atom() | binary(), binary(), durable | ephemeral, binary(), human | agent
+    binary(),
+    atom() | binary(),
+    binary(),
+    durable | ephemeral,
+    binary(),
+    human | agent,
+    instance | class
 ) -> {ok, binary()} | {error, term()}.
-compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind) ->
+compile_method(ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side) ->
     structured_error(
         beamtalk_repl_eval:compile_method(
-            ClassNameBin, Selector, Source, Intent, Author, AuthorKind
+            ClassNameBin, Selector, Source, Intent, Author, AuthorKind, Side
         )
     ).
 

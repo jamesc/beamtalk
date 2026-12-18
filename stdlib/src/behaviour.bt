@@ -496,6 +496,12 @@ abstract Object subclass: Behaviour
   /// the successful in-memory install — the install still succeeds even if
   /// logging fails. Returns the receiver class.
   ///
+  /// Side follows the receiver, like `removeSelector:`: sent to a class
+  /// (`Counter compile: #sel source: "..."`) it installs an instance-side
+  /// method; sent to its metaclass (`Counter class compile: #sel source:
+  /// "..."`) it installs a class-side method, recorded in the ChangeLog tagged
+  /// class side. `tryCompile:source:` follows the same rule.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// Counter compile: #increment source: "increment => self.value := self.value + 1"
@@ -513,7 +519,9 @@ abstract Object subclass: Behaviour
   /// promote it by calling `compile:source:` with the same body to upgrade the
   /// intent to durable. The audit trail still records every `tryCompile:source:`
   /// call — visibility into what was tried is part of the ChangeLog's value.
-  /// Backs the MCP `try_method` tool. Returns the receiver class.
+  /// Backs the MCP `try_method` tool. Returns the receiver class. Sent to a
+  /// metaclass (`Counter class tryCompile: #sel source: "..."`) it installs a
+  /// class-side method, as `compile:source:` does.
   ///
   /// ## Examples
   /// ```beamtalk
