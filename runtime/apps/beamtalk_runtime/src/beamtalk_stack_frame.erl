@@ -498,8 +498,9 @@ scan_shared_class_segments() ->
     Shared = maps:filter(fun(_, N) -> N > 1 end, Counts),
     {cache, {loaded_fingerprint(Loaded), Counted, OldOnly, Shared}}.
 
-%% Length and hash instead of the list: the snapshot stays small, and a hit costs
-%% one pass over the module list rather than a copy of it out of the table.
+%% Length and hash instead of the whole module list: the snapshot holds two integers
+%% for it, not thousands of atoms. A hit still copies the counted class-module list out
+%% of the table and checks each with `module_loaded/1`.
 -spec loaded_fingerprint([module()]) -> {non_neg_integer(), non_neg_integer()}.
 loaded_fingerprint(Loaded) ->
     {length(Loaded), erlang:phash2(Loaded, 1 bsl 32)}.
