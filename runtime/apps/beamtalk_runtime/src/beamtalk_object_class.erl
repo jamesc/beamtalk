@@ -288,6 +288,8 @@ itself a class process while the class is down, a rename or reload in flight)
 or the call lost its race `retries_exhausted`; `{error, {class_timeout, Name}}`
 when the class did not answer in time (the update may still be applied); and
 `{error, {class_crashed, Name, Reason}}` when it died handling the update.
+A retry after a lost race applies this caller's `ClassInfo` again; concurrent
+reloads of one class are not ordered.
 """.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
@@ -331,13 +333,13 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
             {error, {class_unavailable, ClassName, Reason}}
     end.
 
+%% `noproc` and `killed` leave the row, so the retry restarts the class; a
+%% deliberate stop has already removed the row, so the retry answers
+%% `class_not_found`. The deliberate-stop rule is the registry's.
 -spec is_gone_reason(term()) -> boolean().
 is_gone_reason(noproc) -> true;
-is_gone_reason(normal) -> true;
-is_gone_reason(shutdown) -> true;
 is_gone_reason(killed) -> true;
-is_gone_reason({shutdown, _}) -> true;
-is_gone_reason(_) -> false.
+is_gone_reason(Reason) -> beamtalk_class_registry:is_deliberate_stop(Reason).
 
 -doc "Create a new instance of this class.".
 -spec new(pid()) -> {ok, #beamtalk_object{}} | {error, term()}.

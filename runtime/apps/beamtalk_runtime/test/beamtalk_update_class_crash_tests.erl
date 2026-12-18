@@ -96,6 +96,17 @@ update_class_crash_test_() ->
             _ = first_resolution({ok, dying_on_call(normal)}),
             ?assertMatch({ok, _}, beamtalk_object_class:update_class(Name, class_info()))
         end},
+        {"a kill during the call is retried", fun() ->
+            Name = ?NAME('Killed'),
+            _ = crashed_class(Name),
+            Victim = spawn(fun() ->
+                receive
+                    {'$gen_call', _, _} -> exit(self(), kill)
+                end
+            end),
+            _ = first_resolution({ok, Victim}),
+            ?assertMatch({ok, _}, beamtalk_object_class:update_class(Name, class_info()))
+        end},
         {"a race with a removal answers class_not_found", fun() ->
             Name = ?NAME('Removed'),
             _ = first_resolution({ok, dying_on_call(normal)}),
