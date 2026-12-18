@@ -1039,10 +1039,10 @@ class_remove_from_system_lazy_recovery_in_window_test_() ->
                         ok = meck:passthrough([Name]),
                         exit(Pid, kill),
                         ok = beamtalk_test_wait:dead(Pid, 1000),
-                        %% A lazy restart by another sender (only when
-                        %% the name is free, i.e. the first unwatch) puts a new process under the name. A
-                        %% module-less test class is removed by
-                        %% recover_class/1 rather than restarted, so
+                        %% A lazy restart by another sender puts a new process
+                        %% under the name (only when the name is free, i.e. on
+                        %% the first unwatch). A module-less test class is
+                        %% removed by recover_class/1 rather than restarted, so
                         %% register the replacement directly.
                         case beamtalk_class_registry:whereis_class(Name) of
                             undefined ->

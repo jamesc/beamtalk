@@ -2225,7 +2225,7 @@ stop whatever now holds the name, until nothing does. This only sees a
 replacement that has already registered its name: a restart still part-way
 through (past `recover_class/1`'s metadata check, name not yet registered) is
 not caught. That narrower window is open; closing it needs lazy recovery itself
-to re-check its dead owner after `start/2` (follow-up, not part of BT-6420).
+to re-check its dead owner after `start/2` (follow-up BT-6427).
 """.
 -spec stop_lazily_recovered_class(atom()) -> ok.
 stop_lazily_recovered_class(ClassName) ->
