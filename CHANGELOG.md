@@ -26,6 +26,10 @@
 
 ## 0.9.0 — 2026-12-17
 
+### Tooling
+
+- **Fix: `install.sh` no longer hangs on a stalled download (BT-6429).** `curl` gets a 15 s connect timeout and aborts a transfer slower than 1 KB/s for 30 s (`wget` gets `--timeout=30 --tries=1`), so a stall during an `--edge`/`--nightly` republish fails fast and the existing retry loop runs, instead of blocking until the caller gives up. There is no overall time limit, so a slow but moving download still finishes.
+
 ### Upgrading from 0.8
 
 These entries change behaviour. Each entry below carries the detail, the migration and the BT/ADR references.
