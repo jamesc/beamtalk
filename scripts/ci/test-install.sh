@@ -121,16 +121,7 @@ case "$(uname -s)-$(uname -m)" in
     Linux-x86_64) PLAT=linux-x86_64 ;;
     Darwin-x86_64) PLAT=macos-x86_64 ;;
     Darwin-arm64) PLAT=macos-arm64 ;;
-    *) echo "skip - the fixture-release tests need a tar.gz target"; # BT-6429: a download must not hang on a stalled connection (the UAT's install step hit
-# its 5-minute test timeout, so the retry loop never ran). curl gets a connect timeout
-# and a minimum-speed abort, and no overall --max-time.
-P="$T/p14-stall"
-run_flaky "$P" tar.gz missing 0 --edge; rc=$?
-[ $rc -eq 0 ] && grep -q '^--connect-timeout ' "$T/flaky.args" \
-    && grep -q '^--speed-limit ' "$T/flaky.args" && grep -q '^--speed-time ' "$T/flaky.args"
-check "downloads pass a connect timeout and a stall (min speed) abort to curl" $?
-
-exit $FAILED ;;
+    *) echo "skip - the fixture-release tests need a tar.gz target"; exit $FAILED ;;
 esac
 mkdir -p "$T/stage/beamtalk-9.9.9/bin" "$T/stage/beamtalk-9.9.9/lib/beamtalk/lib" "$T/release"
 printf '#!/bin/sh\necho beamtalk\n' > "$T/stage/beamtalk-9.9.9/bin/beamtalk"
