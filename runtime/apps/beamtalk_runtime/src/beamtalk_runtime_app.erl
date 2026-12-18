@@ -58,6 +58,8 @@ start(_StartType, _StartArgs) ->
     beamtalk_supervisor_init_gate:ensure_init_gate_table(),
     %% BT-3994: `supervise`'s start lock (owned here so it outlives callers).
     beamtalk_fifo_lock:ensure_table(),
+    %% BT-6427: removal generations, owned here so they outlive the remover.
+    beamtalk_class_removal:ensure_table(),
 
     %% ADR 0068 Phase 2c: Initialize protocol registry ETS table.
     beamtalk_protocol_registry:init(),

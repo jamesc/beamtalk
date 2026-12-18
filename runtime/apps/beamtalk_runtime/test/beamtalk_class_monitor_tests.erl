@@ -488,6 +488,52 @@ restart_failure_test_() ->
     end}.
 
 %%====================================================================
+%% BT-6427: an eager restart cancelled by a removal
+%%====================================================================
+
+removed_restart_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(Ctx) ->
+        #{monitor := MonPid} = Ctx,
+        [
+            {
+                "restart_class cancelled by a removal unwatches from inside the monitor, "
+                "without an error log",
+                timed(fun() ->
+                    meck:new(beamtalk_class_registry, [passthrough]),
+                    %% `stop_if_removed/4` runs `unwatch/1` inside the monitor's own
+                    %% 'DOWN' handler on the eager path: a call to itself would exit
+                    %% `calling_self`, which the monitor logs as a failed restart.
+                    expect_restart_reports_to(self(), fun() ->
+                        ok = beamtalk_class_monitor:unwatch('RemovedMidRestart'),
+                        {error, {class_being_removed, 'RemovedMidRestart'}}
+                    end),
+                    Capture = beamtalk_test_log:start_capture(error),
+                    try
+                        Dummy = beamtalk_test_proc:spawn_idle(),
+                        ok = watch_armed('RemovedMidRestart', Dummy),
+                        kill_and_wait(Dummy, kill),
+                        ok = await_restart_called('RemovedMidRestart'),
+                        ok = beamtalk_test_wait:sync(MonPid),
+                        ?assert(is_process_alive(MonPid)),
+                        Failed = fun
+                            (#{msg := {Fmt, Args}}) when is_list(Fmt) ->
+                                string:find(
+                                    lists:flatten(io_lib:format(Fmt, Args)), "RemovedMidRestart"
+                                ) =/= nomatch;
+                            (_) ->
+                                false
+                        end,
+                        ?assertEqual(timeout, beamtalk_test_log:await(Failed, 200))
+                    after
+                        beamtalk_test_log:stop_capture(Capture),
+                        meck:unload(beamtalk_class_registry)
+                    end
+                end)
+            }
+        ]
+    end}.
+
+%%====================================================================
 %% Restart budget exhaustion — deterministic, without a real class registry
 %%====================================================================
 

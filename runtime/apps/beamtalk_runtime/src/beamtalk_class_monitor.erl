@@ -132,7 +132,10 @@ unwatch stays as defense in depth against the class's own deliberate stop
 racing eager recovery (a kill/crash landing on the class process itself,
 from any other source, in the removal window). Synchronous (a cast could
 lose the race
-against the 'DOWN' delivery); a no-op when the monitor is not running.
+against the 'DOWN' delivery), except when the monitor itself calls it from an
+eager restart cancelled by a removal (BT-6427): a call to itself would exit
+`calling_self`, so it casts, and the self-queued cast runs before any later
+message. A no-op when the monitor is not running.
 """.
 -spec unwatch(atom()) -> ok.
 unwatch(ClassName) ->
@@ -292,6 +295,11 @@ restart_within_budget(
                     {error, {no_module_for_class, _}} ->
                         %% Already removed by a lazy-recovery caller that won the
                         %% removal race: nothing failed, nothing to count or log.
+                        uncounted;
+                    {error, {class_being_removed, _}} ->
+                        %% BT-6427: a removal won the race with this restart, which
+                        %% stopped what it started. A deliberate stop, not a failed
+                        %% restart: no error log, nothing counted.
                         uncounted;
                     {error, {module_less_class_removed, _}} ->
                         %% BT-4646: a module-less (ClassBuilder) class cannot be
