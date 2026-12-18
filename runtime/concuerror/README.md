@@ -17,3 +17,6 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   `stubs/cc_sys.erl` (the real call uses `erlang:monitor/3`, which Concuerror does not support
   with a finite timeout). Three tests: stop in time, target ignores the stop past the deadline,
   target dies by itself mid-stop.
+- `cc_stops_tests.erl`: `cancel-tests` racing a stoppable test run that registers late, starts, or
+  finishes by itself (BT-6416). Runs the real `beamtalk_repl_test_runs`; `beamtalk_repl_test_stops`
+  is compiled from a copy (see `build_jobs.sh`).
