@@ -474,6 +474,55 @@ jobs:
           mode: ${{ matrix.mode }}
           rust-cache-save-if: 'true'
 
+  # ─── Model soak (BT-6423, ADR 0162) ──────────────────────────────────
+  # The model-based tests of the concurrent cores (PropEr `proper_statem`), run for
+  # thousands of random cases per property, sequential and parallel, one module per
+  # fresh node by `eunit-isolation.escript alone` with BT_MODEL_CASES set
+  # (`just test-models-soak`). On the newest OTP in the window only, like ci.yml's BEAM
+  # suites. The pull request runs the sequential property of a model that is enabled
+  # for it (a plain EUnit test); this is where new sequences and schedules are found.
+  # The seed is printed first. A failure prints the counterexample term in the log,
+  # where ci-triage.yml reads it, and uploads the file; it is replayed and classified,
+  # never re-run to green (ADR 0162 decision 6). No row in ci-table.toml: that holds
+  # ci.yml's jobs. It does not gate `publish-nightly`.
+  models-soak-otp:
+    needs: check-activity
+    if: needs.check-activity.outputs.has_commits == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      otp: ${{ steps.newest.outputs.otp }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Beamtalk toolchain
+        uses: ./.github/actions/setup-beamtalk
+        with:
+          erlang: 'false'
+
+      # `just otp-matrix` is the one reader of otp-support.toml (ADR 0125 section 3.1).
+      - name: Newest OTP in the support window
+        id: newest
+        run: echo "otp=$(just otp-matrix | jq -r 'sort_by(tonumber) | last')" >> "$GITHUB_OUTPUT"
+
+  models-soak:
+    needs: [check-activity, models-soak-otp]
+    if: needs.check-activity.outputs.has_commits == 'true'
+    runs-on: ubuntu-24.04
+    # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`);
+    # this one also covers the toolchain setup and the build.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/beam-suite-models-soak
+        with:
+          otp: ${{ needs.models-soak-otp.outputs.otp }}
+
   # The node-group shadow run (BT-6078); see above. Its own job so the order
   # check's action stays one definition; `continue-on-error` keeps it from
   # failing the night.

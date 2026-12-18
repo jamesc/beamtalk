@@ -2584,6 +2584,25 @@ test-isolation-groups-shadow *ARGS: build-stdlib
         "$serial" "$rc_main" "$rc_stdlib" >> _build/isolation/groups-summary.md
     [ "$rc_main" -eq 0 ] && [ "$rc_stdlib" -eq 0 ] && [ "$rc_groups" -eq 0 ]
 
+# The nightly model soak (ADR 0162 decision 4, BT-6423): every `*_model_tests` EUnit module,
+# one per fresh node through `eunit-isolation.escript alone`, with BT_MODEL_CASES set
+# (default 20000 cases per property; the soak step of nightly.yml is the time bound). The
+# seed is printed first (`BT_MODEL_SEED=A,B,C` pins it). A failure prints the counterexample
+# term and saves it under `runtime/_build/test/model-failures/` in `file:consult/1` form.
+# `beamtalk_test_model_tests` (the helper's self-test) always matches, so the recipe has
+# something to run before the first model lands. Only `beamtalk_test_model` reads the two
+# variables. ARGS go to the escript (e.g. --jobs N).
+[unix]
+[working-directory: 'runtime']
+test-models-soak *ARGS: build-stdlib
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mods=$(cd apps && ls */test/*_model_tests.erl | sed -e 's|.*/||' -e 's|\.erl$||' | sort | paste -sd, -)
+    [ -n "$mods" ] || { echo "no *_model_tests modules found" >&2; exit 1; }
+    echo "model soak: ${BT_MODEL_CASES:-20000} cases per property: $mods"
+    export BT_MODEL_CASES="${BT_MODEL_CASES:-20000}"
+    {{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' alone --only "$mods" {{ARGS}}
+
 # Run performance benchmarks (separate from unit tests, ~30s)
 [working-directory: 'runtime']
 perf: build-stdlib

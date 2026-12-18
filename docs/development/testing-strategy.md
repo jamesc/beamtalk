@@ -751,6 +751,37 @@ shared helpers:
   same name), `with_class/2`, `snapshot_instances/1` + `stop_instances_since/1`
   (stop actors a suite spawned through the evaluator), `beamtalk_test_proc`.
 
+### 5a. Model tests (ADR 0162, BT-6423)
+
+A model test generates a list of commands from a state machine, runs it against the real
+runtime, and checks a postcondition after each command ([ADR 0162](../ADR/0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md)).
+It is PropEr's `proper_statem`, called from ordinary EUnit tests. The shared helper is
+`runtime/apps/beamtalk_test_support/test/beamtalk_test_model.erl`. PropEr is in the `test`
+profile of `runtime/rebar.config` only, with an exact version. **Only `beamtalk_test_model` (and the
+helper's own self-test) references PropEr**: it is GPL-3.0-or-later, and the licence
+exception in `architecture-principles.md` rests on that. A model module exports the plain
+`proper_statem` callbacks and builds its generators with `beamtalk_test_model:oneof/1`,
+`elements/1`, `call/3` and the other wrappers. It includes no PropEr header.
+
+- **Pull request: `beamtalk_test_model:check(sequential, ?MODULE)`.** Case `i` is generated from its
+  own fixed seed with `proper_gen:pick/3`, so a change to one case shifts no other. A failing case is
+  written to disk before shrinking starts, then shrunk with a small `max_shrinks`. It skips, and says
+  so, until the model exports `pull_request_enabled/0` returning `true`. An optional `reset/0` runs
+  before every case.
+- **Nightly: `beamtalk_test_model:soak(?MODULE, Setup, Teardown)`.** Empty unless `BT_MODEL_CASES` is
+  set. Then it prints a random seed (`BT_MODEL_SEED=A,B,C` pins one) and runs the sequential and the
+  parallel property. `just test-models-soak` runs every `*_model_tests` module, one per fresh node
+  through `eunit-isolation.escript alone`, with `BT_MODEL_CASES` (default 20000). The `nightly.yml`
+  job `models-soak` calls it through `.github/actions/beam-suite-models-soak` on the newest OTP of
+  the window, with a timeout on the soak step of its own. It has no `ci-table.toml` row.
+- **A failure** prints the counterexample term in the log and saves it, in `file:consult/1` form
+  (the commands, the seed, the case count), to `runtime/_build/test/model-failures/`; the nightly job
+  uploads that directory. The counterexample is the unit of reproduction, not the seed.
+- **The guard test** in `beamtalk_test_model_tests` checks that the same seeds generate the same command
+  lists, and pins one generation, so a PropEr release that changes `pick/3` fails there and not in a model.
+- `beamtalk_test_model` is the only reader of `BT_MODEL_CASES` and `BT_MODEL_SEED`. The replay tooling
+  (`just test-models-replay`) is built when the first nightly counterexample needs it.
+
 ### 6. Integration Tests
 
 There is no separate compiler daemon and no `*_integration_tests.erl` suite. The compiler runs in-process for batch commands and as an OTP Port (`beamtalk_compiler_server`) inside a workspace, so Rust/Erlang integration is covered by the suites above: the compiler-port EUnit tests under `runtime/apps/beamtalk_compiler/test/`, the REPL protocol tests (section 8) and the parity tests under `tests/parity/`.

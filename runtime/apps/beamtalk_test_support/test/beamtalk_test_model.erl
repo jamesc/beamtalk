@@ -1,0 +1,554 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_test_model).
+
+%%% **DDD Context:** Runtime Context (test support)
+
+-moduledoc """
+Model-based test helper (ADR 0162, decision 1; BT-6423).
+
+The **only** module that includes a PropEr header or calls a PropEr function,
+and the only reader of `BT_MODEL_CASES` and `BT_MODEL_SEED`. That keeps the
+code that touches a GPL library to one module (the licence exception in
+`docs/development/architecture-principles.md`). It lives in
+`beamtalk_test_support/test/`, not `src/`: PropEr exists only in the `test`
+profile, and `src/` is compiled in the default profile and dialyzed.
+
+A *model module* is a plain `proper_statem` callback module
+(`initial_state/0`, `command/1`, `precondition/2`, `next_state/3`,
+`postcondition/3`) that builds its generators through the wrappers below, so it
+includes no PropEr header. Two optional callbacks:
+
+- `reset/0` runs before every case, and before every re-run while shrinking
+  (the per-case fixture reset of ADR 0162, decision 2).
+- `pull_request_enabled/0` returns `true` once the model's sequential property
+  may run on a pull request (stage 1, phase 3 adds it). Without it, `check/2`
+  skips and says so.
+
+## Pull-request form
+
+`check(sequential, Module)`: case `I` is generated from its own fixed seed
+(`seed/1`) with `proper_gen:pick/3` and run with `proper_statem:run_commands/2`,
+so one changed case shifts no other. A failing case is written to disk
+**before** shrinking starts, then shrunk with `{max_shrinks, N}` for a small
+`N` (a property still shrinking when EUnit's 5 s timeout fires prints
+nothing), and the shrunk case overwrites the file.
+
+## Nightly form
+
+`soak(Module, Setup, Teardown)` returns an EUnit test set that is empty unless
+`BT_MODEL_CASES` is set. It uses a random seed (`BT_MODEL_SEED=A,B,C` pins one),
+prints the seed first, and runs the sequential and the parallel property for
+that many cases each.
+
+## Counterexample file
+
+Saved to `_build/test/model-failures/<Module>-<Kind>-<Tag>.term` in
+`file:consult/1` form: the command sequence, the seed and the case count (and
+`kind`, `size`, `case_index`, `shrunk`, `result`). The term is also printed in
+the log, where `ci-triage.yml` reads it. Replay tooling is out of scope until
+the first nightly counterexample needs it (ADR 0162, decision 5).
+""".
+
+%% Runs
+-export([check/2, check/3, soak/3, generate/2]).
+%% Seeds (the guard test pins them)
+-export([seed/1, case_size/1, seeds/0]).
+%% Generator wrappers: a model module calls these, never PropEr.
+-export([
+    oneof/1,
+    elements/1,
+    frequency/1,
+    exactly/1,
+    call/3,
+    integer/0,
+    integer/2,
+    non_neg_integer/0,
+    pos_integer/0,
+    boolean/0,
+    atom/0,
+    binary/0,
+    list/1,
+    non_empty/1,
+    vector/2,
+    tuple/1,
+    union/1,
+    bind/2,
+    such_that/2,
+    sized/1,
+    resize/2
+]).
+
+-export_type([kind/0, opts/0, seed/0]).
+
+-type kind() :: sequential | parallel.
+-type seed() :: {non_neg_integer(), non_neg_integer(), non_neg_integer()}.
+-type opts() :: #{
+    cases => pos_integer(),
+    max_shrinks => non_neg_integer(),
+    failure_dir => file:filename_all(),
+    enabled => boolean()
+}.
+
+%% Pull-request run: 100 cases (ADR 0162, decision 4), each shrunk at most 20 steps.
+-define(PR_CASES, 100).
+-define(PR_MAX_SHRINKS, 20).
+%% The nightly property may shrink fully: nobody waits on it but the job's own timeout.
+-define(SOAK_MAX_SHRINKS, 500).
+%% The soak step has its own, shorter timeout in the workflow; this only stops EUnit's 5 s.
+-define(SOAK_TIMEOUT_S, 3600).
+-define(CASES_ENV, "BT_MODEL_CASES").
+-define(SEED_ENV, "BT_MODEL_SEED").
+
+%%% ---------------------------------------------------------------------
+%%% Generator wrappers
+%%% ---------------------------------------------------------------------
+
+-doc "A symbolic call, `{call, M, F, Args}`; `Args` may hold generators.".
+-spec call(module(), atom(), [term()]) -> term().
+call(M, F, Args) when is_atom(M), is_atom(F), is_list(Args) -> {call, M, F, Args}.
+
+-doc "Wraps `proper_types:oneof/1`.".
+-spec oneof([term()]) -> term().
+oneof(Choices) -> proper_types:oneof(Choices).
+
+-doc "Wraps `proper_types:elements/1`: one of the given constants.".
+-spec elements([term()]) -> term().
+elements(Choices) -> proper_types:elements(Choices).
+
+-doc "Wraps `proper_types:frequency/1`: `[{Weight, Generator}]`.".
+-spec frequency([{pos_integer(), term()}]) -> term().
+frequency(Choices) -> proper_types:frequency(Choices).
+
+-doc "Wraps `proper_types:exactly/1`.".
+-spec exactly(term()) -> term().
+exactly(Value) -> proper_types:exactly(Value).
+
+-doc "Wraps `proper_types:integer/0`.".
+-spec integer() -> term().
+integer() -> proper_types:integer().
+
+-doc "Wraps `proper_types:integer/2`.".
+-spec integer(integer(), integer()) -> term().
+integer(Low, High) -> proper_types:integer(Low, High).
+
+-doc "Wraps `proper_types:non_neg_integer/0`.".
+-spec non_neg_integer() -> term().
+non_neg_integer() -> proper_types:non_neg_integer().
+
+-doc "Wraps `proper_types:pos_integer/0`.".
+-spec pos_integer() -> term().
+pos_integer() -> proper_types:pos_integer().
+
+-doc "Wraps `proper_types:boolean/0`.".
+-spec boolean() -> term().
+boolean() -> proper_types:boolean().
+
+-doc "Wraps `proper_types:atom/0`.".
+-spec atom() -> term().
+atom() -> proper_types:atom().
+
+-doc "Wraps `proper_types:binary/0`.".
+-spec binary() -> term().
+binary() -> proper_types:binary().
+
+-doc "Wraps `proper_types:list/1`.".
+-spec list(term()) -> term().
+list(Elem) -> proper_types:list(Elem).
+
+-doc "Wraps `proper_types:non_empty/1`.".
+-spec non_empty(term()) -> term().
+non_empty(ListType) -> proper_types:non_empty(ListType).
+
+-doc "Wraps `proper_types:vector/2`.".
+-spec vector(non_neg_integer(), term()) -> term().
+vector(Len, Elem) -> proper_types:vector(Len, Elem).
+
+-doc "Wraps `proper_types:tuple/1`: a tuple with one generator per element.".
+-spec tuple([term()]) -> term().
+tuple(Fields) -> proper_types:tuple(Fields).
+
+-doc "Wraps `proper_types:union/1`.".
+-spec union([term()]) -> term().
+union(Choices) -> proper_types:union(Choices).
+
+-doc """
+Generate `Gen`, then build a value from it with `Fun` (what `?LET` does). The
+result shrinks through `Gen`.
+""".
+-spec bind(term(), fun((term()) -> term())) -> term().
+bind(Gen, Fun) when is_function(Fun, 1) -> proper_types:bind(Gen, Fun, false).
+
+-doc "Keeps only values for which `Pred` is true (what `?SUCHTHAT` does).".
+-spec such_that(term(), fun((term()) -> boolean())) -> term().
+such_that(Gen, Pred) when is_function(Pred, 1) ->
+    proper_types:add_constraint(Gen, Pred, true).
+
+-doc "Wraps `proper_types:sized/1`.".
+-spec sized(fun((non_neg_integer()) -> term())) -> term().
+sized(Fun) -> proper_types:sized(Fun).
+
+-doc "Wraps `proper_types:resize/2`.".
+-spec resize(non_neg_integer(), term()) -> term().
+resize(Size, Gen) -> proper_types:resize(Size, Gen).
+
+%%% ---------------------------------------------------------------------
+%%% Seeds
+%%% ---------------------------------------------------------------------
+
+-doc """
+The fixed seed of pull-request case `I` (1-based).
+
+Pure integer arithmetic (a linear congruential step per component), so the list
+depends on nothing but this function: not on `rand`'s algorithm, not on PropEr.
+A case's seed does not depend on any other case.
+""".
+-spec seed(pos_integer()) -> seed().
+seed(I) when is_integer(I), I >= 1 ->
+    {lcg(I, 1), lcg(I, 2), lcg(I, 3)}.
+
+lcg(I, Stream) ->
+    %% Park-Miller step on I * Stream + a constant; 1 =< result < 2^31 - 1.
+    (16807 * (I * 7919 + Stream * 104729)) rem 2147483647 + 1.
+
+-doc """
+The generation size of pull-request case `I`: cycles 2..41 so a run has short
+and long sequences.
+""".
+-spec case_size(pos_integer()) -> pos_integer().
+case_size(I) when is_integer(I), I >= 1 -> 2 + (I - 1) rem 40.
+
+-doc "The seeds of the default pull-request run, in case order.".
+-spec seeds() -> [seed()].
+seeds() -> [seed(I) || I <- lists:seq(1, ?PR_CASES)].
+
+-doc """
+The command lists the first `Cases` fixed seeds generate for `Module`.
+
+`check(sequential, ...)` runs exactly these. The guard test generates them twice
+and compares.
+""".
+-spec generate(module(), pos_integer()) -> [term()].
+generate(Module, Cases) when is_integer(Cases), Cases >= 1 ->
+    [pick_case(Module, I) || I <- lists:seq(1, Cases)].
+
+pick_case(Module, I) ->
+    pick(Module, case_size(I), seed(I)).
+
+%% `proper_gen:pick/3` seeds `rand` only when the process has no `rand` state, so a caller
+%% that already used `rand` would get other sequences for the same seed. Clear it first and
+%% put the caller's state back after, so a case depends on its seed and nothing else.
+pick(Module, Size, Seed) ->
+    Saved = rand:export_seed(),
+    ok = proper_arith:rand_stop(),
+    try proper_gen:pick(proper_statem:commands(Module), Size, Seed) of
+        {ok, Cmds} -> Cmds;
+        error -> erlang:error({model_generation_failed, Module, Size, Seed})
+    after
+        restore_rand(Saved)
+    end.
+
+restore_rand(undefined) ->
+    proper_arith:rand_stop();
+restore_rand(State) ->
+    _ = rand:seed(State),
+    ok.
+
+%%% ---------------------------------------------------------------------
+%%% Pull-request form
+%%% ---------------------------------------------------------------------
+
+-doc "`check(Kind, Module, #{})`.".
+-spec check(kind(), module()) -> ok.
+check(Kind, Module) -> check(Kind, Module, #{}).
+
+-doc """
+Run the pull-request property of `Module`. Only `sequential` runs on a pull
+request (ADR 0162, decision 4).
+
+Skips, saying so, unless `Module:pull_request_enabled/0` returns `true` (or
+`enabled => true` is passed). Raises `{model_failure, Module, sequential, Info}`
+after saving the counterexample.
+
+Options: `cases` (default 100, at most the number of fixed seeds),
+`max_shrinks` (default 20), `failure_dir`, `enabled`.
+""".
+-spec check(kind(), module(), opts()) -> ok.
+check(sequential, Module, Opts) when is_atom(Module), is_map(Opts) ->
+    case enabled(Module, Opts) of
+        false ->
+            io:format(
+                "~p: sequential model property SKIPPED, the model is not enabled for "
+                "pull requests (pull_request_enabled/0)~n",
+                [Module]
+            );
+        true ->
+            Cases = maps:get(cases, Opts, ?PR_CASES),
+            run_cases(Module, 1, Cases, Opts)
+    end;
+check(Kind, Module, _Opts) ->
+    erlang:error({unsupported_model_check, Kind, Module, "only sequential runs on a pull request"}).
+
+enabled(_Module, #{enabled := Flag}) when is_boolean(Flag) ->
+    Flag;
+enabled(Module, _Opts) ->
+    _ = code:ensure_loaded(Module),
+    erlang:function_exported(Module, pull_request_enabled, 0) andalso
+        Module:pull_request_enabled() =:= true.
+
+run_cases(_Module, I, Cases, _Opts) when I > Cases ->
+    ok;
+run_cases(Module, I, Cases, Opts) ->
+    Seed = seed(I),
+    Size = case_size(I),
+    Cmds = pick(Module, Size, Seed),
+    case run_sequential(Module, Cmds) of
+        ok ->
+            run_cases(Module, I + 1, Cases, Opts);
+        Result ->
+            Info = #{
+                module => Module,
+                kind => sequential,
+                seed => Seed,
+                size => Size,
+                cases => Cases,
+                case_index => I,
+                tag => integer_to_list(I),
+                result => Result
+            },
+            fail(Module, Info, Cmds, Opts)
+    end.
+
+run_sequential(Module, Cmds) ->
+    reset(Module),
+    {_History, _State, Result} = proper_statem:run_commands(Module, Cmds),
+    Result.
+
+reset(Module) ->
+    case erlang:function_exported(Module, reset, 0) of
+        true -> Module:reset();
+        false -> ok
+    end.
+
+%% Save the unshrunk case first, then shrink, then overwrite with the shrunk one.
+fail(Module, Info, Cmds, Opts) ->
+    MaxShrinks = maps:get(max_shrinks, Opts, ?PR_MAX_SHRINKS),
+    Unshrunk = save(Opts, Info#{shrunk => false}, Cmds),
+    io:format(
+        "~p: sequential model property FAILED at case ~b of ~b (seed ~w, size ~b)~n"
+        "  unshrunk case saved: ~s~n",
+        [
+            Module,
+            maps:get(case_index, Info),
+            maps:get(cases, Info),
+            maps:get(seed, Info),
+            maps:get(size, Info),
+            Unshrunk
+        ]
+    ),
+    {Final, Saved, Shrunk} =
+        case shrink(Module, maps:get(seed, Info), maps:get(size, Info), MaxShrinks) of
+            {ok, Smaller} ->
+                Done = MaxShrinks > 0,
+                {Smaller, save(Opts, Info#{shrunk => Done}, Smaller), Done};
+            not_reproduced ->
+                io:format("  shrinking did not reproduce the failure; keeping the unshrunk case~n"),
+                {Cmds, Unshrunk, false}
+        end,
+    Reported = Info#{file => Saved, shrunk => Shrunk},
+    report(Reported, Final),
+    erlang:error({model_failure, Module, sequential, Reported}).
+
+%% Re-generates the failing case from its seed and size, so PropEr's shrinker has the
+%% structure it needs, and shrinks it. `rand` is seeded first because quickcheck only
+%% seeds when nothing has. This depends on PropEr's seeding, so it is best effort: the
+%% unshrunk case is already on disk, and `not_reproduced` keeps it.
+shrink(Module, Seed, Size, MaxShrinks) ->
+    _ = rand:seed(exsplus, Seed),
+    Prop = proper:forall(
+        proper_statem:commands(Module),
+        fun(Cmds) -> run_sequential(Module, Cmds) =:= ok end
+    ),
+    Options = [quiet, {numtests, 1}, {start_size, Size}, {max_shrinks, MaxShrinks}],
+    case proper:quickcheck(Prop, Options) of
+        false ->
+            [Shrunk] = proper:counterexample(),
+            {ok, Shrunk};
+        _ ->
+            not_reproduced
+    end.
+
+%%% ---------------------------------------------------------------------
+%%% Nightly form
+%%% ---------------------------------------------------------------------
+
+-doc """
+The nightly property set of `Module`, as an EUnit test set.
+
+Empty unless `BT_MODEL_CASES` is set to a positive integer. Otherwise it prints
+the seed first (`BT_MODEL_SEED=A,B,C` pins it, else it is random), then runs the
+sequential and the parallel property for that many cases each, with `Setup` and
+`Teardown` around both. `Module:reset/0` still runs before every case.
+""".
+-spec soak(module(), fun(() -> term()), fun((term()) -> term())) -> term().
+soak(Module, Setup, Teardown) ->
+    case cases_from_env() of
+        undefined ->
+            [];
+        Cases ->
+            Seed = seed_from_env(),
+            io:format(
+                "~p: model soak, ~b cases per property, seed ~w; rerun with ~s=~b,~b,~b ~s=~b~n",
+                [Module, Cases, Seed, ?SEED_ENV] ++ tuple_to_list(Seed) ++ [?CASES_ENV, Cases]
+            ),
+            {setup, Setup, Teardown,
+                {timeout, ?SOAK_TIMEOUT_S, [
+                    {"sequential property", fun() ->
+                        soak_property(sequential, Module, Cases, Seed)
+                    end},
+                    {"parallel property", fun() -> soak_property(parallel, Module, Cases, Seed) end}
+                ]}}
+    end.
+
+cases_from_env() ->
+    case os:getenv(?CASES_ENV) of
+        false ->
+            undefined;
+        "" ->
+            undefined;
+        Text ->
+            case string:to_integer(string:trim(Text)) of
+                {N, ""} when N > 0 -> N;
+                _ -> erlang:error({bad_env, ?CASES_ENV, Text})
+            end
+    end.
+
+seed_from_env() ->
+    case os:getenv(?SEED_ENV) of
+        Text when Text =:= false; Text =:= "" ->
+            {A, B, C} = os:timestamp(),
+            {A, B, C + erlang:unique_integer([positive])};
+        Text ->
+            case [string:to_integer(string:trim(P)) || P <- string:split(Text, ",", all)] of
+                [{A, ""}, {B, ""}, {C, ""}] when A >= 0, B >= 0, C >= 0 -> {A, B, C};
+                _ ->
+                    erlang:error(
+                        {bad_env, ?SEED_ENV, Text, "expected A,B,C (non-negative integers)"}
+                    )
+            end
+    end.
+
+soak_property(Kind, Module, Cases, Seed) ->
+    Counter = counters:new(2, []),
+    Prop = soak_prop(Kind, Module, Counter),
+    _ = rand:seed(exsplus, Seed),
+    Options = [quiet, {numtests, Cases}, {max_shrinks, ?SOAK_MAX_SHRINKS}],
+    case proper:quickcheck(Prop, Options) of
+        true ->
+            ok;
+        false ->
+            [Counterexample] = proper:counterexample(),
+            Info = #{
+                module => Module,
+                kind => Kind,
+                seed => Seed,
+                size => undefined,
+                cases => Cases,
+                case_index => counters:get(Counter, 2),
+                tag => integer_to_list(element(1, Seed)),
+                shrunk => true,
+                result => failed
+            },
+            Saved = save(#{}, Info, Counterexample),
+            report(Info#{file => Saved}, Counterexample),
+            erlang:error({model_failure, Module, Kind, Info#{file => Saved}});
+        Other ->
+            erlang:error({model_property_error, Module, Kind, Other})
+    end.
+
+%% `Counter` slot 1 counts every run, slot 2 holds the run number of the first failure.
+soak_prop(sequential, Module, Counter) ->
+    proper:forall(
+        proper_statem:commands(Module),
+        fun(Cmds) ->
+            Result = run_sequential(Module, Cmds),
+            note(Counter, Result =:= ok),
+            Result =:= ok
+        end
+    );
+soak_prop(parallel, Module, Counter) ->
+    proper:forall(
+        proper_statem:parallel_commands(Module),
+        fun(Testcase) ->
+            reset(Module),
+            {_Seq, _Par, Result} = proper_statem:run_parallel_commands(Module, Testcase),
+            note(Counter, Result =:= ok),
+            Result =:= ok
+        end
+    ).
+
+note(Counter, Passed) ->
+    counters:add(Counter, 1, 1),
+    case Passed orelse counters:get(Counter, 2) =/= 0 of
+        true -> ok;
+        false -> counters:put(Counter, 2, counters:get(Counter, 1))
+    end.
+
+%%% ---------------------------------------------------------------------
+%%% Counterexample file
+%%% ---------------------------------------------------------------------
+
+%% Writes `{Key, Value}.` terms, one per line, readable by `file:consult/1`.
+save(Opts, Info, Commands) ->
+    Dir = maps:get(failure_dir, Opts, failure_dir()),
+    File = filename:join(
+        Dir,
+        lists:flatten(
+            io_lib:format("~s-~s-~s.term", [
+                maps:get(module, Info), maps:get(kind, Info), maps:get(tag, Info)
+            ])
+        )
+    ),
+    ok = filelib:ensure_path(Dir),
+    Terms = [
+        {module, maps:get(module, Info)},
+        {kind, maps:get(kind, Info)},
+        {seed, maps:get(seed, Info)},
+        {size, maps:get(size, Info)},
+        {cases, maps:get(cases, Info)},
+        {case_index, maps:get(case_index, Info)},
+        {shrunk, maps:get(shrunk, Info)},
+        {result, maps:get(result, Info)},
+        {commands, Commands}
+    ],
+    Text = [io_lib:format("~0tp.~n", [Term]) || Term <- Terms],
+    ok = file:write_file(File, unicode:characters_to_binary(Text)),
+    File.
+
+%% `_build/test/model-failures`, found from where this app's beams were loaded so it
+%% does not depend on the node's working directory (the isolation runner starts each
+%% module's node in a directory of its own).
+failure_dir() ->
+    case code:lib_dir(beamtalk_test_support) of
+        {error, _} -> filename:join(["_build", "test", "model-failures"]);
+        LibDir -> filename:join([filename:dirname(filename:dirname(LibDir)), "model-failures"])
+    end.
+
+%% The counterexample term in the log: ci-triage.yml reads logs and cannot download artifacts.
+report(Info, Commands) ->
+    io:format(
+        "~p: ~p model property failed (case ~b of ~b, seed ~w, shrunk ~p)~n"
+        "  counterexample:~n~tp~n"
+        "  saved: ~s~n",
+        [
+            maps:get(module, Info),
+            maps:get(kind, Info),
+            maps:get(case_index, Info),
+            maps:get(cases, Info),
+            maps:get(seed, Info),
+            maps:get(shrunk, Info),
+            Commands,
+            maps:get(file, Info)
+        ]
+    ).
