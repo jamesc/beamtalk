@@ -22,8 +22,10 @@ with no `id` runs as a job but cannot be targeted.
 The job sends its owner `{request_job_done, JobPid, Response}`; the owner monitors
 the job, so a job that is killed (an interrupt) or crashes is answered by the
 owner from the `'DOWN'`. An interrupt's verdict for the owner can arrive after
-the reply or `'DOWN'` of a job that finished by itself; see `interrupt/2`. A job that waits on an edit job (A1/A2) is only the
-waiter: killing it does not stop the edit (`beamtalk_workspace_install_job`).
+the reply or `'DOWN'` of a job that finished by itself; see `interrupt/2`.
+
+A job that waits on an edit job (A1/A2) is only the waiter: killing it does not
+stop the edit (`beamtalk_workspace_install_job`).
 """.
 
 -export([start/3, start/4, start/5, interrupt/2, survives_owner/1]).

@@ -1,0 +1,14 @@
+# Concuerror schedule tests (BT-6412)
+
+Exhaustive-schedule tests of a few small message protocols, run with
+[Concuerror](https://github.com/parapluu/Concuerror) by `just concuerror`. Local tool,
+not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles that directory into every EUnit run, and the stubs reuse production module names. See `docs/development/testing-strategy.md` § Concuerror.
+
+- `run.sh`: installs Concuerror at a pinned commit under `runtime/_build/concuerror`
+  (git-ignored), builds the scaffolding, runs each test.
+- `build_jobs.sh`: compiles the **real** `beamtalk_repl_jobs.erl` with its one
+  `process_info(Pid, parent)` call (unsupported by Concuerror) routed through `stubs/cc_shim.erl`.
+- `stubs/`: stand-ins for the two modules `beamtalk_repl_jobs` calls (`beamtalk_local_pg`,
+  `beamtalk_workspace_install_job`) and the shim. They are only ever compiled by `run.sh`,
+  never into the runtime.
+- `cc_jobs_tests.erl`: the job finishing while an interrupt for it arrives (BT-6414).

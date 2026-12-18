@@ -2705,6 +2705,18 @@ gate on the generator issue; the bootstrap corpus is enough to start").
 Extend `arb_expr`/`arb_body` in `test_support` when a new shape needs
 generator coverage rather than adding a second generator elsewhere.
 
+## Concuerror (Exhaustive Schedules of Small Protocols)
+
+[Concuerror](https://github.com/parapluu/Concuerror) runs a short test under every interleaving of its processes and reports the ones that fail. `just concuerror` runs the tests in `runtime/concuerror/`. It is a **local tool, not a CI job**: nothing in PR CI, nightly or `just ci` runs it (BT-6412).
+
+**When to use it:** a protocol between two to four processes, where the bug is an ordering (a reply racing a `'DOWN'`, a verdict racing a kill, a timeout racing a reply) that a normal test passes by luck. The first use found BT-6414: `beamtalk_repl_jobs:interrupt/2` against a job finishing by itself.
+
+**When not to:** anything that reaches ETS-heavy state, ports, the code server, telemetry or the process dictionary of more than a few modules. The test needs those modules replaced by stubs, and past about 100 lines of stubs the test checks the stubs, not the code. The spike (BT-6412) gated out the actor synchronous call with a timeout (`beamtalk_actor_send:sync_call` pulls in telemetry, class resolution, the call-stack context and the error modules) and the install journal's recovery rule (about eight loader and changelog modules and the code server). Do not restructure a module to fit Concuerror.
+
+**How a test is written:** compile the real module, stub only what it calls (`stubs/`), and assert the contract on the messages the owner sees, in arrival order. Concuerror does not support `process_info(Pid, parent)`; `build_jobs.sh` routes that one call through a shim in a *copy* of the module. A test must fail when the contract is broken: before relying on one, break the code (swap two lines) and watch it fail.
+
+**Install:** `run.sh` clones Concuerror at a pinned commit into `runtime/_build/concuerror` (git-ignored) and builds it with the `erl` on `PATH` (the `.tool-versions` OTP). It is not in `rebar.config` or `rebar.lock`, so it is not a dependency of anything we build or ship. It was run on OTP 28, the lower bound of the supported window; it was not run on OTP 29.
+
 ## Performance Testing
 
 Targets for tooling responsiveness, from the Performance Targets in
