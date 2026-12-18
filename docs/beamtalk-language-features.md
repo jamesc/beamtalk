@@ -10150,6 +10150,17 @@ rest := result at: 2        // => _  // the queue holding [2]
 
 `dequeue` returns a `Tuple` of `{value, newQueue}`. Raises `empty_queue` if the queue is empty.
 
+#### Iterating a Queue
+
+`Queue` is a `Collection`, so it answers `do:`, `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:` and `includes:`, iterating front first. `collect:`, `select:` and `reject:` answer a new `Queue` in the same order. `Queue withAll:` builds a queue from a list (or any `Collection`), and `asList` answers the elements front first (BT-6407).
+
+```beamtalk
+q := Queue withAll: #(1, 2, 3, 4)
+(q collect: [:x | x * 10]) asList           // => #(10, 20, 30, 40)
+(q select: [:x | x isEven]) asList          // => #(2, 4)
+q inject: 0 into: [:acc :x | acc + x]       // => 10
+```
+
 #### Other Operations
 
 <!-- btskip: does not run as written: empty_queue error in 'peek' on Queue -->
