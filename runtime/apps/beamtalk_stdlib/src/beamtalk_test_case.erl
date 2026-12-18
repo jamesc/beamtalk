@@ -609,7 +609,8 @@ where Line is the rendered text of the frame.
 """.
 -spec trace_entries(list()) -> [trace_entry()].
 trace_entries(Frames) ->
-    collapse_repeats([wrapped_entry(W) || W <- select_frames(shown_frames(Frames))]).
+    Cwd = beamtalk_stack_frame:render_cwd(),
+    collapse_repeats([wrapped_entry(W, Cwd) || W <- select_frames(shown_frames(Frames))]).
 
 -doc """
 The wrapped frames this surface lists: those `beamtalk_stack_frame:classify_frames/1`
@@ -627,19 +628,21 @@ shown_of(Wrapped) ->
         false -> beamtalk_stack_frame:visible_frames(Wrapped)
     end.
 
--spec frame_entry(term()) -> trace_entry().
-frame_entry(Frame) ->
-    wrapped_entry(beamtalk_stack_frame:wrap_frame(Frame)).
+-spec frame_entry(term(), beamtalk_stack_frame:render_cwd()) -> trace_entry().
+frame_entry(Frame, Cwd) ->
+    wrapped_entry(beamtalk_stack_frame:wrap_frame(Frame), Cwd).
 
--spec wrapped_entry(map()) -> trace_entry().
-wrapped_entry(Wrapped) ->
+%% `Cwd` is `beamtalk_stack_frame:render_cwd/0`, read once per render by the
+%% caller and not once per frame.
+-spec wrapped_entry(map(), beamtalk_stack_frame:render_cwd()) -> trace_entry().
+wrapped_entry(Wrapped, Cwd) ->
     {
         case raw_mfa() of
-            true -> beamtalk_stack_frame:format_frame_raw(Wrapped);
-            false -> beamtalk_stack_frame:format_frame(Wrapped)
+            true -> beamtalk_stack_frame:format_frame_raw(Wrapped, Cwd);
+            false -> beamtalk_stack_frame:format_frame(Wrapped, Cwd)
         end,
-        (beamtalk_stack_frame:frame_parts(Wrapped))#{
-            structured => beamtalk_stack_frame:structured_frame(Wrapped)
+        (beamtalk_stack_frame:frame_parts(Wrapped, Cwd))#{
+            structured => beamtalk_stack_frame:structured_frame(Wrapped, Cwd)
         },
         1,
         beamtalk_stack_frame:frame_source_path(Wrapped),
@@ -671,6 +674,7 @@ single wrap and selection so the note cannot disagree with the lines.
     {[trace_entry()], [trace_entry()], non_neg_integer()}.
 build_trace_counted(Module, MethodName, Stacktrace) ->
     Wrapped = beamtalk_stack_frame:wrap(Stacktrace),
+    Cwd = beamtalk_stack_frame:render_cwd(),
     Relevant = select_frames(shown_of(Wrapped)),
     NotShown = length(Wrapped) - length(Relevant),
     HasTestFrame = lists:any(
@@ -683,9 +687,9 @@ build_trace_counted(Module, MethodName, Stacktrace) ->
     Synthetic =
         case HasTestFrame of
             true -> [];
-            false -> [frame_entry({Module, MethodName, 0, []})]
+            false -> [frame_entry({Module, MethodName, 0, []}, Cwd)]
         end,
-    {collapse_repeats([wrapped_entry(W) || W <- Relevant]), Synthetic, NotShown}.
+    {collapse_repeats([wrapped_entry(W, Cwd) || W <- Relevant]), Synthetic, NotShown}.
 
 -spec entry_line(trace_entry()) -> binary().
 entry_line({Line, _Parts, 1, _Src, _Std}) ->

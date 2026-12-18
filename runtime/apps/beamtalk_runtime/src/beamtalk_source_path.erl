@@ -54,7 +54,28 @@ Walk up from `Path` (a file or directory) to the first directory holding a
 """.
 -spec find_package_root(file:filename_all()) -> file:filename_all() | undefined.
 find_package_root(Path) ->
-    walk(filename:dirname(filename:absname(Path))).
+    walk(filename:dirname(absname(Path))).
+
+%% `filename:absname/1` reads the current directory (a `file_server` round trip)
+%% even for a path that is already absolute, and a stack frame resolves a path
+%% per frame (BT-5989). An absolute path needs no directory; join/1 is exactly
+%% what absname/1 returns for one.
+-spec absname(file:filename_all()) -> file:filename_all().
+absname(Path) ->
+    case filename:pathtype(Path) of
+        absolute -> filename:join([Path]);
+        _ -> filename:absname(Path)
+    end.
+
+%% `filelib:is_file/1` without its local-time conversion of the file's times
+%% (`file:read_file_info/1` makes one per call; nothing here reads a time).
+%% Same answer: true for any file, directory or other entry that exists.
+-spec exists(file:filename_all()) -> boolean().
+exists(Path) ->
+    case file:read_file_info(Path, [{time, posix}]) of
+        {ok, _} -> true;
+        {error, _} -> false
+    end.
 
 -doc "True for an absolute path in either Unix or Windows spelling.".
 -spec is_absolute(file:filename_all()) -> boolean().
@@ -92,14 +113,14 @@ resolve_strict(Module, Path) ->
 %% path keeps meaning what it always did.
 -spec resolve_without_root(file:filename_all()) -> file:filename_all().
 resolve_without_root(Path) ->
-    case filelib:is_file(Path) of
+    case exists(Path) of
         %% Exists relative to the current directory: answer it as embedded,
         %% exactly as before BT-4940 (a REPL `:load tests/x.bt`).
         true ->
             Path;
         false ->
             Roots = dedupe([R || R <- [workspace_root(), cwd_root()], R =/= undefined]),
-            case [J || R <- Roots, J <- [filename:join(R, Path)], filelib:is_file(J)] of
+            case [J || R <- Roots, J <- [filename:join(R, Path)], exists(J)] of
                 [Found | _] ->
                     Found;
                 [] ->
@@ -169,7 +190,7 @@ marker_root(EbinDir, Lines) ->
             %% a consumer moved next to a different same-named package must not
             %% resolve into it. After a move together the old root is gone and
             %% the relative line (from `code:which/1`'s directory) takes over.
-            case filelib:is_file(filename:join(Abs, "beamtalk.toml")) of
+            case exists(filename:join(Abs, "beamtalk.toml")) of
                 true -> Abs;
                 false -> marker_candidate_or(EbinDir, Rel, Abs)
             end
@@ -177,7 +198,7 @@ marker_root(EbinDir, Lines) ->
 
 marker_candidate_or(EbinDir, Rel, Abs) ->
     Cand = marker_candidate(EbinDir, Rel),
-    case filelib:is_file(filename:join(Cand, "beamtalk.toml")) of
+    case exists(filename:join(Cand, "beamtalk.toml")) of
         true -> Cand;
         false -> Abs
     end.
@@ -208,7 +229,7 @@ norm_seg(Seg, Acc) -> [Seg | Acc].
 %% a symlink loop stops being followed after 40 hops.
 -spec real_dir(file:filename_all()) -> file:filename_all().
 real_dir(Path) ->
-    [Root | Segs] = filename:split(filename:absname(Path)),
+    [Root | Segs] = filename:split(absname(Path)),
     real_walk(Segs, Root, 0).
 
 real_walk([], Acc, _Hops) ->
@@ -244,7 +265,7 @@ cwd_root() ->
 
 -spec walk(file:filename_all()) -> file:filename_all() | undefined.
 walk(Dir) ->
-    case filelib:is_file(filename:join(Dir, "beamtalk.toml")) of
+    case exists(filename:join(Dir, "beamtalk.toml")) of
         true ->
             Dir;
         false ->

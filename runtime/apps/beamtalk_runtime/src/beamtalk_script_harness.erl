@@ -124,13 +124,14 @@ included, each beside its raw `module:function/arity`.
 -spec raw_trace(map(), term(), list()) -> iodata().
 raw_trace(Opts, Reason, Stacktrace) when is_list(Stacktrace) ->
     Frames = trace_frames(Reason, Stacktrace),
+    Cwd = beamtalk_stack_frame:render_cwd(),
     case Opts of
         #{raw_mfa := true} ->
-            [["  at ", beamtalk_stack_frame:format_frame_raw(F), $\n] || F <- Frames];
+            [["  at ", beamtalk_stack_frame:format_frame_raw(F, Cwd), $\n] || F <- Frames];
         _ ->
             Visible = beamtalk_stack_frame:visible_frames(Frames),
             [
-                [["  at ", beamtalk_stack_frame:format_frame(F), $\n] || F <- Visible],
+                [["  at ", beamtalk_stack_frame:format_frame(F, Cwd), $\n] || F <- Visible],
                 hidden_note(Opts, length(Frames) - length(Visible))
             ]
     end.
