@@ -2197,8 +2197,9 @@ still alive is a real failure and is re-raised.
 A process that died without a deliberate stop never ran `terminate/2`, so its
 registration (metadata row, pid index rows, restart allowance, `ClassRemoved`
 announcement) is still in place and would let lazy recovery revive the removed
-class. The same teardown is run here for the dead pid. It is idempotent after a
-`terminate/2` that did run.
+class. The same teardown is run here for the dead pid (owner-scoped, so a no-op
+for rows a replacement owns; `ClassRemoved` may be announced twice if a
+`terminate/2` that ran then crashed).
 """.
 -spec stop_class_gen_server(atom(), pid()) -> ok.
 stop_class_gen_server(ClassName, ClassPid) ->
@@ -2207,9 +2208,29 @@ stop_class_gen_server(ClassName, ClassPid) ->
     catch
         exit:Reason:Stacktrace ->
             case is_process_alive(ClassPid) of
-                false -> beamtalk_object_class_teardown:remove_registration_of(ClassName, ClassPid);
-                true -> erlang:raise(exit, Reason, Stacktrace)
+                false ->
+                    beamtalk_object_class_teardown:remove_registration_of(ClassName, ClassPid),
+                    stop_lazily_recovered_class(ClassName);
+                true ->
+                    erlang:raise(exit, Reason, Stacktrace)
             end
+    end.
+
+-doc """
+Lazy recovery does not take the class edit lock, so a send to the class from
+another process can restart the dead class (and put it back under the class
+monitor) before the dead-pid teardown above ran. That replacement must not
+survive the removal, or the module is deleted under a live class. Unwatch and
+stop whatever now holds the name, until nothing does.
+""".
+-spec stop_lazily_recovered_class(atom()) -> ok.
+stop_lazily_recovered_class(ClassName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        NewPid when is_pid(NewPid) ->
+            beamtalk_class_monitor:unwatch(ClassName),
+            stop_class_gen_server(ClassName, NewPid);
+        undefined ->
+            ok
     end.
 
 -spec kill_and_wait(pid()) -> ok.
