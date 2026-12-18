@@ -12,3 +12,9 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
   `beamtalk_workspace_install_job`) and the shim. They are only ever compiled by `run.sh`,
   never into the runtime.
 - `cc_jobs_tests.erl`: the job finishing while an interrupt for it arrives (BT-6414).
+- `build_pg.sh`: compiles the **real** `beamtalk_local_pg.erl` and OTP's own `pg` for the
+  test. `pg` is a gen_server and Concuerror supports neither `erlang:monitor/3` (which
+  `gen:do_call` uses), `net_kernel:monitor_nodes` nor `nodes()`, so `pg` runs on renamed
+  copies of `gen_server`/`gen` and a copy of `pg`, each with that one call changed by `sed`
+  (checked, so an OTP change fails the build by name) plus a `cc_state` call to read its state.
+- `cc_pg_tests.erl`: join, leave and member death in `beamtalk_local_pg` (BT-6418).

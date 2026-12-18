@@ -2715,6 +2715,8 @@ generator coverage rather than adding a second generator elsewhere.
 
 **How a test is written:** compile the real module, stub only what it calls (`stubs/`), and assert the contract on the messages the owner sees, in arrival order. Concuerror does not support `process_info(Pid, parent)`; `build_jobs.sh` routes that one call through a shim in a *copy* of the module. A test must fail when the contract is broken: before relying on one, break the code (swap two lines) and watch it fail.
 
+**What runs:** `interrupt_vs_finish` (the job interrupt, BT-6414) and four `beamtalk_local_pg` tests (BT-6418): a member joining twice while it is left, joining once while it is left, dying while a join and a leave for it are in flight, and a reader listing while it joins and dies. The `local_pg` tests run the real module over a real `pg` scope, on renamed copies of `gen_server`/`gen`/`pg` that `build_pg.sh` patches (Concuerror lacks `erlang:monitor/3`, `net_kernel:monitor_nodes` and `nodes()`). At every snapshot of the scope they check the join count, that the scope's monitors and its table agree (a member is listed exactly when it is monitored, so a handled `'DOWN'` leaves nothing listed and no monitor outlives the last group). They cannot wait for a dying member's `'DOWN'` to arrive: Concuerror starves a retry loop, so "the dead member is gone in the end" is not checked.
+
 **Install:** `run.sh` clones Concuerror at a pinned commit into `runtime/_build/concuerror` (git-ignored) and builds it with the `erl` on `PATH` (the `.tool-versions` OTP). It is not in `rebar.config` or `rebar.lock`, so it is not a dependency of anything we build or ship. It was run on OTP 28, the lower bound of the supported window; it was not run on OTP 29.
 
 ## Performance Testing
