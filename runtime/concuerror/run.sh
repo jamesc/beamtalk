@@ -40,6 +40,7 @@ fi
 
 rm -rf "$EBIN"
 "$HERE/build_jobs.sh" "$EBIN"
+"$HERE/build_heir.sh" "$EBIN"
 
 # Each test must explore its whole schedule space with no error. `killed` is the job being
 # killed by the interrupt, which is what that test provokes. --depth_bound keeps a runaway
@@ -58,4 +59,7 @@ run() {
 
 cd "$WORK"
 run cc_jobs_tests interrupt_vs_finish
+run cc_heir_tests claim_vs_death
+run cc_heir_tests kill_while_claiming
+run cc_heir_tests two_claimants
 echo "✅ Concuerror tests passed"
