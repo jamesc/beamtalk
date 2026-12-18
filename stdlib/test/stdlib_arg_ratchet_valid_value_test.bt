@@ -1332,7 +1332,7 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// List `detect:ifNone:`, parameter `default` :: `Block(T)`, passed a user object implementing
+  /// List `detect:ifNone:`, parameter `noneBlock` :: `Block(T)`, passed a user object implementing
   /// value: must keep returning what it returns today.
   testListDetectIfNoneP2WithUserObjectImpl =>
     recv := self id: #(1, 2, 3)

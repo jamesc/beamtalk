@@ -11,12 +11,25 @@ Tests list operations: at, detect, detect_if_none, do, reject,
 zip, group_by, partition, intersperse, take, drop, sort_with,
 from_to — including error cases.
 
-Note: index_of/2 and each_with_index/2 are self-hosted in pure Beamtalk
-in list.bt.
+Note: each_with_index/2 is self-hosted in pure Beamtalk in list.bt.
+indexOf/2 is the one implementation behind `List>>indexOf:` and
+`Array>>indexOf:` (BT-6405).
 """.
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+%%% ============================================================================
+%%% indexOf/2 tests
+%%% ============================================================================
+
+index_of_found_test() ->
+    ?assertEqual(2, beamtalk_list:'indexOf'([10, 20, 30], 20)),
+    ?assertEqual(1, beamtalk_list:'indexOf'([1, 2, 1], 1)).
+
+index_of_not_found_test() ->
+    ?assertEqual(nil, beamtalk_list:'indexOf'([10, 20, 30], 99)),
+    ?assertEqual(nil, beamtalk_list:'indexOf'([], 1)).
 
 %%% ============================================================================
 %%% at/2 tests

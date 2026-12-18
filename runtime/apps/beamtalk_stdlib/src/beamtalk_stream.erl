@@ -15,10 +15,20 @@ pull elements through the chain.
 Streams are represented as tagged maps:
   #{'$beamtalk_class' => 'Stream', generator => fun() -> {element, NextFun} | done,
     description => binary(),
+    peek_key => reference(),         %% one-slot peek buffer key (see `isEmpty/1`)
     finalizer => fun(() -> term())}  %% optional — called by terminal ops for cleanup
 
 where generator is a zero-arity function that returns either
 `{element, NextFun}` (an element and the continuation) or `done`.
+
+`isEmpty/1` is the one operation that looks at a stream without consuming it.
+A stream is an immutable value, so the peeked first step is parked in the
+calling process's dictionary under the stream's `peek_key`, and the stream's
+(outermost) generator hands it back on its next call instead of pulling a fresh
+step. That keeps the element for sources that cannot be replayed (file and
+subprocess lines) and stops a `collect:` block running twice for one element.
+The buffer is per process, like every stream generator (ADR 0021): peek in one
+process and consume in another and the peeked step is not seen.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
@@ -45,6 +55,9 @@ where generator is a zero-arity function that returns either
     asList/1,
     anySatisfy/2,
     allSatisfy/2,
+    noneSatisfy/2,
+    count/2,
+    isEmpty/1,
     %% Display
     printString/1
 ]).
@@ -59,10 +72,12 @@ where generator is a zero-arity function that returns either
 -doc "Create a Stream tagged map from a generator and description.".
 -spec make_stream(fun(() -> {term(), fun()} | done), binary()) -> t().
 make_stream(Generator, Description) ->
+    PeekKey = make_ref(),
     #{
         ?BT_CLASS_TAG_KEY => 'Stream',
-        generator => Generator,
-        description => Description
+        generator => make_peekable_gen(PeekKey, Generator),
+        description => Description,
+        peek_key => PeekKey
     }.
 
 -doc """
@@ -71,12 +86,7 @@ The finalizer is called when any terminal operation completes (for cleanup of re
 """.
 -spec make_stream(fun(() -> {term(), fun()} | done), binary(), fun(() -> term())) -> t().
 make_stream(Generator, Description, Finalizer) when is_function(Finalizer, 0) ->
-    #{
-        ?BT_CLASS_TAG_KEY => 'Stream',
-        generator => Generator,
-        description => Description,
-        finalizer => Finalizer
-    }.
+    (make_stream(Generator, Description))#{finalizer => Finalizer}.
 
 %%% ============================================================================
 %%% Constructors
@@ -303,6 +313,50 @@ allSatisfy(_, _) ->
         'Stream', 'allSatisfy:', <<"Expected a Block with 1 argument">>
     ).
 
+-doc "Return true if no element satisfies predicate (the negation of `anySatisfy:`).".
+-spec noneSatisfy(t(), fun((term()) -> boolean())) -> boolean().
+noneSatisfy(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
+    is_function(Pred, 1)
+->
+    not with_finalizer(Stream, fun() -> any_satisfy_loop(Gen, Pred) end);
+noneSatisfy(_, _) ->
+    beamtalk_error:raise_type_error(
+        'Stream', 'noneSatisfy:', <<"Expected a Block with 1 argument">>
+    ).
+
+-doc """
+Return how many elements satisfy predicate. Terminal: consumes the stream, so
+it does not return on an infinite one.
+""".
+-spec count(t(), fun((term()) -> boolean())) -> non_neg_integer().
+count(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen} = Stream, Pred) when
+    is_function(Pred, 1)
+->
+    with_finalizer(Stream, fun() -> count_loop(Gen, Pred, 0) end);
+count(_, _) ->
+    beamtalk_error:raise_type_error('Stream', 'count:', <<"Expected a Block with 1 argument">>).
+
+-doc """
+Return true if the stream has no elements.
+
+Pulls at most one step. The step is buffered under the stream's `peek_key`, so
+the same stream still yields that element to a later terminal operation. Unlike
+the other terminals it does not run the finalizer unless the stream turned out
+to be empty (nothing is left to read, so the source can be released).
+""".
+-spec isEmpty(t()) -> boolean().
+isEmpty(#{?BT_CLASS_TAG_KEY := 'Stream', generator := Gen, peek_key := Key} = Stream) ->
+    %% The wrapped generator drains the buffer; put the step straight back.
+    Step = Gen(),
+    put(Key, Step),
+    case Step of
+        done ->
+            call_finalizer(Stream),
+            true;
+        {_Elem, _Next} ->
+            false
+    end.
+
 %%% ============================================================================
 %%% Display
 %%% ============================================================================
@@ -334,6 +388,17 @@ make_list_gen([]) ->
     fun() -> done end;
 make_list_gen([H | T]) ->
     fun() -> {H, make_list_gen(T)} end.
+
+%% Wrap `Gen` so its first step comes from the peek buffer when `isEmpty/1`
+%% filled it. Only the first step goes through here: the continuation a step
+%% carries is the raw one, so a running terminal loop never pays for this.
+make_peekable_gen(Key, Gen) ->
+    fun() ->
+        case erase(Key) of
+            undefined -> Gen();
+            Step -> Step
+        end
+    end.
 
 %% Filter generator: skip elements not matching predicate.
 make_filter_gen(Gen, Pred) ->
@@ -407,6 +472,17 @@ detect_loop(Gen, Pred) ->
             case Pred(Elem) of
                 true -> {ok, Elem};
                 false -> detect_loop(NextGen, Pred)
+            end
+    end.
+
+count_loop(Gen, Pred, N) ->
+    case Gen() of
+        done ->
+            N;
+        {Elem, NextGen} ->
+            case Pred(Elem) of
+                true -> count_loop(NextGen, Pred, N + 1);
+                false -> count_loop(NextGen, Pred, N)
             end
     end.
 

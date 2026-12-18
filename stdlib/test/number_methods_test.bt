@@ -126,9 +126,15 @@ TestCase subclass: NumberMethodsTest
 
   testFloatAsString => self assert: 3.14 asString equals: "3.14"
 
-  testFloatIsNaN => self deny: 3.14 isNaN
+  testIntegerAsIntegerIsIdentity =>
+    self assert: 42 asInteger equals: 42
+    self assert: -7 asInteger equals: -7
+    self assert: 0 asInteger equals: 0
+    self assert: 1267650600228229401496703205376 asInteger equals: 1267650600228229401496703205376
 
-  testFloatIsInfinite => self deny: 3.14 isInfinite
+  testFloatAsFloatIsIdentity =>
+    self assert: 3.5 asFloat equals: 3.5
+    self assert: -0.25 asFloat equals: -0.25
 
   testIntegerSign =>
     self assert: 5 sign equals: 1

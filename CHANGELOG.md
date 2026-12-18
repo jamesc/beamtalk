@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **`Float isNaN`, `Float isInfinite` and `Float infinity` are removed.** The BEAM has neither NaN nor infinity, so `isNaN` and `isInfinite` always answered `false` and `Float infinity` always raised. A call is now a does-not-understand error; delete it (`x isNaN` is always `false`, `x isInfinite` is always `false`). The language reference now says `Float` has no NaN or infinity (BT-6405).
+
+### Standard Library
+
+- **`Integer asInteger` and `Float asFloat`** answer the receiver, so a `Number` can be normalised with either conversion (BT-6405).
+- **`Stream count:`, `noneSatisfy:` and `isEmpty`** match the collection selectors. `isEmpty` looks at one element and keeps it, so a later `do:`, `take:` or `asList` still sees it, including on a file's line stream (BT-6405).
+- **Parameter names are aligned** across the collection classes: `detect:ifNone:` takes `block` and `noneBlock`, `includes:` takes `element` (`List`, `Stream` and `Dictionary` used `default`, `predicate`, `item` and `value`). Names only; no behaviour change (BT-6405).
+- **`List indexOf:` and `Array indexOf:` share one Erlang implementation** (`beamtalk_list:indexOf/2`); the List one is about 1.8x faster (BT-6405).
+
 - **`String ,` removed.** `String` declared a `,` method that no expression could call (`,` is not a binary operator; use `++`). The declaration is gone (BT-6401).
 - **`Queue printString` shows the elements in queue order,** `Queue(1, 2, 3)`, like List, Set and Bag, instead of the Erlang representation (BT-6401).
 - **`Exception message` is always a `String`.** No path produces a nil message, so the declared type stays `-> String`; `JsonMapping` no longer nil-checks it behind a `Dynamic` cast (BT-6401).

@@ -2049,6 +2049,13 @@ is depends on the value: `1e2` prints `100.0`, while `1e3` and `1000.0` both pri
 An exponent with no digits (`1e`) is a compile error, and so is a literal that overflows a
 64-bit float (`1e309`: "Float literal out of range").
 
+**`Float` has no NaN and no infinity on the BEAM.** Erlang floats are always finite, so
+arithmetic that would overflow or be undefined raises an error instead of producing an
+unordered or infinite value. For that reason `Float` has no `isNaN`, `isInfinite` or
+`Float infinity` (removed in BT-6405; they only ever answered `false` or raised). To test
+for overflow, catch the error; for an unbounded limit use a `#infinity` Symbol where an API
+takes one (for example a supervisor's `shutdown`).
+
 `beamtalk fmt` keeps the spelling you wrote (`16rFF` stays `16rFF`, `1e-3` stays `1e-3`).
 
 ### List Cons Literal
