@@ -20,7 +20,17 @@ plus a VS Code extension for the integrated development experience.
     ```
     Do not extract into `~/.erlang`: `erl` reads a *file* named `.erlang` in your home directory at startup, so a directory of that name makes every `erl` start log `file:path_eval(...): illegal operation on a directory` (and `erl -eval` output then starts with that error report). `~/.otp` is not read by Erlang.
     asdf (below) also works on Intel Macs, but it **compiles OTP from source** (30 minutes or more), as does `brew install --build-from-source erlang`; prefer the prebuilt archive unless you need a version manager.
-  - Ubuntu/Debian: do **not** use `sudo apt install erlang`. The distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
+  - Ubuntu 24.04 (x86_64): use a prebuilt OTP from [builds.hex.pm](https://builds.hex.pm/builds/otp/ubuntu-24.04/builds.txt). Do **not** use `sudo apt install erlang`: the distro package is too old (Ubuntu 24.04 ships OTP 25, below the minimum in `otp-support.toml`). Pick a supported `OTP-<version>` from the `builds.txt` list (see `otp-support.toml`), then:
+    ```bash
+    OTP_VERSION=<version>   # e.g. a 28.x or 29.x release from builds.txt, without the "OTP-" prefix
+    mkdir -p "$HOME/.otp/otp-$OTP_VERSION"
+    curl -fsSL "https://builds.hex.pm/builds/otp/ubuntu-24.04/OTP-$OTP_VERSION.tar.gz" | tar xz -C "$HOME/.otp/otp-$OTP_VERSION"
+    "$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION/Install" -minimal "$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION"
+    export PATH="$HOME/.otp/otp-$OTP_VERSION/OTP-$OTP_VERSION/bin:$PATH"   # add to your shell profile
+    erl -noshell -eval 'io:format("~s~n",[erlang:system_info(otp_release)]), halt().'
+    ```
+    The `Install -minimal` step is required: the archive has no `bin/` until it runs. Do not extract into `~/.erlang` (see the macOS note above). asdf (below) also works but **compiles OTP from source** (30 minutes or more); prefer the prebuilt archive unless you need a version manager.
+  - Other Debian/Ubuntu releases: do **not** use `sudo apt install erlang` (too old). Use asdf (below), or the [Erlang Solutions](https://www.erlang.org/downloads) or [RabbitMQ Erlang](https://github.com/rabbitmq/erlang-packages) package repositories, and check `erl` reports a supported OTP (see `otp-support.toml`).
   - Windows: download the `otp_win64_*.exe` installer from [erlang.org/downloads](https://www.erlang.org/downloads). The installer does **not** put `erl` on PATH (`choco install erlang` is the alternative route). Add the installed `bin` directory (the one containing `erl.exe`; `C:\Program Files\Erlang OTP\bin` for a default install) to your user PATH, preferably via System Properties → Environment Variables → Path → Edit → New, as for Beamtalk's own `bin\` below. From PowerShell instead (this rewrites the user PATH as plain text, so prefer the GUI if it holds `%VAR%` entries):
     ```powershell
     $bin = "C:\Program Files\Erlang OTP\bin"   # adjust if you chose another install directory
