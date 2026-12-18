@@ -54,7 +54,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 %% Runs
 -export([check/2, check/3, soak/3, generate/2]).
 %% Seeds (the guard test pins them)
--export([seed/1, case_size/1, seeds/0]).
+-export([seed/1, case_size/1, seeds/0, failure_file/3]).
 %% Generator wrappers: a model module calls these, never PropEr.
 -export([
     oneof/1,
@@ -502,14 +502,7 @@ note(Counter, Passed) ->
 %% Writes `{Key, Value}.` terms, one per line, readable by `file:consult/1`.
 save(Opts, Info, Commands) ->
     Dir = maps:get(failure_dir, Opts, failure_dir()),
-    File = filename:join(
-        Dir,
-        lists:flatten(
-            io_lib:format("~s-~s-~s.term", [
-                maps:get(module, Info), maps:get(kind, Info), maps:get(tag, Info)
-            ])
-        )
-    ),
+    File = file_in(Dir, maps:get(module, Info), maps:get(kind, Info), maps:get(tag, Info)),
     ok = filelib:ensure_path(Dir),
     Terms = [
         {module, maps:get(module, Info)},
@@ -525,6 +518,13 @@ save(Opts, Info, Commands) ->
     Text = [io_lib:format("~0tp.~n", [Term]) || Term <- Terms],
     ok = file:write_file(File, unicode:characters_to_binary(Text)),
     File.
+
+-doc "The default counterexample file of `Module`'s `Kind` property for `Tag` (the case index, or the first seed component for a soak).".
+-spec failure_file(module(), kind(), string()) -> file:filename().
+failure_file(Module, Kind, Tag) -> file_in(failure_dir(), Module, Kind, Tag).
+
+file_in(Dir, Module, Kind, Tag) ->
+    filename:join(Dir, lists:flatten(io_lib:format("~s-~s-~s.term", [Module, Kind, Tag]))).
 
 %% `_build/test/model-failures`, found from where this app's beams were loaded so it
 %% does not depend on the node's working directory (the isolation runner starts each

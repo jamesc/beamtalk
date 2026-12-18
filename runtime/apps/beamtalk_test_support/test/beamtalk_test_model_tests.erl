@@ -226,27 +226,25 @@ soak_prints_the_seed_first_and_runs_both_properties_test() ->
     end).
 
 soak_saves_a_counterexample_and_prints_it_test() ->
-    Dir = beamtalk_test_fs:tmp_dir("model"),
     with_env([{"BT_MODEL_CASES", "200"}, {"BT_MODEL_SEED", "5,6,7"}], fun() ->
         {setup, Setup, Teardown, {timeout, _, [{_, Sequential} | _]}} =
             beamtalk_test_model:soak(?FIXTURE, fun ?FIXTURE:setup/0, fun ?FIXTURE:teardown/1),
         Setup(),
+        %% The soak saves to the real failure directory; the file goes whatever fails below.
+        File = beamtalk_test_model:failure_file(?FIXTURE, sequential, "5"),
         try
             ?FIXTURE:set_bug(true),
             {error, {model_failure, ?FIXTURE, sequential, Info}, Text} = capture_error(Sequential),
-            File = maps:get(file, Info),
-            ?assertEqual({7, 5}, {
-                element(3, maps:get(seed, Info)), element(1, maps:get(seed, Info))
-            }),
+            ?assertEqual(File, maps:get(file, Info)),
+            ?assertEqual({5, 6, 7}, maps:get(seed, Info)),
             {ok, Terms} = file:consult(File),
             ?assertEqual({5, 6, 7}, proplists:get_value(seed, Terms)),
             ?assertEqual(200, proplists:get_value(cases, Terms)),
             ?assertMatch([_ | _], proplists:get_value(commands, Terms)),
-            ?assertNotEqual(nomatch, string:find(Text, "counterexample:")),
-            ok = file:delete(File)
+            ?assertNotEqual(nomatch, string:find(Text, "counterexample:"))
         after
-            Teardown(ok),
-            beamtalk_test_fs:rm_rf(Dir)
+            _ = file:delete(File),
+            Teardown(ok)
         end
     end).
 
