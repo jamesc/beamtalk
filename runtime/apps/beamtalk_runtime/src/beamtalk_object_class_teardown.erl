@@ -18,6 +18,7 @@ rows and indexes, and announcing the removal. `terminate/2` itself stays in
 -include_lib("kernel/include/logger.hrl").
 -export([
     remove_class_registration/1,
+    remove_registration_of/2,
     remove_dead_class_registration/2
 ]).
 
@@ -29,8 +30,20 @@ backing-module entries, so the class is gone from every registry.
 """.
 -spec remove_class_registration(beamtalk_object_class:class_name()) -> ok.
 remove_class_registration(ClassName) ->
-    remove_registration(ClassName, fun(Pid) ->
-        beamtalk_class_registry:forget_class_pids(Pid, ClassName)
+    remove_registration_of(ClassName, self()).
+
+-doc """
+`remove_class_registration/1` for the class process `Pid`, run by a caller
+other than that process (BT-6420). `removeFromSystem` stops the class with
+`gen_server:stop/1`; a class that dies first never runs `terminate/2`, so the
+caller runs the same teardown for the dead pid, owner-scoped (a rebuilt class
+of the same name keeps its rows). It does not run the registry purge or the
+workspace notification, which `removeFromSystem` runs afterwards.
+""".
+-spec remove_registration_of(beamtalk_object_class:class_name(), pid()) -> ok.
+remove_registration_of(ClassName, Pid) ->
+    remove_registration(ClassName, Pid, fun(P) ->
+        beamtalk_class_registry:forget_class_pids(P, ClassName)
     end).
 
 -doc """
@@ -136,8 +149,8 @@ announce_dead_class_removed(ClassName, Module) ->
     beamtalk_class_publish:announce_class_lifecycle('ClassRemoved', ClassName),
     ok.
 
--spec remove_registration(beamtalk_object_class:class_name(), fun((pid()) -> term())) -> ok.
-remove_registration(ClassName, ForgetPidRows) ->
+-spec remove_registration(beamtalk_object_class:class_name(), pid(), fun((pid()) -> term())) -> ok.
+remove_registration(ClassName, Pid, ForgetPidRows) ->
     %% ADR 0093 §2: Announce ClassRemoved on the system bus as the class
     %% process shuts down (e.g. removeFromSystem). The event carries only the
     %% class name, so it is independent of the metadata-row deletion below.
@@ -146,17 +159,18 @@ remove_registration(ClassName, ForgetPidRows) ->
     %% starts with a full restart allowance (as the monitor's `unwatch/1` does).
     %% A reload is a deliberate stop too, so it also gives the class a fresh allowance.
     ok = beamtalk_class_restart_limit:forget(ClassName),
-    teardown_registration(ClassName, ForgetPidRows).
+    teardown_registration(ClassName, Pid, ForgetPidRows).
 
--spec teardown_registration(beamtalk_object_class:class_name(), fun((pid()) -> term())) -> ok.
-teardown_registration(ClassName, ForgetPidRows) ->
+-spec teardown_registration(beamtalk_object_class:class_name(), pid(), fun((pid()) -> term())) ->
+    ok.
+teardown_registration(ClassName, Pid, ForgetPidRows) ->
     %% Single metadata row → single owner-scoped delete (BT-4808: never a
     %% rebuilt class's row); it also drops this process's class-method funs,
     %% method records, flags and subclass edge. Wrapped in try/catch to be
     %% safe during node shutdown when ETS/pg may be gone.
     _ =
         (try
-            beamtalk_class_metadata:delete_if_owner(ClassName, self())
+            beamtalk_class_metadata:delete_if_owner(ClassName, Pid)
         catch
             _:_ -> ok
         end),
@@ -167,7 +181,7 @@ teardown_registration(ClassName, ForgetPidRows) ->
     %% replacement pid's row (a reload that already recorded one).
     _ =
         (try
-            ForgetPidRows(self())
+            ForgetPidRows(Pid)
         catch
             _:_ -> ok
         end),

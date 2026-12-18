@@ -1010,6 +1010,17 @@ class_remove_from_system_class_dies_after_unwatch_test_() ->
                         undefined,
                         beamtalk_class_registry:whereis_class('BT6420DiesAfterUnwatch')
                     ),
+                    ?assertEqual(
+                        not_found,
+                        beamtalk_class_metadata:lookup_module('BT6420DiesAfterUnwatch')
+                    ),
+                    ?assertEqual(
+                        not_found, beamtalk_class_registry:class_name_for_pid(Pid)
+                    ),
+                    ?assertEqual(
+                        {error, not_registered},
+                        beamtalk_class_registry:recover_class('BT6420DiesAfterUnwatch')
+                    ),
                     ?assertNot(is_process_alive(Pid))
                 end)
             end)}

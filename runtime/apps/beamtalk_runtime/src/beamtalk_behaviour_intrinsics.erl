@@ -1434,7 +1434,7 @@ remove_from_system_locked(ClassName, Author) ->
                             stop_class_actors(ActorPids),
                             %% Stop the class gen_server
                             %% (terminate/2 in beamtalk_object_class removes ETS entry and pg group)
-                            ok = stop_class_gen_server(ClassPid),
+                            ok = stop_class_gen_server(ClassName, ClassPid),
                             %% Fully unload the BEAM module.
                             %% soft_purge removes any old-slot code from a prior reload.
                             %% delete moves current code to the old slot.
@@ -2193,15 +2193,21 @@ that dies in the window between the unwatch and this stop. A bare
 process dies mid-stop) into the caller of `removeFromSystem`. The class is gone
 either way, so a dead process answers `ok`; an exit from a process that is
 still alive is a real failure and is re-raised.
+
+A process that died without a deliberate stop never ran `terminate/2`, so its
+registration (metadata row, pid index rows, restart allowance, `ClassRemoved`
+announcement) is still in place and would let lazy recovery revive the removed
+class. The same teardown is run here for the dead pid. It is idempotent after a
+`terminate/2` that did run.
 """.
--spec stop_class_gen_server(pid()) -> ok.
-stop_class_gen_server(ClassPid) ->
+-spec stop_class_gen_server(atom(), pid()) -> ok.
+stop_class_gen_server(ClassName, ClassPid) ->
     try
         gen_server:stop(ClassPid)
     catch
         exit:Reason:Stacktrace ->
             case is_process_alive(ClassPid) of
-                false -> ok;
+                false -> beamtalk_object_class_teardown:remove_registration_of(ClassName, ClassPid);
                 true -> erlang:raise(exit, Reason, Stacktrace)
             end
     end.
