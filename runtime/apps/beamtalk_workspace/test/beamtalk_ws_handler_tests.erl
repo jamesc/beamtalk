@@ -2518,6 +2518,80 @@ opted_in_close_by_session_id_stays_in_the_socket_process_test() ->
     ?assertEqual(<<"session_not_found">>, maps:get(<<"error_kind">>, json:decode(Bin))),
     ?assertEqual(#{}, State#ws_state.jobs).
 
+%% Cowboy hands `websocket_info/2` the mailbox in arrival order, not a chosen
+%% message first. `interrupt/2` queues its verdict before the kill's `'DOWN'`, so
+%% the verdict is handled first (BT-6414).
+interrupting_a_job_answers_interrupted_with_the_mailbox_in_arrival_order_test() ->
+    Session = self(),
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
+    {ok, Pid, MonRef} = beamtalk_repl_jobs:start(Session, <<"req-order">>, fun() ->
+        receive
+            never -> ok
+        end
+    end),
+    State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, Msg}}},
+    ?assertEqual(ok, beamtalk_repl_jobs:interrupt(Session, <<"req-order">>)),
+    {Frames, State2} = replay_mailbox_until_down(Pid, State, []),
+    [Bin] = [B || {text, B} <- Frames],
+    ?assertEqual(<<"interrupted">>, maps:get(<<"error_kind">>, json:decode(Bin), undefined)),
+    ?assertEqual(#{}, State2#ws_state.jobs).
+
+%% A verdict that reaches the owner after the job's reply and `'DOWN'`: the job
+%% finished by itself while `interrupt/2` was looking it up (BT-6414). The reply
+%% stands, the verdict changes nothing, and nothing is left behind.
+a_verdict_after_the_reply_and_down_changes_nothing_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
+    {Pid, MonRef} = spawn_monitor(fun() -> ok end),
+    receive
+        {'DOWN', MonRef, process, Pid, _} -> ok
+    end,
+    State = (jobs_state())#ws_state{jobs = #{Pid => {erlang:monitor(process, self()), Msg}}},
+    {[{text, Reply}], State2} = beamtalk_ws_handler:websocket_info(
+        {request_job_done, Pid, <<"{\"done\":true}">>}, State
+    ),
+    ?assertEqual(<<"{\"done\":true}">>, Reply),
+    ?assertEqual(
+        {ok, State2},
+        beamtalk_ws_handler:websocket_info(
+            {request_job_interrupted, Pid, true}, State2
+        )
+    ),
+    ?assertEqual(#{}, State2#ws_state.jobs),
+    ?assertEqual(#{}, State2#ws_state.job_verdicts).
+
+%% The same late verdict after a `'DOWN'` that was answered as a crash: the job
+%% died by itself first, so it is reported as the crash it was.
+a_verdict_after_a_crash_down_changes_nothing_test() ->
+    {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
+    {Pid, MonRef} = spawn_monitor(fun() -> exit(boom) end),
+    Down =
+        receive
+            {'DOWN', MonRef, process, Pid, _} = D -> D
+        end,
+    State = (jobs_state())#ws_state{jobs = #{Pid => {MonRef, Msg}}},
+    {[{text, Bin}], State2} = beamtalk_ws_handler:websocket_info(Down, State),
+    ?assertNotEqual(<<"interrupted">>, maps:get(<<"error_kind">>, json:decode(Bin), undefined)),
+    ?assertEqual(
+        {ok, State2},
+        beamtalk_ws_handler:websocket_info(
+            {request_job_interrupted, Pid, false}, State2
+        )
+    ),
+    ?assertEqual(#{}, State2#ws_state.job_verdicts).
+
+%% Give the handler this process's mailbox in order, as cowboy would, until the
+%% job's `'DOWN'` has been handled.
+replay_mailbox_until_down(Pid, State, Frames) ->
+    receive
+        {'DOWN', _, process, Pid, _} = Info ->
+            {F, S} = beamtalk_ws_handler:websocket_info(Info, State),
+            {Frames ++ F, S};
+        {request_job_interrupted, Pid, _} = Info ->
+            {ok, S} = beamtalk_ws_handler:websocket_info(Info, State),
+            replay_mailbox_until_down(Pid, S, Frames)
+    after 5000 -> error(no_down)
+    end.
+
 job_done_drops_a_late_interrupt_verdict_test() ->
     {ok, Msg} = beamtalk_repl_protocol:decode(op_json(<<"describe">>, #{})),
     {Pid, MonRef} = spawn_monitor(fun() -> ok end),

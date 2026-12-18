@@ -42,5 +42,10 @@
     %% keeps today's one-request-at-a-time ordering.
     request_jobs = false :: boolean(),
     %% Live request jobs of an opted-in connection: job pid => {monitor ref, request}.
-    jobs = #{} :: #{pid() => {reference(), term()}}
+    jobs = #{} :: #{pid() => {reference(), term()}},
+    %% The verdict `beamtalk_repl_jobs:interrupt/2` sent for a live job, until that
+    %% job's `'DOWN'` is answered: job pid => whether the edit it waited on landed
+    %% (BT-6414). The verdict is queued before the kill's `'DOWN'`, so cowboy hands
+    %% it to `websocket_info/2` first; it is kept here for the `'DOWN'` to read.
+    job_verdicts = #{} :: #{pid() => boolean()}
 }).
