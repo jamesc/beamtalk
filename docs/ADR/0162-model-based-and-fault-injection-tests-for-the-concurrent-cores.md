@@ -1,7 +1,7 @@
 # ADR 0162: Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores
 
 ## Status
-Proposed (2026-12-18)
+Accepted (2026-12-18)
 
 Nothing in this ADR is implemented. The measurements in [Evidence](#evidence-a-throwaway-model-of-the-class-registry) come from a throwaway model that is not in the repository; the detail is in a companion file, [ADR 0162 Evidence](0162-model-tests-evidence.md). `/plan-adr` follows acceptance.
 
