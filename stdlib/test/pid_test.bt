@@ -9,7 +9,7 @@ TestCase subclass: PidTest
   setUp =>
     // Spawn a process that sleeps forever; unlink so kill/exit signals don't
     // propagate to the test process.
-    pid := Erlang erlang spawn: #timer module: #sleep args: #(#infinity)
+    pid := Erlang erlang spawn: #timer function: #sleep args: #(#infinity)
     Erlang erlang unlink: pid
     self withPid: pid
 

@@ -56,7 +56,6 @@ sealed typed Object subclass: ProcessDictionary
   /// ```beamtalk
   /// ProcessDictionary at: #nothingHere   // => nil
   /// ```
-  @expect type
   class at: key :: Object -> Object =>
     @expect class_method_process_resource "reads the calling process's dictionary by design"
     value := Erlang erlang get: key
@@ -69,7 +68,6 @@ sealed typed Object subclass: ProcessDictionary
   /// ```beamtalk
   /// ProcessDictionary at: #nothingHere ifAbsent: [0]   // => 0
   /// ```
-  @expect type
   class at: key :: Object ifAbsent: block :: Block(Object) -> Object =>
     @expect class_method_process_resource "reads the calling process's dictionary by design"
     value := Erlang erlang get: key
@@ -85,10 +83,9 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary at: #mark put: 1   // => nil
   /// ProcessDictionary at: #mark put: 2   // => 1
   /// ```
-  @expect type
   class at: key :: Object put: value :: Object -> Object =>
     @expect class_method_process_resource "writes the calling process's dictionary by design"
-    previous := Erlang erlang put: key value: value
+    previous := Erlang erlang put: key val: value
     previous =:= #undefined ifTrue: [nil] ifFalse: [previous]
 
   /// Remove `key` from the calling process's dictionary. Answers the value
@@ -101,7 +98,6 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary erase: #mark       // => 1
   /// ProcessDictionary erase: #mark       // => nil
   /// ```
-  @expect type
   class erase: key :: Object -> Object =>
     @expect class_method_process_resource "erases from the calling process's dictionary by design"
     previous := Erlang erlang erase: key
@@ -117,5 +113,4 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary at: #mark put: 1
   /// ProcessDictionary keys includes: #mark   // => true
   /// ```
-  @expect type
   class keys -> List(Object) => Erlang erlang get_keys

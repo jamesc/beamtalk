@@ -8,7 +8,7 @@
 TestCase subclass: FfiInlineResultTest
 
   testBareOkAndBinaryValueRoundTrip =>
-    written := Erlang file write_file: "bt4762_inline_tmp.txt" data: "hello"
+    written := Erlang file write_file: "bt4762_inline_tmp.txt" bytes: "hello"
     r := Erlang file read_file: "bt4762_inline_tmp.txt"
     Erlang file delete: "bt4762_inline_tmp.txt"
     // Asserts after the cleanup so a failure cannot leak the temp file.
@@ -23,15 +23,15 @@ TestCase subclass: FfiInlineResultTest
     self assert: (r error isKindOf: Exception)
 
   testBareOkIsResultOkNil =>
-    r := Erlang application unset_env: #bt4762_app key: #bt4762_key
+    r := Erlang application unset_env: #bt4762_app par: #bt4762_key
     self assert: r ok
     self assert: r value isNil
 
   testNonListValueIsWrapped =>
-    r := Erlang maps find: #k in: #{#k => 42}
+    r := Erlang maps find: #k map: #{#k => 42}
     self assert: r ok
     self assert: r value equals: 42
 
   testMissingKeyIsErrorResult =>
-    r := Erlang maps find: #missing in: #{#k => 42}
+    r := Erlang maps find: #missing map: #{#k => 42}
     self assert: r isError

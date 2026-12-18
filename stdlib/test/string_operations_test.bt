@@ -105,7 +105,7 @@ TestCase subclass: StringOperationsTest
         "hi"
           perform: #collect:
           withArguments: (Erlang erlang
-            tuple_to_list: (Erlang erlang make_tuple: 1 init: statefulBlock)
+            tuple_to_list: (Erlang erlang make_tuple: 1 initialvalue: statefulBlock)
           )
       ]
       raise: #stateful_block_dispatch

@@ -80,9 +80,9 @@ sealed typed Object subclass: Tls
       ]
     base := base ++ #({#alpn_advertised_protocols, alpn})
     mode =:= #verify_peer ifTrue: [
-      // Untyped stock-OTP FFI (no spec for pkix_verify_hostname_match_fun/1):
-      // the fun is intentionally Dynamic; its placement is pinned by TlsTest.
-      @expect type
+      // public_key's spec answers a bare `fun()`, which the spec mapper
+      // types as Dynamic; its placement is pinned by TlsTest.
+      @expect type "OTP spec returns bare fun(), mapped to Dynamic"
       matchfun :: Dynamic := (Erlang public_key) pkix_verify_hostname_match_fun: #https
       base := base ++ #({#customize_hostname_check, #({#match_fun, matchfun})})
     ]
@@ -99,9 +99,9 @@ sealed typed Object subclass: Tls
   /// for the trust-store failure (BT-4236); the `does_not_understand`
   /// record carries no reason term.
   class internal systemCacerts -> List(Object) =>
-    // Untyped stock-OTP FFI (no spec for cacerts_get/0): intentionally
-    // Dynamic; the entry's presence is pinned by TlsTest.
-    @expect type
+    // public_key's spec answers `[combined_cert()]`, a record/binary union the
+    // spec mapper types as Dynamic; the entry's presence is pinned by TlsTest.
+    @expect type "OTP spec returns [combined_cert()], mapped to Dynamic"
     certs :: Dynamic := [(Erlang public_key) cacerts_get]
       on: Error
       do: [:e |
@@ -115,9 +115,7 @@ sealed typed Object subclass: Tls
   /// family: SNI must not carry an IP). A charlist: OTP `ssl` rejects a
   /// Binary `server_name_indication`.
   class internal sniOf: host :: String -> List(Integer) | Nil =>
-    // Untyped stock-OTP FFI (no spec for parse_address/1): intentionally
-    // Dynamic; only isOk is read, and both outcomes are pinned by TlsTest.
-    @expect type
+    // Intentionally Dynamic; only isOk is read, and both outcomes are pinned by TlsTest.
     parsed :: Dynamic := (Erlang inet) parse_address: (host asCharlist)
     parsed isOk ifTrue: [^nil]
     host asCharlist

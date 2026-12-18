@@ -34,9 +34,11 @@ Object subclass: RuntimeFunShadow
   class ensureSupportOnPath =>
     (Erlang code is_loaded: #beamtalk_test_class_row) == false ifTrue: [
       libDir := Erlang filename dirname: (Erlang code lib_dir: #beamtalk_runtime)
-      beamPath := Erlang filename join: #(
-        libDir, "beamtalk_test_support", "ebin", "beamtalk_test_class_row.beam"
-      )
+      // `join/2`, not `join/1` on a list: a String nested in a list reaches
+      // Erlang tagged, a top-level one is unwrapped.
+      supportDir := Erlang filename join: libDir name2: "beamtalk_test_support"
+      ebinDir := Erlang filename join: supportDir name2: "ebin"
+      beamPath := Erlang filename join: ebinDir name2: "beamtalk_test_class_row.beam"
       read := Erlang file read_file: beamPath
       read isOk ifFalse: [self error: "beamtalk_test_support is not built: {beamPath}"]
       Erlang code load_binary: #beamtalk_test_class_row filename: #() binary: read value

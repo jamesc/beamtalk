@@ -63,7 +63,10 @@ TestCase subclass: ProcessNavigationTest
       childCount: 0
       node: nil
     )
-    linked := Erlang maps put: #parent_pid value: parentPid map: child
+    // A SupervisionNode is a map at runtime; `:: Dynamic` keeps this test's
+    // map-level `put` (the spec wants a Dictionary) out of the static types.
+    childMap :: Dynamic := child
+    linked :: Dynamic := Erlang maps put: #parent_pid value: parentPid map1: childMap
     SupervisionTree flatNodes: #(parent, linked)
 
   testElementsAreEnriched =>

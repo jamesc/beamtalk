@@ -65,7 +65,8 @@ fn extract_specs_with(layout: &BuildLayout, test_helpers: bool) -> Option<Native
     beamtalk_core::ffi_type_specs::extract_type_specs(&layout.type_cache_dir(), &ebin_dirs)
 }
 
-/// Extract native type specs from runtime `.beam` files for FFI type inference.
+/// Extract native type specs for the stdlib's FFI type inference: the OTP specs
+/// (the same source package builds use, BT-6409) plus the runtime's.
 ///
 /// Discovers `.beam` files from the runtime and stdlib Erlang ebin directories
 /// and extracts their `-spec` attributes. Returns `None` if no specs could be
@@ -106,22 +107,30 @@ pub fn extract_stdlib_type_specs() -> Option<NativeTypeRegistry> {
         }
     }
 
-    let beam_files = discover_dependency_beam_files(&ebin_dirs);
-    if beam_files.is_empty() {
-        tracing::debug!("No runtime .beam files found for stdlib FFI type specs");
-        return None;
-    }
-
+    // The OTP specs are the base, from the same extractor and shared
+    // version-keyed cache package builds use (`extract_type_specs` with no
+    // dependency dirs). Without them every FFI call into an OTP module
+    // (`erlang`, `ssl`, ...) types as Dynamic in the stdlib (BT-6409).
     // Cache directory under the runtime _build to avoid re-extracting specs
     let cache_dir: Utf8PathBuf = Utf8PathBuf::from_path_buf(runtime_dir.clone())
         .unwrap_or_else(|p| Utf8PathBuf::from(p.to_string_lossy().as_ref()));
     let cache_dir = BuildLayout::new(cache_dir).type_cache_dir();
+    let otp_base = repl_startup::extract_type_specs(&cache_dir, &[]);
+
+    let beam_files = discover_dependency_beam_files(&ebin_dirs);
+    if beam_files.is_empty() && otp_base.is_none() {
+        tracing::debug!("No runtime or OTP .beam files found for stdlib FFI type specs");
+        return None;
+    }
 
     match extract_beam_specs(&beam_files, &cache_dir) {
-        Ok(mut registry) => {
+        Ok(mut runtime_registry) => {
             // Runtime `beamtalk_*` specs are first-party: they may prove
             // direct FFI calls (BT-4507).
-            registry.trust_all_modules();
+            runtime_registry.trust_all_modules();
+            // OTP first, as in `extract_type_specs`: earlier wins on collision.
+            let mut registry = otp_base.unwrap_or_default();
+            registry.merge(runtime_registry);
             if registry.module_count() > 0 {
                 tracing::info!(
                     modules = registry.module_count(),
