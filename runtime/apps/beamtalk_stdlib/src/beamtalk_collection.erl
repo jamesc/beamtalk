@@ -416,6 +416,8 @@ from_list_like(#{?BT_CLASS_TAG_KEY := 'Array'}, List) ->
     beamtalk_array:from_list(List);
 from_list_like(#{?BT_CLASS_TAG_KEY := 'Set'}, List) ->
     beamtalk_set:from_list(List);
+from_list_like(#{?BT_CLASS_TAG_KEY := 'Queue'}, List) ->
+    beamtalk_queue:from_list(List);
 from_list_like(Recv, Pairs) when is_map(Recv) ->
     case beamtalk_primitive:is_object(Recv) of
         %% BT-5097: a keyed fold answers `{Key, Item}` pairs.
@@ -522,6 +524,10 @@ dispatch per element on top. Two things worth knowing before "optimising" this:
 -spec to_list(term()) -> list().
 to_list(Self) when is_list(Self) ->
     Self;
+to_list(#{?BT_CLASS_TAG_KEY := 'Queue'} = Self) ->
+    %% Native O(n) walk; the generic path below posts every element through
+    %% the caller's mailbox.
+    beamtalk_queue:asList(Self);
 to_list(Self) ->
     Ref = make_ref(),
     Owner = self(),
@@ -649,6 +655,7 @@ guard_writing_fold(Recv, Selector) ->
             )
     end.
 
+%% BT-6407: a Queue is rebuilt too (`beamtalk_queue:from_list/1`).
 %% BT-5136: a species-built `collect:`/`select:`/`reject:` answers
 %% `self species withAll:` on the pure path. `from_list_like/2` rebuilds only
 %% Array and Set (String, Binary and Dictionary never reach here); a Bag would
@@ -665,7 +672,7 @@ guard_writing_fold(Recv, Selector) ->
 %% allowlist in the clause below (`from_list_like/2` rebuilds both).
 -spec guard_species_rebuild(term(), atom(), atom()) -> ok.
 guard_species_rebuild(#{?BT_CLASS_TAG_KEY := Tag}, _Class, _Selector) when
-    Tag =:= 'Array'; Tag =:= 'Set'
+    Tag =:= 'Array'; Tag =:= 'Set'; Tag =:= 'Queue'
 ->
     ok;
 guard_species_rebuild(_Recv, Class, Selector) ->

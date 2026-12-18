@@ -47,7 +47,7 @@ Queue objects are represented as tagged maps:
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 %% Class methods
--export(['new'/0]).
+-export(['new'/0, from_list/1]).
 
 %% Instance methods — no-colon forms used by the FFI proxy
 -export([enqueue/2, dequeue/1, peek/1, isEmpty/1, size/1, asList/1, printString/1]).
@@ -63,6 +63,15 @@ Queue objects are represented as tagged maps:
 -spec 'new'() -> t().
 'new'() ->
     make_queue(queue:new()).
+
+-doc """
+Build a Queue holding `List` in order (front first). Used by
+`beamtalk_collection:from_list_like/2`, which rebuilds the receiver's class after
+a writing `collect:`/`select:`/`reject:` folds in place.
+""".
+-spec from_list(list()) -> t().
+from_list(List) when is_list(List) ->
+    make_queue(queue:from_list(List)).
 
 %%% ============================================================================
 %%% Instance Methods

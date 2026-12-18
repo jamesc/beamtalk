@@ -158,3 +158,47 @@ TestCase subclass: QueueTest
     q := (((Queue new) enqueue: 1) enqueue: 2) enqueue: 3
     rest := q dequeue at: 2
     self assert: rest printString equals: "Queue(2, 3)"
+
+  // A block that writes an outer local takes the in-place fold path; it must
+  // still answer a Queue, in order (BT-6407 review).
+  testWritingCollectAnswersQueue =>
+    q := (Queue new enqueue: 1) enqueue: 2
+    n := 0
+    r := q collect: [:x |
+      n := n + 1
+      x * 10
+    ]
+    self assert: (r isKindOf: Queue)
+    self assert: r asList equals: #(10, 20)
+    self assert: n equals: 2
+
+  testWritingSelectAnswersQueue =>
+    q := (((Queue new enqueue: 1) enqueue: 2) enqueue: 3) enqueue: 4
+    n := 0
+    r := q select: [:x |
+      n := n + 1
+      x isEven
+    ]
+    self assert: (r isKindOf: Queue)
+    self assert: r asList equals: #(2, 4)
+
+  testWritingRejectAnswersQueue =>
+    q := (((Queue new enqueue: 1) enqueue: 2) enqueue: 3) enqueue: 4
+    n := 0
+    r := q reject: [:x |
+      n := n + 1
+      x isEven
+    ]
+    self assert: (r isKindOf: Queue)
+    self assert: r asList equals: #(1, 3)
+
+  testWritingInjectIntoFoldsInOrder =>
+    q := (Queue new enqueue: "a") enqueue: "b"
+    seen := ""
+    q
+      inject: 0
+      into: [:acc :x |
+        seen := seen ++ x
+        acc
+      ]
+    self assert: seen equals: "ab"

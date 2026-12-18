@@ -259,7 +259,7 @@ DateTime new
 
 Two escapes, both of which say "this class really can build an instance":
 
-- **Declare your own class-side `new`.** `Random` and `Queue` do — `class new -> Random => self delegate` and `class sealed new -> Queue => self delegate` — and it is a real constructor, so nothing is refused.
+- **Declare your own class-side `new`.** `Random` and `Queue` do — `class new -> Random => self delegate` and `class sealed new -> Queue(E) => self delegate` — and it is a real constructor, so nothing is refused.
 - **Declare fields.** A `native:` class carrying `field:` declarations (`Package`, `SupervisionNode`) has a genuine default instance, so `new` keeps building it.
 
 ## Native Actors — `native:` and `self delegate`
