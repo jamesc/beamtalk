@@ -124,6 +124,30 @@ $a uppercase asString            // => "A"
 (false ifTrue: [$A]) class       // => False
 ```
 
+**A Character is an Integer code point at run time.** There is no run-time tag that tells `$a` from `97`. The forms listed above are Character-typed because the compiler sees them; once the value is stored and read back somewhere the compiler cannot see its type, it dispatches as an `Integer`, so `class` answers `Integer` and `printString` shows the number. This is the case for:
+
+- a local assigned from a Character (`x := $a` then `x class`), in a method and in the REPL;
+- an element read from a collection (`#($a) first`), a `Dictionary` value, or a block parameter in `do:`;
+- a method parameter, a field or a method result declared `:: Character` or `-> Character`: a declared type is not enforced at run time and does not change dispatch, so the value still dispatches as an `Integer`;
+- a value returned from a send the compiler cannot type as a Character, and the result of any user method, even one that answers `$a`.
+
+A `String` is not a collection of Characters: `"abc" first`, `"abc" at: 1` and `"abc" do:` answer one-grapheme `String`s, not Characters or code points.
+
+To get the Character view back, pass the code point through `Character value:`, which is Character-typed wherever it is written:
+
+```beamtalk
+x := $a
+x class                          // => Integer
+x printString                    // => "97"
+(Character value: x) class       // => Character
+(Character value: x) printString // => "$a"
+#($a) first printString          // => "97"
+(Character value: #($a) first) printString // => "$a"
+"abc" first class                // => String
+```
+
+Pinned by `stdlib/test/character_dispatch_limits_test.bt`; see also [Known Limitations](known-limitations.md#a-character-is-an-integer-once-its-type-is-out-of-sight).
+
 ### String Operations (Grapheme-Aware)
 
 String operations respect Unicode grapheme clusters (user-perceived characters):
@@ -1209,7 +1233,7 @@ Value subclass: Money
   greaterOrEqualFromNumber: n :: Number -> Boolean => n >= self.cents
 ```
 
-- **Write the body against the type's own state, never by flipping the operator on `self`.** `lessThanFromNumber: n => self > n` looks equivalent and is a trap: when the class takes `>` from `uses: Comparable`, that `>` is `other < self`, which is `n < self`, which sends `lessThanFromNumber:` again and never terminates.
+- **Write the body against the type's own state, never by flipping the operator on `self`.** `lessThanFromNumber: n => self > n` looks equivalent and is a trap: when the class takes `>` from `uses: Comparable`, that `>` starts with `self < n` and then sends `n < self`, which sends `lessThanFromNumber:` again. It never terminates if the class's `<` accepts a number; if `<` takes only its own kind, `self < n` fails first with a `does_not_understand` from `n cents`.
 - **Implement all four or none.** `max:` needs `greaterThanFromNumber:`, `min:` needs `lessThanFromNumber:`, and `between:and:` needs the two inclusive ones. A type for which ordering against a number has no meaning implements none, and the hinted `does_not_understand` is the right error. (Unlike the arithmetic hooks, which are independent, the four orderings stand or fall together.)
 - **`n` arrives unconverted**: an `Integer` or a `Float` (a `Character` on the left arrives as its codepoint). The BEAM has no NaN or infinite float, so the number side never brings an unordered value; a type that has one answers `false` from each hook.
 
@@ -2024,6 +2048,13 @@ is depends on the value: `1e2` prints `100.0`, while `1e3` and `1000.0` both pri
 
 An exponent with no digits (`1e`) is a compile error, and so is a literal that overflows a
 64-bit float (`1e309`: "Float literal out of range").
+
+**`Float` has no NaN and no infinity on the BEAM.** Erlang floats are always finite, so
+arithmetic that would overflow or be undefined raises an error instead of producing an
+unordered or infinite value. For that reason `Float` has no `isNaN`, `isInfinite` or
+`Float infinity` (removed in BT-6405; they only ever answered `false` or raised). To test
+for overflow, catch the error; for an unbounded limit use a `#infinity` Symbol where an API
+takes one (for example a supervisor's `shutdown`).
 
 `beamtalk fmt` keeps the spelling you wrote (`16rFF` stays `16rFF`, `1e-3` stays `1e-3`).
 
@@ -2996,8 +3027,8 @@ Protocol define: Comparable
   < other :: Self -> Boolean
 
   // Provided — derived from `<`, flattened into every user.
-  > other :: Self -> Boolean => other < self
-  <= other :: Self -> Boolean => (other < self) not
+  > other :: Self -> Boolean => (self < other) not and: [other < self]
+  <= other :: Self -> Boolean => (self < other) or: [(other < self) not]
   >= other :: Self -> Boolean => (self < other) not
   between: min :: Self and: max :: Self -> Boolean =>
     atLeastMin := self >= min
@@ -3017,9 +3048,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   uses: Comparable
 
   < other :: DateTime -> Boolean => self delegate
-  // `>`, `<=`, `>=` stay hand-written (each its own FFI call) — DateTime's
-  // own methods win over Comparable's provisions (see Precedence below).
-  // Gained from Comparable: `between:and:`, `min:`, `max:`.
+  // Gained from Comparable: `>`, `<=`, `>=`, `between:and:`, `min:`, `max:`.
 ```
 
 `Self` in a trait's signature is substituted with the using class at

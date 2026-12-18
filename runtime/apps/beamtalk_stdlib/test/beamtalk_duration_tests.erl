@@ -126,10 +126,7 @@ comparison_test() ->
     B = beamtalk_duration:seconds(2),
     ?assertEqual(true, beamtalk_duration:'<'(A, B)),
     ?assertEqual(false, beamtalk_duration:'<'(B, A)),
-    ?assertEqual(true, beamtalk_duration:'>'(B, A)),
-    ?assertEqual(true, beamtalk_duration:'<='(A, A)),
-    ?assertEqual(true, beamtalk_duration:'>='(A, A)),
-    ?assertEqual(false, beamtalk_duration:'>='(A, B)).
+    ?assertEqual(false, beamtalk_duration:'<'(A, A)).
 
 comparison_type_error_test() ->
     ?assertBtError(type_error, beamtalk_duration:'<'(ms(1), 5)).

@@ -203,36 +203,9 @@ less_than_false_test() ->
     DT2 = make_dt(2024, 1, 1, 0, 0, 0),
     ?assertNot(beamtalk_datetime:'<'(DT1, DT2)).
 
-greater_than_test() ->
-    DT1 = make_dt(2024, 6, 15, 0, 0, 0),
-    DT2 = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assert(beamtalk_datetime:'>'(DT1, DT2)).
-
-less_equal_true_test() ->
-    DT1 = make_dt(2024, 1, 1, 0, 0, 0),
-    DT2 = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assert(beamtalk_datetime:'<='(DT1, DT2)).
-
-greater_equal_true_test() ->
-    DT1 = make_dt(2024, 1, 2, 0, 0, 0),
-    DT2 = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assert(beamtalk_datetime:'>='(DT1, DT2)).
-
 comparison_type_error_lt_test() ->
     DT = make_dt(2024, 1, 1, 0, 0, 0),
     ?assertBtError(type_error, beamtalk_datetime:'<'(DT, <<"other">>)).
-
-comparison_type_error_gt_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:'>'(DT, <<"other">>)).
-
-comparison_type_error_le_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:'<='(DT, <<"other">>)).
-
-comparison_type_error_ge_test() ->
-    DT = make_dt(2024, 1, 1, 0, 0, 0),
-    ?assertBtError(type_error, beamtalk_datetime:'>='(DT, <<"other">>)).
 
 %%% ============================================================================
 %%% FFI shims

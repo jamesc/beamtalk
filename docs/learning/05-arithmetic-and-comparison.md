@@ -63,8 +63,9 @@ Float-specific operations:
 3.2 ceiling    // => 4
 3.7 truncated  // => 3
 3.5 rounded    // => 4
-3.14 isNaN     // => false
 ```
+
+> **No NaN or infinity.** The BEAM has no NaN and no infinite `Float`: an operation that would produce one (such as `1.0e308 * 10`) raises an error instead. There is no `isNaN`, `isInfinite` or `Float infinity`.
 
 ## Operator precedence (standard math)
 

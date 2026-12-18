@@ -1,0 +1,27 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// List>>indexOf: and Array>>indexOf: share one implementation
+// (beamtalk_list:indexOf/2, BT-6405): same results, including not-found.
+
+TestCase subclass: ListIndexOfTest
+
+  testListIndexOfFound =>
+    self assert: (#(10, 20, 30) indexOf: 20) equals: 2
+    self assert: (#(10, 20, 30) indexOf: 10) equals: 1
+    self assert: (#(10, 20, 30) indexOf: 30) equals: 3
+    // first occurrence wins
+    self assert: (#(1, 2, 1) indexOf: 1) equals: 1
+
+  testListIndexOfNotFound =>
+    self assert: (#(10, 20, 30) indexOf: 99) equals: nil
+    self assert: (#() indexOf: 1) equals: nil
+
+  testListIndexOfUsesValueEquality =>
+    self assert: (#("a", "b") indexOf: "b") equals: 2
+    self assert: (#(#a, #b) indexOf: #b) equals: 2
+
+  testListAndArrayAgree =>
+    xs := #(5, 3, 9, 1, 3)
+    arr := Array withAll: xs
+    #(5, 3, 9, 1, 7) do: [:n | self assert: (arr indexOf: n) equals: (xs indexOf: n)]

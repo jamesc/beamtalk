@@ -1010,36 +1010,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// DateTime `>`, parameter `other` :: `DateTime`, passed Integer 42.
-  testDateTimeOpGtP1 =>
-    recv := self id: (DateTime fromTimestamp: 0)
-    x0 := self id: 42
-    call := [recv > x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// DateTime `<=`, parameter `other` :: `DateTime`, passed Integer 42.
-  testDateTimeOpLtEqP1 =>
-    recv := self id: (DateTime fromTimestamp: 0)
-    x0 := self id: 42
-    call := [recv <= x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// DateTime `>=`, parameter `other` :: `DateTime`, passed Integer 42.
-  testDateTimeOpGtEqP1 =>
-    recv := self id: (DateTime fromTimestamp: 0)
-    x0 := self id: 42
-    call := [recv >= x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// DateTime `sameInstant:`, parameter `other` :: `DateTime`, passed Integer 42.
   testDateTimeSameInstantP1 =>
     recv := self id: (DateTime fromTimestamp: 0)
@@ -1336,36 +1306,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: (Duration seconds: 5)
     x0 := self id: 42
     call := [recv < x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Duration `>`, parameter `other` :: `Duration`, passed Integer 42.
-  testDurationOpGtP1 =>
-    recv := self id: (Duration seconds: 5)
-    x0 := self id: 42
-    call := [recv > x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Duration `<=`, parameter `other` :: `Duration`, passed Integer 42.
-  testDurationOpLtEqP1 =>
-    recv := self id: (Duration seconds: 5)
-    x0 := self id: 42
-    call := [recv <= x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Duration `>=`, parameter `other` :: `Duration`, passed Integer 42.
-  testDurationOpGtEqP1 =>
-    recv := self id: (Duration seconds: 5)
-    x0 := self id: 42
-    call := [recv >= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
@@ -2784,36 +2724,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: (Uuid v4)
     x0 := self id: 42
     call := [recv < x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Uuid `>`, parameter `other` :: `Uuid`, passed Integer 42.
-  testUuidOpGtP1 =>
-    recv := self id: (Uuid v4)
-    x0 := self id: 42
-    call := [recv > x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Uuid `<=`, parameter `other` :: `Uuid`, passed Integer 42.
-  testUuidOpLtEqP1 =>
-    recv := self id: (Uuid v4)
-    x0 := self id: 42
-    call := [recv <= x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Uuid `>=`, parameter `other` :: `Uuid`, passed Integer 42.
-  testUuidOpGtEqP1 =>
-    recv := self id: (Uuid v4)
-    x0 := self id: 42
-    call := [recv >= x0]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call

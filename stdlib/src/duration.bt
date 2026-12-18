@@ -16,7 +16,7 @@
 /// arithmetic for deadlines was chosen over Float results.
 ///
 /// `uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on
-/// top of Duration's own primitive `<`/`>`/`<=`/`>=`.
+/// top of Duration's own `<` (`>`, `<=`, `>=` derive from it).
 ///
 /// ## Examples
 /// ```beamtalk
@@ -215,9 +215,8 @@ sealed typed Value subclass: Duration native: beamtalk_duration
 
   // ===== Instance Methods — Comparison =====
   //
-  // Ordering (`< > <= >=`) is message-dispatched (BT-2709/2710), so these
-  // overrides are real. `<`, `>`, `>=`, `<=` are all `self delegate` straight
-  // to `beamtalk_duration`'s same-named functions.
+  // `<` is `self delegate` to `beamtalk_duration:'<'/2`; `>`, `<=` and `>=`
+  // come from Comparable (BT-6404).
   // Equality is not overridden here, and deliberately has no
   // declaration: per ADR 0002 the compiler lowers `=:=`, `=/=`, `==` and `/=`
   // straight to the Erlang BIFs with no method dispatch, so a method for any
@@ -235,27 +234,3 @@ sealed typed Value subclass: Duration native: beamtalk_duration
   /// (Duration seconds: 1) < (Duration seconds: 2)  // => true
   /// ```
   < other :: Duration -> Boolean => self delegate
-
-  /// True if this Duration is longer than `other`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// (Duration seconds: 2) > (Duration seconds: 1)  // => true
-  /// ```
-  > other :: Duration -> Boolean => self delegate
-
-  /// True if this Duration is shorter than or equal to `other`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// (Duration seconds: 1) <= (Duration seconds: 1)  // => true
-  /// ```
-  <= other :: Duration -> Boolean => self delegate
-
-  /// True if this Duration is longer than or equal to `other`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// (Duration seconds: 2) >= (Duration seconds: 1)  // => true
-  /// ```
-  >= other :: Duration -> Boolean => self delegate

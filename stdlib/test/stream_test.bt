@@ -164,6 +164,97 @@ TestCase subclass: StreamTest
     self assert: ((Stream on: #()) inject: 0 into: [:acc :x | acc + x]) equals: 0
     self assert: ((Stream on: #(1, 2, 3)) drop: 10) asList equals: #()
 
+  // BT-6405: count:, noneSatisfy:, isEmpty — same meaning as on the collections
+  testStreamCountAndNoneSatisfy =>
+    self assert: ((Stream on: #(1, 2, 3, 4, 5)) count: [:n | n isEven]) equals: 2
+    self assert: ((Stream on: #(1, 2, 3)) count: [:n | n > 10]) equals: 0
+    self assert: ((Stream on: #()) count: [:n | true]) equals: 0
+    // count: on a derived pipeline
+    self assert: (((Stream from: 1) select: [:n | n isEven]) drop: 1) isEmpty equals: false
+    self assert: ((Stream on: #(1, 2, 3)) noneSatisfy: [:n | n > 5])
+    self deny: ((Stream on: #(1, 2, 3)) noneSatisfy: [:n | n > 2])
+    self assert: ((Stream on: #()) noneSatisfy: [:n | true])
+    // noneSatisfy: stops at the first match, so an infinite stream with one finishes
+    self deny: ((Stream from: 1) noneSatisfy: [:n | n > 3])
+    @expect type
+    self should: [(Stream on: #(1)) count: 42] raise: #type_error
+    @expect type
+    self should: [(Stream on: #(1)) noneSatisfy: 42] raise: #type_error
+
+  testStreamCountConsumesFiniteStream =>
+    seen := (Stream on: #(1, 2, 3, 4)) collect: [:n | n * 10]
+    self
+      assert: (seen count: [:n | n > 15])
+      equals: 3
+    // A stream built over a single-pass source is spent after a terminal:
+    // a file's line stream has nothing left to read once count: ran.
+    self
+      assert: (File
+        open: "test/fixtures/stream_test.txt"
+        do: [:h |
+          lines := h lines
+          n := lines count: [:l | true]
+          rest := lines asList
+          #(n, rest size)
+        ]
+      ) unwrap
+      equals: #(3, 0)
+
+  testStreamIsEmpty =>
+    self assert: (Stream on: #()) isEmpty
+    self deny: (Stream on: #(1)) isEmpty
+    self assert: ((Stream on: #(1, 2, 3)) select: [:n | n > 5]) isEmpty
+    self deny: ((Stream on: #(1, 2, 3)) select: [:n | n > 2]) isEmpty
+    self assert: ((Stream on: #(1, 2)) drop: 5) isEmpty
+
+  testStreamIsEmptyKeepsPeekedElement =>
+    s := Stream on: #(1, 2, 3)
+    self deny: s isEmpty
+    self deny: s isEmpty
+    self assert: s asList equals: #(1, 2, 3)
+    t := (Stream on: #(1, 2, 3)) collect: [:n | n * 10]
+    self deny: t isEmpty
+    self assert: (t take: 2) equals: #(10, 20)
+    u := Stream on: #(7, 8)
+    self deny: u isEmpty
+    self assert: (u inject: 0 into: [:a :n | a + n]) equals: 15
+    // a peeked empty stream stays empty
+    e := Stream on: #()
+    self assert: e isEmpty
+    self assert: e asList equals: #()
+
+  testStreamIsEmptyEvaluatesCollectBlockOncePerElement =>
+    // Peeking must not run the pipeline's side effects a second time.
+    log := (Stream on: #(1, 2)) collect: [:n |
+      Transcript show: n
+      n
+    ]
+    self deny: log isEmpty
+    self assert: log asList equals: #(1, 2)
+
+  testStreamIsEmptyOnInfiniteStreamDoesNotHang =>
+    self deny: (Stream from: 1) isEmpty
+    self deny: ((Stream from: 1 by: [:n | n * 2]) collect: [:n | n + 1]) isEmpty
+    s := Stream from: 5
+    self deny: s isEmpty
+    self assert: (s take: 3) equals: #(5, 6, 7)
+
+  testStreamIsEmptyKeepsFirstLineOfSinglePassSource =>
+    // A file's lines cannot be replayed: the peeked line must still come back.
+    self
+      assert: (File
+        open: "test/fixtures/stream_test.txt"
+        do: [:h |
+          lines := h lines
+          peeked := lines isEmpty
+          #(peeked, lines asList)
+        ]
+      ) unwrap
+      equals: #(false, #("line one", "line two", "line three"))
+    self
+      assert: (File open: "test/fixtures/stream_empty.txt" do: [:h | h lines isEmpty]) unwrap
+      equals: true
+
   testInstanceMethodTypeErrors =>
     // Instance method type errors (constructor errors cannot be tested due to
     // a gen_server limitation)

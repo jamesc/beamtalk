@@ -54,11 +54,11 @@ Limits: one wrong value per parameter, so a method that checks some wrong types 
 
 ## Counts
 
-Typed parameters probed: **343** (of 1086 typed parameters in `stdlib/src`).
+Typed parameters probed: **334** (of 1077 typed parameters in `stdlib/src`).
 
 | Outcome | Count |
 |---|---:|
-| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 263 |
+| Correct: a `type_error` in the reference wording `Argument N of '<sel>' on <Class> expects <Type>, got <Type>` (ADR 0160 decision 4) | 254 |
 | Structured error, any other wording | 35 |
 | &nbsp;&nbsp;of which a `type_error` in the old wording `Type error in '<sel>' on <Class>` (re-worded by the class PRs) | 0 |
 | Raw Erlang error (surfaces wrapped, with the Erlang reason and a generic message) | 0 |
@@ -74,12 +74,12 @@ The reference wording is pinned to ADR 0160 decision 4 (`Argument N of '<sel>' o
 
 | Outcome | callee-reachable | call-site lowered | Exempt (of both) |
 |---|---:|---:|---:|
-| correct | 202 | 61 | 14 |
+| correct | 202 | 52 | 14 |
 | inconsistent | 7 | 28 | 31 |
 | raw | 0 | 0 | 0 |
 | accepted | 19 | 26 | 38 |
 | crash | 0 | 0 | 0 |
-| **all** | 228 | 115 | 83 |
+| **all** | 228 | 106 | 83 |
 
 ## Raw Erlang errors a user can reach
 
@@ -143,7 +143,7 @@ Structured errors, message normalised (quoted selectors → `'<sel>'`, class nam
 
 | Count | Kind | Wording | Example (class selector) | Example message |
 |---:|---|---|---|---|
-| 167 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Array `at:` | Argument 1 of 'at:' on Array expects Integer, got String |
+| 158 | `#type_error` | `<Class> 1 of '<sel>' on <Class> expects <Class>, got <Class>` | Array `at:` | Argument 1 of 'at:' on Array expects Integer, got String |
 | 42 | `#type_error` | `<Class> 1 of '<sel>' on <Class> class expects <Class>, got <Class>` | Array `withAll:` | Argument 1 of 'withAll:' on Array class expects List, got Integer |
 | 28 | `#does_not_understand` | `<Class> does not understand '<sel>'` | Float `+` | String does not understand 'plusFromNumber:' |
 | 27 | `#type_error` | `<Class> 2 of '<sel>' on <Class> expects <Class>, got <Class>` | Array `inject:into:` | Argument 2 of 'inject:into:' on Array expects Block, got Integer |
@@ -340,9 +340,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Collection class | `withAll:` | list | `List(E)` | Integer 42 | correct | callee-reachable | unchecked | `#type_error` | Argument 1 of 'withAll:' on Collection class expects Collection, got … |
 | DateTime | `-` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '-' on DateTime expects DateTime, got Integer |
 | DateTime | `<` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on DateTime expects DateTime, got Integer |
-| DateTime | `<=` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on DateTime expects DateTime, got Integer |
-| DateTime | `>` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on DateTime expects DateTime, got Integer |
-| DateTime | `>=` | other | `DateTime` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>=' on DateTime expects DateTime, got Integer |
 | DateTime | `addDays:` | days | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'addDays:' on DateTime expects Integer, got String |
 | DateTime | `addDuration:` | d | `Duration` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'addDuration:' on DateTime expects Duration, got Integer |
 | DateTime | `addSeconds:` | secs | `Integer` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'addSeconds:' on DateTime expects Integer, got String |
@@ -393,9 +390,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | Duration | `+` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '+' on Duration expects Duration, got Integer |
 | Duration | `-` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '-' on Duration expects Duration, got Integer |
 | Duration | `<` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on Duration expects Duration, got Integer |
-| Duration | `<=` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on Duration expects Duration, got Integer |
-| Duration | `>` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on Duration expects Duration, got Integer |
-| Duration | `>=` | other | `Duration` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>=' on Duration expects Duration, got Integer |
 | Duration class | `days:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'days:' on Duration class expects Number, got String |
 | Duration class | `fromString:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromString:' on Duration class expects String \| Binar… |
 | Duration class | `hours:` | n | `Number` | String "bad" | correct | callee-reachable |  | `#type_error` | Argument 1 of 'hours:' on Duration class expects Number, got String |
@@ -535,9 +529,6 @@ Receiver is the fixture in `probe.py` (`FIXTURES_INSTANCE`; class-side methods u
 | UndefinedObject | `ifNil:ifNotNil:` | nilBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of 'ifNil:ifNotNil:' on UndefinedObject expects Block, got… |
 | UndefinedObject | `ifNotNil:ifNil:` | nilBlock | `Block(R)` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 2 of 'ifNotNil:ifNil:' on UndefinedObject expects Block, got… |
 | Uuid | `<` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<' on Uuid expects Uuid, got Integer |
-| Uuid | `<=` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '<=' on Uuid expects Uuid, got Integer |
-| Uuid | `>` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>' on Uuid expects Uuid, got Integer |
-| Uuid | `>=` | other | `Uuid` | Integer 42 | correct | call-site lowered |  | `#type_error` | Argument 1 of '>=' on Uuid expects Uuid, got Integer |
 | Uuid class | `fromString:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'fromString:' on Uuid class expects String \| Binary, g… |
 | Uuid class | `isValid:` | str | `String \| Binary` | Integer 42 | correct | callee-reachable |  | `#type_error` | Argument 1 of 'isValid:' on Uuid class expects String \| Binary, got … |
 

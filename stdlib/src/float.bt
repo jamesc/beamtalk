@@ -35,19 +35,6 @@ sealed typed Number subclass: Float
   /// ```
   class e -> Float => @primitive
 
-  /// Positive infinity.
-  ///
-  /// Note: BEAM does not support IEEE 754 infinity. This method
-  /// is provided for API completeness but will raise an error.
-  /// Use `isInfinite` to check (always returns false on BEAM).
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// Float infinity       // => ERROR: BEAM does not support IEEE 754 infinity
-  /// ```
-  class infinity -> Float =>
-    self error: "BEAM does not support IEEE 754 infinity"
-
   // === Arithmetic ===
 
   /// Add a number to the receiver.
@@ -234,24 +221,6 @@ sealed typed Number subclass: Float
   truncateTo: quantum :: Number -> Number =>
     (self / quantum) truncated * quantum
 
-  // === Testing / predicates ===
-
-  /// Always returns false. BEAM has no NaN representation.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 3.14 isNaN       // => false
-  /// ```
-  isNaN -> Boolean => false
-
-  /// Always returns false. BEAM has no Infinity representation.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// 3.14 isInfinite  // => false
-  /// ```
-  isInfinite -> Boolean => false
-
   // === Conversion ===
 
   /// Convert the receiver to an integer (truncates).
@@ -261,6 +230,17 @@ sealed typed Number subclass: Float
   /// 3.7 asInteger    // => 3
   /// ```
   asInteger -> Integer => @primitive
+
+  /// Answer the receiver itself — a `Float` is already a float.
+  ///
+  /// The identity conversion, so code that normalises a `Number` with
+  /// `asFloat` works for any `Float` without a type test.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// 3.5 asFloat    // => 3.5
+  /// ```
+  asFloat -> Float => self
 
   /// Convert the receiver to its string representation.
   ///
