@@ -20,6 +20,12 @@ not part of PR CI. It sits outside `runtime/test/` on purpose: rebar3 compiles t
 - `cc_stops_tests.erl`: `cancel-tests` racing a stoppable test run that registers late, starts, or
   finishes by itself (BT-6416). Runs the real `beamtalk_repl_test_runs`; `beamtalk_repl_test_stops`
   is compiled from a copy (see `build_jobs.sh`).
+- `build_pg.sh`: compiles the **real** `beamtalk_local_pg.erl` and OTP's own `pg` for the
+  test. `pg` is a gen_server and Concuerror supports neither `erlang:monitor/3` (which
+  `gen:do_call` uses), `net_kernel:monitor_nodes` nor `nodes()`, so `pg` runs on renamed
+  copies of `gen_server`/`gen` and a copy of `pg`, each with that one call changed by `sed`
+  (checked, so an OTP change fails the build by name) plus a `cc_state` call to read its state.
+- `cc_pg_tests.erl`: join, leave and member death in `beamtalk_local_pg` (BT-6418).
 - `build_heir.sh`, `cc_heir_tests.erl`: the real `beamtalk_ets_heir` (BT-6417), with its one
   `gen_server:call` routed through `stubs/cc_shim.erl` (Concuerror does not support the
   `erlang:monitor/3` OTP 28's `gen:call` uses) and `beamtalk_logging_config` stubbed. Three

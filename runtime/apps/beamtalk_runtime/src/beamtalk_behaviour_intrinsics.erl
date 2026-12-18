@@ -1429,48 +1429,55 @@ remove_from_system_locked(ClassName, Author) ->
                             ActorPids = class_actor_pids(ClassName),
                             ok = refuse_if_supervised(ClassName, Module, ActorPids),
                             ok = refuse_if_caller_is_instance(ClassName, ActorPids),
-                            beamtalk_class_monitor:unwatch(ClassName),
-                            %% Stop live actors of this class
-                            stop_class_actors(ActorPids),
-                            %% Stop the class gen_server
-                            %% (terminate/2 in beamtalk_object_class removes ETS entry and pg group)
-                            ok = stop_class_gen_server(ClassName, ClassPid),
-                            %% Fully unload the BEAM module.
-                            %% soft_purge removes any old-slot code from a prior reload.
-                            %% delete moves current code to the old slot.
-                            %% A second purge removes that old slot, freeing memory.
-                            %% Actors have already been stopped above, so no process
-                            %% should be running old code — soft_purge is safe both times.
-                            ok = ensure_code_step(
-                                ClassName,
-                                Module,
-                                soft_purge_before_delete,
-                                code:soft_purge(Module)
-                            ),
-                            %% BT-3895: a programmatic ClassBuilder class has no
-                            %% BEAM module behind it (`moduleName` defaults to the
-                            %% class name, but nothing is ever loaded under it), so
-                            %% `code:delete/1` answers `false` ("no current code").
-                            %% That is not a failed unload — there is nothing to
-                            %% delete. Only a module that is actually loaded must
-                            %% be deleted successfully.
-                            ok = delete_module_code(ClassName, Module),
-                            ok = ensure_code_step(
-                                ClassName,
-                                Module,
-                                soft_purge_after_delete,
-                                code:soft_purge(Module)
-                            ),
-                            %% Purge every derived registry (xref,
-                            %% protocol registry, compiler cache,
-                            %% workspace class_sources) — the single teardown
-                            %% path, run before the workspace/REPL notification
-                            %% below.
-                            ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
-                            publish_class_removed(ClassName, Module),
-                            beamtalk_refactor_support:log_class_removal(
-                                ClassNameBin, RemovalSnapshot, Author
-                            );
+                            %% BT-6427: a lazy restart that is part-way through reads
+                            %% this mark and stops itself (`beamtalk_class_removal`).
+                            ok = beamtalk_class_removal:mark(ClassName),
+                            try
+                                beamtalk_class_monitor:unwatch(ClassName),
+                                %% Stop live actors of this class
+                                stop_class_actors(ActorPids),
+                                %% Stop the class gen_server
+                                %% (terminate/2 in beamtalk_object_class removes ETS entry and pg group)
+                                ok = stop_class_gen_server(ClassName, ClassPid),
+                                %% Fully unload the BEAM module.
+                                %% soft_purge removes any old-slot code from a prior reload.
+                                %% delete moves current code to the old slot.
+                                %% A second purge removes that old slot, freeing memory.
+                                %% Actors have already been stopped above, so no process
+                                %% should be running old code — soft_purge is safe both times.
+                                ok = ensure_code_step(
+                                    ClassName,
+                                    Module,
+                                    soft_purge_before_delete,
+                                    code:soft_purge(Module)
+                                ),
+                                %% BT-3895: a programmatic ClassBuilder class has no
+                                %% BEAM module behind it (`moduleName` defaults to the
+                                %% class name, but nothing is ever loaded under it), so
+                                %% `code:delete/1` answers `false` ("no current code").
+                                %% That is not a failed unload — there is nothing to
+                                %% delete. Only a module that is actually loaded must
+                                %% be deleted successfully.
+                                ok = delete_module_code(ClassName, Module),
+                                ok = ensure_code_step(
+                                    ClassName,
+                                    Module,
+                                    soft_purge_after_delete,
+                                    code:soft_purge(Module)
+                                ),
+                                %% Purge every derived registry (xref,
+                                %% protocol registry, compiler cache,
+                                %% workspace class_sources) — the single teardown
+                                %% path, run before the workspace/REPL notification
+                                %% below.
+                                ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
+                                publish_class_removed(ClassName, Module),
+                                beamtalk_refactor_support:log_class_removal(
+                                    ClassNameBin, RemovalSnapshot, Author
+                                )
+                            after
+                                beamtalk_class_removal:unmark(ClassName)
+                            end;
                         Subclasses ->
                             NameBins = [atom_to_binary(S, utf8) || S <- Subclasses],
                             NamesStr = iolist_to_binary(lists:join(<<", ">>, NameBins)),
@@ -2222,10 +2229,12 @@ another process can restart the dead class (and put it back under the class
 monitor) before the dead-pid teardown above ran. That replacement must not
 survive the removal, or the module is deleted under a live class. Unwatch and
 stop whatever now holds the name, until nothing does. This only sees a
-replacement that has already registered its name: a restart still part-way
+replacement that has already registered its name. A restart still part-way
 through (past `recover_class/1`'s metadata check, name not yet registered) is
-not caught. That narrower window is open; closing it needs lazy recovery itself
-to re-check its dead owner after `start/2` (follow-up, not part of BT-6420).
+closed at its source (BT-6427): `removeFromSystem` marks the class
+(`beamtalk_class_removal`) before it unwatches it, and `restart_class/1` reads
+the mark before and after `start/2`, stopping the class it started when the
+mark is set. Whichever of the two runs first, the other sees it.
 """.
 -spec stop_lazily_recovered_class(atom()) -> ok.
 stop_lazily_recovered_class(ClassName) ->
