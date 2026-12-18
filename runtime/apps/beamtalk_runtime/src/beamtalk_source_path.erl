@@ -68,11 +68,12 @@ absname(Path) ->
     end.
 
 %% `filelib:is_file/1` without its local-time conversion of the file's times
-%% (`file:read_file_info/1` makes one per call; nothing here reads a time).
+%% (`file:read_file_info/1` makes one per call; nothing here reads a time) and, with
+%% `raw`, without the `file_server` round trip (the node's own file system either way).
 %% Same answer: true for any file, directory or other entry that exists.
 -spec exists(file:filename_all()) -> boolean().
 exists(Path) ->
-    case file:read_file_info(Path, [{time, posix}]) of
+    case file:read_file_info(Path, [raw, {time, posix}]) of
         {ok, _} -> true;
         {error, _} -> false
     end.

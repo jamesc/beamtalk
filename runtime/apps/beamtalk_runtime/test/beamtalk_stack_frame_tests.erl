@@ -474,6 +474,27 @@ frame_table_test_() ->
                             unload_module(?LATE_B)
                         end
                     end},
+                {"a twin deleted without a purge and then loaded again is seen (BT-5989)", fun() ->
+                    Frame = {?LATE_A, go, 1, []},
+                    load_empty_module(?LATE_A),
+                    load_empty_module(?LATE_B),
+                    register_class('Bt5989Late', ?LATE_A),
+                    try
+                        ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame)),
+                        %% old code only: still listed by erlang:loaded/0
+                        code:delete(?LATE_B),
+                        ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                        ?assertEqual(<<"Bt5989Late>>go">>, render(Frame)),
+                        %% back to current code: the module list is unchanged
+                        %% and no class was written in between
+                        load_empty_module(?LATE_B),
+                        ?assertEqual(<<"bt5989a@Bt5989Late>>go">>, render(Frame))
+                    after
+                        beamtalk_test_class:stop_graceful('Bt5989Late'),
+                        unload_module(?LATE_A),
+                        unload_module(?LATE_B)
+                    end
+                end},
                 {"a render against a resolved cwd reads the cwd once and matches /1 (BT-5989)",
                     fun() ->
                         Cwd = beamtalk_stack_frame:render_cwd(),

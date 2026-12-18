@@ -28,6 +28,8 @@ derived_cache_test_() ->
             fun write_during_compute_is_not_served/0},
         {"a hit failing the validity check is recomputed and repaired",
             fun invalid_hit_is_recomputed/0},
+        {"fetch_cold/3 repairs an invalid hit without a warm-tier write (BT-5989)",
+            fun cold_invalid_hit_is_repaired_cold/0},
         {"insert, merge_identity, set_runtime_class_methods, put_process_bound_selectors and delete each invalidate",
             fun metadata_writes_invalidate/0},
         {"a superclass cycle terminates (BT-4065)", fun superclass_cycle_terminates/0}
@@ -72,6 +74,22 @@ invalid_hit_is_recomputed() ->
     ?assertEqual(
         fresh, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)
     ).
+
+cold_invalid_hit_is_repaired_cold() ->
+    Key = key(),
+    Warm = {beamtalk_class_derived_cache, warm, Key},
+    Valid = fun(V) -> V =:= fresh end,
+    ?assertEqual(
+        stale, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, stale} end, Valid)
+    ),
+    ?assertEqual(
+        fresh, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, fresh} end, Valid)
+    ),
+    %% a valid hit and the repair both stay out of persistent_term
+    ?assertEqual(
+        fresh, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> error(recomputed) end, Valid)
+    ),
+    ?assertEqual(undefined, persistent_term:get(Warm, undefined)).
 
 metadata_writes_invalidate() ->
     Class = 'DerivedCacheTestClass',

@@ -431,8 +431,8 @@ unless some frame resolved to a class in a package, so a trace of plain
 Erlang or unpackaged frames never looks at the loaded modules.
 
 The scan over every loaded module runs once and is cached in
-`beamtalk_class_derived_cache` (BT-5989); each render re-checks the cached answer
-against the current module list, so it is never stale (see `shared_snapshot_valid/1`).
+`beamtalk_class_derived_cache`'s cold tier (BT-5989); each render re-checks the
+cached answer against the current modules (see `shared_snapshot_valid/1`).
 """.
 -spec shared_class_segments(list(), #{atom() => atom()}) -> #{binary() => true}.
 shared_class_segments(Frames, ModuleToClass) ->
@@ -452,9 +452,11 @@ shared_class_segments(Frames, ModuleToClass) ->
         true ->
             %% BT-5989: the loaded-module scan runs once, not once per render. The
             %% cached answer is checked on every hit (`shared_snapshot_valid/1`), so a
-            %% class module that loads or goes away between two renders is seen.
-            {_Loaded, _Counted, Shared} =
-                beamtalk_class_derived_cache:fetch(
+            %% class module that loads or goes away between two renders is seen. Cold
+            %% tier: a load that is no class write fails the check, and the repair must
+            %% not be a `persistent_term:put/2` (a global GC) on the render path.
+            {_Fingerprint, _Counted, _OldOnly, Shared} =
+                beamtalk_class_derived_cache:fetch_cold(
                     shared_class_segments,
                     fun scan_shared_class_segments/0,
                     fun shared_snapshot_valid/1
@@ -462,44 +464,56 @@ shared_class_segments(Frames, ModuleToClass) ->
             Shared
     end.
 
--type shared_snapshot() :: {[module()], [module()], #{binary() => true}}.
+%% `{Fingerprint, Counted, OldOnly, Shared}`: the loaded-module list's length
+%% and hash, the class modules counted (current code), the class modules the scan
+%% skipped because only old code is left, and the shared segments.
+-type shared_snapshot() ::
+    {{non_neg_integer(), non_neg_integer()}, [module()], [module()], #{binary() => true}}.
 
 %% The scan behind `shared_class_segments/2`: every loaded class module's segment,
-%% kept when more than one carries it. The snapshot also keeps the module list it
-%% was taken from and the class modules it counted, which is what
-%% `shared_snapshot_valid/1` compares against.
+%% kept when more than one carries it.
 -spec scan_shared_class_segments() -> {cache, shared_snapshot()}.
 scan_shared_class_segments() ->
     %% The BIF, not code:all_loaded/0: no code_server round trip while
     %% an exception is being read or a log line formatted.
     Loaded = erlang:loaded(),
-    {Counts, Counted} = lists:foldl(
-        fun(Module, {Acc, Mods} = Both) ->
+    {Counts, Counted, OldOnly} = lists:foldl(
+        fun(Module, {Acc, Cur, Old} = All) ->
             case class_segment(Module) of
                 undefined ->
-                    Both;
+                    All;
                 Seg ->
                     %% `erlang:loaded/0` also lists modules with only old
                     %% code (a removed class awaiting a purge); they are
                     %% not loaded class modules.
                     case erlang:module_loaded(Module) of
-                        true -> {Acc#{Seg => maps:get(Seg, Acc, 0) + 1}, [Module | Mods]};
-                        false -> Both
+                        true -> {Acc#{Seg => maps:get(Seg, Acc, 0) + 1}, [Module | Cur], Old};
+                        false -> {Acc, Cur, [Module | Old]}
                     end
             end
         end,
-        {#{}, []},
+        {#{}, [], []},
         Loaded
     ),
-    {cache, {Loaded, Counted, maps:filter(fun(_, N) -> N > 1 end, Counts)}}.
+    Shared = maps:filter(fun(_, N) -> N > 1 end, Counts),
+    {cache, {loaded_fingerprint(Loaded), Counted, OldOnly, Shared}}.
 
-%% A snapshot answers while no module has loaded since it was taken (the module
-%% list is the same) and every class module it counted is still current code (a
-%% `code:delete/1` keeps the module in the list as old code, so the list alone
-%% cannot see a removal). Both are BIF reads: no file or code-server access.
+%% Length and hash instead of the list: the snapshot stays small, and a hit costs
+%% one pass over the module list rather than a copy of it out of the table.
+-spec loaded_fingerprint([module()]) -> {non_neg_integer(), non_neg_integer()}.
+loaded_fingerprint(Loaded) ->
+    {length(Loaded), erlang:phash2(Loaded, 1 bsl 32)}.
+
+%% A snapshot answers while the loaded-module list is the one it was taken from, every
+%% class module it counted is still current code, and every class module it skipped
+%% is still old-only. `code:delete/1` keeps a module in the list as old code, and
+%% loading it again does too, so the list alone sees neither a removal nor a
+%% return. All BIF reads: no file or code-server access.
 -spec shared_snapshot_valid(shared_snapshot()) -> boolean().
-shared_snapshot_valid({Loaded, Counted, _Shared}) ->
-    erlang:loaded() =:= Loaded andalso lists:all(fun erlang:module_loaded/1, Counted).
+shared_snapshot_valid({Fingerprint, Counted, OldOnly, _Shared}) ->
+    loaded_fingerprint(erlang:loaded()) =:= Fingerprint andalso
+        lists:all(fun erlang:module_loaded/1, Counted) andalso
+        not lists:any(fun erlang:module_loaded/1, OldOnly).
 
 %% Everything between `bt@` and the class segment (`bt@json@a@parser` is
 %% `json@a`), so nested packages with the same class name stay distinguishable.
