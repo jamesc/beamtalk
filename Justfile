@@ -1585,6 +1585,13 @@ fmt-check-beamtalk:
     @cargo run --bin beamtalk --quiet -- fmt-check stdlib/src/ stdlib/test/ stdlib/bootstrap-test/ tests/repl-protocol/fixtures/ examples/
     @echo "✅ Beamtalk formatting check passed"
 
+# Exhaustive-schedule tests of small message protocols with Concuerror (BT-6412). A local
+# tool, off the CI path: it clones and builds Concuerror at a pinned commit under
+# runtime/_build/concuerror on first use (needs network once). Unix-only.
+# See docs/development/testing-strategy.md § Concuerror.
+concuerror:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only concuerror bash runtime/test/concuerror/run.sh
+
 # Run Dialyzer on Erlang runtime
 [working-directory: 'runtime']
 dialyzer:

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6412: run the Concuerror schedule-exploration tests (`just concuerror`).
+#
+# Concuerror is a test-only tool, not a dependency of anything we build or ship: it is
+# cloned at the commit below into runtime/_build/concuerror (git-ignored) and built there
+# with the repo's own erl/make, once. It is not in rebar.config, so it adds nothing to the
+# runtime's deps, rebar.lock or the OTP-window gate. Concuerror's escript runs on whatever
+# `erl` is first on PATH, so the OTP is the one `.tool-versions` selects (28 at the pin);
+# it was built and run on OTP 28 only, which is the pinned window's lower bound.
+# Moving the pin: change CONCUERROR_REF, rerun, and check the state-space counts below.
+#
+# Usage: runtime/test/concuerror/run.sh
+set -euo pipefail
+
+CONCUERROR_REPO="https://github.com/parapluu/Concuerror"
+CONCUERROR_REF="0cbd2fc2acd7e1e01dc92c41c303f7f37b13dcca"
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../../.." && pwd)"
+WORK="$ROOT/runtime/_build/concuerror"
+SRC="$WORK/src"
+EBIN="$WORK/ebin"
+BIN="$SRC/bin/concuerror"
+
+if [[ ! -x "$BIN" || "$(git -C "$SRC" rev-parse HEAD 2>/dev/null || true)" != "$CONCUERROR_REF" ]]; then
+    echo "🔧 Building Concuerror $CONCUERROR_REF ..."
+    rm -rf "$SRC"
+    mkdir -p "$WORK"
+    git init -q "$SRC"
+    git -C "$SRC" fetch -q --depth 1 "$CONCUERROR_REPO" "$CONCUERROR_REF"
+    git -C "$SRC" checkout -q FETCH_HEAD
+    make -C "$SRC" >/dev/null
+fi
+
+rm -rf "$EBIN"
+"$HERE/build_jobs.sh" "$EBIN"
+
+# Each test must explore its whole schedule space with no error. `killed` is the job being
+# killed by the interrupt, which is what that test provokes. --depth_bound keeps a runaway
+# test from running forever; the space is far inside it.
+run() {
+    local module=$1 test=$2
+    echo "🧪 Concuerror: $module:$test"
+    local out rc=0
+    out="$("$BIN" -pa "$EBIN" -m "$module" -t "$test" --treat_as_normal killed --depth_bound 500 2>&1 | tr '\r' '\n')" || rc=$?
+    echo "$out" | grep -a "Summary" || true
+    if [[ $rc -ne 0 ]] || ! echo "$out" | grep -aq "Exit status: ok"; then
+        echo "❌ $module:$test: Concuerror found an error (see $WORK/concuerror_report.txt)" >&2
+        exit 1
+    fi
+}
+
+cd "$WORK"
+run cc_jobs_tests interrupt_vs_finish
+echo "✅ Concuerror tests passed"
