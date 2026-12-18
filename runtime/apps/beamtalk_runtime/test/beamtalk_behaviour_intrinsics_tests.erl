@@ -986,100 +986,98 @@ class_remove_from_system_waits_for_busy_class_test_() ->
 
 class_remove_from_system_class_dies_after_unwatch_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        {timeout, 30,
-            ?_test(begin
-                {_ClassObj, Pid} = register_class('BT6420DiesAfterUnwatch', #{}, #{}),
-                beamtalk_test_class:with_class(Pid, fun() ->
-                    ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
-                    try
-                        meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
-                            ok = meck:passthrough([Name]),
-                            exit(Pid, kill),
-                            ok = beamtalk_test_wait:dead(Pid, 1000)
-                        end),
-                        ?assertEqual(
-                            nil,
-                            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
-                                'BT6420DiesAfterUnwatch'
-                            )
+        ?_test(begin
+            {_ClassObj, Pid} = register_class('BT6420DiesAfterUnwatch', #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
+                try
+                    meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
+                        ok = meck:passthrough([Name]),
+                        exit(Pid, kill),
+                        ok = beamtalk_test_wait:dead(Pid, 1000)
+                    end),
+                    ?assertEqual(
+                        nil,
+                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
+                            'BT6420DiesAfterUnwatch'
                         )
-                    after
-                        meck:unload(beamtalk_class_monitor)
-                    end,
-                    ?assertEqual(
-                        undefined,
-                        beamtalk_class_registry:whereis_class('BT6420DiesAfterUnwatch')
-                    ),
-                    ?assertEqual(
-                        not_found,
-                        beamtalk_class_metadata:lookup_module('BT6420DiesAfterUnwatch')
-                    ),
-                    ?assertEqual(
-                        not_found, beamtalk_class_registry:class_name_for_pid(Pid)
-                    ),
-                    ?assertEqual(
-                        {error, not_registered},
-                        beamtalk_class_registry:recover_class('BT6420DiesAfterUnwatch')
-                    ),
-                    ?assertNot(is_process_alive(Pid))
-                end)
-            end)}
+                    )
+                after
+                    meck:unload(beamtalk_class_monitor)
+                end,
+                ?assertEqual(
+                    undefined,
+                    beamtalk_class_registry:whereis_class('BT6420DiesAfterUnwatch')
+                ),
+                ?assertEqual(
+                    not_found,
+                    beamtalk_class_metadata:lookup_module('BT6420DiesAfterUnwatch')
+                ),
+                ?assertEqual(
+                    not_found, beamtalk_class_registry:class_name_for_pid(Pid)
+                ),
+                ?assertEqual(
+                    {error, not_registered},
+                    beamtalk_class_registry:recover_class('BT6420DiesAfterUnwatch')
+                ),
+                ?assertNot(is_process_alive(Pid))
+            end)
+        end)
     ]}.
 
 %%% A send to the dead class from another process lazily restarts it inside the
 %%% same window. The replacement must not survive the removal.
 class_remove_from_system_lazy_recovery_in_window_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        {timeout, 30,
-            ?_test(begin
-                Self = self(),
-                {_ClassObj, Pid} = register_class('BT6420RecoveredInWindow', #{}, #{}),
-                beamtalk_test_class:with_class(Pid, fun() ->
-                    ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
-                    try
-                        meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
-                            ok = meck:passthrough([Name]),
-                            exit(Pid, kill),
-                            ok = beamtalk_test_wait:dead(Pid, 1000),
-                            %% A lazy restart by another sender (only when
-                            %% the name is free, i.e. the first unwatch) puts a new process under the name. A
-                            %% module-less test class is removed by
-                            %% recover_class/1 rather than restarted, so
-                            %% register the replacement directly.
-                            case beamtalk_class_registry:whereis_class(Name) of
-                                undefined ->
-                                    {_, NewPid} = register_class(Name, #{}, #{}),
-                                    Self ! {replacement, NewPid};
-                                _ ->
-                                    ok
-                            end,
-                            ok
-                        end),
-                        ?assertEqual(
-                            nil,
-                            beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
-                                'BT6420RecoveredInWindow'
-                            )
-                        )
-                    after
-                        meck:unload(beamtalk_class_monitor)
-                    end,
-                    NewPid =
-                        receive
-                            {replacement, P} -> P
-                        after 0 -> error(no_replacement_registered)
+        ?_test(begin
+            Self = self(),
+            {_ClassObj, Pid} = register_class('BT6420RecoveredInWindow', #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
+                try
+                    meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
+                        ok = meck:passthrough([Name]),
+                        exit(Pid, kill),
+                        ok = beamtalk_test_wait:dead(Pid, 1000),
+                        %% A lazy restart by another sender (only when
+                        %% the name is free, i.e. the first unwatch) puts a new process under the name. A
+                        %% module-less test class is removed by
+                        %% recover_class/1 rather than restarted, so
+                        %% register the replacement directly.
+                        case beamtalk_class_registry:whereis_class(Name) of
+                            undefined ->
+                                {_, NewPid} = register_class(Name, #{}, #{}),
+                                Self ! {replacement, NewPid};
+                            _ ->
+                                ok
                         end,
-                    ?assertNot(is_process_alive(NewPid)),
+                        ok
+                    end),
                     ?assertEqual(
-                        undefined,
-                        beamtalk_class_registry:whereis_class('BT6420RecoveredInWindow')
-                    ),
-                    ?assertEqual(
-                        not_found,
-                        beamtalk_class_metadata:lookup_module('BT6420RecoveredInWindow')
+                        nil,
+                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(
+                            'BT6420RecoveredInWindow'
+                        )
                     )
-                end)
-            end)}
+                after
+                    meck:unload(beamtalk_class_monitor)
+                end,
+                NewPid =
+                    receive
+                        {replacement, P} -> P
+                    after 0 -> error(no_replacement_registered)
+                    end,
+                ?assertNot(is_process_alive(NewPid)),
+                ?assertEqual(
+                    undefined,
+                    beamtalk_class_registry:whereis_class('BT6420RecoveredInWindow')
+                ),
+                ?assertEqual(
+                    not_found,
+                    beamtalk_class_metadata:lookup_module('BT6420RecoveredInWindow')
+                )
+            end)
+        end)
     ]}.
 
 %%% --- classRemoveFromSystem/1 — dynamic (ClassBuilder) class, no BEAM module ---
