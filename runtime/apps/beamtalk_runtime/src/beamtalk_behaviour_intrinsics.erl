@@ -2221,7 +2221,11 @@ Lazy recovery does not take the class edit lock, so a send to the class from
 another process can restart the dead class (and put it back under the class
 monitor) before the dead-pid teardown above ran. That replacement must not
 survive the removal, or the module is deleted under a live class. Unwatch and
-stop whatever now holds the name, until nothing does.
+stop whatever now holds the name, until nothing does. This only sees a
+replacement that has already registered its name: a restart still part-way
+through (past `recover_class/1`'s metadata check, name not yet registered) is
+not caught. That narrower window is open; closing it needs lazy recovery itself
+to re-check its dead owner after `start/2` (follow-up, not part of BT-6420).
 """.
 -spec stop_lazily_recovered_class(atom()) -> ok.
 stop_lazily_recovered_class(ClassName) ->
