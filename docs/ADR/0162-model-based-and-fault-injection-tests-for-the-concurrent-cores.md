@@ -425,6 +425,14 @@ Questions 1, 2 and 10 were decided on 2026-12-18 and are kept here with their an
 9. **May an edit overlap a class process that held the executor's slot when the executor died?** The executor's documentation says it can. *Recommendation:* decide it as a contract question before phase 4 asserts anything about it; layer 1 excludes the sequence until then.
 10. **How is the pull-request run's generation fixed?** *Decided (2026-12-18), by the owner:* a per-case seed. Case i is generated from its own seed with `proper_gen:pick/3` and run with `proper_statem:run_commands/2`, with a guard test that two runs with the same seeds generate the same lists; checked-in sequences remain the fallback (decision 4). This replaced the answer given earlier the same day, which pinned generation by seeding `rand` before `proper:quickcheck/2`: that relied on undocumented behaviour, and one changed case shifted every later case.
 
+## Implementation Tracking
+
+**Epic:** BT-6421
+**Issues (stage 1):** BT-6422 (phase 0), BT-6423 (phase 1), BT-6425 (phase 2), BT-6426 (phase 3)
+**Blocker:** BT-6419 (the `update_class/2` fix; merges before phase 2)
+**Related:** BT-6420 (finding 5), BT-6412 and BT-6415 to BT-6418 (Concuerror)
+**Status:** Planned. Stages 2 and 3 are filed after the amendment that settles them.
+
 ## Migration Path
 
 No user-visible behaviour changes and no user code migrates.
