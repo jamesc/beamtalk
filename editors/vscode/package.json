@@ -370,7 +370,7 @@
     "minimatch": "^11.0.10"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.91.0",
     "@types/ws": "^8.18.2",
