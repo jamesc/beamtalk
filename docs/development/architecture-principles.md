@@ -530,6 +530,16 @@ Alternative considered: Implement custom diagnostic rendering.
 Rejected because miette is well-tested and LSP-compatible.
 ```
 
+### Licence exception: PropEr (test profile only)
+
+The rule above ("Apache-2.0/MIT compatible") has one recorded exception. [PropEr](https://github.com/proper-testing/proper) is GPL-3.0-or-later with no linking exception. It is accepted as a **test-only** dependency for the model-based tests of [ADR 0162](../ADR/0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) (open question 1, decided 2026-12-18), on three conditions:
+
+1. **PropEr is test-profile only.** It is declared in the `test` profile of `runtime/rebar.config`, next to `meck`, with an exact version.
+2. **Only `beamtalk_test_model` includes a PropEr header or calls a PropEr function.** Model modules build their generators through that helper. So the code that touches a GPL library is one module, and the fallback (an in-repository runner) replaces one module.
+3. **PropEr never enters a release, a bundle or the default profile.** It is fetched by rebar into the test profile, is not linked into or distributed with any Beamtalk artifact, and `just build` and `just dialyzer` do not see it.
+
+This is a project decision and not a legal opinion. It covers PropEr only: another GPL or copyleft dependency needs its own entry here. If it is reversed, ADR 0162's stages stand with the in-repository runner.
+
 ### Keeping Dependencies Updated
 
 **Regular maintenance:**

@@ -63,3 +63,74 @@ Also one scaffolding bug (the `remove` wrapper did not expect the exit shape of 
 - It was not run on OTP 29, on a CI runner, under cover, or inside an EUnit node beside other modules. It started its own class monitor with the restart limit lifted and silenced the logger for the whole run; the fixture rules of decision 2 allow neither, and the per-case reset they require instead was not measured. Phase 0 does all of that.
 - It never fixed generation. Seeding `rand` before `proper:quickcheck/2`, the mechanism first proposed for decision 4, was checked separately, on generation only: two runs seeded alike generated the same 50 command lists, and a different seed generated different ones. The per-case seed that decision 4 now uses (`proper_gen:pick/3`) was not tried.
 - No edit executor model was built. Its cost is estimated from ADR 0157's measurements, not measured.
+
+## Phase 0 measurements
+
+Phase 0 of the ADR ([BT-6422](https://linear.app/beamtalk/issue/BT-6422)) rebuilt the throwaway as an EUnit module under `runtime/apps/beamtalk_runtime/test/` and ran it where decision 2 and decision 4 need it to run. The module calls PropEr directly, which decision 1 allows only in `beamtalk_test_model`, so it is **not merged**. It is on the branch [`claude/bt-6422-model-measurement`](https://github.com/jamesc/beamtalk/tree/claude/bt-6422-model-measurement) (one commit on top of `60cff5e`, with the `runtime/rebar.config` change that adds PropEr 1.5.0 to the `test` profile). Phase 2 writes the real model.
+
+### What was measured, and on what
+
+| | |
+|---|---|
+| Machine | A 4-core cloud container: Intel Xeon @ 2.10 GHz, 15 GB, Linux 6.18. Not a CI runner |
+| Commit | `60cff5e` (`main`) plus the model branch |
+| OTP | 28.5 (`erts 16.4`) and 29.1.3 (`erts 17.1.2`, installed with mise). The window in `otp-support.toml` is 28 to 29 |
+| PropEr | 1.5.0 from hex.pm |
+| Runner | `just test-isolation alone` and `just test-isolation reverse` over the whole runtime suite (335 modules, 14,320 tests), and `rebar3 eunit --module=beamtalk_class_registry_model_tests` for the timings, with `--cover=false` and with `--cover` |
+| Model | The commands of decision 2's table, three class names (two backed by a stub module from `beamtalk_test_module:meta_module/2`, one without), three selectors, the monitor and `beamtalk_class_sup` started through `beamtalk_test_boot:ensure_server/1`. Kills go through `beamtalk_test_proc:kill_and_wait/1`. Before each case, and in teardown, each class is removed by name: `beamtalk_class_monitor:unwatch/1`, then `gen_server:stop/1` of a live process, or `beamtalk_object_class_teardown:remove_dead_class_registration/2` for a dead class whose row is left. Each case runs inside `beamtalk_test_log:quietly/1`. The restart limit is not lifted |
+| Cases | `proper_statem:commands/1` with `max_size` 40, no shrinking. Case generation was random here, not seeded per case (`pick/3` is phase 1's work) |
+
+### Does it run clean beside the other modules?
+
+| OTP | `alone` | `reverse` |
+|---|---|---|
+| 28.5 | 335 modules, 0 failed, 234 s | 335 modules, 0 failed, 532 s |
+| 29.1.3 | 335 modules, 0 failed, 243 s | 335 modules, 0 failed, 531 s |
+
+These ran the **sequential** property, 100 cases, with a settled kill. The model module took 0.5 s in its own node. Nothing else in either order failed because of it, and it failed nothing else. `random` was not run, which phase 2's gate asks for.
+
+PropEr 1.5.0 **builds on OTP 29.1.3**. It prints six warnings (four `'catch ...' is deprecated`, two `ambiguous call of overridden auto-imported BIF is_record/1`) and no errors, and the property ran. That answers [ADR question 4](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md#open-questions): phase 1 pins **1.5.0 from hex**, not a git commit. The warnings come from the dependency, whose compile options are its own. Phase 1's gate (the window runs on the `rebar.config` change) is the check that they stay warnings.
+
+### Cost per 100 sequential cases
+
+Time is wall time of `proper:quickcheck/2` for the whole property: generation, the per-case reset, `quietly/1`, the commands and the settled kill. Each cell is the range over three runs, except the 5,000-case row, which is one run.
+
+| Run | OTP 28.5 | OTP 29.1.3 |
+|---|--:|--:|
+| 100 cases, settled kill, no cover | 216 to 282 ms | 308 to 436 ms |
+| 100 cases, settled kill, `--cover` | 300 to 354 ms | 259 to 540 ms |
+| 5,000 cases, settled kill, no cover | 314 ms per 100 | 469 ms per 100 |
+| 100 cases, kill not settled (nightly form), no cover | 153 to 242 ms | 113 to 164 ms |
+
+Against the throwaway's 110 to 170 ms, the per-case reset, `quietly/1` and the settled kill cost about **two times** as much: a pull-request run of the 100 sequential cases takes about 0.2 to 0.5 s here. That fits decision 4's one second budget with no timeout allowlist line, on this machine, but the margin is two to four times and not the ten the throwaway suggested. Cover does not move it past the noise. The 4-core container is not a CI runner: phase 3's gate still checks it there, and keeps the case count at 100 or lowers it (question 6).
+
+### Parallel rate
+
+300 parallel cases (`parallel_commands/1`, `run_parallel_commands/2`), the nightly form, with the `define` and `redefine` wrappers retrying up to 20 times on the three forms of finding 1:
+
+| Run | Time per 100 cases |
+|---|--:|
+| OTP 28.5, about ten runs of 100 to 300 cases | 123 to 1,086 ms, with a wide spread; the passing runs took 570 to 1,086 ms |
+| OTP 29.1.3, one run | 359 ms (the run failed, so this is the time to the failure) |
+
+The parallel property **does not pass reliably**: of about ten OTP 28 runs of 100 to 300 cases, five failed, and the one OTP 29 run failed. That is expected before BT-6419 merges and it is not a gate of phase 0. A failing parallel run costs less than a passing one here (it stops at the failing case), which is the opposite of the throwaway's 28 second failure. The 20,000-case nightly figure of "about a minute" in decision 4 needs the passing rate, which is 0.6 to 1.1 s per 100: **20,000 cases are 2 to 3.5 minutes**, not one.
+
+### Failures, classified (decision 6)
+
+| What failed | Where | Class |
+|---|---|---|
+| `responds` answered `false` for a selector the model had just defined, on a module-backed class | sequential, first run | **Model bug, fixed in the model.** `update_class/2` and `start/2` take a module-backed class's selectors from its module's `__beamtalk_meta/0`, not from `instance_methods` in the `ClassInfo`. The throwaway's `define` and `redefine` on a backed class did not change the class. The model now says a backed class has its module's selectors, whatever it is defined with. This is a correction of the throwaway's model (decision 2's table says `define` sets `Sels`; it holds for a class without a module only) |
+| `{error, {class_not_found, N}}` from `update_class/2` inside `define`, for a class that exists and is restarting | parallel | **Runtime bug, BT-6419** (finding 1). The wrapper's retry hides it up to 20 times |
+| An exit `{noproc, {gen_server, call, [_, {update_class, _}]}}` or `{normal, ...}` from `update_class/2` | parallel | **Runtime bug, BT-6419** (finding 1) |
+| An exit `{killed, {gen_server, call, [_, {update_class, _}]}}` from `update_class/2` in `define`, in one run of 300 | parallel | **Runtime bug, the same family** as the two above: the class dies between `whereis_class/1` and the call. A third exit shape that BT-6419's description (`noproc`, `normal`) does not list. Not filed separately: BT-6419's fix (resolve through `ensure_class/1` and no exit) removes all of them. Phase 2 should have BT-6419 name it |
+| `no_possible_interleaving` after `remove(B)`, `lookup(B)` returning a pid, beside `redefine(B, _)` and `kill(B)` | parallel, one counterexample read | **Runtime or contract, BT-6420's family** (finding 5): a kill that lands between the unwatch and the stop of a removal leaves the row, and the next `ensure_class/1` restarts the class from it, so `lookup` after `remove` answers a pid. Not reduced further |
+| 5 of 8 runs of 100 sequential cases failed when the kill did **not** wait for the restart to settle (OTP 28), and 2 of 3 on OTP 29 | sequential, nightly form | **Expected, and it is decision 4's reason for the settled kill.** A command that follows a kill inside the recovery window meets finding 1. With the settled kill, every run of 100 cases and the 5,000-case run passed on both OTPs |
+
+No failure needed a new issue. BT-6419 and BT-6420 already carry the runtime failures. The model bug above is a finding about decision 2, not about the runtime: phase 2's table should say that `define` and `redefine` on a backed class do not change its selectors.
+
+### What this changes in the ADR's numbers
+
+- The sequential budget: **0.2 to 0.5 s per 100 cases**, not 0.11 to 0.17 s. Question 6 stays open until a CI runner has measured it.
+- The nightly parallel estimate: **2 to 3.5 minutes for 20,000 cases**, not about one (decision 4).
+- Question 4 is answered: PropEr 1.5.0 from hex builds on OTP 29.1.3, with warnings from the dependency.
+- Not measured here: `random` order, a Windows runner, a CI runner, `erl +T`, replay.
