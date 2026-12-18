@@ -251,6 +251,16 @@ websocket_info({'DOWN', _MonRef, process, Pid, Reason}, State = #ws_state{jobs =
     is_map_key(Pid, Jobs)
 ->
     request_job_down(Pid, Reason, State);
+%% An interrupt's verdict (BT-6414). It is queued before the kill's `'DOWN'`, so
+%% cowboy delivers it here first: keep it for the `'DOWN'`. A verdict for a job that
+%% is not (or no longer) live is the interrupt having lost a race with the job
+%% finishing by itself; its reply stands and the verdict changes nothing.
+websocket_info(
+    {request_job_interrupted, Pid, Landed}, State = #ws_state{jobs = Jobs, job_verdicts = Verdicts}
+) when is_map_key(Pid, Jobs) ->
+    {ok, State#ws_state{job_verdicts = Verdicts#{Pid => Landed}}};
+websocket_info({request_job_interrupted, Pid, _Landed}, State) when is_pid(Pid) ->
+    {ok, State};
 websocket_info(
     {eval_out, Chunk},
     State = #ws_state{
@@ -1089,34 +1099,44 @@ job_survives_connection(Msg) ->
     beamtalk_repl_jobs:survives_owner(beamtalk_repl_protocol:get_op(Msg)).
 
 %% A request job reported back (or died): answer its request.
-request_job_done(Pid, Response, State = #ws_state{jobs = Jobs}) ->
+request_job_done(Pid, Response, State = #ws_state{jobs = Jobs, job_verdicts = Verdicts}) ->
     case Jobs of
         #{Pid := {MonRef, _Msg}} ->
             erlang:demonitor(MonRef, [flush]),
-            %% An interrupt that lost the race to the reply left its verdict here.
+            %% An interrupt that lost the race to the reply: the reply stands. Its
+            %% verdict is in `job_verdicts`, or still in the mailbox if the caller
+            %% handed this reply over first.
             receive
                 {request_job_interrupted, Pid, _} -> ok
             after 0 -> ok
             end,
-            {[{text, Response}], State#ws_state{jobs = maps:remove(Pid, Jobs)}};
+            {[{text, Response}], State#ws_state{
+                jobs = maps:remove(Pid, Jobs), job_verdicts = maps:remove(Pid, Verdicts)
+            }};
         _ ->
             {ok, State}
     end.
 
 %% A request job died without a reply. An interrupt (`beamtalk_repl_jobs:interrupt/2`)
-%% queued its verdict first; anything else is a crash.
-request_job_down(Pid, Reason, State = #ws_state{jobs = Jobs}) ->
+%% queued its verdict first (kept in `job_verdicts`, or still in the mailbox if the
+%% caller handed this `'DOWN'` over first); anything else is a crash.
+request_job_down(Pid, Reason, State = #ws_state{jobs = Jobs, job_verdicts = Verdicts}) ->
     case Jobs of
         #{Pid := {_MonRef, Msg}} ->
             Err =
-                receive
-                    {request_job_interrupted, Pid, Landed} ->
-                        beamtalk_repl_shell:interrupted_error(Landed)
-                after 0 ->
-                    beamtalk_repl_errors:ensure_structured_error(Reason, exit)
+                case Verdicts of
+                    #{Pid := Landed} ->
+                        beamtalk_repl_shell:interrupted_error(Landed);
+                    _ ->
+                        receive
+                            {request_job_interrupted, Pid, Landed} ->
+                                beamtalk_repl_shell:interrupted_error(Landed)
+                        after 0 ->
+                            beamtalk_repl_errors:ensure_structured_error(Reason, exit)
+                        end
                 end,
             {[{text, beamtalk_repl_json:encode_error(Err, Msg)}], State#ws_state{
-                jobs = maps:remove(Pid, Jobs)
+                jobs = maps:remove(Pid, Jobs), job_verdicts = maps:remove(Pid, Verdicts)
             }};
         _ ->
             {ok, State}

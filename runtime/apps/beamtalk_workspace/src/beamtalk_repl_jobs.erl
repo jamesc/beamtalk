@@ -21,7 +21,8 @@ with no `id` runs as a job but cannot be targeted.
 
 The job sends its owner `{request_job_done, JobPid, Response}`; the owner monitors
 the job, so a job that is killed (an interrupt) or crashes is answered by the
-owner from the `'DOWN'`. A job that waits on an edit job (A1/A2) is only the
+owner from the `'DOWN'`. An interrupt's verdict for the owner can arrive after
+the reply or `'DOWN'` of a job that finished by itself; see `interrupt/2`. A job that waits on an edit job (A1/A2) is only the
 waiter: killing it does not stop the edit (`beamtalk_workspace_install_job`).
 """.
 
@@ -101,11 +102,26 @@ start(SessionPid, Id, Aliases, Work, Opts) when
     end.
 
 -doc """
-Interrupt the job registered for `Id` on session `SessionPid`. `ok` when one
-was killed; `not_found` when none is live. If the job waits on an install job
-that has not committed, that install is cancelled first (BT-5928); one that has
-committed lands anyway, and the job's owner says so in its `interrupted` reply
-(`{request_job_interrupted, Pid, Landed}`, sent to it before the kill).
+Interrupt the job registered for `Id` on session `SessionPid`. `ok` when a job
+that was live when looked up was sent the kill; `not_found` when none is live. If
+the job waits on an install job that has not committed, that install is cancelled
+first (BT-5928); one that has committed lands anyway, and the job's owner says so
+in its `interrupted` reply (`{request_job_interrupted, Pid, Landed}`, sent to it
+before the kill).
+
+`ok` is a request that was delivered, not a promise that the job was cut short: a
+job that finishes by itself while this runs has already answered its owner (or is
+about to), and that reply stands. Nothing here can tell the two apart: the job
+may have returned from `Work` and not yet exited when the kill lands. So an owner
+must treat the verdict as follows (BT-6414):
+
+- When the kill ends the job, the verdict is in the owner's mailbox before the
+  job's `'DOWN'`: the interrupter sends it, then kills, and the signals of one
+  sender arrive in order. An owner handling messages in mailbox order sees the
+  verdict first and keeps it for the `'DOWN'`.
+- When the job ends by itself in the meantime, the verdict can arrive after the
+  job's `request_job_done` or `'DOWN'`. It is then stale: the owner drops it and
+  answers from the reply or the `'DOWN'` it already has.
 """.
 -spec interrupt(pid(), term()) -> ok | not_found.
 interrupt(_SessionPid, undefined) ->
@@ -119,8 +135,11 @@ interrupt(SessionPid, Id) ->
                 fun(Pid) ->
                     Landed = beamtalk_workspace_install_job:interrupt(Pid) =:= committed,
                     %% The owner spawned the job, so it is the job's parent. The
-                    %% verdict is queued before the kill, so it is in the
-                    %% owner's mailbox before the job's `'DOWN'`.
+                    %% verdict is queued before the kill, so when the kill ends
+                    %% the job it is in the owner's mailbox before the `'DOWN'`.
+                    %% A job that ends by itself between the lookup above and
+                    %% this send has already answered: the verdict is then stale
+                    %% and the owner drops it (see `interrupt/2`).
                     case erlang:process_info(Pid, parent) of
                         {parent, Owner} -> Owner ! {request_job_interrupted, Pid, Landed};
                         _ -> ok
