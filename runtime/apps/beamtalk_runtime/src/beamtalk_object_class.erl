@@ -264,6 +264,8 @@ rename(OldName, NewName) ->
             end
     end.
 
+-define(UPDATE_CLASS_ATTEMPTS, 3).
+
 -doc """
 Update an existing class process with new metadata after redefinition.
 
@@ -280,16 +282,46 @@ refuses, though the class process keeps its previous metadata.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok ->
-            case beamtalk_class_registry:whereis_class(ClassName) of
-                undefined ->
-                    {error, {class_not_found, ClassName}};
-                Pid ->
-                    gen_server:call(Pid, {update_class, ClassInfo})
-            end;
-        {error, _} = Refused ->
-            Refused
+        ok -> update_class_resolved(ClassName, ClassInfo, ?UPDATE_CLASS_ATTEMPTS);
+        {error, _} = Refused -> Refused
     end.
+
+%% BT-6419: resolve through `recover_class/1` (as the read paths do since
+%% BT-6250), so a crashed class that still has its row is restarted and updated.
+%% The class can die between that lookup and the call (`noproc`), or be removed
+%% under it (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say
+%% whether the class is gone. No exit reaches the caller.
+-spec update_class_resolved(class_name(), map(), non_neg_integer()) ->
+    {ok, [atom()]} | {error, term()}.
+update_class_resolved(ClassName, _ClassInfo, 0) ->
+    {error, {class_unavailable, ClassName}};
+update_class_resolved(ClassName, ClassInfo, Attempts) ->
+    case beamtalk_class_registry:recover_class(ClassName) of
+        {ok, Pid} ->
+            try
+                gen_server:call(Pid, {update_class, ClassInfo})
+            catch
+                exit:{Reason, {gen_server, call, _}} ->
+                    case is_gone_reason(Reason) of
+                        true ->
+                            update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                        false ->
+                            %% The class crashed handling the update: not a race.
+                            {error, {class_crashed, ClassName, Reason}}
+                    end
+            end;
+        {error, not_registered} ->
+            {error, {class_not_found, ClassName}};
+        {error, Reason} ->
+            {error, {class_unavailable, ClassName, Reason}}
+    end.
+
+-spec is_gone_reason(term()) -> boolean().
+is_gone_reason(noproc) -> true;
+is_gone_reason(normal) -> true;
+is_gone_reason(shutdown) -> true;
+is_gone_reason({shutdown, _}) -> true;
+is_gone_reason(_) -> false.
 
 -doc "Create a new instance of this class.".
 -spec new(pid()) -> {ok, #beamtalk_object{}} | {error, term()}.
