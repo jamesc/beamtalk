@@ -246,6 +246,59 @@ spent_limit_class(Suffix) ->
 start_calls() ->
     meck:num_calls(beamtalk_object_class, start, '_').
 
+%%====================================================================
+%% BT-6427: a lazy restart part-way through must not revive a removed class
+%%====================================================================
+
+removal_race_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {
+            "BT-6427: removeFromSystem while a lazy restart is between its metadata check "
+            "and the name registration leaves the class removed",
+            fun() ->
+                Name = ?NAME('RemovedMidRestart'),
+                _ = crashed_class(Name),
+                Test = self(),
+                ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
+                ok = meck:expect(beamtalk_object_class, start, fun(N, Info) ->
+                    case erlang:get(hold_start) of
+                        true ->
+                            Test ! {start_held, self()},
+                            receive
+                                release_start -> ok
+                            end;
+                        _ ->
+                            ok
+                    end,
+                    meck:passthrough([N, Info])
+                end),
+                %% The lazy recoverer passes its metadata check, then is held before
+                %% `start/2` registers the name.
+                {Recoverer, Ref} = spawn_monitor(fun() ->
+                    erlang:put(hold_start, true),
+                    exit({recovered, beamtalk_class_registry:recover_class(Name)})
+                end),
+                Held =
+                    receive
+                        {start_held, P} -> P
+                    after 5000 -> error(recoverer_never_reached_start)
+                    end,
+                ?assertEqual(Recoverer, Held),
+                %% The removal runs to completion while the restart is held.
+                ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
+                ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name)),
+                Recoverer ! release_start,
+                receive
+                    {'DOWN', Ref, process, Recoverer, {recovered, Result}} ->
+                        ?assertMatch({error, _}, Result)
+                after 5000 -> error(recoverer_never_finished)
+                end,
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+                ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name))
+            end
+        }
+    ]}.
+
 restart_limit_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"lazy path: a class whose init always crashes stops at the limit with a clear error",

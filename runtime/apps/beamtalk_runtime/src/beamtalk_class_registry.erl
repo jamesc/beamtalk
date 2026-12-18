@@ -1096,6 +1096,8 @@ Returns `{ok, NewPid}` on success, `{error, Reason}` on failure.
 """.
 -spec restart_class(class_name()) -> {ok, pid()} | {error, term()}.
 restart_class(ClassName) ->
+    %% BT-6427: read before the metadata check; compared after `start/2`.
+    Generation = beamtalk_class_removal:generation(ClassName),
     case beamtalk_class_metadata:lookup_module(ClassName) of
         not_found ->
             {error, {no_module_for_class, ClassName}};
@@ -1112,11 +1114,11 @@ restart_class(ClassName) ->
             code:ensure_loaded(Module),
             case beamtalk_class_metadata:read_meta(Module) of
                 {ok, Meta} ->
-                    restart_compiled_class(ClassName, Module, Superclass, Meta);
+                    restart_compiled_class(ClassName, Module, Superclass, Meta, Generation);
                 not_available ->
                     case code:which(Module) of
                         non_existing -> remove_module_less_class(ClassName, Module);
-                        _ -> restart_compiled_class(ClassName, Module, Superclass, #{})
+                        _ -> restart_compiled_class(ClassName, Module, Superclass, #{}, Generation)
                     end
             end
     end.
@@ -1169,9 +1171,11 @@ remove_module_less_class(ClassName, Module) ->
         {error, LockReason} -> {error, {remove_lock_unavailable, ClassName, LockReason}}
     end.
 
--spec restart_compiled_class(class_name(), module(), class_name() | none, map()) ->
+-spec restart_compiled_class(
+    class_name(), module(), class_name() | none, map(), non_neg_integer()
+) ->
     {ok, pid()} | {error, term()}.
-restart_compiled_class(ClassName, Module, Superclass, Meta) ->
+restart_compiled_class(ClassName, Module, Superclass, Meta, Generation) ->
     ClassInfo = #{
         module => Module,
         superclass => Superclass,
@@ -1197,28 +1201,32 @@ restart_compiled_class(ClassName, Module, Superclass, Meta) ->
             {ok, Pid};
         undefined ->
             case beamtalk_class_restart_limit:check(ClassName) of
-                ok -> start_restarted_class(ClassName, Module, ClassInfo);
+                ok -> start_restarted_class(ClassName, Module, ClassInfo, Generation);
                 {error, _} = LimitErr -> LimitErr
             end
     end.
 
--spec start_restarted_class(class_name(), module(), map()) -> {ok, pid()} | {error, term()}.
-start_restarted_class(ClassName, Module, ClassInfo) ->
+-spec start_restarted_class(class_name(), module(), map(), non_neg_integer()) ->
+    {ok, pid()} | {error, term()}.
+start_restarted_class(ClassName, Module, ClassInfo, Generation) ->
+    %% BT-6427: a class being removed is not restarted. The mark is read again
+    %% after `start/2` (`stop_if_removed/3`): a removal that began while the
+    %% start was running finds the registered name or is seen here.
+    case beamtalk_class_removal:changed_since(ClassName, Generation) of
+        true -> {error, {class_being_removed, ClassName}};
+        false -> start_restarted_class_1(ClassName, Module, ClassInfo, Generation)
+    end.
+
+-spec start_restarted_class_1(class_name(), module(), map(), non_neg_integer()) ->
+    {ok, pid()} | {error, term()}.
+start_restarted_class_1(ClassName, Module, ClassInfo, Generation) ->
     case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, NewPid} ->
             ok = beamtalk_class_restart_limit:record(ClassName),
-            ?LOG_WARNING(
-                "Class process for '~p' crashed and was auto-restarted "
-                "(hot-patched methods were lost)",
-                [ClassName],
-                #{
-                    class => ClassName,
-                    module => Module,
-                    new_pid => NewPid,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            {ok, NewPid};
+            case stop_if_removed(ClassName, NewPid, Generation) of
+                {error, _} = Removing -> Removing;
+                ok -> log_restarted_class(ClassName, Module, NewPid)
+            end;
         {error, {already_started, ExistingPid}} ->
             %% Another caller already restarted this class (concurrent race).
             %% Return the existing process — no need to log an error. Nothing
@@ -1236,6 +1244,39 @@ start_restarted_class(ClassName, Module, ClassInfo) ->
                 }
             ),
             Err
+    end.
+
+-spec log_restarted_class(class_name(), module(), pid()) -> {ok, pid()}.
+log_restarted_class(ClassName, Module, NewPid) ->
+    ?LOG_WARNING(
+        "Class process for '~p' crashed and was auto-restarted "
+        "(hot-patched methods were lost)",
+        [ClassName],
+        #{
+            class => ClassName,
+            module => Module,
+            new_pid => NewPid,
+            domain => [beamtalk, runtime]
+        }
+    ),
+    {ok, NewPid}.
+
+%% BT-6427: a restart that finished while the class was removed must not
+%% leave it live. Unwatch it (the restarted class is on the class monitor) and
+%% stop it; its `terminate/2` drops the registration it just wrote.
+-spec stop_if_removed(class_name(), pid(), non_neg_integer()) -> ok | {error, term()}.
+stop_if_removed(ClassName, NewPid, Generation) ->
+    case beamtalk_class_removal:changed_since(ClassName, Generation) of
+        false ->
+            ok;
+        true ->
+            beamtalk_class_monitor:unwatch(ClassName),
+            try
+                gen_server:stop(NewPid)
+            catch
+                exit:_ -> ok
+            end,
+            {error, {class_being_removed, ClassName}}
     end.
 
 %%====================================================================
