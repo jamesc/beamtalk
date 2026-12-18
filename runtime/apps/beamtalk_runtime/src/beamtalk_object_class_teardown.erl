@@ -106,7 +106,7 @@ remove_claimed_dead_class(ClassName, Module, Owner) ->
             %% announcement belongs to the teardown that won the claim. The dead
             %% pid's index rows are kept: a holder of the old class object
             %% recovers through the reverse-index row (BT-4552), exactly as
-            %% after `restart_compiled_class/4`; the stale loaded-class/backing
+            %% after `restart_compiled_class/5`; the stale loaded-class/backing
             %% rows are filtered by liveness.
             case beamtalk_class_registry:whereis_class(ClassName) of
                 NewPid when is_pid(NewPid) -> {alive, NewPid};

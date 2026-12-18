@@ -137,8 +137,16 @@ against the 'DOWN' delivery); a no-op when the monitor is not running.
 -spec unwatch(atom()) -> ok.
 unwatch(ClassName) ->
     case whereis(?MODULE) of
-        undefined -> ok;
-        _ -> gen_server:call(?MODULE, {unwatch, ClassName})
+        undefined ->
+            ok;
+        Monitor when Monitor =:= self() ->
+            %% BT-6427: the monitor's own eager restart can reach an unwatch
+            %% (a restart cancelled by a removal, `beamtalk_class_registry`);
+            %% a call-to-self would exit `calling_self`. The self-queued cast
+            %% runs before any later message, as for `watch/2`.
+            gen_server:cast(?MODULE, {unwatch, ClassName});
+        _ ->
+            gen_server:call(?MODULE, {unwatch, ClassName})
     end.
 
 %%% ============================================================================
@@ -176,27 +184,15 @@ init(Opts) ->
 
 handle_call({watch, ClassName, Pid}, _From, State) ->
     {reply, ok, do_watch(ClassName, Pid, State)};
-handle_call(
-    {unwatch, ClassName},
-    _From,
-    #state{watched = Watched, refs = Refs, history = History} = State
-) ->
-    ClassRefs = [R || R := N <- Refs, N =:= ClassName],
-    lists:foreach(fun(R) -> erlang:demonitor(R, [flush]) end, ClassRefs),
-    RefSet = sets:from_list(ClassRefs, [{version, 2}]),
-    {reply, ok, State#state{
-        watched = maps:filter(fun(_P, R) -> not sets:is_element(R, RefSet) end, Watched),
-        refs = maps:without(ClassRefs, Refs),
-        %% BT-5046: the class is being removed, so its crash history can
-        %% never be consulted again; drop it so history is bounded by the
-        %% classes that exist, not every class that ever crashed.
-        history = maps:remove(ClassName, History)
-    }};
+handle_call({unwatch, ClassName}, _From, State) ->
+    {reply, ok, do_unwatch(ClassName, State)};
 handle_call(_Request, _From, State) ->
     {reply, {error, unknown_call}, State}.
 
 handle_cast({watch, ClassName, Pid}, State) ->
     {noreply, do_watch(ClassName, Pid, State)};
+handle_cast({unwatch, ClassName}, State) ->
+    {noreply, do_unwatch(ClassName, State)};
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
@@ -328,3 +324,17 @@ restart_within_budget(
                 uncounted -> State#state{history = History#{ClassName => Recent}}
             end
     end.
+
+-spec do_unwatch(atom(), #state{}) -> #state{}.
+do_unwatch(ClassName, #state{watched = Watched, refs = Refs, history = History} = State) ->
+    ClassRefs = [R || R := N <- Refs, N =:= ClassName],
+    lists:foreach(fun(R) -> erlang:demonitor(R, [flush]) end, ClassRefs),
+    RefSet = sets:from_list(ClassRefs, [{version, 2}]),
+    State#state{
+        watched = maps:filter(fun(_P, R) -> not sets:is_element(R, RefSet) end, Watched),
+        refs = maps:without(ClassRefs, Refs),
+        %% BT-5046: the class is being removed, so its crash history can
+        %% never be consulted again; drop it so history is bounded by the
+        %% classes that exist, not every class that ever crashed.
+        history = maps:remove(ClassName, History)
+    }.
