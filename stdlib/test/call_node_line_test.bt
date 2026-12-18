@@ -121,3 +121,18 @@ TestCase subclass: CallNodeLineTest
     frame := self frameFor: #inlineDirect: in: trace
     self assert: frame line equals: 59
     self assert: (frame file endsWith: "call_node_line_test.bt")
+
+  // BT-6410: the same direct form when the run-time argument guard passes (a
+  // Binary), so the `try call` itself raises and the frame's line comes from
+  // the raising calls rather than the proxy fallback.
+  inlineDirectBinary: b :: Binary =>
+    x := Erlang erlang binary_to_integer: b
+    x + 1
+
+  testInlineErlangDirectGuardedFrameReportsItsLine =>
+    trace := [self inlineDirectBinary: (Binary fromBytes: #(97))]
+      on: Exception
+      do: [:e | e stackTrace]
+    frame := self frameFor: #inlineDirectBinary: in: trace
+    self assert: frame line equals: 129
+    self assert: (frame file endsWith: "call_node_line_test.bt")

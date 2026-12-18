@@ -118,6 +118,22 @@ fn compile_run_body(body: &str) -> String {
     .expect("codegen should succeed")
 }
 
+/// [`compile_run_body`] with the source text, so sends carry line annotations.
+fn compile_run_body_with_lines(body: &str) -> String {
+    let src = format!(
+        "Object subclass: Probe\n  class run: n :: Integer str: s :: String dict: d :: Dictionary =>\n    {body}\n"
+    );
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(&src);
+    let (module, _) = beamtalk_core::source_analysis::parse(tokens);
+    crate::core_erlang::generate_module(
+        &module,
+        crate::core_erlang::CodegenOptions::new("probe")
+            .with_source(&src)
+            .with_native_type_registry(Some(std::sync::Arc::new(registry()))),
+    )
+    .expect("codegen should succeed")
+}
+
 fn assert_direct(code: &str, module: &str, function: &str, mode: &str) {
     // A plain direct call is `try call 'M':'F'(`; an inline `Result` (BT-4762)
     // binds the raw result first: `try let <Raw> = call 'M':'F'(`.
@@ -545,4 +561,54 @@ fn beamtalk_module_result_stays_on_proxy() {
 fn string_arg_binary_to_integer_is_direct() {
     let code = compile_run_body("Erlang erlang binary_to_integer: s");
     assert_direct(&code, "erlang", "binary_to_integer", "stock");
+}
+
+/// Whether every `call 'module':'function'(...)` in `code` is wrapped in a
+/// source-line annotation, `( call ... -| [Line, ...] )`.
+fn every_call_carries_a_line(code: &str, module: &str, function: &str) -> bool {
+    let needle = format!("call '{module}':'{function}'(");
+    let mut seen = 0;
+    for (start, _) in code.match_indices(&needle) {
+        seen += 1;
+        let mut depth = 0usize;
+        let mut end = None;
+        for (i, c) in code[start + needle.len() - 1..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(start + needle.len() - 1 + i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let end = end.expect("balanced call");
+        if !code[end..].starts_with(" -| [") {
+            return false;
+        }
+    }
+    seen > 0
+}
+
+/// BT-6410: the direct form's two calls that can raise through the caller's
+/// frame carry the send's line themselves, as the proxy form's `direct_call`
+/// does: `ffi_call_raised` (the handler's hand-off, below which the badarg
+/// retry fails) and the proxy fallback taken when the run-time argument guard
+/// fails. Bare, the method's stack frame answered no line, which only a
+/// package compiled with the direct form (any build with OTP specs) saw.
+#[test]
+fn direct_form_calls_carry_the_send_line() {
+    let code = compile_run_body_with_lines("Erlang erlang binary_to_integer: s");
+    assert_direct(&code, "erlang", "binary_to_integer", "stock");
+    assert!(
+        every_call_carries_a_line(&code, "beamtalk_erlang_proxy", "ffi_call_raised"),
+        "`ffi_call_raised` needs a line annotation in:\n{code}"
+    );
+    assert!(
+        every_call_carries_a_line(&code, "beamtalk_erlang_proxy", "direct_call"),
+        "the proxy fallback needs a line annotation in:\n{code}"
+    );
 }

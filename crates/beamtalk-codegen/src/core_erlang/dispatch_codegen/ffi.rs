@@ -459,6 +459,8 @@ impl CoreErlangGenerator {
         // Static types are not enforced at run time: check each argument with
         // the table's runtime guards and keep the proxy for anything else.
         let guard = ffi_arg_runtime_guard(args);
+        // BT-6410: the proxy fallback carries the send's line as well; a
+        // guard that fails at run time must not drop the frame's line.
         let fallback = match &context_doc {
             None => docvec![
                 "call 'beamtalk_erlang_proxy':'direct_call'(",
@@ -485,6 +487,7 @@ impl CoreErlangGenerator {
                 ")"
             ],
         };
+        let fallback = self.annotate_current_send_call(fallback);
         docvec![
             "case <> of <> when ",
             guard,
@@ -570,13 +573,11 @@ impl CoreErlangGenerator {
             ),
             Layout::Flat,
         );
-        // BT-6410: the raising call carries the send's line too: the raw
-        // stacktrace names the method's frame by this call's location.
-        let remote_call = self.annotate_current_send_call(form::call_atoms(
+        let remote_call = form::call_atoms(
             module_atom.clone(),
             function_atom.clone(),
             [Document::Vec(arg_vars.to_vec())],
-        ));
+        );
         // BT-4762: the `Result` is built inside the `try`, as the proxy's
         // `apply_with_coercion/6` coerces inside its own.
         let call_expr = if inline_result {
