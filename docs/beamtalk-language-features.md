@@ -10353,18 +10353,18 @@ TestCase subclass: DatabaseTest
 
 #### Property Tests — Generated Cases
 
-A property test states a law and lets the runner look for a value that breaks it ([ADR 0163](ADR/0163-property-based-testing-in-bunit.md)). `self forAll: aGenerator check: [:value | ...]` runs the block on generated values, 100 by default, and fails with the smallest value it can find. Generators are built with the sealed `Gen` facade and can be tried in the REPL with `sample:seed:` (the same seed always gives the same values):
+A property test states a law and lets the runner look for a value that breaks it ([ADR 0163](ADR/0163-property-based-testing-in-bunit.md)). `self forAll: anArbitrary check: [:value | ...]` runs the block on generated values, 100 by default, and fails with the smallest value it can find. An `Arbitrary` is built with the class-side constructors of `Arbitrary` and can be tried in the REPL with `sample:seed:` (the same seed always gives the same values):
 
 ```beamtalk
-(Gen integerFrom: 1 to: 6) sample: 5 seed: 42
+(Arbitrary integerFrom: 1 to: 6) sample: 5 seed: 42
 // => #(5, 2, 3, 5, 4)
-((Gen listOf: Gen byte maxSize: 3) sample: 2 seed: 1) allSatisfy: [:l | l class =:= List]
+((Arbitrary listOf: Arbitrary byte maxSize: 3) sample: 2 seed: 1) allSatisfy: [:l | l class =:= List]
 // => true
-((Gen integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 4 seed: 7
+((Arbitrary integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 4 seed: 7
 // => _
 ```
 
-`map:`, `bind:` and `filter:` reshape a generator. `Gen oneOf:`, `elements:`, `frequency:`, `listOf:`, `tuple:`, `dictionaryOf:to:` and `recursive:base:` build structure from other generators; `Gen constant:` is a fixed value. Every generator's simplest value is its all-zero choice (`0`, `false`, `""`, the empty list, the first element), which is what a failure shrinks toward, so put the simplest alternative first.
+`map:`, `bind:` and `filter:` reshape an `Arbitrary`. `Arbitrary oneOf:`, `elements:`, `frequency:`, `listOf:`, `tuple:`, `dictionaryOf:to:` and `recursive:base:` build structure from other Arbitraries; `Arbitrary constant:` is a fixed value. Every `Arbitrary`'s simplest value is its all-zero choice (`0`, `false`, `""`, the empty list, the first element), which is what a failure shrinks toward, so put the simplest alternative first.
 
 ```beamtalk
 TestCase subclass: ListLawsTest
@@ -10372,19 +10372,19 @@ TestCase subclass: ListLawsTest
   class propertyCases -> Dictionary => #{#testConcatLength => 200}
 
   testReverseTwice =>
-    self forAll: (Gen listOf: Gen integer) check: [:xs | xs reversed reversed =:= xs]
+    self forAll: (Arbitrary listOf: Arbitrary integer) check: [:xs | xs reversed reversed =:= xs]
 
   testConcatLength =>
-    self forAll: (Gen listOf: Gen integer) and: (Gen listOf: Gen integer) check: [:a :b |
+    self forAll: (Arbitrary listOf: Arbitrary integer) and: (Arbitrary listOf: Arbitrary integer) check: [:a :b |
       self assert: (a ++ b) size equals: a size + b size]
 
   testEvenSquaresAreEven =>
-    self forAll: Gen integer check: [:n |
+    self forAll: Arbitrary integer check: [:n |
       self assume: n isEven.
       (n * n) isEven]
 ```
 
-A case **fails** when the block raises (a failed `assert:`, `does_not_understand`, any error) or answers `false`; any other answer passes, so a block can end on an assertion or on a plain Boolean. `self assume: cond` discards the case instead of failing it; discards from `assume:` and `filter:` are counted together, and a property that discards more than 10 cases per accepted case fails with a message naming which one. `forAll:and:check:` takes two generators; use `Gen tuple:` for more. `class propertyCases` sets the case count per selector, and `class propertyCaseLimits` (default 1,000 ms) the deadline for one case, so a case that hangs fails at that case with a replay token.
+A case **fails** when the block raises (a failed `assert:`, `does_not_understand`, any error) or answers `false`; any other answer passes, so a block can end on an assertion or on a plain Boolean. `self assume: cond` discards the case instead of failing it; discards from `assume:` and `filter:` are counted together, and a property that discards more than 10 cases per accepted case fails with a message naming which one. `forAll:and:check:` takes two Arbitraries; use `Arbitrary tuple:` for more. `class propertyCases` sets the case count per selector, and `class propertyCaseLimits` (default 1,000 ms) the deadline for one case, so a case that hangs fails at that case with a replay token.
 
 **`setUp` runs once per property test, not once per case.** A case that changes shared state (an actor made in `setUp`, a registered name, a table, a file) must reset it at its start, inside the block, or build what it needs there. Each case runs in its own worker process, which is killed when the case ends, so linked processes and ports are cleaned up. `forAll:check:ensure:` takes a third block that runs after every case (and every shrink), in the test process, with the generated value, for what a kill does not reach: an unlinked actor, a registered name or a file.
 
@@ -10393,7 +10393,7 @@ TestCase subclass: FileRoundTripTest
 
   testWriteThenRead =>
     path := File tempDirectory ++ "/bunit-prop-doc.txt"
-    self forAll: Gen string
+    self forAll: Arbitrary string
       check: [:text |
         (File writeAll: path contents: text) unwrap
         self assert: (File readAll: path) unwrap equals: text]
