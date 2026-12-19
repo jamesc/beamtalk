@@ -224,7 +224,10 @@ on the live class is seen (BT-6234); `__beamtalk_meta/0` is not consulted.
 process it holds: the name is resolved with `beamtalk_class_registry:ensure_class/1`
 (which recovers a crashed class) and the answer is for whichever class holds the name
 now, so after a removal and redefinition an old class object reads the new class. When
-no class holds the name it answers `[]`. It never exits `noproc`, whether the process
+no class holds the name it answers `[]`, also for a class object from another node
+whose class this node does not have (no structured `class_not_found`), and for the
+instant between a class registering its name and publishing its row at the end of
+`init/1`. It never exits `noproc`, whether the process
 crashed or was removed on purpose, and never reads by pid (`read_published/3`).
 
 When called on a metaclass object (Foo class methods), returns
@@ -1913,7 +1916,10 @@ all_selectors(Kind, ClassName) ->
     Acc = walk_hierarchy(
         ClassName,
         fun(CN, _CPid, A) ->
-            {cont, ordsets:union(A, ordsets:from_list(named_fact(Kind, CN)))}
+            {cont,
+                ordsets:union(
+                    A, ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
+                )}
         end,
         ordsets:new()
     ),
