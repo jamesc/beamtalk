@@ -37,6 +37,17 @@ sequential `_test_`) waits until the class is a live process again or its row is
 gone. The nightly form (the soak) returns at the `'DOWN'`, so the commands that
 follow run inside the recovery window. A reader that holds a class object may then
 still see the row of the killed incarnation, which `stale` in the state allows.
+
+## A held class object follows its name (BT-6439)
+
+A class object stands for its class name (BT-6432), not for a process or a generation.
+After `resolve`, `remove` and a `define` of the same name with other selectors, the old
+object reads the **new** class; between the remove and the define it answers `[]` or
+`false`; it never exits. This is deliberate (it matches Erlang registered names and the
+by-name remote references of ADR 0126, and differs from Pharo and Squeak, which keep an
+obsolete class alive for its holders). Identity by process or by generation would be a
+contract change: it must fail `held_object_follows_name_test_/0` and the postconditions of
+`held/5`. The generated cases, sequential and parallel, cover the sequence too.
 """.
 
 -include("beamtalk.hrl").
@@ -88,6 +99,34 @@ sequential_test_() ->
     {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
         beamtalk_test_model:check(sequential, ?MODULE)
     end}.
+
+%% A held class object follows its name across a remove and a define (BT-6439): the
+%% contract, written out as one sequence. The generated cases reach the same sequence
+%% (`resolve`, `remove`, `define`, then a held reader), sequentially and overlapping, and
+%% judge it by `held/5`; this one fails by name if the contract changes.
+held_object_follows_name_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun held_object_follows_name/0)
+    end}.
+
+held_object_follows_name() ->
+    %% The unbacked name, so that a definition decides the selectors.
+    Name = 'BT0162RegC',
+    ok = define(Name, [alpha]),
+    Held = resolve(Name),
+    ?assertNotEqual(undefined, Held),
+    ?assertEqual({ok, [alpha]}, class_methods(Held)),
+    ok = remove(Name),
+    %% Between the remove and the define: nothing holds the name, and the read does not exit.
+    ?assertEqual({ok, []}, class_methods(Held)),
+    ?assertEqual({ok, []}, class_local_methods(Held)),
+    ?assertEqual({ok, false}, class_includes(Held, alpha)),
+    ok = define(Name, [beta, gamma]),
+    %% The same object now reads the new class, not the removed one.
+    ?assertEqual({ok, [beta, gamma]}, class_methods(Held)),
+    ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
+    ?assertEqual({ok, false}, class_includes(Held, alpha)),
+    ?assertEqual({ok, true}, class_includes(Held, beta)).
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
 soak_test_() ->
