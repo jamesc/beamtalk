@@ -224,13 +224,13 @@ on the live class is seen (BT-6234); `__beamtalk_meta/0` is not consulted.
 process it holds: the name is resolved with `beamtalk_class_registry:ensure_class/1`
 (which recovers a crashed class) and the answer is for whichever class holds the name
 now, so after a removal and redefinition an old class object reads the new class. When
-no class holds the name it answers `[]`, also for a class object from another node
-whose class this node does not have, and raises the structured `class_not_found` (BT-6466),
-never a raw exit. It answers `[]` only for the instant between a class registering its
+no class holds the name it raises the structured `class_not_found` (BT-6466), also for a
+class object from another node whose class this node does not have, never a raw exit. It answers `[]` only for the instant between a class registering its
 name and publishing its row at the end of `init/1`. It never exits `noproc` or
 `{normal, ...}`, whether the process crashed or was removed on purpose, and never reads
 by pid (`read_published/3`). A removal racing the read answers the class's data or
-`class_not_found`.
+`class_not_found`; a read that meets another process's removal mark while the class has
+no selectors raises `class_not_found` even if that removal is then refused.
 
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
@@ -1836,6 +1836,13 @@ metaclassClassMethods(Self) ->
         end,
         ordsets:new()
     ),
+    %% A removal racing the walk can empty a level or end it early, which would answer
+    %% a partial set. The removal marker covers the whole removal, so one in progress, or
+    %% a name that is gone by now, raises `class_not_found` instead (BT-6466).
+    case beamtalk_class_removal:in_progress(ClassName) of
+        true -> raise_class_not_found(ClassName);
+        false -> ok = require_class(ClassName)
+    end,
     ordsets:to_list(Acc).
 
 -doc """
@@ -1957,6 +1964,13 @@ all_selectors(Kind, ClassName) ->
         end,
         ordsets:new()
     ),
+    %% A removal racing the walk can empty a level or end it early, which would answer
+    %% a partial set. The removal marker covers the whole removal, so one in progress, or
+    %% a name that is gone by now, raises `class_not_found` instead (BT-6466).
+    case beamtalk_class_removal:in_progress(ClassName) of
+        true -> raise_class_not_found(ClassName);
+        false -> ok = require_class(ClassName)
+    end,
     ordsets:to_list(Acc).
 
 -doc """

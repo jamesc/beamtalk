@@ -194,27 +194,45 @@ held_read_racing_removal() ->
     Held = resolve(Name),
     ?assertNotEqual(undefined, Held),
     Parent = self(),
+    Reads = [
+        fun() -> class_local_methods(Held) end,
+        fun() -> class_methods(Held) end,
+        fun() -> class_includes(Held, alpha) end
+    ],
+    Expected = [{ok, [alpha]}, {ok, [alpha]}, {ok, true}],
+    %% Each reader reads until it has seen the class gone, and starts only when told, so
+    %% its reads overlap the removal.
     Readers = [
         spawn_link(fun() ->
-            Answers = [class_local_methods(Held) || _ <- lists:seq(1, 200)],
-            Parent ! {answers, self(), Answers}
+            receive
+                go -> ok
+            end,
+            Parent ! {answers, self(), read_until_gone(Read, 0)}
         end)
-     || _ <- lists:seq(1, 4)
+     || Read <- Reads
     ],
+    [R ! go || R <- Readers],
     ok = remove(Name),
     lists:foreach(
-        fun(Pid) ->
+        fun({Pid, Data}) ->
             receive
                 {answers, Pid, Answers} ->
                     [
-                        ?assertMatch(X when X =:= {ok, [alpha]} orelse X =:= class_not_found, A)
+                        ?assertMatch(X when X =:= Data orelse X =:= class_not_found, A)
                      || A <- Answers
-                    ]
+                    ],
+                    ?assertEqual(class_not_found, lists:last(Answers))
             after 30000 -> ?assert(false)
             end
         end,
-        Readers
+        lists:zip(Readers, Expected)
     ).
+
+read_until_gone(Read, N) when N < 100000 ->
+    case Read() of
+        class_not_found -> [class_not_found];
+        Answer -> [Answer | read_until_gone(Read, N + 1)]
+    end.
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
 soak_test_() ->
@@ -492,8 +510,8 @@ live(#{classes := C, down := Down}) ->
 
 %% A class object stands for its class name, not for one process (BT-6432): every read
 %% through it resolves the name and answers for whichever class holds it now, or raises
-%% the structured `class_not_found` when none does (BT-6466), and never exits.
-%% A row reader (`row`) is the same in the model; in the nightly form it may also answer from the killed incarnation's row
+%% the structured `class_not_found` when none does (BT-6466), and never
+%% exits. A row reader (`row`) is the same in the model; in the nightly form it may also answer from the killed incarnation's row
 %% (`stale`) until the restart replaces it. A `resolve` that raced a removal in a parallel
 %% run holds no class object (`undefined`): there is nothing to read (`unresolved`).
 held(_S, _H, _Answer, unresolved, _Kind) ->

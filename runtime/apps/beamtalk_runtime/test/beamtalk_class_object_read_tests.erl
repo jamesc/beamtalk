@@ -10,7 +10,7 @@ What a class object answers once the process it holds is gone (BT-6432).
 A class object stands for its class name, not for one process. `classMethods/1`,
 `classLocalMethods/1` and `classIncludesSelector/2` resolve the name with
 `beamtalk_class_registry:ensure_class/1` and answer for whichever class holds the
-name now (`[]` / `false` when none does). They never exit `noproc`, whether the
+name now (`class_not_found` when none does, BT-6466). They never exit `noproc`, whether the
 process crashed or was removed on purpose, and whether or not the monitor has purged
 the pid's reverse-index entry yet.
 
