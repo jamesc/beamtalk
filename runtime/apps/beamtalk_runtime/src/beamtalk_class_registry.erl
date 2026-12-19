@@ -65,6 +65,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     forget_dead_incarnations/1,
     rename_class_pids/2,
     record_rename/2,
+    repoint_renames/2,
     current_name/1,
     loaded_class_entries/0,
     meta_backing_module/1,
@@ -1040,6 +1041,20 @@ rename_class_pids(OldName, NewName) ->
     end.
 
 -doc """
+Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
+removal (`forget_renames_to/1`). Part of `record_rename/2`; an in-place rename whose old
+name another class has taken since calls only this (BT-6479).
+""".
+-spec repoint_renames(class_name(), class_name()) -> ok.
+repoint_renames(OldName, NewName) ->
+    ensure_pid_table(),
+    _ = [
+        ets:insert(beamtalk_class_renames, {Earlier, NewName})
+     || [Earlier] <- ets:match(beamtalk_class_renames, {'$1', OldName})
+    ],
+    ok.
+
+-doc """
 Record that the class named `OldName` is now named `NewName` (BT-6479), keyed by the
 old name so a class object that holds `OldName` can follow the rename. Written by both
 renames, in place (`beamtalk_object_class` `rename_class`) and by a new process
@@ -1049,12 +1064,7 @@ again (`record_class_pid/2`).
 -spec record_rename(class_name(), class_name()) -> ok.
 record_rename(OldName, NewName) when OldName =/= NewName ->
     ensure_pid_table(),
-    %% Records that led to `OldName` now lead to `NewName`, so a chain survives the old
-    %% name's removal (`forget_renames_to/1`).
-    _ = [
-        ets:insert(beamtalk_class_renames, {Earlier, NewName})
-     || [Earlier] <- ets:match(beamtalk_class_renames, {'$1', OldName})
-    ],
+    repoint_renames(OldName, NewName),
     ets:insert(beamtalk_class_renames, {OldName, NewName}),
     ok;
 record_rename(Name, Name) ->

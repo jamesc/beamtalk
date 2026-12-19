@@ -56,6 +56,8 @@ class_object_read_test_() ->
         {"a removed rename target is not resurrected by a later class",
             fun renamed_removed_reused/0},
         {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0},
+        {"repointing survives an unrelated class taking the old name",
+            fun repoint_with_unrelated_holder/0},
         {"a late teardown keeps the records to a live holder",
             fun late_teardown_keeps_live_holder/0}
     ]}.
@@ -394,6 +396,19 @@ late_teardown_keeps_live_holder() ->
     rename(?NAME, ?RENAMED),
     ok = beamtalk_class_registry:forget_dead_incarnations(?RENAMED),
     ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
+    clear().
+
+%% `Obj` holds `A`; `A -> B`; an unrelated `B` is defined while `B` is renamed to `C`: the
+%% earlier record still moves on to `C`, and `Obj` reaches `C`, not the unrelated `B`.
+repoint_with_unrelated_holder() ->
+    Obj = fresh([alpha]),
+    remove(),
+    ok = beamtalk_class_registry:record_rename(?NAME, ?RENAMED),
+    ok = define(?RENAMED, none, [gamma]),
+    ok = define(?RENAMED2, none, [alpha]),
+    ok = beamtalk_class_registry:repoint_renames(?RENAMED, ?RENAMED2),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual([alpha], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
     clear().
 
 renamed_back() ->
