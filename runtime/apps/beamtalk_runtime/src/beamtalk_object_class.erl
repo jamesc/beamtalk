@@ -410,7 +410,8 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
         fun is_gone_reason/1
     ).
 
-%% How long (ms, monotonic) a caller waits for a rename in flight to register the new name.
+%% How long (ms, monotonic) one `call_class/4` waits, across all its retries, for a rename in
+%% flight to register the new name.
 -define(UNREGISTERED_WAIT_MS, 1000).
 
 %% The one resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494).

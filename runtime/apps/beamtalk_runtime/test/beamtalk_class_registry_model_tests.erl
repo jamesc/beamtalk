@@ -1480,7 +1480,15 @@ class_fun(Name, Sels) ->
 %% it), but the model has no single answer for the overlap. Ordinary use does not kill a class
 %% at that moment. Lock `rename_kill`, taken on both names of a `rename` (in name order) and
 %% on the name of `kill` and `exhaust`.
--define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill]).
+%%
+%% EXCLUDED, contract (ADR 0162, BT-6492): a `recover` (`recover_class/1`) of a class that a
+%% `rename` is moving. In the window between the rename's unregister and register it answers
+%% `{error, unregistered_alive}`, which is documented and which the by-name reads depend on
+%% (they answer from the row, BT-6468; a send raises `class_unavailable`, BT-6495), so the
+%% registry does not wait for it as `update_class/2` and `rename/2` do. Neither order of the
+%% two explains it. Lock `rename_recover`, taken on both names of a `rename` and on the name of
+%% `recover`.
+-define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill, rename_recover]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1696,8 +1704,8 @@ rename(Old, New) ->
     [Low, High] = lists:sort([Old, New]),
     shared(Old, fun() ->
         shared(New, fun() ->
-            locked(Low, [rename_kill], fun() ->
-                locked(High, [rename_kill], fun() -> rename_class(Old, New) end)
+            locked(Low, [rename_kill, rename_recover], fun() ->
+                locked(High, [rename_kill, rename_recover], fun() -> rename_class(Old, New) end)
             end)
         end)
     end).
@@ -1805,7 +1813,7 @@ exhaust_class(Name, Left) ->
 %% error, which is not the answer for a class that is not there (BT-6442). The other
 %% reasons are the ones `update/2` folds into "not found".
 recover(Name) ->
-    shared(Name, fun() ->
+    excluding(Name, [rename_recover], fun() ->
         case beamtalk_class_registry:recover_class(Name) of
             {ok, _Pid} -> ok;
             {error, not_registered} -> not_registered;

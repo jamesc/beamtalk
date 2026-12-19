@@ -2991,7 +2991,7 @@ bt6492_update_class_waits_for_rename_test() ->
 %% pid (`noproc`); the rename resolves again and the class, which has no module to restart
 %% from, is gone (`update_class/2`'s documented answer for that case). The caller gets an
 %% answer, never an exit.
-bt6494_rename_of_killed_class_answers_not_found_test() ->
+bt6494_rename_of_killed_class_answers_gone_test() ->
     Old = 'BT6494RenameOld',
     New = 'BT6494RenameNew',
     Pid = bt4808_builder_class(Old, 'Object'),
