@@ -259,6 +259,29 @@ watch_and_unwatch_when_monitor_not_running_test_() ->
         ]
     end}.
 
+%% BT-6471: forget_history/1 drops only the eager-restart history; every monitor ref stays,
+%% so a define that races a restart never leaves a live class unmonitored.
+forget_history_keeps_the_watch_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(_Ctx) ->
+        [
+            {"forget_history/1 keeps the watch of a live class", fun() ->
+                Pid = spawn(fun() ->
+                    receive
+                        stop -> ok
+                    end
+                end),
+                ok = beamtalk_class_monitor:watch('ForgetHistoryClass', Pid),
+                ?assertEqual(ok, beamtalk_class_monitor:forget_history('ForgetHistoryClass')),
+                ?assert(is_watched(Pid)),
+                ?assertEqual(1, watch_count('ForgetHistoryClass')),
+                Pid ! stop
+            end},
+            {"forget_history/1 is a no-op ok when no monitor is registered", fun() ->
+                ?assertEqual(ok, beamtalk_class_monitor:forget_history('NoMonitorClass2'))
+            end}
+        ]
+    end}.
+
 restore_displaced(Restore) ->
     case Restore of
         true ->
