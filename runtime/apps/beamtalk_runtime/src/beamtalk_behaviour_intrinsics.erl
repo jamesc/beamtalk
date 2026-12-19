@@ -1930,16 +1930,16 @@ row_fact(fields, ClassPid) ->
 %% resolved with `ensure_class/1`, which recovers a crashed class (so a reflection read
 %% may restart one), and the row is read by that name, never by pid, so a dead pid cannot
 %% make it exit `noproc` or `{normal, ...}`. The answer is the row's, whether or not
-%% `ensure_class/1` reached the class (it answers `undefined` inside the class's own
-%% process, during an in-flight rename, and at the restart limit, all with a row in place;
-%% BT-6468). Raises `class_not_found` when there is no row at all: no class holds the name
+%% `ensure_available/1` reached the class (it answers `undefined` inside the class's own
+%% process and during an in-flight rename, with a row in place; BT-6468). A class at the
+%% restart limit is down: the read raises the restart-limit error (BT-6490). Raises `class_not_found` when there is no row at all: no class holds the name
 %% (BT-6466), or a removal began or ended since the read started (a removal empties the
 %% row before it drops the name, `beamtalk_class_removal:changed_since/2`). A kill, which
 %% restarts the class, is not a removal and answers as before.
 -spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact(Kind, ClassName) ->
     Gen = beamtalk_class_removal:generation(ClassName),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_available(ClassName),
     case beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName) of
         {ok, []} ->
             ok = require_unremoved(ClassName, Gen),
@@ -1951,10 +1951,12 @@ named_fact(Kind, ClassName) ->
     end.
 
 %% `named_fact/2` for a caller that answers for a gone class itself: `[]` when there is no
-%% row (`compiled_includes_selector/2`, BT-6468). The held class-object readers raise.
+%% row (`compiled_includes_selector/2`, BT-6468). A class that is down raises the restart-limit
+%% error (BT-6490), deliberately: an edit of a selector of a down class must refuse, not
+%% see `[]`. The held class-object readers raise for a missing row too.
 -spec named_fact_or_empty(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact_or_empty(Kind, ClassName) ->
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_available(ClassName),
     beamtalk_object_class_read:named_selectors(Kind, ClassName).
 
 -spec require_unremoved(atom(), non_neg_integer()) -> ok.
@@ -1968,14 +1970,14 @@ require_unremoved(ClassName, Gen) ->
 %% `[]` when no class holds the name.
 -spec named_fields(atom()) -> [atom()].
 named_fields(ClassName) ->
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_available(ClassName),
     beamtalk_object_class_read:named_instance_variables(ClassName).
 
 %% The superclass of the class named `ClassName`, read by name like `named_fact/2`;
 %% `none` when no class holds the name (an empty chain).
 -spec named_superclass(atom()) -> atom().
 named_superclass(ClassName) ->
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_available(ClassName),
     beamtalk_object_class_read:named_superclass(ClassName).
 
 %% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
@@ -2107,7 +2109,9 @@ walk_hierarchy(ClassName, Fun, Acc) ->
 %% stop). Re-resolve a bounded number of times, as `update_class/2` does (BT-6419):
 %% the lookup restarts a killed class and answers `undefined` for a removed one. A
 %% class that is still unavailable after the last attempt is gone for this read, so the
-%% walk ends with the accumulator and no exit reaches the caller.
+%% walk ends with the accumulator and no exit reaches the caller. A class that is down
+%% (restart limit spent) is not gone: `ensure_available/1` raises the restart-limit error
+%% (BT-6490), for every `walk_hierarchy/3` caller.
 -spec walk_step(
     atom(), fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}), Acc, non_neg_integer()
 ) ->
@@ -2115,7 +2119,8 @@ walk_hierarchy(ClassName, Fun, Acc) ->
 walk_step(_ClassName, _Fun, Acc, 0) ->
     {found, {result, Acc}};
 walk_step(ClassName, Fun, Acc, Attempts) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
+    %% A class that is down is unavailable, not gone (BT-6490): the walk raises.
+    case beamtalk_class_registry:ensure_available(ClassName) of
         undefined ->
             {found, {result, Acc}};
         ClassPid ->
