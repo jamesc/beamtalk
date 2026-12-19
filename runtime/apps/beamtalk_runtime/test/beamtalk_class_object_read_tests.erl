@@ -150,11 +150,11 @@ supers_after_crash() ->
     crash_until_gone(Obj),
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
     %% The metaclass chain is grounded in the `Class` tower when that is loaded, so it
-    %% need not be empty: it holds no class of the gone chain and does not exit.
-    ?assertEqual([], [
-        N
-     || N <- Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta)), N =:= ?PARENT
-    ]),
+    %% need not be empty: the parallel metaclass part of a gone chain is empty, so every
+    %% answer is an instance-side class object, and the call does not exit.
+    MetaSupers = beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta),
+    ?assertEqual([], [O || O <- MetaSupers, ?IS_METACLASS_OBJECT(O)]),
+    ?assertEqual([], [N || N <- Names(MetaSupers), N =:= ?PARENT]),
     ok = define(?NAME, ?PARENT, [beta]),
     ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
     clear().
@@ -170,6 +170,7 @@ subs_after_crash() ->
     crash_until_gone(Child),
     %% A held object of a class that is gone reads its (empty) subclass set.
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Child))),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classSubclasses(Child))),
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
     clear().
 

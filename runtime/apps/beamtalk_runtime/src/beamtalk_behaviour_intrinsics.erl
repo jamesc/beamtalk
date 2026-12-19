@@ -178,8 +178,8 @@ Queries the ETS hierarchy table for O(1) lookup per level.
 """.
 -spec classSubclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
 classSubclasses(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    %% By name (BT-6468), as `classAllSubclasses/1`: no pid of the receiver.
+    ClassName = beamtalk_class_object:name(Self),
     Subclasses = beamtalk_class_registry:direct_subclasses(ClassName),
     lists:filtermap(
         fun(SC) ->
