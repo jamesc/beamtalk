@@ -133,6 +133,7 @@ process_bound_selectors_test_() ->
                 runAll,
                 'runAll:',
                 'run:',
+                'run:replay:',
                 'run:method:'
             ],
             ?assertEqual([], Named -- generated())

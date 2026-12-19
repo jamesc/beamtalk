@@ -148,7 +148,19 @@ real_engine_shrinking_stops_before_the_deadline_test() ->
     Result = run(testRealPropertyHangsWhileShrinking, 400, 400),
     Elapsed = erlang:monotonic_time(millisecond) - T0,
     Text = failure_text(Result),
-    ?assertMatch({fail, _, _, _}, Result),
+    %% BT-6454: a property that fails on its own carries its `property` object
+    %% too, with the run's base seed and the token of the best shrink.
+    ?assertMatch(
+        {fail, _, _, _, #{
+            property := #{
+                name := <<"FakeTest>>testRealPropertyHangsWhileShrinking#1">>,
+                baseSeed := 0,
+                'case' := 1,
+                token := <<"FakeTest>>testRealPropertyHangsWhileShrinking#1=p1.", _/binary>>
+            }
+        }},
+        Result
+    ),
     ?assert(contains(Text, <<"shrinking stopped at its limit">>)),
     ?assert(contains(Text, <<"property-replay">>)),
     ?assert(Elapsed < 400).

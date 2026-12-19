@@ -23,6 +23,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_SESSION_IDLE_SECONDS` | How long a detached REPL session stays resumable, in seconds; default 4 hours. Read by the workspace node after the `session_idle_seconds` application env. |
 | `BEAMTALK_NO_BUILD_LOCK` | Set to a non-empty value other than `0` to skip the project build lock (`_build/.build.lock`), for filesystems without advisory-lock support; concurrent beamtalk processes in one project are then not serialised (`crates/beamtalk-cli/src/commands/dir_lock.rs`). |
 | `BEAMTALK_NODE_NAME` | Node name for the REPL; the `--node` flag takes priority. |
+| `BEAMTALK_PROPERTY_SEED` | Base seed of the property tests, `N` or `random` (`random` draws one and prints it first). Read once through `Env` by `beamtalk test`; the `--property-seed` flag takes priority (ADR 0163, `crates/beamtalk-cli/src/commands/test/property.rs`). |
+| `BEAMTALK_PROPERTY_CASES` | Case count that overrides every property's own, for a soak; the `--property-cases` flag takes priority. |
 | `BEAMTALK_REPL_PORT` | Port for the REPL listener (`crates/beamtalk-cli/src/commands/repl/mod.rs`); `0` is OS-assigned. |
 | `BEAMTALK_COOKIE_HOME` | Internal. The CLI and the release launcher start `erl` with a private directory holding the cookie as its home, so no cookie is in argv (BT-5185); this names that directory. The node restores the home variables and removes it on boot (`crates/beamtalk-cli/src/commands/cookie_env.rs`, `beamtalk_cookie_home:restore/0`). Not meant to be set by hand. |
 | `BEAMTALK_ORIG_HOME` | Internal. The `HOME` the private cookie home replaced (`set:<value>` or `unset`), for `beamtalk_cookie_home:restore/0`. |

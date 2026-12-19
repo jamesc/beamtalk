@@ -862,6 +862,9 @@ async fn test_by_class_success() {
             class: Some("CounterTest".to_string()),
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -880,6 +883,9 @@ async fn test_by_file_and_all_default() {
             class: None,
             file: Some("test/counter_test.bt".to_string()),
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -894,6 +900,9 @@ async fn test_by_file_and_all_default() {
             class: None,
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -908,6 +917,9 @@ async fn test_rejects_class_and_file_together() {
             class: Some("CounterTest".to_string()),
             file: Some("test/counter_test.bt".to_string()),
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -927,6 +939,9 @@ async fn test_failures_are_reported_as_error() {
             class: None,
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -962,6 +977,9 @@ async fn test_with_profile_asks_for_and_returns_the_profile() {
             class: None,
             file: None,
             profile: true,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -981,6 +999,9 @@ async fn test_with_profile_asks_for_and_returns_the_profile() {
             class: Some("CounterTest".to_string()),
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -1006,6 +1027,9 @@ async fn test_returns_the_run_as_structured_content() {
             class: Some("CounterTest".to_string()),
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -1057,6 +1081,9 @@ async fn test_results_of_another_shape_are_an_error() {
             class: Some("CounterTest".to_string()),
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();
@@ -1077,6 +1104,9 @@ async fn test_execution_error() {
             class: Some("NoSuch".to_string()),
             file: None,
             profile: false,
+            property_seed: None,
+            property_cases: None,
+            property_replay: None,
         }))
         .await
         .unwrap();

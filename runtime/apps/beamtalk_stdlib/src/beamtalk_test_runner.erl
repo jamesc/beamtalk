@@ -34,6 +34,8 @@ TestResult is a tagged map:
     run/2,
     %% Called by the CLI, the REPL ops and the EUnit wrappers
     run_classes/2,
+    run_replay/1,
+    run_replay_for_cli/1,
     run_file/1,
     file_test_classes/1,
     run_classes/1,
@@ -663,6 +665,70 @@ run_class_by_name(ClassName) ->
             structured_to_test_result(Structured)
     end.
 
+-doc """
+Replay a property failure by its token (ADR 0163 decision 3): runs the one
+test the token names, with the token as the run's replay option, and nothing
+else. Answers a TestResult; a token that is malformed or names a test class
+that is not loaded raises `invalid_argument` (a `#beamtalk_error{}`).
+""".
+-spec run_replay(binary()) -> test_result().
+run_replay(Token) when is_binary(Token) ->
+    case beamtalk_property:decode_token(Token) of
+        {ok, {ClassBin, SelectorBin, _K}, _Choices} ->
+            Known = beamtalk_test_case:find_test_classes(),
+            case [C || C <- Known, atom_to_binary(C, utf8) =:= ClassBin] of
+                [ClassName] ->
+                    replay_method(ClassName, SelectorBin, Token);
+                [] ->
+                    raise_bad_replay_token(
+                        io_lib:format(
+                            "The replay token names ~ts, which is not a loaded test class", [
+                                ClassBin
+                            ]
+                        )
+                    )
+            end;
+        {error, Reason} ->
+            raise_bad_replay_token(io_lib:format("Invalid property replay token: ~tp", [Reason]))
+    end.
+
+-doc """
+`run_replay/1` for `beamtalk test --property-replay`: a token that cannot be
+replayed (malformed, or naming a class that is not loaded) prints its message
+on stderr and stops the node with status 2, instead of crashing the eval.
+""".
+-spec run_replay_for_cli(binary()) -> test_result().
+run_replay_for_cli(Token) ->
+    try
+        run_replay(Token)
+    catch
+        error:#{error := #beamtalk_error{message = Message}} ->
+            io:format(standard_error, "error: ~ts~n", [beamtalk_text:to_binary(Message)]),
+            erlang:halt(2)
+    end.
+
+replay_method(ClassName, SelectorBin, Token) ->
+    {TestMethods, _Flat, _Module} = discover_methods_via_registry(ClassName),
+    case [S || S <- TestMethods, atom_to_binary(S, utf8) =:= SelectorBin] of
+        [Selector] ->
+            beamtalk_test_case:with_property_options(#{replay => Token}, fun() ->
+                run_method_by_name(ClassName, Selector)
+            end);
+        [] ->
+            raise_bad_replay_token(
+                io_lib:format("The replay token names ~ts>>~ts, which is not a test", [
+                    ClassName, SelectorBin
+                ])
+            )
+    end.
+
+-spec raise_bad_replay_token(iolist()) -> no_return().
+raise_bad_replay_token(Message) ->
+    Error0 = beamtalk_error:new(invalid_argument, 'TestRunner', run_replay),
+    beamtalk_error:raise(
+        beamtalk_error:with_message(Error0, beamtalk_error:chars_to_binary(Message))
+    ).
+
 -doc "Run a single test method in a class by name.".
 -spec run_method_by_name(atom(), atom()) -> map().
 run_method_by_name(ClassName, TestName) ->
@@ -1008,10 +1074,14 @@ spawn_class_worker(ClassName, Parent, Ref) ->
 
 -spec spawn_class_worker_process(atom(), pid(), reference()) -> {pid(), reference()}.
 spawn_class_worker_process(ClassName, Parent, Ref) ->
+    %% The run's property options (ADR 0163 decision 3) belong to the worker too.
+    PropertyOptions = beamtalk_test_case:property_options(),
     spawn_monitor(fun() ->
         Result =
             try
-                run_class_by_name(ClassName)
+                beamtalk_test_case:with_property_options(PropertyOptions, fun() ->
+                    run_class_by_name(ClassName)
+                end)
             catch
                 Class:Reason:ST ->
                     ErrMsg = beamtalk_error:chars_to_binary(

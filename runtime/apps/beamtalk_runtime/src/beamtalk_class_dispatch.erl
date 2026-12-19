@@ -2146,7 +2146,7 @@ fnv1a_64(<<Byte, Rest/binary>>, Hash) ->
 Check if a class method selector is a test execution command.
 These selectors need special handling to avoid gen_server deadlock.
 
-`runAll` and `run:` are `TestCase`'s: dispatch answers `test_spawn` for them
+`runAll`, `run:` and `run:replay:` are `TestCase`'s: dispatch answers `test_spawn` for them
 and `beamtalk_test_case:execute_tests/5` runs the tests. `runAll:` and
 `run:method:` are `TestRunner`'s class methods (`TestCase` defines neither);
 they stay process-bound and get the long test timeout.
@@ -2155,6 +2155,7 @@ they stay process-bound and get the long test timeout.
 is_test_execution_selector(runAll) -> true;
 is_test_execution_selector('runAll:') -> true;
 is_test_execution_selector('run:') -> true;
+is_test_execution_selector('run:replay:') -> true;
 is_test_execution_selector('run:method:') -> true;
 is_test_execution_selector(_) -> false.
 

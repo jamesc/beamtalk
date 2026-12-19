@@ -90,11 +90,20 @@ handle_term(<<"list-classes">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
     %% BT-5728: with a `run` id the run is stoppable through `cancel-tests`.
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
-        profiled(Params, fun() -> handle_test(Params) end)
+        property_options(Params, fun() ->
+            profiled(Params, fun() -> handle_test(Params) end)
+        end)
     end);
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
-        profiled(Params, fun() -> run_test_op(undefined) end)
+        property_options(Params, fun() ->
+            profiled(Params, fun() ->
+                case maps:get(replay, beamtalk_test_case:property_options()) of
+                    undefined -> run_test_op(undefined);
+                    Token -> run_replay_op(Token)
+                end
+            end)
+        end)
     end);
 handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->
     %% BT-5934: an alias of `interrupt {target}` for a run id; a connection that
@@ -537,6 +546,56 @@ list_classes_row(Pid, Loaded, Filter) ->
 run_param(Params) ->
     maps:get(<<"run">>, Params, undefined).
 
+%% ADR 0163 decision 3 (BT-6454): `propertySeed`, `propertyCases` and
+%% `propertyReplay` are the `--property-seed`, `--property-cases` and
+%% `--property-replay` of `beamtalk test`. They are this request's alone: the run
+%% and the tests it starts see them, and nothing else does. Without them the
+%% defaults are the run's (base seed 0, each property's own count).
+-spec property_options(map(), fun(() -> beamtalk_repl_ops:op_result())) ->
+    beamtalk_repl_ops:op_result().
+property_options(Params, Run) ->
+    case property_overrides(Params) of
+        {ok, Overrides} -> beamtalk_test_case:with_property_options(Overrides, Run);
+        {error, _} = Error -> Error
+    end.
+
+-spec property_overrides(map()) -> {ok, map()} | {error, term()}.
+property_overrides(Params) ->
+    Checks = [
+        {seed, <<"propertySeed">>, maps:find(<<"propertySeed">>, Params),
+            fun(V) -> is_integer(V) andalso V >= 0 end, <<"a non-negative integer">>},
+        {cases, <<"propertyCases">>, maps:find(<<"propertyCases">>, Params),
+            fun(V) -> is_integer(V) andalso V >= 1 end, <<"a positive integer">>},
+        {replay, <<"propertyReplay">>, maps:find(<<"propertyReplay">>, Params),
+            fun(V) -> is_binary(V) andalso V =/= <<>> end,
+            <<"a replay token (a non-empty string)">>}
+    ],
+    property_overrides(Checks, #{}).
+
+property_overrides([], Acc) ->
+    {ok, Acc};
+property_overrides([{_Option, _Key, error, _Valid, _Expected} | Rest], Acc) ->
+    property_overrides(Rest, Acc);
+property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
+    case Valid(Value) of
+        true ->
+            property_overrides(Rest, Acc#{Option => Value});
+        false ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'TestRunner',
+                    iolist_to_binary([
+                        <<"'">>,
+                        Key,
+                        <<"' must be ">>,
+                        Expected,
+                        <<", got: ">>,
+                        io_lib:format("~tp", [Value])
+                    ])
+                )}
+    end.
+
 %% BT-6061: with `profile: true` the run is profiled and a `test_results` reply
 %% carries the report (`beamtalk_test_runner:attach_profile/2`), the same table
 %% `beamtalk test --profile` prints. Anything else (an error) is answered as is.
@@ -569,7 +628,17 @@ profiled(Params, Run) ->
 handle_test(Params) ->
     ClassName = maps:get(<<"class">>, Params, undefined),
     FilePath = maps:get(<<"file">>, Params, undefined),
+    Replay = maps:get(replay, beamtalk_test_case:property_options()),
     case {ClassName, FilePath} of
+        {CN0, FP0} when Replay =/= undefined, (CN0 =/= undefined orelse FP0 =/= undefined) ->
+            {error,
+                beamtalk_repl_errors:make(
+                    invalid_argument,
+                    'TestRunner',
+                    <<"'propertyReplay' runs the one test its token names: give no 'class' or 'file'">>
+                )};
+        {undefined, undefined} when Replay =/= undefined ->
+            run_replay_op(Replay);
         {CN, FP} when CN =/= undefined, FP =/= undefined ->
             {error,
                 beamtalk_repl_errors:make(
@@ -841,6 +910,29 @@ run_test_op(ClassName) when is_binary(ClassName) ->
                             )
                         )}
             end
+    end.
+
+-doc """
+Replay a property failure by its token: run the one test it names, once, on its
+recorded case (`beamtalk_test_runner:run_replay/1`).
+""".
+-spec run_replay_op(binary()) -> beamtalk_repl_ops:op_result().
+run_replay_op(Token) ->
+    try
+        {test_results, beamtalk_test_runner:run_replay(Token)}
+    catch
+        error:#{error := #beamtalk_error{} = Err} ->
+            {error, Err};
+        _Class:Reason ->
+            ?LOG_ERROR("test replay failed: ~p", [Reason], #{domain => [beamtalk, runtime]}),
+            {error,
+                beamtalk_repl_errors:make(
+                    runtime_error,
+                    'TestRunner',
+                    beamtalk_error:chars_to_binary(
+                        io_lib:format("Test replay failed: ~tp", [Reason])
+                    )
+                )}
     end.
 
 -doc """

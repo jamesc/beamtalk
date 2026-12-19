@@ -442,7 +442,7 @@ impl BeamtalkMcp {
 
     /// Run `BUnit` tests.
     #[tool(
-        description = "Run BUnit tests. Provide a class name or a file path to scope the run, or omit both to run all tests. 'class' and 'file' are mutually exclusive. Returns structured results with pass/fail counts. Pass profile=true to also get a 'profile' (wall time and the methods that cost the most, with call counts and times): the way to find out why tests are slow.",
+        description = "Run BUnit tests. Provide a class name or a file path to scope the run, or omit both to run all tests. 'class' and 'file' are mutually exclusive. Returns structured results with pass/fail counts. Property tests take propertySeed, propertyCases and propertyReplay (a replay token from a failing property reproduces it). Pass profile=true to also get a 'profile' (wall time and the methods that cost the most, with call counts and times): the way to find out why tests are slow.",
         annotations(read_only_hint = false, destructive_hint = false),
         output_schema = rmcp::handler::server::common::schema_for_output::<TestRun>()
     )]
@@ -462,12 +462,27 @@ impl BeamtalkMcp {
             Some(Ok(f)) => Some(f),
             None => None,
         };
-        let response = match (&params.class, &file) {
-            (Some(class), _) => self.client.test_class(class, params.profile).await,
-            (_, Some(file)) => self.client.test_file(file, params.profile).await,
-            _ => self.client.test_all(params.profile).await,
+        let property = beamtalk_repl_protocol::PropertyOptions {
+            seed: params.property_seed,
+            cases: params.property_cases,
+            replay: params.property_replay.clone(),
+        };
+        if property.replay.is_some() && (params.class.is_some() || file.is_some()) {
+            return Ok(error_result(
+                "ERROR: 'propertyReplay' runs the one test its token names: give no 'class' or 'file'"
+                    .to_string(),
+            ));
         }
-        .internal_err()?;
+        let response = self
+            .client
+            .test_run(
+                params.class.as_deref(),
+                file.as_deref(),
+                params.profile,
+                &property,
+            )
+            .await
+            .internal_err()?;
 
         check_response!(response, "Test execution failed");
 
