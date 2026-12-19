@@ -1890,12 +1890,10 @@ falls back to the class process, as the `beamtalk_object_class_read` readers do.
 `__beamtalk_meta/0` stays the source only for what the row does not carry
 (`field_types`, `field_kinds`, the override flags).
 """.
--spec row_fact(instance_selectors | class_selectors | fields | superclass, pid()) ->
+-spec row_fact(instance_selectors | fields | superclass, pid()) ->
     [atom()] | atom().
 row_fact(instance_selectors, ClassPid) ->
     beamtalk_object_class_read:instance_methods_safe(ClassPid);
-row_fact(class_selectors, ClassPid) ->
-    beamtalk_object_class_read:local_class_method_selectors_safe(ClassPid);
 row_fact(fields, ClassPid) ->
     beamtalk_object_class_read:instance_variables_safe(ClassPid);
 row_fact(superclass, ClassPid) ->
