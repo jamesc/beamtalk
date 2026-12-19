@@ -1551,6 +1551,7 @@ start_or_update_chain_misses_first_start_test_() ->
             SuperInfo = #{
                 superclass => none,
                 instance_methods => #{alpha => #{arity => 0}},
+                field_defaults => #{inheritedField => 7},
                 class_methods => #{
                     alpha => #{block => fun(_ClassSelf) -> from_super end, arity => 1}
                 }
@@ -1570,6 +1571,10 @@ start_or_update_chain_misses_first_start_test_() ->
             ),
             ?assertNot(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Sub, alpha)),
             ?assertEqual([beta], lists:sort(beamtalk_behaviour_intrinsics:classMethods(SubObj))),
+            %% BT-6496: so do `inherits_from/2` and the field defaults of an instantiation.
+            ?assertNot(beamtalk_class_registry:inherits_from(Sub, Super)),
+            ?assertNot(beamtalk_class_registry:inherits_from(Super, Super)),
+            ?assertNot(maps:is_key(inheritedField, beamtalk_message_dispatch:send(SubObj, new, []))),
             First ! release,
             ?assertEqual(
                 {ok, First},
@@ -1583,6 +1588,10 @@ start_or_update_chain_misses_first_start_test_() ->
             ?assert(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Sub, alpha)),
             ?assertEqual(
                 [alpha, beta], lists:sort(beamtalk_behaviour_intrinsics:classMethods(SubObj))
+            ),
+            ?assert(beamtalk_class_registry:inherits_from(Sub, Super)),
+            ?assertEqual(
+                7, maps:get(inheritedField, beamtalk_message_dispatch:send(SubObj, new, []))
             ),
             teardown([Sub, Super])
         after

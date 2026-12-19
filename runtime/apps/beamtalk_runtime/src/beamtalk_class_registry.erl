@@ -883,17 +883,25 @@ Walked with `beamtalk_hierarchy:walk_or_warn/4`, bounded by
 `?MAX_HIERARCHY_DEPTH` like every other ancestor walk: a superclass cycle in
 the metadata answers `false` (with a warning) rather than looping forever on
 a hot dispatch path.
+
+A class whose first start has not returned (BT-6484, BT-6496,
+`beamtalk_class_metadata:is_hidden/1`) ends the walk as a missing class does, so
+`inherits_from/2` answers `false` through it, even when it is `Ancestor`.
 """.
 -spec inherits_from(class_name() | none, class_name()) -> boolean().
 inherits_from(ClassName, Ancestor) ->
-    Step = fun
-        (Name, _Depth) when Name =:= Ancestor ->
-            {found, true};
-        (Name, _Depth) ->
-            case beamtalk_class_metadata:lookup_superclass(Name) of
-                {ok, Super} -> {next, Super};
-                not_found -> not_found
-            end
+    Step = fun(Name, _Depth) ->
+        case beamtalk_class_metadata:is_hidden(Name) of
+            %% BT-6496: a class whose first start has not returned is not on the chain
+            %% yet, so the walk ends there as at a class that is not there.
+            true -> not_found;
+            false when Name =:= Ancestor -> {found, true};
+            false ->
+                case beamtalk_class_metadata:lookup_superclass(Name) of
+                    {ok, Super} -> {next, Super};
+                    not_found -> not_found
+                end
+        end
     end,
     case beamtalk_hierarchy:walk_or_warn(ClassName, Step, inherits_from, #{ancestor => Ancestor}) of
         {found, true} -> true;
