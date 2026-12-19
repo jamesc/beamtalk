@@ -87,13 +87,27 @@ gone. The nightly form (the soak) returns at the `'DOWN'`, so the commands that
 follow run inside the recovery window. A reader that holds a class object may then
 still see the row of the killed incarnation, which `stale` in the state allows.
 
-## The restart limit: `down` is a third state (BT-6442, ADR 0162 amendment)
+## The restart limit: `down` is a third state (BT-6442, BT-6490, ADR 0162 amendment)
 
-A class whose restart limit is spent has a row and no process. Every reader that resolves
-the name answers as for a class that is not there (`undefined`, `false`, `[]`, `>>` raises
-`does_not_understand`). Two calls tell it apart: `recover_class/1` answers the restart-limit
-error (`down`), not `not_registered`, and `update_class/2` answers `class_unavailable` with
-that reason. The limit is `beamtalk_class_restart_limit:limit/0` (3 restarts in 30 s,
+A class whose restart limit is spent has a row and no process. It **exists but is
+unavailable**: neither absent nor live. The rule (BT-6490):
+
+* A name resolver (`lookup/1`, `resolve/1`) answers `undefined`: the class has no process.
+* `recover_class/1` answers the restart-limit error (`down`), not `not_registered`, and
+  `update_class/2` answers `class_unavailable` with that reason (`redefine`).
+* Every other read or send that reaches the class raises the typed restart-limit error
+  (`beamtalk_class_restart_limit:limit_error/1`, the one `removeFromSystem` raises, see
+  `is_limit_error/1`; `down` in the model): the by-name readers (`responds`, `method_at`), a
+  held class object's readers (`allMethods`, `classLocalMethods`, `classIncludesSelector`) and
+  a send to the class.
+* A walk up the superclass chain that **reaches** a down class raises the same error: a read
+  whose answer is decided before the walk gets there is unaffected (a subclass that holds the
+  selector answers it). A class whose restarts are spent does not keep serving through its
+  subclasses, so a send never runs the down superclass's compiled class method.
+* `{ok, []}` or `false` for a down class is a runtime bug.
+
+The model keeps `live/1` (the classes with a process, for the name resolvers) and `view/1`
+(`classes` with each down class as `down`, for the readers). The limit is `beamtalk_class_restart_limit:limit/0` (3 restarts in 30 s,
 `class_restart_limit` in the `beamtalk_runtime` application environment); one case never
 runs longer than the window, so the model does not expire it. The window is exercised by
 `down_ends_when_the_window_passes_test_/0`, which shrinks it with
@@ -246,10 +260,11 @@ down_ends_when_the_window_passes() ->
     Name = 'BT0162RegA',
     ok = define(Name, [alpha]),
     ok = exhaust(Name),
-    %% Down: the third answer, not "no such class".
+    %% Down: the third answer, not "no such class". It has no process (`lookup/1`), and a
+    %% read that reaches it is refused (BT-6490).
     ?assertEqual(down, recover(Name)),
     ?assertEqual(undefined, lookup(Name)),
-    ?assertEqual(false, responds(Name, alpha)),
+    ?assertEqual(down, responds(Name, alpha)),
     ?assertEqual(down, redefine(Name, [alpha])),
     %% The restarts leave the window: the next caller restarts the class.
     beamtalk_test_wait:until(fun() -> recover(Name) =:= ok end),
@@ -446,6 +461,75 @@ remove_clears_the_history_of_a_down_class_test_() ->
         ok = define(Name, [alpha]),
         ok = kill(Name),
         ?assertEqual(ok, recover(Name))
+    end).
+
+%% A held read after the removal (the seed `1797,695669,103190034` counterexample).
+held_all_after_remove_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegB', [alpha, beta, gamma]),
+        Held = resolve('BT0162RegB'),
+        ok = remove('BT0162RegB'),
+        ?assertEqual(class_not_found, class_methods(Held))
+    end).
+
+%% BT-6490: a class that is down exists but is unavailable. Every read or send that reaches
+%% it raises the restart-limit error `update_class/2` raises (`down` here), and so does one
+%% that walks up the chain to it. It never answers `[]`, and never runs its compiled method.
+down_class_is_unavailable_to_a_held_read_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha, beta, gamma]),
+        Held = resolve('BT0162RegA'),
+        ok = exhaust('BT0162RegA'),
+        ?assertEqual(down, class_methods(Held)),
+        ?assertEqual(down, class_local_methods(Held)),
+        ?assertEqual(down, class_includes(Held, alpha))
+    end).
+
+down_class_is_unavailable_to_a_by_name_read_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha]),
+        ok = exhaust('BT0162RegA'),
+        ?assertEqual(down, responds('BT0162RegA', alpha)),
+        ?assertEqual(down, method_at('BT0162RegA', alpha)),
+        ?assertEqual(down, send('BT0162RegA', alpha, dynamic)),
+        ?assertEqual(down, send('BT0162RegA', alpha, static))
+    end).
+
+%% The replay of BT-6490: C's superclass is the down A.
+down_superclass_is_unavailable_up_the_chain_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha, beta, gamma]),
+        Held = resolve('BT0162RegA'),
+        ok = exhaust('BT0162RegA'),
+        ?assertEqual(down, class_methods(Held)),
+        ok = define('BT0162RegC', [beta, gamma]),
+        ?assertEqual(down, send('BT0162RegC', alpha, static)),
+        ?assertEqual(down, send('BT0162RegC', alpha, dynamic)),
+        %% C holds `beta`: the walk stops there, before it reaches A.
+        ?assertEqual({ran, fun_, 'BT0162RegC', [beta, gamma]}, send('BT0162RegC', beta, dynamic)),
+        ?assertEqual(true, responds('BT0162RegC', beta)),
+        ?assertEqual(down, responds('BT0162RegC', alpha)),
+        ?assertEqual(down, class_methods(resolve('BT0162RegC'))),
+        %% A define revives it: it answers again.
+        ok = define('BT0162RegA', [alpha]),
+        ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegC', alpha, static))
+    end).
+
+%% The in-process path (BT-6490 review): a process-bound inherited class method runs in the
+%% receiving class's own gen_server, where a raise would crash the live subclass. The walk's
+%% restart-limit error is a reply, and the subclass keeps its process.
+down_superclass_does_not_crash_the_subclass_process_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha]),
+        ok = define('BT0162RegC', [beta]),
+        Pid = beamtalk_class_registry:whereis_class('BT0162RegC'),
+        ok = exhaust('BT0162RegA'),
+        {reply, {error, Error}} =
+            beamtalk_class_dispatch:handle_class_method_call(
+                alpha, [], 'BT0162RegC', undefined, #{}
+            ),
+        ?assert(beamtalk_class_restart_limit:is_limit_error(Error)),
+        ?assertEqual(Pid, beamtalk_class_registry:whereis_class('BT0162RegC'))
     end).
 
 %% BT-6481: a class killed and redefined around a killed define still spends its whole
@@ -974,14 +1058,19 @@ postcondition(S, {call, _, lookup, [N]}, R) ->
     C = live(S),
     is_pid(R) =:= maps:is_key(N, C);
 postcondition(S, {call, _, responds, [N, Sel]}, R) ->
-    R =:= understands(live(S), N, Sel) orelse spans_instants(S, N, Sel, R);
+    R =:= understands(view(S), N, Sel) orelse spans_instants(S, N, Sel, R);
 postcondition(S, {call, _, method_at, [N, Sel]}, R) ->
-    C = live(S),
+    C = view(S),
     case C of
         #{N := _} ->
-            R =:= {ok, understands(C, N, Sel)} orelse
-                (is_tuple(R) andalso element(1, R) =:= ok andalso
-                    spans_instants(S, N, Sel, element(2, R)));
+            case understands(C, N, Sel) of
+                down ->
+                    R =:= down;
+                Understood ->
+                    R =:= {ok, Understood} orelse
+                        (is_tuple(R) andalso element(1, R) =:= ok andalso
+                            spans_instants(S, N, Sel, element(2, R)))
+            end;
         _ ->
             R =:= not_found
     end;
@@ -1003,10 +1092,18 @@ postcondition(S, {call, _, class_local_methods, [H]}, R) ->
 postcondition(S, {call, _, class_includes, [H, Sel]}, R) ->
     held(S, H, fun(Sels) -> {ok, lists:member(Sel, Sels)} end, R, row).
 
-%% The classes that have a process: a class that is down is in `classes` and answers like
-%% a class that is not there, except to `recover/1` and `redefine/2`.
+%% The classes that have a process. A class that is down is in `classes` but has none: the
+%% name resolvers (`lookup/1`, `resolve/1`) answer `undefined` for it.
 live(#{classes := C, down := Down}) ->
     maps:without(maps:keys(Down), C).
+
+%% A class that is down exists but is unavailable (BT-6490, ADR 0162): it has its row and its
+%% name, and no process. Every read or send that reaches it, including a walk up the
+%% superclass chain, raises the restart-limit error (`down` here), never `[]`, `false`, or
+%% the answer of its compiled method. `view/1` is `classes` with each down class as `down`;
+%% the readers walk it (`understands/3`, `chain_sels/2`, `sent_answer/4`, `held/5`).
+view(#{classes := C, down := Down}) ->
+    maps:fold(fun(N, _, Acc) -> Acc#{N => down} end, C, maps:with(maps:keys(C), Down)).
 
 %% A class object stands for its class name, not for one process (BT-6432): every read
 %% through it resolves the name and answers for whichever class holds it now, or raises
@@ -1016,19 +1113,22 @@ live(#{classes := C, down := Down}) ->
 %% run holds no class object (`undefined`): there is nothing to read (`unresolved`).
 held(_S, _H, _Answer, unresolved, _Kind) ->
     true;
-held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
-    C = live(S),
+held(S = #{stale := St, handles := Hs, down := Down0}, H, Answer, R, Kind) ->
+    C = view(S),
     {H, Held, _} = lists:keyfind(H, 1, Hs),
     N = current_name(S, Held),
     Now =
         case maps:find(N, C) of
+            {ok, down} -> [down];
             {ok, Sels0} -> [Answer(Sels0)];
             error -> [class_not_found]
         end,
     Window =
         case {form(), Kind} of
-            {recovery_window, row} -> [Answer(Sels) || Sels <- maps:get(N, St, [])];
-            _ -> []
+            {recovery_window, row} when not is_map_key(N, Down0) ->
+                [Answer(Sels) || Sels <- maps:get(N, St, [])];
+            _ ->
+                []
         end,
     lists:member(R, Now ++ Window).
 
@@ -1056,14 +1156,37 @@ current_name(C, Rn, Name, Held, Left) ->
 %% walk goes from `N` up the superclass edges and stops at the first class that is not
 %% there (`walk_step/4` ends the walk with what it has).
 understands(C, N, Sel) ->
-    lists:member(Sel, chain_sels(C, N)).
+    case C of
+        #{N := down} ->
+            down;
+        #{N := Sels} ->
+            case lists:member(Sel, Sels) of
+                true ->
+                    true;
+                false ->
+                    case ?EDGES of
+                        #{N := Up} -> understands(C, Up, Sel);
+                        _ -> false
+                    end
+            end;
+        _ ->
+            false
+    end.
 
+%% The selectors of `N` and its ancestors, or `down` when the walk reaches a class that is down.
 chain_sels(C, N) ->
     case C of
+        #{N := down} ->
+            down;
         #{N := Sels} ->
             case ?EDGES of
-                #{N := Up} -> lists:usort(Sels ++ chain_sels(C, Up));
-                _ -> Sels
+                #{N := Up} ->
+                    case chain_sels(C, Up) of
+                        down -> down;
+                        UpSels -> lists:usort(Sels ++ UpSels)
+                    end;
+                _ ->
+                    Sels
             end;
         _ ->
             []
@@ -1114,27 +1237,32 @@ held_all(S = #{handles := Hs, hist := Hist, classes := All}, H, R) ->
     {H, Held, _} = lists:keyfind(H, 1, Hs),
     N = current_name(S, Held),
     %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491). A class
-    %% that is only down still holds it, and the chain walk answers `{ok, []}` for it.
+    %% that is down still holds it: the read raises the restart-limit error (BT-6490).
     case maps:is_key(N, All) of
         false -> R =:= class_not_found;
-        true -> held_all_present(R, C, N, Hist)
+        true -> held_all_present(R, S, C, N, Hist)
     end.
 
-held_all_present(R, C, N, Hist) ->
-    R =:= {ok, chain_sels(C, N)} orelse
-        (beamtalk_test_model:concurrent() andalso
-            case R of
-                {ok, Got} ->
-                    Ever = lists:usort(
-                        lists:append([
-                            lists:append(maps:get(K, Hist, [[]]) ++ [maps:get(K, C, [])])
-                         || K <- chain_names(N)
-                        ])
-                    ),
-                    (Got -- Ever) =:= [];
-                _ ->
-                    false
-            end).
+held_all_present(R, S, C, N, Hist) ->
+    case chain_sels(view(S), N) of
+        down -> R =:= down;
+        Sels -> R =:= {ok, Sels} orelse held_all_spans(R, C, N, Hist)
+    end.
+
+held_all_spans(R, C, N, Hist) ->
+    beamtalk_test_model:concurrent() andalso
+        case R of
+            {ok, Got} ->
+                Ever = lists:usort(
+                    lists:append([
+                        lists:append(maps:get(K, Hist, [[]]) ++ [maps:get(K, C, [])])
+                     || K <- chain_names(N)
+                    ])
+                ),
+                (Got -- Ever) =:= [];
+            _ ->
+                false
+        end.
 
 %% A message sent to the class (BT-6441): the dispatch path answers what the class holds
 %% now, looked up along the superclass edges (`?EDGES`, BT-6437) from the receiver up, as the
@@ -1144,11 +1272,11 @@ held_all_present(R, C, N, Hist) ->
 %% installs), or a `patch/2` fun that shadows the compiled one. No class holds it:
 %% `does_not_understand`. No class holds the name: `class_not_found`. It never runs a method
 %% the class dropped, or a removed class's: that is what a stale shadow flag or static-call
-%% map shows as. In the nightly form the killed incarnation's row may still answer
+%% map shows as. In the nightly form the killed incarnation's row, of the receiver or of an ancestor, may still answer
 %% (`stale`), as for the row readers. A send that spans classes is linearizable per step,
 %% as the other chain reads are (`sent_spans/4`).
 sent(S = #{stale := St, patched := P}, N, Sel, R) ->
-    C = live(S),
+    C = view(S),
     Now =
         case C of
             #{N := _} -> [sent_answer(C, P, N, Sel)];
@@ -1169,7 +1297,8 @@ sent(S = #{stale := St, patched := P}, N, Sel, R) ->
     lists:member(R, Now ++ Window) orelse sent_spans(S, N, Sel, R).
 
 %% Every mix of the chain's classes as they are now and as a killed incarnation of each
-%% was (with or without a patch of `Sel`, which the restart dropped).
+%% was (with or without a patch of `Sel`, which the restart dropped). A class that is down has
+%% no incarnation to answer from.
 incarnations(C, P, _St, _Sel, []) ->
     [{C, P}];
 incarnations(C, P, St, Sel, [K | Ks]) ->
@@ -1184,6 +1313,8 @@ incarnations(C, P, St, Sel, [K | Ks]) ->
 
 sent_answer(C, P, K, Sel) ->
     case C of
+        #{K := down} ->
+            down;
         #{K := Sels} ->
             case lists:member(Sel, Sels) of
                 true -> ran(K, Sels, Sel, lists:member(Sel, maps:get(K, P, [])));
@@ -1679,7 +1810,7 @@ send(Name, Sel, Via) ->
     shared(Name, fun() -> send_class(Name, Sel, Via) end).
 
 send_class(Name, Sel, Via) ->
-    case beamtalk_class_registry:ensure_class(Name) of
+    try beamtalk_class_registry:ensure_available(Name) of
         undefined ->
             class_not_found;
         Pid ->
@@ -1688,6 +1819,8 @@ send_class(Name, Sel, Via) ->
                 dynamic -> send_dynamic(Obj, Sel);
                 static -> send_static(Name, Obj, Sel)
             end
+    catch
+        error:Raised -> raised_send(Raised)
     end.
 
 send_dynamic(Obj, Sel) ->
@@ -1700,10 +1833,17 @@ send_dynamic(Obj, Sel) ->
 %% The two raises a send to a class makes that the model knows. Anything else is not an
 %% answer, so it re-raises.
 raised_send(#{error := #beamtalk_error{kind = does_not_understand}}) -> does_not_understand;
-raised_send(#{error := #beamtalk_error{kind = class_not_found}}) -> class_not_found;
+raised_send(#{error := #beamtalk_error{kind = class_not_found} = E}) -> not_found_or_down(E);
 raised_send(Other) -> erlang:error(Other).
 
 send_static(Name, Obj, Sel) ->
+    try
+        send_static_1(Name, Obj, Sel)
+    catch
+        error:Raised -> raised_send(Raised)
+    end.
+
+send_static_1(Name, Obj, Sel) ->
     Module = maps:get(Name, ?MODS, ?STATIC_NO_MODULE),
     Fun = list_to_atom("class_" ++ atom_to_list(Sel)),
     Tag = beamtalk_class_registry:class_object_tag(Name),
@@ -1742,7 +1882,17 @@ patch_class(Name, Sel) ->
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
-    shared(Name, fun() -> beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel) end).
+    shared(Name, fun() ->
+        try
+            beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel)
+        catch
+            error:Reason:Stack ->
+                case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                    #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
+                    _ -> erlang:raise(error, Reason, Stack)
+                end
+        end
+    end).
 
 %% `Foo >> #sel`: the runtime resolves the name itself; an unknown class raises.
 method_at(Name, Sel) ->
@@ -1755,9 +1905,18 @@ method_at(Name, Sel) ->
         end
     end).
 
+%% A class that is down raises the restart-limit error, a `class_not_found` that carries it
+%% (BT-6490); a class that is not there raises the plain one.
+not_found_or_down(Error) ->
+    case beamtalk_class_restart_limit:is_limit_error(Error) of
+        true -> down;
+        false -> class_not_found
+    end.
+
 %% The raise `>>` makes for a class that is not there: a `does_not_understand` error.
 %% Anything else is not an answer the model knows, so it re-raises.
 raised_not_found(#{error := #beamtalk_error{kind = does_not_understand}}) -> not_found;
+raised_not_found(#{error := #beamtalk_error{kind = class_not_found} = E}) -> not_found_or_down(E);
 raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
@@ -1801,7 +1960,7 @@ held_read(Read) ->
     catch
         error:Reason:Stack ->
             case beamtalk_error:extract_beamtalk_error(Reason, 3) of
-                #beamtalk_error{kind = class_not_found} -> class_not_found;
+                #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
                 _ -> erlang:raise(error, Reason, Stack)
             end
     end.

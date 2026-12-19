@@ -37,6 +37,7 @@ idempotent (a normal stdlib load skips a module whose on_load already ran).
     reload_stdlib_modules/0,
     wait_for_class/2,
     registry/0,
+    lock_table/0,
     start_app/1,
     compiler/0,
     app_owned_table/1,
@@ -222,9 +223,38 @@ registry() ->
     beamtalk_class_registry:ensure_pid_table(),
     beamtalk_class_registry:ensure_pending_errors_table(),
     beamtalk_class_registry:ensure_static_call_keys_table(),
+    %% A lazy class restart takes a `beamtalk_fifo_lock` (BT-6485).
+    ok = lock_table(),
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
+    end.
+
+-doc """
+Make sure `beamtalk_fifo_lock`'s table exists and is owned by a process that
+outlives the test (BT-3994). Without the runtime app nothing creates it at
+start, so the first `with_lock/3` caller would own it and take it down when it
+exits, under any caller still waiting (a lazy class restart takes the lock,
+BT-6485).
+""".
+-spec lock_table() -> ok.
+lock_table() ->
+    case ets:whereis(beamtalk_fifo_locks) of
+        undefined ->
+            Parent = self(),
+            Owner = spawn(fun() ->
+                beamtalk_fifo_lock:ensure_table(),
+                Parent ! {lock_table_ready, self()},
+                receive
+                    stop -> ok
+                end
+            end),
+            receive
+                {lock_table_ready, Owner} -> ok
+            after 5000 -> error(lock_table_not_ready)
+            end;
+        _ ->
+            ok
     end.
 
 stop_scope(true, Name) ->

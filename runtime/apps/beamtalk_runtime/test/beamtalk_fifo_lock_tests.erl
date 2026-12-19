@@ -16,7 +16,7 @@ critical section releases it, and a bounded wait gives up with
 %% Every test runs with the table owned by a process that outlives it, as the
 %% runtime app arranges at start.
 fifo_lock_test_() ->
-    {setup, fun beamtalk_supervisor_test_helper:ensure_lock_table/0, [
+    {setup, fun beamtalk_test_boot:lock_table/0, [
         fun uncontended_runs_fun/0,
         fun waiters_are_served_in_arrival_order_and_promptly/0,
         fun dead_holder_hands_the_lock_on/0,
@@ -34,7 +34,7 @@ fifo_lock_test_() ->
 %% waits, the waiter answers `{error, lost}` instead of crashing or running
 %% unprotected, and the holder's release does not raise.
 lost_table_is_an_error_test() ->
-    beamtalk_supervisor_test_helper:ensure_lock_table(),
+    beamtalk_test_boot:lock_table(),
     Key = key(),
     Test = self(),
     Holder = spawn(fun() ->
@@ -60,7 +60,7 @@ lost_table_is_an_error_test() ->
         ?awaitMessage({holder, HR}, 2000),
         ?assertEqual({ok, ok}, HR)
     after
-        beamtalk_supervisor_test_helper:ensure_lock_table()
+        beamtalk_test_boot:lock_table()
     end.
 
 uncontended_runs_fun() ->
