@@ -179,6 +179,17 @@ does.
 """.
 -spec ensure_available(class_name()) -> pid() | undefined.
 ensure_available(ClassName) ->
+    ensure_available(ClassName, wait).
+
+%% BT-6499: a class whose removal is in flight is not gone until the removal returns: its
+%% row is still read as the class. A caller that answered `undefined` at the mark would be
+%% followed by a read that still finds the class. So the first answer of the restart that
+%% the mark refused waits for the removal (`beamtalk_class_removal:await/2`, woken by the
+%% removal, bounded by `class_removal_wait_ms`) and asks again, once; a removal still
+%% running at the deadline answers `undefined` as before. The removal's own process
+%% never waits for itself.
+-spec ensure_available(class_name(), wait | no_wait) -> pid() | undefined.
+ensure_available(ClassName, Wait) ->
     case recover_class(ClassName) of
         {ok, Pid} ->
             Pid;
@@ -187,6 +198,14 @@ ensure_available(ClassName) ->
         {error, in_class_process} ->
             ok = raise_if_down(ClassName),
             undefined;
+        {error, {class_being_removed, _}} when Wait =:= wait ->
+            Waited = beamtalk_class_removal:await(
+                ClassName, application:get_env(beamtalk_runtime, class_removal_wait_ms, 5000)
+            ),
+            case Waited of
+                ok -> ensure_available(ClassName, no_wait);
+                {error, timeout} -> undefined
+            end;
         {error, _} ->
             undefined
     end.

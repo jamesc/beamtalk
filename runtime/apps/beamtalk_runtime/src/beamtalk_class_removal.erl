@@ -107,8 +107,12 @@ waiter, and `unmark/1` wakes it; the remover's death is watched with a monitor.
 """.
 -spec await(atom(), timeout()) -> ok | {error, timeout}.
 await(ClassName, TimeoutMs) ->
+    Self = self(),
     case remover(ClassName) of
         none ->
+            ok;
+        Self ->
+            %% The removal's own process cannot wait for its own unmark (BT-6499).
             ok;
         _ ->
             %% An alias, so a wake that arrives after `unalias/1` is dropped by the runtime
