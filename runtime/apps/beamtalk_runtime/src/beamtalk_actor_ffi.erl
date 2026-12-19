@@ -1152,16 +1152,30 @@ resolve_named_class(ReceiverClass, Candidates) ->
 class_matches(ActualClass, ReceiverClass) when ActualClass =:= ReceiverClass ->
     true;
 class_matches(ActualClass, ReceiverClass) ->
-    beamtalk_behaviour_intrinsics:walk_hierarchy(
-        ActualClass,
-        fun(CN, _CPid, _Acc) ->
-            case CN of
-                ReceiverClass -> {halt, true};
-                _ -> {cont, false}
+    try
+        beamtalk_behaviour_intrinsics:walk_hierarchy(
+            ActualClass,
+            fun(CN, _CPid, _Acc) ->
+                case CN of
+                    ReceiverClass -> {halt, true};
+                    _ -> {cont, false}
+                end
+            end,
+            false
+        )
+    catch
+        error:Raised ->
+            %% A down class on the candidate's chain (BT-6490) cannot be shown to match.
+            case beamtalk_error:extract_beamtalk_error(Raised, 3) of
+                #beamtalk_error{} = E ->
+                    case beamtalk_class_restart_limit:is_limit_error(E) of
+                        true -> false;
+                        false -> erlang:raise(error, Raised, [])
+                    end;
+                _ ->
+                    erlang:raise(error, Raised, [])
             end
-        end,
-        false
-    ).
+    end.
 
 -spec class_mod_for(atom()) -> {ok, module()} | not_found.
 class_mod_for(ClassName) ->

@@ -406,6 +406,23 @@ down_superclass_is_unavailable_up_the_chain_test_() ->
         ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegC', alpha, static))
     end).
 
+%% The in-process path (BT-6490 review): a process-bound inherited class method runs in the
+%% receiving class's own gen_server, where a raise would crash the live subclass. The walk's
+%% restart-limit error is a reply, and the subclass keeps its process.
+down_superclass_does_not_crash_the_subclass_process_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha]),
+        ok = define('BT0162RegC', [beta]),
+        Pid = beamtalk_class_registry:whereis_class('BT0162RegC'),
+        ok = exhaust('BT0162RegA'),
+        {reply, {error, Error}} =
+            beamtalk_class_dispatch:handle_class_method_call(
+                alpha, [], 'BT0162RegC', undefined, #{}
+            ),
+        ?assert(beamtalk_class_restart_limit:is_limit_error(Error)),
+        ?assertEqual(Pid, beamtalk_class_registry:whereis_class('BT0162RegC'))
+    end).
+
 %% BT-6481: a class killed and redefined around a killed define still spends its whole
 %% restart budget and ends down. The shrunk sequence the BT-6437 soak found: `exhaust` timed
 %% out because a restart killed in `init/1` left the class neither restarted nor down.

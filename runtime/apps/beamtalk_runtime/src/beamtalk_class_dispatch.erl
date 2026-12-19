@@ -1465,13 +1465,38 @@ handle_class_method_call(Selector, Args, ClassName, Module, LocalClassMethods) -
             invoke_class_method(Selector, Args, ClassName, ClassName, Module);
         false ->
             %% Not found locally — walk the superclass chain.
-            case find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName) of
+            case find_inherited_or_limit(Selector, ClassName) of
                 {method, DefiningClass, DefiningModule} ->
                     invoke_class_method(
                         Selector, Args, ClassName, DefiningClass, DefiningModule
                     );
                 not_found ->
-                    {error, not_found}
+                    {error, not_found};
+                {down, LimitError} ->
+                    %% A down superclass is unavailable (BT-6490). This runs in the
+                    %% receiving class's own `gen_server`, so the error is a reply: a raise
+                    %% would crash the live subclass and spend its restart slots.
+                    {reply, {error, LimitError}}
+            end
+    end.
+
+%% The superclass walk of `handle_class_method_call/5`, with the restart-limit error of a down
+%% ancestor (BT-6490) as a value.
+-spec find_inherited_or_limit(selector(), class_name()) ->
+    class_side_found() | {down, #beamtalk_error{}}.
+find_inherited_or_limit(Selector, ClassName) ->
+    try
+        find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName)
+    catch
+        error:Raised ->
+            case beamtalk_error:extract_beamtalk_error(Raised, 3) of
+                #beamtalk_error{} = E ->
+                    case beamtalk_class_restart_limit:is_limit_error(E) of
+                        true -> {down, E};
+                        false -> erlang:raise(error, Raised, [])
+                    end;
+                _ ->
+                    erlang:raise(error, Raised, [])
             end
     end.
 
