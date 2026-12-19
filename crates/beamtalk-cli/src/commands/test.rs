@@ -1800,12 +1800,17 @@ fn test_report_json(
                         "skip" => "skipped",
                         other => other,
                     };
-                    serde_json::json!({
+                    let mut entry = serde_json::json!({
                         "name": t.name,
                         "status": status,
                         "message": t.error,
                         "frames": t.frames.clone().unwrap_or_else(|| serde_json::json!([])),
-                    })
+                    });
+                    // BT-6453: only a property killed at its deadline has one.
+                    if let Some(property) = &t.property {
+                        entry["property"] = property.clone();
+                    }
+                    entry
                 })
                 .collect();
             let count = |status: &str| tests.iter().filter(|t| t["status"] == status).count();

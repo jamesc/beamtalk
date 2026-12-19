@@ -27,9 +27,18 @@ good. The marks live in a shared ETS table (the callers are arbitrary
 processes); the row is `{ClassName, Generation, Remover | none}`.
 """.
 
--export([mark/1, unmark/1, in_progress/1, generation/1, changed_since/2, ensure_table/0]).
+-export([
+    mark/1,
+    unmark/1,
+    in_progress/1,
+    generation/1,
+    changed_since/2,
+    await/2,
+    ensure_table/0
+]).
 
 -define(TABLE, beamtalk_class_removals).
+-define(WAITERS, beamtalk_class_removal_waiters).
 
 -doc "Mark `ClassName` as being removed by the calling process and bump its generation.".
 -spec mark(atom()) -> ok.
@@ -43,23 +52,122 @@ mark(ClassName) ->
 -spec unmark(atom()) -> ok.
 unmark(ClassName) ->
     try
-        _ = ets:select_replace(?TABLE, [
+        ets:select_replace(?TABLE, [
             {{ClassName, '$1', self()}, [], [{{{element, 1, '$_'}, '$1', none}}]}
-        ]),
+        ])
+    of
+        %% Only a caller that held the mark clears it; a no-op unmark (another removal
+        %% re-marked the class) wakes nobody.
+        1 ->
+            %% The waiters table can be gone (its creator exited): nobody is waiting.
+            try
+                wake_waiters(ClassName)
+            catch
+                error:badarg -> ok
+            end;
+        0 ->
+            ok
+    catch
+        error:badarg -> ok
+    end.
+
+%% Tell every `await/2` caller on `ClassName` that no removal holds the mark now.
+-spec wake_waiters(atom()) -> ok.
+wake_waiters(ClassName) ->
+    Waiters = ets:take(?WAITERS, ClassName),
+    lists:foreach(fun({_, _Pid, Alias}) -> Alias ! {class_removal_done, Alias} end, Waiters).
+
+-doc """
+Wait until no live process removes `ClassName`, for at most `TimeoutMs`.
+
+Answers `ok` at once when no removal is in progress, `ok` when the removal
+unmarks the class (or its process dies), and `{error, timeout}` when the removal
+is still running at the deadline. It does not poll: the caller registers as a
+waiter, and `unmark/1` wakes it; the remover's death is watched with a monitor.
+""".
+-spec await(atom(), timeout()) -> ok | {error, timeout}.
+await(ClassName, TimeoutMs) ->
+    case remover(ClassName) of
+        none ->
+            ok;
+        _ ->
+            %% An alias, so a wake that arrives after `unalias/1` is dropped by the runtime
+            %% and never reaches the caller's mailbox.
+            Tag = erlang:alias(),
+            ok = register_waiter(ClassName, Tag),
+            Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
+            Result = wait_for_removal(ClassName, Tag, Deadline),
+            forget_waiter(ClassName, Tag),
+            true = erlang:unalias(Tag),
+            receive
+                {class_removal_done, Tag} -> ok
+            after 0 -> ok
+            end,
+            Result
+    end.
+
+%% Wait until no live process holds the mark. A wake or the death of the process that
+%% was watched is re-checked: another removal may hold the mark by then, and the wait
+%% goes on against the same deadline.
+-spec wait_for_removal(atom(), reference(), integer()) -> ok | {error, timeout}.
+wait_for_removal(ClassName, Tag, Deadline) ->
+    case remover(ClassName) of
+        none ->
+            ok;
+        Remover ->
+            Ref = erlang:monitor(process, Remover),
+            Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+            receive
+                {class_removal_done, Tag} ->
+                    erlang:demonitor(Ref, [flush]),
+                    %% The registration is spent: the next wait registers again.
+                    ok = register_waiter(ClassName, Tag),
+                    wait_for_removal(ClassName, Tag, Deadline);
+                {'DOWN', Ref, process, _, _} ->
+                    wait_for_removal(ClassName, Tag, Deadline)
+            after Left ->
+                erlang:demonitor(Ref, [flush]),
+                {error, timeout}
+            end
+    end.
+
+%% Register as a waiter, creating the table when its owner is gone (a runtime started
+%% without the app, as in tests, owns it by whichever process made it first).
+-spec register_waiter(atom(), reference()) -> ok.
+register_waiter(ClassName, Tag) ->
+    ok = ensure_table(),
+    true = ets:insert(?WAITERS, {ClassName, self(), Tag}),
+    ok.
+
+%% The waiters table can be gone by now when the remover that created it (a runtime
+%% started without the app, as in tests) has exited: nothing is left to forget then.
+-spec forget_waiter(atom(), reference()) -> ok.
+forget_waiter(ClassName, Tag) ->
+    try
+        true = ets:delete_object(?WAITERS, {ClassName, self(), Tag}),
         ok
     catch
         error:badarg -> ok
     end.
 
+-spec remover(atom()) -> pid() | none.
+remover(ClassName) ->
+    try ets:lookup(?TABLE, ClassName) of
+        [{_, _, Pid}] when is_pid(Pid) ->
+            case is_process_alive(Pid) of
+                true -> Pid;
+                false -> none
+            end;
+        _ ->
+            none
+    catch
+        error:badarg -> none
+    end.
+
 -doc "Whether a live process is removing `ClassName`.".
 -spec in_progress(atom()) -> boolean().
 in_progress(ClassName) ->
-    try ets:lookup(?TABLE, ClassName) of
-        [{_, _, Pid}] when is_pid(Pid) -> is_process_alive(Pid);
-        _ -> false
-    catch
-        error:badarg -> false
-    end.
+    remover(ClassName) =/= none.
 
 -doc "How many removals of `ClassName` have started (0 when none).".
 -spec generation(atom()) -> non_neg_integer().
@@ -85,9 +193,12 @@ started without the app (tests).
 """.
 -spec ensure_table() -> ok.
 ensure_table() ->
-    case ets:whereis(?TABLE) of
-        undefined ->
-            beamtalk_ets_heir:ensure_shared_table(?TABLE, [set, public, named_table]);
-        _ ->
-            ok
+    ok = ensure_shared(?TABLE, [set, public, named_table]),
+    ensure_shared(?WAITERS, [bag, public, named_table]).
+
+-spec ensure_shared(atom(), list()) -> ok.
+ensure_shared(Table, Opts) ->
+    case ets:whereis(Table) of
+        undefined -> beamtalk_ets_heir:ensure_shared_table(Table, Opts);
+        _ -> ok
     end.
