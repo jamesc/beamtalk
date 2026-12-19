@@ -89,9 +89,7 @@ runs longer than the window, so the model does not expire it. The window is exer
 ends, or until it is defined or removed. A `define` of it revives it with a fresh restart
 budget (BT-6471), and a `remove` of it clears the restart history (BT-6470), so both are
 generated for a down class; the model clears `down` and the kill count. `update_class/2` of
-it keeps answering `class_unavailable` (`redefine`). `remove` is the internal teardown
-(`remove_class/1`); `removeFromSystem` of a down class still raises the restart-limit error
-first (BT-6254), so a user cannot reach it that way (BT-6480). `exhaust/1` needs a class that has used none of its budget, so the model
+it keeps answering `class_unavailable` (`redefine`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)
@@ -196,6 +194,20 @@ held_object_follows_name() ->
     ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
     ?assertEqual({ok, false}, class_includes(Held, alpha)),
     ?assertEqual({ok, true}, class_includes(Held, beta)).
+
+%% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
+%% as through `held/5`: define, resolve, remove, then `class_methods` of the held object.
+held_all_removed_class_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun() ->
+            Name = 'BT0162RegC',
+            ok = define(Name, [alpha, beta]),
+            Held = resolve(Name),
+            ?assertNotEqual(undefined, Held),
+            ok = remove(Name),
+            ?assertEqual(class_not_found, class_methods(Held))
+        end)
+    end}.
 
 %% The window of the restart limit ends: a class that is down comes back once its
 %% restarts fall out of the window (BT-6442). The window is shrunk through the application
@@ -948,12 +960,18 @@ chain_names(N) ->
 %% step. Exact against the state, or (parallel) a subset of everything the chain held.
 held_all(_S, _H, unresolved) ->
     true;
-held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
+held_all(S = #{handles := Hs, hist := Hist, classes := All}, H, R) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
-    %% No class holds the receiver's name: `class_not_found` (BT-6466), as for the other
-    %% held readers (`held/5`); the walk's own level raises, whatever the chain above held.
-    R =:= held_all_now(C, N) orelse
+    %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491). A class
+    %% that is only down still holds it, and the chain walk answers `{ok, []}` for it.
+    case maps:is_key(N, All) of
+        false -> R =:= class_not_found;
+        true -> held_all_present(R, C, N, Hist)
+    end.
+
+held_all_present(R, C, N, Hist) ->
+    R =:= {ok, chain_sels(C, N)} orelse
         (beamtalk_test_model:concurrent() andalso
             case R of
                 {ok, Got} ->
@@ -964,16 +982,9 @@ held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
                         ])
                     ),
                     (Got -- Ever) =:= [];
-                %% A removal racing the walk (BT-6466).
                 _ ->
-                    R =:= class_not_found
+                    false
             end).
-
-held_all_now(C, N) ->
-    case C of
-        #{N := _} -> {ok, chain_sels(C, N)};
-        _ -> class_not_found
-    end.
 
 %% A message sent to the class (BT-6441): the dispatch path answers what the class holds
 %% now, looked up along the superclass edges (`?EDGES`, BT-6437) from the receiver up, as the
