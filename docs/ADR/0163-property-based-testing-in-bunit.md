@@ -627,6 +627,21 @@ The first draft (2026-12-19) left seven questions open. The maintainer answered 
 
 None. Decision 6, the last open question, was decided on 2026-12-19 (the split). The independent review ran the same day and its findings are in this text; the ADR was accepted on 2026-12-19.
 
+## Implementation Tracking
+
+**Epic:** BT-6448
+**Issues by phase:**
+- Phase 0 (throwaway and measure): BT-6449
+- Phase 1 (engine and API): BT-6450 (`beamtalk_property`), BT-6451 (`Generator` and `Gen`), BT-6452 (`forAll:check:` and its workers), BT-6453 (runner progress and timeout report)
+- Phase 2 (CLI, surfaces, docs): BT-6454 (property options on every surface), BT-6455 (docs)
+- Phase 3 (hpack pilot): BT-6457
+- Phase 4 (nightly soak): BT-6456 (main repository), BT-6458 (hpack)
+- Phase 5 (more libraries): BT-6459 (yaml), BT-6460 (mint), BT-6461 (buccaneer), BT-6462 (http)
+- Phase 6 (state-machine decision): BT-6463
+
+**Related:** BT-6464 (fixed `proptest` seeds on a pull request, decided question 4), BT-6465 (a reproducible stream from `Random`, decided question 6)
+**Status:** Planned.
+
 ## Migration Path
 
 No user code changes. In the libraries, phases 3 and 5 replace hand-rolled seeded loops with properties in the same pull request that adds them. Each replaced loop's law is kept by a property, and its seed is not kept.
