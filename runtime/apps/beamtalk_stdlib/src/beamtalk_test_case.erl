@@ -303,9 +303,11 @@ execute_tests('run:replay:', [TestMethodName, Token0], ClassName, Module, FlatMe
         true ->
             case replay_token_target(Token, ClassName, TestMethodName) of
                 ok ->
-                    with_property_options(maps:merge(?DEFAULT_PROPERTY_OPTIONS, #{replay => Token}), fun() ->
-                        format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
-                    end);
+                    with_property_options(
+                        maps:merge(?DEFAULT_PROPERTY_OPTIONS, #{replay => Token}), fun() ->
+                            format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+                        end
+                    );
                 {error, Message} ->
                     Message
             end
