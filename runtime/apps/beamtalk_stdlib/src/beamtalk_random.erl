@@ -41,7 +41,8 @@ keyword of the Beamtalk selector (stripping the trailing colon). The class-side
 shims (`nextInteger/1`, `seed/1`) bridge the gap so that
 `Random nextInteger: max` dispatches to the canonical `nextInteger/1`
 implementation. The instance-side `next`/`nextInteger:` selectors delegate
-directly to `next/1` / `nextInteger/2` (ADR 0101).
+directly to `next/1` / `nextInteger/2` (ADR 0101), and the advancing forms to
+`nextAdvancing/1` / `nextIntegerAdvancing/2`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").

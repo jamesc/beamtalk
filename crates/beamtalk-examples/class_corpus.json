@@ -6281,11 +6281,13 @@
   {
     "name": "Random",
     "superclass": "Value",
-    "doc": "Random — Random number generation.\n\nWraps Erlang's `rand` module for random number generation.\nClass-side methods use the process dictionary seed (simple, shared).\nInstance-side methods use explicit state (reproducible, isolated).\n\n**NOT cryptographically secure** — use Erlang's `crypto` module for\nsecurity-sensitive randomness.\n\n## BEAM Mapping\nClass methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).\nInstance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).\n\n## Examples\n```beamtalk\n// Class-side convenience (process dictionary seed)\nRandom next                  // => 0.0..1.0 float\nRandom nextInteger: 6        // => 1..6 integer\n\n// Instance-based (own seed/stream)\nrng := Random new\nrng next                     // => 0.0..1.0 float\nrng nextInteger: 100         // => 1..100\n\n// Seeded for reproducibility (testing)\nrng := Random seed: 42\nrng next                     // => deterministic value\n```",
+    "doc": "Random — Random number generation.\n\nWraps Erlang's `rand` module for random number generation.\nClass-side methods use the process dictionary seed (simple, shared).\nInstance-side methods use explicit state (reproducible, isolated).\n\n**NOT cryptographically secure** — use Erlang's `crypto` module for\nsecurity-sensitive randomness.\n\n## BEAM Mapping\nClass methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).\nInstance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).\n\n## Examples\n```beamtalk\n// Class-side convenience (process dictionary seed)\nRandom next                  // => 0.0..1.0 float\nRandom nextInteger: 6        // => 1..6 integer\n\n// Instance-based (own seed/stream)\nrng := Random new\nrng next                     // => 0.0..1.0 float\nrng nextInteger: 100         // => 1..100\n\n// Seeded for reproducibility (testing)\nrng := Random seed: 42\nrng next                     // => deterministic value\n```\n\n## Reproducible streams\nAn instance's `next` and `nextInteger:` never advance it: the same\ninstance answers the same value every time. For a reproducible *stream*\nuse the advancing forms `nextAdvancing` and `nextIntegerAdvancing:`.\nEach answers a `{value, nextRandom}` Tuple (the convention of\n`Queue dequeue`'s `{value, newQueue}`); thread `nextRandom` into the next\ndraw. Prefer these to `(Erlang rand) seed:` for seeded streams.\n\n```beamtalk\nr1 := (Random seed: 42) nextAdvancing\nr2 := (r1 at: 2) nextAdvancing\n(r1 at: 1) =:= (r2 at: 1)    // => false\n```",
     "methods": [
       "printString",
       "next",
       "nextInteger:",
+      "nextAdvancing",
+      "nextIntegerAdvancing:",
       "new:",
       "next",
       "nextInteger:",
@@ -6301,12 +6303,22 @@
       {
         "selector": "next",
         "signature": "next",
-        "doc": "Return a random float from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `next`\nrepeatedly on the same instance returns the same value.\nFor advancing sequences, use class-side `Random next` (process dictionary).\n\n## Examples\n```beamtalk\nrng := Random new\nrng next                     // => 0.0..1.0\n```"
+        "doc": "Return a random float from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `next`\nrepeatedly on the same instance returns the same value.\nFor a reproducible advancing sequence use `nextAdvancing`; for a\nshared process-dictionary sequence use class-side `Random next`.\n\n## Examples\n```beamtalk\nrng := Random new\nrng next                     // => 0.0..1.0\n```"
       },
       {
         "selector": "nextInteger:",
         "signature": "nextInteger: max",
-        "doc": "Return a random integer between 1 and max from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `nextInteger:`\nrepeatedly on the same instance returns the same value.\nFor advancing sequences, use class-side `Random nextInteger:` (process dictionary).\n\n## Examples\n```beamtalk\nrng := Random new\nrng nextInteger: 6           // => 1..6\n```"
+        "doc": "Return a random integer between 1 and max from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `nextInteger:`\nrepeatedly on the same instance returns the same value.\nFor a reproducible advancing sequence use `nextIntegerAdvancing:`; for a\nshared process-dictionary sequence use class-side `Random nextInteger:`.\n\n## Examples\n```beamtalk\nrng := Random new\nrng nextInteger: 6           // => 1..6\n```"
+      },
+      {
+        "selector": "nextAdvancing",
+        "signature": "nextAdvancing",
+        "doc": "Return a `{float, nextRandom}` Tuple: the float for this instance\ntogether with a new Random holding the advanced generator state.\n\nThe receiver is unchanged. Follows the `Queue dequeue` convention of\nanswering a result plus the new value-class state. Feeding `nextRandom`\ninto the next draw gives a stream that reproduces for a given seed.\n\n## Examples\n```beamtalk\na := (Random seed: 7) nextAdvancing\nb := (Random seed: 7) nextAdvancing\n(a at: 1) =:= (b at: 1)                       // => true\n(a at: 1) =:= ((a at: 2) nextAdvancing at: 1) // => false\n((a at: 1) >= 0.0) and: [(a at: 1) < 1.0]     // => true\n```"
+      },
+      {
+        "selector": "nextIntegerAdvancing:",
+        "signature": "nextIntegerAdvancing: max",
+        "doc": "Return an `{integer, nextRandom}` Tuple: an integer between 1 and max\nfor this instance together with a new Random holding the advanced state.\n\nThe receiver is unchanged. Raises `type_error` if max is not a positive\nInteger.\n\n## Examples\n```beamtalk\na := (Random seed: 7) nextIntegerAdvancing: 6\nb := (Random seed: 7) nextIntegerAdvancing: 6\n(a at: 1) =:= (b at: 1)                       // => true\n((a at: 1) >= 1) and: [(a at: 1) <= 6]        // => true\n```"
       },
       {
         "selector": "new:",
