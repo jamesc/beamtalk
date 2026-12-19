@@ -12,8 +12,8 @@ real-time check in `beamtalk_test_model` (BT-6436).
 `write/1` and `read/0` act on an `atomics` cell. With `set_stale(true)`, `read/0`
 returns `0`, the register's first value, whatever was written: a read that returns a
 value overwritten before the read began. With `set_stale(branches_only)` it does so
-only in a process other than the one that called `setup/0`, which is where a parallel
-branch runs (the prefix runs in the test process).
+only in a parallel branch of a real-time run (`beamtalk_test_model:concurrent/0`), not
+in the prefix, which runs before the branches start.
 
 `await/1` blocks until the parallel command that bound `{var, N}` has returned. A plain
 PropEr run has no timing, so there it returns at once.
@@ -34,16 +34,14 @@ real-time check rejects it once a write had returned before the read was called.
 -export([write/1, read/0, await/1]).
 
 -define(CELL_KEY, {?MODULE, cell}).
--define(HOME_KEY, {?MODULE, home}).
 -define(STALE_KEY, {?MODULE, stale}).
 
 setup() ->
     ok = persistent_term:put(?CELL_KEY, atomics:new(1, [])),
-    ok = persistent_term:put(?HOME_KEY, self()),
     reset().
 
 teardown(_) ->
-    [persistent_term:erase(K) || K <- [?CELL_KEY, ?HOME_KEY, ?STALE_KEY]],
+    [persistent_term:erase(K) || K <- [?CELL_KEY, ?STALE_KEY]],
     ok.
 
 reset() -> atomics:put(cell(), 1, 0).
@@ -67,7 +65,7 @@ read() ->
 
 stale() ->
     case persistent_term:get(?STALE_KEY, false) of
-        branches_only -> self() =/= persistent_term:get(?HOME_KEY);
+        branches_only -> beamtalk_test_model:concurrent();
         Flag -> Flag
     end.
 
