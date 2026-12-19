@@ -1100,6 +1100,8 @@ call_rename_class(
                 {[], []}
             ),
             beamtalk_class_registry:record_class_pid(self(), NewName),
+            %% BT-6479: a class object that holds `OldName` follows the rename by name.
+            beamtalk_class_registry:record_rename(OldName, NewName),
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is
             %% left naming `OldName` for a later, unrelated class of that name.

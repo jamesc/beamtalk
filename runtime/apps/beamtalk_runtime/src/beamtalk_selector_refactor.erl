@@ -320,7 +320,7 @@ ensure_rename_selector_collision_free(Self, NewSelector) ->
     beamtalk_refactor_support:raise_if_colliding(
         beamtalk_behaviour_intrinsics:classIncludesSelector(Self, NewSelector),
         fun() ->
-            ClassName = beamtalk_class_object:name(Self),
+            ClassName = beamtalk_class_object:current_name(Self),
             beamtalk_refactor_support:rename_collision_error(selector, ClassName, NewSelector)
         end
     ).

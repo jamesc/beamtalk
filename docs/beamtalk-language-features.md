@@ -6459,7 +6459,7 @@ already used to pick a side for live `>>` definitions — there is no
 boolean parameter. Both forms return the receiver (`Behaviour`) on success, so
 removals chain the same way patches do: `Counter removeSelector: #a; removeSelector: #b`.
 
-**A class object stands for its class name** (BT-6443, BT-6468). Every edit
+**A class object stands for its class name** (BT-6443, BT-6468, BT-6479). Every edit
 (`removeSelector:`, `removeSelector:ifAbsent:`, `renameSelector:to:`,
 `renameSelector:to:ifAbsent:`, `compile:source:`, `tryCompile:source:`, `renameTo:`)
 acts on the class that holds the name *now*, so a class object kept across a
@@ -6468,9 +6468,23 @@ edit raises a structured `class_not_found` naming it, never `noproc`, and the
 `ifAbsent:` block does not run (it is for an absent *selector*, not an absent
 class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `subclasses`, `allSubclasses`, `methods`, `allMethods`, `localMethods`,
-`includesSelector:`) answer for the class that holds the name, `[]` / `false` /
-`nil` when none does (`Counter class superclass` answers `Class`, as for a root class); a reflection read may restart a class that crashed. Other
-reads (e.g. `instVarNames`) still go through the pid the object holds.
+`includesSelector:`, `instVarNames`, `doc`, `sourceFile`, ...) answer for the class that
+holds the name, `[]` / `false` / `nil` when none does (`Counter class superclass`
+answers `Class`, as for a root class); a reflection read may restart a class that crashed.
+No read or edit goes through the pid the object holds. The exceptions are `liveName`,
+which answers `nil` once the class behind the object's process is removed (BT-6291),
+and the `isKindOf:` cache, which only checks that the pids it was computed from are alive.
+
+**A class object follows a rename** (BT-6479). A class object kept across `renameTo:`
+keeps working: `name` answers the new name and the edits act on the renamed class. The
+name is resolved in this order:
+
+1. a class holds the name the object holds: that class. A different class defined under
+   the old name after the rename wins here, since a class object stands for its name;
+2. otherwise the rename record leads from the held name to the class's current name (a
+   chain of renames is followed);
+3. otherwise no class is there: a read answers `[]` / `false` / `nil` and an edit raises
+   `class_not_found`. A class removed after the rename is gone.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes

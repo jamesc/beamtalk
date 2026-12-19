@@ -39,6 +39,8 @@ Callers outside the class process call this module directly.
     named_selectors/2,
     lookup_named_selectors/2,
     named_module/1,
+    named_instance_variables/1,
+    named_class_doc/1,
     named_superclass/1,
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
@@ -286,6 +288,28 @@ named_module(ClassName) ->
     case beamtalk_class_metadata:lookup_module(ClassName) of
         {ok, Module} -> Module;
         not_found -> undefined
+    end.
+
+-doc """
+The own declared instance variables of the class named `ClassName`, from its row, read
+by name (BT-6479): never exits `noproc`; `[]` for a name with no row.
+""".
+-spec named_instance_variables(beamtalk_object_class:class_name()) -> [atom()].
+named_instance_variables(ClassName) ->
+    case beamtalk_class_metadata:lookup_instance_variables(ClassName) of
+        {ok, Fields} -> Fields;
+        not_found -> []
+    end.
+
+-doc """
+The doc of the class named `ClassName`, from its row, read by name (BT-6479): never exits
+`noproc`; `none` (unset) for a name with no row.
+""".
+-spec named_class_doc(beamtalk_object_class:class_name()) -> term().
+named_class_doc(ClassName) ->
+    case beamtalk_class_metadata:lookup_class_doc(ClassName) of
+        {ok, Doc} -> Doc;
+        not_found -> none
     end.
 
 -doc """
