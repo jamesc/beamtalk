@@ -144,6 +144,21 @@ dispatch(testRealPropertyHangsWhileShrinking, [], Self) ->
         end
     end,
     beamtalk_test_case:propertyCheck(Self, beamtalk_property:integer(), Check, nil);
+%% The real engine: a property's failure is caught, then the test fails another way.
+dispatch(testCaughtPropertyThenPlainFailure, [], Self) ->
+    try
+        beamtalk_test_case:propertyCheck(
+            Self, beamtalk_property:integer(), fun(_) -> false end, nil
+        )
+    catch
+        error:_ -> ok
+    end,
+    error(#beamtalk_error{
+        kind = assertion_failed, class = 'TestCase', message = <<"a later assert failed">>
+    });
+%% The real engine: one property that passes.
+dispatch(testRealPropertyPasses, [], Self) ->
+    beamtalk_test_case:propertyCheck(Self, beamtalk_property:integer(), fun(_) -> true end, nil);
 dispatch(setUp, [], Instance) ->
     Instance;
 dispatch(tearDown, [], _Instance) ->

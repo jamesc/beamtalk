@@ -556,10 +556,11 @@ The LiveView Tests pane has no control and runs the defaults. A property is one 
 budget and the 30 s timeout, so at 100 cases a case has about 5 ms; lower `propertyCases` or make the
 cases cheaper before raising a timeout. The engine stops by case count, never by time.
 
-**The nightly soak is not built yet.** ADR 0163 phase 4 adds a `nightly.yml` job (beside `models-soak`)
-that runs the same properties with `--property-seed random --property-cases 10000
---property-timeout-cap 300`. Until it lands, run that command by hand to explore. The soak is not
-coverage-guided and does not replace `cargo-fuzz`.
+**The nightly soak.** The `nightly.yml` job `properties-soak` (ADR 0163 phase 4) runs the same
+properties with `--property-seed random --property-cases 10000 --property-timeout-cap 300`
+(`just test-properties-soak`; § [5a. Model tests](#5a-model-tests-adr-0162-bt-6423) says how it is wired and triaged).
+Run that command by hand to explore locally. The soak is not coverage-guided and does not replace
+`cargo-fuzz`.
 
 **Reading a failure and replaying it.**
 

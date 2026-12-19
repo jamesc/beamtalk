@@ -170,3 +170,9 @@ abstract TestCase subclass: Bt6452PropertyFixture
     self assert: (first includesSubstring: "#1=p1.")
     self assert: (second includesSubstring: "#2=p1.")
     self deny: first =:= second
+
+  // Two properties: the first always fails, the second always passes. A
+  // replay of the second skips the first.
+  testFirstFailsSecondPasses =>
+    self forAll: Arbitrary integer check: [:n | false]
+    self forAll: Arbitrary integer check: [:n | true]

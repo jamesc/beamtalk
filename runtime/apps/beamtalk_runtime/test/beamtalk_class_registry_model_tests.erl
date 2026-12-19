@@ -1526,14 +1526,9 @@ class_fun(Name, Sels) ->
 %% at that moment. Lock `rename_kill`, taken on both names of a `rename` (in name order) and
 %% on the name of `kill` and `exhaust`.
 %%
-%% EXCLUDED, contract (ADR 0162, BT-6492): a `recover` (`recover_class/1`) of a class that a
-%% `rename` is moving. In the window between the rename's unregister and register it answers
-%% `{error, unregistered_alive}`, which is documented and which the by-name reads depend on
-%% (they answer from the row, BT-6468; a send raises `class_unavailable`, BT-6495), so the
-%% registry does not wait for it as `update_class/2` and `rename/2` do. Neither order of the
-%% two explains it. Lock `rename_recover`, taken on both names of a `rename` and on the name of
-%% `recover`.
--define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill, rename_recover]).
+%% A `recover` (`recover_class/1`) of a class that a `rename` is moving waits for the rename and
+%% answers as before or after it (BT-6501), so it takes no lock against `rename`.
+-define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1596,7 +1591,9 @@ define_killed(Name, Sels) ->
         locked(Name, [define_down], fun() ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
-            skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
+            skip_if_down(Name, fun() ->
+                skip_if_renamed(Name, fun() -> define_killed_armed(Name, Sels) end)
+            end)
         end)
     end).
 
@@ -1671,6 +1668,22 @@ skip_if_down(Name, Fun) ->
         false -> Fun()
     end.
 
+%% EXCLUDED, kill-timing (BT-6502): a `define_killed` of a name that a rename record leads away
+%% from. The killed first start registered the name in `init/1`, and that deleted the record
+%% (`record_class_pid/2`), so a class object held under the name stops following the rename,
+%% though the start "has had no effect" (BT-6438). The window needs a kill inside a first
+%% start's `init/1`, which the runtime never makes, and the fix (delete the record at the
+%% acknowledgement, ignore an unacknowledged row in `current_name/1`) is not a few lines.
+%% The command is skipped when a record leads away from the name, with the answer of a start
+%% that had no effect. The check and the command are one step, on the name's exclusive gate,
+%% so a rename cannot land between them.
+skip_if_renamed(Name, Fun) ->
+    case beamtalk_class_registry:current_name(Name) of
+        {ok, Name} -> Fun();
+        not_found -> Fun();
+        {ok, _Other} -> {error, start, killed}
+    end.
+
 %% `start_or_update/2` retries a start that was killed once (BT-6433). A kill command that
 %% follows another kill of the same class can kill the retry too; the contract is then
 %% `{error, start, killed}` with no class left behind (no row, no process). The command
@@ -1742,8 +1755,8 @@ rename(Old, New) ->
     [Low, High] = lists:sort([Old, New]),
     shared(Old, fun() ->
         shared(New, fun() ->
-            locked(Low, [rename_kill, rename_recover], fun() ->
-                locked(High, [rename_kill, rename_recover], fun() -> rename_class(Old, New) end)
+            locked(Low, [rename_kill], fun() ->
+                locked(High, [rename_kill], fun() -> rename_class(Old, New) end)
             end)
         end)
     end).
@@ -1849,7 +1862,7 @@ exhaust_class(Name, Left) ->
 %% error, which is not the answer for a class that is not there (BT-6442). The other
 %% reasons are the ones `update/2` folds into "not found".
 recover(Name) ->
-    excluding(Name, [rename_recover], fun() ->
+    shared(Name, fun() ->
         case beamtalk_class_registry:recover_class(Name) of
             {ok, _Pid} -> ok;
             {error, not_registered} -> not_registered;

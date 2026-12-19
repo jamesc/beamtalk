@@ -1,0 +1,38 @@
+{
+  "description": "The `property` object of a failed property test (ADR 0163 decision 3). `beamtalk test --format json` (beamtalk_test_runner:result_to_json/1), the `test` op's wire entries (beamtalk_repl_protocol:encode_test_results/2) and the MCP `test` tool's TestOutcome (crates/beamtalk-mcp/src/server/outputs.rs) all carry exactly this object.",
+  "cases": [
+    {
+      "name": "shrunk",
+      "property": {
+        "name": "PropTest>>testBelowTen#1",
+        "baseSeed": 0,
+        "case": 12,
+        "shrunk": true,
+        "shrinkSteps": 4,
+        "token": "PropTest>>testBelowTen#1=p1.CgE"
+      }
+    },
+    {
+      "name": "replayed: the token carries no case number",
+      "property": {
+        "name": "PropTest>>testBelowTen#1",
+        "baseSeed": 7,
+        "case": null,
+        "shrunk": false,
+        "shrinkSteps": 0,
+        "token": "PropTest>>testBelowTen#1=p1.CgE"
+      }
+    },
+    {
+      "name": "timed out before its first case",
+      "property": {
+        "name": "PropTest>>testHangs#2",
+        "baseSeed": 3,
+        "case": null,
+        "shrunk": false,
+        "shrinkSteps": 0,
+        "token": null
+      }
+    }
+  ]
+}

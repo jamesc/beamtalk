@@ -692,6 +692,45 @@ encode_test_results_skip_entry_test() ->
     ?assertEqual(<<"Unix only">>, maps:get(<<"reason">>, SkipEntry)),
     ?assertEqual(<<"MyTest">>, maps:get(<<"class">>, SkipEntry)).
 
+%% ADR 0163 decision 3: a failed property test's entry carries the same
+%% `property` object on the `test` op's wire as in `beamtalk test --format json`,
+%% and both are the shared fixture's, which the MCP `TestOutcome` reads too.
+encode_test_results_property_matches_cli_json_and_fixture_test() ->
+    #{<<"cases">> := Cases} = beamtalk_test_corpus:load_json_fixture([
+        "tests", "conformance", "property_object_conformance.json"
+    ]),
+    ?assert(length(Cases) > 0),
+    Msg = beamtalk_test_repl:make_msg(<<"test">>, <<"t-prop">>, undefined),
+    lists:foreach(
+        fun(#{<<"name">> := Case, <<"property">> := Expected}) ->
+            Property = #{binary_to_atom(K, utf8) => V || K := V <- Expected},
+            Result = #{
+                '$beamtalk_class' => 'TestResult',
+                total => 1,
+                passed => 0,
+                failed => 1,
+                skipped => 0,
+                duration => 0.1,
+                tests => [
+                    #{
+                        name => testProp,
+                        class => 'PropTest',
+                        status => fail,
+                        error => <<"property falsified">>,
+                        property => Property
+                    }
+                ]
+            },
+            #{<<"results">> := #{<<"tests">> := [Wire]}} =
+                json:decode(beamtalk_repl_protocol:encode_test_results(Result, Msg)),
+            #{<<"tests">> := [Cli]} =
+                json:decode(beamtalk_test_runner:result_to_json(Result)),
+            ?assertEqual({Case, Expected}, {Case, maps:get(<<"property">>, Wire)}),
+            ?assertEqual({Case, Expected}, {Case, maps:get(<<"property">>, Cli)})
+        end,
+        Cases
+    ).
+
 encode_test_results_profile_test() ->
     %% BT-6061: a profiled run's report goes out as the runtime's JSON document;
     %% an unprofiled run has no `profile`.

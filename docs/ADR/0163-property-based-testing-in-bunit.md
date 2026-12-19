@@ -67,7 +67,7 @@ The short form:
    - `beamtalk test --property-seed random` explores, and `--property-cases N` scales.
    - A failure prints the base seed, the case, the shrunk value and a replay token. The shrunk value becomes an example test before its fix merges (ADR 0162 decision 5).
 4. **Stateful testing:** a command list generated as plain data and folded through the system is in scope now, and hpack's table pilot uses it. A state-machine API (preconditions, symbolic results, parallel runs) is deferred to an amendment, once two pilots have written the pattern by hand.
-5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, comes in phase 4 and is triaged like `fuzz.yml`.
+5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, came in phase 4 (`just test-properties-soak`, the `nightly.yml` job `properties-soak`) and is triaged as a "Nightly" failure, not through `fuzz.yml`.
 6. **Where it lives:** split, on Go's model (decided 2026-12-19). A small core is in the stdlib: the engine, `forAll:check:` on `TestCase`, the basic `Arbitrary` combinators over the stdlib's own value classes, and the runner and CLI integration. Domain generators (HPACK headers, YAML documents, HTTP requests) live in each library's `test/` directory, or later in a shared package when several libraries need the same ones.
 
 Decisions 1 to 5 include the maintainer's answers of 2026-12-19 to the first draft's seven open questions. Those answers are listed under [Decided questions](#decided-questions).
@@ -295,14 +295,13 @@ TestCase subclass: YamlPropertyTest
 
 The round-trip test is the kind that finds something on its first run, for example a string that YAML reads back as a Boolean or a number. A failure then decides whether `generate:` should quote such strings. That is the point of the test, and it is the "contract undecided" row of ADR 0162 decision 6, applied to a library.
 
-**What a failure prints.** The format is proposed:
+**What a failure prints.** As built (the first draft proposed a `Class>>selector FAILED` header and a file path in the replay line; the runner's ordinary `FAIL` line is used instead, and the token alone names the test, so `--property-replay` takes no path):
 
 ```
-HPACKPropertyTest>>testTablesStayInStep FAILED
-  property falsified at case 37 of 100 (base seed 0); shrunk in 58 steps to:
+FAIL HPACKPropertyTest testTablesStayInStep: property falsified at case 37 of 100 (base seed 0); shrunk in 58 steps to:
     #(#(#block, #(#(#store, "x-a", ""))), #(#resize, 0), #(#block, #(#(#store, "x-a", ""))))
   failure: assert:equals: expected #() but got #(#("x-a", ""))
-  replay: beamtalk test test/hpack_property_test.bt --property-replay "HPACKPropertyTest>>testTablesStayInStep#1=p1.AwEAAgEC"
+  replay: beamtalk test --property-replay "HPACKPropertyTest>>testTablesStayInStep#1=p1.AwEAAgEC"
 ```
 
 The shrunk value is the argument as `printString` shows it. For `forAll:and:check:` it is both arguments. The replay token is the property's name (`Class>>selector#k`), then the version tag `p1` and the shrunk choice sequence as base64url varints. `--property-replay` runs that one case, once. If shrinking stops at its budget, the line says "shrinking stopped at its limit" and prints the smallest value found so far.
@@ -357,13 +356,13 @@ The CLI also reads `BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES`. `main
 
 **Why the runner has to change.** Today `beamtalk_test_case:run_test_method/5` resolves the timeout from the class and the selector before it spawns the test process. On expiry it kills the process and returns only `timeout_message/3`. There is no channel from a running test back to the runner, and `--format json` prints one document at the end. So a property killed by its timeout would lose everything it knew: the case it was on, the failure it had found, the best shrink so far. A case that hangs (a `receive` that never matches, an actor call that never answers; the likely failure in actor code) never fails, so it never reaches the point where it would print. Three changes fix this. All three are in `beamtalk_test_case` and `beamtalk_property`, and phase 1 builds them.
 
-1. **Progress messages to the runner.** The runner gives the test process a property context: its own pid and a reference, the same pair it already uses for the result. The engine sends the runner:
-   - `{property_case, Ref, Name, CaseNo, Token}` before each case;
-   - `{property_failed, Ref, Name, CaseNo, Token, ValueText, ErrorText}` when a case first fails, before shrinking starts;
-   - `{property_shrunk, Ref, Name, Steps, Token, ValueText}` after each accepted shrink, at most one per 100 ms.
+1. **Progress messages to the runner.** The runner gives the test process a property context: its own pid and a reference, the same pair it already uses for the result. The engine sends the runner `{property, Ref, Event}`, where `Event` is:
+   - `{case_no, Name, CaseNo, Token}` before each case;
+   - `{failed, Name, CaseNo, Token, ValueText, ErrorText}` when a case first fails, before shrinking starts;
+   - `{shrunk, Name, Steps, Token, ValueText}` after each accepted shrink, at most one per 100 ms.
 
-   The runner's wait loop keeps the last message per test. If the test ends normally, the messages are dropped and the engine's own failure text is the result. If the runner kills the test at its deadline, it builds the `fail` entry from the last message: "timed out at case 37 of 100 (token …)", "timed out while shrinking; failed at case 37 with …; best so far … (token …)". So the text output, the JSON document and the JUnit failure body all carry it, through the one `fail` entry they already share. This is ADR 0162's "write the unshrunk case before shrinking", with the runner as the place it is written.
-2. **The engine announces the property and its budget.** When `forAll:` starts, the engine sends `{property_start, Ref, Name, Cases, CaseLimitMs}`. The runner then sets that test's deadline to the later of its current deadline and *Cases × CaseLimitMs + shrink budget*, capped at the run's property cap. The cap is 30 s by default, so a pull-request run keeps ADR 0159's timeout. It is raised by `--property-timeout-cap S`, which the soak sets. Only a test that announces a property is extended, so example tests keep their 30 s. A second `forAll:` in the same test announces again and extends from where the deadline stands.
+   The runner's wait loop keeps the last message per test. If the test ends normally, the messages are dropped and the engine's own failure text is the result. If the runner kills the test at its deadline, it builds the `fail` entry from the last message: "property `Class>>selector#k` timed out at case 37 of 100", or "timed out while shrinking; failed at case 37 of 100 with …" or "… best so far after N steps: …", each followed by its `replay:` line. So the text output, the JSON document and the JUnit failure body all carry it, through the one `fail` entry they already share. This is ADR 0162's "write the unshrunk case before shrinking", with the runner as the place it is written.
+2. **The engine announces the property and its budget.** When `forAll:` starts, the engine sends `{property, Ref, {start, Name, Cases, CaseLimitMs}}`. The runner then sets that test's deadline to the later of its current deadline and *Cases × CaseLimitMs + shrink budget*, capped at the run's property cap. The cap is 30 s by default, so a pull-request run keeps ADR 0159's timeout. It is raised by `--property-timeout-cap S`, which the soak sets. Only a test that announces a property is extended, so example tests keep their 30 s. A second `forAll:` in the same test announces again and extends from where the deadline stands.
 3. **A per-case deadline.** Each evaluation runs in its own worker (decision 2). The engine kills a worker that passes the case limit and records the case as failed with the outcome "exceeded the N ms case limit". It is shrunk like any other failure, and only edits that also exceed the limit are accepted. The limit defaults to 1,000 ms and is set per selector by `class propertyCaseLimits -> Dictionary`, the same shape as `testTimeouts`. A hang therefore fails at its case, with its token, instead of at the test's deadline with nothing.
 
 **Shrinking's budget.** Shrinking stops at the first of three limits: 20,000 property evaluations, 10 s, or the test's remaining time (as extended in point 2) less a 1 s margin. It then reports the smallest value found so far, with its token. (The first draft said 2,000 evaluations. Phase 0 hit that limit in 13 runs, each in under 0.3 s, and with 20,000 every one reached a fixpoint in at most 4,100, so the time limits are the ones that bind.) A property whose cases took 25 s of a 30 s deadline shrinks for at most about 4 s. If it is killed anyway, point 1 has already given the runner the unshrunk case and the best shrink.
@@ -659,7 +658,7 @@ None. Decision 6, the last open question, was decided on 2026-12-19 (the split).
 
 **Follow-up:** BT-6469 (done: the three shrink passes phase 0 found missing: reorder sibling spans, lower equal choices together, switch a `oneOf:` alternative)
 **Related:** BT-6464 (fixed `proptest` seeds on a pull request, decided question 4), BT-6465 (a reproducible stream from `Random`, decided question 6)
-**Status:** Planned.
+**Status:** In progress. Done: phases 0, 1 and 2, and phase 4 in the main repository (BT-6456). Open: phase 3, phase 4 in hpack, phases 5 and 6. BT-6498 simplified the engine and runner code with no change to these decisions.
 
 ## Migration Path
 

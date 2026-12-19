@@ -93,6 +93,30 @@ pub struct TestOutcome {
     /// Why the test was skipped, for a test with status `skip`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Where a failed property test's property got to (ADR 0163 decision 3),
+    /// as `beamtalk test --format json` reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub property: Option<PropertyFailure>,
+}
+
+/// The `property` object of a failed property test: the same fields as the
+/// `property` of `beamtalk test --format json` (`docs/cli-json-output.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PropertyFailure {
+    /// `Class>>selector#k`: the test's k-th property.
+    pub name: String,
+    /// The case that failed, when known.
+    pub case: Option<u64>,
+    /// Whether shrinking accepted at least one smaller case.
+    pub shrunk: bool,
+    /// The replay token of the failing case, when there is one: pass it as
+    /// `propertyReplay` to run that case again.
+    pub token: Option<String>,
+    /// How many shrink steps were accepted.
+    pub shrink_steps: u64,
+    /// The run's base seed.
+    pub base_seed: u64,
 }
 
 /// How a test ended.
@@ -107,4 +131,42 @@ pub enum TestStatus {
     Skip,
     /// The runtime reported a test of an unexpected shape.
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A failed property test's `property` object decodes into a
+    /// [`TestOutcome`] and goes out unchanged: the shared fixture that the
+    /// CLI's `--format json` and the `test` op's wire entries are checked
+    /// against too (`tests/conformance/property_object_conformance.json`).
+    #[test]
+    fn property_object_matches_the_shared_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/property_object_conformance.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read the fixture"))
+                .expect("the fixture is JSON");
+        let cases = fixture["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let wire = serde_json::json!({
+                "class": "PropTest",
+                "name": "testProp",
+                "status": "fail",
+                "error": "property falsified",
+                "property": case["property"],
+            });
+            let outcome: TestOutcome =
+                serde_json::from_value(wire.clone()).unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert!(outcome.property.is_some(), "{}", case["name"]);
+            assert_eq!(
+                serde_json::to_value(&outcome).unwrap(),
+                wire,
+                "{}",
+                case["name"]
+            );
+        }
+    }
 }

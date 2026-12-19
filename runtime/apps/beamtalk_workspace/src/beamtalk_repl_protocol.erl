@@ -381,14 +381,21 @@ encode_test_entry(#{name := Name, status := fail, error := Error} = Entry) ->
             true -> Error;
             false -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [Error]))
         end,
-    maybe_add_class(
-        #{
-            <<"name">> => atom_to_binary(Name, utf8),
-            <<"status">> => <<"fail">>,
-            <<"error">> => ErrorBin
-        },
-        Entry
-    );
+    Encoded = #{
+        <<"name">> => atom_to_binary(Name, utf8),
+        <<"status">> => <<"fail">>,
+        <<"error">> => ErrorBin
+    },
+    %% A failed property's `property` object, as `beamtalk test --format json`
+    %% carries it (ADR 0163 decision 3).
+    WithProperty =
+        case Entry of
+            #{property := Property} when is_map(Property) ->
+                Encoded#{<<"property">> => beamtalk_test_runner:serialize_property(Property)};
+            _ ->
+                Encoded
+        end,
+    maybe_add_class(WithProperty, Entry);
 encode_test_entry(#{name := Name, status := skip} = Entry) ->
     Base0 = #{
         <<"name">> => atom_to_binary(Name, utf8),
