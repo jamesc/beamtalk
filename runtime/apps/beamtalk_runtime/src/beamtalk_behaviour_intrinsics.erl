@@ -225,10 +225,12 @@ process it holds: the name is resolved with `beamtalk_class_registry:ensure_clas
 (which recovers a crashed class) and the answer is for whichever class holds the name
 now, so after a removal and redefinition an old class object reads the new class. When
 no class holds the name it answers `[]`, also for a class object from another node
-whose class this node does not have (no structured `class_not_found`), and for the
-instant between a class registering its name and publishing its row at the end of
-`init/1`. It never exits `noproc`, whether the process
-crashed or was removed on purpose, and never reads by pid (`read_published/3`).
+whose class this node does not have, and raises the structured `class_not_found` (BT-6466),
+never a raw exit. It answers `[]` only for the instant between a class registering its
+name and publishing its row at the end of `init/1`. It never exits `noproc` or
+`{normal, ...}`, whether the process crashed or was removed on purpose, and never reads
+by pid (`read_published/3`). A removal racing the read answers the class's data or
+`class_not_found`.
 
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
@@ -298,8 +300,8 @@ Return all method selectors understood by instances (full inheritance chain).
 Reads the class row at each hierarchy level (BT-6234).
 
 Reads by name, as `classLocalMethods/1` does (BT-6432): the receiver's name is
-resolved with `ensure_class/1`, so a class that is gone answers `[]` and the call
-never exits `noproc`.
+resolved with `ensure_class/1`, so a class that is gone raises `class_not_found`
+(BT-6466) and the call never exits `noproc` or `{normal, ...}`.
 
 When called on a metaclass object (Foo class allMethods), walks
 the hierarchy collecting user-defined class methods at each level instead
@@ -709,7 +711,7 @@ iteration done by `SystemNavigation implementorsOf:`, and current after a live
 install or removal (BT-6234).
 
 Reads by name, as `classLocalMethods/1` does (BT-6432): a class that is gone
-answers `false` and the call never exits `noproc`.
+raises `class_not_found` (BT-6466) and the call never exits `noproc`.
 """.
 -spec classIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
 classIncludesSelector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
@@ -1902,20 +1904,49 @@ row_fact(superclass, ClassPid) ->
 
 %% The selectors of the class named `ClassName`, read by name (BT-6432): the name is
 %% resolved with `ensure_class/1`, which recovers a crashed class, and the row is read
-%% by that name, never by pid, so a dead pid cannot make it exit `noproc`. `[]` when no
-%% class holds the name (or its row has no such fact).
+%% by that name, never by pid, so a dead pid cannot make it exit `noproc` or
+%% `{normal, ...}`. Raises `class_not_found` when no class holds the name (BT-6466); `[]`
+%% only when the row has no such fact yet.
 -spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact(Kind, ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> [];
-        _Pid -> beamtalk_object_class_read:named_selectors(Kind, ClassName)
+    ok = require_class(ClassName),
+    case beamtalk_object_class_read:named_selectors(Kind, ClassName) of
+        [] ->
+            %% A removal racing the read empties the row before the name is dropped, and
+            %% may drop the class between the resolve and the row read. The removal marker
+            %% covers that whole window, so an empty answer during one, or once the name
+            %% is gone, raises `class_not_found` rather than answering `[]` (BT-6466).
+            case beamtalk_class_removal:in_progress(ClassName) of
+                true -> raise_class_not_found(ClassName);
+                false -> ok = require_class(ClassName)
+            end,
+            beamtalk_object_class_read:named_selectors(Kind, ClassName);
+        Sels ->
+            Sels
     end.
+
+-spec require_class(atom()) -> ok.
+require_class(ClassName) ->
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined -> raise_class_not_found(ClassName);
+        _Pid -> ok
+    end.
+
+-spec raise_class_not_found(atom()) -> no_return().
+raise_class_not_found(ClassName) ->
+    beamtalk_error:raise(
+        beamtalk_error:with_message(
+            beamtalk_error:new(class_not_found, ClassName),
+            iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
+        )
+    ).
 
 %% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
 %% The one hierarchy walk (`walk_hierarchy/3`) tolerates a level that dies mid-walk
 %% (`walk_step/4`, BT-6431); the visit reads the row by name, never by pid.
 -spec all_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
 all_selectors(Kind, ClassName) ->
+    ok = require_class(ClassName),
     Acc = walk_hierarchy(
         ClassName,
         fun(CN, _CPid, A) ->
