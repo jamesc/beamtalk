@@ -4224,7 +4224,8 @@
       "map:",
       "bind:",
       "filter:",
-      "sample:seed:"
+      "sample:seed:",
+      "new"
     ],
     "method_details": [
       {
@@ -4246,6 +4247,12 @@
         "selector": "sample:seed:",
         "signature": "sample: count seed: seed",
         "doc": "`count` values from the Generator, the same ones for the same `seed`.\n\n`seed` is an Integer in `0..2^64-1`. A case that the Generator discards\n(a `filter:` that rejects) is skipped, so the List still has `count`\nvalues unless nearly every draw is discarded; then `sample:seed:` raises\n`invalid_argument`.\n\n## Examples\n```beamtalk\n(Gen boolean) sample: 4 seed: 7\n// => #(true, true, false, true)\n((Gen listOf: Gen byte maxSize: 3) sample: 2 seed: 1) size\n// => 2\n```"
+      },
+      {
+        "selector": "new",
+        "signature": "new",
+        "doc": "A Generator is built with the class-side facade `Gen`, never with `new`.",
+        "class_side": true
       }
     ],
     "is_sealed": true,
