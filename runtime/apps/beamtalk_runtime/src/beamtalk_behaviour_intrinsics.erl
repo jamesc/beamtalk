@@ -154,15 +154,15 @@ ADR 0032: Returns a proper #beamtalk_object{} instead of a bare atom,
 fixing the inconsistency where `Counter class` returned an object but
 `Counter superclass` returned an atom.
 
-Reads the class row (`row_fact/2`, ADR 0158) — the same ETS source
+Reads the class row (by name, `named_superclass/1`, ADR 0158; BT-6468) — the same ETS source
 `beamtalk_class_dispatch` reads, with no `gen_server:call` that could disagree
 with it mid-reload. Not `__beamtalk_meta/0`, which is frozen at compile time.
 """.
 -spec classSuperclass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 classSuperclass(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    %% By name (BT-6468), as `classAllSuperclasses/1`: the two agree on a stale object.
     SuperclassName =
-        case row_fact(superclass, ClassPid) of
+        case named_superclass(beamtalk_class_object:name(Self)) of
             none -> nil;
             Name -> Name
         end,
@@ -766,8 +766,7 @@ classFieldNames(Self) ->
 -doc "Return the name of the class as a Symbol (atom).".
 -spec className(beamtalk_class_object:t()) -> atom().
 className(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    beamtalk_object_class_read:class_name_safe(ClassPid).
+    beamtalk_class_object:name(Self).
 
 -doc """
 Return the metaclass object for the receiver.
@@ -1886,14 +1885,12 @@ falls back to the class process, as the `beamtalk_object_class_read` readers do.
 `__beamtalk_meta/0` stays the source only for what the row does not carry
 (`field_types`, `field_kinds`, the override flags).
 """.
--spec row_fact(instance_selectors | fields | superclass, pid()) ->
+-spec row_fact(instance_selectors | fields, pid()) ->
     [atom()] | atom().
 row_fact(instance_selectors, ClassPid) ->
     beamtalk_object_class_read:instance_methods_safe(ClassPid);
 row_fact(fields, ClassPid) ->
-    beamtalk_object_class_read:instance_variables_safe(ClassPid);
-row_fact(superclass, ClassPid) ->
-    beamtalk_object_class_read:superclass_safe(ClassPid).
+    beamtalk_object_class_read:instance_variables_safe(ClassPid).
 
 %% The selectors of the class named `ClassName`, read by name (BT-6432): the name is
 %% resolved with `ensure_class/1`, which recovers a crashed class (so a reflection read

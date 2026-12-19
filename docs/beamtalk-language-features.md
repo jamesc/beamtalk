@@ -6466,9 +6466,11 @@ acts on the class that holds the name *now*, so a class object kept across a
 removal and redefinition edits the new class. When no class holds the name, the
 edit raises a structured `class_not_found` naming it, never `noproc`, and the
 `ifAbsent:` block does not run (it is for an absent *selector*, not an absent
-class). Reads through a class object (`methods`, `includesSelector:`,
-`allSuperclasses`, `allSubclasses`, ...) answer for the class that holds the name,
-`[]` / `false` when none does; a reflection read may restart a class that crashed.
+class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
+`subclasses`, `allSubclasses`, `methods`, `allMethods`, `localMethods`,
+`includesSelector:`) answer for the class that holds the name, `[]` / `false` /
+`nil` when none does; a reflection read may restart a class that crashed. Other
+reads (e.g. `instVarNames`) still go through the pid the object holds.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes
