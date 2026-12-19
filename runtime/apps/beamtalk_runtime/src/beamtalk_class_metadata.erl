@@ -104,6 +104,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_owner/1,
     %% BT-6484: whether readers by name see the class (a first start acknowledged).
     is_acknowledged/1,
+    is_hidden/1,
     acknowledge/2,
     classes_backing_module/1,
     owners/0,
@@ -849,6 +850,15 @@ is_acknowledged(Name) ->
     field(Name, #class_metadata.acknowledged) =:= true.
 
 -doc """
+Whether `Name` has a row that readers by name must not see yet: a first start whose
+`start/2` has not returned (BT-6496). `false` for a name with no row, which a chain walk
+already treats as missing in its own way, and for an acknowledged class.
+""".
+-spec is_hidden(class_name()) -> boolean().
+is_hidden(Name) ->
+    field(Name, #class_metadata.acknowledged) =:= false.
+
+-doc """
 Mark the row of `Name` acknowledged when `Owner` still owns it and it is not yet
 acknowledged (BT-6484). Two callers race to it, and exactly one wins: the starter of a
 first start, once `start/2` has had `{ok, Owner}` back, and the class process itself,
@@ -1241,6 +1251,10 @@ original degrade for the identical case.
 
 Degrades to the partial merge on a hierarchy cycle (`?MAX_HIERARCHY_DEPTH`
 exceeded), logging a warning naming the cycle point.
+
+Not gated on a first start that has not returned (BT-6484, BT-6496, `is_hidden/1`): the
+walk reads published rows for tooling and reflection, not for a send or an instantiation,
+so it may include such an ancestor. It never changes what a send does.
 """.
 -spec flatten_ancestor_map(class_name(), fun((class_name()) -> #{atom() => term()})) ->
     #{atom() => term()}.
@@ -1634,6 +1648,10 @@ module or a dynamic ancestor) or a hierarchy cycle. `Value`'s fact is `false`
 (its `new:` is the `basicNewWith` router), so `has_class_new_in_chain/2`'s
 "some module in the chain exports `class_new:`", which every Value meets, is
 not this question.
+
+Not gated on a first start that has not returned (BT-6484, BT-6496, `is_hidden/1`): the
+fact only turns a compile-time shortcut off, and it fails closed (`true`), so an ancestor
+seen early at worst keeps the slower path. It changes no answer a reader sees.
 
 Memoised as `{chain_has_user_new1, Name}` in `beamtalk_class_derived_cache`,
 whose generation counter every class-metadata write bumps (each `publish/3` and `publish_update/2`), so an answer derived before an ancestor's write is
