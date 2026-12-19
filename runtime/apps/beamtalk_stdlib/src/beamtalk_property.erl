@@ -314,6 +314,7 @@ expect_sequence(Xs, Selector, N, Param) when is_tuple(Xs) ->
 expect_sequence(Xs, Selector, N, Param) ->
     expect_sequence_failed(Xs, Selector, N, Param).
 
+-spec expect_sequence_failed(term(), atom(), pos_integer(), atom()) -> no_return().
 expect_sequence_failed(Xs, Selector, N, Param) ->
     Expected =
         case Param of
