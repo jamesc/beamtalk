@@ -315,36 +315,37 @@ backing is not indexed under `NewName` (it is published with no backing
 module, and `OldName`'s rows are dropped with its row): an accepted gap, not a
 silent correctness claim.
 
+The class is resolved and the call retried as `update_class/2` does (BT-6494): a class
+killed between the look-up and the call is restarted or answered `class_not_found`/
+`class_unavailable`, never an exit. A rename that overlaps a kill still has an undefined
+effect (the kill can land inside the move); only the answer is typed.
+
 Fails with `{error, {already_registered, NewName}}` if `NewName` is already
 a live registered class — `classRenameTo/2` already checks this before
 calling; this is a defensive double-check, not the primary guard.
 """.
 -spec rename(class_name(), class_name()) -> {ok, pid()} | {error, term()}.
 rename(OldName, NewName) ->
-    case beamtalk_class_registry:ensure_class(OldName) of
-        undefined ->
-            {error, {class_not_found, OldName}};
-        Pid ->
-            NewRegName = beamtalk_class_registry:registry_name(NewName),
-            case erlang:whereis(NewRegName) of
-                undefined ->
-                    %% The handler can still lose a registration race that
-                    %% opens between this `whereis/1` check and its own
-                    %% `erlang:register/2` (review feedback on PR #3523) — it
-                    %% replies `{error, {already_registered, NewName}}`
-                    %% cleanly rather than crashing when that happens, so
-                    %% this call must actually handle that reply instead of
-                    %% pattern-matching only the `ok` case (a `badmatch` here
-                    %% would just move the crash from the class gen_server to
-                    %% THIS caller, defeating the handler's own fix).
-                    case gen_server:call(Pid, {rename_class, NewName}) of
-                        ok -> {ok, Pid};
-                        {error, _} = Err -> Err
-                    end;
-                _ ->
-                    {error, {already_registered, NewName}}
-            end
-    end.
+    %% BT-6494: resolved and retried like `update_class/2`, so a class killed between the
+    %% look-up and the call is restarted or answered `class_not_found`, never an exit.
+    Request = fun(Pid) ->
+        NewRegName = beamtalk_class_registry:registry_name(NewName),
+        case erlang:whereis(NewRegName) of
+            undefined ->
+                %% The handler can still lose a registration race that
+                %% opens between this `whereis/1` check and its own
+                %% `erlang:register/2` (review feedback on PR #3523) — it
+                %% replies `{error, {already_registered, NewName}}`
+                %% cleanly rather than crashing when that happens.
+                case gen_server:call(Pid, {rename_class, NewName}) of
+                    ok -> {ok, Pid};
+                    {error, _} = Err -> Err
+                end;
+            _ ->
+                {error, {already_registered, NewName}}
+        end
+    end,
+    call_class(OldName, Request, update_class_attempts()).
 
 -define(UPDATE_CLASS_ATTEMPTS, 3).
 
@@ -372,6 +373,10 @@ when the class did not answer in time (the update may still be applied); and
 `{error, {class_crashed, Name, Reason}}` when it died handling the update.
 A retry after a lost race applies this caller's `ClassInfo` again; concurrent
 reloads of one class are not ordered.
+
+A class that a `rename/2` is moving has no registered name for a moment (BT-6492): the
+caller waits for the rename, so the answer is as if the update ran after it
+(`class_not_found` for the old name), never `class_unavailable ... unregistered_alive`.
 """.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
@@ -392,33 +397,57 @@ update_class_attempts() ->
 
 %% BT-6419: resolve through `recover_class/1` (as the read paths do since
 %% BT-6250), so a crashed class that still has its row is restarted and updated.
-%% The class can die between that lookup and the call (`noproc`), or be removed
-%% under it (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say
-%% whether the class is gone. No exit reaches the caller.
 -spec update_class_resolved(class_name(), map(), non_neg_integer()) ->
     {ok, [atom()]} | {error, term()}.
-update_class_resolved(ClassName, _ClassInfo, 0) ->
-    {error, {class_unavailable, ClassName, retries_exhausted}};
 update_class_resolved(ClassName, ClassInfo, Attempts) ->
+    call_class(
+        ClassName, fun(Pid) -> gen_server:call(Pid, {update_class, ClassInfo}) end, Attempts
+    ).
+
+%% How long a caller waits for a rename in flight to register the class's new name.
+-define(UNREGISTERED_POLLS, 1000).
+
+%% The one resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494).
+%% The class can die between the look-up and the call (`noproc`), or be removed under it
+%% (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say whether the class is
+%% gone. No exit reaches the caller.
+%%
+%% BT-6492: a class that a rename is moving is alive and holds no name for a moment
+%% (`unregistered_alive`). The caller waits for the rename, so the answer is as if the call
+%% ran after it (`class_not_found` for the old name) and not `class_unavailable`.
+-spec call_class(class_name(), fun((pid()) -> Reply), non_neg_integer()) ->
+    Reply | {error, term()}
+when
+    Reply :: term().
+call_class(ClassName, Request, Attempts) ->
+    call_class(ClassName, Request, Attempts, ?UNREGISTERED_POLLS).
+
+call_class(ClassName, _Request, 0, _Polls) ->
+    {error, {class_unavailable, ClassName, retries_exhausted}};
+call_class(ClassName, Request, Attempts, Polls) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
             try
-                gen_server:call(Pid, {update_class, ClassInfo})
+                Request(Pid)
             catch
                 exit:{Reason, {gen_server, call, _}} ->
                     case is_gone_reason(Reason) of
                         true ->
-                            update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                            call_class(ClassName, Request, Attempts - 1, Polls);
                         false when Reason =:= timeout ->
-                            %% The class is alive and the queued update may still
+                            %% The class is alive and the queued request may still
                             %% be applied: the outcome is unknown.
                             {error, {class_timeout, ClassName}};
                         false ->
                             %% Any other exit (the class crashed handling the
-                            %% update, or a linked process took it down).
+                            %% request, or a linked process took it down).
                             {error, {class_crashed, ClassName, Reason}}
                     end
             end;
+        {error, unregistered_alive} when Polls > 0 ->
+            %% A rename (or reload) in flight: yield, and resolve again.
+            timer:sleep(1),
+            call_class(ClassName, Request, Attempts, Polls - 1);
         {error, not_registered} ->
             {error, {class_not_found, ClassName}};
         {error, Reason} ->

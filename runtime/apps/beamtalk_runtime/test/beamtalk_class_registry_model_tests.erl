@@ -1472,13 +1472,15 @@ class_fun(Name, Sels) ->
 %% `redefine` and `define_killed` overlap a kill as far as `patch_write` allows. `exhaust`
 %% kills without the gate; `define_down` already keeps it apart from `define`.
 %%
-%% EXCLUDED, a runtime bug (BT-6492): an `update_class/2` (`define` of a class that is there,
-%% `redefine`, `define_killed`) of a class that a `rename` is moving, on either name. In the
-%% window between the rename's unregister and register the update answers
-%% `class_unavailable ... unregistered_alive`. Lock `rename_update`, taken on both names of a
-%% `rename` (in name order) and on the name of those three: `rename`, `define`, `redefine`,
-%% `define_killed`.
--define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_update]).
+%% EXCLUDED, kill-timing (BT-6494): a `kill` of a class that a `rename` is moving, on either
+%% name. A kill that lands inside the rename's handler leaves the move half done (the new name
+%% registered, the old row not yet dropped), and the rename's answer for it is the caller's
+%% retry of a call whose effect is unknown. `rename/2` itself never exits raw on a kill (it
+%% resolves and retries as `update_class/2` does; `bt6494_rename_of_killed_class_...` pins
+%% it), but the model has no single answer for the overlap. Ordinary use does not kill a class
+%% at that moment. Lock `rename_kill`, taken on both names of a `rename` (in name order) and
+%% on the name of `kill` and `exhaust`.
+-define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1533,7 +1535,7 @@ locked(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [patch_write, define_down, rename_update], fun() ->
+    excluding(Name, [patch_write, define_down], fun() ->
         exclusive(define_kill, Name, fun() -> define(Name, Sels, retry) end)
     end).
 
@@ -1545,7 +1547,7 @@ define(Name, Sels) ->
 %% nothing is started, so nothing is killed.
 define_killed(Name, Sels) ->
     exclusive(Name, fun() ->
-        locked(Name, [define_down, rename_update], fun() ->
+        locked(Name, [define_down], fun() ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
             skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
@@ -1645,7 +1647,7 @@ define(Name, Sels, Again) ->
     end.
 
 redefine(Name, Sels) ->
-    excluding(Name, [patch_write, rename_update], fun() -> redefine_class(Name, Sels) end).
+    excluding(Name, [patch_write], fun() -> redefine_class(Name, Sels) end).
 
 redefine_class(Name, Sels) ->
     case update(Name, info(Name, Sels)) of
@@ -1665,13 +1667,20 @@ redefine_class(Name, Sels) ->
 %% This is a contract gap, not a runtime bug (decision 6): the function's own
 %% documentation lists this answer.
 update(Name, Info) ->
-    case beamtalk_object_class:update_class(Name, maps:remove(module, Info)) of
+    unavailable(Name, beamtalk_object_class:update_class(Name, maps:remove(module, Info))).
+
+%% The answer of a by-name write (`update_class/2`, `rename/2`) for a class that is not there.
+unavailable(Name, Answer) ->
+    case Answer of
         {error, {class_not_found, Name}} -> not_found;
-        {error, {class_unavailable, Name, {no_module_for_class, Name}}} -> not_found;
-        {error, {class_unavailable, Name, {module_less_class_removed, Name}}} -> not_found;
-        %% A removal that has marked the class (BT-6427) and not yet finished: the class
-        %% is on its way out, which `restart_class/1` documents as `class_being_removed`.
-        {error, {class_unavailable, Name, {class_being_removed, Name}}} -> not_found;
+        {error, {class_unavailable, Name, Why}} when
+            Why =:= {no_module_for_class, Name};
+            Why =:= {module_less_class_removed, Name};
+            %% A removal that has marked the class (BT-6427) and not yet finished: the class
+            %% is on its way out, which `restart_class/1` documents as `class_being_removed`.
+            Why =:= {class_being_removed, Name}
+        ->
+            not_found;
         %% Documented on `update_class/2`: the class exists and its restart limit is spent.
         {error, {class_unavailable, Name, {restart_limit, Name, _, _}}} -> down;
         Other -> Other
@@ -1684,23 +1693,24 @@ rename(Old, New) ->
     [Low, High] = lists:sort([Old, New]),
     shared(Old, fun() ->
         shared(New, fun() ->
-            locked(Low, [rename_update], fun() ->
-                locked(High, [rename_update], fun() -> rename_class(Old, New) end)
+            locked(Low, [rename_kill], fun() ->
+                locked(High, [rename_kill], fun() -> rename_class(Old, New) end)
             end)
         end)
     end).
 
 rename_class(Old, New) ->
-    try beamtalk_object_class:rename(Old, New) of
+    case beamtalk_object_class:rename(Old, New) of
         {ok, _Pid} -> ok;
-        {error, {class_not_found, Old}} -> not_renamed;
         {error, {already_registered, New}} -> not_renamed;
-        Other -> {rename, Other}
-    catch
-        %% The class died between the look-up and the call: a kill came first.
-        exit:{noproc, _} -> not_renamed;
-        exit:{{shutdown, _}, _} -> not_renamed
+        Other -> rename_answer(unavailable(Old, Other))
     end.
+
+%% An answer that says the rename found no class has had no effect; a class that is down
+%% likewise (`rename/2` restarts nothing past the limit).
+rename_answer(not_found) -> not_renamed;
+rename_answer(down) -> not_renamed;
+rename_answer(Other) -> {rename, Other}.
 
 remove(Name) ->
     excluding(Name, [patch_write, remove_down], fun() -> remove_class(Name) end).
@@ -1736,9 +1746,7 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    %% `rename_update`: a kill that lands while a rename is in flight makes the rename call
-    %% exit `killed` with the outcome undefined (BT-6492); the pair is excluded.
-    excluding(Name, [patch_write, rename_update], fun() ->
+    excluding(Name, [patch_write, rename_kill], fun() ->
         shared(define_kill, Name, fun() -> kill_class(Name) end)
     end).
 
@@ -1762,7 +1770,7 @@ kill_class(Name) ->
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [patch_write, define_down, remove_down, rename_update], fun() ->
+    excluding(Name, [patch_write, define_down, remove_down, rename_kill], fun() ->
         exhaust_class(Name, 10)
     end).
 

@@ -2943,6 +2943,84 @@ bt6486_a_rewritten_record_is_not_moved_test() ->
         meck:unload(beamtalk_class_publish)
     end.
 
+%% BT-6492: an `update_class/2` of the class a rename is moving. The rename `Old -> New` is
+%% parked at `publish_class`, after it released `Old` and before it holds `New`: the class
+%% is alive with no registered name. The update waits for the rename (it is polling) and
+%% answers as if it ran after: the class is not at `Old` any more, `class_not_found`, and
+%% not `class_unavailable ... unregistered_alive`.
+bt6492_update_class_waits_for_rename_test() ->
+    Old = 'BT6492RenameOld',
+    New = 'BT6492RenameNew',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6492_parked, self()},
+                ?awaitMessage(bt6492_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        _Renamer = spawn_link(fun() ->
+            Test ! {bt6492_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        ?awaitMessage({bt6492_parked, Parked}),
+        Updater = spawn_link(fun() ->
+            Test ! {bt6492_updated, beamtalk_object_class:update_class(Old, #{name => Old})}
+        end),
+        %% The update has met the window and is waiting for it to close.
+        ok = beamtalk_test_wait:until(fun() ->
+            erlang:process_info(Updater, current_function) =:= {current_function, {timer, sleep, 1}}
+        end),
+        Parked ! bt6492_go,
+        ?awaitMessage({bt6492_renamed, Renamed}),
+        ?assertEqual({ok, Pid}, Renamed),
+        ?awaitMessage({bt6492_updated, Updated}),
+        ?assertEqual({error, {class_not_found, Old}}, Updated),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
+%% BT-6494: a class killed between `rename/2`'s look-up and its call. The call finds a dead
+%% pid (`noproc`); the rename resolves again and the class, which has no module to restart
+%% from, is gone (`update_class/2`'s documented answer for that case). The caller gets an
+%% answer, never an exit.
+bt6494_rename_of_killed_class_answers_not_found_test() ->
+    Old = 'BT6494RenameOld',
+    New = 'BT6494RenameNew',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    Killed = counters:new(1, []),
+    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_registry, recover_class, fun(Name) ->
+        Answer = meck:passthrough([Name]),
+        case Name =:= Old andalso counters:get(Killed, 1) =:= 0 of
+            true ->
+                counters:add(Killed, 1, 1),
+                Ref = erlang:monitor(process, Pid),
+                exit(Pid, kill),
+                ?awaitMessage({'DOWN', Ref, process, Pid, _});
+            false ->
+                ok
+        end,
+        Answer
+    end),
+    try
+        ?assertEqual(
+            {error, {class_unavailable, Old, {module_less_class_removed, Old}}},
+            beamtalk_object_class:rename(Old, New)
+        ),
+        ?assertEqual(1, counters:get(Killed, 1))
+    after
+        meck:unload(beamtalk_class_registry)
+    end.
+
 bt4808_builder_class(Name, Super) ->
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
