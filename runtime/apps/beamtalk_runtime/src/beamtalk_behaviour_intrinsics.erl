@@ -1380,89 +1380,93 @@ remove_from_system_locked(ClassName, Author) ->
                 ClassPid, ClassName, removeFromSystem
             ),
             Module = beamtalk_object_class:module_name_safe(ClassPid),
-            ok = require_removable(ClassName, Module),
-            %% snapshot the class's current full
-            %% source and its on-disk flushability
-            %% classification BEFORE any teardown step below
-            %% runs — beamtalk_class_lifecycle:class_removed/2
-            %% purges the very class_sources entry and
-            %% class-registry pid this reads, so capturing
-            %% after removal would have nothing left to read
-            %% (mirrors the "read+parse before mutate"
-            %% ordering compile:source:'s patch hook already
-            %% uses).
-            ClassNameBin = atom_to_binary(ClassName, utf8),
-            RemovalSnapshot = beamtalk_refactor_support:capture_class_removal_snapshot(
-                ClassNameBin
-            ),
-            %% stop eager crash recovery for this
-            %% class BEFORE killing its actors. There is no
-            %% longer a link between an
-            %% actor and its class gen_server, so the kills
-            %% below can no longer take the class process
-            %% down with them — this unwatch is now defense
-            %% in depth against any other crash/kill landing
-            %% on the class process during the removal
-            %% window, which the monitor would otherwise
-            %% classify as a crash and resurrect mid-removal.
-            %% BT-4936: refuse while any supervisor holds a child
-            %% of this class — before anything is unwatched,
-            %% killed or removed.
-            %% One scan serves the supervision check, the
-            %% self-kill check and the stop below.
-            ActorPids = class_actor_pids(ClassName),
-            ok = refuse_if_supervised(ClassName, Module, ActorPids),
-            ok = refuse_if_caller_is_instance(ClassName, ActorPids),
-            %% BT-6427: a lazy restart that is part-way through reads
-            %% this mark and stops itself (`beamtalk_class_removal`).
-            ok = beamtalk_class_removal:mark(ClassName),
-            try
-                beamtalk_class_monitor:unwatch(ClassName),
-                %% Stop live actors of this class
-                stop_class_actors(ActorPids),
-                %% Stop the class gen_server
-                %% (terminate/2 in beamtalk_object_class removes ETS entry and pg group)
-                ok = stop_class_gen_server(ClassName, ClassPid),
-                %% Fully unload the BEAM module.
-                %% soft_purge removes any old-slot code from a prior reload.
-                %% delete moves current code to the old slot.
-                %% A second purge removes that old slot, freeing memory.
-                %% Actors have already been stopped above, so no process
-                %% should be running old code — soft_purge is safe both times.
-                ok = ensure_code_step(
-                    ClassName,
-                    Module,
-                    soft_purge_before_delete,
-                    code:soft_purge(Module)
-                ),
-                %% BT-3895: a programmatic ClassBuilder class has no
-                %% BEAM module behind it (`moduleName` defaults to the
-                %% class name, but nothing is ever loaded under it), so
-                %% `code:delete/1` answers `false` ("no current code").
-                %% That is not a failed unload — there is nothing to
-                %% delete. Only a module that is actually loaded must
-                %% be deleted successfully.
-                ok = delete_module_code(ClassName, Module),
-                ok = ensure_code_step(
-                    ClassName,
-                    Module,
-                    soft_purge_after_delete,
-                    code:soft_purge(Module)
-                ),
-                %% Purge every derived registry (xref,
-                %% protocol registry, compiler cache,
-                %% workspace class_sources) — the single teardown
-                %% path, run before the workspace/REPL notification
-                %% below.
-                ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
-                publish_class_removed(ClassName, Module),
-                beamtalk_refactor_support:log_class_removal(
-                    ClassNameBin, RemovalSnapshot, Author
-                )
-            after
-                beamtalk_class_removal:unmark(ClassName)
-            end
+            remove_class(ClassName, Module, {live, ClassPid}, Author)
     end.
+
+-doc """
+The removal of a class, live or down (BT-6480), so the two paths cannot drift apart: the
+safety checks, the actor scan and stop, the unload of the BEAM module and the registry
+purge are one sequence. `Target` is `{live, ClassPid}` or `down` (the process is dead and
+the restart limit is spent). A down class has no process to stop; its rows go through
+`beamtalk_object_class_teardown:remove_dead_class_registration/2`, which also clears the
+restart history (`beamtalk_class_restart_limit`, the only budget) and announces the
+removal itself. Never a call to the class monitor from that teardown (BT-6481).
+""".
+-spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
+    non_neg_integer() | undefined.
+remove_class(ClassName, Module, Target, Author) ->
+    ok = require_removable(ClassName, Module),
+    %% Snapshot the class's current full source and its on-disk flushability
+    %% classification BEFORE any teardown step below runs:
+    %% `beamtalk_class_lifecycle:class_removed/2` purges the very class_sources entry and
+    %% class-registry pid this reads.
+    ClassNameBin = atom_to_binary(ClassName, utf8),
+    RemovalSnapshot = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
+    %% BT-4936: refuse while any supervisor holds a child of this class, before anything
+    %% is unwatched, killed or removed. One scan serves the supervision check, the
+    %% self-kill check and the stop below. Actors are not linked to their class process,
+    %% so a down class can still have instances.
+    ActorPids = class_actor_pids(ClassName),
+    ok = refuse_if_supervised(ClassName, Module, ActorPids),
+    ok = refuse_if_caller_is_instance(ClassName, ActorPids),
+    %% BT-6427: a lazy restart that is part-way through reads this mark and stops itself.
+    ok = beamtalk_class_removal:mark(ClassName),
+    Outcome =
+        try
+            %% Stop eager crash recovery for this class before killing its actors.
+            beamtalk_class_monitor:unwatch(ClassName),
+            stop_class_actors(ActorPids),
+            case remove_class_process(ClassName, Module, Target) of
+                {alive, _Pid} ->
+                    retry;
+                Announced ->
+                    %% Fully unload the BEAM module: soft_purge removes old-slot code of
+                    %% a prior reload, delete moves current code to the old slot, and a
+                    %% second purge frees it. Actors are stopped, so no process runs old
+                    %% code. BT-3895: a ClassBuilder class has no module behind it, so
+                    %% `delete_module_code/2` accepts "no current code".
+                    ok = ensure_code_step(
+                        ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
+                    ),
+                    ok = delete_module_code(ClassName, Module),
+                    ok = ensure_code_step(
+                        ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)
+                    ),
+                    %% Purge every derived registry (xref, protocol registry, compiler
+                    %% cache, workspace class_sources), then notify the workspace and REPL.
+                    %% The dead-class teardown has done both already.
+                    ok = purge_unless_announced(Announced, ClassName, Module),
+                    beamtalk_refactor_support:log_class_removal(
+                        ClassNameBin, RemovalSnapshot, Author
+                    )
+            end
+        after
+            beamtalk_class_removal:unmark(ClassName)
+        end,
+    case Outcome of
+        retry -> remove_from_system_locked(ClassName, Author);
+        Seq -> Seq
+    end.
+
+%% Stop the class gen_server (`terminate/2` removes the ETS entry and pg group) or, for a
+%% down class, remove its dead registration. `announced` says the registry purge and the
+%% workspace notification were run; `{alive, Pid}` says the class was revived meanwhile.
+-spec remove_class_process(atom(), atom(), {live, pid()} | down) ->
+    ok | announced | {alive, pid()}.
+remove_class_process(ClassName, _Module, {live, ClassPid}) ->
+    ok = stop_class_gen_server(ClassName, ClassPid);
+remove_class_process(ClassName, Module, down) ->
+    case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module) of
+        ok -> announced;
+        {alive, _} = Alive -> Alive
+    end.
+
+-spec purge_unless_announced(ok | announced, atom(), atom()) -> ok.
+purge_unless_announced(announced, _ClassName, _Module) ->
+    ok;
+purge_unless_announced(ok, ClassName, Module) ->
+    ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
+    publish_class_removed(ClassName, Module).
 
 -doc """
 The safety checks of a removal, for a live class and for a down one alike: refuse a
@@ -1513,28 +1517,13 @@ require_removable(ClassName, Module) ->
 -doc """
 `removeFromSystem` of a class that is down: its process is dead and its restart limit is
 spent (BT-6480). The class is removed, not refused with the restart-limit error (BT-6254),
-which stays for operations that need it running. The teardown is
-`beamtalk_object_class_teardown:remove_dead_class_registration/2`, which also clears the
-restart history (`beamtalk_class_restart_limit`, the only budget). Never a call to the
-class monitor: it would deadlock (BT-6481). A class that was revived meanwhile is removed
-as a live one.
+which stays for operations that need it running.
 """.
 -spec remove_down_class(atom(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_down_class(ClassName, Author) ->
     Module = beamtalk_object_class_read:named_module(ClassName),
-    ok = require_removable(ClassName, Module),
-    ClassNameBin = atom_to_binary(ClassName, utf8),
-    RemovalSnapshot = beamtalk_refactor_support:capture_class_removal_snapshot(ClassNameBin),
-    ok = beamtalk_class_removal:mark(ClassName),
-    try beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module) of
-        ok ->
-            beamtalk_refactor_support:log_class_removal(ClassNameBin, RemovalSnapshot, Author);
-        {alive, _Pid} ->
-            remove_from_system_locked(ClassName, Author)
-    after
-        beamtalk_class_removal:unmark(ClassName)
-    end.
+    remove_class(ClassName, Module, down, Author).
 
 -doc """
 Return the source file path for this class, or nil if not set.

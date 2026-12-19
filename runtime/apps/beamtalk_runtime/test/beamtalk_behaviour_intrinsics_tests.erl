@@ -1123,7 +1123,33 @@ remove_from_system_of_a_down_class_test_() ->
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
             %% The shared restart history is cleared.
             ?assertEqual(ok, beamtalk_class_restart_limit:check(Name)),
-            beamtalk_test_module:unload(bt6480_down_remove)
+            %% The BEAM module is unloaded, as for a live class.
+            ?assertNot(erlang:module_loaded(bt6480_down_remove))
+        end),
+        %% The instances of a down class outlive its process: they are stopped.
+        ?_test(begin
+            Name = 'BT6480DownActors',
+            make_down_class(Name, bt6480_down_actors),
+            Parent = self(),
+            ActorPid = spawn(fun() ->
+                erlang:put('$beamtalk_actor', Name),
+                Parent ! {ready, self()},
+                %% sleep: bounds the fake actor's life if the test dies before the removal
+                receive
+                    stop -> ok
+                after 10000 -> ok
+                end
+            end),
+            receive
+                {ready, ActorPid} -> ok
+            end,
+            try
+                ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
+                ?assertNot(is_process_alive(ActorPid)),
+                ?assertNot(erlang:module_loaded(bt6480_down_actors))
+            after
+                exit(ActorPid, kill)
+            end
         end),
         %% A define after the removal starts with a full budget.
         ?_test(begin
@@ -1148,7 +1174,7 @@ remove_from_system_of_a_down_class_test_() ->
             ),
             beamtalk_test_proc:stop(ChildPid),
             ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
-            beamtalk_test_module:unload(bt6480_down_parent)
+            ?assertNot(erlang:module_loaded(bt6480_down_parent))
         end)
     ]}.
 
