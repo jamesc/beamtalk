@@ -759,8 +759,8 @@ is_sealed(ClassPid) ->
 Return the class's declared shape version (ADR 0123 §1) — the compiled
 `shapeVersion: N` header clause or the `ClassBuilder shapeVersion:` builder
 keyword, default `1`. Backs `Behaviour >> shapeVersion`
-(`beamtalk_behaviour_intrinsics:classShapeVersion/1`), which runs in the class
-process, so this is message-free; see `class_flag/2`.
+(`beamtalk_behaviour_intrinsics:classShapeVersion/1`), which runs in the caller
+and passes the pid of the class its object's name holds now. Message-free; see `class_flag/2`.
 """.
 -spec shape_version(pid()) -> pos_integer().
 shape_version(ClassPid) ->
@@ -1099,6 +1099,12 @@ call_rename_class(
             {ok, Value} -> Value;
             unknown -> undefined
         end,
+    %% BT-6486: the keys the rename moves are read here too, while `OldName` is still this
+    %% class's: the rename records that lead to it, and the dead incarnations that name it.
+    %% After the unregister another rename can write a record to `OldName` (a class renamed
+    %% to it) or relabel a row, and a read of the tables then would move that one with this.
+    Leading = beamtalk_class_registry:renames_leading_to(OldName),
+    DeadPids = beamtalk_class_registry:dead_pids_named(OldName),
     true = erlang:unregister(OldRegName),
     %% TOCTOU guard (review feedback on PR #3523): `rename/2`'s own
     %% `erlang:whereis/1` check happens before this call is even sent, so a
@@ -1133,13 +1139,13 @@ call_rename_class(
             %% from `OldName` would then outlive that class and lead its old objects here. Records
             %% that led to `OldName` still move on to `NewName`.
             case beamtalk_class_registry:whereis_class(OldName) of
-                undefined -> beamtalk_class_registry:record_rename(OldName, NewName);
-                _OtherClass -> beamtalk_class_registry:repoint_renames(OldName, NewName)
+                undefined -> beamtalk_class_registry:record_rename(OldName, NewName, Leading);
+                _OtherClass -> beamtalk_class_registry:move_renames(Leading, OldName, NewName)
             end,
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is
             %% left naming `OldName` for a later, unrelated class of that name.
-            beamtalk_class_registry:rename_class_pids(OldName, NewName),
+            beamtalk_class_registry:move_class_pids(DeadPids, OldName, NewName),
             %% BT-4808: only this class's own row and dependents; a class that
             %% registered `OldName` since the unregister keeps its own.
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),

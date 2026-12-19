@@ -66,8 +66,13 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     forget_class_pids/2,
     forget_dead_incarnations/1,
     rename_class_pids/2,
+    dead_pids_named/1,
+    move_class_pids/3,
     record_rename/2,
+    record_rename/3,
     repoint_renames/2,
+    move_renames/3,
+    renames_leading_to/1,
     current_name/1,
     loaded_class_entries/0,
     meta_backing_module/1,
@@ -93,6 +98,9 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 ]).
 
 -type class_name() :: atom().
+%% A rename record a rename has seen: its key and its token, the identity of the record
+%% (`{Earlier, Target, Token}` in `beamtalk_class_renames`; BT-6486).
+-type rename_ref() :: {class_name(), integer()}.
 
 %%====================================================================
 %% Class Lookup
@@ -1130,7 +1138,7 @@ forget_renames_to(ClassName) ->
             ok;
         _ ->
             try
-                true = ets:match_delete(beamtalk_class_renames, {'_', ClassName}),
+                true = ets:match_delete(beamtalk_class_renames, {'_', ClassName, '_'}),
                 ok
             catch
                 error:badarg -> ok
@@ -1149,12 +1157,34 @@ later, unrelated class that reuses `OldName`.
 """.
 -spec rename_class_pids(class_name(), class_name()) -> ok.
 rename_class_pids(OldName, NewName) ->
+    move_class_pids(dead_pids_named(OldName), OldName, NewName).
+
+-doc """
+The dead local pids whose reverse-index row names `Name` (BT-6486). A rename takes this
+before it releases its old name and moves exactly these (`move_class_pids/3`), so a class
+that takes the name in between does not contribute its rows.
+""".
+-spec dead_pids_named(class_name()) -> [pid()].
+dead_pids_named(Name) ->
     try
-        _ = [
-            ets:insert(beamtalk_class_pids, {P, NewName})
-         || [P] <- ets:match(beamtalk_class_pids, {'$1', OldName}),
+        [
+            P
+         || [P] <- ets:match(beamtalk_class_pids, {'$1', Name}),
             node(P) =:= node(),
             not is_process_alive(P)
+        ]
+    catch
+        error:badarg -> []
+    end.
+
+-doc "Relabel the reverse-index rows of `Pids` to `NewName` (see `dead_pids_named/1`).".
+-spec move_class_pids([pid()], class_name(), class_name()) -> ok.
+move_class_pids(Pids, OldName, NewName) ->
+    try
+        %% Compare-and-swap, as `move_renames/3`: a row dropped since the snapshot stays dropped.
+        _ = [
+            ets:select_replace(beamtalk_class_pids, [{{P, OldName}, [], [{{P, NewName}}]}])
+         || P <- Pids
         ],
         ok
     catch
@@ -1163,17 +1193,37 @@ rename_class_pids(OldName, NewName) ->
 
 -doc """
 Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
-removal (`forget_renames_to/1`). Part of `record_rename/2`; an in-place rename whose old
-name another class has taken since calls only this (BT-6479).
+removal (`forget_renames_to/1`). Part of `record_rename/2`. An in-place rename does not call it:
+it moves the records it snapshotted before it released its old name (`move_renames/3`, BT-6486).
 """.
 -spec repoint_renames(class_name(), class_name()) -> ok.
 repoint_renames(OldName, NewName) ->
+    move_renames(renames_leading_to(OldName), OldName, NewName).
+
+%% The records are the caller's snapshot (`renames_leading_to/1`), not read here.
+-spec move_renames([rename_ref()], class_name(), class_name()) -> ok.
+move_renames(Refs, OldName, NewName) ->
     ensure_pid_table(),
+    %% Compare-and-swap on the record's token, not only on its target: a record dropped since
+    %% the snapshot (a class registered the earlier name, `record_class_pid/2`) stays dropped,
+    %% and a record written again for the same name since is another record, and stays.
     _ = [
-        ets:insert(beamtalk_class_renames, {Earlier, NewName})
-     || [Earlier] <- ets:match(beamtalk_class_renames, {'$1', OldName})
+        ets:select_replace(beamtalk_class_renames, [
+            {{K, OldName, Token}, [], [{{K, NewName, Token}}]}
+        ])
+     || {K, Token} <- Refs
     ],
     ok.
+
+-doc """
+The names whose rename record leads to `Name` (BT-6486). A rename in place takes this
+before it releases its old name and repoints exactly these, so a record another rename writes
+in between (a class renamed to `Name` once it is free) is not moved with it.
+""".
+-spec renames_leading_to(class_name()) -> [rename_ref()].
+renames_leading_to(Name) ->
+    ensure_pid_table(),
+    [{Earlier, Token} || [Earlier, Token] <- ets:match(beamtalk_class_renames, {'$1', Name, '$2'})].
 
 -doc """
 Record that the class named `OldName` is now named `NewName` (BT-6479), keyed by the
@@ -1183,12 +1233,19 @@ renames, in place (`beamtalk_object_class` `rename_class`) and by a new process
 again (`record_class_pid/2`).
 """.
 -spec record_rename(class_name(), class_name()) -> ok.
-record_rename(OldName, NewName) when OldName =/= NewName ->
-    ensure_pid_table(),
-    repoint_renames(OldName, NewName),
-    ets:insert(beamtalk_class_renames, {OldName, NewName}),
+record_rename(OldName, NewName) ->
+    record_rename(OldName, NewName, renames_leading_to(OldName)).
+
+-doc """
+`record_rename/2` for the records `Leading` (`renames_leading_to/1`, taken by the caller
+before it released `OldName`).
+""".
+-spec record_rename(class_name(), class_name(), [rename_ref()]) -> ok.
+record_rename(OldName, NewName, Leading) when OldName =/= NewName ->
+    ok = move_renames(Leading, OldName, NewName),
+    ets:insert(beamtalk_class_renames, {OldName, NewName, erlang:unique_integer([monotonic])}),
     ok;
-record_rename(Name, Name) ->
+record_rename(Name, Name, _Leading) ->
     ok.
 
 -doc """
@@ -1240,7 +1297,7 @@ holds_name(Name) ->
 -spec rename_target(class_name()) -> {ok, class_name()} | not_found.
 rename_target(Name) ->
     try ets:lookup(beamtalk_class_renames, Name) of
-        [{_, Next}] -> {ok, Next};
+        [{_, Next, _Token}] -> {ok, Next};
         [] -> not_found
     catch
         error:badarg -> not_found

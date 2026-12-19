@@ -2835,6 +2835,114 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
         meck:unload(beamtalk_class_publish)
     end.
 
+%% BT-6486: two renames in flight. `Old -> New` is parked at `publish_class`, just after
+%% it released `Old`. A second class `Other` is renamed to the free `Old` meanwhile, which
+%% writes the record `Other -> Old`. The first rename must not move that record on to `New`:
+%% it moves only the records that led to `Old` when it started (`Earlier -> Old`), and only
+%% while they still do: a class that registers `Earlier` meanwhile ends that record, and the
+%% rename must not write it back.
+bt6486_two_renames_move_only_their_own_records_test() ->
+    Old = 'BT6486RenameOld',
+    New = 'BT6486RenameNew',
+    Other = 'BT6486RenameOther',
+    Earlier = 'BT6486RenameEarlier',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    OtherPid = bt4808_builder_class(Other, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    ok = beamtalk_class_monitor:unwatch(Other),
+    ok = beamtalk_class_registry:record_rename(Earlier, Old),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6486_parked, self()},
+                ?awaitMessage(bt6486_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        Renamer = spawn_link(fun() ->
+            Test ! {bt6486_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        Parked =
+            begin
+                ?awaitMessage({bt6486_parked, P}),
+                P
+            end,
+        %% `Old` is free: the second rename takes it, and writes its record.
+        ?assertEqual({ok, OtherPid}, beamtalk_object_class:rename(Other, Old)),
+        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
+        %% A class registers `Earlier`, which ends the record `Earlier -> Old`.
+        EarlierPid = bt4808_builder_class(Earlier, 'Object'),
+        ok = beamtalk_class_monitor:unwatch(Earlier),
+        Parked ! bt6486_go,
+        ?awaitMessage({bt6486_renamed, Result}),
+        ?assertEqual({ok, Pid}, Result),
+        %% The record of the second rename still leads to the class that holds `Old`.
+        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
+        %% The record the first rename started with stays dropped: it does not come back
+        %% once the class that took `Earlier` is removed.
+        ?assertEqual({ok, Earlier}, beamtalk_class_registry:current_name(Earlier)),
+        ok = gen_server:stop(EarlierPid),
+        ?assertEqual(not_found, beamtalk_class_registry:current_name(Earlier)),
+        _ = Renamer,
+        ok = gen_server:stop(OtherPid),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
+%% BT-6486: a rename moves the record it saw, not one written again for the same name. The
+%% rename `Old -> New` is parked after it released `Old` and took the record `Earlier -> Old`.
+%% A class registers `Earlier` (which ends that record), then is renamed to the free `Old`
+%% (which writes `Earlier -> Old` again). The parked rename must leave the new record alone.
+bt6486_a_rewritten_record_is_not_moved_test() ->
+    Old = 'BT6486AbaOld',
+    New = 'BT6486AbaNew',
+    Earlier = 'BT6486AbaEarlier',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    ok = beamtalk_class_registry:record_rename(Earlier, Old),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6486_aba_parked, self()},
+                ?awaitMessage(bt6486_aba_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        Renamer = spawn_link(fun() ->
+            Test ! {bt6486_aba_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        Parked =
+            begin
+                ?awaitMessage({bt6486_aba_parked, P}),
+                P
+            end,
+        EarlierPid = bt4808_builder_class(Earlier, 'Object'),
+        ok = beamtalk_class_monitor:unwatch(Earlier),
+        ?assertEqual({ok, EarlierPid}, beamtalk_object_class:rename(Earlier, Old)),
+        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Earlier)),
+        Parked ! bt6486_aba_go,
+        ?awaitMessage({bt6486_aba_renamed, Result}),
+        ?assertEqual({ok, Pid}, Result),
+        %% `Earlier` still leads to the class that holds `Old`, not to the one moved to `New`.
+        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Earlier)),
+        _ = Renamer,
+        ok = gen_server:stop(EarlierPid),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
 bt4808_builder_class(Name, Super) ->
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
