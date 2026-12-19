@@ -1409,15 +1409,27 @@ start_restarted_class(ClassName, Module, ClassInfo, Generation) ->
     %% BT-6427: a class being removed is not restarted. The mark is read again
     %% after `start/2` (`stop_if_removed/4`): a removal that began while the
     %% start was running finds the registered name or is seen here.
-    case beamtalk_class_removal:changed_since(ClassName, Generation) of
-        true -> {error, {class_being_removed, ClassName}};
-        false -> start_restarted_class_1(ClassName, Module, ClassInfo, Generation)
+    %% BT-6485: the check and the start run under the class's restart lock, which
+    %% a removal waits for once it has marked the class, so the removal cannot
+    %% return before a restart that missed the mark has registered its name.
+    case
+        beamtalk_class_removal:with_restart_lock(ClassName, fun() ->
+            case beamtalk_class_removal:changed_since(ClassName, Generation) of
+                true -> {error, {class_being_removed, ClassName}};
+                false -> {started, beamtalk_object_class:restart(ClassName, ClassInfo)}
+            end
+        end)
+    of
+        {started, Started} -> start_restarted_class_1(ClassName, Module, Started, Generation);
+        {error, _} = NotStarted -> NotStarted
     end.
 
--spec start_restarted_class_1(class_name(), module(), map(), non_neg_integer()) ->
+-spec start_restarted_class_1(
+    class_name(), module(), {ok, pid()} | {error, term()}, non_neg_integer()
+) ->
     {ok, pid()} | {error, term()}.
-start_restarted_class_1(ClassName, Module, ClassInfo, Generation) ->
-    case beamtalk_object_class:restart(ClassName, ClassInfo) of
+start_restarted_class_1(ClassName, Module, Started, Generation) ->
+    case Started of
         {ok, NewPid} ->
             case stop_if_removed(ClassName, Module, NewPid, Generation) of
                 {error, _} = Removing ->
