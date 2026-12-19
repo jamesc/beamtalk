@@ -948,6 +948,10 @@ find_class_side_method(Selector, StartName, ClassName) ->
     StepFun = fun(AncestorName, _Depth) ->
         case beamtalk_class_metadata:lookup_methods(AncestorName) of
             {ok, AncestorModule, Selectors} ->
+                %% A class that is down is unavailable, not absent (BT-6490): a send that
+                %% reaches it raises the restart-limit error, whether or not it holds the
+                %% selector. A class whose process is only restarting is not down.
+                ok = beamtalk_class_registry:raise_if_down(AncestorName),
                 case lists:member(Selector, Selectors) of
                     true -> {found, {method, AncestorName, AncestorModule}};
                     false -> {next, superclass_from_ets(AncestorName)}
@@ -1565,14 +1569,33 @@ handle_class_method_call(Selector, Args, ClassName, Module, LocalClassMethods) -
             invoke_class_method(Selector, Args, ClassName, ClassName, Module);
         false ->
             %% Not found locally — walk the superclass chain.
-            case find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName) of
+            case find_inherited_or_limit(Selector, ClassName) of
                 {method, DefiningClass, DefiningModule} ->
                     invoke_class_method(
                         Selector, Args, ClassName, DefiningClass, DefiningModule
                     );
                 not_found ->
-                    {error, not_found}
+                    {error, not_found};
+                {down, LimitError} ->
+                    %% A down superclass is unavailable (BT-6490). This runs in the
+                    %% receiving class's own `gen_server`, so the error is a reply: a raise
+                    %% would crash the live subclass and spend its restart slots.
+                    {reply, {error, LimitError}}
             end
+    end.
+
+%% The superclass walk of `handle_class_method_call/5`, with the restart-limit error of a down
+%% ancestor (BT-6490) as a value.
+-spec find_inherited_or_limit(selector(), class_name()) ->
+    class_side_found() | {down, #beamtalk_error{}}.
+find_inherited_or_limit(Selector, ClassName) ->
+    case
+        beamtalk_class_restart_limit:catch_down(fun() ->
+            find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName)
+        end)
+    of
+        {ok, Found} -> Found;
+        {down, _} = Down -> Down
     end.
 
 -doc """

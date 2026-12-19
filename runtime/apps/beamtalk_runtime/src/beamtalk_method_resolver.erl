@@ -201,7 +201,7 @@ resolve_with_hierarchy(ClassPid, Selector) ->
 resolve_by_name(ClassName, _Selector, 0) ->
     class_not_found(ClassName);
 resolve_by_name(ClassName, Selector, Attempts) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
+    case beamtalk_class_registry:ensure_available(ClassName) of
         undefined ->
             class_not_found(ClassName);
         Pid ->
@@ -261,7 +261,8 @@ superclass_pid(ClassPid) ->
         none ->
             none;
         SuperName ->
-            case beamtalk_class_registry:ensure_class(SuperName) of
+            %% A superclass that is down is unavailable, not absent (BT-6490).
+            case beamtalk_class_registry:ensure_available(SuperName) of
                 undefined -> none;
                 SuperPid -> SuperPid
             end

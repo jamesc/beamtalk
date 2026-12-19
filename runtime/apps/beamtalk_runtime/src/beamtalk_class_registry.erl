@@ -55,6 +55,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     get_class_method_return_type/2,
     restart_class/1,
     ensure_class/1,
+    ensure_available/1,
+    raise_if_down/1,
     recover_class/1,
     is_deliberate_stop/1,
     ensure_pid_table/0,
@@ -136,6 +138,46 @@ ensure_class(ClassName) ->
     case recover_class(ClassName) of
         {ok, Pid} -> Pid;
         {error, _} -> undefined
+    end.
+
+-doc """
+`ensure_class/1` for a read or a send that must not treat a class that is down as gone
+(BT-6490). A class whose restart limit is spent has its row and no process: it exists but
+is unavailable (ADR 0162, the registry model). Every read or send that reaches it raises the
+restart-limit error (`beamtalk_class_restart_limit:limit_error/1`, the one `removeFromSystem`
+raises), including a walk up the superclass chain. Answers `undefined` for every other class
+that has no process (not there, a removal or rename in flight, the caller's own class
+process), as `ensure_class/1` does.
+""".
+-spec ensure_available(class_name()) -> pid() | undefined.
+ensure_available(ClassName) ->
+    case recover_class(ClassName) of
+        {ok, Pid} ->
+            Pid;
+        {error, {restart_limit, _, _, _} = Limit} ->
+            beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
+        {error, _} ->
+            undefined
+    end.
+
+-doc """
+Raise the restart-limit error when `ClassName` is down, else `ok` (BT-6490): the class
+has no process and its restart limit is spent. It starts nothing, reads only the registered
+name and the limit's history, and so is safe inside a class process: the class-side
+walk up the superclass chain calls it at every level.
+""".
+-spec raise_if_down(class_name()) -> ok.
+raise_if_down(ClassName) ->
+    case whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            ok;
+        undefined ->
+            case beamtalk_class_restart_limit:check(ClassName) of
+                ok ->
+                    ok;
+                {error, Limit} ->
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit))
+            end
     end.
 
 -doc """
