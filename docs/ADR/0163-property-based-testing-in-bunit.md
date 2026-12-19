@@ -1,0 +1,518 @@
+# ADR 0163: Property-Based Testing in BUnit
+
+## Status
+Proposed (2026-12-19)
+
+Nothing in this ADR is implemented or prototyped. The figures about the library repositories come from a read of their `main` branches on 2026-12-19. The design of the engine is argued from prior art, not measured; phase 0 builds a throwaway and measures it before anything merges.
+
+## Context
+
+### The problem
+
+Beamtalk has property-based testing in two places, and neither reaches code written in Beamtalk:
+
+- **Rust.** `proptest` checks parser and codegen invariants (`crates/beamtalk-core/src/test_helpers.rs`, `proptest_config_default()`: at least 512 cases on a pull request, 10,000 nightly in `fuzz.yml`'s `extended-proptest` job). `cargo-fuzz` runs two coverage-guided targets nightly (`parse_arbitrary`, `compile_pipeline`), and `fuzz-triage.yml` files what they find (ADR 0011).
+- **The Erlang runtime.** ADR 0162 brought in PropEr for model tests of the class registry and the edit executor. PropEr has already found real races (BT-6417, BT-6430 to BT-6433). It is GPL-3.0-or-later and was accepted as an exception to the dependency rule on three conditions (`docs/development/architecture-principles.md` § Licence exception: PropEr): it is in the `test` profile only; only `beamtalk_test_model` calls it; and it never enters a release, a bundle or the default profile.
+
+A Beamtalk library cannot use either. BUnit (`stdlib/src/test_case.bt`, ADR 0014) has example tests only. The libraries written in Beamtalk are where plain properties pay off most: codecs and parsers with a round-trip law, a "never crashes on bad input" law, and a state that two sides must keep in step.
+
+| Library | What a property would check | What it has today |
+|---|---|---|
+| `jamesc/beamtalk-hpack` (about 80 BUnit tests) | `encode` then `decode` is the identity; the encoder's and decoder's dynamic tables stay in step through resizes and evictions | Ten "seeded loops" ported from hpax's StreamData properties (`testIntegersCircularSeeded`, `testEncodeDecodeCircularSeeded`, …): a fixed `rand` seed and 50 to 300 iterations each, with no shrinking. A failure prints the `assert:equals:` mismatch, but not the seed, the iteration or the input. The helpers (`seedRandom:`, `randomBytes:`, `randomName`, `randomHeaders:`, `randomActionHeaders:`) are copied into four test classes |
+| `jamesc/beamtalk-yaml` (24 BUnit tests, 67 EUnit) | `parse: (generate: v)` answers `v` for every `YamlValue`; malformed text answers an error `Result` and never raises | Fixed round-trip examples only; no randomness |
+| `jamesc/beamtalk-mint` (about 155 tests) | `MintHTTP1` parses a response the same way whatever the byte splits; `parseDecimal:`/`parseChunkSize:` agree with printing; HTTP/2 frame parse of serialise | Fixed examples; `MintHTTP1 buffered:` takes the whole input at once |
+| `jamesc/beamtalk-http` (about 328 tests) | Query-string and router laws (`QueryParser parse:`, `HTTPRouter match:path:`). It has no HTTP/1.1 parser of its own: that is buccaneer's (server) and mint's (client) | Fixed examples |
+| `jamesc/beamtalk-buccaneer` (about 900 tests) | `HTTP1Socket` chunked decoding under any split; `H2Frame` and WebSocket `Frame` `deserialize:` of `serialize:` | `test/stress/stress_fuzz.erl`, 148 lines of Erlang: random pipelined requests in random byte splits against four servers, checked byte for byte. It never seeds `rand`, so a failure cannot be replayed. It does not shrink, and it does not print the request bytes |
+
+So each library either has no randomised tests or builds its own, and none of them shrinks. hpack's comment says what the missing piece is: "`Random` exposes no seeder itself, so this one FFI line does what Catalina's fuzz does (`rand:seed(exsss, ...)`)".
+
+### What exists already
+
+- **BUnit.** `TestCase` is a `Value` subclass. Each test runs in its own process with `setUp` and `tearDown`, under a per-test timeout of 30 s (`beamtalk_test_case.erl`, `DEFAULT_TEST_TIMEOUT_MS`), raised per selector by `class testTimeouts -> Dictionary`. Test classes run concurrently unless `class serial` answers `true`. `beamtalk test` takes a path, `-j`, `--quiet`, `--raw-mfa`, `--profile`, `--junit` and `--format json`. It has no seed option, because nothing in BUnit is random.
+- **`Random`** (`stdlib/src/random.bt`, `beamtalk_random.erl`). The class side draws from the process dictionary's `rand` state. `Random seed: n` makes an instance with explicit state, but that state never advances: "calling next on the same instance always returns the same value." Beamtalk code therefore has no reproducible stream of random numbers without the FFI line hpack uses.
+- **ADR 0162's conventions** for the Erlang models:
+  - Each pull-request case is generated from its own fixed seed, so changing one case shifts no other.
+  - The nightly run uses a random seed and prints it first.
+  - A failure is saved as the counterexample, not as the seed (decision 5).
+  - A counterexample becomes an example test before its fix merges (decision 5).
+  - A failure is replayed and classified, never re-run until it goes green (decision 6).
+- **ADR 0159's budgets.** A BUnit test has a 0.5 s budget, which is reported but does not fail the run, and the framework's timeout is the only limit that fails a test. A pull request targets 14 minutes and 78 runner-minutes.
+
+### Constraints
+
+- **The stdlib ships.** `TestCase` is in `stdlib/src` and is in every release, so anything BUnit's property support depends on is in the bundle. That rules out a GPL dependency outright: it would break ADR 0162's third condition, and the exception covers PropEr only "in the `test` profile" behind one module.
+- **The dependency rule.** A permissive licence (Apache-2.0 or MIT compatible), active maintenance and a stated reason, per `architecture-principles.md`.
+- **No image mechanics** (`docs/beamtalk-principles.md` §4). A property must mean the same in the REPL, `beamtalk test`, `beamtalk run` and a release: no hidden global seed, no state left behind in a session.
+- **Reproducibility.** "A failing test must be reproducible by the person who gets it" (ADR 0162). On a pull request that means the same cases every run.
+- **Blocks run in the caller.** A block passed into a class method runs in the calling process (ADR 0153). A property's block runs in the test's process, as an assertion does today.
+
+## Decision
+
+The short form:
+
+1. **Engine:** a native engine in the stdlib, written in Erlang behind Beamtalk classes. Shrinking is integrated, in Hypothesis's style: generators draw from a recorded *choice sequence*, and the shrinker shrinks that sequence and replays it. No third-party library.
+2. **API:** generators are immutable `Generator` values built by a sealed class-side facade, `Gen`. A test states a property with `self forAll: aGenerator check: [:value | ...]`. The case count is set per selector by `class propertyCases`, mirroring `testTimeouts`.
+3. **Seeds:**
+   - On a pull request, generation is fixed: case *i* of a test comes from a seed derived from the run's base seed (0 by default), the class, the selector and *i*.
+   - `beamtalk test --property-seed random` explores, and `--property-cases N` scales.
+   - A failure prints the base seed, the case, the shrunk value and a replay token. The shrunk value becomes an example test before its fix merges (ADR 0162 decision 5).
+4. **Stateful testing:** a command list generated as plain data and folded through the system is in scope now, and hpack's table pilot uses it. A state-machine API (preconditions, symbolic results, parallel runs) is deferred to an amendment, once two pilots have written the pattern by hand.
+5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, comes in phase 4 and is triaged like `fuzz.yml`.
+
+### 1. Engine: native, with shrinking over a choice sequence
+
+**How it works.** A generator does not produce a value directly. It reads from a source of choices, where each choice is a non-negative integer below a bound the generator gives (`draw(n)` answers an integer in `[0, n)`):
+
+- On a fresh case, the source is a seeded PRNG, and every choice is recorded.
+- On a replay, the source is a recorded sequence. A replay that runs off the end of the sequence answers 0.
+
+Generating a value is a deterministic function of its choice sequence. Shrinking therefore needs no knowledge of the value's type. The shrinker edits the sequence and asks one question: does the property still fail on the value this sequence generates? It keeps an edit when the answer is yes and the sequence is smaller in shortlex order (shorter, or the same length and lexicographically smaller). That order is well-founded, so shrinking terminates.
+
+The first version has five passes, repeated until a full round makes no progress or the budget runs out:
+
+1. Delete a block of consecutive choices, in sizes 8, 4, 2, 1.
+2. Set a block to zero.
+3. Minimise one choice by binary search towards 0.
+4. Decrement a choice and delete the choices after it. This is the "shorter list" move.
+5. Sort a block. This handles commuting operations.
+
+These are a subset of the passes in Hypothesis's reducer (MacIver and Donaldson, ECOOP 2020).
+
+**What a generator author must do: the simplest value at choice 0.** Each built-in generator is written so that smaller choices mean simpler values:
+
+- An integer range draws its offset from the lower bound, or a zigzag around 0 when the range contains 0.
+- A list draws a "continue?" flag before each element, so 0 means stop.
+- `oneOf:` takes its first alternative at choice 0.
+- `elements:` takes its first element at choice 0.
+
+A user generator built from these with `map:`, `bind:` and `filter:` gets shrinking for free. That includes `bind:`, where a generator depends on an earlier value. The library's own documentation says so: "the simplest value first" is the one rule for `oneOf:` and `elements:` argument order.
+
+**Why this and not the others** (each is argued in Alternatives Considered):
+
+- *Integrated, not type-directed.* A shrunk value is always one the generator could produce. Under QuickCheck-style shrinking, a shrinker written per type can break a generator's invariant: an even-number generator shrinks to an odd number, and a sorted list to an unsorted one. The usual workarounds are a filter or a newtype.
+- *A choice sequence, not rose trees.* Shrinking works through `bind:` and through any user-written combination with no extra code. A Hedgehog- or StreamData-style tree shrinks a `bind` poorly, because it keeps the first value and then regenerates the second. A choice sequence also reproduces without the seed, the case count or the PRNG: it is a list of small integers. That is ADR 0162 decision 5 ("the unit of reproduction is the counterexample, not the seed") in its cheapest form. Lazy trees would also put a closure at every node of every value. That is cheap in Haskell, but on the BEAM it is allocation that a `Value` class cannot share.
+- *Native, not a library.* There is no permissive, maintained Erlang library to wrap (Prior Art). StreamData is Elixir, and Gleam's `qcheck` would mean vendoring Gleam's standard library into the stdlib (Alternatives).
+
+**Where the code goes.**
+
+| Piece | Location | Notes |
+|---|---|---|
+| Engine: the choice source, generation, the shrinker, the replay token | `runtime/apps/beamtalk_stdlib/src/beamtalk_property.erl` | One module, the only owner of the PRNG state. It uses `rand:seed_s/2` and `rand:uniform_s/2` with explicit state, never the process dictionary. It is the single source for the token format |
+| `Generator` | `stdlib/src/generator.bt`, `sealed typed Value subclass: Generator native: beamtalk_property` | An immutable description of a generator: a built-in tag with arguments, or a `map:`/`bind:`/`filter:` node holding a block. The engine interprets it. User blocks receive plain values and never see the choice source |
+| `Gen` | `stdlib/src/gen.bt`, a sealed class-side facade (`principles.md` §4: "stateless services are sealed class-side facades") | Builds `Generator`s. It has no state |
+| `forAll:check:` and friends | `stdlib/src/test_case.bt` | Thin `self delegate` methods into the engine |
+
+Generating inside Erlang keeps the per-case cost to one interpreter walk plus the user's blocks. It also keeps the PRNG and the choice record out of Beamtalk values entirely: a Beamtalk generator never threads state, because the engine threads it.
+
+The engine is not built on `Random`, and this ADR does not change `Random`. Fixing `Random`'s instance side to advance is a separate question, raised in open question 6.
+
+### 2. API
+
+**The facade.** These are the first version's generators. Each answers a `Generator`, typed `Generator(T)`:
+
+| Message | Values | Simplest (choice 0) |
+|---|---|---|
+| `Gen integer` | Any integer, mostly small; occasionally a large one | `0` |
+| `Gen integerFrom: lo to: hi` | `lo..hi` | `0` if in range, else `lo` |
+| `Gen boolean` | `false`, `true` | `false` |
+| `Gen byte` | `0..255` | `0` |
+| `Gen float` | Finite floats, plus `0.0` and `-0.0`. NaN and the infinities are excluded, as Beamtalk floats cannot hold them | `0.0` |
+| `Gen binary`, `Gen binaryMaxSize: n` | `Binary` | empty |
+| `Gen string`, `Gen stringMaxSize: n` | Valid UTF-8 `String`, weighted to ASCII with some multi-byte graphemes | `""` |
+| `Gen asciiString`, `Gen asciiStringMaxSize: n` | Printable ASCII `String` | `""` |
+| `Gen constant: v` | `v` | `v` |
+| `Gen elements: aList` | One element | the first |
+| `Gen oneOf: aTuple` | A value from one of the generators | the first generator's |
+| `Gen frequency: aTuple` | `{weight, generator}` pairs | the first pair's |
+| `Gen listOf: g`, `Gen listOf: g maxSize: n`, `Gen listOf: g minSize: m maxSize: n` | `List` | the shortest |
+| `Gen tuple: aTuple` | A `Tuple` with one value per generator | each component's simplest |
+| `Gen dictionaryOf: k to: v maxSize: n` | `Dictionary` | empty |
+| `Gen recursive: [:inner \| ...] base: g` | Recursive data, with depth bounded by the engine | `g`'s simplest |
+| `Gen splitsOf: aBinary` | A `List` of `Binary`s whose concatenation is the argument | one piece |
+
+`Generator`'s instance side:
+
+- `map: [:x | ...]`, `bind: [:x | aGenerator]` and `filter: [:x | aBoolean]`. A filter that rejects too often fails the test with a message naming the filter. The limit is 10 rejections per accepted case, as in Hypothesis's health check.
+- `sample: n seed: s` (deterministic) and `sample: n`, for the REPL. `sample:` draws from a fresh random seed and is documented as nondeterministic.
+
+**The property.** These are `TestCase` instance methods:
+
+```beamtalk
+self forAll: aGenerator check: [:value | ...]
+self forAll: g1 and: g2 check: [:a :b | ...]
+self assume: aBoolean     // inside a check block: discard this case, not fail it
+```
+
+A case **fails** when its block:
+
+- raises: a failed `assert:`/`deny:`/`assert:equals:`/`fail:`, a `does_not_understand`, or any other error;
+- or answers `false`.
+
+Any other answer passes. That lets a block end on an assertion or on a plain Boolean.
+
+`skip:` inside a block skips the whole test, as it does today. More than two generators go through `Gen tuple:`. `setUp` and `tearDown` run once per test method, not once per case, as in Hypothesis and ExUnitProperties. A property that spawns an actor in a case stops it in the same case.
+
+**Case counts.** These are per selector, set by an override with the same shape as `testTimeouts`:
+
+```beamtalk
+TestCase subclass: HPACKPropertyTest
+  class propertyCases -> Dictionary => #{#testTablesStayInStep => 300}
+```
+
+The default is 100, matching QuickCheck, Hypothesis and StreamData.
+
+**Example 1: hpack round-trip** (replaces `testEncodeDecodeCircularSeeded` and the copied helpers):
+
+```beamtalk
+// test/hpack_gen.bt: one place for hpack's generators (replaces the four copies)
+sealed Object subclass: HPACKGen
+  class name -> Generator =>
+    Gen oneOf: {
+      Gen elements: #(":method", ":path", "content-type", "x-a"),
+      Gen asciiStringMaxSize: 12}
+  class value -> Generator => Gen binaryMaxSize: 16
+  class action -> Generator => Gen elements: #(#store, #store_name, #no_store, #never_store)
+  class actionHeader -> Generator => Gen tuple: {self action, self name, self value}
+  class block -> Generator => Gen listOf: self actionHeader maxSize: 6
+
+// test/hpack_property_test.bt
+TestCase subclass: HPACKPropertyTest
+
+  testEncodeDecodeRoundTrip =>
+    self forAll: HPACKGen block check: [:headers |
+      enc := HPACK newTable: 4096
+      dec := HPACK newTable: 4096
+      {io, enc} := HPACK encode: headers table: enc
+      {#ok, decoded, dec} := HPACK decode: (Binary fromIolist: io) table: dec
+      self assertHeaders: decoded equals: (self plainHeaders: headers)]
+```
+
+**Example 2: hpack tables stay in step.** This is the stateful pilot of decision 4: a command list as data, folded through both sides.
+
+```beamtalk
+  testTablesStayInStep =>
+    step := Gen frequency: {
+      {4, HPACKGen block map: [:hs | {#block, hs}]},
+      {1, (Gen integerFrom: 0 to: 512) map: [:n | {#resize, n}]}}
+    self forAll: (Gen listOf: step maxSize: 30) check: [:steps |
+      enc := HPACK newTable: 256
+      dec := HPACK newTable: 256
+      steps do: [:s |
+        (s at: 1) =:= #resize
+          ifTrue: [enc := HPACK resize: enc newMax: (s at: 2)]
+          ifFalse: [
+            {io, enc} := HPACK encode: (s at: 2) table: enc
+            {#ok, decoded, dec} := HPACK decode: (Binary fromIolist: io) table: dec
+            self assertHeaders: decoded equals: (self plainHeaders: (s at: 2))
+            self assert: dec entries equals: enc entries]]]
+```
+
+The decoder's entries are compared after each header block, not after a resize. A resize takes effect at the next block, which carries the size update.
+
+**Example 3: yaml round-trip and malformed input.**
+
+```beamtalk
+TestCase subclass: YamlPropertyTest
+
+  scalar => Gen oneOf: {Gen constant: nil, Gen boolean, Gen integer, Gen float, Gen string}
+
+  yamlValue =>
+    Gen recursive: [:inner |
+      Gen oneOf: {
+        Gen listOf: inner maxSize: 4,
+        Gen dictionaryOf: Gen asciiString to: inner maxSize: 4}]
+      base: self scalar
+
+  testGenerateThenParse =>
+    self forAll: self yamlValue check: [:v |
+      self assert: (Yaml parse: (Yaml generate: v)) unwrap equals: v]
+
+  testAnyTextAnswersAResult =>
+    // Raising is the failure; any Result, ok or error, passes.
+    self forAll: Gen string check: [:text | self assert: ((Yaml parse: text) isKindOf: Result)]
+```
+
+The round-trip test is the kind that finds something on its first run, for example a string that YAML reads back as a Boolean or a number. A failure then decides whether `generate:` should quote such strings. That is the point of the test, and it is the "contract undecided" row of ADR 0162 decision 6, applied to a library.
+
+**What a failure prints.** The format is proposed:
+
+```
+HPACKPropertyTest>>testTablesStayInStep FAILED
+  property falsified at case 37 of 100 (base seed 0); shrunk in 58 steps to:
+    #(#(#block, #(#(#store, "x-a", ""))), #(#resize, 0), #(#block, #(#(#store, "x-a", ""))))
+  failure: assert:equals: expected #() but got #(#("x-a", ""))
+  replay: beamtalk test test/hpack_property_test.bt --property-replay "HPACKPropertyTest>>testTablesStayInStep=p1.AwEAAgEC"
+```
+
+The shrunk value is the argument as `printString` shows it. For `forAll:and:check:` it is both arguments. The replay token is the version tag `p1`, then the shrunk choice sequence as base64url varints. `--property-replay` runs that one case, once. If shrinking stops at its budget, the line says "shrinking stopped at its limit" and prints the smallest value found so far.
+
+**The REPL.** A property is run the way a test is today (`HPACKPropertyTest run: #testTablesStayInStep`), with the same seeds. So the REPL, `beamtalk test` and MCP's test tool see the same cases. Generators can be explored directly:
+
+```beamtalk
+(Gen integerFrom: 1 to: 6) sample: 5 seed: 42      // => a List of 5 Integers, the same every time
+((Gen listOf: Gen byte) sample: 20 seed: 1) allSatisfy: [:l | l class =:= List]   // => true
+```
+
+**Misuse.** The errors are `#beamtalk_error{}`:
+
+- `self forAll: 42 check: [...]` raises a `type_error` naming the argument (`forAll:check: expects a Generator, got Integer`).
+- A check block with the wrong arity raises the usual block-arity error.
+- An empty `Gen elements: #()` raises when the generator is built, not at the first case.
+- `(Gen integerFrom: 5 to: 1)` raises when built.
+
+### 3. Seeds, reproducibility and CI
+
+**Derivation.** The seed of case *i* of test `Class>>selector` is a hash of the base seed, the class name, the selector and *i*. The engine expands it into the three-word seed of `rand:seed_s(exsss, ...)`. As in ADR 0162 decision 4, every case stands alone:
+
+- A new test, a reordered class, or a change to one test's generator shifts no other test's cases.
+- Running one test alone (`run:`) generates the same cases as the full run.
+
+**On a pull request,** the base seed is 0 and the case count is the default or `propertyCases`. A pull request therefore runs the same cases every time, and a red property is the change's fault. This is Hypothesis's `derandomize` on CI and ADR 0162's fixed pull-request generation. It is not `proptest`'s default, which draws a fresh seed for each run: see the table below.
+
+**Exploring.** `beamtalk test` gains three flags:
+
+| Flag | Effect |
+|---|---|
+| `--property-seed N\|random` | The base seed. `random` draws one and prints it first (`property base seed: 8412093`). The default is 0 |
+| `--property-cases N` | Overrides every property's count. Use it for a soak |
+| `--property-replay TOKEN` | Runs exactly the one case named by a failure's replay token, once, and runs no other test |
+
+The CLI also reads `BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES`. `main` resolves them once into the run's options (`beamtalk-cli/src/env.rs`, BT-6056), and the runner passes the options to each test process it starts. A REPL `run:` uses the defaults. `--format json` gains the base seed and, for each failing property, `property: {case, shrunk, token, shrinkSteps}`. `--junit` puts the same text in the failure body.
+
+**Budgets.** A property is one BUnit test, under ADR 0159's 0.5 s budget, which is reported, and the 30 s timeout. At 100 cases, the budget allows about 5 ms per case. A slower property lowers its `propertyCases` or makes its cases cheaper; it does not raise its timeout first. Shrinking has its own budget so that it always prints before the timeout fires: it stops after 2,000 property evaluations or 10 s, whichever comes first, and prints what it has. The engine stops by case count, never by time. A time-based stop would make which cases run depend on the machine.
+
+**Nightly soak ("fuzz mode").** The same properties run with `--property-seed random --property-cases 10000`, at most 20 minutes per repository:
+
+- In the main repository, this is a job beside `fuzz.yml`'s `extended-proptest` over `stdlib/test`.
+- In each library repository, it is a scheduled workflow.
+
+The soak is not coverage-guided and does not replace `cargo-fuzz`. A failure prints its token in the log. In the main repository, `ci-triage.yml` reads it as it reads `fuzz.yml`'s output. In a library, the failing run is the report until that repository has a triage workflow.
+
+**From counterexample to test.** This is ADR 0162 decision 5, applied to BUnit. Before a fix merges, the shrunk value becomes an example test in the same class. The example test is the shrunk argument written out as a literal, not the token, because a token depends on the generator's code and a literal does not. The fix's pull request shows the example failing before the fix. The pull-request seed is never changed to make room for a fix. A soak failure is replayed with its token and classified with decision 6's four kinds: runtime bug, contract gap, contract undecided, or model bug, where the model here is the property.
+
+**Against the repository's other property and fuzz tools:**
+
+| | `proptest` (Rust) | `cargo-fuzz` (Rust) | PropEr models (ADR 0162) | BUnit properties (this ADR) |
+|---|---|---|---|---|
+| Tests | Compiler internals: parser, unparse, codegen structure | The compiler binary, for crashes, on raw bytes | The runtime's two concurrent cores, with parallel and fault commands | Beamtalk code: the stdlib and the libraries, as a user sees it |
+| Inputs | Rust strategies over Rust types | Bytes, coverage-guided | Erlang command lists | Beamtalk values, typed generators |
+| Pull request | 512 cases, fresh random seed each run | Not run | 100 sequential cases, fixed seeds | Default 100, fixed seeds |
+| Nightly | 10,000 cases | 5 minutes per target | 20,000 cases, random seed, printed | 10,000 cases, random seed, printed |
+| Unit of reproduction | Seed or regression file | Crash artifact | Saved counterexample term | Replay token, then the example test |
+
+BUnit properties add the language-level law: a semantic property, such as a round-trip, in the same terms and on the same values a library's user writes. They replace none of the other three. The pull-request divergence in the first row is recorded as open question 4.
+
+### 4. Stateful testing
+
+**In scope now: a command list as data.** A generated `List` of commands is folded through the system under test and, where it helps, through a plain model, with an assertion after each step. Example 2 is this pattern. Choice-sequence shrinking shrinks the list with no extra code: pass 1 deletes commands and pass 3 simplifies them. It covers the hpack table, and a differential test of `HPACKContext` (an `Actor`) against the functional `HPACK` API, which hpack's `testMatchesFunctionalApiSeeded` does today.
+
+**Deferred: a state-machine API.** Preconditions on commands, symbolic references to earlier results, a `next_state`/`postcondition` model and parallel runs are left to an amendment. That amendment comes once two pilot repositories have written the data pattern by hand and it is clear which of those features they needed. Parallel, linearizability-checked properties stay with PropEr in the runtime (ADR 0162). A Beamtalk actor's concurrency is a property of the BEAM scheduler that BUnit cannot replay, which is the same reason ADR 0162 keeps its parallel property off the pull request.
+
+### 5. Pilot
+
+hpack goes first:
+
+- It has the most randomised tests to replace (ten seeded loops and four copies of their helpers).
+- Its laws are pure and clear-cut.
+- Its table is the natural first stateful case.
+- It is a dependency of mint and buccaneer, so a bug found there helps three repositories.
+
+The order and gates are under Implementation.
+
+## Prior Art
+
+**QuickCheck** (Haskell, Claessen and Hughes, ICFP 2000; BSD-style). It introduced random properties and shrinking. Shrinking is type-directed: a separate shrink function per type, independent of the generator, so a shrunk value can break the generator's invariant. Quviq's Erlang QuickCheck (commercial) added `eqc_statem` and parallel testing. *Adopted:* the property form and the default of 100 cases. *Not adopted:* type-directed shrinking.
+
+**Hypothesis** (Python, MPL-2.0).
+- Shrinking is integrated through a recorded choice sequence. The reducer is described in MacIver and Donaldson, "Test-Case Reduction via Test-Case Generation" (ECOOP 2020).
+- `max_examples` defaults to 100.
+- Under its `ci` profile, `derandomize` is on, there is no example database, and the failure blob is printed.
+- `@reproduce_failure(version, blob)` replays one case.
+- `RuleBasedStateMachine` provides stateful tests.
+
+*Adopted:* the engine's design, fixed generation on CI, and the replay token, which is our `@reproduce_failure`. *Not adopted:* the example database, a directory of past failures replayed first. It is per-machine state that CI throws away, and the example test of decision 3 does its job in the repository. *Not yet:* `RuleBasedStateMachine` (decision 4).
+
+**Hedgehog** (Haskell, BSD-3-Clause; ports to Scala, F# and R). Shrinking is integrated through rose trees: "shrinks obey invariants by construction". It shares integrated shrinking with this ADR's engine. It differs in representation, and a tree shrinks a monadic bind poorly. *Adopted:* the name `Gen` and the combinator vocabulary.
+
+**PropEr** (Erlang, GPL-3.0-or-later, 1.5.0 on hex). The QuickCheck interface, including `proper_statem` and parallel commands; ADR 0162 uses it. *Not adopted for BUnit*, because of the licence: BUnit ships in the stdlib (see Constraints). **PropCheck** (Elixir) wraps PropEr and inherits its licence.
+
+**Triq** (Erlang, Apache). Its last release is 1.3.0, from 2018-09-19. *Not adopted:* it is unmaintained, as ADR 0162 also found.
+
+**StreamData** (Elixir, Apache-2.0, 1.4.0 in 2026-07, maintained).
+- Each generator carries its own shrink logic, so shrinking is integrated.
+- `check all x <- gen do ... end` (ExUnitProperties).
+- `max_runs` defaults to 100.
+- The seed defaults to ExUnit's seed, so `mix test --seed N` reproduces a run.
+
+It is the closest permissive model on the BEAM. *Adopted:* the idea of seeding from the test runner's seed, though fixed by default here. *Not adopted:* the library itself (Alternatives).
+
+**qcheck** (Gleam, Apache-2.0 and MIT, 1.0.5 in 2026-08). Integrated shrinking, maintained. *Not adopted* (Alternatives).
+
+**Smalltalk.**
+- Pharo has `zeroflag/QuickCheck` on SmalltalkHub, a legacy host. Its API is `For all: generators where: filterBlock check: assertBlock samples: n`. Its licence and maintenance could not be checked: the host answered 503.
+- GNU Smalltalk had `mcandre/quicksmash`, archived in 2024 with no licence.
+- No maintained Smalltalk property library was found, and SUnit example tests remain the practice.
+
+*Adopted:* the `check:` keyword, which reads well in keyword syntax. The receiver is the test (`self forAll:`), not a global `For`, so the property can use the test's own assertions.
+
+**In this repository.**
+- `proptest`, `cargo-fuzz` and ADR 0162 are compared in decision 3's table.
+- The Rust corpus tier (ADR 0111) has the same shape: generated inputs, an invariant, and a slow tier off the pull request. It also has the same rule: a fix is proved over the generated corpus, not over the repro.
+
+## User Impact
+
+**Newcomer.** `forAll:check:` reads as English, and a property is an ordinary test method. A failure prints the smallest input, not a random one. The error for a wrong argument names the expected class. `Gen` is discoverable by tab completion and `Gen methods`, and `sample: 5 seed: 1` shows what a generator makes before it is used.
+
+**Smalltalk developer.** It is SUnit with one more message on `TestCase`. Generators are objects built by sending messages, and a property is a block. Nothing in it is new syntax. Pharo's QuickCheck used the same keyword shape.
+
+**Erlang/BEAM developer.** It works like PropEr or StreamData, without the licence question. A generator is a value that can be built in Beamtalk and passed around. `beamtalk_property` is a plain Erlang module, and an EUnit test in a library's `native/test` can call it directly. It is not a replacement for PropEr's `statem` in the runtime.
+
+**Operator.** Nothing changes at run time. The engine ships in the stdlib beside `TestCase`, about one module, and is never called outside a test.
+
+**Library author** (hpack, yaml, mint, buccaneer):
+- The seeded loops and their copied helpers become one generator class and a few properties.
+- A failure is a short value to paste into an example test.
+- There is a nightly soak to switch on.
+
+**Tooling developer.** No syntax, AST or codegen change. The LSP sees ordinary sends. `Generator(T)` is a generic type, so the type checker can check `map:` and the check block's parameter like any other block.
+
+## Steelman Analysis
+
+The options not taken are argued in their strongest form under Alternatives Considered. This section is about where the cohorts pull against each other.
+
+### Tension points
+
+- **Engine cost against a library's maturity.** The BEAM veteran's strongest case is: "StreamData and qcheck have years of shrinking heuristics; yours has five passes." It is a fair point: Hypothesis's reducer took years. The answer has two parts. Choice-sequence shrinking is good with few passes, because the passes act on one integer list and not on every type. And the passes can grow behind the same API without changing any test. Phase 0's gate is that the shrinker reaches the minimal case on a set of known bugs (Implementation). If it does not, the design is reconsidered before anything merges.
+- **Fixed seeds on a pull request.** The newcomer and the maintainer want a red pull request to be their own change's fault. The language designer wants every run to explore. ADR 0162 settled this for the runtime, and this ADR follows it. Exploring is the nightly soak's job, and `--property-seed random` is one flag away locally.
+- **Stateful now or later.** The Smalltalk purist would like a proper `StateMachine` class from day one. The maintainer would rather not freeze an API before two libraries have used the pattern. Decision 4 takes the maintainer's side and makes the data pattern good enough for the hpack pilot.
+- **`setUp` once per test, not per case.** A newcomer may expect a fresh fixture per case, as each test method gets. Per-case `setUp` would make shrinking slow, since it runs a fixture per evaluation. Hypothesis and StreamData also do it once. The documentation says it plainly, and a property that needs a fresh object builds it inside the block.
+
+## Alternatives Considered
+
+### Wrap PropEr
+
+Expose PropEr's generators and `quickcheck/2` to Beamtalk through a stdlib wrapper. The case for it:
+- PropEr is already a dependency, already trusted by ADR 0162, and has mature shrinking and `statem` (BEAM veteran).
+- One property engine in the repository, not two (maintainer).
+- Its `statem` would give decision 4's deferred API for free (language designer).
+
+Rejected, because it is not available under the rules this repository has set. BUnit is in the stdlib, which ships. A wrapper would put a GPL-3.0-or-later dependency in the default profile and the release bundle, which breaks condition 3 of the exception. It would also call PropEr from a second module, which breaks condition 2. Every library repository would carry PropEr in its test chain too, a decision for each of those repositories and not for this ADR. If the exception were widened, the engine would still be PropEr's type-directed shrinker, which this ADR also argues against.
+
+### Wrap a permissively licensed Erlang library (Triq)
+
+The case for it: Apache-licensed, an Erlang API close to PropEr's, and already supported by OTP's `ct_property_test`. Rejected: its last release is from 2018, and the dependency rule asks for active maintenance. ADR 0162 rejected it for the same reason. No other maintained, permissive Erlang property library was found.
+
+### Use StreamData through Elixir interop
+
+The case for it:
+- Apache-2.0, maintained, integrated shrinking.
+- A large user base (about 40 million downloads).
+- Its seed already follows the test runner's (BEAM veteran, operator).
+
+Rejected for now:
+- It is Elixir. Calling it needs the Elixir runtime in every test node, and ADR 0151's Elixir interop is still Proposed.
+- Its `check all` form is a macro, so Beamtalk would use the `check_all/3` function and rebuild the per-case loop, the seed and the failure output around it anyway.
+- The stdlib would depend on Elixir for one feature.
+
+If ADR 0151 is accepted and Elixir is present in every test environment, this is worth comparing again against phase 0's engine.
+
+### Vendor Gleam's `qcheck`
+
+The case for it: Apache-2.0 and MIT, maintained, integrated shrinking, and compiled to BEAM modules that Beamtalk can call (language designer, BEAM veteran). Rejected:
+- It needs Gleam's standard library alongside it, so vendoring would add two foreign codebases to the stdlib.
+- Its generators are written for Gleam's types (records, `Result`, Gleam lists of a single type), and every combinator would need a Beamtalk translation layer.
+- A fix to it needs the Gleam toolchain.
+
+The engine it would save is about one module.
+
+### Rose trees in a native engine (Hedgehog / StreamData style)
+
+The case for it: a well-known design with good shrinking for `map:` and the built-ins; each generator's shrink is local and easy to test (language designer). Rejected for the choice sequence:
+- It shrinks `bind:` poorly, and `bind:` is how a command list depends on earlier commands (decision 4).
+- A tree node is a closure per value, which costs allocation on the BEAM.
+- A tree's failure reproduces only from the seed and the case, not from a short token.
+
+### Type-directed shrinking (QuickCheck, Pharo QuickCheck)
+
+A generator and a separate shrinker per class, perhaps through a `shrink` message that each value class answers. The case for it: very Smalltalk, because objects shrink themselves; the simplest engine; and a newcomer can read a shrinker (Smalltalk purist). Rejected: a shrunk value can break the generator's invariant (an even number shrinks to an odd one; a valid HPACK header list shrinks to one the encoder rejects), so the user ends up writing filters or custom shrinkers per generator. The choice sequence gives the same result with no per-class code.
+
+### Keep seeded loops, and add a helper that prints the seed
+
+Keep hpack's pattern, but put `seedRandom:` and a `repeat: n seeded: s do: [:i | ...]` helper in `TestCase` that prints the seed and iteration on failure. The case for it: tiny (an afternoon); it fixes buccaneer's and hpack's worst problem, an unreplayable or uninformative failure; it needs no new concepts (newcomer, maintainer). Not chosen as the end state: it has no shrinking, so a failure is still "iteration 73 of a 300-iteration loop" over a header list of random bytes, and every library still writes its own generators. Its useful part, a printed seed and case, is in decision 3.
+
+### A seed that is random on every pull request (`proptest`'s default)
+
+The case for it: more inputs explored for free, and no fixed seed to maintain. Rejected for BUnit for the reason in ADR 0162 decision 4: a pull request would fail on a case unrelated to its diff, and the person least able to classify it would be holding it. The nightly soak explores.
+
+## Consequences
+
+### Positive
+- Beamtalk code gets property tests with shrinking, under the repository's licence, in the language's own terms.
+- A failure is a short value and a replay token, and becomes an example test by ADR 0162's rule.
+- hpack's ten seeded loops and four copies of their helpers become one generator class. buccaneer's unreplayable fuzzer has a replayable, shrinking form available for its pure codecs.
+- The same rules apply in the runtime and in the libraries: fixed seeds on the pull request, random seeds nightly with the seed printed, counterexample to example test, and no re-runs to green.
+- The engine is a candidate for the in-repository runner that ADR 0162 names as its fallback if the PropEr exception is ever reversed.
+
+### Negative
+- An engine to own. The shrinker is the part that is easy to get subtly wrong, and Hypothesis's took years to tune. Phase 0's shrink-quality gate is the check.
+- The "simplest value at choice 0" rule binds every built-in generator. A generator that breaks it still shrinks, but to a value that looks less simple.
+- A replay token depends on the generator's code. After a generator changes, an old token may replay a different value. The example test, not the token, is what is kept.
+- `setUp` runs once per property, not per case, which can surprise someone who expects a fresh fixture.
+- A pull request does not explore. A bug outside the fixed cases is found by the soak, the next morning.
+- `beamtalk test` gains three flags and two environment variables, and the JSON output gains fields. `surface-parity.md` is updated.
+- The libraries can use properties only from the first Beamtalk release that has phases 1 and 2.
+
+### Neutral
+- No syntax, parser, codegen or type-checker change. It is library code in the stdlib.
+- `Random` is unchanged. Whether its instance side should advance is open question 6.
+- `proptest`, `cargo-fuzz` and the PropEr models are unchanged.
+- ADR 0159's budget table and layer table gain no row. A property is a BUnit test.
+
+## Implementation
+
+Each phase ships on its own. `/plan-adr` cuts the issues after acceptance. Effort is S/M/L as in the issue labels.
+
+| # | Phase | Effort | Components | Gate |
+|---|---|---|---|---|
+| 0 | **Throwaway and measure.** The engine with the five passes, the integer, list, `oneOf:`, `map:`, `bind:` and `filter:` generators, and `forAll:check:`, on a branch that does not merge. Port hpack's `testEncodeDecodeCircularSeeded` and plant three bugs in a local copy of hpack (an off-by-one in `evictToSize:`, a dropped pending resize, a Huffman length error). Record the cost per case and the shrunk outputs in an evidence file beside this ADR | M | throwaway | Each planted bug is found within 100 cases at base seed 0, and shrinks to a case a reviewer agrees is minimal. A suite of 10 known shrink targets (for example "a list whose sum exceeds 100" shrinks to `#(101)`; "a sorted list with a duplicate" shrinks to `#(0, 0)`) reaches the target. 100 cases of the hpack round-trip take under 0.5 s |
+| 1 | **Engine and API.** `beamtalk_property.erl`, `Generator`, `Gen` (the table in decision 2), `TestCase>>forAll:check:`, `forAll:and:check:`, `assume:` and `class propertyCases`. The failure format and the token. BUnit tests of the engine, including a guard test that pins the values generated for fixed seeds, so a change to generation fails there first, and the shrink targets from phase 0. `///` examples on every `Gen` message, which run under `just test-stdlib-docs` | L | `runtime/apps/beamtalk_stdlib`, `stdlib/src`, `stdlib/test` | Phase 0's gates, in CI. `just test-stdlib-docs` passes with no new btskip |
+| 2 | **CLI, JSON and docs.** `--property-seed`, `--property-cases` and `--property-replay`, plus the environment variables, resolved through `Env`. The JSON and JUnit fields. A `docs/development/testing-strategy.md` section on BUnit properties. A `docs/beamtalk-language-features.md` § Testing subsection with run examples. A `surface-parity.md` row (REPL `run:`, CLI and MCP see the same cases) | M | `beamtalk-cli`, `beamtalk_test_runner`, docs | Replaying a token from a planted failure reproduces it. A test run twice with the same flags produces identical JSON |
+| 3 | **hpack pilot.** Needs a Beamtalk release with phases 1 and 2. In `beamtalk-hpack`: `HPACKGen`, and the ten seeded loops become properties (integers, strings, add and lookup, the round-trips, the two resize rejections). Add `testTablesStayInStep` and the `HPACKContext` against `HPACK` differential property. Delete the copied helpers | M | `jamesc/beamtalk-hpack` | Every seeded loop it replaces is gone. The phase 0 planted bugs are caught by the new properties. Each failure found becomes an example test before its fix |
+| 4 | **Nightly soak.** In the main repository, a job beside `extended-proptest` (`beamtalk test stdlib/test --property-seed random --property-cases 10000`, a 20-minute step timeout), read by `ci-triage.yml`. In hpack, a scheduled workflow with the same command | S | `fuzz.yml` or `nightly.yml`, hpack's workflows | The soak runs green for ten nights, or its failures are classified |
+| 5 | **More libraries,** one issue each. yaml: the generate/parse round-trip and any-text-answers-a-result. mint: the parse helpers, then split-invariance with `Gen splitsOf:`, which needs a scripted `MintSocket` (a library change, decided there). buccaneer: `H2Frame` and WebSocket `Frame` round-trips, and chunked decoding from `HTTP1Socket withBuffer:`. `stress_fuzz.erl` stays: it is a differential, multi-server load test that a property does not replace. Seeding it and printing its failing bytes is a buccaneer issue, not this ADR's. http: `QueryParser` and `HTTPRouter` laws | M each | the library repositories | Each library's properties run in its CI |
+| 6 | **The state-machine decision,** by amendment to this ADR, after two of phases 3 and 5 have used the command-list pattern | S (decision) | this ADR | The amendment names the features those pilots needed |
+
+**Single sources of truth.**
+- `beamtalk_property` is the only owner of the PRNG state, the choice sequence, the replay token format and the per-case seed derivation.
+- `beamtalk-cli`'s `Env` is the only reader of the two environment variables.
+- `class propertyCases` has the same shape as `class testTimeouts`, and the runner reads both through one helper (`beamtalk_test_case`'s per-selector override lookup), not two copies.
+- The pull-request-fixed, nightly-random rule is stated once, in `testing-strategy.md`, for both ADR 0162 and this ADR.
+- Nothing crosses the Rust and Erlang boundary except the CLI passing the run's options to the runner, which the existing run options already do.
+
+### Open questions
+
+1. **`Gen` or `Generator` for the facade?** `Gen` is short and matches Hedgehog and StreamData. `Generator` is the type. *Recommendation:* `Gen` for the facade, `Generator` for the values.
+2. **Should `forAll:check:` be on `TestCase` only, or also on `Object` for the REPL?** On `TestCase` it uses the test's assertions. *Recommendation:* `TestCase` only. In the REPL, use `run:`.
+3. **`setUp` per test or per case?** *Recommendation:* per test (decision 2), revisited if a pilot needs per-case fixtures. A `forAll:fresh:check:` would be the extension.
+4. **Should `proptest` on a pull request be derandomized to match?** Its fresh seed per run differs from ADR 0162 and this ADR. Out of this ADR's scope. *Recommendation:* a separate issue that sets a fixed `rng_seed` in `proptest_config_default()` and keeps the nightly 10,000 random.
+5. **A coverage-guided soak?** Hypothesis has targeted search, and `cargo-fuzz` is coverage-guided. Not in scope. *Recommendation:* reconsider after six months of soak results.
+6. **Should `Random`'s instance side advance** (answer a value and a new `Random`), so that Beamtalk code has a reproducible stream without FFI? It is not needed by this ADR's engine. *Recommendation:* a separate issue, because it changes a documented behaviour.
+7. **How are library soak failures triaged?** Each library repository's own workflow, or a shared reusable workflow in this repository? *Recommendation:* decided in phase 4 from hpack's first month.
+
+## Migration Path
+
+No user code changes. In the libraries, phases 3 and 5 replace hand-rolled seeded loops with properties in the same pull request that adds them. Each replaced loop's law is kept by a property, and its seed is not kept.
+
+## References
+- Related ADRs: [ADR 0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) (PropEr model tests; decisions 4, 5 and 6 reused), [ADR 0159](0159-how-tests-are-built-split-and-run.md) (budgets, timeouts), [ADR 0014](0014-beamtalk-test-framework.md) (BUnit), [ADR 0011](0011-robustness-testing-layered-fuzzing.md) (fuzzing and proptest), [ADR 0151](0151-elixir-interop-and-mix-backed-packages.md) (Elixir interop), [ADR 0153](0153-remove-class-variables.md) (class methods and their blocks run in the caller), [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md) (corpus tier)
+- Related issues: BT-6417, BT-6430 to BT-6433 (races found by ADR 0162's models), BT-6056 (`Env`), BT-6080 (BUnit per-test timeout)
+- Documentation: `docs/development/testing-strategy.md` (§ Property Testing (Nightly Extended), § Fuzzing, model tests), `docs/development/architecture-principles.md` (dependency rule; PropEr exception), `docs/beamtalk-principles.md` §4
+- Library repositories: `jamesc/beamtalk-hpack` (`test/hpacktest.bt`, `test/hpacktypes_test.bt`), `jamesc/beamtalk-yaml`, `jamesc/beamtalk-http`, `jamesc/beamtalk-mint` (`src/mint_http1.bt`), `jamesc/beamtalk-buccaneer` (`test/stress/stress_fuzz.erl`)
+- Hypothesis: settings and CI profile <https://hypothesis.readthedocs.io/en/latest/reference/api.html>, stateful <https://hypothesis.readthedocs.io/en/latest/stateful.html>, integrated shrinking <https://hypothesis.works/articles/integrated-shrinking/>; MacIver and Donaldson, "Test-Case Reduction via Test-Case Generation: Insights from the Hypothesis Reducer", ECOOP 2020
+- Hedgehog: <https://github.com/hedgehogqa/haskell-hedgehog>
+- QuickCheck: Claessen and Hughes, "QuickCheck: A Lightweight Tool for Random Testing of Haskell Programs", ICFP 2000
+- PropEr: <https://github.com/proper-testing/proper>; PropCheck: <https://hex.pm/packages/propcheck>; Triq: <https://hex.pm/packages/triq>
+- StreamData: <https://hex.pm/packages/stream_data>, <https://stream-data.hexdocs.pm/ExUnitProperties.html>
+- qcheck (Gleam): <https://hex.pm/packages/qcheck>, <https://qcheck.hexdocs.pm/>
+- Pharo QuickCheck: <http://smalltalkhub.com/zeroflag/QuickCheck/>; quicksmash (GNU Smalltalk): <https://github.com/mcandre/quicksmash>
+- Survey: "The sad state of property-based testing libraries" <https://stevana.github.io/the_sad_state_of_property-based_testing_libraries.html>
