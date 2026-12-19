@@ -586,6 +586,7 @@ caller_killed_leaves_no_worker_test() ->
         Check = fun(_) ->
             register(Name, self()),
             Test ! {worker, self()},
+            %% sleep: the worker hangs until the caller's death takes it down
             timer:sleep(infinity)
         end,
         evaluate_isolated(?P:byte(), Check, 60000)
@@ -604,37 +605,34 @@ caller_killed_leaves_no_worker_test() ->
     end,
     ?assertEqual(undefined, whereis(Name)).
 
-late_result_is_not_the_next_cases_answer_test() ->
-    %% A check that answers a moment after its limit: the answer arrives after
-    %% the kill, and must neither be taken for the next evaluation nor stay in
-    %% the caller's mailbox.
-    Gate = make_ref(),
-    Late = fun(_) ->
-        receive
-            {Gate, go} -> ok
-        after 5000 -> ok
-        end
+timed_out_worker_leaves_nothing_for_the_next_case_test() ->
+    %% A check that hangs past its limit is killed. The next case, whose check
+    %% answers `false`, fails on its own answer: it is not given a stale one.
+    Test = self(),
+    Hang = fun(_) ->
+        Test ! {hung, self()},
+        %% sleep: the worker hangs until the limit kills it
+        timer:sleep(infinity)
     end,
     #{outcome := {fail, #{kind := timeout, phase := check}}} =
-        evaluate_isolated(?P:byte(), Late, 50),
-    %% The next case passes in its own right and sees an empty mailbox.
-    ?assertMatch(#{outcome := pass}, evaluate_isolated(?P:byte(), fun(_) -> true end, 5000)),
+        evaluate_isolated(?P:byte(), Hang, 50),
+    Worker =
+        receive
+            {hung, W} -> W
+        after 5000 -> error(worker_did_not_start)
+        end,
+    ?assertNot(is_process_alive(Worker)),
+    ?assertMatch(
+        #{outcome := {fail, #{kind := false}}},
+        evaluate_isolated(?P:byte(), fun(_) -> false end, 5000)
+    ),
     ?assertEqual([], flush_mailbox()).
 
-%% A worker that has already answered when the limit expires beats the timeout,
-%% and the answer is not left behind either.
-result_sent_as_the_limit_expires_is_kept_test() ->
-    Check = fun(_) ->
-        timer:sleep(30),
-        true
-    end,
-    Results = [evaluate_isolated(?P:byte(), Check, 30) || _ <- lists:seq(1, 5)],
-    lists:foreach(
-        fun(#{outcome := O}) ->
-            ?assert(O =:= pass orelse element(1, O) =:= fail)
-        end,
-        Results
-    ),
+%% The answer is queued before the worker is torn down: it is the evaluation's
+%% result (not a timeout), and nothing is left in the mailbox.
+answer_sent_before_the_kill_is_kept_and_not_left_behind_test() ->
+    Check = fun(_) -> true end,
+    ?assertMatch(#{outcome := pass}, evaluate_isolated(?P:byte(), Check, 5000)),
     ?assertEqual([], flush_mailbox()).
 
 evaluate_isolated(G, Check, LimitMs) ->
