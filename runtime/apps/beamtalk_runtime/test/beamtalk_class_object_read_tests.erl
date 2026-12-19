@@ -10,7 +10,7 @@ What a class object answers once the process it holds is gone (BT-6432).
 A class object stands for its class name, not for one process. `classMethods/1`,
 `classLocalMethods/1` and `classIncludesSelector/2` resolve the name with
 `beamtalk_class_registry:ensure_class/1` and answer for whichever class holds the
-name now (`[]` / `false` when none does). They never exit `noproc`, whether the
+name now (`class_not_found` when none does, BT-6466). They never exit `noproc`, whether the
 process crashed or was removed on purpose, and whether or not the monitor has purged
 the pid's reverse-index entry yet.
 
@@ -29,9 +29,9 @@ index, the state that used to exit `noproc`.
 
 class_object_read_test_() ->
     {setup, fun setup/0, fun teardown/1, [
-        {"crashed and removed answers empty", fun crashed_and_removed/0},
+        {"crashed and removed raises class_not_found", fun crashed_and_removed/0},
         {"crashed and redefined answers the new class", fun crashed_and_redefined/0},
-        {"deliberately removed answers empty", fun deliberately_removed/0},
+        {"deliberately removed raises class_not_found", fun deliberately_removed/0},
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
         {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
@@ -112,9 +112,11 @@ metaclass_removed() ->
     Obj = fresh([alpha]),
     Meta = beamtalk_class_object:to_meta(Obj),
     remove(),
-    ?assertEqual([], beamtalk_behaviour_intrinsics:classMethods(Meta)),
-    ?assertEqual([], beamtalk_behaviour_intrinsics:classLocalMethods(Meta)),
-    ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, alpha)),
+    ?assertBtError(class_not_found, beamtalk_behaviour_intrinsics:classMethods(Meta)),
+    ?assertBtError(class_not_found, beamtalk_behaviour_intrinsics:classLocalMethods(Meta)),
+    ?assertBtError(
+        class_not_found, beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, alpha)
+    ),
     clear().
 
 %% `classMethods/1` walks up by name: an ancestor that is gone ends the walk, it does
@@ -452,9 +454,11 @@ rename(Old, New) ->
     ok.
 
 assert_empty(Obj) ->
-    ?assertEqual([], beamtalk_behaviour_intrinsics:classMethods(Obj)),
-    ?assertEqual([], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
-    ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)).
+    ?assertBtError(class_not_found, beamtalk_behaviour_intrinsics:classMethods(Obj)),
+    ?assertBtError(class_not_found, beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
+    ?assertBtError(
+        class_not_found, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)
+    ).
 
 assert_selectors(Obj, Sels) ->
     ?assertEqual(Sels, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
