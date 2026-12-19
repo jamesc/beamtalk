@@ -160,7 +160,7 @@ down_ends_when_the_window_passes_test_() ->
                 beamtalk_test_boot:with_app_env(
                     beamtalk_runtime,
                     class_restart_limit,
-                    #{max => 2, window_ms => 1500},
+                    #{max => 2, window_ms => 3000},
                     fun down_ends_when_the_window_passes/0
                 )
             end)
