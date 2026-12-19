@@ -615,7 +615,7 @@ timed_out_worker_leaves_nothing_for_the_next_case_test() ->
         timer:sleep(infinity)
     end,
     #{outcome := {fail, #{kind := timeout, phase := check}}} =
-        evaluate_isolated(?P:byte(), Hang, 50),
+        evaluate_isolated(?P:byte(), Hang, 500),
     Worker =
         receive
             {hung, W} -> W
@@ -628,9 +628,9 @@ timed_out_worker_leaves_nothing_for_the_next_case_test() ->
     ),
     ?assertEqual([], flush_mailbox()).
 
-%% The answer is queued before the worker is torn down: it is the evaluation's
-%% result (not a timeout), and nothing is left in the mailbox.
-answer_sent_before_the_kill_is_kept_and_not_left_behind_test() ->
+%% A normal pass: the worker's answer is the result, and the teardown leaves
+%% nothing in the mailbox.
+a_passing_evaluation_leaves_an_empty_mailbox_test() ->
     Check = fun(_) -> true end,
     ?assertMatch(#{outcome := pass}, evaluate_isolated(?P:byte(), Check, 5000)),
     ?assertEqual([], flush_mailbox()).
