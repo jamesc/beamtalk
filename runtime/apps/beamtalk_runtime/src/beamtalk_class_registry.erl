@@ -57,6 +57,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     ensure_class/1,
     ensure_available/1,
     raise_if_down/1,
+    raise_if_down/2,
     recover_class/1,
     is_deliberate_stop/1,
     ensure_pid_table/0,
@@ -174,6 +175,11 @@ walk up the superclass chain calls it at every level.
 """.
 -spec raise_if_down(class_name()) -> ok.
 raise_if_down(ClassName) ->
+    raise_if_down(ClassName, undefined).
+
+-doc "`raise_if_down/1` for a send of `Selector` (`undefined`: no send).".
+-spec raise_if_down(class_name(), atom() | undefined) -> ok.
+raise_if_down(ClassName, Selector) ->
     case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             ok;
@@ -181,8 +187,10 @@ raise_if_down(ClassName) ->
             case beamtalk_class_restart_limit:check(ClassName) of
                 ok ->
                     ok;
+                {error, Limit} when Selector =:= undefined ->
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
                 {error, Limit} ->
-                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit))
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector))
             end
     end.
 

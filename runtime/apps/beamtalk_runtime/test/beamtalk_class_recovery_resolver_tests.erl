@@ -270,7 +270,8 @@ recovery_test_() ->
                 receive
                     {sent, Result} -> ?assertMatch({down, #beamtalk_error{}}, Result)
                 after 5000 -> error(timeout)
-                end
+                end,
+                ok = beamtalk_class_registry:forget_class_pids(Caller, ?NAME('SendInsideCaller'))
             end},
         {"the restart-limit tag keeps the details the error carries (BT-6495)", fun() ->
             Limit = {restart_limit, 'Any', 1, 1000},

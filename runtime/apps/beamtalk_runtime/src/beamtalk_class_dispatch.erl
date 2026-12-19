@@ -1246,14 +1246,8 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
         {error, in_class_process} ->
             %% A class process starts nothing, so `recover_class/1` never asked the limit:
             %% ask it, so a down class answers as it does to any other caller.
-            case beamtalk_class_restart_limit:check(ClassName) of
-                {error, Limit} ->
-                    beamtalk_error:raise(
-                        beamtalk_class_restart_limit:limit_error(Limit, Selector)
-                    );
-                ok ->
-                    raise_class_unavailable(ClassName, Selector, in_class_process)
-            end;
+            ok = beamtalk_class_registry:raise_if_down(ClassName, Selector),
+            raise_class_unavailable(ClassName, Selector, in_class_process);
         {error, Reason} when Reason =:= unregistered_alive; Reason =:= killed ->
             %% BT-6495: the class still exists, so `class_not_found` would be wrong.
             raise_class_unavailable(ClassName, Selector, Reason);

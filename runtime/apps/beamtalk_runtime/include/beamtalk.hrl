@@ -90,7 +90,7 @@
 %%   in agreement):
 %%     does_not_understand | arity_mismatch | immutable_value | runtime_error |
 %%     index_out_of_bounds | empty_collection | empty_queue | not_found |
-%%     class_not_found | no_superclass | class_already_exists |
+%%     class_not_found | class_unavailable | no_superclass | class_already_exists |
 %%     selector_not_found | dispatch_error | callback_failed | actor_dead |
 %%     invalid_continuation | invalid_defer | future_not_awaited |
 %%     future_expired |
