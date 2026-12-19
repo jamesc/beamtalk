@@ -116,7 +116,7 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 %% Decision 2: at most two kills of one class per case, under the restart limit of three.
 -define(MAX_KILLS, 2).
 
-%%% ====================================================================
+%%% ===========================================================================
 %%% EUnit
 %%% ===========================================================================
 
@@ -238,7 +238,7 @@ read_until_gone(Read, N) when N < 100000 ->
         class_not_found -> [class_not_found];
         Answer -> [Answer | read_until_gone(Read, N + 1)]
     end.
-=======
+
 %% A define of a class that is down revives it with a fresh restart budget (BT-6471), and a
 %% removal clears the history of a class that is down (BT-6470): either way the next kill is
 %% restarted, not down.
