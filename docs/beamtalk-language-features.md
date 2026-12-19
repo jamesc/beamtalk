@@ -6329,7 +6329,11 @@ method and append a durable ChangeEntry. The keyword form takes the body as a
 **String value** so tools (MCP, LSP, browser editors) don't have to escape
 quotes or multi-line bodies back into source. `tryCompile:source:` installs in
 memory like `compile:source:` but tags the entry as ephemeral — successful
-spikes are promoted by re-calling `compile:source:` with the same body. Every
+spikes are promoted by re-calling `compile:source:` with the same body. The
+side follows the receiver, as with `removeSelector:`: `Counter compile: #sel
+source: "..."` installs an instance-side method and `Counter class compile:
+#sel source: "..."` a class-side one (the ChangeLog entry is tagged class side);
+`tryCompile:source:` follows the same rule (BT-5165). Every
 successful in-memory mutation logs unconditionally, including spikes and
 patches against dependency classes (which are not flushable). The
 audit trail is exhaustive on purpose.

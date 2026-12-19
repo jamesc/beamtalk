@@ -20,8 +20,14 @@
 - **`Exception message` is always a `String`.** No path produces a nil message, so the declared type stays `-> String`; `JsonMapping` no longer nil-checks it behind a `Dynamic` cast (BT-6401).
 - `Uuid`, `DateTime` and `Duration` take `>`, `<=` and `>=` from `Comparable` instead of their own copies. For a wrong-typed argument all three still raise `type_error`, but the message now names `<` ("Argument 1 of '<' on Duration expects Duration, got Integer") (BT-6404). `Comparable`'s derived `>` and `<=` now send `self < other` first, for every `uses: Comparable` class, at the cost of two `<` sends instead of one. A class with the ADR 0116 reflected hooks whose `<` takes only its own kind now raises from its own `<` for `aMoney > 5` and `aMoney <= 5`, where it answered through `lessThanFromNumber:`.
 
+### Tooling
+
+- **MCP `save_method` and `try_method` take an optional `side` (`instance` or `class`),** and `compile:source:` / `tryCompile:source:` sent to a metaclass (`Counter class compile: #sel source: "..."`) install a class-side method (BT-5165, #6676).
+
 ### Runtime
 
+- **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.
+- **Fix: removing a class no longer races a restart or a crash.** `removeFromSystem` tolerates a class that dies between unwatch and stop (BT-6420, #6684); a lazy class recovery no longer revives a class removed while it restarted (BT-6427, #6688, #6689); `update_class/2` recovers a crashed class instead of exiting (BT-6419, #6683).
 - **Fix: a direct FFI call reports the caller's source line in a stack trace (BT-6410, #6672).** An error raised under an inline Erlang call that package builds compile to the direct form (or its run-time guard fallback) left the method's frame without a line; the frame now carries the line of the send.
 
 ## 0.9.0 — 2026-12-17
