@@ -89,9 +89,7 @@ runs longer than the window, so the model does not expire it. The window is exer
 ends, or until it is defined or removed. A `define` of it revives it with a fresh restart
 budget (BT-6471), and a `remove` of it clears the restart history (BT-6470), so both are
 generated for a down class; the model clears `down` and the kill count. `update_class/2` of
-it keeps answering `class_unavailable` (`redefine`). `remove` is the internal teardown
-(`remove_class/1`); `removeFromSystem` of a down class still raises the restart-limit error
-first (BT-6254), so a user cannot reach it that way (BT-6480). `exhaust/1` needs a class that has used none of its budget, so the model
+it keeps answering `class_unavailable` (`redefine`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)
