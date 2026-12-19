@@ -37,6 +37,9 @@ Callers outside the class process call this module directly.
     local_class_method_selectors_safe/1,
     module_safe/1,
     named_selectors/2,
+    lookup_named_selectors/2,
+    named_module/1,
+    named_superclass/1,
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
     read_published/3,
@@ -255,13 +258,47 @@ reader behind `classMethods/1`, `classLocalMethods/1` and `classIncludesSelector
 """.
 -spec named_selectors(instance_selectors | class_selectors, beamtalk_object_class:class_name()) ->
     [beamtalk_object_class:selector()].
-named_selectors(instance_selectors, ClassName) ->
-    unwrap_or_empty(beamtalk_class_metadata:lookup_instance_methods(ClassName));
-named_selectors(class_selectors, ClassName) ->
-    unwrap_or_empty(lookup_class_selectors(ClassName)).
+named_selectors(Kind, ClassName) ->
+    unwrap_or_empty(lookup_named_selectors(Kind, ClassName)).
+
+-doc """
+`named_selectors/2` that tells a missing row (`not_found`) from a row with no selectors
+(`{ok, []}`), for a caller that must not answer empty for a class whose row exists (BT-6468).
+""".
+-spec lookup_named_selectors(
+    instance_selectors | class_selectors, beamtalk_object_class:class_name()
+) -> {ok, [beamtalk_object_class:selector()]} | not_found.
+lookup_named_selectors(instance_selectors, ClassName) ->
+    beamtalk_class_metadata:lookup_instance_methods(ClassName);
+lookup_named_selectors(class_selectors, ClassName) ->
+    lookup_class_selectors(ClassName).
 
 unwrap_or_empty({ok, Selectors}) -> Selectors;
 unwrap_or_empty(not_found) -> [].
+
+-doc """
+The module of the class named `ClassName`, from its row, read by name (BT-6468): no pid
+is involved, so it never exits `noproc`. `undefined` for a class with no module (a
+ClassBuilder class) and for a name with no row.
+""".
+-spec named_module(beamtalk_object_class:class_name()) -> atom().
+named_module(ClassName) ->
+    case beamtalk_class_metadata:lookup_module(ClassName) of
+        {ok, Module} -> Module;
+        not_found -> undefined
+    end.
+
+-doc """
+The superclass of the class named `ClassName`, from its row, read by name (BT-6468):
+never exits `noproc`. `none` for a root class and for a name with no row.
+""".
+-spec named_superclass(beamtalk_object_class:class_name()) ->
+    beamtalk_object_class:class_name() | none.
+named_superclass(ClassName) ->
+    case beamtalk_class_metadata:lookup_superclass(ClassName) of
+        {ok, Super} -> Super;
+        not_found -> none
+    end.
 
 -doc """
 Local instance methods as `selector => MethodInfo`, preferring a message-free read.

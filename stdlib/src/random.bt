@@ -30,6 +30,20 @@
 /// rng := Random seed: 42
 /// rng next                     // => deterministic value
 /// ```
+///
+/// ## Reproducible streams
+/// An instance's `next` and `nextInteger:` never advance it: the same
+/// instance answers the same value every time. For a reproducible *stream*
+/// use the advancing forms `nextAdvancing` and `nextIntegerAdvancing:`.
+/// Each answers a `{value, nextRandom}` Tuple (the convention of
+/// `Queue dequeue`'s `{value, newQueue}`); thread `nextRandom` into the next
+/// draw. Prefer these to `(Erlang rand) seed:` for seeded streams.
+///
+/// ```beamtalk
+/// r1 := (Random seed: 42) nextAdvancing
+/// r2 := (r1 at: 2) nextAdvancing
+/// (r1 at: 1) =:= (r2 at: 1)    // => false
+/// ```
 sealed typed Value subclass: Random native: beamtalk_random
 
   /// Use 'Random seed: integer' for a seeded instance, or 'Random new' for a random seed.
@@ -105,7 +119,8 @@ sealed typed Value subclass: Random native: beamtalk_random
   ///
   /// Note: the instance holds an explicit seed snapshot. Calling `next`
   /// repeatedly on the same instance returns the same value.
-  /// For advancing sequences, use class-side `Random next` (process dictionary).
+  /// For a reproducible advancing sequence use `nextAdvancing`; for a
+  /// shared process-dictionary sequence use class-side `Random next`.
   ///
   /// ## Examples
   /// <!-- btskip: nondeterministic: the result is random -->
@@ -119,7 +134,8 @@ sealed typed Value subclass: Random native: beamtalk_random
   ///
   /// Note: the instance holds an explicit seed snapshot. Calling `nextInteger:`
   /// repeatedly on the same instance returns the same value.
-  /// For advancing sequences, use class-side `Random nextInteger:` (process dictionary).
+  /// For a reproducible advancing sequence use `nextIntegerAdvancing:`; for a
+  /// shared process-dictionary sequence use class-side `Random nextInteger:`.
   ///
   /// ## Examples
   /// <!-- btskip: nondeterministic: the result is random -->
@@ -128,3 +144,37 @@ sealed typed Value subclass: Random native: beamtalk_random
   /// rng nextInteger: 6           // => 1..6
   /// ```
   nextInteger: max :: Integer -> Integer => self delegate
+
+  // === Advancing (Reproducible Stream) ===
+
+  /// Return a `{float, nextRandom}` Tuple: the float for this instance
+  /// together with a new Random holding the advanced generator state.
+  ///
+  /// The receiver is unchanged. Follows the `Queue dequeue` convention of
+  /// answering a result plus the new value-class state. Feeding `nextRandom`
+  /// into the next draw gives a stream that reproduces for a given seed.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// a := (Random seed: 7) nextAdvancing
+  /// b := (Random seed: 7) nextAdvancing
+  /// (a at: 1) =:= (b at: 1)                       // => true
+  /// (a at: 1) =:= ((a at: 2) nextAdvancing at: 1) // => false
+  /// ((a at: 1) >= 0.0) and: [(a at: 1) < 1.0]     // => true
+  /// ```
+  nextAdvancing -> Tuple => self delegate
+
+  /// Return an `{integer, nextRandom}` Tuple: an integer between 1 and max
+  /// for this instance together with a new Random holding the advanced state.
+  ///
+  /// The receiver is unchanged. Raises `type_error` if max is not a positive
+  /// Integer.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// a := (Random seed: 7) nextIntegerAdvancing: 6
+  /// b := (Random seed: 7) nextIntegerAdvancing: 6
+  /// (a at: 1) =:= (b at: 1)                       // => true
+  /// ((a at: 1) >= 1) and: [(a at: 1) <= 6]        // => true
+  /// ```
+  nextIntegerAdvancing: max :: Integer -> Tuple => self delegate
