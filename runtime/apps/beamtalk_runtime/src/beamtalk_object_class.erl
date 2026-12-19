@@ -316,7 +316,7 @@ module, and `OldName`'s rows are dropped with its row): an accepted gap, not a
 silent correctness claim.
 
 The class is resolved and the call retried as `update_class/2` does (BT-6494): a class
-killed between the look-up and the call is restarted or answered `class_not_found`/
+killed or removed between the look-up and the call is restarted or answered `class_not_found`/
 `class_unavailable`, never an exit. A rename that overlaps a kill still has an undefined
 effect (the kill can land inside the move); only the answer is typed.
 
@@ -345,9 +345,15 @@ rename(OldName, NewName) ->
                 {error, {already_registered, NewName}}
         end
     end,
-    %% A rename is not idempotent: only `noproc` proves the call never reached the handler.
-    %% A `killed` mid-handler may have moved the class half way, so it is answered, not retried.
-    call_class(OldName, Request, update_class_attempts(), fun(Reason) -> Reason =:= noproc end).
+    %% A rename is not idempotent: only `noproc` and `normal` prove the call never reached the
+    %% handler (`gen_server:stop` is handled between callbacks). A `killed` or `shutdown` can land
+    %% mid-handler and move the class half way, so those are answered, not retried.
+    call_class(
+        OldName,
+        Request,
+        update_class_attempts(),
+        fun(Reason) -> Reason =:= noproc orelse Reason =:= normal end
+    ).
 
 -define(UPDATE_CLASS_ATTEMPTS, 3).
 
