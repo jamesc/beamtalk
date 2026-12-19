@@ -48,7 +48,9 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
     in_progress/1,
     generation/1,
     changed_since/2,
+    await/1,
     await/2,
+    wait_ms/0,
     ensure_table/0
 ]).
 -export([with_restart_lock/2, await_restarts/1]).
@@ -96,6 +98,16 @@ unmark(ClassName) ->
 wake_waiters(ClassName) ->
     Waiters = ets:take(?WAITERS, ClassName),
     lists:foreach(fun({_, _Pid, Alias}) -> Alias ! {class_removal_done, Alias} end, Waiters).
+
+-doc "The bound of a wait for a removal: `class_removal_wait_ms` of `beamtalk_runtime`, 5000 by default.".
+-spec wait_ms() -> pos_integer().
+wait_ms() ->
+    application:get_env(beamtalk_runtime, class_removal_wait_ms, 5000).
+
+-doc "`await/2` bounded by `wait_ms/0`.".
+-spec await(atom()) -> ok | {error, timeout}.
+await(ClassName) ->
+    await(ClassName, wait_ms()).
 
 -doc """
 Wait until no live process removes `ClassName`, for at most `TimeoutMs`.

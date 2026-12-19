@@ -59,6 +59,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     raise_if_down/1,
     raise_if_down/2,
     recover_class/1,
+    in_class_process/0,
     is_deliberate_stop/1,
     ensure_pid_table/0,
     ensure_pending_errors_table/0,
@@ -199,10 +200,7 @@ ensure_available(ClassName, Wait) ->
             ok = raise_if_down(ClassName),
             undefined;
         {error, {class_being_removed, _}} when Wait =:= wait ->
-            Waited = beamtalk_class_removal:await(
-                ClassName, application:get_env(beamtalk_runtime, class_removal_wait_ms, 5000)
-            ),
-            case Waited of
+            case beamtalk_class_removal:await(ClassName) of
                 ok -> ensure_available(ClassName, no_wait);
                 {error, timeout} -> undefined
             end;

@@ -1262,6 +1262,9 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
             %% BT-6495: the class still exists, so `class_not_found` would be wrong.
             raise_class_unavailable(ClassName, Selector, Reason);
         _NotRestarted ->
+            %% A removal can mark the class between the first check and the resolve
+            %% (BT-6499): the class is gone once the removal returns.
+            ok = require_not_removed(ClassName, Generation, Selector),
             raise_class_gone(ClassName, Selector)
     end.
 
@@ -1303,13 +1306,11 @@ require_not_removed(ClassName, Generation, Selector) ->
 %% stopping it, and the wait would last to the deadline.
 -spec await_removal(class_name()) -> ok.
 await_removal(ClassName) ->
-    case beamtalk_class_registry:class_name_for_pid(self()) of
-        not_found ->
-            _ = beamtalk_class_removal:await(
-                ClassName, application:get_env(beamtalk_runtime, class_removal_wait_ms, 5000)
-            ),
+    case beamtalk_class_registry:in_class_process() of
+        false ->
+            _ = beamtalk_class_removal:await(ClassName),
             ok;
-        _ ->
+        true ->
             ok
     end.
 
