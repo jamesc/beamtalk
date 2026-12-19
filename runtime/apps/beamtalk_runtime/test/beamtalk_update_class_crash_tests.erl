@@ -9,7 +9,8 @@
 BT-6419: `beamtalk_object_class:update_class/2` never exits and answers "no such
 class" only when the class has no row. A class whose process crashed (and is not
 yet restarted) is recovered and updated; a class that dies between the lookup and
-the call, or is removed under the call, is re-resolved.
+the call, or is removed under the call, is re-resolved, and so is one whose restart
+was killed during the lookup (BT-6481).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -106,6 +107,16 @@ update_class_crash_test_() ->
             end),
             _ = first_resolution({ok, Victim}),
             ?assertMatch({ok, _}, beamtalk_object_class:update_class(Name, class_info()))
+        end},
+        %% BT-6481: the restart that `recover_class/1` ran was killed in `init/1` (it
+        %% answers `{error, killed}`); the class went away during the lookup, as it can
+        %% during the call, so it is resolved again rather than answered unavailable.
+        {"a restart killed during the lookup is retried", fun() ->
+            Name = ?NAME('RestartKilled'),
+            _ = crashed_class(Name),
+            Counter = first_resolution({error, killed}),
+            ?assertMatch({ok, _}, beamtalk_object_class:update_class(Name, class_info())),
+            ?assertEqual(2, counters:get(Counter, 1))
         end},
         {"a race with a removal answers class_not_found", fun() ->
             Name = ?NAME('Removed'),

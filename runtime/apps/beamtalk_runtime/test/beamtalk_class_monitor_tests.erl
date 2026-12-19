@@ -321,7 +321,9 @@ watch_dedup_test_() ->
                     %% (and a second restart message) at the same exit; sys:get_state
                     %% is served after the monitor has handled everything already in
                     %% its mailbox, so by here a duplicate would have been counted.
-                    ?assertEqual(0, watch_count('DedupClass')),
+                    %% The one ref left is the restarted process's (BT-6481).
+                    ?assertNot(is_watched(Dummy)),
+                    ?assertEqual(1, watch_count('DedupClass')),
                     ?assertEqual(0, drain_restart_calls('DedupClass'))
                 after
                     meck:unload(beamtalk_class_registry)
@@ -526,6 +528,40 @@ failed_restart_is_retried_test_() ->
                     ok = await_restart_called('RetryClass'),
                     ok = beamtalk_test_wait:sync(MonPid),
                     ?assertEqual(0, drain_restart_calls('RetryClass'))
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)}
+    end}.
+
+%% A restart can answer a process another caller started (a lazy recovery that won the
+%% race), which may still die in `init/1`; that caller does not retry. The monitor
+%% watches the answered process, so its death is restarted like any crash.
+restart_answer_is_watched_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
+        {"the process a restart answers is watched, and its death restarted",
+            timed(fun() ->
+                meck:new(beamtalk_class_registry, [passthrough]),
+                Answered = beamtalk_test_proc:spawn_idle(),
+                Answers = counters:new(1, []),
+                expect_restart_reports_to(self(), fun() ->
+                    counters:add(Answers, 1, 1),
+                    case counters:get(Answers, 1) of
+                        %% Another caller's process: nothing here calls watch/2 for it.
+                        1 -> {ok, Answered};
+                        _ -> fresh_idle_pid()
+                    end
+                end),
+                try
+                    Dummy = beamtalk_test_proc:spawn_idle(),
+                    ok = watch_armed('AnsweredClass', Dummy),
+                    kill_and_wait(Dummy, kill),
+                    ok = await_restart_called('AnsweredClass'),
+                    ok = beamtalk_test_wait:monitored_by(Answered, beamtalk_class_monitor),
+                    kill_and_wait(Answered, kill),
+                    ok = await_restart_called('AnsweredClass'),
+                    ok = beamtalk_test_wait:sync(MonPid),
+                    ?assertEqual(0, drain_restart_calls('AnsweredClass'))
                 after
                     meck:unload(beamtalk_class_registry)
                 end

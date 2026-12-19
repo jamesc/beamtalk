@@ -190,23 +190,6 @@ recovery_test_() ->
             ok = gen_server:stop(Pid),
             ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
         end},
-        {"the shared limit defaults to the monitor's own budget", fun() ->
-            %% White-box: the monitor's default budget is private to its state record.
-            %% `init/1` monitors every live class from its caller, so run it in a
-            %% throwaway process and keep those monitors out of this test's mailbox.
-            Parent = self(),
-            {Pid, Ref} = spawn_monitor(fun() ->
-                {ok, {state, Max, Window, _, _, _}} = beamtalk_class_monitor:init(#{}),
-                Parent ! {budget, self(), {Max, Window}}
-            end),
-            Budget =
-                receive
-                    {budget, Pid, B} -> B;
-                    {'DOWN', Ref, process, Pid, Reason} -> error({init_failed, Reason})
-                after 5000 -> error(timeout)
-                end,
-            ?assertEqual(Budget, beamtalk_class_restart_limit:limit())
-        end},
         {"a class process never restarts a class from inside itself", fun() ->
             Name = ?NAME('Inside'),
             _ = crashed_class(Name),
@@ -408,14 +391,14 @@ restart_limit_test_() ->
             try
                 {ok, P0} = beamtalk_object_class:start(Name, class_info()),
                 ok = beamtalk_test_wait:monitored_by(P0, beamtalk_class_monitor),
-                %% Two crashes are restarted eagerly (the monitor's own budget is 3).
+                %% Two crashes are restarted eagerly.
                 P1 = kill_and_await_restart(Name, P0),
                 P2 = kill_and_await_restart(Name, P1),
-                %% The third is refused by the shared limit, not the monitor's budget.
+                %% The third is refused by the shared limit, the monitor's only one (BT-6481).
                 beamtalk_test_proc:kill_and_wait(P2),
                 Refused = fun
                     (#{level := error, msg := {Fmt, Args}}) when is_list(Fmt) ->
-                        string:find(lists:flatten(io_lib:format(Fmt, Args)), "restart_limit") =/=
+                        string:find(lists:flatten(io_lib:format(Fmt, Args)), "restart limit") =/=
                             nomatch;
                     (_) ->
                         false

@@ -36,7 +36,10 @@ provide.
 A crash is restarted until a restart succeeds or the limit is spent (BT-6481). A
 restart whose new process dies before `start/2` returns (its `init/1` crashed or
 was killed) was never watched, so no `'DOWN'` would ever bring the monitor back
-to it: the monitor tries again at once. Each failed attempt spends a slot of the
+to it: the monitor tries again at once. A restart that another caller won (a lazy
+recovery) answers that caller's process, which may still be starting and may
+yet fail, and that caller does not retry: the monitor watches whatever process
+the restart answers, so its death is restarted like any crash. Each failed attempt spends a slot of the
 limit, so a class whose `init/1` always crashes ends down after `max` attempts,
 as an OTP supervisor gives up at its restart intensity. So once a watched class
 dies abnormally it ends up either live again or down, never dead with restarts
@@ -218,8 +221,7 @@ handle_info({'DOWN', Ref, process, Pid, Reason}, #state{watched = Watched, refs 
                 true ->
                     {noreply, State1};
                 false ->
-                    ok = restart(ClassName, Reason),
-                    {noreply, State1}
+                    {noreply, watch_restarted(ClassName, restart(ClassName, Reason), State1)}
             end
     end;
 handle_info(_Info, State) ->
@@ -257,38 +259,48 @@ is_deliberate_stop(ClassName, noproc) ->
 is_deliberate_stop(_ClassName, Reason) ->
     beamtalk_class_registry:is_deliberate_stop(Reason).
 
+%% BT-6481: watch the process `restart_class/1` answers, whoever started it. A
+%% restart that lost the race to another caller (a lazy recovery) answers that
+%% caller's process, which can still be in `init/1`: its start may yet fail, and
+%% that caller does not retry. Watched, its death sends a 'DOWN' and is restarted
+%% like any crash. A process this monitor started is watched once (`do_watch/3`
+%% keeps one ref per pid), and the `watch/2` its start queued is then a no-op.
+-spec watch_restarted(atom(), {ok, pid()} | done, #state{}) -> #state{}.
+watch_restarted(ClassName, {ok, Pid}, State) -> do_watch(ClassName, Pid, State);
+watch_restarted(_ClassName, done, State) -> State.
+
 %% Restart a class that died abnormally, until a restart succeeds or the restart limit
 %% is spent (BT-6481). `restart_class/1` checks and records the limit, so this keeps
 %% no count of its own. A failed attempt spent a slot (`record/1` runs after every
 %% start that ran), so the retries end at the limit; `Attempts` is the same limit
 %% again, a guard against an answer that spent nothing.
--spec restart(atom(), term()) -> ok.
+-spec restart(atom(), term()) -> {ok, pid()} | done.
 restart(ClassName, Reason) ->
     {Max, _Window} = beamtalk_class_restart_limit:limit(),
     restart(ClassName, Reason, Max).
 
--spec restart(atom(), term(), non_neg_integer()) -> ok.
+-spec restart(atom(), term(), non_neg_integer()) -> {ok, pid()} | done.
 restart(ClassName, Reason, Attempts) ->
     %% restart_class/1 rebuilds from ETS + __beamtalk_meta/0 and logs its own warning
-    %% about dropped hot patches; a successful restart re-enters watch/2 via
-    %% beamtalk_object_class:start/2, so no explicit re-watch here. The catch matters:
+    %% about dropped hot patches; the caller watches the process it answers
+    %% (`watch_restarted/3`). The catch matters:
     %% supervisor:start_child exits (rather than returning an error) while
     %% beamtalk_class_sup is itself dead or restarting, and a monitor crash here would
     %% silently lose every remaining watch.
     try beamtalk_class_registry:restart_class(ClassName) of
-        {ok, _NewPid} ->
-            ok;
+        {ok, NewPid} ->
+            {ok, NewPid};
         {error, {no_module_for_class, _}} ->
             %% Already removed by a lazy-recovery caller that won the removal race.
-            ok;
+            done;
         {error, {class_being_removed, _}} ->
             %% BT-6427: a removal won the race with this restart, which stopped what
             %% it started. A deliberate stop, not a failed restart: no error log.
-            ok;
+            done;
         {error, {module_less_class_removed, _}} ->
             %% BT-4646: a module-less (ClassBuilder) class cannot be restarted;
             %% restart_class/1 removed it and logged the warning.
-            ok;
+            done;
         {error, {restart_limit, _, _, _} = Limit} ->
             %% No restart: the registry dropped the pid without a metadata write,
             %% invalidating pid-dependent cached facts (notably the defining-method
@@ -299,7 +311,8 @@ restart(ClassName, Reason, Attempts) ->
                 "the window passes)",
                 [beamtalk_class_restart_limit:describe(Limit)],
                 #{class => ClassName, reason => Reason}
-            );
+            ),
+            done;
         {error, _RestartReason} when Attempts > 1 ->
             %% The new process died before it was watched (restart_class/1 logged
             %% it): no 'DOWN' will come for it, so try again now.
@@ -312,7 +325,8 @@ restart(ClassName, Reason, Attempts) ->
                 "Eager restart of crashed class '~p' failed: ~p",
                 [ClassName, RestartReason],
                 #{class => ClassName, reason => RestartReason}
-            )
+            ),
+            done
     catch
         ErrClass:CatchReason ->
             beamtalk_class_metadata:flush_derived(),
@@ -320,7 +334,8 @@ restart(ClassName, Reason, Attempts) ->
                 "Eager restart of crashed class '~p' raised ~p:~p",
                 [ClassName, ErrClass, CatchReason],
                 #{class => ClassName, reason => CatchReason}
-            )
+            ),
+            done
     end.
 
 -spec do_unwatch(atom(), #state{}) -> #state{}.

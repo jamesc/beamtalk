@@ -358,9 +358,19 @@ reloads of one class are not ordered.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok -> update_class_resolved(ClassName, ClassInfo, ?UPDATE_CLASS_ATTEMPTS);
+        ok -> update_class_resolved(ClassName, ClassInfo, update_class_attempts());
         {error, _} = Refused -> Refused
     end.
+
+%% BT-6481: a class can die and be restarted at most `Max` times (its restart limit)
+%% before `recover_class/1` answers the restart-limit error, so a caller re-resolving
+%% a class that keeps being killed meets at most `Max + 1` deaths and then a final
+%% answer. The bound covers those plus `?UPDATE_CLASS_ATTEMPTS` for the other races
+%% (a removal or a reload under the call).
+-spec update_class_attempts() -> pos_integer().
+update_class_attempts() ->
+    {Max, _Window} = beamtalk_class_restart_limit:limit(),
+    Max + ?UPDATE_CLASS_ATTEMPTS.
 
 %% BT-6419: resolve through `recover_class/1` (as the read paths do since
 %% BT-6250), so a crashed class that still has its row is restarted and updated.
@@ -394,7 +404,15 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
         {error, not_registered} ->
             {error, {class_not_found, ClassName}};
         {error, Reason} ->
-            {error, {class_unavailable, ClassName, Reason}}
+            case is_gone_reason(Reason) of
+                true ->
+                    %% BT-6481: the restart's own process died before it finished
+                    %% starting (killed in `init/1`, say): the class went away during
+                    %% the lookup, as it can during the call. Resolve again.
+                    update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                false ->
+                    {error, {class_unavailable, ClassName, Reason}}
+            end
     end.
 
 %% `noproc` and `killed` leave the row, so the retry restarts the class; a
