@@ -77,7 +77,7 @@
 //!   non-Boolean receiver (BT-4496);
 //!   or
 //! - it is a one-branch guard, `c ifTrue: [^v]` or `c ifFalse: [^v]`, whose
-//!   `v` has no effects ([`is_effect_free`]), or whose receiver `c` is a
+//!   `v` has no effects ([`is_atomic_operand`]), or whose receiver `c` is a
 //!   comparison on a *declared* parameter ([`Rewriter::is_declared_boolean`],
 //!   BT-4823): its kind guard answers a Boolean while the declaration holds,
 //!   and only a receiver that broke it can reach the helper, so any block
@@ -126,6 +126,7 @@ use beamtalk_core::state_threading_selectors::{
 };
 use ecow::EcoString;
 
+use crate::core_erlang::expr_shape::is_atomic_operand;
 use crate::core_erlang::field_types::{ComparisonKinds, trusted_param_types};
 use crate::core_erlang::generator::CoreErlangGenerator;
 use crate::core_erlang::operators::{
@@ -751,18 +752,6 @@ pub(in crate::core_erlang) fn is_boolean_by_construction(expr: &Expression) -> b
     }
 }
 
-/// Whether evaluating `expr` can have no effect and cannot raise: a literal,
-/// a variable or a field of `self`.
-fn is_effect_free(expr: &Expression) -> bool {
-    match expr {
-        Expression::Literal(..)
-        | Expression::Identifier(..)
-        | Expression::ClassReference { .. } => true,
-        Expression::FieldAccess { receiver, .. } => receiver.is_self(),
-        _ => false,
-    }
-}
-
 /// The two branch slots of a conditional, by the selector of its two-branch
 /// form: (`ifTrue:`, `ifFalse:`) or (`ifNil:`, `ifNotNil:`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -878,7 +867,7 @@ fn helper_guard_sense(
         let Expression::Return { value, .. } = &stmt.expression else {
             return None;
         };
-        if !is_effect_free(value) {
+        if !is_atomic_operand(value) {
             return None;
         }
     }

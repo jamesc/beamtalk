@@ -31,6 +31,7 @@
 //! run at home later, against the live cell, after another message cleared
 //! the slot.
 
+use crate::core_erlang::expr_shape::is_atomic_operand;
 use beamtalk_core::ast::MessageSelector;
 use beamtalk_core::ast::{Expression, ExpressionStatement};
 use beamtalk_core::ast_walker::for_each_child;
@@ -48,18 +49,6 @@ fn assigned_self_field(expr: &Expression) -> Option<&str> {
             receiver, field, ..
         } if receiver.is_self() => Some(field.name.as_str()),
         _ => None,
-    }
-}
-
-/// An operand whose evaluation runs nothing: a literal, a name, a class, or
-/// a field of `self`.
-fn is_atomic(expr: &Expression) -> bool {
-    match expr {
-        Expression::Literal(..)
-        | Expression::Identifier(..)
-        | Expression::ClassReference { .. } => true,
-        Expression::FieldAccess { receiver, .. } => receiver.is_self(),
-        _ => false,
     }
 }
 
@@ -96,7 +85,7 @@ fn statement_effects<'a>(
             ..
         } if !no_user_code(receiver, selector) => {
             sends += 1;
-            opaque |= !(is_atomic(receiver) && arguments.iter().all(is_atomic));
+            opaque |= !(is_atomic_operand(receiver) && arguments.iter().all(is_atomic_operand));
             send_operands = std::iter::once(receiver.as_ref())
                 .chain(arguments)
                 .collect();
