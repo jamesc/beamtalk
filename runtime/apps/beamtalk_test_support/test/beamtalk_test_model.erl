@@ -76,7 +76,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 %% Runs
 -export([check/2, check/3, soak/3, generate/2]).
 %% Parallel runs with the real-time check
--export([run_parallel/2, run_parallel/3, await_return/1]).
+-export([run_parallel/2, run_parallel/3, await_return/1, concurrent/0]).
 %% Seeds (the guard test pins them)
 -export([seed/1, case_size/1, seeds/0, failure_file/3]).
 %% Generator wrappers: a model module calls these, never PropEr.
@@ -618,6 +618,15 @@ await_return(VarNumber) ->
             beamtalk_test_wait:until(fun() -> ets:member(Tab, VarNumber) end),
             ok
     end.
+
+-doc """
+True while a parallel run's results are being judged, false in a sequential case. A
+postcondition that must hold exactly for a sequential case may allow a wider answer here:
+a read that spans several classes is linearizable per step, not a snapshot (BT-6437).
+""".
+-spec concurrent() -> boolean().
+concurrent() ->
+    ets:whereis(?RETURNS) =/= undefined.
 
 %% Same shape as `proper_statem:run_parallel_commands/3`: the prefix, then one process per
 %% branch, then a search for an order that explains the results.

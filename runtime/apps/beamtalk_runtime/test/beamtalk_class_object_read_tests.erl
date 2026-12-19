@@ -24,6 +24,8 @@ index, the state that used to exit `noproc`.
 
 -define(NAME, 'BT6432ReadClass').
 -define(PARENT, 'BT6432ReadParent').
+-define(RENAMED, 'BT6479Renamed').
+-define(RENAMED2, 'BT6479Renamed2').
 
 class_object_read_test_() ->
     {setup, fun setup/0, fun teardown/1, [
@@ -42,7 +44,22 @@ class_object_read_test_() ->
         {"edits on a crashed-and-removed class raise class_not_found",
             fun edit_crashed_and_removed/0},
         {"edits on a deliberately removed class raise class_not_found", fun edit_removed/0},
-        {"edits on a removed-and-redefined class act on the new class", fun edit_redefined/0}
+        {"edits on a removed-and-redefined class act on the new class", fun edit_redefined/0},
+        {"a held object follows a rename: reads", fun renamed_reads/0},
+        {"a held object follows a rename: edits", fun renamed_edits/0},
+        {"a held object follows a chain of renames", fun renamed_twice/0},
+        {"the old name reused after a rename wins (step 1)", fun renamed_old_name_reused/0},
+        {"a class removed after the rename is gone", fun renamed_then_removed/0},
+        {"a rename back lands on the held name", fun renamed_back/0},
+        {"a metaclass object follows a rename", fun renamed_metaclass/0},
+        {"the rename record resolves across processes", fun rename_record_across_processes/0},
+        {"a removed rename target is not resurrected by a later class",
+            fun renamed_removed_reused/0},
+        {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0},
+        {"repointing survives an unrelated class taking the old name",
+            fun repoint_with_unrelated_holder/0},
+        {"a late teardown keeps the records to a live holder",
+            fun late_teardown_keeps_live_holder/0}
     ]}.
 
 setup() ->
@@ -280,6 +297,160 @@ name_and_superclass() ->
     ?assertEqual(nil, beamtalk_behaviour_intrinsics:classSuperclass(Obj)),
     clear().
 
+%% BT-6479: a held class object follows `renameTo:`. Resolution order: the held name, then
+%% the rename record, then `class_not_found`.
+renamed_reads() ->
+    Obj = fresh([alpha, beta]),
+    rename(?NAME, ?RENAMED),
+    ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
+    ?assertEqual(
+        [alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))
+    ),
+    ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classSuperclass(Obj)),
+    ?assertEqual([], beamtalk_behaviour_intrinsics:classFieldNames(Obj)),
+    clear().
+
+renamed_edits() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    %% The edits reach the renamed class: its own error, never `class_not_found`.
+    ?assertBtError(
+        selector_not_found,
+        ?RENAMED,
+        beamtalk_class_refactor:classRemoveSelector(Obj, nosuch, {<<"t">>, human})
+    ),
+    ?assertBtError(
+        selector_not_found,
+        ?RENAMED,
+        beamtalk_selector_refactor:classRenameSelector(Obj, nosuch, other, {<<"t">>, human})
+    ),
+    %% Past the class lookup, with no workspace in this unit test: it names the renamed class.
+    ?assertBtError(
+        no_workspace,
+        ?RENAMED,
+        beamtalk_class_refactor:classCompileSource(Obj, alpha, <<"alpha => 1">>)
+    ),
+    ?assertBtError(
+        no_workspace,
+        ?RENAMED,
+        beamtalk_class_refactor:classRenameTo(Obj, 'BT6479Other')
+    ),
+    clear().
+
+renamed_twice() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    rename(?RENAMED, ?RENAMED2),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual([alpha], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
+    clear().
+
+%% A different class defined under the old name wins: a class object stands for its name.
+renamed_old_name_reused() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    define([gamma]),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    assert_selectors(Obj, [gamma]),
+    %% and when that class goes, the stale record does not resurrect the renamed one
+    remove(),
+    assert_empty(Obj),
+    clear().
+
+renamed_then_removed() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    remove(?RENAMED),
+    assert_empty(Obj),
+    assert_edits_raise_class_not_found(Obj),
+    clear().
+
+%% `A renameTo: #B`, `B` removed, then an unrelated `B` defined: the old object stays gone.
+renamed_removed_reused() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    remove(?RENAMED),
+    ok = define(?RENAMED, none, [gamma]),
+    assert_empty(Obj),
+    assert_edits_raise_class_not_found(Obj),
+    clear().
+
+%% `A -> B -> C` with `B` removed: `A` still reaches `C`.
+renamed_chain_middle_removed() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    rename(?RENAMED, ?RENAMED2),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    ok = define(?RENAMED, none, [gamma]),
+    remove(?RENAMED),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    clear().
+
+%% A caller-side teardown of a dead class can run after another class took the name: the
+%% records that lead to the live holder stay.
+late_teardown_keeps_live_holder() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    ok = beamtalk_class_registry:forget_dead_incarnations(?RENAMED),
+    ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
+    clear().
+
+%% `Obj` holds `A`; `A -> B`; an unrelated `B` is defined while `B` is renamed to `C`: the
+%% earlier record still moves on to `C`, and `Obj` reaches `C`, not the unrelated `B`.
+repoint_with_unrelated_holder() ->
+    Obj = fresh([alpha]),
+    remove(),
+    ok = beamtalk_class_registry:record_rename(?NAME, ?RENAMED),
+    ok = define(?RENAMED, none, [gamma]),
+    ok = define(?RENAMED2, none, [alpha]),
+    ok = beamtalk_class_registry:repoint_renames(?RENAMED, ?RENAMED2),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual([alpha], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
+    clear().
+
+renamed_back() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    rename(?RENAMED, ?NAME),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    assert_selectors_alpha(Obj),
+    clear().
+
+renamed_metaclass() ->
+    Obj = fresh([alpha]),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    rename(?NAME, ?RENAMED),
+    ?assertBtError(
+        selector_not_found,
+        ?RENAMED,
+        beamtalk_class_refactor:classRemoveSelector(Meta, nosuch, {<<"t">>, human})
+    ),
+    clear().
+
+%% `renameTo:` of an ordinary class installs the class under the new name with a new process
+%% and stops the old one. This covers the resolution over such a pair, with the record written
+%% by hand; the write in `install_class_rename/3` is covered by the workspace rename tests.
+rename_record_across_processes() ->
+    Obj = fresh([alpha]),
+    ok = define(?RENAMED, none, [alpha]),
+    remove(),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    assert_empty(Obj),
+    ok = beamtalk_class_registry:record_rename(?NAME, ?RENAMED),
+    ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual([alpha], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
+    clear().
+
+assert_selectors_alpha(Obj) ->
+    ?assertEqual([alpha], lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))).
+
+rename(Old, New) ->
+    {ok, _} = beamtalk_object_class:rename(Old, New),
+    ok.
+
 assert_empty(Obj) ->
     ?assertEqual([], beamtalk_behaviour_intrinsics:classMethods(Obj)),
     ?assertEqual([], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
@@ -344,6 +515,6 @@ clear() ->
             end,
             beamtalk_class_restart_limit:forget(Name)
         end
-     || Name <- [?NAME, ?PARENT]
+     || Name <- [?NAME, ?PARENT, ?RENAMED, ?RENAMED2]
     ],
     ok.

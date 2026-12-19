@@ -64,6 +64,9 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     forget_class_pids/2,
     forget_dead_incarnations/1,
     rename_class_pids/2,
+    record_rename/2,
+    repoint_renames/2,
+    current_name/1,
     loaded_class_entries/0,
     meta_backing_module/1,
     ensure_static_call_keys_table/0,
@@ -930,6 +933,9 @@ Uses {heir, ...} to prevent table loss when owner dies.
 ensure_pid_table() ->
     beamtalk_ets_heir:ensure_shared_table(beamtalk_class_pids, [
         set, public, named_table, {read_concurrency, true}
+    ]),
+    beamtalk_ets_heir:ensure_shared_table(beamtalk_class_renames, [
+        set, public, named_table, {read_concurrency, true}
     ]).
 
 -doc """
@@ -941,6 +947,10 @@ Called from `beamtalk_object_class:init/1` after the class process starts.
 record_class_pid(Pid, ClassName) ->
     ensure_pid_table(),
     ets:insert(beamtalk_class_pids, {Pid, ClassName}),
+    %% A class now holds the name, so a rename away from it is history: the name stands
+    %% for this class (step 1 of `current_name/1`), and a record left behind would
+    %% resurrect the renamed class once this one is removed.
+    ets:delete(beamtalk_class_renames, ClassName),
     ok.
 
 -doc """
@@ -1025,6 +1035,7 @@ replacement process already recorded under the same name is not clobbered
 forget_class_pids(Pid, ClassName) ->
     try
         ets:delete(beamtalk_class_pids, Pid),
+        forget_renames_to(ClassName),
         forget_dead_class_pids(ClassName)
     catch
         error:badarg -> ok
@@ -1059,8 +1070,30 @@ replacement process are never touched.
 """.
 -spec forget_dead_incarnations(class_name()) -> ok.
 forget_dead_incarnations(ClassName) ->
+    forget_renames_to(ClassName),
     forget_dead_class_pids(ClassName),
     ok.
+
+%% A class removed on purpose is gone (BT-6479): the rename records that lead to its name go
+%% with it, so a later, unrelated class under that name is not what an old class object
+%% resolves to. A rename repoints earlier records first (`record_rename/2`), so removing the
+%% old process of an ordinary rename drops nothing a chain still needs.
+-spec forget_renames_to(class_name()) -> ok.
+forget_renames_to(ClassName) ->
+    %% Skipped while another live process holds the name: a caller-side teardown can run after a
+    %% class was renamed to `ClassName` (or defined under it), and the records that now lead
+    %% to that live class must stay. The dying class's own process (`self()`) does not count.
+    case whereis_class(ClassName) of
+        Holder when is_pid(Holder), Holder =/= self() ->
+            ok;
+        _ ->
+            try
+                true = ets:match_delete(beamtalk_class_renames, {'_', ClassName}),
+                ok
+            catch
+                error:badarg -> ok
+            end
+    end.
 
 -doc """
 Move the dead local reverse-index rows naming `OldName` to `NewName`, for a
@@ -1084,6 +1117,91 @@ rename_class_pids(OldName, NewName) ->
         ok
     catch
         error:badarg -> ok
+    end.
+
+-doc """
+Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
+removal (`forget_renames_to/1`). Part of `record_rename/2`; an in-place rename whose old
+name another class has taken since calls only this (BT-6479).
+""".
+-spec repoint_renames(class_name(), class_name()) -> ok.
+repoint_renames(OldName, NewName) ->
+    ensure_pid_table(),
+    _ = [
+        ets:insert(beamtalk_class_renames, {Earlier, NewName})
+     || [Earlier] <- ets:match(beamtalk_class_renames, {'$1', OldName})
+    ],
+    ok.
+
+-doc """
+Record that the class named `OldName` is now named `NewName` (BT-6479), keyed by the
+old name so a class object that holds `OldName` can follow the rename. Written by both
+renames, in place (`beamtalk_object_class` `rename_class`) and by a new process
+(`beamtalk_class_refactor:classRenameTo/3`). Dropped when a class registers `OldName`
+again (`record_class_pid/2`).
+""".
+-spec record_rename(class_name(), class_name()) -> ok.
+record_rename(OldName, NewName) when OldName =/= NewName ->
+    ensure_pid_table(),
+    repoint_renames(OldName, NewName),
+    ets:insert(beamtalk_class_renames, {OldName, NewName}),
+    ok;
+record_rename(Name, Name) ->
+    ok.
+
+-doc """
+The name a class object that holds `HeldName` stands for now (BT-6479), or `not_found`.
+
+A class object stands for its name, and follows a rename:
+
+1. a class holds `HeldName` (a registered process, or a row not yet unregistered by an
+   in-flight rename): `HeldName`. A different class defined under the old name after a
+   rename wins here;
+2. else the rename record leads from `HeldName` to the class's current name (a chain of
+   renames is followed; the end must hold a class);
+3. else `not_found`, which a read answers empty and an edit raises as `class_not_found`.
+
+Read-only and by name: no pid of the class object is consulted.
+""".
+-spec current_name(class_name()) -> {ok, class_name()} | not_found.
+current_name(HeldName) ->
+    follow_rename(HeldName, HeldName, 0).
+
+%% How many renames `current_name/1` follows before it gives up.
+-define(MAX_RENAME_HOPS, 64).
+
+-spec follow_rename(class_name(), class_name(), non_neg_integer()) ->
+    {ok, class_name()} | not_found.
+follow_rename(Name, _Held, Depth) when Depth > ?MAX_RENAME_HOPS ->
+    %% A cycle cannot be recorded (`record_class_pid/2` drops the record of a name a
+    %% class takes), so this is a backstop, not a path.
+    ?LOG_WARNING("Rename record chain too long", #{
+        class => Name, domain => [beamtalk, runtime]
+    }),
+    not_found;
+follow_rename(Name, Held, Depth) ->
+    case holds_name(Name) of
+        true ->
+            {ok, Name};
+        false ->
+            case rename_target(Name) of
+                {ok, Next} when Next =/= Held -> follow_rename(Next, Held, Depth + 1);
+                _ -> not_found
+            end
+    end.
+
+-spec holds_name(class_name()) -> boolean().
+holds_name(Name) ->
+    is_pid(whereis_class(Name)) orelse
+        beamtalk_class_metadata:lookup_owner(Name) =/= not_found.
+
+-spec rename_target(class_name()) -> {ok, class_name()} | not_found.
+rename_target(Name) ->
+    try ets:lookup(beamtalk_class_renames, Name) of
+        [{_, Next}] -> {ok, Next};
+        [] -> not_found
+    catch
+        error:badarg -> not_found
     end.
 
 %%====================================================================
