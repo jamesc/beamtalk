@@ -296,7 +296,7 @@ restart_killed_in_init_test_() ->
     {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"a restart killed in init/1 is tried again, and the class comes back",
-                {timeout, 30, fun restart_killed_in_init/0}}
+                fun restart_killed_in_init/0}
         ]
     end}.
 
@@ -320,7 +320,7 @@ restart_killed_in_init() ->
         %% The monitor handles the 'DOWN' in one step, retries included.
         ?assertEqual(
             ok,
-            beamtalk_test_wait:until(fun() -> counters:get(Kills, 1) =:= 1 end)
+            beamtalk_test_wait:until(fun() -> counters:get(Kills, 1) =:= 1 end, 3000)
         ),
         ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
         NewPid = beamtalk_class_registry:whereis_class(Name),
