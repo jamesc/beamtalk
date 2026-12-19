@@ -1291,3 +1291,108 @@ kill_after_row(Kills) ->
                 meck:passthrough([N, X])
         end
     end).
+
+%%====================================================================
+%% start_or_update/2 meets a removal in flight (BT-6444)
+%%====================================================================
+
+%% A removal that has set its mark and stopped the class, but has not unmarked yet,
+%% parked in a process of its own until `release/1`. `update_class/2` is made to meet
+%% it: its first call lets the removal run to the parked point, then answers as usual.
+meet_removal_in_flight(Name) ->
+    Remover = spawn_link(fun() ->
+        Caller =
+            receive
+                {go, From} -> From
+            end,
+        ok = beamtalk_class_removal:mark(Name),
+        ok = beamtalk_class_monitor:unwatch(Name),
+        %% The class process is gone and its row is not: what `update_class/2` recovers.
+        ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
+        Caller ! {parked, self()},
+        receive
+            release -> ok
+        end,
+        ok = beamtalk_class_removal:unmark(Name)
+    end),
+    Counter = counters:new(1, []),
+    ok = meck:new(beamtalk_object_class, [passthrough]),
+    ok = meck:expect(beamtalk_object_class, update_class, fun(N, I) ->
+        case counters:get(Counter, 1) of
+            0 ->
+                counters:add(Counter, 1, 1),
+                Remover ! {go, self()},
+                receive
+                    {parked, Remover} -> ok
+                end;
+            _ ->
+                ok
+        end,
+        meck:passthrough([N, I])
+    end),
+    Remover.
+
+removal_in_flight_test_() ->
+    %% A class with a backing module is recovered from its row (a class without one is
+    %% removed by `restart_class/1`, which is the BT-6430 answer).
+    Mod = bt6444_backed_class,
+    Info = #{
+        superclass => none, instance_methods => #{}, class_methods => #{}, module => Mod
+    },
+    Setup = fun() ->
+        _ = setup(),
+        beamtalk_test_module:meta_module(Mod, #{
+            module_abi => beamtalk_module_abi:abi(),
+            superclass => nil,
+            fields => [],
+            method_info => #{}
+        })
+    end,
+    Cleanup = fun(_) ->
+        catch meck:unload(beamtalk_object_class),
+        beamtalk_test_module:unload(Mod)
+    end,
+    {foreach, fun() -> ok end, fun(_) -> ok end, [
+        {"a reload that meets a removal in flight waits for it, then defines",
+            {setup, Setup, Cleanup, fun() ->
+                Name = 'BT6444WaitsForRemoval',
+                {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
+                Remover = meet_removal_in_flight(Name),
+                Test = self(),
+                Define = spawn_link(fun() ->
+                    Test ! {defined, beamtalk_class_builder:start_or_update(Name, Info)}
+                end),
+                %% The define is waiting: it registered with the removal's waiters.
+                beamtalk_test_wait:until(fun() ->
+                    ets:whereis(beamtalk_class_removal_waiters) =/= undefined andalso
+                        [W || {_, W, _} <- ets:lookup(beamtalk_class_removal_waiters, Name)] =:=
+                            [Define]
+                end),
+                Remover ! release,
+                receive
+                    {defined, Answer} -> ?assertMatch({ok, P} when is_pid(P), Answer)
+                after 5000 -> error(define_never_answered)
+                end,
+                ?assert(is_pid(beamtalk_class_registry:whereis_class(Name))),
+                teardown([Name])
+            end}},
+        {"a removal that outlasts the deadline: a typed error and no effect",
+            {setup, Setup, Cleanup, fun() ->
+                Name = 'BT6444StuckRemoval',
+                {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
+                Remover = meet_removal_in_flight(Name),
+                Answer = beamtalk_test_boot:with_app_env(
+                    beamtalk_runtime,
+                    class_removal_wait_ms,
+                    100,
+                    fun() -> beamtalk_class_builder:start_or_update(Name, Info) end
+                ),
+                ?assertEqual(
+                    {error, update_class, {class_unavailable, Name, {removal_stuck, Name}}},
+                    Answer
+                ),
+                ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+                Remover ! release,
+                _ = beamtalk_object_class_teardown:remove_dead_class_registration(Name, Name)
+            end}}
+    ]}.

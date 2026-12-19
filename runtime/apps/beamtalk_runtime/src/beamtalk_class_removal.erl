@@ -27,9 +27,18 @@ good. The marks live in a shared ETS table (the callers are arbitrary
 processes); the row is `{ClassName, Generation, Remover | none}`.
 """.
 
--export([mark/1, unmark/1, in_progress/1, generation/1, changed_since/2, ensure_table/0]).
+-export([
+    mark/1,
+    unmark/1,
+    in_progress/1,
+    generation/1,
+    changed_since/2,
+    await/2,
+    ensure_table/0
+]).
 
 -define(TABLE, beamtalk_class_removals).
+-define(WAITERS, beamtalk_class_removal_waiters).
 
 -doc "Mark `ClassName` as being removed by the calling process and bump its generation.".
 -spec mark(atom()) -> ok.
@@ -46,20 +55,85 @@ unmark(ClassName) ->
         _ = ets:select_replace(?TABLE, [
             {{ClassName, '$1', self()}, [], [{{{element, 1, '$_'}, '$1', none}}]}
         ]),
+        wake_waiters(ClassName)
+    catch
+        error:badarg -> ok
+    end.
+
+%% Tell every `await/2` caller on `ClassName` that no removal holds the mark now.
+-spec wake_waiters(atom()) -> ok.
+wake_waiters(ClassName) ->
+    Waiters = ets:take(?WAITERS, ClassName),
+    lists:foreach(fun({_, Pid, Ref}) -> Pid ! {class_removal_done, Ref} end, Waiters).
+
+-doc """
+Wait until no live process removes `ClassName`, for at most `TimeoutMs`.
+
+Answers `ok` at once when no removal is in progress, `ok` when the removal
+unmarks the class (or its process dies), and `{error, timeout}` when the removal
+is still running at the deadline. It does not poll: the caller registers as a
+waiter, and `unmark/1` wakes it; the remover's death is watched with a monitor.
+""".
+-spec await(atom(), timeout()) -> ok | {error, timeout}.
+await(ClassName, TimeoutMs) ->
+    case remover(ClassName) of
+        none ->
+            ok;
+        Remover ->
+            ok = ensure_table(),
+            Ref = erlang:monitor(process, Remover),
+            Tag = make_ref(),
+            true = ets:insert(?WAITERS, {ClassName, self(), Tag}),
+            %% The mark may have been cleared between the look-up and the registration.
+            Result =
+                case remover(ClassName) of
+                    none ->
+                        ok;
+                    _ ->
+                        receive
+                            {class_removal_done, Tag} -> ok;
+                            {'DOWN', Ref, process, _, _} -> ok
+                        after TimeoutMs -> {error, timeout}
+                        end
+                end,
+            true = erlang:demonitor(Ref, [flush]),
+            forget_waiter(ClassName, Tag),
+            receive
+                {class_removal_done, Tag} -> ok
+            after 0 -> ok
+            end,
+            Result
+    end.
+
+%% The waiters table can be gone by now when the remover that created it (a runtime
+%% started without the app, as in tests) has exited: nothing is left to forget then.
+-spec forget_waiter(atom(), reference()) -> ok.
+forget_waiter(ClassName, Tag) ->
+    try
+        true = ets:delete_object(?WAITERS, {ClassName, self(), Tag}),
         ok
     catch
         error:badarg -> ok
     end.
 
+-spec remover(atom()) -> pid() | none.
+remover(ClassName) ->
+    try ets:lookup(?TABLE, ClassName) of
+        [{_, _, Pid}] when is_pid(Pid) ->
+            case is_process_alive(Pid) of
+                true -> Pid;
+                false -> none
+            end;
+        _ ->
+            none
+    catch
+        error:badarg -> none
+    end.
+
 -doc "Whether a live process is removing `ClassName`.".
 -spec in_progress(atom()) -> boolean().
 in_progress(ClassName) ->
-    try ets:lookup(?TABLE, ClassName) of
-        [{_, _, Pid}] when is_pid(Pid) -> is_process_alive(Pid);
-        _ -> false
-    catch
-        error:badarg -> false
-    end.
+    remover(ClassName) =/= none.
 
 -doc "How many removals of `ClassName` have started (0 when none).".
 -spec generation(atom()) -> non_neg_integer().
@@ -85,9 +159,12 @@ started without the app (tests).
 """.
 -spec ensure_table() -> ok.
 ensure_table() ->
-    case ets:whereis(?TABLE) of
-        undefined ->
-            beamtalk_ets_heir:ensure_shared_table(?TABLE, [set, public, named_table]);
-        _ ->
-            ok
+    ok = ensure_shared(?TABLE, [set, public, named_table]),
+    ensure_shared(?WAITERS, [bag, public, named_table]).
+
+-spec ensure_shared(atom(), list()) -> ok.
+ensure_shared(Table, Opts) ->
+    case ets:whereis(Table) of
+        undefined -> beamtalk_ets_heir:ensure_shared_table(Table, Opts);
+        _ -> ok
     end.

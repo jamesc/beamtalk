@@ -219,9 +219,7 @@ do_start(ClassName, ClassInfo, Cleanup) ->
             %% row, so the error answer means "no class". A class that registered under
             %% the name meanwhile (a restart from its module) is live, and the caller
             %% sees `already_started`, so a reload applies its ClassInfo with `update_class/2`.
-            drop_failed_start_row(Cleanup, ClassName, RowBefore, Failed);
-        Other ->
-            Other
+            drop_failed_start_row(Cleanup, ClassName, RowBefore, Failed)
     end.
 
 %% The row a failed start left behind: its owner is the dead process that published it.
