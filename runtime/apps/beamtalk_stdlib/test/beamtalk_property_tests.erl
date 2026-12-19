@@ -1127,3 +1127,23 @@ isolated_hung_generation_is_marked_test() ->
     #{result := failed, shrunk := #{outcome := {fail, Failure}}} =
         ?P:check(G, fun(_) -> true end, #{case_limit_ms => 50, max_evaluations => 2}),
     ?assertMatch(#{kind := timeout, phase := generate}, Failure).
+
+%% A check that always hangs, over a generator that hangs on the zero choice:
+%% shrinking must not accept the generation hang in place of the check hang.
+shrink_keeps_a_check_hang_apart_from_a_generation_hang_test() ->
+    G = ?P:map(?P:byte(), fun
+        (0) ->
+            receive
+                never -> ok
+            end;
+        (N) ->
+            N
+    end),
+    Check = fun(_) ->
+        receive
+            never -> ok
+        end
+    end,
+    R = ?P:check(G, Check, #{case_limit_ms => 30, max_evaluations => 40}),
+    #{result := failed, shrunk := #{outcome := {fail, Failure}}} = R,
+    ?assertMatch(#{kind := timeout, phase := check}, Failure).

@@ -1124,7 +1124,11 @@ A failure's identity for the same-failure rule: the outcome kind, the error
 kind and the raising method. A shrink is kept only if its signature is equal.
 """.
 -spec signature(failure()) -> {atom(), term(), term()}.
-signature(#{kind := Kind, error := Error, where := Where}) -> {Kind, Error, Where}.
+signature(#{kind := timeout, phase := Phase, where := Where}) ->
+    %% A hang in the check must not shrink into a hang in generation.
+    {timeout, Phase, Where};
+signature(#{kind := Kind, error := Error, where := Where}) ->
+    {Kind, Error, Where}.
 
 %%% ============================================================================
 %%% Properties
@@ -1143,7 +1147,8 @@ shrunk), or the discard limit. Options (all optional):
 - `deadline`: a `erlang:monotonic_time(millisecond)` the property must end by;
   shrinking stops 1 s before it
 - `evaluate`: a function with `evaluate/3`'s contract (default `evaluate/3`, or
-  `evaluate_isolated/4` with `case_limit_ms`)
+  `evaluate_isolated/4` with `case_limit_ms`). Its evaluations carry
+  `has_value` (default `true`): `false` when the case made no value
 - `case_limit_ms`: run every evaluation in its own worker with this deadline
 - `ensure`: a function called with the generated value after every evaluation
   (the original, every shrink evaluation; a case that was discarded or failed
@@ -1189,7 +1194,7 @@ with_ensure(Eval, undefined) ->
 with_ensure(Eval, Ensure) when is_function(Ensure, 1) ->
     fun(G, Check, Source) ->
         Evaluation = Eval(G, Check, Source),
-        case maps:get(has_value, Evaluation) of
+        case maps:get(has_value, Evaluation, true) of
             false ->
                 ok;
             true ->

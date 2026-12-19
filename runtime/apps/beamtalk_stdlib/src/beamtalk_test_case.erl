@@ -1614,7 +1614,7 @@ discard_cause(invalid_choice) -> <<"generation (an invalid choice)">>.
 %% The value a failing case was made with. `forAll:and:check:` draws a Tuple of
 %% its two values; both are shown as the block's two arguments.
 shrunk_value_text(#{has_value := false}, _Arity) ->
-    <<"(no value: the Generator raised)">>;
+    <<"(no value: the Generator did not make one)">>;
 shrunk_value_text(#{value := Value}, Arity) ->
     value_text(Value, Arity).
 
