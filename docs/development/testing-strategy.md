@@ -512,6 +512,112 @@ TestCase subclass: CounterTest
 
 ---
 
+### 4c. BUnit Property Tests (ADR 0163)
+
+A property test states a law and lets the engine look for a value that breaks it. It is an
+ordinary BUnit test method that calls `forAll:check:` on `TestCase`, so it lives in
+`stdlib/test/*.bt` (or a library's `test/`) and runs under `just test-bunit` and `beamtalk test`.
+The decision and its alternatives are in [ADR 0163](../ADR/0163-property-based-testing-in-bunit.md);
+the language-level reference with runnable examples is
+[TestCase: property tests](../beamtalk-language-features.md#property-tests--generated-cases).
+
+**Writing one.** Build a `Generator` from the `Gen` facade, then check a law over its values:
+
+```beamtalk
+TestCase subclass: ReverseTest
+  class propertyCases -> Dictionary => #{#testReverseTwice => 200}
+
+  testReverseTwice =>
+    self forAll: (Gen listOf: Gen integer) check: [:xs | xs reversed reversed =:= xs]
+```
+
+A case fails when the block raises (a failed `assert:`, a `does_not_understand`, any error) or answers
+`false`; any other answer passes. `self assume: cond` discards a case instead of failing it (a
+filter or `assume:` that discards more than 10 cases per accepted case fails the test, naming
+which). `forAll:and:check:` takes two generators; use `Gen tuple:` for more. The case count is 100,
+or the selector's entry in `class propertyCases`; `class propertyCaseLimits` (default 1,000 ms) is
+the per-case deadline, so a hang fails at its case with a token instead of at the test timeout.
+
+**Seeds: fixed on a pull request, random in the soak.** Case *i* of a property comes from a seed
+derived from the run's base seed (0 by default), the class, the selector, the ordinal of the
+`forAll:` call in the method and *i*. So a pull request runs the same cases every time, and a red
+property is the change's fault; a new test, a reordered class or `run:` of one test shifts no other
+test's cases. (Renaming a class or selector, or inserting a `forAll:` before another in the same method,
+does change its cases.) To explore, pass the options of [`beamtalk test`](../beamtalk-tooling.md#parallel-test-runner):
+
+```bash
+beamtalk test --property-seed random              # prints "property base seed: N" first
+beamtalk test --property-seed random --property-cases 10000 --property-timeout-cap 300   # a soak
+```
+
+`BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES` are the same options as variables. The REPL
+protocol's `test` op and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`.
+The LiveView Tests pane has no control and runs the defaults. A property is one test under the 0.5 s
+budget and the 30 s timeout, so at 100 cases a case has about 5 ms; lower `propertyCases` or make the
+cases cheaper before raising a timeout. The engine stops by case count, never by time.
+
+**The nightly soak is not built yet.** ADR 0163 phase 4 adds a `nightly.yml` job (beside `models-soak`)
+that runs the same properties with `--property-seed random --property-cases 10000
+--property-timeout-cap 300`. Until it lands, run that command by hand to explore. The soak is not
+coverage-guided and does not replace `cargo-fuzz`.
+
+**Reading a failure and replaying it.**
+
+```text
+FAIL ListLawsTest testReverseOnce: property falsified at case 1 of 100 (base seed 0); shrunk in 15 steps to:
+    #(0, 1)
+  failure: the block answered false
+  replay: beamtalk test --property-replay "ListLawsTest>>testReverseOnce#1=p1.AQAAAQABAAA"
+```
+
+The first line names the test, the case that failed and the base seed; the value is the *shrunk* argument as
+`printString` shows it (both arguments for `forAll:and:check:`); `failure:` is the message of the
+smallest failing case. Shrinking accepts an edit only if it fails the *same* way (same outcome kind,
+same error kind, same raising method), so a leaked name that now fails differently is not "shrunk to".
+It stops at 20,000 evaluations, 10 s, or the test's remaining time less 1 s, and then says so and
+prints the smallest value found so far. If a test is killed at its deadline, the failure names the
+last case, failure or shrink it reached, with its token. Replay the token with
+`beamtalk test --property-replay TOKEN`, in the REPL with
+`MyTest run: #testSelector replay: TOKEN`, or as `propertyReplay` on the `test` op; it runs that one
+case once and no other test. A token depends on the generator's code, so it is a way to reproduce, not
+something to keep.
+
+**From counterexample to example test.** Before the fix merges, write the shrunk value as a literal
+example test in the same class (not the token, which changes when the generator does). The fix's pull
+request shows that example failing before the fix. Never change the pull-request seed to make room for
+a fix. A soak failure is replayed from its token and classified as in
+[ADR 0162](../ADR/0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) decision 6:
+runtime bug, contract gap, contract undecided or model bug (the model here is the property).
+
+**State: `setUp` runs once, a property resets its own.** `setUp` and `tearDown` run once per property
+*test*, not once per case. A property whose cases change shared state (an actor made in `setUp`, a
+registered name, a table, a file) must reset it at the start of each case, inside the block;
+otherwise a case's result depends on the cases before it, and neither shrinking nor replay is sound.
+The simplest fix is to build what a case needs inside the block. Each evaluation runs in a fresh worker
+process that is killed when it ends, which cleans up linked processes, ports and its process
+dictionary. `forAll:check:ensure:` handles what a kill does not reach: an unlinked actor
+(`spawn`), a registered name, a file or a row in a shared table. Its third block runs after every
+evaluation (pass, fail, timeout, discard, and each shrink), in the test process, with the generated
+value. A failure in `ensure:` fails the test and stops shrinking.
+
+**Where domain generators live.** `Gen` and the engine are in the stdlib and cover the stdlib's own
+value classes. Generators for a library's types (HPACK headers, YAML documents, HTTP requests) are
+built from them in that library's `test/` folder (for example a sealed `HPACKGen` class), not in the
+stdlib; several libraries that need the same ones can later share a package.
+
+**How it compares with the repository's other property and fuzz tools:**
+
+| | `proptest` (Rust) | `cargo-fuzz` (Rust) | PropEr models (ADR 0162, §5a) | BUnit properties |
+|---|---|---|---|---|
+| Tests | Compiler internals: parser, unparse, codegen structure | The compiler binary, for crashes, on raw bytes | The runtime's two concurrent cores, with parallel and fault commands | Beamtalk code: the stdlib and libraries, as a user sees it |
+| Inputs | Rust strategies over Rust types | Bytes, coverage-guided | Erlang command lists | Beamtalk values, typed generators |
+| Pull request | 512 cases, fresh random seed each run | Not run | 100 sequential cases, fixed seeds | Default 100, fixed seeds |
+| Nightly | 10,000 cases | 5 minutes per target | 20,000 cases, random seed, printed | Planned (phase 4): 10,000 cases, random seed, printed |
+| Unit of reproduction | Seed or regression file | Crash artifact | Saved counterexample term | Replay token, then the example test |
+
+BUnit properties add the language-level law, such as a round-trip, in the same terms and on the same
+values a library's user writes. They replace none of the other three.
+
 ### 5. Erlang Runtime Unit Tests
 
 EUnit tests for the Erlang runtime modules.
