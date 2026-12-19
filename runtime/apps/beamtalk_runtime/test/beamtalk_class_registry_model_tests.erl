@@ -340,6 +340,15 @@ remove_clears_the_history_of_a_down_class_test_() ->
         ?assertEqual(ok, recover(Name))
     end).
 
+%% A held read after the removal (the seed `1797,695669,103190034` counterexample).
+held_all_after_remove_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegB', [alpha, beta, gamma]),
+        Held = resolve('BT0162RegB'),
+        ok = remove('BT0162RegB'),
+        ?assertEqual(class_not_found, class_methods(Held))
+    end).
+
 %% BT-6490: a class that is down exists but is unavailable. Every read or send that reaches
 %% it raises the restart-limit error `update_class/2` raises (`down` here), and so does one
 %% that walks up the chain to it. It never answers `[]`, and never runs its compiled method.
@@ -953,9 +962,16 @@ held_all(_S, _H, unresolved) ->
 held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
-    case chain_sels(view(S), N) of
-        down -> R =:= down;
-        Sels -> R =:= {ok, Sels} orelse held_all_spans(C, Hist, N, R)
+    View = view(S),
+    case View of
+        #{N := _} ->
+            case chain_sels(View, N) of
+                down -> R =:= down;
+                Sels -> R =:= {ok, Sels} orelse held_all_spans(C, Hist, N, R)
+            end;
+        %% No class holds the name: the read raises `class_not_found` (BT-6466), as `held/5`.
+        _ ->
+            R =:= class_not_found
     end.
 
 held_all_spans(C, Hist, N, R) ->
@@ -981,10 +997,10 @@ held_all_spans(C, Hist, N, R) ->
 %% installs), or a `patch/2` fun that shadows the compiled one. No class holds it:
 %% `does_not_understand`. No class holds the name: `class_not_found`. It never runs a method
 %% the class dropped, or a removed class's: that is what a stale shadow flag or static-call
-%% map shows as. In the nightly form the killed incarnation's row may still answer
+%% map shows as. In the nightly form the killed incarnation's row, of the receiver or of an ancestor, may still answer
 %% (`stale`), as for the row readers. A send that spans classes is linearizable per step,
 %% as the other chain reads are (`sent_spans/4`).
-sent(S = #{stale := St, patched := P}, N, Sel, R) ->
+sent(S = #{stale := St, patched := P, down := Down}, N, Sel, R) ->
     C = view(S),
     Now =
         case C of
@@ -995,8 +1011,11 @@ sent(S = #{stale := St, patched := P}, N, Sel, R) ->
         case form() of
             recovery_window ->
                 [
-                    sent_answer(C#{N => Sels}, P#{N => Pn}, N, Sel)
-                 || Sels <- maps:get(N, St, []), Pn <- [[], [Sel]]
+                    sent_answer(C#{K => Sels}, P#{K => Pn}, N, Sel)
+                 || K <- chain_names(N),
+                    Sels <- maps:get(K, St, []),
+                    Pn <- [[], [Sel]],
+                    not is_map_key(K, Down)
                 ];
             settled ->
                 []
