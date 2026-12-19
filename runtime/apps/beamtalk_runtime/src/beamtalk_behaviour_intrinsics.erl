@@ -1938,7 +1938,6 @@ require_class(ClassName) ->
         _Pid -> ok
     end.
 
-
 %% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
 %% The one hierarchy walk (`walk_hierarchy/3`) tolerates a level that dies mid-walk
 %% (`walk_step/4`, BT-6431); the visit reads the row by name, never by pid.
