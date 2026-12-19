@@ -872,6 +872,7 @@ call_generator(F, V, Selector, Src) ->
             end
     end.
 
+-spec not_a_generator(term(), atom(), term()) -> no_return().
 not_a_generator(Other, Selector, Src) ->
     try
         beamtalk_error:raise(
