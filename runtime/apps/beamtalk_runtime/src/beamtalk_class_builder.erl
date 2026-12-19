@@ -284,17 +284,23 @@ or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
 start_or_update(ClassName, ClassInfo) ->
     start_or_update(ClassName, ClassInfo, retry).
 
-%% A define of a class that has no process starts with a fresh restart budget (BT-6471).
-%% The budget is held twice: the shared history `check/1` reads, and the monitor's own
-%% eager-restart history, which `unwatch/1` drops (no process, so nothing is unwatched). The
-%% two can disagree (a restart that raised is counted by the monitor only), so both are
-%% cleared whenever there is no process. A live class keeps its history.
+%% A define of a class that is down starts it with a fresh restart budget (BT-6471). Down
+%% means no process and a spent limit; a class that is live, or only between a kill and its
+%% restart, keeps its history. The budget is held twice: the shared history `check/1`
+%% reads, and the monitor's own eager-restart history. Only histories are cleared, never
+%% the monitor's references (`unwatch/1`), so a restart that registers meanwhile stays
+%% watched. A define that races a restart then at worst keeps or drops history, nothing else.
 -spec revive_if_down(atom()) -> ok.
 revive_if_down(ClassName) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
-            ok = beamtalk_class_monitor:unwatch(ClassName),
-            beamtalk_class_restart_limit:forget(ClassName);
+            case beamtalk_class_restart_limit:check(ClassName) of
+                ok ->
+                    ok;
+                {error, {restart_limit, _, _, _}} ->
+                    ok = beamtalk_class_monitor:forget_history(ClassName),
+                    beamtalk_class_restart_limit:forget(ClassName)
+            end;
         _Pid ->
             ok
     end.
