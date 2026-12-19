@@ -118,28 +118,10 @@ initialize_hook() ->
 %% Internal
 %%====================================================================
 
--doc """
-Make sure `beamtalk_fifo_lock`'s table exists and is owned by a process that
-outlives the test (BT-3994). Without the runtime app nothing creates it at
-start, so the first `with_lock/3` caller would own it and take it down when it
-exits, under any caller still waiting.
-""".
+-doc "Make sure `beamtalk_fifo_lock`'s table outlives the test (`beamtalk_test_boot:lock_table/0`).".
 -spec ensure_lock_table() -> ok.
 ensure_lock_table() ->
-    case ets:whereis(beamtalk_fifo_locks) of
-        undefined ->
-            Parent = self(),
-            Owner = spawn(fun() ->
-                beamtalk_fifo_lock:ensure_table(),
-                Parent ! {lock_table_ready, self()},
-                receive
-                    stop -> ok
-                end
-            end),
-            ?awaitMessage({lock_table_ready, Owner});
-        _ ->
-            ok
-    end.
+    beamtalk_test_boot:lock_table().
 
 ensure_table() ->
     case ets:info(?TAB, id) of

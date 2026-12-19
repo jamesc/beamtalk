@@ -1436,6 +1436,10 @@ remove_from_system_locked(ClassName, Author) ->
                             %% this mark and stops itself (`beamtalk_class_removal`).
                             ok = beamtalk_class_removal:mark(ClassName),
                             try
+                                %% BT-6485: a lazy restart that checked the mark
+                                %% before it was set registers its name before
+                                %% this goes on, so the scan below finds it.
+                                ok = beamtalk_class_removal:await_restarts(ClassName),
                                 beamtalk_class_monitor:unwatch(ClassName),
                                 %% Stop live actors of this class
                                 stop_class_actors(ActorPids),
@@ -2337,7 +2341,11 @@ through (past `recover_class/1`'s metadata check, name not yet registered) is
 closed at its source (BT-6427): `removeFromSystem` marks the class
 (`beamtalk_class_removal`) before it unwatches it, and `restart_class/1` reads
 the mark before and after `start/2`, stopping the class it started when the
-mark is set. Whichever of the two runs first, the other sees it.
+mark is set. Whichever of the two runs first, the other sees it. A restart that
+read the mark before it was set may still be in `start/2` when the removal gets
+here, so the removal first waits for the class's restart lock
+(`beamtalk_class_removal:await_restarts/1`, BT-6485): the name is then
+registered and this scan stops it, before the removal returns.
 """.
 -spec stop_lazily_recovered_class(atom()) -> ok.
 stop_lazily_recovered_class(ClassName) ->

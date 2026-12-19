@@ -45,7 +45,13 @@ teardown(#{monitor := Monitor}) ->
                 error:{not_mocked, _} -> ok
             end
         end,
-        [beamtalk_object_class, beamtalk_class_lifecycle, beamtalk_class_metadata]
+        [
+            beamtalk_object_class,
+            beamtalk_class_lifecycle,
+            beamtalk_class_metadata,
+            beamtalk_class_removal,
+            beamtalk_class_restart_limit
+        ]
     ),
     application:unset_env(beamtalk_runtime, class_restart_limit),
     beamtalk_test_class_teardown:stop_class_processes(),
@@ -432,8 +438,10 @@ removal_race_test_() ->
                 Name = ?NAME('RemovedMidRestart'),
                 _ = crashed_class(Name),
                 Test = self(),
-                ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
-                ok = meck:expect(beamtalk_object_class, restart, fun(N, Info) ->
+                %% Held after the generation read and the metadata check, before the
+                %% restart lock (BT-6485), which a removal waits for.
+                ok = meck:new(beamtalk_class_restart_limit, [passthrough, no_link]),
+                ok = meck:expect(beamtalk_class_restart_limit, check, fun(N) ->
                     case erlang:get(hold_start) of
                         true ->
                             Test ! {start_held, self()},
@@ -443,7 +451,7 @@ removal_race_test_() ->
                         _ ->
                             ok
                     end,
-                    meck:passthrough([N, Info])
+                    meck:passthrough([N])
                 end),
                 %% The lazy recoverer passes its metadata check, then is held before
                 %% `start/2` registers the name.
@@ -469,8 +477,85 @@ removal_race_test_() ->
                 ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
                 ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name))
             end
+        },
+        {
+            "BT-6485: a removal does not return while a lazy restart that checked the "
+            "mark before it was set is still starting; a lookup after it answers undefined",
+            fun removal_waits_for_restart_in_flight/0
         }
     ]}.
+
+%% The shrunk parallel counterexample of BT-6485 (seed `1797,687693,32464210`): `kill(B)`,
+%% `remove(B)`, `lookup(B)` answered a live pid, because `redefine(B)`'s lazy restart had
+%% checked the removal mark before it was set and registered the name after the removal's
+%% scan. Here the recoverer is parked after that check, inside `start/2`, while the removal
+%% runs; then it is released and parked again before its post-start re-check
+%% (`stop_if_removed/4`). Once the removal has returned, a lookup answers `undefined`.
+removal_waits_for_restart_in_flight() ->
+    Name = ?NAME('RemovedWhileStarting'),
+    _ = crashed_class(Name),
+    Test = self(),
+    Hold = fun(Tag) ->
+        case erlang:get(hold_start) of
+            true ->
+                Test ! {Tag, self()},
+                receive
+                    {release, Tag} -> ok
+                end;
+            _ ->
+                ok
+        end
+    end,
+    ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_object_class, restart, fun(N, Info) ->
+        Hold(in_start),
+        meck:passthrough([N, Info])
+    end),
+    %% The recoverer's second `changed_since/2` is the one after `start/2` returned.
+    ok = meck:new(beamtalk_class_removal, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_removal, changed_since, fun(N, Gen) ->
+        case erlang:get(hold_start) =:= true andalso erlang:get(checked) =:= true of
+            true -> Hold(before_recheck);
+            false -> erlang:put(checked, true)
+        end,
+        meck:passthrough([N, Gen])
+    end),
+    {Recoverer, RRef} = spawn_monitor(fun() ->
+        erlang:put(hold_start, true),
+        exit({recovered, beamtalk_class_registry:recover_class(Name)})
+    end),
+    ?assertEqual(Recoverer, await_held(in_start)),
+    {Remover, MRef} = spawn_monitor(fun() ->
+        exit({removed, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)})
+    end),
+    %% The removal either finished (it did, before BT-6485) or waits for the restart lock.
+    ok = beamtalk_test_wait:until(fun() ->
+        not is_process_alive(Remover) orelse
+            lists:member(
+                Remover, beamtalk_fifo_lock:queue({beamtalk_class_removal, restart, Name})
+            )
+    end),
+    Recoverer ! {release, in_start},
+    ?assertEqual(Recoverer, await_held(before_recheck)),
+    receive
+        {'DOWN', MRef, process, Remover, {removed, Removed}} -> ?assertEqual(nil, Removed)
+    after 5000 -> error(removal_never_finished)
+    end,
+    %% The recoverer has not re-checked yet: what it started must already be gone.
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name)),
+    Recoverer ! {release, before_recheck},
+    receive
+        {'DOWN', RRef, process, Recoverer, {recovered, _}} -> ok
+    after 5000 -> error(recoverer_never_finished)
+    end,
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)).
+
+await_held(Tag) ->
+    receive
+        {Tag, Pid} -> Pid
+    after 5000 -> error({never_held, Tag})
+    end.
 
 restart_limit_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
