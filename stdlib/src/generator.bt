@@ -1,0 +1,78 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Generator — an immutable description of how to make random test values (ADR 0163).
+///
+/// A `Generator(T)` makes values of type `T`. Build one with the class-side
+/// facade `Gen` (`Gen integer`, `Gen listOf: Gen byte`, ...) and reshape it
+/// with `map:`, `bind:` and `filter:`. A property test then hands it to
+/// `forAll:check:`, which draws cases from it and shrinks a failing one.
+///
+/// A Generator holds no state and no random source: the property engine
+/// interprets it, and your blocks receive plain values. Because every value
+/// comes from a recorded sequence of small choices, a shrunk value is always
+/// one the Generator could have made, even through `map:`, `bind:` and
+/// `filter:`.
+///
+/// `sample:seed:` shows what a Generator makes before you use it. The same
+/// seed gives the same values.
+///
+/// ## Examples
+/// ```beamtalk
+/// (Gen integerFrom: 1 to: 6) sample: 5 seed: 42
+/// // => #(5, 2, 3, 5, 4)
+/// ```
+sealed typed Value subclass: Generator(T) native: beamtalk_property
+
+  /// A Generator of `block` applied to each value of the receiver.
+  ///
+  /// The simplest value is `block` applied to the receiver's simplest.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Gen integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 4 seed: 1
+  /// // => #(30, 20, 30, 30)
+  /// ```
+  map: block :: Block(T, R) -> Generator(R) => self delegate
+
+  /// A Generator of the values of the Generator `block` answers for each value
+  /// of the receiver. Use it when one value decides how to make the next.
+  ///
+  /// `block` must answer a `Generator`. Shrinking works through `bind:`: the
+  /// earlier value shrinks first, and the later one is made again from it.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Gen integerFrom: 1 to: 3) bind: [:n | Gen constant: n * 100]) sample: 3 seed: 1
+  /// // => #(300, 200, 300)
+  /// ```
+  bind: block :: Block(T, Generator(R)) -> Generator(R) => self delegate
+
+  /// A Generator of the receiver's values for which `predicate` answers `true`.
+  ///
+  /// A draw that fails the test is made again, up to three times; then the case
+  /// is discarded. A filter that rejects most values fails a test with "too
+  /// many discards", so prefer `map:` or a narrower Generator when you can.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Gen integerFrom: 1 to: 10) filter: [:n | n isEven]) sample: 4 seed: 1
+  /// // => #(4, 2, 6, 2)
+  /// ```
+  filter: predicate :: Block(T, Boolean) -> Generator(T) => self delegate
+
+  /// `count` values from the Generator, the same ones for the same `seed`.
+  ///
+  /// `seed` is an Integer in `0..2^64-1`. A case that the Generator discards
+  /// (a `filter:` that rejects) is skipped, so the List still has `count`
+  /// values unless nearly every draw is discarded; then `sample:seed:` raises
+  /// `invalid_argument`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Gen boolean) sample: 4 seed: 7
+  /// // => #(true, true, false, true)
+  /// ((Gen listOf: Gen byte maxSize: 3) sample: 2 seed: 1) size
+  /// // => 2
+  /// ```
+  sample: count :: Integer seed: seed :: Integer -> List(T) => self delegate
