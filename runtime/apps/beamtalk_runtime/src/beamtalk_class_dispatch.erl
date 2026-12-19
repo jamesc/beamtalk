@@ -143,8 +143,10 @@ repeated only when the exit says the class process ended before it answered, wit
 `noproc` (never reached; `class_send_with_recovery/3` restarts and retries) or the `'DOWN'`
 of the very process called. A class killed while it runs the method is told apart from a
 class killed before it took the message by no signal the caller sees, so the method of a
-class killed mid-run may run again on the restarted class; a method that ended in an error
-(its own exit, a crash that is not a kill) is never retried, and neither is an instantiation
+class killed mid-run may run again on the restarted class. The same holds for a method whose
+own exit is `normal`, `shutdown` or `killed` (the class process does not catch it, so it ends the
+process with that reason): the caller cannot tell it from an external one. A method that ended
+in any other error is never retried, and neither is an instantiation
 (`new`, `spawn`, ...: `instantiation_call/4`), which keeps its own route.
 """.
 -spec class_send(pid() | atom(), atom(), list()) -> term().
@@ -156,7 +158,8 @@ class_send(ClassPid, Selector, Args) ->
 (BT-4556): when the send of a class method goes through the class gen_server
 (ADR 0142 declined to run it in the caller), `Timeout` replaces the default
 `class_method_call` timeout (`class_method_call_timeout/1`: 60 s, 5 min for
-test execution); `default` keeps it. A send that runs in the caller has no
+test execution); `default` keeps it. The bound is per attempt: a send that meets a kill or a removal and is
+retried (`class_send/3`) can wait up to twice `Timeout` plus the restart. A send that runs in the caller has no
 wait to bound, so `Timeout` does not apply to it; neither does it apply to the
 instantiation and supervisor-start selectors (`new`, `new:`, `spawn`,
 `spawnWith:`, `supervise`, ...), which keep their own routes.
