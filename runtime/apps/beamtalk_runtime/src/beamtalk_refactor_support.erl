@@ -51,6 +51,7 @@ verbatim.
 -export([
     site_classes/2,
     refuse_in_own_class_process/2,
+    raise_class_not_found/1,
     require_class_responsive/3,
     require_class_capability/3,
     require_method_capability/3,
@@ -95,6 +96,17 @@ refuse_in_own_class_process(ClassPid, Selector) when ClassPid =:= self() ->
     beamtalk_class_dispatch:handle_class_self_call(Selector);
 refuse_in_own_class_process(_ClassPid, _Selector) ->
     ok.
+
+%% The structured `class_not_found` an edit raises when no class holds the name (BT-6443):
+%% an edit to a class that is not there fails loudly. The one raise for every such edit.
+-spec raise_class_not_found(atom()) -> no_return().
+raise_class_not_found(ClassName) ->
+    Error0 = beamtalk_error:new(class_not_found, ClassName),
+    Error1 = beamtalk_error:with_message(
+        Error0,
+        iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
+    ),
+    beamtalk_error:raise(Error1).
 
 %% BT-4290: `removeFromSystem` and `renameTo:` end in `gen_server:stop/1`,
 %% whose timeout is `infinity`. When the class process is itself blocked
