@@ -635,11 +635,12 @@ kill(Name) ->
 %% Spend the whole restart budget of a class (BT-6442): kill it, wait for the restart, and
 %% again, until a kill is not restarted because the limit is spent. The class is then down:
 %% it has a row, no process, and `recover_class/1` answers the restart-limit error. Held
-%% under `read_kill`, so no reader sees the class between a death and its restart, and
-%% under `define_remove`, so no `define` or `remove` meets a class half way to down. Both
-%% forms of `kill/1` end here the same way, because every kill is waited for.
+%% under `define_remove`, so no `define` or `remove` meets a class half way to down. A
+%% reader may overlap it: a kill is not a removal (BT-6467), so a reader answers the class
+%% until it is down and the down answer after, and a reader's own restart only spends a
+%% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [read_kill, define_remove], fun() -> exhaust_class(Name, 10) end).
+    excluding(Name, [define_remove], fun() -> exhaust_class(Name, 10) end).
 
 exhaust_class(Name, 0) ->
     {exhaust, not_down, Name};
@@ -669,17 +670,15 @@ exhaust_class(Name, Left) ->
 %% error, which is not the answer for a class that is not there (BT-6442). The other
 %% reasons are the ones `update/2` folds into "not found".
 recover(Name) ->
-    excluding(Name, [read_kill], fun() ->
-        case beamtalk_class_registry:recover_class(Name) of
-            {ok, _Pid} -> ok;
-            {error, not_registered} -> not_registered;
-            {error, {restart_limit, Name, _, _}} -> down;
-            {error, {no_module_for_class, Name}} -> not_registered;
-            {error, {module_less_class_removed, Name}} -> not_registered;
-            {error, {class_being_removed, Name}} -> not_registered;
-            Other -> {recover, Other}
-        end
-    end).
+    case beamtalk_class_registry:recover_class(Name) of
+        {ok, _Pid} -> ok;
+        {error, not_registered} -> not_registered;
+        {error, {restart_limit, Name, _, _}} -> down;
+        {error, {no_module_for_class, Name}} -> not_registered;
+        {error, {module_less_class_removed, Name}} -> not_registered;
+        {error, {class_being_removed, Name}} -> not_registered;
+        Other -> {recover, Other}
+    end.
 
 %% The pull-request form: return once the class is a live (new) process again, or its
 %% row is gone. Nothing here resolves the class, so only the monitor restarts it.
