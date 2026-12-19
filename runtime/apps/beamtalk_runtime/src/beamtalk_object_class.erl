@@ -155,7 +155,8 @@ An `{error, _}` answer leaves no class behind (BT-6433). The process registers
 its name before `init/1` publishes its metadata row, so a start that dies in
 between (`{error, killed}`) can leave a published row that nothing watches. A
 failed start removes the row it (or a concurrent start) published, including the
-row of a crashed class that it overwrote, before it answers, so an error always means
+row of a crashed class that it overwrote (and that class's dependent
+registrations, so neither incarnation leaves a trace), before it answers, so an error always means
 the class does not exist, never a half-started class that the monitor does not
 watch. `{error, {already_started, _}}` is the exception: the class that is
 running is not this call's and is left alone.
@@ -238,10 +239,10 @@ drop_failed_start_row(true, ClassName, RowBefore, Failed) ->
         undefined ->
             case beamtalk_class_metadata:lookup_owner(ClassName) of
                 {ok, Owner} when {ok, Owner} =/= RowBefore ->
+                    forget_overwritten_predecessor(ClassName, RowBefore),
                     %% The row changed during the start, so a start process published
                     %% it (an `init/1` that overwrote a crashed class's dead row has
-                    %% replaced it, and that class is removed too: an error answer means
-                    %% no class). A start that died before publishing leaves the dead
+                    %% replaced it: that class is removed too, `forget_overwritten_predecessor/2`). A start that died before publishing leaves the dead
                     %% predecessor's row, which `ensure_class/1` recovers from. A
                     %% concurrent failed restart's dead row can also be taken here; both
                     %% ends match "an error means no class".
@@ -253,6 +254,18 @@ drop_failed_start_row(true, ClassName, RowBefore, Failed) ->
                     Failed
             end
     end.
+
+%% A failed start that overwrote a crashed class's row removes that class too: the
+%% predecessor's own rows (pid index, announcement, restart allowance) go, so an error
+%% leaves no trace of either incarnation.
+-spec forget_overwritten_predecessor(class_name(), {ok, pid()} | not_found) -> ok.
+forget_overwritten_predecessor(ClassName, {ok, Old}) when is_pid(Old) ->
+    case is_process_alive(Old) of
+        false -> beamtalk_object_class_teardown:remove_registration_of(ClassName, Old);
+        true -> ok
+    end;
+forget_overwritten_predecessor(_ClassName, _RowBefore) ->
+    ok.
 
 -doc "Start a class process with full options.".
 -spec start_link(class_name(), map()) -> {ok, pid()} | {error, term()}.

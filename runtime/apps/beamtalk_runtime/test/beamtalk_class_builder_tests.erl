@@ -1265,6 +1265,20 @@ start_or_update_killed_start_test_() ->
                     %% The restart's failure leaves a row (a dead owner), for `ensure_class/1`.
                     ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_owner(Name))
                 end}},
+        {"a killed define over a crashed class leaves no trace of either incarnation",
+            {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
+                fun() ->
+                    Name = 'BT6433OverwrittenRow',
+                    Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+                    {ok, Old} = beamtalk_object_class:start(Name, Info),
+                    ok = beamtalk_class_monitor:unwatch(Name),
+                    ok = beamtalk_test_proc:kill_and_wait(Old),
+                    ?assertEqual({ok, Name}, beamtalk_class_registry:class_name_for_pid(Old)),
+                    kill_after_row(1),
+                    ?assertEqual({error, killed}, beamtalk_object_class:start(Name, Info)),
+                    ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
+                    ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(Old))
+                end}},
         {"start/2 alone: the killed start removes the row it published",
             {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
                 fun() ->
