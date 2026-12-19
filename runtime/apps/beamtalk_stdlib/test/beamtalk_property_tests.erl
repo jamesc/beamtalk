@@ -270,61 +270,65 @@ spans_recorded_for_list_elements_test() ->
     ?assert(lists:member({0, 5}, Spans)).
 
 constructors_reject_bad_arguments_test() ->
-    ?assertBtError(invalid_argument, 'Gen', 'integerFrom:to:', ?P:integer_range(5, 1)),
-    ?assertBtError(invalid_argument, 'Gen', 'elements:', ?P:elements([])),
-    ?assertBtError(invalid_argument, 'Gen', 'elements:', ?P:elements({})),
-    ?assertBtError(invalid_argument, 'Gen', 'oneOf:', ?P:one_of({})),
-    ?assertBtError(invalid_argument, 'Gen', 'frequency:', ?P:frequency([])),
-    ?assertBtError(invalid_argument, 'Gen', 'frequency:', ?P:frequency([{0, ?P:byte()}])),
-    ?assertBtError(type_error, 'Gen', 'frequency:', ?P:frequency([{1, not_a_generator}])),
-    ?assertBtError(type_error, 'Gen', 'frequency:', ?P:frequency([not_a_pair])),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'integerFrom:to:', ?P:integer_range(5, 1)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'elements:', ?P:elements([])),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'elements:', ?P:elements({})),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'oneOf:', ?P:one_of({})),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'frequency:', ?P:frequency([])),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'frequency:', ?P:frequency([{0, ?P:byte()}])),
+    ?assertBtError(type_error, 'Arbitrary', 'frequency:', ?P:frequency([{1, not_a_generator}])),
+    ?assertBtError(type_error, 'Arbitrary', 'frequency:', ?P:frequency([not_a_pair])),
     ?assertBtError(
-        invalid_argument, 'Gen', 'listOf:minSize:maxSize:', ?P:list_of(?P:boolean(), 3, 2)
+        invalid_argument, 'Arbitrary', 'listOf:minSize:maxSize:', ?P:list_of(?P:boolean(), 3, 2)
     ),
-    ?assertBtError(invalid_argument, 'Gen', 'binaryMaxSize:', ?P:binaryMaxSize(-1)),
-    ?assertBtError(invalid_argument, 'Gen', 'stringMaxSize:', ?P:stringMaxSize(-1)),
-    ?assertBtError(invalid_argument, 'Gen', 'asciiStringMaxSize:', ?P:asciiStringMaxSize(-1)),
-    ?assertBtError(invalid_argument, 'Gen', 'dictionaryOf:to:maxSize:', dictionary_neg()),
-    ?assertBtError(type_error, 'Generator', 'map:', ?P:map(?P:boolean(), not_a_fun)),
-    ?assertBtError(type_error, 'Generator', 'map:', ?P:map(?P:boolean(), fun() -> ok end)),
-    ?assertBtError(type_error, 'Generator', 'bind:', ?P:bind(?P:boolean(), 3)),
-    ?assertBtError(type_error, 'Generator', 'filter:', ?P:filter(?P:boolean(), 3)),
-    ?assertBtError(type_error, 'Gen class', 'recursive:base:', ?P:recursive(3, ?P:byte())),
-    ?assertBtError(type_error, 'Gen class', 'integerFrom:to:', ?P:integer_range(1, nil)),
-    ?assertBtError(type_error, 'Gen class', 'integerFrom:to:', ?P:integer_range(nil, 1)),
-    ?assertBtError(type_error, 'Gen class', 'listOf:maxSize:', ?P:listOf(?P:byte(), nil)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'binaryMaxSize:', ?P:binaryMaxSize(-1)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'stringMaxSize:', ?P:stringMaxSize(-1)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'asciiStringMaxSize:', ?P:asciiStringMaxSize(-1)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'dictionaryOf:to:maxSize:', dictionary_neg()),
+    ?assertBtError(type_error, 'Arbitrary', 'map:', ?P:map(?P:boolean(), not_a_fun)),
+    ?assertBtError(type_error, 'Arbitrary', 'map:', ?P:map(?P:boolean(), fun() -> ok end)),
+    ?assertBtError(type_error, 'Arbitrary', 'bind:', ?P:bind(?P:boolean(), 3)),
+    ?assertBtError(type_error, 'Arbitrary', 'filter:', ?P:filter(?P:boolean(), 3)),
+    ?assertBtError(type_error, 'Arbitrary class', 'recursive:base:', ?P:recursive(3, ?P:byte())),
+    ?assertBtError(type_error, 'Arbitrary class', 'integerFrom:to:', ?P:integer_range(1, nil)),
+    ?assertBtError(type_error, 'Arbitrary class', 'integerFrom:to:', ?P:integer_range(nil, 1)),
+    ?assertBtError(type_error, 'Arbitrary class', 'listOf:maxSize:', ?P:listOf(?P:byte(), nil)),
     ?assertBtError(
-        type_error, 'Gen class', 'listOf:minSize:maxSize:', ?P:listOf(?P:byte(), a, 3)
+        type_error, 'Arbitrary class', 'listOf:minSize:maxSize:', ?P:listOf(?P:byte(), a, 3)
     ).
 
 dictionary_neg() ->
     ?P:dictionaryOf(?P:byte(), ?P:boolean(), -1).
 
 constructors_reject_non_generators_test() ->
-    ?assertBtError(type_error, 'Gen', 'oneOf:', ?P:one_of([42])),
-    ?assertBtError(type_error, 'Gen class', 'oneOf:', ?P:one_of(42)),
-    ?assertBtError(type_error, 'Gen', 'tuple:', ?P:tuple([?P:byte(), nope])),
+    ?assertBtError(type_error, 'Arbitrary', 'oneOf:', ?P:one_of([42])),
+    ?assertBtError(type_error, 'Arbitrary class', 'oneOf:', ?P:one_of(42)),
+    ?assertBtError(type_error, 'Arbitrary', 'tuple:', ?P:tuple([?P:byte(), nope])),
     ?assertBtError(
-        type_error, 'Gen class', 'listOf:minSize:maxSize:', ?P:list_of(42, 0, 1)
+        type_error, 'Arbitrary class', 'listOf:minSize:maxSize:', ?P:list_of(42, 0, 1)
     ),
     ?assertBtError(
-        type_error, 'Gen class', 'dictionaryOf:to:maxSize:', ?P:dictionaryOf(1, ?P:byte(), 2)
+        type_error, 'Arbitrary class', 'dictionaryOf:to:maxSize:', ?P:dictionaryOf(1, ?P:byte(), 2)
     ),
     ?assertBtError(
-        type_error, 'Gen class', 'dictionaryOf:to:maxSize:', ?P:dictionaryOf(?P:byte(), 1, 2)
+        type_error, 'Arbitrary class', 'dictionaryOf:to:maxSize:', ?P:dictionaryOf(?P:byte(), 1, 2)
     ),
-    ?assertBtError(type_error, 'Gen class', 'recursive:base:', ?P:recursive(fun(G) -> G end, 42)),
-    ?assertBtError(type_error, 'Gen class', 'splitsOf:', ?P:splitsOf(42)),
+    ?assertBtError(
+        type_error, 'Arbitrary class', 'recursive:base:', ?P:recursive(fun(G) -> G end, 42)
+    ),
+    ?assertBtError(type_error, 'Arbitrary class', 'splitsOf:', ?P:splitsOf(42)),
     %% A String is a tagged tuple, not a sequence.
-    ?assertBtError(type_error, 'Gen class', 'elements:', ?P:elements({beamtalk_string, <<"ab">>})).
+    ?assertBtError(
+        type_error, 'Arbitrary class', 'elements:', ?P:elements({beamtalk_string, <<"ab">>})
+    ).
 
 sample_rejects_bad_arguments_test() ->
-    ?assertBtError(invalid_argument, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), -1, 0)),
-    ?assertBtError(invalid_argument, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), 1, -1)),
-    ?assertBtError(type_error, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), 1, x)),
-    ?assertBtError(type_error, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), x, 1)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'sample:seed:', ?P:sample(?P:byte(), -1, 0)),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'sample:seed:', ?P:sample(?P:byte(), 1, -1)),
+    ?assertBtError(type_error, 'Arbitrary', 'sample:seed:', ?P:sample(?P:byte(), 1, x)),
+    ?assertBtError(type_error, 'Arbitrary', 'sample:seed:', ?P:sample(?P:byte(), x, 1)),
     Never = ?P:filter(?P:byte(), fun(_) -> false end),
-    ?assertBtError(invalid_argument, 'Generator', 'sample:seed:', ?P:sample(Never, 3, 1)).
+    ?assertBtError(invalid_argument, 'Arbitrary', 'sample:seed:', ?P:sample(Never, 3, 1)).
 
 bind_block_must_answer_a_generator_test() ->
     G = ?P:bind(?P:byte(), fun(_) -> not_a_generator end),
@@ -333,10 +337,10 @@ bind_block_must_answer_a_generator_test() ->
 
 generator_is_a_tagged_value_test() ->
     G = ?P:integer(),
-    ?assert(?P:is_generator(G)),
-    ?assertMatch(#{?BT_CLASS_TAG_KEY := 'Generator'}, G),
-    ?assertNot(?P:is_generator(42)),
-    ?assertNot(?P:is_generator(#{?BT_CLASS_TAG_KEY => 'Other', description => {integer}})).
+    ?assert(?P:is_arbitrary(G)),
+    ?assertMatch(#{?BT_CLASS_TAG_KEY := 'Arbitrary'}, G),
+    ?assertNot(?P:is_arbitrary(42)),
+    ?assertNot(?P:is_arbitrary(#{?BT_CLASS_TAG_KEY => 'Other', description => {integer}})).
 
 %%% ============================================================================
 %%% The core generators: the simplest value at choice 0, and the shape of each
@@ -479,7 +483,7 @@ recursive_depth_is_bounded_test() ->
 recursive_block_receives_a_generator_test() ->
     G = ?P:recursive(
         fun(Inner) ->
-            true = ?P:is_generator(Inner),
+            true = ?P:is_arbitrary(Inner),
             ?P:map(Inner, fun(V) -> {wrapped, V} end)
         end,
         ?P:constant(leaf)
@@ -532,14 +536,14 @@ sequence_arguments_accept_only_lists_and_plain_tuples_test() ->
     %% An object reference and a supervisor are tuples too, but not sequences.
     Object = {beamtalk_object, 'Foo', foo, self()},
     Supervisor = {beamtalk_supervisor, a, b, c},
-    ?assertBtError(type_error, 'Gen class', 'oneOf:', ?P:one_of(Object)),
-    ?assertBtError(type_error, 'Gen class', 'oneOf:', ?P:one_of(Supervisor)),
-    ?assertBtError(type_error, 'Gen class', 'elements:', ?P:elements(Object)),
-    ?assertBtError(type_error, 'Gen class', 'frequency:', ?P:frequency(Supervisor)),
+    ?assertBtError(type_error, 'Arbitrary class', 'oneOf:', ?P:one_of(Object)),
+    ?assertBtError(type_error, 'Arbitrary class', 'oneOf:', ?P:one_of(Supervisor)),
+    ?assertBtError(type_error, 'Arbitrary class', 'elements:', ?P:elements(Object)),
+    ?assertBtError(type_error, 'Arbitrary class', 'frequency:', ?P:frequency(Supervisor)),
     %% A List, a Tuple and the empty Tuple still are.
-    ?assert(?P:is_generator(?P:one_of({?P:byte(), ?P:boolean()}))),
-    ?assert(?P:is_generator(?P:elements({a, b}))),
-    ?assertBtError(invalid_argument, 'Gen', 'oneOf:', ?P:one_of({})).
+    ?assert(?P:is_arbitrary(?P:one_of({?P:byte(), ?P:boolean()}))),
+    ?assert(?P:is_arbitrary(?P:elements({a, b}))),
+    ?assertBtError(invalid_argument, 'Arbitrary', 'oneOf:', ?P:one_of({})).
 
 block_arity_error_names_both_counts_test() ->
     Two = fun(_, _) -> ok end,
@@ -556,10 +560,10 @@ block_arity_error_names_both_counts_test() ->
             ?assertMatch({_, _}, binary:match(M, <<"2 arguments">>))
         end,
         [
-            {'Generator', 'map:', fun() -> ?P:map(?P:byte(), Two) end},
-            {'Generator', 'bind:', fun() -> ?P:bind(?P:byte(), Two) end},
-            {'Generator', 'filter:', fun() -> ?P:filter(?P:byte(), Two) end},
-            {'Gen class', 'recursive:base:', fun() -> ?P:recursive(Two, ?P:byte()) end}
+            {'Arbitrary', 'map:', fun() -> ?P:map(?P:byte(), Two) end},
+            {'Arbitrary', 'bind:', fun() -> ?P:bind(?P:byte(), Two) end},
+            {'Arbitrary', 'filter:', fun() -> ?P:filter(?P:byte(), Two) end},
+            {'Arbitrary class', 'recursive:base:', fun() -> ?P:recursive(Two, ?P:byte()) end}
         ]
     ),
     %% Something that is not a block keeps the plain type error.
@@ -645,7 +649,7 @@ flush_mailbox() ->
     end.
 
 bind_block_answering_an_empty_generator_map_fails_cleanly_test() ->
-    Empty = #{?BT_CLASS_TAG_KEY => 'Generator'},
+    Empty = #{?BT_CLASS_TAG_KEY => 'Arbitrary'},
     G = ?P:bind(?P:byte(), fun(_) -> Empty end),
     #{outcome := {fail, #{kind := raised, error := type_error}}} =
         ?P:evaluate(G, fun(_) -> true end, ?P:fresh_source(1)).
