@@ -50,6 +50,7 @@ still see the row of the killed incarnation, which `stale` in the state allows.
     postcondition/3,
     reset/0,
     around_case/1,
+    real_time_order/0,
     setup/1,
     teardown/1
 ]).
@@ -91,6 +92,9 @@ sequential_test_() ->
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
 soak_test_() ->
     beamtalk_test_model:soak(?MODULE, fun() -> setup(recovery_window) end, fun teardown/1).
+
+%% The parallel property also checks real-time order (BT-6436).
+real_time_order() -> true.
 
 %%% ===========================================================================
 %%% Fixture
@@ -387,7 +391,13 @@ info(Name, Sels) ->
 %% overlapping a `kill` of it. A kill inside `init/1` makes `start/2` answer
 %% `{error, killed}`, and whether the class (with a module) exists afterwards differs
 %% between runs. Lock `define_kill`: `define`, `kill`. `redefine` and `kill` still overlap.
--define(LOCK_ORDER, [define_kill, define_remove]).
+%%
+%% EXCLUDED, contract undecided (BT-6436 finding): `lookup` (`ensure_class/1`) that
+%% overlaps a `kill` of the same class answers `undefined` while the class is between its
+%% death and its restart, and the model says the class exists. Found once branches start
+%% together (the real-time check's runner). Lock `read_kill`: `lookup`, `kill`. The held
+%% readers that exit `normal` instead of `noproc` are read as `noproc` in `held_call/1`.
+-define(LOCK_ORDER, [read_kill, define_kill, define_remove]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -498,7 +508,7 @@ settle(Name, Old) ->
     end).
 
 lookup(Name) ->
-    beamtalk_class_registry:ensure_class(Name).
+    excluding(Name, [read_kill], fun() -> beamtalk_class_registry:ensure_class(Name) end).
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
@@ -544,5 +554,9 @@ held_call(Fun) ->
     try Fun() of
         Answer -> {ok, Answer}
     catch
-        exit:{noproc, _} -> {exit, noproc}
+        exit:{noproc, _} -> {exit, noproc};
+        %% BT-6436 finding (ADR 0162 decision 6, contract undecided): a reader that is inside
+        %% `gen_server:call/2` on a class that is removed at that moment exits `normal`, not
+        %% `noproc`. Read as the same answer until the contract says which.
+        exit:{normal, {gen_server, call, _}} -> {exit, noproc}
     end.

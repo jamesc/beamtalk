@@ -272,6 +272,93 @@ soak_saves_a_counterexample_and_prints_it_test() ->
     end).
 
 %%% ---------------------------------------------------------------------
+%%% Real-time check (BT-6436)
+%%% ---------------------------------------------------------------------
+
+-define(REG, beamtalk_test_model_register_fixture).
+
+real_time_test_() ->
+    {foreach,
+        fun() ->
+            ?REG:setup()
+        end,
+        fun ?REG:teardown/1, [
+            fun stale_read_passes_plain_proper_and_fails_real_time/0,
+            fun fresh_read_passes_both/0,
+            fun real_time_search_on_hand_made_histories/0,
+            fun real_time_is_opt_in/0,
+            fun soak_parallel_failure_saves_timestamps/0
+        ]}.
+
+%% `read` waits (`await`) until `write(1)` has returned, so it is called after the write
+%% returned and may not answer 0. Plain PropEr still has an explanation: the read first.
+stale_then_write_case() ->
+    W = {set, {var, 1}, {call, ?REG, write, [1]}},
+    A = {set, {var, 2}, {call, ?REG, await, [1]}},
+    R = {set, {var, 3}, {call, ?REG, read, []}},
+    {[], [[W], [A, R]]}.
+
+stale_read_passes_plain_proper_and_fails_real_time() ->
+    Case = stale_then_write_case(),
+    ?REG:set_stale(true),
+    {Plain, _} = beamtalk_test_model:run_parallel(?REG, Case, #{real_time => false}),
+    ?assertEqual(ok, Plain),
+    {Timed, #{timing := Timing}} =
+        beamtalk_test_model:run_parallel(?REG, Case, #{real_time => true}),
+    ?assertEqual(no_real_time_order, Timed),
+    %% The write returned before the read was called: that order is in the record.
+    {1, 1, _, WriteReturn} = lists:keyfind(1, 1, Timing),
+    {3, 2, ReadCall, _} = lists:keyfind(3, 1, Timing),
+    ?assert(WriteReturn < ReadCall).
+
+fresh_read_passes_both() ->
+    Case = stale_then_write_case(),
+    ?assertMatch({ok, _}, beamtalk_test_model:run_parallel(?REG, Case, #{real_time => false})),
+    ?assertMatch({ok, _}, beamtalk_test_model:run_parallel(?REG, Case, #{real_time => true})),
+    %% The default is the model's `real_time_order/0`.
+    ?assertMatch({ok, _}, beamtalk_test_model:run_parallel(?REG, Case)).
+
+%% A read that no write explains at all is `no_possible_interleaving`, not an ordering fault.
+real_time_search_on_hand_made_histories() ->
+    ?REG:set_stale(true),
+    W = {set, {var, 1}, {call, ?REG, write, [2]}},
+    R = {set, {var, 2}, {call, ?REG, read, []}},
+    %% Branch 1 writes 2 and reads: the stale 0 has no explanation, in any order.
+    {Result, _} = beamtalk_test_model:run_parallel(?REG, {[], [[W, R], []]}),
+    ?assertEqual(no_possible_interleaving, Result).
+
+real_time_is_opt_in() ->
+    %% The counter model does not export `real_time_order/0`: PropEr's own check runs.
+    beamtalk_test_model_fixture:setup(),
+    try
+        {Result, Details} = beamtalk_test_model:run_parallel(beamtalk_test_model_fixture, {[], []}),
+        ?assertEqual(ok, Result),
+        ?assertEqual([], maps:get(timing, Details))
+    after
+        beamtalk_test_model_fixture:teardown(ok)
+    end.
+
+%% A parallel failure's file holds the timestamps of the run that failed.
+soak_parallel_failure_saves_timestamps() ->
+    with_env([{"BT_MODEL_CASES", "200"}, {"BT_MODEL_SEED", "8,9,10"}], fun() ->
+        {setup, _, _, [_, {_, {timeout, _, Parallel}}]} =
+            beamtalk_test_model:soak(?REG, fun() -> ok end, fun(_) -> ok end),
+        File = beamtalk_test_model:failure_file(?REG, parallel, "8"),
+        try
+            %% The prefix runs in this process, the branches in others: set up here so that
+            %% "this process" is the one the fixture treats as the prefix.
+            ?REG:setup(),
+            ?REG:set_stale(branches_only),
+            {error, {model_failure, ?REG, parallel, _}, Text} = capture_error(Parallel),
+            {ok, Terms} = file:consult(File),
+            ?assertMatch([_ | _], proplists:get_value(real_time, Terms)),
+            ?assertNotEqual(nomatch, string:find(Text, "real-time order"))
+        after
+            _ = file:delete(File)
+        end
+    end).
+
+%%% ---------------------------------------------------------------------
 %%% Helpers
 %%% ---------------------------------------------------------------------
 
