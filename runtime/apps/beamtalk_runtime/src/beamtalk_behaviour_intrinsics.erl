@@ -652,7 +652,7 @@ so they answer `'eager'` for every field they report — ClassBuilder has no
 -spec classFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classFieldKinds(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
         {ok, Meta} ->
             maps:get(field_kinds, Meta, #{});
@@ -1229,7 +1229,7 @@ The class gen_server stores `none` internally; we return `nil` for Beamtalk.
 -spec classDoc(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classDoc(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     case beamtalk_object_class_read:named_class_doc(ClassName) of
         %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
         none -> nil;
@@ -1574,7 +1574,7 @@ Returns nil for stdlib/bootstrap/ClassBuilder-created classes.
 -spec classSourceFile(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classSourceFile(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     ModuleName = beamtalk_object_class_read:named_module(ClassName),
     %% BT-4173: the source path is text — answer a String (other
     %% `source_file_from_module/1` callers keep the raw bytes they need).

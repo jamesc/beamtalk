@@ -60,6 +60,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     raise_if_down/2,
     recover_class/1,
     ensure_available_for_row/1,
+    ensure_class_for_row/1,
     is_deliberate_stop/1,
     ensure_pid_table/0,
     ensure_pending_errors_table/0,
@@ -211,6 +212,15 @@ ensure_available_for_row(ClassName) ->
     {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
     available_answer(ClassName, recover_class(ClassName, Max, row)).
 
+-doc "`ensure_class/1` for a by-name read that answers from the row: see `ensure_available_for_row/1`.".
+-spec ensure_class_for_row(class_name()) -> pid() | undefined.
+ensure_class_for_row(ClassName) ->
+    {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
+    case recover_class(ClassName, Max, row) of
+        {ok, Pid} -> Pid;
+        {error, _} -> undefined
+    end.
+
 -doc """
 Raise the restart-limit error when `ClassName` is down, else `ok` (BT-6490): the class
 has no process and its restart limit is spent. It starts nothing, reads only the registered
@@ -339,8 +349,9 @@ registered_since(ClassName, KilledLeft, Mode) ->
 %% as `beamtalk_object_class:update_class/2` waits (BT-6492), so a send or a by-name read
 %% answers as if it ran before the rename (the class) or after it (`not_registered` for the
 %% old name), never `unregistered_alive`. Any other live owner without a name is answered
-%% `unregistered_alive` at once. The wait is bounded (`?RENAME_WAIT_MS`, monotonic) and is
-%% one wait per call: past the deadline the answer is `unregistered_alive` as before.
+%% `unregistered_alive` at once. The wait is bounded (`?RENAME_WAIT_MS`, monotonic);
+%% the deadline is per rename: a call that resolves again after the rename finished and meets
+%% another rename of the name starts a new wait. Past a deadline the answer is `unregistered_alive`.
 -spec unregistered_or_renamed(class_name(), non_neg_integer(), wait_mode()) ->
     {ok, pid()} | {error, term()}.
 unregistered_or_renamed(_ClassName, _KilledLeft, row) ->
