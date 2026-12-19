@@ -1,7 +1,7 @@
 # ADR 0163: Property-Based Testing in BUnit
 
 ## Status
-Proposed (2026-12-19)
+Accepted (2026-12-19)
 
 Nothing in this ADR is implemented or prototyped. The figures about the library repositories come from a read of their `main` branches on 2026-12-19. The design of the engine is argued from prior art, not measured; phase 0 builds a throwaway and measures it before anything merges.
 
@@ -625,7 +625,7 @@ The first draft (2026-12-19) left seven questions open. The maintainer answered 
 
 ### Open questions
 
-None. Decision 6, the last open question, was decided on 2026-12-19 (the split). The status stays Proposed until the independent review has run.
+None. Decision 6, the last open question, was decided on 2026-12-19 (the split). The independent review ran the same day and its findings are in this text; the ADR was accepted on 2026-12-19.
 
 ## Migration Path
 
