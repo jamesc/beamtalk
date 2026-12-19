@@ -395,12 +395,9 @@ info(Name, Sels) ->
 %% `{error, update_class, ...}`; the decision is that it waits for the removal and starts
 %% the class fresh. Lock `define_remove`: `define`, `remove`.
 %%
-%% EXCLUDED, contract undecided (BT-6436 finding): `lookup` (`ensure_class/1`) that
-%% overlaps a `kill` of the same class answers `undefined` while the class is between its
-%% death and its restart, and the model says the class exists. Found once branches start
-%% together (the real-time check's runner). Lock `read_kill`: `lookup`, `resolve` (the same
-%% `ensure_class/1`, BT-6467), `kill`. The held readers read by name (BT-6432) and never exit.
--define(LOCK_ORDER, [read_kill, define_remove]).
+%% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
+%% removal, so a lookup during a kill's restart answers the class (BT-6467).
+-define(LOCK_ORDER, [define_remove]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -500,9 +497,6 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [read_kill], fun() -> kill_class(Name) end).
-
-kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             ok = beamtalk_test_proc:kill_and_wait(Pid),
@@ -525,7 +519,7 @@ settle(Name, Old) ->
     end).
 
 lookup(Name) ->
-    excluding(Name, [read_kill], fun() -> beamtalk_class_registry:ensure_class(Name) end).
+    beamtalk_class_registry:ensure_class(Name).
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
@@ -547,12 +541,10 @@ raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
 resolve(Name) ->
-    excluding(Name, [read_kill], fun() ->
-        case beamtalk_class_registry:ensure_class(Name) of
-            undefined -> undefined;
-            Pid -> beamtalk_class_object:new(Name, Pid)
-        end
-    end).
+    case beamtalk_class_registry:ensure_class(Name) of
+        undefined -> undefined;
+        Pid -> beamtalk_class_object:new(Name, Pid)
+    end.
 
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
 %% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
