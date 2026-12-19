@@ -33,6 +33,11 @@ class_object_read_test_() ->
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
         {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
+        {"a row is answered while ensure_class cannot reach the class", fun unregistered_alive/0},
+        {"compiled_includes_selector survives a crash", fun compiled_includes_after_crash/0},
+        {"classAllSuperclasses survives a crash", fun supers_after_crash/0},
+        {"classAllSubclasses survives a crash", fun subs_after_crash/0},
+        {"name and superclass read by name", fun name_and_superclass/0},
         {"a metaclass object answers by name too", fun metaclass_removed/0},
         {"edits on a crashed-and-removed class raise class_not_found",
             fun edit_crashed_and_removed/0},
@@ -109,6 +114,74 @@ ancestor_removed() ->
     ?assertEqual([beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
     clear().
 
+%% BT-6468: `ensure_class/1` answers `undefined` for a live class that holds no registered
+%% name (a rename or reload in flight, `unregistered_alive`), yet its row is there: the
+%% read answers the row, not `[]` / `false`.
+unregistered_alive() ->
+    Obj = fresh([alpha, beta]),
+    Pid = beamtalk_class_object:pid(Obj),
+    RegName = beamtalk_class_registry:registry_name(?NAME),
+    true = erlang:unregister(RegName),
+    try
+        ?assertEqual(undefined, beamtalk_class_registry:ensure_class(?NAME)),
+        assert_selectors_alpha_beta(Obj)
+    after
+        true = erlang:register(RegName, Pid)
+    end,
+    clear().
+
+assert_selectors_alpha_beta(Obj) ->
+    ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))),
+    ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)).
+
+compiled_includes_after_crash() ->
+    Obj = fresh([alpha]),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    crash_until_gone(Obj),
+    ?assertNot(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    define([alpha]),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    remove(),
+    ?assertNot(beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, alpha)),
+    clear().
+
+supers_after_crash() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
+    ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
+    crash_until_gone(Obj),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
+    %% The metaclass chain is grounded in the `Class` tower when that is loaded, so it
+    %% need not be empty: the parallel metaclass part of a gone chain is empty, so every
+    %% answer is an instance-side class object, and the call does not exit.
+    MetaSupers = beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta),
+    ?assertEqual([], [O || O <- MetaSupers, ?IS_METACLASS_OBJECT(O)]),
+    ?assertEqual([], [N || N <- Names(MetaSupers), N =:= ?PARENT]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
+    clear().
+
+subs_after_crash() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Parent = beamtalk_class_object:new(?PARENT, beamtalk_class_registry:whereis_class(?PARENT)),
+    Child = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
+    ?assertEqual([?NAME], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
+    crash_until_gone(Child),
+    %% A held object of a class that is gone reads its (empty) subclass set.
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Child))),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classSubclasses(Child))),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
+    clear().
+
 %% BT-6443: `removeSelector:` and `renameSelector:to:` are edits. With no class holding the
 %% name they raise a structured `class_not_found` naming it, not `noproc`.
 edit_crashed_and_removed() ->
@@ -152,7 +225,62 @@ assert_edits_raise_class_not_found(Obj) ->
         class_not_found,
         ?NAME,
         beamtalk_selector_refactor:classRenameSelector(Obj, alpha, beta, {<<"t">>, human})
+    ),
+    %% BT-6468: the ifAbsent: variants, compile:source: / tryCompile:source: and
+    %% renameTo: also resolve the name, so a gone class is `class_not_found`, not
+    %% `noproc` and not the absent block.
+    Absent = fun() -> absent_block_ran end,
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_class_refactor:classRemoveSelectorIfAbsent(Obj, alpha, Absent)
+    ),
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_selector_refactor:classRenameSelectorIfAbsent(Obj, alpha, beta, Absent)
+    ),
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_class_refactor:classCompileSource(Obj, alpha, <<"alpha => 1">>)
+    ),
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_class_refactor:classTryCompileSource(Obj, alpha, <<"alpha => 1">>)
+    ),
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_class_refactor:classRenameTo(Obj, 'BT6468Renamed')
     ).
+
+%% BT-6468: `className/1`, `classSuperclass/1` and `metaclassSuperclass/1` read by name: a
+%% held object of a removed class keeps its name and has no superclass, and after a
+%% redefinition under another superclass it answers the new one.
+name_and_superclass() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual(
+        ?PARENT, beamtalk_class_object:name(beamtalk_behaviour_intrinsics:classSuperclass(Obj))
+    ),
+    remove(),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classSuperclass(Obj)),
+    MetaSuper = beamtalk_behaviour_intrinsics:metaclassSuperclass(Meta),
+    %% The grounding `Class` when loaded, else `nil`; never the removed parent.
+    case MetaSuper of
+        nil -> ok;
+        _ -> ?assertEqual('Class', beamtalk_class_object:name(MetaSuper))
+    end,
+    ok = define(?NAME, none, [gamma]),
+    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classSuperclass(Obj)),
+    clear().
 
 assert_empty(Obj) ->
     ?assertBtError(class_not_found, beamtalk_behaviour_intrinsics:classMethods(Obj)),

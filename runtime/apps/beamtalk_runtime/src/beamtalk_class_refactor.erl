@@ -334,10 +334,11 @@ protocol_provided_selector_hint(SelectorBin, ProtocolBin, rename) ->
         <<" itself; every class using it shares this one definition">>
     ]).
 
-%% `Self`'s removal side and class pid. A metaclass-tagged receiver
-%% (`Counter class removeSelector: #foo`) is class-side; any other class
-%% object (`Counter removeSelector: #foo`) is instance-side — the same
-%% branch `classIncludesSelector/2` already makes.
+%% `Self`'s removal side and the pid of the class its name holds now
+%% (`current_class_pid/1`; `class_not_found` when none does, BT-6443). A metaclass-tagged
+%% receiver (`Counter class removeSelector: #foo`) is class-side; any other class
+%% object (`Counter removeSelector: #foo`) is instance-side. The held pid of `Self` is
+%% never used: a stale class object acts on whichever class holds the name.
 -spec removal_target(beamtalk_class_object:t()) -> {instance | class, pid()}.
 removal_target(Self) ->
     Side =
@@ -477,9 +478,11 @@ is a value closed over here and never read from a process dictionary there.
 -spec classRenameTo(beamtalk_class_object:t(), atom(), beamtalk_refactor_support:author()) ->
     beamtalk_class_object:t().
 classRenameTo(Self, NewName, Author) when is_atom(NewName) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    %% By name (BT-6468): the class the object's name holds now, `class_not_found` when
+    %% none does; never the pid the object holds.
+    OldName = beamtalk_class_object:name(Self),
+    ClassPid = current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'renameTo:'),
-    OldName = beamtalk_object_class_read:class_name_safe(ClassPid),
     ok = beamtalk_refactor_support:require_class_capability(
         'renameTo:', OldName, [<<"renameTo: #">>, atom_to_binary(NewName, utf8)]
     ),
@@ -1356,7 +1359,7 @@ compile_source_op(ephemeral) -> 'tryCompile:source:'.
 do_compile_source(Self, Selector, Source, Intent) ->
     {Side, ClassPid} = removal_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, compile_source_op(Intent)),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:name(Self),
     ok = beamtalk_capability:require_workspace(compile_source_op(Intent), ClassName),
     ok = beamtalk_refactor_support:require_method_capability(
         compile_source_op(Intent), ClassName, Selector
@@ -1408,8 +1411,8 @@ same underlying shape).
 """.
 -spec classPrecheckCompileSource(beamtalk_class_object:t(), atom(), binary()) -> map().
 classPrecheckCompileSource(Self, Selector, Source) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    %% By name (BT-6468): the precheck reads no pid of the receiver.
+    ClassName = beamtalk_class_object:name(Self),
     ok = beamtalk_capability:require_workspace('precheckCompile:source:', ClassName),
     ok = beamtalk_refactor_support:require_method_capability(
         'precheckCompile:source:', ClassName, Selector
