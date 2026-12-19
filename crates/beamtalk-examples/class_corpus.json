@@ -4052,6 +4052,206 @@
     "is_abstract": false
   },
   {
+    "name": "Gen",
+    "superclass": "Object",
+    "doc": "Gen — builds `Generator`s, the random test-value makers of property tests (ADR 0163).\n\nA stateless namespace of class methods: there are no Gen instances. Each\nmessage answers a `Generator(T)`; `Generator` has `map:`, `bind:`,\n`filter:` and `sample:seed:` to reshape and look at it. `Gen` covers the\nstdlib's own value classes and the structural combinators (`oneOf:`,\n`frequency:`, `recursive:base:`). Generators for a library's own types are\nbuilt from these in the library's tests.\n\n**The simplest value comes first.** Every Gen generator makes its simplest\nvalue when its choices are all 0 (`0`, `false`, the empty List, the first\nelement), so a failing case shrinks toward it. Put the simplest alternative\nfirst in `elements:`, `oneOf:` and `frequency:`.\n\nConstruction errors are raised when the Generator is built, not at the\nfirst case: an empty `elements:`, an inverted range, or an argument that is\nnot a Generator.\n\n## Examples\n```beamtalk\n(Gen integerFrom: 1 to: 6) sample: 5 seed: 42\n// => #(5, 2, 3, 5, 4)\n(Gen listOf: Gen byte maxSize: 3) sample: 2 seed: 1\n// => #(#(124, 4, 174), #(157, 31))\n```",
+    "methods": [
+      "integer",
+      "integerFrom:to:",
+      "boolean",
+      "byte",
+      "float",
+      "binary",
+      "binaryMaxSize:",
+      "string",
+      "stringMaxSize:",
+      "asciiString",
+      "asciiStringMaxSize:",
+      "constant:",
+      "elements:",
+      "oneOf:",
+      "frequency:",
+      "listOf:",
+      "listOf:maxSize:",
+      "listOf:minSize:maxSize:",
+      "tuple:",
+      "dictionaryOf:to:maxSize:",
+      "recursive:base:",
+      "splitsOf:"
+    ],
+    "method_details": [
+      {
+        "selector": "integer",
+        "signature": "integer",
+        "doc": "Any Integer, mostly small, occasionally large. Simplest: `0`.\n\n## Examples\n```beamtalk\nGen integer sample: 5 seed: 1\n// => #(-66, -85, 5, -9, -127)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "integerFrom:to:",
+        "signature": "integerFrom: lo to: hi",
+        "doc": "An Integer from `lo` to `hi`, inclusive. Simplest: `0` if it is in range,\nelse the bound nearer 0. Raises `invalid_argument` when `lo` is above `hi`.\n\n## Examples\n```beamtalk\n(Gen integerFrom: -3 to: 3) sample: 6 seed: 1\n// => #(0, -2, 0, 1, 0, 3)\n(Gen integerFrom: 10 to: 20) sample: 4 seed: 1\n// => #(19, 16, 13, 15)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "boolean",
+        "signature": "boolean",
+        "doc": "`false` or `true`. Simplest: `false`.\n\n## Examples\n```beamtalk\nGen boolean sample: 5 seed: 3\n// => #(false, false, false, true, true)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "byte",
+        "signature": "byte",
+        "doc": "An Integer from 0 to 255. Simplest: `0`.\n\n## Examples\n```beamtalk\nGen byte sample: 4 seed: 1\n// => #(164, 242, 16, 121)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "float",
+        "signature": "float",
+        "doc": "A finite Float: any Float except NaN and the infinities, which Beamtalk\ncannot hold, and including `0.0` and `-0.0`. Simplest: `0.0`.\n\nSmaller choices make simpler floats: whole numbers first (`0.0`, `1.0`,\n`2.0`, ...), then simple fractions such as `0.5`, then longer ones.\n\n## Examples\n```beamtalk\nGen float sample: 3 seed: 1\n// => #(50526.0, -27975.0, -99.0)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "binary",
+        "signature": "binary",
+        "doc": "A Binary of up to 32 bytes. Simplest: the empty Binary.\n\n## Examples\n```beamtalk\nGen binary sample: 3 seed: 1\n// => #(<<7C 04 AE B9 EC>>, <<9D 1F>>, <<C9 55>>)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "binaryMaxSize:",
+        "signature": "binaryMaxSize: n",
+        "doc": "A Binary of up to `n` bytes. Simplest: the empty Binary.\n\n## Examples\n```beamtalk\n(Gen binaryMaxSize: 4) sample: 3 seed: 1\n// => #(<<7C 04 AE B9>>, <<9D 1F>>, <<C9 55>>)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "string",
+        "signature": "string",
+        "doc": "A valid UTF-8 String of up to 32 characters, mostly printable ASCII with\nsome multi-byte characters. Simplest: `\"\"`.\n\n## Examples\n```beamtalk\n(Gen string sample: 4 seed: 1) collect: [:s | s size]\n// => #(18, 2, 3, 3)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "stringMaxSize:",
+        "signature": "stringMaxSize: n",
+        "doc": "Like `string`, with up to `n` characters.\n\n## Examples\n```beamtalk\n((Gen stringMaxSize: 5) sample: 4 seed: 1) collect: [:s | s size]\n// => #(5, 2, 3, 3)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "asciiString",
+        "signature": "asciiString",
+        "doc": "A String of up to 32 printable ASCII characters. Simplest: `\"\"`.\n\n## Examples\n```beamtalk\nGen asciiString sample: 3 seed: 1\n// => #(\":ts]}\", \")4\", \"zU\")\n```",
+        "class_side": true
+      },
+      {
+        "selector": "asciiStringMaxSize:",
+        "signature": "asciiStringMaxSize: n",
+        "doc": "Like `asciiString`, with up to `n` characters.\n\n## Examples\n```beamtalk\n(Gen asciiStringMaxSize: 3) sample: 4 seed: 1\n// => #(\":ts\", \")4\", \"zU\", \":r=\")\n```",
+        "class_side": true
+      },
+      {
+        "selector": "constant:",
+        "signature": "constant: value",
+        "doc": "Always `value`. Simplest: `value`.\n\n## Examples\n```beamtalk\n(Gen constant: 7) sample: 3 seed: 1\n// => #(7, 7, 7)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "elements:",
+        "signature": "elements: aList",
+        "doc": "One element of `aList`. Simplest: the first. Raises `invalid_argument`\nwhen `aList` is empty.\n\n## Examples\n```beamtalk\n(Gen elements: #(#red, #green, #blue)) sample: 5 seed: 1\n// => #(#blue, #green, #blue, #blue, #blue)\n(Gen elements: #()) sample: 1 seed: 1\n// => ERROR: invalid_argument\n```",
+        "class_side": true
+      },
+      {
+        "selector": "oneOf:",
+        "signature": "oneOf: generators",
+        "doc": "A value from one of the Generators in `generators`, a Tuple.\nSimplest: the first Generator's simplest. Raises `invalid_argument` when\nit is empty, and `type_error` for something that is not a Generator.\n\n## Examples\n```beamtalk\n(Gen oneOf: {Gen constant: 0, Gen integerFrom: 10 to: 12}) sample: 5 seed: 1\n// => #(0, 0, 0, 10, 0)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "frequency:",
+        "signature": "frequency: pairs",
+        "doc": "A value from one of the Generators in `pairs`, a Tuple of\n`{weight, generator}`, chosen in proportion to its positive Integer\nweight. Simplest: the first pair's Generator's simplest.\n\n## Examples\n```beamtalk\n(Gen frequency: {{3, Gen constant: #common}, {1, Gen constant: #rare}}) sample: 6 seed: 1\n// => #(#common, #common, #common, #common, #common, #rare)\n```",
+        "class_side": true
+      },
+      {
+        "selector": "listOf:",
+        "signature": "listOf: element",
+        "doc": "A List of up to 32 values of `element`. Simplest: `#()`.\n\n## Examples\n```beamtalk\n(Gen listOf: (Gen integerFrom: 0 to: 9)) sample: 3 seed: 1\n// => #(#(8, 4, 8, 7, 8), #(1, 1), #(5, 1))\n```",
+        "class_side": true
+      },
+      {
+        "selector": "listOf:maxSize:",
+        "signature": "listOf: element maxSize: n",
+        "doc": "A List of up to `n` values of `element`. Simplest: `#()`.\n\n## Examples\n```beamtalk\n(Gen listOf: (Gen integerFrom: 0 to: 9) maxSize: 3) sample: 4 seed: 1\n// => #(#(8, 4, 8), #(1, 1), #(5, 1), #(8, 7, 1))\n```",
+        "class_side": true
+      },
+      {
+        "selector": "listOf:minSize:maxSize:",
+        "signature": "listOf: element minSize: m maxSize: n",
+        "doc": "A List of `m` to `n` values of `element`. Simplest: the shortest, `m`\nvalues each as simple as `element` makes. Raises `invalid_argument` when\n`m` is above `n` or negative.\n\n## Examples\n```beamtalk\n(Gen listOf: Gen boolean minSize: 2 maxSize: 3) sample: 3 seed: 1\n// => #(#(false, false, false), #(false, true, true), #(false, true, true))\n```",
+        "class_side": true
+      },
+      {
+        "selector": "tuple:",
+        "signature": "tuple: generators",
+        "doc": "A Tuple with one value from each Generator in `generators`, in order.\nSimplest: each component's simplest.\n\n## Examples\n```beamtalk\n(Gen tuple: {Gen boolean, Gen integerFrom: 1 to: 9}) sample: 3 seed: 1\n// => #({false, 4}, {false, 5}, {false, 9})\n```",
+        "class_side": true
+      },
+      {
+        "selector": "dictionaryOf:to:maxSize:",
+        "signature": "dictionaryOf: keys to: values maxSize: n",
+        "doc": "A Dictionary of up to `n` entries, with keys from `keys` and values from\n`values`. Repeated keys collapse, so it can have fewer than `n`. Simplest:\nthe empty Dictionary.\n\n## Examples\n```beamtalk\n(Gen dictionaryOf: (Gen integerFrom: 0 to: 2) to: Gen boolean maxSize: 3) sample: 3 seed: 1\n// => #(#{0 => false, 2 => false}, #{0 => true, 1 => true}, #{0 => true, 2 => false})\n```",
+        "class_side": true
+      },
+      {
+        "selector": "recursive:base:",
+        "signature": "recursive: block base: base",
+        "doc": "Recursive data, such as a tree. `block` receives a Generator for the data\none level down and answers the Generator for one level, which may use it\nseveral times; `base` ends the recursion. At every level a choice of 0\ntakes `base`, and the engine stops after four levels, so the data is\nfinite. Simplest: `base`'s simplest.\n\n## Examples\n```beamtalk\n(Gen recursive: [:inner | Gen listOf: inner maxSize: 2] base: (Gen constant: #leaf)) sample: 4 seed: 7\n// => #(#(#(#(), #())), #leaf, #(#(#leaf), #leaf), #())\n```",
+        "class_side": true
+      },
+      {
+        "selector": "splitsOf:",
+        "signature": "splitsOf: aBinary",
+        "doc": "A List of non-empty Binaries that join back into `aBinary`: it is cut at\nup to 256 places. A Binary of fewer than two bytes is one piece. Simplest:\none piece, `aBinary` itself. Use it to check that parsing does not depend\non how input arrives.\n\n## Examples\n```beamtalk\n(Gen splitsOf: <<\"abcdef\">>) sample: 3 seed: 1\n// => #(#(\"abc\", \"d\", \"e\", \"f\"), #(\"ab\", \"cdef\"), #(\"a\", \"b\", \"cdef\"))\n```",
+        "class_side": true
+      }
+    ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "Generator",
+    "superclass": "Value",
+    "doc": "Generator — an immutable description of how to make random test values (ADR 0163).\n\nA `Generator(T)` makes values of type `T`. Build one with the class-side\nfacade `Gen` (`Gen integer`, `Gen listOf: Gen byte`, ...) and reshape it\nwith `map:`, `bind:` and `filter:`. A property test then hands it to\n`forAll:check:`, which draws cases from it and shrinks a failing one.\n\nA Generator holds no state and no random source: the property engine\ninterprets it, and your blocks receive plain values. Because every value\ncomes from a recorded sequence of small choices, a shrunk value is always\none the Generator could have made, even through `map:`, `bind:` and\n`filter:`.\n\n`sample:seed:` shows what a Generator makes before you use it. The same\nseed gives the same values.\n\n## Examples\n```beamtalk\n(Gen integerFrom: 1 to: 6) sample: 5 seed: 42\n// => #(5, 2, 3, 5, 4)\n```",
+    "methods": [
+      "map:",
+      "bind:",
+      "filter:",
+      "sample:seed:"
+    ],
+    "method_details": [
+      {
+        "selector": "map:",
+        "signature": "map: block",
+        "doc": "A Generator of `block` applied to each value of the receiver.\n\nThe simplest value is `block` applied to the receiver's simplest.\n\n## Examples\n```beamtalk\n((Gen integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 4 seed: 1\n// => #(30, 20, 30, 30)\n```"
+      },
+      {
+        "selector": "bind:",
+        "signature": "bind: block",
+        "doc": "A Generator of the values of the Generator `block` answers for each value\nof the receiver. Use it when one value decides how to make the next.\n\n`block` must answer a `Generator`. Shrinking works through `bind:`: the\nearlier value shrinks first, and the later one is made again from it.\n\n## Examples\n```beamtalk\n((Gen integerFrom: 1 to: 3) bind: [:n | Gen constant: n * 100]) sample: 3 seed: 1\n// => #(300, 200, 300)\n```"
+      },
+      {
+        "selector": "filter:",
+        "signature": "filter: predicate",
+        "doc": "A Generator of the receiver's values for which `predicate` answers `true`.\n\nA draw that fails the test is made again, up to three times; then the case\nis discarded. A filter that rejects most values fails a test with \"too\nmany discards\", so prefer `map:` or a narrower Generator when you can.\n\n## Examples\n```beamtalk\n((Gen integerFrom: 1 to: 10) filter: [:n | n isEven]) sample: 4 seed: 1\n// => #(4, 2, 6, 2)\n```"
+      },
+      {
+        "selector": "sample:seed:",
+        "signature": "sample: count seed: seed",
+        "doc": "`count` values from the Generator, the same ones for the same `seed`.\n\n`seed` is an Integer in `0..2^64-1`. A case that the Generator discards\n(a `filter:` that rejects) is skipped, so the List still has `count`\nvalues unless nearly every draw is discarded; then `sample:seed:` raises\n`invalid_argument`.\n\n## Examples\n```beamtalk\n(Gen boolean) sample: 4 seed: 7\n// => #(true, true, false, true)\n((Gen listOf: Gen byte maxSize: 3) sample: 2 seed: 1) size\n// => 2\n```"
+      }
+    ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
     "name": "Inspector",
     "superclass": "Object",
     "doc": "Inspector — a live, immutable cursor for navigating into a single object\n(ADR 0095).\n\nWhere the three navigators (`SystemNavigation`, `ProcessNavigation`,\n`AnnouncementNavigation`) each enumerate a *system-wide collection*, an\n`Inspector` is a **cursor over one object** that drills *into* it — the\nBeamtalk equivalent of a Pharo Inspector. `Inspector on: anObject` returns a\ncursor; `fields` lists its drillable `InspectorField` records; `at:` drills\ninto one field, returning a new child cursor; `parent`/`root`/`path` walk the\ndrill chain; `refresh` re-captures a fresh snapshot of the same subject.\n\n`Inspector on: anObject` is the explicit entry point; `anObject inspect` is\nthe shorthand (ADR 0095 Phase 3, BT-2504, repurposed `inspect` from `String`\nto `Inspector`). The MCP/browser surfaces render `asDictionaries` /\n`asDictionary` (the typed wire form); the REPL renders `printString`.\n\n**The cursor is immutable.** Every navigation message returns a *new*\n`Inspector` — `at:` returns a child cursor (with `parent` set), `refresh`\nreturns a cursor on a freshly-captured snapshot. Nothing mutates in place, so\na UI can hold several cursors at once.\n\n**`kind`-polymorphic, one class.** A single `Inspector` carries a `kind` tag\nrather than a subclass per kind — the same fork ADR 0092's `SupervisionNode`\nsettled. The kinds are `#value` (pure structural traversal of a `Value`'s\n`field:` slots, ADR 0094 sort order), `#actor` (a lazy, timeout-guarded\n`sys:get_state` snapshot of an `Actor`'s state), `#collection` (a paged\nwindow of elements or associations, ADR 0095 §6) and `#foreign` (best-effort\ndata about a non-Beamtalk process). A wedged, dead, or non-`sys` actor\ndegrades to a single `InspectorField name: #status value: #unavailable` —\nnever a crash. `evaluate:` runs against `#value` and `#collection` cursors\nonly (ADR 0095 §7).\n\n`Inspector` is a `sealed typed Object subclass`: a live cursor handle, like\nthe navigators. Its carried state (subject, kind, snapshot, parent, path)\nlives in a runtime-minted handle — not in declarable `field:` slots (an\nObject subclass has none, ADR 0067) — and is read back through the\n`beamtalk_inspector` shim. The *records* it returns (`InspectorField`) are\nthe `Value`s.\n\n## Examples\n```beamtalk\ni := Inspector on: (Point x: 3 y: 4)\ni kind            // => #value\ni fields size     // => 2\n(i at: #x) unwrap subject   // => 3\ni path            // => #()\n```",
@@ -6281,11 +6481,13 @@
   {
     "name": "Random",
     "superclass": "Value",
-    "doc": "Random — Random number generation.\n\nWraps Erlang's `rand` module for random number generation.\nClass-side methods use the process dictionary seed (simple, shared).\nInstance-side methods use explicit state (reproducible, isolated).\n\n**NOT cryptographically secure** — use Erlang's `crypto` module for\nsecurity-sensitive randomness.\n\n## BEAM Mapping\nClass methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).\nInstance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).\n\n## Examples\n```beamtalk\n// Class-side convenience (process dictionary seed)\nRandom next                  // => 0.0..1.0 float\nRandom nextInteger: 6        // => 1..6 integer\n\n// Instance-based (own seed/stream)\nrng := Random new\nrng next                     // => 0.0..1.0 float\nrng nextInteger: 100         // => 1..100\n\n// Seeded for reproducibility (testing)\nrng := Random seed: 42\nrng next                     // => deterministic value\n```",
+    "doc": "Random — Random number generation.\n\nWraps Erlang's `rand` module for random number generation.\nClass-side methods use the process dictionary seed (simple, shared).\nInstance-side methods use explicit state (reproducible, isolated).\n\n**NOT cryptographically secure** — use Erlang's `crypto` module for\nsecurity-sensitive randomness.\n\n## BEAM Mapping\nClass methods use `rand:uniform/0` and `rand:uniform/1` (process dictionary).\nInstance methods use `rand:seed_s/1` and `rand:uniform_s/1` (explicit state).\n\n## Examples\n```beamtalk\n// Class-side convenience (process dictionary seed)\nRandom next                  // => 0.0..1.0 float\nRandom nextInteger: 6        // => 1..6 integer\n\n// Instance-based (own seed/stream)\nrng := Random new\nrng next                     // => 0.0..1.0 float\nrng nextInteger: 100         // => 1..100\n\n// Seeded for reproducibility (testing)\nrng := Random seed: 42\nrng next                     // => deterministic value\n```\n\n## Reproducible streams\nAn instance's `next` and `nextInteger:` never advance it: the same\ninstance answers the same value every time. For a reproducible *stream*\nuse the advancing forms `nextAdvancing` and `nextIntegerAdvancing:`.\nEach answers a `{value, nextRandom}` Tuple (the convention of\n`Queue dequeue`'s `{value, newQueue}`); thread `nextRandom` into the next\ndraw. Prefer these to `(Erlang rand) seed:` for seeded streams.\n\n```beamtalk\nr1 := (Random seed: 42) nextAdvancing\nr2 := (r1 at: 2) nextAdvancing\n(r1 at: 1) =:= (r2 at: 1)    // => false\n```",
     "methods": [
       "printString",
       "next",
       "nextInteger:",
+      "nextAdvancing",
+      "nextIntegerAdvancing:",
       "new:",
       "next",
       "nextInteger:",
@@ -6301,12 +6503,22 @@
       {
         "selector": "next",
         "signature": "next",
-        "doc": "Return a random float from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `next`\nrepeatedly on the same instance returns the same value.\nFor advancing sequences, use class-side `Random next` (process dictionary).\n\n## Examples\n```beamtalk\nrng := Random new\nrng next                     // => 0.0..1.0\n```"
+        "doc": "Return a random float from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `next`\nrepeatedly on the same instance returns the same value.\nFor a reproducible advancing sequence use `nextAdvancing`; for a\nshared process-dictionary sequence use class-side `Random next`.\n\n## Examples\n```beamtalk\nrng := Random new\nrng next                     // => 0.0..1.0\n```"
       },
       {
         "selector": "nextInteger:",
         "signature": "nextInteger: max",
-        "doc": "Return a random integer between 1 and max from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `nextInteger:`\nrepeatedly on the same instance returns the same value.\nFor advancing sequences, use class-side `Random nextInteger:` (process dictionary).\n\n## Examples\n```beamtalk\nrng := Random new\nrng nextInteger: 6           // => 1..6\n```"
+        "doc": "Return a random integer between 1 and max from the instance state.\n\nNote: the instance holds an explicit seed snapshot. Calling `nextInteger:`\nrepeatedly on the same instance returns the same value.\nFor a reproducible advancing sequence use `nextIntegerAdvancing:`; for a\nshared process-dictionary sequence use class-side `Random nextInteger:`.\n\n## Examples\n```beamtalk\nrng := Random new\nrng nextInteger: 6           // => 1..6\n```"
+      },
+      {
+        "selector": "nextAdvancing",
+        "signature": "nextAdvancing",
+        "doc": "Return a `{float, nextRandom}` Tuple: the float for this instance\ntogether with a new Random holding the advanced generator state.\n\nThe receiver is unchanged. Follows the `Queue dequeue` convention of\nanswering a result plus the new value-class state. Feeding `nextRandom`\ninto the next draw gives a stream that reproduces for a given seed.\n\n## Examples\n```beamtalk\na := (Random seed: 7) nextAdvancing\nb := (Random seed: 7) nextAdvancing\n(a at: 1) =:= (b at: 1)                       // => true\n(a at: 1) =:= ((a at: 2) nextAdvancing at: 1) // => false\n((a at: 1) >= 0.0) and: [(a at: 1) < 1.0]     // => true\n```"
+      },
+      {
+        "selector": "nextIntegerAdvancing:",
+        "signature": "nextIntegerAdvancing: max",
+        "doc": "Return an `{integer, nextRandom}` Tuple: an integer between 1 and max\nfor this instance together with a new Random holding the advanced state.\n\nThe receiver is unchanged. Raises `type_error` if max is not a positive\nInteger.\n\n## Examples\n```beamtalk\na := (Random seed: 7) nextIntegerAdvancing: 6\nb := (Random seed: 7) nextIntegerAdvancing: 6\n(a at: 1) =:= (b at: 1)                       // => true\n((a at: 1) >= 1) and: [(a at: 1) <= 6]        // => true\n```"
       },
       {
         "selector": "new:",

@@ -16,15 +16,17 @@ EUnit tests for beamtalk_property, the ADR 0163 property engine (BT-6450).
 - The choice source: replay past the end answers 0, so each generator's
   simplest value is its value at choice 0; an out-of-bound choice is invalid,
   except for `integer/0`'s magnitude, which clamps.
-- The shrinker: the same-failure rule, the budget, and the ten shrink targets
-  of the phase 0 evidence (`docs/ADR/0163-property-tests-evidence.md`), which
-  must reach their pre-registered value or be within one shrink step of it.
+- The shrinker: the same-failure rule, the budget, the three passes of BT-6469
+  (each from a fixed failing sequence that needs it), and the ten shrink
+  targets of the phase 0 evidence (`docs/ADR/0163-property-tests-evidence.md`),
+  which must reach their pre-registered value.
 - The replay token: round trip, the ADR's example, and malformed tokens.
 - The engine uses no `rand` and no process dictionary.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -define(P, beamtalk_property).
 
@@ -268,11 +270,265 @@ spans_recorded_for_list_elements_test() ->
     ?assert(lists:member({0, 5}, Spans)).
 
 constructors_reject_bad_arguments_test() ->
-    ?assertError(function_clause, ?P:integer_range(5, 1)),
-    ?assertError(badarg, ?P:elements([])),
-    ?assertError(badarg, ?P:one_of({})),
-    ?assertError(function_clause, ?P:list_of(?P:boolean(), 3, 2)),
-    ?assertError(function_clause, ?P:map(?P:boolean(), not_a_fun)).
+    ?assertBtError(invalid_argument, 'Gen', 'integerFrom:to:', ?P:integer_range(5, 1)),
+    ?assertBtError(invalid_argument, 'Gen', 'elements:', ?P:elements([])),
+    ?assertBtError(invalid_argument, 'Gen', 'elements:', ?P:elements({})),
+    ?assertBtError(invalid_argument, 'Gen', 'oneOf:', ?P:one_of({})),
+    ?assertBtError(invalid_argument, 'Gen', 'frequency:', ?P:frequency([])),
+    ?assertBtError(invalid_argument, 'Gen', 'frequency:', ?P:frequency([{0, ?P:byte()}])),
+    ?assertBtError(type_error, 'Gen', 'frequency:', ?P:frequency([{1, not_a_generator}])),
+    ?assertBtError(type_error, 'Gen', 'frequency:', ?P:frequency([not_a_pair])),
+    ?assertBtError(
+        invalid_argument, 'Gen', 'listOf:minSize:maxSize:', ?P:list_of(?P:boolean(), 3, 2)
+    ),
+    ?assertBtError(invalid_argument, 'Gen', 'binaryMaxSize:', ?P:binaryMaxSize(-1)),
+    ?assertBtError(invalid_argument, 'Gen', 'stringMaxSize:', ?P:stringMaxSize(-1)),
+    ?assertBtError(invalid_argument, 'Gen', 'asciiStringMaxSize:', ?P:asciiStringMaxSize(-1)),
+    ?assertBtError(invalid_argument, 'Gen', 'dictionaryOf:to:maxSize:', dictionary_neg()),
+    ?assertBtError(type_error, 'Generator', 'map:', ?P:map(?P:boolean(), not_a_fun)),
+    ?assertBtError(type_error, 'Generator', 'map:', ?P:map(?P:boolean(), fun() -> ok end)),
+    ?assertBtError(type_error, 'Generator', 'bind:', ?P:bind(?P:boolean(), 3)),
+    ?assertBtError(type_error, 'Generator', 'filter:', ?P:filter(?P:boolean(), 3)),
+    ?assertBtError(type_error, 'Gen class', 'recursive:base:', ?P:recursive(3, ?P:byte())),
+    ?assertBtError(type_error, 'Gen class', 'integerFrom:to:', ?P:integer_range(1, nil)),
+    ?assertBtError(type_error, 'Gen class', 'integerFrom:to:', ?P:integer_range(nil, 1)),
+    ?assertBtError(type_error, 'Gen class', 'listOf:maxSize:', ?P:listOf(?P:byte(), nil)),
+    ?assertBtError(
+        type_error, 'Gen class', 'listOf:minSize:maxSize:', ?P:listOf(?P:byte(), a, 3)
+    ).
+
+dictionary_neg() ->
+    ?P:dictionaryOf(?P:byte(), ?P:boolean(), -1).
+
+constructors_reject_non_generators_test() ->
+    ?assertBtError(type_error, 'Gen', 'oneOf:', ?P:one_of([42])),
+    ?assertBtError(type_error, 'Gen class', 'oneOf:', ?P:one_of(42)),
+    ?assertBtError(type_error, 'Gen', 'tuple:', ?P:tuple([?P:byte(), nope])),
+    ?assertBtError(
+        type_error, 'Gen class', 'listOf:minSize:maxSize:', ?P:list_of(42, 0, 1)
+    ),
+    ?assertBtError(
+        type_error, 'Gen class', 'dictionaryOf:to:maxSize:', ?P:dictionaryOf(1, ?P:byte(), 2)
+    ),
+    ?assertBtError(
+        type_error, 'Gen class', 'dictionaryOf:to:maxSize:', ?P:dictionaryOf(?P:byte(), 1, 2)
+    ),
+    ?assertBtError(type_error, 'Gen class', 'recursive:base:', ?P:recursive(fun(G) -> G end, 42)),
+    ?assertBtError(type_error, 'Gen class', 'splitsOf:', ?P:splitsOf(42)),
+    %% A String is a tagged tuple, not a sequence.
+    ?assertBtError(type_error, 'Gen class', 'elements:', ?P:elements({beamtalk_string, <<"ab">>})).
+
+sample_rejects_bad_arguments_test() ->
+    ?assertBtError(invalid_argument, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), -1, 0)),
+    ?assertBtError(invalid_argument, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), 1, -1)),
+    ?assertBtError(type_error, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), 1, x)),
+    ?assertBtError(type_error, 'Generator', 'sample:seed:', ?P:sample(?P:byte(), x, 1)),
+    Never = ?P:filter(?P:byte(), fun(_) -> false end),
+    ?assertBtError(invalid_argument, 'Generator', 'sample:seed:', ?P:sample(Never, 3, 1)).
+
+bind_block_must_answer_a_generator_test() ->
+    G = ?P:bind(?P:byte(), fun(_) -> not_a_generator end),
+    #{outcome := {fail, #{kind := raised, error := type_error}}} =
+        ?P:evaluate(G, fun(_) -> true end, ?P:fresh_source(1)).
+
+generator_is_a_tagged_value_test() ->
+    G = ?P:integer(),
+    ?assert(?P:is_generator(G)),
+    ?assertMatch(#{?BT_CLASS_TAG_KEY := 'Generator'}, G),
+    ?assertNot(?P:is_generator(42)),
+    ?assertNot(?P:is_generator(#{?BT_CLASS_TAG_KEY => 'Other', description => {integer}})).
+
+%%% ============================================================================
+%%% The core generators: the simplest value at choice 0, and the shape of each
+%%% ============================================================================
+
+%% Every generator's simplest value is the one an all-zero (or empty) choice
+%% sequence makes.
+simplest_value_test_() ->
+    Simplest = fun(G) ->
+        #{value := V, outcome := pass} = ?P:replay(G, fun(_) -> true end, []),
+        V
+    end,
+    Cases = [
+        {"integer", ?P:integer(), 0},
+        {"integerFrom: spanning 0", ?P:integer_range(-5, 5), 0},
+        {"integerFrom: above 0", ?P:integer_range(3, 9), 3},
+        {"integerFrom: below 0", ?P:integer_range(-9, -3), -3},
+        {"boolean", ?P:boolean(), false},
+        {"byte", ?P:byte(), 0},
+        {"float", ?P:float(), 0.0},
+        {"binary", ?P:binary(), <<>>},
+        {"binaryMaxSize:", ?P:binaryMaxSize(8), <<>>},
+        {"string", ?P:string(), {beamtalk_string, <<>>}},
+        {"stringMaxSize:", ?P:stringMaxSize(8), {beamtalk_string, <<>>}},
+        {"asciiString", ?P:asciiString(), {beamtalk_string, <<>>}},
+        {"asciiStringMaxSize:", ?P:asciiStringMaxSize(8), {beamtalk_string, <<>>}},
+        {"constant:", ?P:constant(x), x},
+        {"elements:", ?P:elements([a, b]), a},
+        {"oneOf:", ?P:one_of([?P:constant(first), ?P:constant(second)]), first},
+        {"frequency:", ?P:frequency([{1, ?P:constant(first)}, {5, ?P:constant(second)}]), first},
+        {"listOf:", ?P:listOf(?P:byte()), []},
+        {"listOf:maxSize:", ?P:listOf(?P:byte(), 3), []},
+        {"listOf:minSize:maxSize:", ?P:list_of(?P:byte(), 2, 3), [0, 0]},
+        {"tuple:", ?P:tuple([?P:boolean(), ?P:byte()]), {false, 0}},
+        {"dictionaryOf:to:maxSize:", ?P:dictionaryOf(?P:byte(), ?P:boolean(), 3), #{}},
+        {"recursive:base:", ?P:recursive(fun(Inner) -> ?P:listOf(Inner, 2) end, ?P:constant(leaf)),
+            leaf},
+        {"splitsOf:", ?P:splitsOf(<<1, 2, 3>>), [<<1, 2, 3>>]},
+        {"splitsOf: a short binary", ?P:splitsOf(<<1>>), [<<1>>]},
+        {"map:", ?P:map(?P:byte(), fun(N) -> N + 1 end), 1},
+        {"bind:", ?P:bind(?P:byte(), fun(N) -> ?P:constant({n, N}) end), {n, 0}},
+        {"filter:", ?P:filter(?P:byte(), fun(N) -> N =:= 0 end), 0}
+    ],
+    [{Name, ?_assertEqual(Expected, Simplest(G))} || {Name, G, Expected} <- Cases].
+
+float_values_are_finite_and_cover_the_special_cases_test() ->
+    Floats = ?P:sample(?P:float(), 2000, 3),
+    ?assert(lists:all(fun erlang:is_float/1, Floats)),
+    %% Whole numbers and fractions both appear, and both signs.
+    ?assert(
+        lists:any(fun(F) -> F =:= float(trunc(F)) andalso (F > 0.0 orelse F < 0.0) end, Floats)
+    ),
+    ?assert(lists:any(fun(F) -> F =/= float(trunc(F)) end, Floats)),
+    ?assert(lists:any(fun(F) -> F < 0 end, Floats)),
+    %% Choice 0 for the sign, 1 for the sign bit: the zeros are -0.0 and 0.0.
+    #{value := Neg} = ?P:replay(?P:float(), fun(_) -> true end, [0, 0, 0, 1]),
+    ?assertEqual(<<1:1, 0:63>>, <<Neg/float>>),
+    #{value := Pos} = ?P:replay(?P:float(), fun(_) -> true end, []),
+    ?assertEqual(<<0:64>>, <<Pos/float>>).
+
+float_choices_order_whole_numbers_then_fractions_test() ->
+    Replay = fun(Choices) ->
+        #{value := V} = ?P:replay(?P:float(), fun(_) -> true end, Choices),
+        V
+    end,
+    %% Kind 0 (whole), class 0, magnitude M.
+    ?assertEqual([1.0, 2.0, 3.0], [Replay([0, 0, M]) || M <- [1, 2, 3]]),
+    %% Kind 1 (general): exponent class 0, magnitude 1, sign 1 (negative),
+    %% 0 mantissa bits: 2^-1; one bit set: 1.5 * 2^-1.
+    ?assertEqual(0.5, Replay([1, 0, 1, 1, 0, 0])),
+    ?assertEqual(0.75, Replay([1, 0, 1, 1, 1, 1])),
+    ?assertEqual(-0.5, Replay([1, 0, 1, 1, 0, 0, 1])),
+    %% A smaller size class clamps the magnitude into it: class 0 holds up to
+    %% 2^7, class 12 up to 2^16.
+    ?assertEqual(128.0, Replay([0, 0, 256])),
+    ?assertEqual(256.0, Replay([0, 12, 256])).
+
+string_values_are_valid_utf8_test() ->
+    Strings = ?P:sample(?P:stringMaxSize(12), 300, 5),
+    Bins = [B || {beamtalk_string, B} <- Strings],
+    ?assertEqual(300, length(Bins)),
+    ?assert(lists:all(fun(B) -> unicode:characters_to_binary(B, utf8, utf8) =:= B end, Bins)),
+    ?assert(lists:all(fun(B) -> length(unicode:characters_to_list(B)) =< 12 end, Bins)),
+    %% Mostly ASCII, with some multi-byte characters.
+    ?assert(lists:any(fun(B) -> B =/= <<>> andalso byte_size(B) > string:length(B) end, Bins)),
+    ?assert(lists:any(fun(B) -> B =/= <<>> andalso byte_size(B) =:= string:length(B) end, Bins)).
+
+ascii_string_values_are_printable_ascii_test() ->
+    Strings = ?P:sample(?P:asciiStringMaxSize(10), 200, 6),
+    Chars = lists:append([binary_to_list(B) || {beamtalk_string, B} <- Strings]),
+    ?assertNotEqual([], Chars),
+    ?assert(lists:all(fun(C) -> C >= 32 andalso C =< 126 end, Chars)),
+    ?assert(lists:all(fun({beamtalk_string, B}) -> byte_size(B) =< 10 end, Strings)),
+    %% The simplest character is a letter, not a space.
+    #{value := {beamtalk_string, <<"aa">>}} =
+        ?P:replay(?P:asciiStringMaxSize(4), fun(_) -> true end, [1, 0, 1, 0, 0]).
+
+binary_values_respect_the_size_test() ->
+    Bins = ?P:sample(?P:binaryMaxSize(5), 200, 8),
+    ?assert(lists:all(fun(B) -> is_binary(B) andalso byte_size(B) =< 5 end, Bins)),
+    ?assert(lists:any(fun(B) -> byte_size(B) =:= 5 end, Bins)),
+    ?assertEqual([<<>>], lists:usort([B || B <- ?P:sample(?P:binaryMaxSize(0), 5, 1)])).
+
+frequency_follows_the_weights_test() ->
+    G = ?P:frequency([{1, ?P:constant(rare)}, {9, ?P:constant(common)}]),
+    Values = ?P:sample(G, 2000, 4),
+    Rare = length([V || V <- Values, V =:= rare]),
+    ?assert(Rare > 100 andalso Rare < 300),
+    ?assertEqual([common, rare], lists:usort(Values)).
+
+dictionary_values_are_maps_with_generated_keys_and_values_test() ->
+    G = ?P:dictionaryOf(?P:integer_range(0, 4), ?P:boolean(), 6),
+    Maps = ?P:sample(G, 100, 2),
+    ?assert(lists:all(fun(M) -> is_map(M) andalso map_size(M) =< 5 end, Maps)),
+    ?assert(
+        lists:all(
+            fun(M) ->
+                lists:all(
+                    fun({K, V}) -> K >= 0 andalso K =< 4 andalso is_boolean(V) end,
+                    maps:to_list(M)
+                )
+            end,
+            Maps
+        )
+    ),
+    ?assert(lists:any(fun(M) -> map_size(M) >= 2 end, Maps)).
+
+recursive_depth_is_bounded_test() ->
+    Depth = fun
+        D(L) when is_list(L) -> 1 + lists:max([0 | [D(X) || X <- L]]);
+        D(_) -> 0
+    end,
+    G = ?P:recursive(fun(Inner) -> ?P:list_of(Inner, 1, 3) end, ?P:constant(leaf)),
+    Depths = [Depth(V) || V <- ?P:sample(G, 300, 9)],
+    %% Four levels of lists at most, and the base (depth 0) is reached too.
+    ?assert(lists:max(Depths) =< 4),
+    ?assert(lists:max(Depths) >= 3),
+    ?assert(lists:member(0, Depths)).
+
+recursive_block_receives_a_generator_test() ->
+    G = ?P:recursive(
+        fun(Inner) ->
+            true = ?P:is_generator(Inner),
+            ?P:map(Inner, fun(V) -> {wrapped, V} end)
+        end,
+        ?P:constant(leaf)
+    ),
+    Values = ?P:sample(G, 50, 1),
+    ?assert(lists:member(leaf, Values)),
+    ?assert(lists:any(fun(V) -> V =/= leaf end, Values)).
+
+splits_join_back_into_the_argument_test() ->
+    Bin = list_to_binary(lists:seq(1, 40)),
+    Splits = ?P:sample(?P:splitsOf(Bin), 200, 3),
+    ?assert(lists:all(fun(Parts) -> iolist_to_binary(Parts) =:= Bin end, Splits)),
+    ?assert(lists:all(fun(Parts) -> lists:all(fun(P) -> P =/= <<>> end, Parts) end, Splits)),
+    ?assert(lists:any(fun(Parts) -> length(Parts) >= 3 end, Splits)),
+    %% A cut-free sequence is one piece; a cut at 1 splits off the first byte.
+    #{value := [Bin]} = ?P:replay(?P:splitsOf(Bin), fun(_) -> true end, [0]),
+    #{value := [<<1>>, Rest]} = ?P:replay(?P:splitsOf(Bin), fun(_) -> true end, [1, 0, 1, 0, 0]),
+    ?assertEqual(Bin, <<1, Rest/binary>>).
+
+splits_of_a_long_binary_cut_at_most_256_times_test() ->
+    Bin = binary:copy(<<7>>, 5000),
+    Parts = ?P:sample(?P:splitsOf(Bin), 20, 1),
+    ?assert(lists:all(fun(Ps) -> length(Ps) =< 257 end, Parts)).
+
+frequency_with_a_huge_weight_still_shrinks_test() ->
+    %% A weight of 2^64 on the failing second pair: its draw is about 2^63,
+    %% which the shrinker must not enumerate.
+    G = ?P:frequency([{1, ?P:constant(a)}, {1 bsl 64, ?P:constant(b)}]),
+    R = ?P:check(G, fun(V) -> V =/= b end, #{base_seed => 1}),
+    ?assertMatch(#{result := failed, shrunk := #{value := b}}, R).
+
+bind_block_answering_an_empty_generator_map_fails_cleanly_test() ->
+    Empty = #{?BT_CLASS_TAG_KEY => 'Generator'},
+    G = ?P:bind(?P:byte(), fun(_) -> Empty end),
+    #{outcome := {fail, #{kind := raised, error := type_error}}} =
+        ?P:evaluate(G, fun(_) -> true end, ?P:fresh_source(1)).
+
+shrinks_through_the_new_generators_test() ->
+    %% A property over a float shrinks to a small whole number.
+    R = ?P:check(?P:float(), fun(F) -> F < 3.0 end, #{base_seed => 1}),
+    #{result := failed, shrunk := #{value := V}} = R,
+    ?assertEqual(3.0, V),
+    %% And a string property to the shortest failing string.
+    S = ?P:check(
+        ?P:string(),
+        fun({beamtalk_string, B}) -> byte_size(B) < 2 end,
+        #{base_seed => 1}
+    ),
+    #{result := failed, shrunk := #{value := {beamtalk_string, <<"aa">>}}} = S.
 
 %%% ============================================================================
 %%% Evaluation and the same-failure rule
@@ -411,11 +667,7 @@ shortlex_test() ->
 %%
 %% The ten targets of docs/ADR/0163-property-tests-evidence.md, at base seed 0
 %% with spans (the default). ADR 0163's gate: each is found, and shrinks to
-%% its pre-registered value or within one shrink step of it. "One shrink step"
-%% is one move of a pass the shrinker has, or of the three passes BT-6469 adds
-%% (reorder sibling spans, lower equal choices together, switch a `oneOf:`
-%% alternative); here the move is applied to the shrunk sequence and the
-%% result must fail with the pre-registered value.
+%% its pre-registered value.
 
 shrink_targets_test_() ->
     [{atom_to_list(Name), fun() -> shrink_target(T) end} || {Name, _, _, _, _} = T <- targets()].
@@ -423,19 +675,8 @@ shrink_targets_test_() ->
 shrink_target({Name, G, Check, Cases, Want}) ->
     R = ?P:check(G, Check, #{name => {<<"ShrinkTargets">>, atom_to_binary(Name), 1}, cases => Cases}),
     ?assertMatch(#{result := failed, shrink := #{stopped := fixpoint}}, R),
-    #{shrunk := #{value := Got, choices := Choices, spans := Spans}} = R,
-    case Got of
-        Want ->
-            ok;
-        _ ->
-            OneStep = [
-                Cand
-             || Cand <- one_step_moves(Choices, Spans),
-                #{outcome := {fail, _}, value := V} <- [?P:replay(G, Check, Cand)],
-                V =:= Want
-            ],
-            ?assertNotEqual({Name, Got, []}, {Name, Got, OneStep})
-    end.
+    #{shrunk := #{value := Got}} = R,
+    ?assertEqual({Name, Want}, {Name, Got}).
 
 targets() ->
     ActionHeader = action_header(),
@@ -485,33 +726,108 @@ adjacent_equal([A, A | _]) -> true;
 adjacent_equal([_ | T]) -> adjacent_equal(T);
 adjacent_equal(_) -> false.
 
-%% The moves of the three follow-up passes (BT-6469), as single edits.
-one_step_moves(Choices, Spans) ->
-    lower_equal_together(Choices) ++ swap_adjacent_spans(Choices, Spans).
+%%% ============================================================================
+%%% The BT-6469 passes
+%%% ============================================================================
+%%
+%% Each starts from a fixed failing sequence that the other passes leave short
+%% of the smallest value (checked by removing the pass).
 
-%% Lower every copy of a repeated non-zero choice to the same smaller value.
-lower_equal_together(Choices) ->
-    Repeated = lists:usort([C || C <- Choices, C > 0, length([D || D <- Choices, D =:= C]) >= 2]),
-    [
-        [
-            case D of
-                C -> W;
-                _ -> D
-            end
-         || D <- Choices
-        ]
-     || C <- Repeated, W <- lists:seq(0, C - 1)
-    ].
+shrink_choices_rejects_a_passing_sequence_test() ->
+    ?assertError(badarg, ?P:shrink_choices(?P:integer_range(0, 9), fun(_) -> true end, [3], #{})).
 
-%% Swap two adjacent sibling spans.
-swap_adjacent_spans(Choices, Spans) ->
-    [
-        lists:sublist(Choices, S1) ++
-            lists:sublist(Choices, S2 + 1, E2 - S2) ++
-            lists:sublist(Choices, S1 + 1, E1 - S1) ++
-            lists:nthtail(E2, Choices)
-     || {S1, E1} <- Spans, {S2, E2} <- Spans, E1 =:= S2, E2 =< length(Choices)
-    ].
+lower_equal_choices_together_test() ->
+    %% A sorted list with a duplicate, found as #(6, 6): each 6 alone cannot
+    %% move without losing the duplicate.
+    G = ?P:map(?P:list_of(?P:integer_range(0, 10), 0, 10), fun lists:sort/1),
+    {Shrunk, _} = ?P:shrink_choices(G, fun(L) -> not adjacent_equal(L) end, [1, 6, 1, 6, 0], #{}),
+    ?assertMatch(#{value := [0, 0], choices := [1, 0, 1, 0, 0]}, Shrunk).
+
+reorder_adjacent_sibling_spans_test() ->
+    %% Two different values, found as #(1, 0): each element is preceded by its
+    %% list flag, so sorting choices never swaps the elements.
+    G = ?P:list_of(?P:integer_range(0, 1000), 0, 10),
+    Check = fun(L) -> length(lists:usort(L)) < 2 end,
+    {Shrunk, _} = ?P:shrink_choices(G, Check, [1, 1, 1, 0, 0], #{}),
+    ?assertMatch(#{value := [0, 1]}, Shrunk),
+    %% The reorder is a span pass: without spans it stays.
+    {NoSpans, _} = ?P:shrink_choices(G, Check, [1, 1, 1, 0, 0], #{spans => false}),
+    ?assertMatch(#{value := [1, 0]}, NoSpans).
+
+reorder_by_the_smallest_sequence_test() ->
+    %% Planted bug A's shape: a stored block and a resize, in either order.
+    %% Found as [resize, block]: the resize's choices are fewer but start
+    %% larger, so the block goes first (the order whose concatenation is
+    %% smallest, not shortlex order of the siblings).
+    Check = fun(L) ->
+        not (lists:any(fun(S) -> element(1, S) =:= resize end, L) andalso
+            lists:any(fun(S) -> S =/= {block, []} andalso element(1, S) =:= block end, L))
+    end,
+    Start = [1, 1, 0, 1, 0, 1, 0, 0, 0],
+    ?assertMatch(#{value := [{resize, 0}, {block, [0]}]}, ?P:replay(steps(), Check, Start)),
+    {Shrunk, _} = ?P:shrink_choices(steps(), Check, Start, #{}),
+    ?assertMatch(
+        #{value := [{block, [0]}, {resize, 0}], choices := [1, 0, 1, 0, 0, 1, 1, 0, 0]}, Shrunk
+    ).
+
+reorder_swaps_non_adjacent_siblings_test() ->
+    %% Planted bug B's shape: the smallest failure is a resize, then a stored
+    %% block. Found as [block, resize, empty block]: sorting the three fails,
+    %% swapping the first and the last does not, and the span pass then deletes
+    %% the leading empty block.
+    Start = [1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0],
+    Check = fun(L) -> not dropped_resize(L, false, false) end,
+    ?assertMatch(
+        #{value := [{block, [0]}, {resize, 0}, {block, []}]}, ?P:replay(steps(), Check, Start)
+    ),
+    {Shrunk, _} = ?P:shrink_choices(steps(), Check, Start, #{}),
+    ?assertMatch(#{value := [{resize, 0}, {block, [0]}]}, Shrunk).
+
+%% A small model of phase 0's hpack steps: a block of stored values, or a resize.
+steps() ->
+    Step = ?P:one_of([
+        ?P:map(?P:list_of(?P:integer_range(0, 3), 0, 4), fun(L) -> {block, L} end),
+        ?P:map(?P:integer_range(0, 50), fun(N) -> {resize, N} end)
+    ]),
+    ?P:list_of(Step, 0, 10).
+
+%% Fails on a stored block after a resize, or on any block after a resize that
+%% followed a stored block.
+dropped_resize([], _Resized, _Stored) ->
+    false;
+dropped_resize([{resize, _} | T], _Resized, Stored) ->
+    dropped_resize(T, {true, Stored}, Stored);
+dropped_resize([{block, [_ | _]} | _], {true, _}, _Stored) ->
+    true;
+dropped_resize([{block, []} | _], {true, true}, _Stored) ->
+    true;
+dropped_resize([{block, L} | T], Resized, Stored) ->
+    dropped_resize(T, Resized, Stored orelse L =/= []).
+
+switch_alternative_and_zero_its_span_test() ->
+    %% The smallest failure is {b, 0, 0} (alternative 1); found as {c, 3, 4}
+    %% (alternative 2). Lowering the index alone reads {b, 3, 4}, which passes;
+    %% the trailing component keeps the decrement pass from deleting the span.
+    Alt = fun(Tag) ->
+        ?P:map(?P:tuple([?P:integer_range(0, 9), ?P:integer_range(0, 9)]), fun({X, Y}) ->
+            {Tag, X, Y}
+        end)
+    end,
+    Sw = ?P:one_of([?P:map(?P:integer_range(0, 9), fun(X) -> {a, X} end), Alt(b), Alt(c)]),
+    Fails = fun
+        ({b, 0, 0}) -> true;
+        ({c, X, Y}) -> X + Y >= 5;
+        (_) -> false
+    end,
+    G = ?P:tuple([Sw, ?P:integer_range(0, 9)]),
+    Check = fun({X, N}) -> N < 5 orelse not Fails(X) end,
+    {Shrunk, _} = ?P:shrink_choices(G, Check, [2, 3, 4, 7], #{}),
+    ?assertMatch(#{value := {{b, 0, 0}, 5}}, Shrunk).
+
+alternatives_recorded_for_one_of_test() ->
+    G = ?P:tuple([?P:integer_range(0, 9), ?P:one_of([?P:boolean(), ?P:integer_range(0, 9)])]),
+    #{alternatives := Alts} = ?P:replay(G, fun(_) -> true end, [4, 1, 7]),
+    ?assertEqual([{1, 3}], Alts).
 
 %%% ============================================================================
 %%% The replay token
