@@ -26,7 +26,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 
 %% White-box test of the session context a class-method call carries (BT-5842).
 -ifdef(TEST).
--export([local_session_context/0]).
+-export([local_session_context/0, class_method_call/4]).
 -endif.
 
 -export([
@@ -1243,9 +1243,18 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
             end;
         {error, {restart_limit, _, _, _} = Limit} ->
             beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
-        {error, Reason} when
-            Reason =:= in_class_process; Reason =:= unregistered_alive; Reason =:= killed
-        ->
+        {error, in_class_process} ->
+            %% A class process starts nothing, so `recover_class/1` never asked the limit:
+            %% ask it, so a down class answers as it does to any other caller.
+            case beamtalk_class_restart_limit:check(ClassName) of
+                {error, Limit} ->
+                    beamtalk_error:raise(
+                        beamtalk_class_restart_limit:limit_error(Limit, Selector)
+                    );
+                ok ->
+                    raise_class_unavailable(ClassName, Selector, in_class_process)
+            end;
+        {error, Reason} when Reason =:= unregistered_alive; Reason =:= killed ->
             %% BT-6495: the class still exists, so `class_not_found` would be wrong.
             raise_class_unavailable(ClassName, Selector, Reason);
         _NotRestarted ->
@@ -1263,7 +1272,7 @@ raise_class_unavailable(ClassName, Selector, Reason) ->
     Message =
         case Reason of
             in_class_process ->
-                <<"Class is down and cannot be restarted from inside a class process">>;
+                <<"Class has no process and cannot be restarted from inside a class process">>;
             unregistered_alive ->
                 <<"Class is being renamed or reloaded and has no registered process yet">>;
             killed ->
