@@ -1836,13 +1836,6 @@ metaclassClassMethods(Self) ->
         end,
         ordsets:new()
     ),
-    %% A removal racing the walk can empty a level or end it early, which would answer
-    %% a partial set. The removal marker covers the whole removal, so one in progress, or
-    %% a name that is gone by now, raises `class_not_found` instead (BT-6466).
-    case beamtalk_class_removal:in_progress(ClassName) of
-        true -> raise_class_not_found(ClassName);
-        false -> ok = require_class(ClassName)
-    end,
     ordsets:to_list(Acc).
 
 -doc """
@@ -1916,20 +1909,26 @@ row_fact(superclass, ClassPid) ->
 %% only when the row has no such fact yet.
 -spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact(Kind, ClassName) ->
+    Gen = beamtalk_class_removal:generation(ClassName),
     ok = require_class(ClassName),
     case beamtalk_object_class_read:named_selectors(Kind, ClassName) of
         [] ->
             %% A removal racing the read empties the row before the name is dropped, and
-            %% may drop the class between the resolve and the row read. The removal marker
-            %% covers that whole window, so an empty answer during one, or once the name
-            %% is gone, raises `class_not_found` rather than answering `[]` (BT-6466).
-            case beamtalk_class_removal:in_progress(ClassName) of
-                true -> raise_class_not_found(ClassName);
-                false -> ok = require_class(ClassName)
-            end,
-            beamtalk_object_class_read:named_selectors(Kind, ClassName);
+            %% may drop the class between the resolve and the row read. A removal that
+            %% began or ended since the resolve (`beamtalk_class_removal:changed_since/2`)
+            %% raises `class_not_found` rather than answering `[]` (BT-6466); a kill, which
+            %% restarts the class, is not a removal and answers as before.
+            ok = require_unremoved(ClassName, Gen),
+            [];
         Sels ->
             Sels
+    end.
+
+-spec require_unremoved(atom(), non_neg_integer()) -> ok.
+require_unremoved(ClassName, Gen) ->
+    case beamtalk_class_removal:changed_since(ClassName, Gen) of
+        true -> raise_class_not_found(ClassName);
+        false -> ok
     end.
 
 -spec require_class(atom()) -> ok.
@@ -1953,6 +1952,7 @@ raise_class_not_found(ClassName) ->
 %% (`walk_step/4`, BT-6431); the visit reads the row by name, never by pid.
 -spec all_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
 all_selectors(Kind, ClassName) ->
+    Gen = beamtalk_class_removal:generation(ClassName),
     ok = require_class(ClassName),
     Acc = walk_hierarchy(
         ClassName,
@@ -1965,12 +1965,9 @@ all_selectors(Kind, ClassName) ->
         ordsets:new()
     ),
     %% A removal racing the walk can empty a level or end it early, which would answer
-    %% a partial set. The removal marker covers the whole removal, so one in progress, or
-    %% a name that is gone by now, raises `class_not_found` instead (BT-6466).
-    case beamtalk_class_removal:in_progress(ClassName) of
-        true -> raise_class_not_found(ClassName);
-        false -> ok = require_class(ClassName)
-    end,
+    %% a partial set. A removal that began or ended since the resolve raises
+    %% `class_not_found` instead (BT-6466).
+    ok = require_unremoved(ClassName, Gen),
     ordsets:to_list(Acc).
 
 -doc """
