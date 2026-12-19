@@ -1508,8 +1508,12 @@ A failure raises `assertion_failed` with the text of decision 2.
 run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
     ClassName = beamtalk_primitive:class_of(Self),
     case beamtalk_property:is_generator(Generator) of
-        true -> ok;
-        false -> beamtalk_error:raise_arg_type('TestCase', Selector, 1, aGenerator, 'Generator', Generator)
+        true ->
+            ok;
+        false ->
+            beamtalk_error:raise_arg_type(
+                'TestCase', Selector, 1, aGenerator, 'Generator', Generator
+            )
     end,
     Ensure =:= nil orelse is_function(Ensure, 1) orelse arity_error(Selector, 1, Ensure),
     TestSelector = test_selector(Selector),
@@ -1547,7 +1551,9 @@ property_result(#{result := gave_up, discards := Discards, attempts := N}, _, _,
             )
         )
     );
-property_result(#{result := ensure_failed, ensure := Ensure}, _Name, _Cases, _Seed, _LimitMs, Arity) ->
+property_result(
+    #{result := ensure_failed, ensure := Ensure}, _Name, _Cases, _Seed, _LimitMs, Arity
+) ->
     #{class := Class, reason := Reason, value := Value} = Ensure,
     fail(
         iolist_to_binary(
@@ -1610,7 +1616,9 @@ value_text(Value, _Arity) ->
 failure_text(#{kind := false}, _LimitMs) ->
     <<"the block answered false">>;
 failure_text(#{kind := timeout}, LimitMs) ->
-    iolist_to_binary(io_lib:format("the case exceeded the ~b ms case limit and was stopped", [LimitMs]));
+    iolist_to_binary(
+        io_lib:format("the case exceeded the ~b ms case limit and was stopped", [LimitMs])
+    );
 failure_text(#{kind := raised, class := Class, reason := Reason}, _LimitMs) ->
     error_head(Class, Reason).
 
