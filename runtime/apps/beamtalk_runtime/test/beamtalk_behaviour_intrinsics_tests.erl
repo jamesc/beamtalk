@@ -3028,3 +3028,38 @@ from_name_reader_class_dies_after_lookup_test_() ->
             end)}
      || {Label, Expected, Reader} <- Readers
     ]}.
+
+%%% `Foo >> #sel` resolves a name through `beamtalk_method_resolver:resolve/2`, which reads
+%%% the class and each ancestor by pid after `ensure_class/1` (BT-6431). A class killed in
+%%% that window is not found, as an unregistered one is; no exit reaches the caller.
+method_resolver_class_dies_after_lookup_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        ?_test(begin
+            Name = beamtalk_test_unique:atom("BT6431Resolve"),
+            {_ClassObj, Pid} = register_class(Name, #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+                try
+                    meck:expect(beamtalk_class_registry, ensure_class, fun(N) ->
+                        Real = meck:passthrough([N]),
+                        case N =:= Name andalso Real =:= Pid of
+                            true ->
+                                exit(Pid, kill),
+                                ok = beamtalk_test_wait:dead(Pid, 1000),
+                                {error, _} = beamtalk_class_registry:recover_class(N),
+                                ok;
+                            false ->
+                                ok
+                        end,
+                        Real
+                    end),
+                    ?assertBtError(
+                        does_not_understand,
+                        beamtalk_method_resolver:resolve(Name, 'bt6431Sel')
+                    )
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)
+        end)
+    ]}.

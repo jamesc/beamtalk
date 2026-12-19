@@ -1964,6 +1964,11 @@ replaced, which also returned the partial fold on depth exhaustion. Only
 reachable via an actual hierarchy cycle or a legitimately
 `?MAX_HIERARCHY_DEPTH`-level-deep hierarchy.
 
+A class (the receiver or an ancestor) that is killed or removed during the walk is
+re-resolved a bounded number of times (BT-6431); one still gone then ends the walk
+with the accumulator folded so far, as an unregistered class does. A `Fun` must read
+only the class pid it is given: an exit from a call to any other process is not retried.
+
 The walk itself (depth guard, cycle warning, advance-to-superclass)
 is `beamtalk_hierarchy:walk_or_warn/4`; this function supplies only the
 per-ancestor registry lookup and threads Acc through the walk. Since
