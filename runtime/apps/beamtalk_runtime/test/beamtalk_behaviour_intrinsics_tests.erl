@@ -2999,9 +2999,7 @@ from_name_reader_class_dies_after_lookup_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {Label,
             ?_test(begin
-                Name = list_to_atom(
-                    "BT6431Dies" ++ integer_to_list(erlang:unique_integer([positive]))
-                ),
+                Name = beamtalk_test_unique:atom("BT6431Dies"),
                 {_ClassObj, Pid} = register_class(Name, #{}, #{}),
                 beamtalk_test_class:with_class(Pid, fun() ->
                     ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),

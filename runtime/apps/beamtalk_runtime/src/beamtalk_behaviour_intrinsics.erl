@@ -2024,10 +2024,10 @@ walk_step(ClassName, Fun, Acc, Attempts) ->
                         end
                 end
             catch
-                exit:{Reason, {gen_server, call, _}} = Exit ->
+                exit:{Reason, {gen_server, call, [ClassPid | _]}} = Exit:Stack ->
                     case beamtalk_object_class:is_gone_reason(Reason) of
                         true -> walk_step(ClassName, Fun, Acc, Attempts - 1);
-                        false -> exit(Exit)
+                        false -> erlang:raise(exit, Exit, Stack)
                     end
             end
     end.
