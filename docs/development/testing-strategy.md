@@ -1634,10 +1634,10 @@ TestCase subclass: ReindexTest
   class testTimeouts -> Dictionary => #{#testFullReindex => 60000}
 ```
 
-**Property cases (ADR 0163, BT-6452).** `self forAll: aGenerator check: [...]` runs each evaluation of its
+**Property cases (ADR 0163, BT-6452).** `self forAll: anArbitrary check: [...]` runs each evaluation of its
 block in a fresh worker killed after it, with a per-case deadline. Both settings are per selector and read
 the way `testTimeouts` is (`beamtalk_test_case:class_setting/4`): `class propertyCases` (default 100) and
-`class propertyCaseLimits` (default 1,000 ms). A case past its limit fails that case, with its replay token (a hang in the Generator has none).
+`class propertyCaseLimits` (default 1,000 ms). A case past its limit fails that case, with its replay token (a hang in the Arbitrary has none).
 
 A value that is not a positive integer is ignored. A timed-out test is killed, so its `tearDown` does
 not run; the processes it linked to die with it. Each test (`setUp`, the test, `tearDown`) runs in its

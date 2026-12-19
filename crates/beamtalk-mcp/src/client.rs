@@ -2603,7 +2603,7 @@ mod tests {
         let defined = client
             .evaluate_with_options(
                 "TestCase subclass: McpPropertyReplayTest\n  \
-                 testBelowTen => self forAll: Gen integer check: [:n | n < 10]",
+                 testBelowTen => self forAll: Arbitrary integer check: [:n | n < 10]",
                 false,
             )
             .await

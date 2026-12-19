@@ -1,0 +1,343 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Arbitrary — an immutable description of how to make random test values (ADR 0163).
+///
+/// An `Arbitrary(T)` makes values of type `T`. Build one with the class-side
+/// constructors (`Arbitrary integer`, `Arbitrary listOf: Arbitrary byte`, ...)
+/// and reshape it with `map:`, `bind:` and `filter:`. A property test then
+/// hands it to `forAll:check:`, which draws cases from it and shrinks a
+/// failing one. The name is QuickCheck's and fast-check's.
+///
+/// The constructors cover the stdlib's own value classes and the structural
+/// combinators (`oneOf:`, `frequency:`, `recursive:base:`). Arbitraries for a
+/// library's own types are built from these in the library's tests.
+///
+/// An Arbitrary holds no state and no random source: the property engine
+/// interprets it, and your blocks receive plain values. Because every value
+/// comes from a recorded sequence of small choices, a shrunk value is always
+/// one the Arbitrary could have made, even through `map:`, `bind:` and
+/// `filter:`.
+///
+/// **The simplest value comes first.** Every Arbitrary makes its simplest
+/// value when its choices are all 0 (`0`, `false`, the empty List, the first
+/// element), so a failing case shrinks toward it. Put the simplest alternative
+/// first in `elements:`, `oneOf:` and `frequency:`.
+///
+/// Construction errors are raised when the Arbitrary is built, not at the
+/// first case: an empty `elements:`, an inverted range, or an argument that is
+/// not an Arbitrary.
+///
+/// `sample:seed:` shows what an Arbitrary makes before you use it. The same
+/// seed gives the same values.
+///
+/// ## Examples
+/// ```beamtalk
+/// (Arbitrary integerFrom: 1 to: 6) sample: 5 seed: 42
+/// // => #(5, 2, 3, 5, 4)
+/// (Arbitrary listOf: Arbitrary byte maxSize: 3) sample: 2 seed: 1
+/// // => #(#(124, 4, 174), #(157, 31))
+/// ```
+sealed typed Value subclass: Arbitrary(T) native: beamtalk_property
+
+  /// An Arbitrary is built with a class-side constructor, never with `new`.
+  class new -> Nil =>
+    self error: "Use a constructor (for example 'Arbitrary integer') to create an Arbitrary"
+
+  // ===== Constructors =====
+
+  // ===== Numbers and booleans =====
+
+  /// Any Integer, mostly small, occasionally large. Simplest: `0`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Arbitrary integer sample: 5 seed: 1
+  /// // => #(-66, -85, 5, -9, -127)
+  /// ```
+  class integer -> Arbitrary(Integer) => self delegate
+
+  /// An Integer from `lo` to `hi`, inclusive. Simplest: `0` if it is in range,
+  /// else the bound nearer 0. Raises `invalid_argument` when `lo` is above `hi`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary integerFrom: -3 to: 3) sample: 6 seed: 1
+  /// // => #(0, -2, 0, 1, 0, 3)
+  /// (Arbitrary integerFrom: 10 to: 20) sample: 4 seed: 1
+  /// // => #(19, 16, 13, 15)
+  /// ```
+  class integerFrom: lo :: Integer to: hi :: Integer -> Arbitrary(Integer) => self delegate
+
+  /// `false` or `true`. Simplest: `false`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Arbitrary boolean sample: 5 seed: 3
+  /// // => #(false, false, false, true, true)
+  /// ```
+  class boolean -> Arbitrary(Boolean) => self delegate
+
+  /// An Integer from 0 to 255. Simplest: `0`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Arbitrary byte sample: 4 seed: 1
+  /// // => #(164, 242, 16, 121)
+  /// ```
+  class byte -> Arbitrary(Integer) => self delegate
+
+  /// A finite Float: any Float except NaN and the infinities, which Beamtalk
+  /// cannot hold, and including `0.0` and `-0.0`. Simplest: `0.0`.
+  ///
+  /// Smaller choices make simpler floats: whole numbers first (`0.0`, `1.0`,
+  /// `2.0`, ...), then simple fractions such as `0.5`, then longer ones.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Arbitrary float sample: 3 seed: 1
+  /// // => #(50526.0, -27975.0, -99.0)
+  /// ```
+  class float -> Arbitrary(Float) => self delegate
+
+  // ===== Binaries and text =====
+
+  /// A Binary of up to 32 bytes. Simplest: the empty Binary.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Arbitrary binary sample: 3 seed: 1
+  /// // => #(<<7C 04 AE B9 EC>>, <<9D 1F>>, <<C9 55>>)
+  /// ```
+  class binary -> Arbitrary(Binary) => self delegate
+
+  /// A Binary of up to `n` bytes. Simplest: the empty Binary.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary binaryMaxSize: 4) sample: 3 seed: 1
+  /// // => #(<<7C 04 AE B9>>, <<9D 1F>>, <<C9 55>>)
+  /// ```
+  class binaryMaxSize: n :: Integer -> Arbitrary(Binary) => self delegate
+
+  /// A valid UTF-8 String of up to 32 characters, mostly printable ASCII with
+  /// some multi-byte characters. Simplest: `""`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary string sample: 4 seed: 1) collect: [:s | s size]
+  /// // => #(18, 2, 3, 3)
+  /// ```
+  class string -> Arbitrary(String) => self delegate
+
+  /// Like `string`, with up to `n` characters.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Arbitrary stringMaxSize: 5) sample: 4 seed: 1) collect: [:s | s size]
+  /// // => #(5, 2, 3, 3)
+  /// ```
+  class stringMaxSize: n :: Integer -> Arbitrary(String) => self delegate
+
+  /// A String of up to 32 printable ASCII characters. Simplest: `""`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Arbitrary asciiString sample: 3 seed: 1
+  /// // => #(":ts]}", ")4", "zU")
+  /// ```
+  class asciiString -> Arbitrary(String) => self delegate
+
+  /// Like `asciiString`, with up to `n` characters.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary asciiStringMaxSize: 3) sample: 4 seed: 1
+  /// // => #(":ts", ")4", "zU", ":r=")
+  /// ```
+  class asciiStringMaxSize: n :: Integer -> Arbitrary(String) => self delegate
+
+  // ===== Choices =====
+
+  /// Always `value`. Simplest: `value`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary constant: 7) sample: 3 seed: 1
+  /// // => #(7, 7, 7)
+  /// ```
+  class constant: value :: T -> Arbitrary(T) => self delegate
+
+  /// One element of `aList`. Simplest: the first. Raises `invalid_argument`
+  /// when `aList` is empty.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary elements: #(#red, #green, #blue)) sample: 5 seed: 1
+  /// // => #(#blue, #green, #blue, #blue, #blue)
+  /// (Arbitrary elements: #()) sample: 1 seed: 1
+  /// // => ERROR: invalid_argument
+  /// ```
+  class elements: aList :: List(T) -> Arbitrary(T) => self delegate
+
+  /// A value from one of the Arbitraries in `arbitraries`, a Tuple.
+  /// Simplest: the first Arbitrary's simplest. Raises `invalid_argument` when
+  /// it is empty, and `type_error` for something that is not an Arbitrary.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary oneOf: {Arbitrary constant: 0, Arbitrary integerFrom: 10 to: 12}) sample: 5 seed: 1
+  /// // => #(0, 0, 0, 10, 0)
+  /// ```
+  class oneOf: arbitraries :: Tuple -> Arbitrary(Object) => self delegate
+
+  /// A value from one of the Arbitraries in `pairs`, a Tuple of
+  /// `{weight, generator}`, chosen in proportion to its positive Integer
+  /// weight. Simplest: the first pair's Arbitrary's simplest.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary frequency: {{3, Arbitrary constant: #common}, {1, Arbitrary constant: #rare}}) sample: 6 seed: 1
+  /// // => #(#common, #common, #common, #common, #common, #rare)
+  /// ```
+  class frequency: pairs :: Tuple -> Arbitrary(Object) => self delegate
+
+  // ===== Collections =====
+
+  /// A List of up to 32 values of `element`. Simplest: `#()`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary listOf: (Arbitrary integerFrom: 0 to: 9)) sample: 3 seed: 1
+  /// // => #(#(8, 4, 8, 7, 8), #(1, 1), #(5, 1))
+  /// ```
+  class listOf: element :: Arbitrary(T) -> Arbitrary(List(T)) => self delegate
+
+  /// A List of up to `n` values of `element`. Simplest: `#()`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary listOf: (Arbitrary integerFrom: 0 to: 9) maxSize: 3) sample: 4 seed: 1
+  /// // => #(#(8, 4, 8), #(1, 1), #(5, 1), #(8, 7, 1))
+  /// ```
+  class listOf: element :: Arbitrary(T) maxSize: n :: Integer -> Arbitrary(List(T)) => self delegate
+
+  /// A List of `m` to `n` values of `element`. Simplest: the shortest, `m`
+  /// values each as simple as `element` makes. Raises `invalid_argument` when
+  /// `m` is above `n` or negative.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary listOf: Arbitrary boolean minSize: 2 maxSize: 3) sample: 3 seed: 1
+  /// // => #(#(false, false, false), #(false, true, true), #(false, true, true))
+  /// ```
+  class listOf: element :: Arbitrary(T)
+      minSize: m :: Integer
+      maxSize: n :: Integer -> Arbitrary(List(T)) =>
+    self delegate
+
+  /// A Tuple with one value from each Arbitrary in `arbitraries`, in order.
+  /// Simplest: each component's simplest.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary tuple: {Arbitrary boolean, Arbitrary integerFrom: 1 to: 9}) sample: 3 seed: 1
+  /// // => #({false, 4}, {false, 5}, {false, 9})
+  /// ```
+  class tuple: arbitraries :: Tuple -> Arbitrary(Tuple) => self delegate
+
+  /// A Dictionary of up to `n` entries, with keys from `keys` and values from
+  /// `values`. Repeated keys collapse, so it can have fewer than `n`. Simplest:
+  /// the empty Dictionary.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary dictionaryOf: (Arbitrary integerFrom: 0 to: 2) to: Arbitrary boolean maxSize: 3) sample: 3 seed: 1
+  /// // => #(#{0 => false, 2 => false}, #{0 => true, 1 => true}, #{0 => true, 2 => false})
+  /// ```
+  class dictionaryOf: keys :: Arbitrary(K)
+      to: values :: Arbitrary(V)
+      maxSize: n :: Integer -> Arbitrary(Dictionary(K, V)) =>
+    self delegate
+
+  // ===== Structure =====
+
+  /// Recursive data, such as a tree. `block` receives an Arbitrary for the data
+  /// one level down and answers the Arbitrary for one level, which may use it
+  /// several times; `base` ends the recursion. At every level a choice of 0
+  /// takes `base`, and the engine stops after four levels, so the data is
+  /// finite. Simplest: `base`'s simplest.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary recursive: [:inner | Arbitrary listOf: inner maxSize: 2] base: (Arbitrary constant: #leaf)) sample: 4 seed: 7
+  /// // => #(#(#(#(), #())), #leaf, #(#(#leaf), #leaf), #())
+  /// ```
+  class recursive: block :: Block(Arbitrary(T), Arbitrary(T))
+      base: base :: Arbitrary(T) -> Arbitrary(T) =>
+    self delegate
+
+  /// A List of non-empty Binaries that join back into `aBinary`: it is cut at
+  /// up to 256 places. A Binary of fewer than two bytes is one piece. Simplest:
+  /// one piece, `aBinary` itself. Use it to check that parsing does not depend
+  /// on how input arrives.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary splitsOf: <<"abcdef">>) sample: 3 seed: 1
+  /// // => #(#("abc", "d", "e", "f"), #("ab", "cdef"), #("a", "b", "cdef"))
+  /// ```
+  class splitsOf: aBinary :: Binary -> Arbitrary(List(Binary)) => self delegate
+
+  /// An Arbitrary of `block` applied to each value of the receiver.
+  ///
+  /// The simplest value is `block` applied to the receiver's simplest.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Arbitrary integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 4 seed: 1
+  /// // => #(30, 20, 30, 30)
+  /// ```
+  map: block :: Block(T, R) -> Arbitrary(R) => self delegate
+
+  /// An Arbitrary of the values of the Arbitrary `block` answers for each value
+  /// of the receiver. Use it when one value decides how to make the next.
+  ///
+  /// `block` must answer an `Arbitrary`. Shrinking works through `bind:`: the
+  /// earlier value shrinks first, and the later one is made again from it.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Arbitrary integerFrom: 1 to: 3) bind: [:n | Arbitrary constant: n * 100]) sample: 3 seed: 1
+  /// // => #(300, 200, 300)
+  /// ```
+  bind: block :: Block(T, Arbitrary(R)) -> Arbitrary(R) => self delegate
+
+  /// An Arbitrary of the receiver's values for which `predicate` answers `true`.
+  ///
+  /// A draw that fails the test is made again, up to three times; then the case
+  /// is discarded. A filter that rejects most values fails a test with "too
+  /// many discards", so prefer `map:` or a narrower Arbitrary when you can.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Arbitrary integerFrom: 1 to: 10) filter: [:n | n isEven]) sample: 4 seed: 1
+  /// // => #(4, 2, 6, 2)
+  /// ```
+  filter: predicate :: Block(T, Boolean) -> Arbitrary(T) => self delegate
+
+  /// `count` values from the Arbitrary, the same ones for the same `seed`.
+  ///
+  /// `seed` is an Integer in `0..2^64-1`. A case that the Arbitrary discards
+  /// (a `filter:` that rejects) is skipped, so the List still has `count`
+  /// values unless nearly every draw is discarded; then `sample:seed:` raises
+  /// `invalid_argument`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Arbitrary boolean) sample: 4 seed: 7
+  /// // => #(true, true, false, true)
+  /// ((Arbitrary listOf: Arbitrary byte maxSize: 3) sample: 2 seed: 1) size
+  /// // => 2
+  /// ```
+  sample: count :: Integer seed: seed :: Integer -> List(T) => self delegate

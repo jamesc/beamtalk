@@ -1,0 +1,361 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Tests for Arbitrary (ADR 0163, BT-6451): each arbitrary's simplest
+// value (the value at choice 0), what its samples look like, the construction
+// errors, and the instance side (map:, bind:, filter:, sample:seed:).
+
+TestCase subclass: ArbitraryTest
+
+  // The value an arbitrary makes from an empty choice sequence: every draw
+  // answers 0, so this is the simplest value (ADR 0163 decision 1).
+  simplestOf: anArbitrary =>
+    ((Erlang beamtalk_property) replay: anArbitrary check: [:v | true] choices: #()) at: #value
+
+  // ===== Simplest value at choice 0 =====
+  testIntegerSimplestIsZero =>
+    self assert: (self simplestOf: Arbitrary integer) equals: 0
+
+  testIntegerFromSpanningZeroSimplestIsZero =>
+    self assert: (self simplestOf: (Arbitrary integerFrom: -5 to: 5)) equals: 0
+
+  testIntegerFromAboveZeroSimplestIsLo =>
+    self assert: (self simplestOf: (Arbitrary integerFrom: 3 to: 9)) equals: 3
+
+  testIntegerFromBelowZeroSimplestIsHi =>
+    self assert: (self simplestOf: (Arbitrary integerFrom: -9 to: -3)) equals: -3
+
+  testBooleanSimplestIsFalse =>
+    self assert: (self simplestOf: Arbitrary boolean) equals: false
+
+  testByteSimplestIsZero =>
+    self assert: (self simplestOf: Arbitrary byte) equals: 0
+
+  testFloatSimplestIsZero =>
+    self assert: (self simplestOf: Arbitrary float) equals: 0.0
+
+  testBinarySimplestIsEmpty =>
+    self assert: (self simplestOf: Arbitrary binary) size equals: 0
+    self assert: (self simplestOf: (Arbitrary binaryMaxSize: 4)) size equals: 0
+
+  testStringSimplestIsEmpty =>
+    self assert: (self simplestOf: Arbitrary string) equals: ""
+    self assert: (self simplestOf: (Arbitrary stringMaxSize: 4)) equals: ""
+
+  testAsciiStringSimplestIsEmpty =>
+    self assert: (self simplestOf: Arbitrary asciiString) equals: ""
+    self assert: (self simplestOf: (Arbitrary asciiStringMaxSize: 4)) equals: ""
+
+  testConstantSimplestIsTheValue =>
+    self assert: (self simplestOf: (Arbitrary constant: #x)) equals: #x
+
+  testElementsSimplestIsFirst =>
+    self assert: (self simplestOf: (Arbitrary elements: #(#a, #b, #c))) equals: #a
+
+  testOneOfSimplestIsFirstGeneratorsSimplest =>
+    self
+      assert: (self
+        simplestOf: (Arbitrary oneOf: {Arbitrary constant: #first, Arbitrary constant: #second})
+      )
+      equals: #first
+
+  testFrequencySimplestIsFirstPairs =>
+    simplest := self simplestOf: (Arbitrary frequency: {
+      {1, Arbitrary constant: #first},
+      {9, Arbitrary constant: #second}
+    }
+    )
+    self assert: simplest equals: #first
+
+  testListOfSimplestIsEmpty =>
+    self assert: (self simplestOf: (Arbitrary listOf: Arbitrary byte)) equals: #()
+    self assert: (self simplestOf: (Arbitrary listOf: Arbitrary byte maxSize: 3)) equals: #()
+
+  testListOfMinSizeSimplestHasMinSizeSimplestElements =>
+    self
+      assert: (self simplestOf: (Arbitrary listOf: Arbitrary byte minSize: 2 maxSize: 3))
+      equals: #(0, 0)
+
+  testTupleSimplestIsEachComponentsSimplest =>
+    self
+      assert: (self simplestOf: (Arbitrary tuple: {Arbitrary boolean, Arbitrary byte}))
+      equals: {false, 0}
+
+  testDictionarySimplestIsEmpty =>
+    self
+      assert: (self
+        simplestOf: (Arbitrary dictionaryOf: Arbitrary byte to: Arbitrary boolean maxSize: 3)
+      ) size
+      equals: 0
+
+  testRecursiveSimplestIsBasesSimplest =>
+    g := Arbitrary
+      recursive: [:inner | Arbitrary listOf: inner maxSize: 2]
+      base: (Arbitrary constant: #leaf)
+    self assert: (self simplestOf: g) equals: #leaf
+
+  testSplitsOfSimplestIsOnePiece =>
+    pieces := self simplestOf: (Arbitrary splitsOf: <<"abcdef">>)
+    self assert: pieces size equals: 1
+    self assert: pieces first equals: <<"abcdef">>
+
+  testMapSimplestIsBlockOfSimplest =>
+    self assert: (self simplestOf: (Arbitrary byte map: [:n | n + 10])) equals: 10
+
+  testBindSimplestFollowsTheFirstValue =>
+    g := Arbitrary byte bind: [:n | Arbitrary constant: {#n, n}]
+    self assert: (self simplestOf: g) equals: {#n, 0}
+
+  testFilterSimplestIsTheSimplestThatPasses =>
+    self assert: (self simplestOf: (Arbitrary byte filter: [:n | n isEven])) equals: 0
+
+  // ===== What samples look like =====
+  testSampleAnswersACountOfValues =>
+    self assert: (Arbitrary integer sample: 7 seed: 1) size equals: 7
+    self assert: (Arbitrary integer sample: 0 seed: 1) equals: #()
+
+  testSampleIsDeterministic =>
+    self
+      assert: (Arbitrary integer sample: 20 seed: 5)
+      equals: (Arbitrary integer sample: 20 seed: 5)
+    self deny: (Arbitrary integer sample: 20 seed: 5) =:= (Arbitrary integer sample: 20 seed: 6)
+
+  testSampleDoesNotDependOnEarlierSamples =>
+    first := (Arbitrary byte sample: 3 seed: 9)
+    (Arbitrary integer sample: 50 seed: 2)
+    self assert: (Arbitrary byte sample: 3 seed: 9) equals: first
+
+  testIntegerSamplesAreIntegers =>
+    values := Arbitrary integer sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v class =:= Integer])
+    self assert: (values anySatisfy: [:v | v < 0])
+    self assert: (values anySatisfy: [:v | v > 0])
+
+  testIntegerFromSamplesStayInRange =>
+    values := (Arbitrary integerFrom: -3 to: 4) sample: 200 seed: 1
+    self assert: (values allSatisfy: [:v | v >= -3 and: [v <= 4]])
+    self assert: (values anySatisfy: [:v | v =:= -3])
+    self assert: (values anySatisfy: [:v | v =:= 4])
+
+  testIntegerFromSinglePointIsConstant =>
+    self assert: ((Arbitrary integerFrom: 5 to: 5) sample: 3 seed: 1) equals: #(5, 5, 5)
+
+  testBooleanSamplesAreBothValues =>
+    values := Arbitrary boolean sample: 50 seed: 1
+    self assert: (values anySatisfy: [:v | v =:= true])
+    self assert: (values anySatisfy: [:v | v =:= false])
+
+  testByteSamplesStayInRange =>
+    values := Arbitrary byte sample: 200 seed: 1
+    self assert: (values allSatisfy: [:v | v >= 0 and: [v <= 255]])
+
+  testFloatSamplesAreFloats =>
+    values := Arbitrary float sample: 200 seed: 1
+    self assert: (values allSatisfy: [:v | v class =:= Float])
+    self assert: (values anySatisfy: [:v | v < 0.0])
+    self assert: (values anySatisfy: [:v | v > 0.0])
+
+  testBinarySamplesRespectMaxSize =>
+    values := (Arbitrary binaryMaxSize: 4) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v size <= 4])
+    self assert: (values anySatisfy: [:v | v size =:= 4])
+    self assert: (Arbitrary binary sample: 50 seed: 1) size equals: 50
+
+  testStringSamplesRespectMaxSizeAndAreStrings =>
+    values := (Arbitrary stringMaxSize: 6) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v class =:= String])
+    self assert: (values allSatisfy: [:v | v size <= 6])
+    self assert: (values anySatisfy: [:v | v size > 0])
+
+  testAsciiStringSamplesArePrintableAscii =>
+    values := (Arbitrary asciiStringMaxSize: 8) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v size <= 8])
+    codes := values inject: #() into: [:acc :v | acc ++ v toBytes]
+    self assert: (codes allSatisfy: [:c | c >= 32 and: [c <= 126]])
+
+  testConstantSamplesAreTheValue =>
+    self assert: ((Arbitrary constant: 7) sample: 3 seed: 1) equals: #(7, 7, 7)
+
+  testElementsSamplesComeFromTheList =>
+    values := (Arbitrary elements: #(#a, #b, #c)) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | #(#a, #b, #c) includes: v])
+    self assert: (values anySatisfy: [:v | v =:= #c])
+
+  testOneOfSamplesComeFromEveryGenerator =>
+    values := (Arbitrary oneOf: {Arbitrary constant: #a, Arbitrary constant: #b}) sample: 50 seed: 1
+    self assert: (values anySatisfy: [:v | v =:= #a])
+    self assert: (values anySatisfy: [:v | v =:= #b])
+
+  testFrequencyFollowsTheWeights =>
+    values := (Arbitrary frequency: {
+      {1, Arbitrary constant: #rare},
+      {9, Arbitrary constant: #common}
+    }
+    ) sample: 400 seed: 1
+    rare := (values select: [:v | v =:= #rare]) size
+    self assert: (rare > 10 and: [rare < 100])
+    self assert: (values anySatisfy: [:v | v =:= #common])
+
+  testListOfSamplesRespectBounds =>
+    values := (Arbitrary listOf: Arbitrary boolean minSize: 2 maxSize: 4) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v size >= 2 and: [v size <= 4]])
+    self assert: (values anySatisfy: [:v | v size =:= 2])
+    self assert: (values anySatisfy: [:v | v size =:= 4])
+
+  testListOfMaxSizeSamplesAreLists =>
+    values := (Arbitrary listOf: Arbitrary byte maxSize: 3) sample: 50 seed: 1
+    self assert: (values allSatisfy: [:v | v class =:= List and: [v size <= 3]])
+
+  testListOfDefaultSizeIsBounded =>
+    values := (Arbitrary listOf: Arbitrary boolean) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v size <= 32])
+
+  testTupleSamplesHaveOneValuePerGenerator =>
+    values := (Arbitrary tuple: {Arbitrary boolean, Arbitrary integerFrom: 1 to: 3})
+      sample: 50
+      seed: 1
+    self assert: (values allSatisfy: [:v | v size =:= 2])
+    self assert: (values allSatisfy: [:v | v class =:= Tuple])
+    self assert: (values allSatisfy: [:v | (v at: 2) >= 1 and: [(v at: 2) <= 3]])
+
+  testDictionarySamplesRespectMaxSize =>
+    values := (Arbitrary
+      dictionaryOf: (Arbitrary integerFrom: 0 to: 4)
+      to: Arbitrary boolean
+      maxSize: 3
+    ) sample: 100 seed: 1
+    self assert: (values allSatisfy: [:v | v class =:= Dictionary and: [v size <= 3]])
+    self assert: (values anySatisfy: [:v | v size >= 2])
+
+  testRecursiveSamplesAreFiniteAndNested =>
+    g := Arbitrary
+      recursive: [:inner | Arbitrary listOf: inner minSize: 1 maxSize: 2]
+      base: (Arbitrary constant: #leaf)
+    values := g sample: 100 seed: 1
+    self assert: values size equals: 100
+    self assert: (values anySatisfy: [:v | v =:= #leaf])
+    self assert: (values anySatisfy: [:v | v class =:= List])
+
+  testSplitsOfPiecesJoinBackIntoTheArgument =>
+    bin := <<"abcdefghij">>
+    values := (Arbitrary splitsOf: bin) sample: 50 seed: 1
+    self assert: (values allSatisfy: [:pieces | ((Erlang erlang) iolist_to_binary: pieces) =:= bin])
+    self assert: (values anySatisfy: [:pieces | pieces size > 1])
+    self assert: (values allSatisfy: [:pieces | pieces allSatisfy: [:p | p size > 0]])
+
+  testSplitsOfShortBinaryIsOnePiece =>
+    self assert: ((Arbitrary splitsOf: <<"a">>) sample: 2 seed: 1) equals: #(#(<<"a">>), #(<<"a">>))
+
+  // ===== map:, bind:, filter: =====
+  testMapTransformsEachValue =>
+    values := ((Arbitrary integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 50 seed: 1
+    self assert: (values allSatisfy: [:v | v =:= 10 or: [v =:= 20 or: [v =:= 30]]])
+
+  testMapAnswersAGenerator =>
+    self assert: (Arbitrary byte map: [:n | n]) class equals: Arbitrary
+
+  testBindMakesTheNextValueFromTheFirst =>
+    g := (Arbitrary integerFrom: 1 to: 4)
+      bind: [:n | Arbitrary listOf: (Arbitrary constant: n) minSize: n maxSize: n]
+    values := g sample: 50 seed: 1
+    self assert: (values allSatisfy: [:v | v size =:= v first])
+
+  testFilterKeepsOnlyMatchingValues =>
+    values := ((Arbitrary integerFrom: 0 to: 20) filter: [:n | n isEven]) sample: 50 seed: 1
+    self assert: (values allSatisfy: [:v | v isEven])
+    self assert: values size equals: 50
+
+  testFilterThatRejectsEverythingRaisesWhenSampled =>
+    g := (Arbitrary byte filter: [:n | n > 1000])
+    self should: [g sample: 3 seed: 1] raise: #invalid_argument
+
+  testGeneratorsAreImmutableValues =>
+    g := Arbitrary integerFrom: 1 to: 6
+    self assert: (g sample: 5 seed: 3) equals: (g sample: 5 seed: 3)
+    self assert: (g map: [:n | n]) =:= (g map: [:n | n]) equals: false
+
+  // ===== Construction errors =====
+  testElementsEmptyRaisesWhenBuilt =>
+    self should: [Arbitrary elements: #()] raise: #invalid_argument
+
+  testElementsNotAListRaises =>
+    @expect type
+    self should: [Arbitrary elements: 42] raise: #type_error
+    @expect type
+    self should: [Arbitrary elements: "abc"] raise: #type_error
+
+  testInvertedRangeRaisesWhenBuilt =>
+    self should: [Arbitrary integerFrom: 5 to: 1] raise: #invalid_argument
+
+  testOneOfEmptyRaisesWhenBuilt =>
+    self should: [Arbitrary oneOf: {}] raise: #invalid_argument
+
+  testOneOfNonGeneratorRaises =>
+    self should: [Arbitrary oneOf: {Arbitrary byte, 42}] raise: #type_error
+    @expect type
+    self should: [Arbitrary oneOf: 42] raise: #type_error
+
+  testFrequencyBadPairsRaise =>
+    self should: [Arbitrary frequency: {}] raise: #invalid_argument
+    self should: [Arbitrary frequency: {{0, Arbitrary byte}}] raise: #invalid_argument
+    self should: [Arbitrary frequency: {{1, 42}}] raise: #type_error
+    self should: [Arbitrary frequency: {42}] raise: #type_error
+
+  testGeneratorNewRaises => self should: [Arbitrary new] raise: #user_error
+
+  testBlockOfTheWrongArityNamesTheCounts =>
+    error := [(Arbitrary byte) map: [:a :b | a]] on: Error do: [:e | e message]
+    self assert: (error includesSubstring: "1 argument") equals: true
+    self assert: (error includesSubstring: "2 arguments") equals: true
+
+  testListOfNonGeneratorRaises =>
+    @expect type
+    self should: [Arbitrary listOf: 42] raise: #type_error
+    @expect type
+    self should: [Arbitrary listOf: 42 maxSize: 3] raise: #type_error
+    @expect type
+    self should: [Arbitrary listOf: #(1, 2) minSize: 0 maxSize: 3] raise: #type_error
+
+  testListOfBadSizesRaise =>
+    self should: [Arbitrary listOf: Arbitrary byte maxSize: -1] raise: #invalid_argument
+    self should: [Arbitrary listOf: Arbitrary byte minSize: 3 maxSize: 2] raise: #invalid_argument
+    self should: [Arbitrary listOf: Arbitrary byte minSize: -1 maxSize: 2] raise: #invalid_argument
+
+  testTupleNonGeneratorRaises =>
+    self should: [Arbitrary tuple: {Arbitrary byte, 42}] raise: #type_error
+    @expect type
+    self should: [Arbitrary tuple: 42] raise: #type_error
+
+  testDictionaryOfBadArgumentsRaise =>
+    @expect type
+    self should: [Arbitrary dictionaryOf: 1 to: Arbitrary byte maxSize: 2] raise: #type_error
+    @expect type
+    self
+      should: [Arbitrary dictionaryOf: Arbitrary byte to: 1 maxSize: 2]
+      raise: #type_error
+    self
+      should: [Arbitrary dictionaryOf: Arbitrary byte to: Arbitrary byte maxSize: -1]
+      raise: #invalid_argument
+
+  testMaxSizeBadArgumentsRaise =>
+    self should: [Arbitrary binaryMaxSize: -1] raise: #invalid_argument
+    self should: [Arbitrary stringMaxSize: -1] raise: #invalid_argument
+    self should: [Arbitrary asciiStringMaxSize: -1] raise: #invalid_argument
+
+  testRecursiveBaseNotAGeneratorRaises =>
+    @expect type
+    self should: [Arbitrary recursive: [:inner | inner] base: 42] raise: #type_error
+
+  testSplitsOfNotABinaryRaises =>
+    @expect type
+    self should: [Arbitrary splitsOf: 42] raise: #type_error
+    self should: [Arbitrary splitsOf: "abc"] raise: #type_error
+
+  testBindBlockAnsweringANonGeneratorRaisesWhenSampled =>
+    @expect type
+    g := Arbitrary byte bind: [:n | n]
+    self should: [g sample: 1 seed: 1] raise: #type_error
+
+  testSampleBadArgumentsRaise =>
+    self should: [Arbitrary byte sample: -1 seed: 1] raise: #invalid_argument
+    self should: [Arbitrary byte sample: 1 seed: -1] raise: #invalid_argument
