@@ -37,7 +37,7 @@ that the Behaviour/Class libraries can rely on.
 | classFieldKinds/1            | Field name -> eager/late kind, local only (ADR 0124 §9/B5b) |
 | classAllFieldKinds/1         | Combined field name -> eager/late kind via superclass chain (ADR 0124 §9/B5b) |
 | classAllFieldKindsByName/1   | Same as classAllFieldKinds/1, by ClassName (ADR 0124 §9/B5b)  |
-| className/1                 | Class name of the receiver (its held name, BT-6468)        |
+| className/1                 | Class name of the receiver (its current name, BT-6479)     |
 | classClass/1                | Real metaclass object (ADR 0036)                          |
 | classDoc/1                  | Class doc string from published metadata (ADR 0033)       |
 | classSetDoc/2               | Set class doc string (ADR 0033)                           |
@@ -162,7 +162,7 @@ with it mid-reload. Not `__beamtalk_meta/0`, which is frozen at compile time.
 classSuperclass(Self) ->
     %% By name (BT-6468), as `classAllSuperclasses/1`: the two agree on a stale object.
     SuperclassName =
-        case named_superclass(beamtalk_class_object:name(Self)) of
+        case named_superclass(beamtalk_class_object:current_name(Self)) of
             none -> nil;
             Name -> Name
         end,
@@ -179,7 +179,7 @@ Queries the ETS hierarchy table for O(1) lookup per level.
 -spec classSubclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
 classSubclasses(Self) ->
     %% By name (BT-6468), as `classAllSubclasses/1`: no pid of the receiver.
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     Subclasses = beamtalk_class_registry:direct_subclasses(ClassName),
     lists:filtermap(
         fun(SC) ->
@@ -200,7 +200,7 @@ that is gone has no subclasses, and the call never exits `noproc`.
 -spec classAllSubclasses(beamtalk_class_object:t()) -> [beamtalk_class_object:t()].
 classAllSubclasses(Self) ->
     %% By name (BT-6468): the registry's hierarchy table, no pid of the receiver.
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     AllSubclasses = beamtalk_class_registry:all_subclasses(ClassName),
     lists:filtermap(
         fun(SC) ->
@@ -226,8 +226,8 @@ process it holds: the name is resolved with `beamtalk_class_registry:ensure_clas
 (which recovers a crashed class) and the answer is for whichever class holds the name
 now, so after a removal and redefinition an old class object reads the new class. When
 no class holds the name it raises the structured `class_not_found` (BT-6466), also for a
-class object from another node whose class this node does not have, never a raw exit. It answers `[]` only for the instant between a class registering its
-name and publishing its row at the end of `init/1`. It never exits `noproc` or
+class object from another node whose class this node does not have, never a raw exit. It answers `[]` only for the instant between a class
+registering its name and publishing its row at the end of `init/1`. It never exits `noproc` or
 `{normal, ...}`, whether the process crashed or was removed on purpose, and never reads
 by pid (`read_published/3`). A removal racing the read answers the class's data or
 `class_not_found`; a read that meets another process's removal mark while the class has
@@ -239,9 +239,9 @@ user-defined class methods instead of instance methods.
 -spec classLocalMethods(beamtalk_class_object:t()) -> [atom()].
 classLocalMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% Metaclass receiver — return user-defined class methods.
-    named_fact(class_selectors, beamtalk_class_object:name(Self));
+    named_fact(class_selectors, beamtalk_class_object:current_name(Self));
 classLocalMethods(Self) ->
-    named_fact(instance_selectors, beamtalk_class_object:name(Self)).
+    named_fact(instance_selectors, beamtalk_class_object:current_name(Self)).
 
 -doc """
 Return all superclasses of the receiver in order (immediate parent to root).
@@ -260,7 +260,7 @@ the same Class/Behaviour/Object protocol).
 classAllSuperclasses(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% walk the parallel metaclass hierarchy (returns metaclass objects).
     %% Reads the receiver's superclass by name (BT-6468), never by its held pid.
-    SuperName = named_superclass(beamtalk_class_object:name(Self)),
+    SuperName = named_superclass(beamtalk_class_object:current_name(Self)),
     MetaSupers = walk_hierarchy(
         SuperName,
         fun(CN, CPid, Acc) ->
@@ -284,7 +284,7 @@ classAllSuperclasses(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     lists:reverse(MetaSupers) ++ lists:reverse(InstanceSupers);
 classAllSuperclasses(Self) ->
     %% Reads the receiver's superclass by name (BT-6468), never by its held pid.
-    SuperName = named_superclass(beamtalk_class_object:name(Self)),
+    SuperName = named_superclass(beamtalk_class_object:current_name(Self)),
     Supers = walk_hierarchy(
         SuperName,
         fun(CN, CPid, Acc) ->
@@ -311,9 +311,9 @@ of instance methods.
 -spec classMethods(beamtalk_class_object:t()) -> [atom()].
 classMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% Metaclass receiver — collect class methods up the hierarchy.
-    all_selectors(class_selectors, beamtalk_class_object:name(Self));
+    all_selectors(class_selectors, beamtalk_class_object:current_name(Self));
 classMethods(Self) ->
-    all_selectors(instance_selectors, beamtalk_class_object:name(Self)).
+    all_selectors(instance_selectors, beamtalk_class_object:current_name(Self)).
 
 -doc """
 Test whether the class named ClassName has instances that understand Selector.
@@ -577,8 +577,7 @@ Reads the class row (`row_fact/2`) at each hierarchy level (BT-6234).
 """.
 -spec classAllFieldNames(beamtalk_class_object:t()) -> [atom()].
 classAllFieldNames(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     classAllFieldNamesByName(ClassName).
 
 -doc """
@@ -652,13 +651,13 @@ so they answer `'eager'` for every field they report — ClassBuilder has no
 """.
 -spec classFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classFieldKinds(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    Module = beamtalk_object_class:module_name_safe(ClassPid),
-    case meta_for_module(Module) of
+    ClassName = beamtalk_class_object:current_name(Self),
+    _ = beamtalk_class_registry:ensure_class(ClassName),
+    case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
         {ok, Meta} ->
             maps:get(field_kinds, Meta, #{});
         not_available ->
-            Fields = beamtalk_object_class_read:instance_variables_safe(ClassPid),
+            Fields = beamtalk_object_class_read:named_instance_variables(ClassName),
             maps:from_list([{F, eager} || F <- Fields])
     end.
 
@@ -672,8 +671,7 @@ instance-side counterpart to `classAllFieldNames/1`. Delegates to
 """.
 -spec classAllFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classAllFieldKinds(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     classAllFieldKindsByName(ClassName).
 
 -doc """
@@ -718,9 +716,11 @@ raises `class_not_found` (BT-6466) and the call never exits `noproc`.
 classIncludesSelector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
     %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too,
     %% and the row's class selectors list it.
-    lists:member(Selector, named_fact(class_selectors, beamtalk_class_object:name(Self)));
+    lists:member(Selector, named_fact(class_selectors, beamtalk_class_object:current_name(Self)));
 classIncludesSelector(Self, Selector) ->
-    lists:member(Selector, named_fact(instance_selectors, beamtalk_class_object:name(Self))).
+    lists:member(
+        Selector, named_fact(instance_selectors, beamtalk_class_object:current_name(Self))
+    ).
 
 %% Does the class's *compiled source* define `Selector`? The refactor operations
 %% (`removeSelector:`, `renameSelector:to:`) ask this to decide whether there is a
@@ -740,7 +740,7 @@ classIncludesSelector(Self, Selector) ->
 %% before this is asked.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
 compiled_includes_selector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     lists:member(Selector, named_fact_or_empty(class_selectors, ClassName)) andalso
         case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
             {ok, Meta} ->
@@ -749,7 +749,7 @@ compiled_includes_selector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, 
                 not beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector)
         end;
 compiled_includes_selector(Self, Selector) ->
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     lists:member(Selector, named_fact_or_empty(instance_selectors, ClassName)) andalso
         case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
             {ok, Meta} -> maps:is_key(Selector, maps:get(method_info, Meta));
@@ -763,12 +763,12 @@ Reads the class row (`row_fact/2`, ADR 0158).
 """.
 -spec classFieldNames(beamtalk_class_object:t()) -> [atom()].
 classFieldNames(Self) ->
-    row_fact(fields, beamtalk_class_object:pid(Self)).
+    named_fields(beamtalk_class_object:current_name(Self)).
 
 -doc "Return the name of the class as a Symbol (atom).".
 -spec className(beamtalk_class_object:t()) -> atom().
 className(Self) ->
-    beamtalk_class_object:name(Self).
+    beamtalk_class_object:current_name(Self).
 
 -doc """
 Return the metaclass object for the receiver.
@@ -1228,8 +1228,9 @@ The class gen_server stores `none` internally; we return `nil` for Beamtalk.
 """.
 -spec classDoc(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classDoc(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    case beamtalk_object_class_read:class_doc_safe(ClassPid) of
+    ClassName = beamtalk_class_object:current_name(Self),
+    _ = beamtalk_class_registry:ensure_class(ClassName),
+    case beamtalk_object_class_read:named_class_doc(ClassName) of
         %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
         none -> nil;
         nil -> nil;
@@ -1246,7 +1247,7 @@ ADR 0033: Post-hoc setter for class-level doc.
 """.
 -spec classSetDoc(beamtalk_class_object:t(), binary()) -> beamtalk_class_object:t().
 classSetDoc(Self, DocBinary) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'doc:'),
     ok = gen_server:call(ClassPid, {set_doc, DocBinary}),
     Self.
@@ -1258,7 +1259,7 @@ ADR 0033: Post-hoc setter for method-level doc.
 """.
 -spec classSetMethodDoc(beamtalk_class_object:t(), atom(), binary()) -> beamtalk_class_object:t().
 classSetMethodDoc(Self, Selector, DocBinary) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'setDocForMethod:to:'),
     ok = gen_server:call(ClassPid, {set_method_doc, Selector, DocBinary}),
     Self.
@@ -1272,8 +1273,11 @@ documentation. Walks the superclass chain via beamtalk_method_resolver.
 """.
 -spec classDocForMethod(beamtalk_class_object:t(), atom()) -> beamtalk_string:t() | 'nil'.
 classDocForMethod(Self, Selector) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    case beamtalk_method_resolver:resolve(ClassPid, Selector) of
+    %% By name (BT-6479): a class that is gone has no method to document.
+    ClassPid = beamtalk_class_registry:ensure_class(beamtalk_class_object:current_name(Self)),
+    case is_pid(ClassPid) andalso beamtalk_method_resolver:resolve(ClassPid, Selector) of
+        false ->
+            nil;
         nil ->
             nil;
         MethodObj when is_map(MethodObj) ->
@@ -1315,9 +1319,9 @@ remove_class_recorded(Self) ->
 -spec remove_class_recorded(beamtalk_class_object:t(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_class_recorded(Self, Author) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, removeFromSystem),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     remove_class_by_name_recorded(ClassName, Author).
 
 -doc """
@@ -1507,8 +1511,9 @@ Returns nil for stdlib/bootstrap/ClassBuilder-created classes.
 """.
 -spec classSourceFile(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classSourceFile(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ModuleName = beamtalk_object_class:module_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
+    _ = beamtalk_class_registry:ensure_class(ClassName),
+    ModuleName = beamtalk_object_class_read:named_module(ClassName),
     %% BT-4173: the source path is text — answer a String (other
     %% `source_file_from_module/1` callers keep the raw bytes they need).
     case beamtalk_reflection:source_file_from_module(ModuleName) of
@@ -1556,9 +1561,9 @@ protocol_or_class_module(ClassName, ClassPid) ->
 
 -spec classReload(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classReload(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
     ModuleName = protocol_or_class_module(ClassName, ClassPid),
     SourceFile = beamtalk_reflection:source_file_from_module(ModuleName),
@@ -1646,7 +1651,7 @@ with no `__beamtalk_meta/0` at all.
 """.
 -spec classShapeVersion(beamtalk_class_object:t()) -> pos_integer().
 classShapeVersion(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
+    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     beamtalk_object_class:shape_version(ClassPid).
 
 -doc """
@@ -1657,7 +1662,7 @@ SystemNavigation native wrappers D8).
 Never sends a message to the class process: it reads the pid's reverse-index
 row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
 `terminate/2` deletes on a deliberate removal. Like `className/1` (which
-reads the object's held name, BT-6468) it cannot exit; unlike it, it answers `nil`
+reads the object's current name, BT-6479) it cannot exit; unlike it, it answers `nil`
 for a removed class. A crashed class keeps its row until it is removed, so it still
 answers its name (BT-4552). Called directly, a class object whose pid is on
 another node answers `nil` (the row table is node-local; BT-5192). A message
@@ -1682,8 +1687,7 @@ or `shape_migration_failed`) on failure.
 classMigrateShapeFrom(Self, Fields, FromVersion) when
     is_map(Fields), is_integer(FromVersion), FromVersion > 0
 ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     case beamtalk_shape_migration:migrate(ClassName, FromVersion, Fields) of
         {ok, NewFields, _ToVersion} -> NewFields;
         {error, Err} -> beamtalk_error:raise(Err)
@@ -1704,8 +1708,7 @@ The protocol argument is expected to be a Symbol (atom) naming the protocol.
 """.
 -spec classConformsTo(beamtalk_class_object:t(), atom()) -> boolean().
 classConformsTo(Self, ProtocolName) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     beamtalk_protocol_registry:conforms_to(ClassName, ProtocolName).
 
 -doc """
@@ -1716,8 +1719,7 @@ Returns a list of protocol name atoms, sorted alphabetically.
 """.
 -spec classProtocols(beamtalk_class_object:t()) -> [atom()].
 classProtocols(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     beamtalk_protocol_registry:protocols_for_class(ClassName).
 
 -doc """
@@ -1732,8 +1734,7 @@ pure Beamtalk composed on top of this primitive plus `allSuperclasses`.
 """.
 -spec classUsedProtocols(beamtalk_class_object:t()) -> [atom()].
 classUsedProtocols(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     beamtalk_protocol_registry:used_protocols(ClassName).
 
 %%% ============================================================================
@@ -1749,7 +1750,7 @@ the class object. Example: `Counter class class thisClass == Counter`.
 """.
 -spec metaclassThisClass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 metaclassThisClass(Self) ->
-    atom_to_class_object(beamtalk_class_object:name(Self)).
+    atom_to_class_object(beamtalk_class_object:current_name(Self)).
 
 -doc """
 Return the superclass of the metaclass parallel hierarchy.
@@ -1774,7 +1775,7 @@ in that case, preserving the pre-grounding behaviour.
 metaclassSuperclass(Self) ->
     %% By name (BT-6468): a class that is gone has no row, so its metaclass answers the
     %% grounding `Class`, as for a root class, and never exits `noproc`.
-    case named_superclass(beamtalk_class_object:name(Self)) of
+    case named_superclass(beamtalk_class_object:current_name(Self)) of
         none ->
             atom_to_class_object('Class');
         SuperName ->
@@ -1821,8 +1822,7 @@ Walks the superclass chain collecting all class-side selectors.
 """.
 -spec metaclassClassMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassClassMethods(Self) ->
-    Pid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(Pid),
+    ClassName = beamtalk_class_object:current_name(Self),
     Acc = walk_hierarchy(
         ClassName,
         fun(_CN, CPid, A) ->
@@ -1841,8 +1841,7 @@ Returns only class methods defined directly on this class.
 """.
 -spec metaclassLocalClassMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassLocalClassMethods(Self) ->
-    Pid = beamtalk_class_object:pid(Self),
-    beamtalk_object_class_read:local_class_method_selectors_safe(Pid).
+    named_fact(class_selectors, beamtalk_class_object:current_name(Self)).
 
 -doc """
 Test whether the selector is defined as a class-side method.
@@ -1852,8 +1851,9 @@ Does NOT check superclasses — local containment only.
 """.
 -spec metaclassIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
 metaclassIncludesSelector(Self, Selector) ->
-    Pid = beamtalk_class_object:pid(Self),
-    lists:member(Selector, beamtalk_object_class_read:local_class_method_selectors_safe(Pid)).
+    lists:member(
+        Selector, named_fact(class_selectors, beamtalk_class_object:current_name(Self))
+    ).
 
 -doc """
 Guard for direct Metaclass instantiation — backs `class sealed new`.
@@ -1932,6 +1932,13 @@ require_unremoved(ClassName, Gen) ->
         true -> beamtalk_refactor_support:raise_class_not_found(ClassName);
         false -> ok
     end.
+
+%% The own fields of the class named `ClassName`, read by name like `named_fact/2` (BT-6479);
+%% `[]` when no class holds the name.
+-spec named_fields(atom()) -> [atom()].
+named_fields(ClassName) ->
+    _ = beamtalk_class_registry:ensure_class(ClassName),
+    beamtalk_object_class_read:named_instance_variables(ClassName).
 
 %% The superclass of the class named `ClassName`, read by name like `named_fact/2`;
 %% `none` when no class holds the name (an empty chain).

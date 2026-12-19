@@ -194,7 +194,7 @@ classRemoveSelectorIfAbsent(Self, Selector, AbsentBlock) ->
 remove_selector(Self, Selector, Sent, Author) ->
     {Side, ClassPid} = removal_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, Sent),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+    ClassName = beamtalk_class_object:current_name(Self),
     case Side =:= instance andalso beamtalk_protocol_registry:is_protocol(ClassName) of
         true -> remove_protocol_selector(ClassName, Selector, Author);
         false -> remove_class_selector(Self, ClassName, Side, Selector, Author)
@@ -242,7 +242,11 @@ remove_class_selector(Self, ClassName, Side, Selector, Author) ->
 remove_runtime_or_local_selector(Self, ClassName, class, Selector, Author) ->
     case beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector) of
         true ->
-            case beamtalk_object_class:remove_class_method(current_class_pid(Self), Selector) of
+            case
+                beamtalk_object_class:remove_class_method(
+                    beamtalk_refactor_support:current_class_pid(Self), Selector
+                )
+            of
                 removed -> removed;
                 absent -> remove_local_selector(Self, ClassName, class, Selector, Author)
             end;
@@ -335,7 +339,7 @@ protocol_provided_selector_hint(SelectorBin, ProtocolBin, rename) ->
     ]).
 
 %% `Self`'s removal side and the pid of the class its name holds now
-%% (`current_class_pid/1`; `class_not_found` when none does, BT-6443). A metaclass-tagged
+%% (`beamtalk_refactor_support:current_class_pid/1`; `class_not_found` when none does, BT-6443). A metaclass-tagged
 %% receiver (`Counter class removeSelector: #foo`) is class-side; any other class
 %% object (`Counter removeSelector: #foo`) is instance-side. The held pid of `Self` is
 %% never used: a stale class object acts on whichever class holds the name.
@@ -346,18 +350,7 @@ removal_target(Self) ->
             {?BT_METACLASS_OBJECT_TAG, _, _} -> class;
             _ -> instance
         end,
-    {Side, current_class_pid(Self)}.
-
-%% The pid of the class the object's name holds now (BT-6443). A class object stands for its
-%% class name, so a stale one acts on whichever class holds the name, and raises
-%% `class_not_found` when none does: an edit to a class that is not there fails loudly.
--spec current_class_pid(beamtalk_class_object:t()) -> pid().
-current_class_pid(Self) ->
-    ClassName = beamtalk_class_object:name(Self),
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> beamtalk_refactor_support:raise_class_not_found(ClassName);
-        ClassPid -> ClassPid
-    end.
+    {Side, beamtalk_refactor_support:current_class_pid(Self)}.
 
 %% Remove `Selector` from `ClassName`'s own method table via
 %% the existing revert-of-add removal mechanism (ADR 0082, generalized
@@ -480,8 +473,8 @@ is a value closed over here and never read from a process dictionary there.
 classRenameTo(Self, NewName, Author) when is_atom(NewName) ->
     %% By name (BT-6468): the class the object's name holds now, `class_not_found` when
     %% none does; never the pid the object holds.
-    OldName = beamtalk_class_object:name(Self),
-    ClassPid = current_class_pid(Self),
+    OldName = beamtalk_class_object:current_name(Self),
+    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'renameTo:'),
     ok = beamtalk_refactor_support:require_class_capability(
         'renameTo:', OldName, [<<"renameTo: #">>, atom_to_binary(NewName, utf8)]
@@ -1232,6 +1225,8 @@ install_class_rename(OldName, NewName, _Classification) ->
         undefined ->
             beamtalk_error:raise(rename_install_incomplete_error(OldName, NewName));
         NewPid ->
+            %% BT-6479: a class object that holds `OldName` follows the rename by name.
+            beamtalk_class_registry:record_rename(OldName, NewName),
             case beamtalk_class_registry:whereis_class(OldName) of
                 undefined ->
                     ok;
@@ -1287,7 +1282,7 @@ log_class_rename(OldNameBin, NewNameBin, Classification, RewriteResult, Author) 
 %% creating an atom for it); the error then carries no selector field.
 -spec selector_not_found_error(beamtalk_class_object:t(), atom() | binary()) -> #beamtalk_error{}.
 selector_not_found_error(Self, Selector) ->
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     {Error0, SelectorBin} =
         case is_atom(Selector) of
             true ->
@@ -1359,7 +1354,7 @@ compile_source_op(ephemeral) -> 'tryCompile:source:'.
 do_compile_source(Self, Selector, Source, Intent) ->
     {Side, ClassPid} = removal_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, compile_source_op(Intent)),
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     ok = beamtalk_capability:require_workspace(compile_source_op(Intent), ClassName),
     ok = beamtalk_refactor_support:require_method_capability(
         compile_source_op(Intent), ClassName, Selector
@@ -1412,7 +1407,7 @@ same underlying shape).
 -spec classPrecheckCompileSource(beamtalk_class_object:t(), atom(), binary()) -> map().
 classPrecheckCompileSource(Self, Selector, Source) ->
     %% By name (BT-6468): the precheck reads no pid of the receiver.
-    ClassName = beamtalk_class_object:name(Self),
+    ClassName = beamtalk_class_object:current_name(Self),
     ok = beamtalk_capability:require_workspace('precheckCompile:source:', ClassName),
     ok = beamtalk_refactor_support:require_method_capability(
         'precheckCompile:source:', ClassName, Selector
