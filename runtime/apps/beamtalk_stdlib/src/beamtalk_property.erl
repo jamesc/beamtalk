@@ -738,11 +738,11 @@ gen1({one_of, Gs}, #src{pos = Index} = Src0) ->
     {C, Src1} = draw(length(Gs), Src0),
     {V, #src{pos = End, alternatives = Alts} = Src2} = gen(lists:nth(C + 1, Gs), Src1),
     {V, Src2#src{alternatives = [{Index, End} | Alts]}};
-gen1({frequency, Pairs, Total}, #src{pos = Index} = Src0) ->
+gen1({frequency, Pairs, Total}, Src0) ->
+    %% Not a `pass_switch` alternative: the draw is a weighted offset, so its
+    %% value can be as large as the weights, and a switch tries every lower one.
     {C, Src1} = draw(Total, Src0),
-    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(pick_weighted(C, Pairs), Src1),
-    %% Lowering the draw moves to an earlier pair, so this is an alternative.
-    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
+    gen(pick_weighted(C, Pairs), Src1);
 gen1({recursive, _F, Base, 0}, Src) ->
     gen(Base, Src);
 gen1({recursive, F, Base, Depth}, #src{pos = Index} = Src0) ->
@@ -865,22 +865,26 @@ gen_filter(G, P, Attempts, Src0) ->
 %% Call a block that must answer a Generator (`bind:`, `recursive:base:`).
 call_generator(F, V, Selector, Src) ->
     case call_user(F, V, Src) of
-        #{?BT_CLASS_TAG_KEY := 'Generator'} = G ->
-            G;
-        Other ->
-            try
-                beamtalk_error:raise(
-                    beamtalk_error:bad_value(
-                        'Generator',
-                        Selector,
-                        "The block must answer a Generator, got ~ts",
-                        [beamtalk_primitive:class_of(Other)],
-                        Other
-                    )
-                )
-            catch
-                Class:Reason:Stack -> throw({?STOP, Src, {raised, Class, Reason, Stack}})
+        Result ->
+            case is_generator(Result) of
+                true -> Result;
+                false -> not_a_generator(Result, Selector, Src)
             end
+    end.
+
+not_a_generator(Other, Selector, Src) ->
+    try
+        beamtalk_error:raise(
+            beamtalk_error:bad_value(
+                'Generator',
+                Selector,
+                "The block must answer a Generator, got ~ts",
+                [beamtalk_primitive:class_of(Other)],
+                Other
+            )
+        )
+    catch
+        Class:Reason:Stack -> throw({?STOP, Src, {raised, Class, Reason, Stack}})
     end.
 
 call_user(F, V, Src) ->

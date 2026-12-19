@@ -504,6 +504,19 @@ splits_of_a_long_binary_cut_at_most_256_times_test() ->
     Parts = ?P:sample(?P:splitsOf(Bin), 20, 1),
     ?assert(lists:all(fun(Ps) -> length(Ps) =< 257 end, Parts)).
 
+frequency_with_a_huge_weight_still_shrinks_test() ->
+    %% A weight of 2^64 on the failing second pair: its draw is about 2^63,
+    %% which the shrinker must not enumerate.
+    G = ?P:frequency([{1, ?P:constant(a)}, {1 bsl 64, ?P:constant(b)}]),
+    R = ?P:check(G, fun(V) -> V =/= b end, #{base_seed => 1}),
+    ?assertMatch(#{result := failed, shrunk := #{value := b}}, R).
+
+bind_block_answering_an_empty_generator_map_fails_cleanly_test() ->
+    Empty = #{?BT_CLASS_TAG_KEY => 'Generator'},
+    G = ?P:bind(?P:byte(), fun(_) -> Empty end),
+    #{outcome := {fail, #{kind := raised, error := type_error}}} =
+        ?P:evaluate(G, fun(_) -> true end, ?P:fresh_source(1)).
+
 shrinks_through_the_new_generators_test() ->
     %% A property over a float shrinks to a small whole number.
     R = ?P:check(?P:float(), fun(F) -> F < 3.0 end, #{base_seed => 1}),
