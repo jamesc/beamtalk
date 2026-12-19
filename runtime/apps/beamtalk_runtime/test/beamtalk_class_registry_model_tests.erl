@@ -54,7 +54,8 @@ runs longer than the window, so the model does not expire it. The window is exer
 
 `exhaust/1` is the only way into `down`, and a class that is down stays down until the case
 ends. A `define` of it is undecided (BT-6471) and a `remove` of it leaves the restart
-history behind (BT-6470, a bug), so both skip a down class, under the locks `exhaust` holds (`skip_if_down/2`). `exhaust/1` needs a class that has used none of its budget, so the model
+history behind (BT-6470, a bug), so both skip a down class, under the locks `exhaust` holds
+(`skip_if_down/2`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)

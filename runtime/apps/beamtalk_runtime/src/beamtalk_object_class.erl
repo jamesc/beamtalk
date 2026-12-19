@@ -239,16 +239,23 @@ drop_failed_start_row(true, ClassName, RowBefore, Failed) ->
         undefined ->
             case beamtalk_class_metadata:lookup_owner(ClassName) of
                 {ok, Owner} when {ok, Owner} =/= RowBefore ->
-                    forget_overwritten_predecessor(ClassName, RowBefore),
                     %% The row changed during the start, so a start process published
-                    %% it (an `init/1` that overwrote a crashed class's dead row has
-                    %% replaced it: that class is removed too, `forget_overwritten_predecessor/2`). A start that died before publishing leaves the dead
+                    %% it. A start that died before publishing leaves the dead
                     %% predecessor's row, which `ensure_class/1` recovers from. A
                     %% concurrent failed restart's dead row can also be taken here; both
-                    %% ends match "an error means no class".
-                    _ =
-                        (not is_process_alive(Owner) andalso
-                            beamtalk_class_metadata:delete_if_owner(ClassName, Owner)),
+                    %% ends match "an error means no class". An owner that is alive is
+                    %% another class's, and is left alone with the predecessor's rows: a
+                    %% teardown then would announce the removal of a running class.
+                    case is_process_alive(Owner) of
+                        false ->
+                            %% An `init/1` that overwrote a crashed class's dead row has
+                            %% replaced it: that class is removed too.
+                            forget_overwritten_predecessor(ClassName, RowBefore),
+                            _ = beamtalk_class_metadata:delete_if_owner(ClassName, Owner),
+                            ok;
+                        true ->
+                            ok
+                    end,
                     Failed;
                 _ ->
                     Failed

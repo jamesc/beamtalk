@@ -58,8 +58,15 @@ unmark(ClassName) ->
     of
         %% Only a caller that held the mark clears it; a no-op unmark (another removal
         %% re-marked the class) wakes nobody.
-        1 -> wake_waiters(ClassName);
-        0 -> ok
+        1 ->
+            %% The waiters table can be gone (its creator exited): nobody is waiting.
+            try
+                wake_waiters(ClassName)
+            catch
+                error:badarg -> ok
+            end;
+        0 ->
+            ok
     catch
         error:badarg -> ok
     end.
@@ -68,7 +75,7 @@ unmark(ClassName) ->
 -spec wake_waiters(atom()) -> ok.
 wake_waiters(ClassName) ->
     Waiters = ets:take(?WAITERS, ClassName),
-    lists:foreach(fun({_, Pid, Ref}) -> Pid ! {class_removal_done, Ref} end, Waiters).
+    lists:foreach(fun({_, _Pid, Alias}) -> Alias ! {class_removal_done, Alias} end, Waiters).
 
 -doc """
 Wait until no live process removes `ClassName`, for at most `TimeoutMs`.
@@ -84,11 +91,14 @@ await(ClassName, TimeoutMs) ->
         none ->
             ok;
         _ ->
-            Tag = make_ref(),
+            %% An alias, so a wake that arrives after `unalias/1` is dropped by the runtime
+            %% and never reaches the caller's mailbox.
+            Tag = erlang:alias(),
             ok = register_waiter(ClassName, Tag),
             Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
             Result = wait_for_removal(ClassName, Tag, Deadline),
             forget_waiter(ClassName, Tag),
+            true = erlang:unalias(Tag),
             receive
                 {class_removal_done, Tag} -> ok
             after 0 -> ok
