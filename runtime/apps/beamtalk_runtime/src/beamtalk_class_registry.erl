@@ -71,7 +71,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     dead_pids_named/1,
     move_class_pids/3,
     mark_renaming/2,
-    clear_renaming/1,
+    clear_renaming/2,
     record_rename/2,
     record_rename/3,
     move_renames/3,
@@ -1141,7 +1141,7 @@ ensure_pid_table() ->
 Mark `ClassName` as being renamed by the live class process `Pid` (BT-6501): its rename has
 not registered the new name yet. `recover_class/1` waits for a marked class instead of
 answering `unregistered_alive`. Written by the rename before it unregisters the old name and
-cleared (`clear_renaming/1`) once the class holds a name again. A mark whose process is dead
+cleared (`clear_renaming/2`) once the class holds a name again. A mark whose process is dead
 is stale and is ignored.
 """.
 -spec mark_renaming(class_name(), pid()) -> ok.
@@ -1150,11 +1150,15 @@ mark_renaming(ClassName, Pid) ->
     ets:insert(beamtalk_class_renaming, {ClassName, Pid}),
     ok.
 
--doc "Clear the mark `mark_renaming/2` set (idempotent).".
--spec clear_renaming(class_name()) -> ok.
-clear_renaming(ClassName) ->
+-doc """
+Clear the mark `mark_renaming/2` set for `ClassName` by `Pid` (idempotent). Only that mark: a
+class that took the old name while the rename was finishing, and began a rename of its own,
+keeps its mark.
+""".
+-spec clear_renaming(class_name(), pid()) -> ok.
+clear_renaming(ClassName, Pid) ->
     ensure_pid_table(),
-    ets:delete(beamtalk_class_renaming, ClassName),
+    ets:delete_object(beamtalk_class_renaming, {ClassName, Pid}),
     ok.
 
 -spec renaming(class_name()) -> boolean().
