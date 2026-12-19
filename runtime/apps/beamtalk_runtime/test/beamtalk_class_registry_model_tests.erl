@@ -33,6 +33,27 @@ without) and three selectors. Collisions are where the bugs are.
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
 
+| `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
+| `patch/2` | an ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed class (`beamtalk_test_class_row:install_class_fun/3`) |
+
+## Dispatch is a reader (BT-6441)
+
+The `persistent_term` shadow flags, the static-call maps and the derived cache have no model of
+their own (ADR 0162, "Not modelled"): they are caches of the class row, and a stale one shows as a
+wrong answer to a send. `send/3` makes that visible. Its postcondition is the class's
+answer now: the method the class currently holds (a backed class's compiled `class_<sel>/1`, an
+unbacked class's runtime fun, or a `patch/2` fun that shadows the compiled one), else
+`does_not_understand`, else `class_not_found`. A removed, replaced or shadowed method must not
+run once the call that removed it has returned. The same linearizability rule as the other readers
+applies, and the nightly form also accepts the killed incarnation's answer (`stale`).
+
+The model catches these mutations of `beamtalk_class_shadow_flags` (each run to a failing sequential
+and parallel property): the static-call map is never erased (`erase_static_calls/1`); the derived
+flag and static map are never erased by a write (`erase_direct_flag/1`); the `runtime_fun` raw
+flag is never raised (`set/3`). Skipping `invalidate/1` alone is **not** caught: `set/3`,
+`delete_if_owner/2` and the class monitor's `'DOWN'` erase the same keys, so a reload's
+`invalidate/1` is redundant for every answer the model can observe.
+
 ## Forms
 
 `kill/1` has two forms (decision 4). The pull-request form (the fixture of the
@@ -91,6 +112,8 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 ]).
 -export([
     exhaust/1,
+    send/3,
+    patch/2,
     recover/1,
     define/2,
     define_killed/2,
@@ -113,6 +136,8 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 -define(MODS, #{'BT0162RegA' => bt0162_reg_a, 'BT0162RegB' => bt0162_reg_b}).
 -define(COMPILED, #{'BT0162RegA' => [alpha], 'BT0162RegB' => [beta, gamma]}).
 -define(FORM_KEY, {?MODULE, form}).
+%% A static call site's key names the class's module and the compiled class function.
+-define(STATIC_NO_MODULE, bt0162_reg_none).
 %% Decision 2: at most two kills of one class per case, under the restart limit of three.
 -define(MAX_KILLS, 2).
 
@@ -251,15 +276,7 @@ setup(Form) ->
     Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
     maps:foreach(
         fun(Name, Mod) ->
-            beamtalk_test_module:meta_module(Mod, #{
-                module_abi => beamtalk_module_abi:abi(),
-                superclass => nil,
-                fields => [],
-                method_info => maps:from_list([
-                    {S, #{arity => 0}}
-                 || S <- maps:get(Name, ?COMPILED)
-                ])
-            })
+            stub_module(Name, Mod)
         end,
         ?MODS
     ),
@@ -270,12 +287,43 @@ setup(Form) ->
             false -> meck:passthrough([N, X])
         end
     end),
+    %% A static send installs a call target only once the runtime is ready (BT-3676); a node
+    %% that has not started the runtime is not, so the fixture marks it and puts it back.
+    Ready = beamtalk_class_shadow_flags:is_ready(),
+    ok = beamtalk_class_shadow_flags:mark_ready(),
     reset(),
-    #{sup => Sup, mon => Mon}.
+    #{sup => Sup, mon => Mon, ready => Ready}.
+
+%% A backed class's module: its meta, and a compiled `class_<sel>/1` per selector.
+stub_module(Name, Mod) ->
+    Sels = maps:get(Name, ?COMPILED),
+    Meta = #{
+        module_abi => beamtalk_module_abi:abi(),
+        superclass => nil,
+        fields => [],
+        method_info => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
+        class_method_info => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
+        process_bound_class_selectors => [new, spawn]
+    },
+    Source = [
+        io_lib:format("-module(~p).~n-export(['__beamtalk_meta'/0~s]).~n", [
+            Mod, [io_lib:format(", 'class_~s'/1", [S]) || S <- Sels]
+        ]),
+        io_lib:format("'__beamtalk_meta'() -> ~0p.~n", [Meta]),
+        [
+            io_lib:format("'class_~s'(_ClassSelf) -> {ran, compiled, ~p, ~p}.~n", [S, Name, S])
+         || S <- Sels
+        ]
+    ],
+    ok = beamtalk_test_module:load(Mod, Source).
 
 %% Teardown order (decision 2): unwatch, deliberate stop, sync on the monitor, unload.
-teardown(#{sup := Sup, mon := Mon}) ->
+teardown(#{sup := Sup, mon := Mon, ready := Ready}) ->
     reset(),
+    case Ready of
+        true -> ok;
+        false -> _ = persistent_term:erase(beamtalk_class_shadow_ready)
+    end,
     ok = meck:unload(beamtalk_class_publish),
     maps:foreach(fun(_, Mod) -> beamtalk_test_module:unload(Mod) end, ?MODS),
     beamtalk_test_boot:stop_server(Mon),
@@ -345,9 +393,10 @@ sels_of(Name, Sels) ->
 name() -> ?M:elements(?NAMES).
 sel() -> ?M:elements(?SELS).
 sels() -> ?M:bind(?M:list(sel()), fun lists:usort/1).
+via() -> ?M:elements([dynamic, static]).
 
 initial_state() ->
-    #{classes => #{}, kills => #{}, stale => #{}, handles => [], down => #{}}.
+    #{classes => #{}, kills => #{}, stale => #{}, handles => [], down => #{}, patched => #{}}.
 
 command(#{handles := Handles}) ->
     Readers = [
@@ -355,7 +404,9 @@ command(#{handles := Handles}) ->
         {2, ?M:call(?MODULE, responds, [name(), sel()])},
         {2, ?M:call(?MODULE, method_at, [name(), sel()])},
         {2, ?M:call(?MODULE, resolve, [name()])},
-        {2, ?M:call(?MODULE, recover, [name()])}
+        {2, ?M:call(?MODULE, recover, [name()])},
+        {3, ?M:call(?MODULE, send, [name(), sel(), via()])},
+        {2, ?M:call(?MODULE, patch, [name(), sel()])}
     ],
     HeldReaders =
         case Handles of
@@ -416,31 +467,59 @@ next_state(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}) whe
 next_state(S, R, Call) ->
     next_state_up(S, R, Call).
 
-next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define, [N, Sels]}) ->
-    S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
-next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define_killed, [N, Sels]}) ->
+next_state_up(S = #{classes := C, stale := St, patched := P}, _R, {call, _, define, [N, Sels]}) ->
+    S#{
+        classes := C#{N => sels_of(N, Sels)},
+        stale := maps:remove(N, St),
+        patched := maps:remove(N, P)
+    };
+next_state_up(
+    S = #{classes := C, stale := St, patched := P}, _R, {call, _, define_killed, [N, Sels]}
+) ->
     %% A class that is there is only updated (no start, so no kill to meet).
     case C of
-        #{N := _} -> S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
-        _ -> S
+        #{N := _} ->
+            S#{
+                classes := C#{N => sels_of(N, Sels)},
+                stale := maps:remove(N, St),
+                patched := maps:remove(N, P)
+            };
+        _ ->
+            S
     end;
-next_state_up(S = #{classes := C, stale := St}, _R, {call, _, redefine, [N, Sels]}) ->
+next_state_up(S = #{classes := C, stale := St, patched := P}, _R, {call, _, redefine, [N, Sels]}) ->
     case C of
-        #{N := _} -> S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
-        _ -> S
+        #{N := _} ->
+            S#{
+                classes := C#{N => sels_of(N, Sels)},
+                stale := maps:remove(N, St),
+                patched := maps:remove(N, P)
+            };
+        _ ->
+            S
+    end;
+next_state_up(S = #{classes := C, patched := P}, _R, {call, _, patch, [N, Sel]}) ->
+    case patchable(S, N, Sel) of
+        true -> S#{patched := P#{N => lists:usort([Sel | maps:get(N, P, [])])}};
+        false -> S#{classes := C}
     end;
 next_state_up(
-    S = #{classes := C, stale := St, handles := Hs, kills := K}, _R, {call, _, remove, [N]}
+    S = #{classes := C, stale := St, handles := Hs, kills := K, patched := P},
+    _R,
+    {call, _, remove, [N]}
 ) ->
     %% A removal forgets the restart history, whether the class was up or down.
     S#{
+        patched := maps:remove(N, P),
         kills := maps:remove(N, K),
         classes := maps:remove(N, C),
         stale := maps:remove(N, St),
         handles := Hs
     };
 next_state_up(
-    S = #{classes := C, kills := K, stale := St, handles := Hs}, _R, {call, _, kill, [N]}
+    S = #{classes := C, kills := K, stale := St, handles := Hs, patched := P0},
+    _R,
+    {call, _, kill, [N]}
 ) ->
     case C of
         #{N := Before} ->
@@ -451,6 +530,8 @@ next_state_up(
             %% until the restart replaces it (the nightly form).
             S1 = S#{
                 handles := Hs1,
+                %% The restart reads the module again: a runtime fun is gone.
+                patched := maps:remove(N, P0),
                 kills := K#{N => maps:get(N, K, 0) + 1},
                 stale := St#{N => lists:usort([Before | maps:get(N, St, [])])}
             },
@@ -462,7 +543,9 @@ next_state_up(
             S
     end;
 next_state_up(
-    S = #{kills := K, stale := St, down := Down, classes := C}, _R, {call, _, exhaust, [N]}
+    S = #{kills := K, stale := St, down := Down, classes := C, patched := P},
+    _R,
+    {call, _, exhaust, [N]}
 ) ->
     %% The restart budget is spent and the last kill was not restarted: down. The class
     %% keeps its row, so a row reader in the nightly form may still see the killed
@@ -470,6 +553,7 @@ next_state_up(
     S#{
         kills := K#{N => ?MAX_KILLS},
         down := Down#{N => true},
+        patched := maps:remove(N, P),
         stale := St#{N => lists:usort([maps:get(N, C) | maps:get(N, St, [])])}
     };
 next_state_up(S = #{classes := C, handles := Hs}, R, {call, _, resolve, [N]}) ->
@@ -531,6 +615,14 @@ postcondition(S, {call, _, method_at, [N, Sel]}, R) ->
 postcondition(S, {call, _, resolve, [N]}, R) ->
     C = live(S),
     (R =/= undefined) =:= maps:is_key(N, C);
+postcondition(S, {call, _, send, [N, Sel, _Via]}, R) ->
+    sent(S, N, Sel, R);
+postcondition(S, {call, _, patch, [N, Sel]}, R) ->
+    R =:=
+        case patchable(S, N, Sel) of
+            true -> ok;
+            false -> skipped
+        end;
 postcondition(S, {call, _, class_methods, [H]}, R) ->
     held(S, H, fun(Sels) -> {ok, Sels} end, R, exact);
 postcondition(S, {call, _, class_local_methods, [H]}, R) ->
@@ -562,6 +654,50 @@ held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
         end,
     lists:member(R, Now ++ Window).
 
+%% A message sent to the class (BT-6441): the dispatch path answers what the class holds
+%% now. Every class-side selector of a model class is its instance selector set
+%% (`classes`): a backed class's compiled `class_<sel>/1`, an unbacked class's runtime fun
+%% (`class_methods` of the `ClassInfo`, which is what a `ClassBuilder` installs). So the
+%% send runs the method the class holds, or answers `does_not_understand`, or
+%% `class_not_found` when no class holds the name. It never runs a method the class
+%% dropped, or a removed class's: that is what a stale shadow flag or static-call map
+%% shows as. In the nightly form the killed incarnation's row may still answer
+%% (`stale`), as for the row readers.
+sent(S = #{stale := St, patched := P}, N, Sel, R) ->
+    C = live(S),
+    Now =
+        case C of
+            #{N := Sels} -> [sent_answer(N, Sels, Sel, lists:member(Sel, maps:get(N, P, [])))];
+            _ -> [class_not_found]
+        end,
+    Window =
+        case form() of
+            recovery_window ->
+                [
+                    sent_answer(N, Sels, Sel, Patched)
+                 || Sels <- maps:get(N, St, []), Patched <- [false, true]
+                ];
+            settled ->
+                []
+        end,
+    lists:member(R, Now ++ Window).
+
+%% A compiled class-side method of a backed class that exists can be shadowed by a runtime fun.
+patchable(S, N, Sel) ->
+    backed(N) andalso lists:member(Sel, maps:get(N, live(S), [])).
+
+sent_answer(N, Sels, Sel, Patched) ->
+    case lists:member(Sel, Sels) of
+        false -> does_not_understand;
+        true when Patched -> {ran, patched, N, Sel};
+        true when is_map_key(N, ?MODS) -> {ran, compiled, N, Sel};
+        true -> {ran, fun_, N, Sels}
+    end.
+
+%%% ===========================================================================
+%%% The calls the commands make
+%%% ===========================================================================
+
 %%% ===========================================================================
 %%% The calls the commands make
 %%% ===========================================================================
@@ -571,12 +707,21 @@ info(Name, Sels) ->
     Base = #{
         superclass => none,
         instance_methods => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
-        class_methods => #{}
+        %% An unbacked class's class-side methods are runtime funs that answer the
+        %% selector set they were defined with, so a replaced one is told apart. A backed
+        %% class takes its class-side methods from its module's meta, which wins.
+        class_methods => maps:from_list([
+            {S, #{block => class_fun(Name, Sels), arity => 1}}
+         || S <- Sels, not backed(Name)
+        ])
     },
     case maps:find(Name, ?MODS) of
         {ok, Mod} -> Base#{module => Mod};
         error -> Base
     end.
+
+class_fun(Name, Sels) ->
+    fun(_ClassSelf) -> {ran, fun_, Name, Sels} end.
 
 %%% ---------------------------------------------------------------------------
 %%% Excluded sequences (ADR 0162, decision 6)
@@ -594,7 +739,21 @@ info(Name, Sels) ->
 %%
 %% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
 %% removal, so a lookup during a kill's restart answers the class (BT-6467).
--define(LOCK_ORDER, [define_remove]).
+%%
+%% EXCLUDED, contract undecided (BT-6472, same shape as BT-6466): a `send` of a class-side
+%% method that runs in the class process (a runtime fun), overlapping a `kill` or a
+%% `remove` of that class. The caller exits `{killed, {gen_server, call, ...}}` (kill) or
+%% `{normal, {gen_server, call, [Pid, {class_method_call, ...}, 60000]}}` (remove), which is
+%% neither a method answer nor a structured error. Lock `send_gone`: `send`, `kill`, `remove`.
+%%
+%% NOT A FINDING, a test-only writer (BT-6441): `patch` installs its fun through
+%% `beamtalk_test_class_row:install_class_fun/3`, which writes the class-method funs table and
+%% the `runtime_fun` flag from the caller, outside the class process. The flag has one writer
+%% per class, the class process (`beamtalk_class_shadow_flags` moduledoc), so a second one racing a
+%% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
+%% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
+%% `define`, `redefine`, `kill`, `remove`.
+-define(LOCK_ORDER, [send_gone, patch_write, define_remove]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -642,7 +801,7 @@ locked(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [define_remove], fun() -> define(Name, Sels, retry) end).
+    excluding(Name, [patch_write, define_remove], fun() -> define(Name, Sels, retry) end).
 
 %% `define_killed`: a define of which every start is killed after it published its row (the
 %% hook in `setup/1`; `start_or_update/2` retries once, so two kills). On a name that is not
@@ -752,14 +911,15 @@ define(Name, Sels, Again) ->
     end.
 
 redefine(Name, Sels) ->
-    shared(Name, fun() ->
-        case update(Name, info(Name, Sels)) of
-            {ok, _} -> ok;
-            not_found -> not_found;
-            down -> down;
-            Other -> {update_class, Other}
-        end
-    end).
+    excluding(Name, [patch_write], fun() -> redefine_class(Name, Sels) end).
+
+redefine_class(Name, Sels) ->
+    case update(Name, info(Name, Sels)) of
+        {ok, _} -> ok;
+        not_found -> not_found;
+        down -> down;
+        Other -> {update_class, Other}
+    end.
 
 %% `update_class/2` documents two answers for a class that is not there:
 %% `class_not_found` when there is no row, and `class_unavailable` when the class has a
@@ -784,7 +944,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [define_remove], fun() -> remove_class(Name) end).
+    excluding(Name, [send_gone, patch_write, define_remove], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -817,7 +977,7 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    shared(Name, fun() -> kill_class(Name) end).
+    excluding(Name, [send_gone, patch_write], fun() -> kill_class(Name) end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -839,7 +999,9 @@ kill_class(Name) ->
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [define_remove], fun() -> exhaust_class(Name, 10) end).
+    excluding(Name, [send_gone, patch_write, define_remove], fun() ->
+        exhaust_class(Name, 10)
+    end).
 
 exhaust_class(Name, 0) ->
     {exhaust, not_down, Name};
@@ -906,6 +1068,76 @@ is_down(Name) ->
 
 lookup(Name) ->
     shared(Name, fun() -> beamtalk_class_registry:ensure_class(Name) end).
+
+%% A message sent to the class by the normal dispatch path (BT-6441). `dynamic` is
+%% `beamtalk_message_dispatch:send/3`. `static` is what a compiled class-literal send does
+%% (`keyed_static_send_doc`): the target in the class's static-call map, else the miss path
+%% (`static_call_target/4`), else the dynamic send. A hit calls the compiled function
+%% itself, so a stale map shows as an answer the class does not give.
+send(Name, Sel, Via) ->
+    excluding(Name, [send_gone], fun() -> send_class(Name, Sel, Via) end).
+
+send_class(Name, Sel, Via) ->
+    case beamtalk_class_registry:ensure_class(Name) of
+        undefined ->
+            class_not_found;
+        Pid ->
+            Obj = beamtalk_class_object:new(Name, Pid),
+            case Via of
+                dynamic -> send_dynamic(Obj, Sel);
+                static -> send_static(Name, Obj, Sel)
+            end
+    end.
+
+send_dynamic(Obj, Sel) ->
+    try
+        beamtalk_message_dispatch:send(Obj, Sel, [])
+    catch
+        error:Raised -> raised_send(Raised)
+    end.
+
+%% The two raises a send to a class makes that the model knows. Anything else is not an
+%% answer, so it re-raises.
+raised_send(#{error := #beamtalk_error{kind = does_not_understand}}) -> does_not_understand;
+raised_send(#{error := #beamtalk_error{kind = class_not_found}}) -> class_not_found;
+raised_send(Other) -> erlang:error(Other).
+
+send_static(Name, Obj, Sel) ->
+    Module = maps:get(Name, ?MODS, ?STATIC_NO_MODULE),
+    Fun = list_to_atom("class_" ++ atom_to_list(Sel)),
+    Tag = beamtalk_class_registry:class_object_tag(Name),
+    Key = {Module, Fun, Tag},
+    Ref =
+        case persistent_term:get(beamtalk_class_shadow_flags:static_calls_key(Tag), #{}) of
+            #{Key := Hit} -> Hit;
+            _ -> beamtalk_class_shadow_flags:static_call_target(Key, Name, Sel, 1)
+        end,
+    case Ref of
+        false -> send_dynamic(Obj, Sel);
+        _ -> Module:Fun(Ref)
+    end.
+
+%% An ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed
+%% class (`beamtalk_test_class_row:install_class_fun/3`: the class-method funs table and a
+%% republished row, the shadow flag raised first). A later definition, a removal or a restart
+%% drops it. Skipped (`skipped`) when no backed class holds the name or the module does not
+%% compile the selector.
+patch(Name, Sel) ->
+    excluding(Name, [send_gone, patch_write], fun() -> patch_class(Name, Sel) end).
+
+patch_class(Name, Sel) ->
+    case backed(Name) andalso lists:member(Sel, maps:get(Name, ?COMPILED)) of
+        false ->
+            skipped;
+        true ->
+            case beamtalk_class_registry:ensure_class(Name) of
+                undefined ->
+                    skipped;
+                Pid ->
+                    Fun = fun(_ClassSelf) -> {ran, patched, Name, Sel} end,
+                    beamtalk_test_class_row:install_class_fun(Pid, Sel, Fun)
+            end
+    end.
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
