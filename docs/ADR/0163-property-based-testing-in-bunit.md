@@ -58,7 +58,7 @@ The short form:
    - A failure prints the base seed, the case, the shrunk value and a replay token. The shrunk value becomes an example test before its fix merges (ADR 0162 decision 5).
 4. **Stateful testing:** a command list generated as plain data and folded through the system is in scope now, and hpack's table pilot uses it. A state-machine API (preconditions, symbolic results, parallel runs) is deferred to an amendment, once two pilots have written the pattern by hand.
 5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, comes in phase 4 and is triaged like `fuzz.yml`.
-6. **Where it lives:** in the stdlib, beside `TestCase` (recommended), or in a separate package. This is still open; section 6 sets out both.
+6. **Where it lives:** split, on Go's model (decided 2026-12-19). A small core is in the stdlib: the engine, `forAll:check:` on `TestCase`, the basic `Gen` combinators over the stdlib's own value classes, and the runner and CLI integration. Domain generators (HPACK headers, YAML documents, HTTP requests) live in each library's `test/` directory, or later in a shared package when several libraries need the same ones.
 
 Decisions 1 to 5 include the maintainer's answers of 2026-12-19 to the first draft's seven open questions. Those answers are listed under [Decided questions](#decided-questions).
 
@@ -96,7 +96,7 @@ A user generator built from these with `map:`, `bind:` and `filter:` gets shrink
 - *A choice sequence, not rose trees.* Shrinking works through `bind:` and through any user-written combination with no extra code. A Hedgehog- or StreamData-style tree shrinks a `bind` poorly, because it keeps the first value and then regenerates the second. A choice sequence also reproduces without the seed, the case count or the PRNG: it is a list of small integers. That is ADR 0162 decision 5 ("the unit of reproduction is the counterexample, not the seed") in its cheapest form. Lazy trees would also put a closure at every node of every value. That is cheap in Haskell, but on the BEAM it is allocation that a `Value` class cannot share.
 - *Native, not a library.* There is no permissive, maintained Erlang library to wrap (Prior Art). StreamData is Elixir, and Gleam's `qcheck` would mean vendoring Gleam's standard library into the stdlib (Alternatives).
 
-**Where the code goes** (under decision 6's recommended option, the stdlib; under a separate package, the same files move to that package's repository).
+**Where the code goes** (the stdlib core of decision 6; domain generators are not here).
 
 | Piece | Location | Notes |
 |---|---|---|
@@ -335,9 +335,24 @@ hpack goes first:
 
 The order and gates are under Implementation.
 
-### 6. Where it lives: the stdlib or a separate package
+### 6. Where it lives: a stdlib core, with domain generators outside it
 
-**Status: open.** The maintainer is deciding this before acceptance. The recommendation is the stdlib, for the reasons below. Decisions 1 to 5 hold either way. Only the location of `beamtalk_property`, `Gen` and `Generator` changes, plus how `forAll:check:` reaches the runner.
+**Decided (2026-12-19), by the maintainer: split, on Go's model.**
+
+| In the stdlib (the core) | Outside the stdlib |
+|---|---|
+| The engine (`beamtalk_property`): the choice sequence, the shrinker, the per-case seeds, the replay token | **Domain generators.** HPACK header lists, YAML documents, HTTP requests and responses, H2 and WebSocket frames, query strings |
+| `Generator` and the `Gen` facade, with the combinators of decision 2's table. These cover the stdlib's own value classes (`Integer`, `Float`, `Boolean`, `Binary`, `String`, `List`, `Tuple`, `Dictionary`) and the structural combinators (`oneOf:`, `frequency:`, `recursive:base:`, `splitsOf:`, `map:`, `bind:`, `filter:`) | They live first in the library's own `test/` directory, as a sealed class-side generator class (`HPACKGen`, `YamlGen`, …) built from `Gen`'s combinators, beside the tests that use them |
+| `TestCase>>forAll:check:`, `forAll:and:check:`, `assume:`, `class propertyCases` | **Later, a shared package** when two or more libraries need the same generators. HTTP/1.1 messages are the likely first case: mint, buccaneer and http all parse or produce them |
+| The runner and CLI integration: `--property-seed`, `--property-cases`, `--property-replay`, the environment variables, timeout scaling, the failure section, and the JSON and JUnit fields | |
+
+**The rule for what joins the core.** A generator joins the stdlib only if it produces a stdlib value class, or combines generators without knowing a domain. A generator whose name is a protocol, a format or a library's class stays with that library. A new core generator is a stdlib change, reviewed as one. A domain generator is the library's own test code.
+
+**Why Go is the model.** Go's standard library carries the engine and the runner integration (`testing.F`, `go test -fuzz`, and the seed corpus under `testdata/fuzz`). A fuzz target's arguments are limited to basic types (`[]byte`, `string`, integers, floats, `bool`). Each package's own test decodes those into its domain values, and nothing domain-specific is in `testing`. Here the core plays the role of `testing` plus its basic types, and a library's `HPACKGen` plays the role of a package's fuzz target body. The difference from Go is that `Gen` has structural combinators, so a library composes typed generators rather than decoding bytes, and shrinking follows the composition.
+
+**A shared generator package needs a test-only dependency.** `beamtalk.toml` has only `[dependencies]` today (see the table below). A shared package of HTTP generators, declared there, would become a runtime dependency of every application that uses mint or buccaneer. So the first shared generator package waits for `[dev-dependencies]` (resolved for `beamtalk test` only, outside the runtime closure in `beamtalk.lock`). That is a package-manager feature with its own issue and is not part of this ADR's phases. Until it exists, a library that needs another library's generators copies none: it writes its own, or its tests use the other library's public API to build values.
+
+**What was weighed.** The decision was between a stdlib engine and a separate package for the whole engine. The comparison follows. The split takes the integration rows from A, and from B the rule that domain code does not belong in the stdlib.
 
 **Option A: in the stdlib, beside `TestCase`** (recommended). The engine, `Gen` and `Generator` are in `stdlib/src` and `beamtalk_stdlib`. `forAll:check:` is a `TestCase` method.
 
@@ -364,7 +379,7 @@ The order and gates are under Implementation.
 
 The pattern: a separate package works where the package manager has test-only dependencies and the runner has an extension point (Mix, pytest, Cargo). It degrades to environment variables and panic messages where the runner has no extension point (Rust). Beamtalk has neither yet. Being in the standard library buys runner integration (Go's fuzzing), at the price of release coupling and a slower rate of change (Go's `testing/quick`).
 
-**Recommendation: A.** BUnit itself is in the stdlib. Decision 3's rules (fixed seeds, timeout scaling, print before shrinking, replay flag) all live in the runner, and Option B would add the same hooks to the stdlib anyway, plus a package-manager feature, before the first pilot can start. The production cost of A is one module that is never called. *What would change the recommendation:* `[dev-dependencies]` arriving for other reasons, together with a runner extension point (seed, case count, per-test timeout, failure section) that another tool also needs. Then B costs only the package. Phase 1 should keep the engine's Erlang module and the two classes free of runner internals, so that a move to B later is a move of files and not a rewrite. If B is chosen now, the Implementation table gains a phase before phase 1: `[dev-dependencies]` and the runner hooks, effort M.
+**What the comparison recommended: A, for the core.** BUnit itself is in the stdlib. Decision 3's rules (fixed seeds, timeout scaling, print before shrinking, replay flag) all live in the runner, and Option B would add the same hooks to the stdlib anyway, plus a package-manager feature, before the first pilot can start. The production cost of A is one module that is never called. *What would change the recommendation:* `[dev-dependencies]` arriving for other reasons, together with a runner extension point (seed, case count, per-test timeout, failure section) that another tool also needs. Then B costs only the package. Phase 1 should keep the engine's Erlang module and the two classes free of runner internals, so that a move to B later is a move of files and not a rewrite. The split keeps that property: the core knows nothing of any domain, and a library's generators know nothing of the runner.
 
 ## Prior Art
 
@@ -414,7 +429,7 @@ It is the closest permissive model on the BEAM. *Adopted:* the idea of seeding f
 
 **Erlang/BEAM developer.** It works like PropEr or StreamData, without the licence question. A generator is a value that can be built in Beamtalk and passed around. `beamtalk_property` is a plain Erlang module, and an EUnit test in a library's `native/test` can call it directly. It is not a replacement for PropEr's `statem` in the runtime.
 
-**Operator.** Nothing changes at run time. Under the recommended option, the engine ships in the stdlib beside `TestCase`: about one module, never called outside a test. Under the separate-package option, nothing ships, provided a test-only dependency section exists (decision 6).
+**Operator.** Nothing changes at run time. The core ships in the stdlib beside `TestCase`: about one module and two small classes, never called outside a test. Domain generators are test code in each library and never ship (decision 6).
 
 **Library author** (hpack, yaml, mint, buccaneer):
 - The seeded loops and their copied helpers become one generator class and a few properties.
@@ -432,7 +447,7 @@ The options not taken are argued in their strongest form under Alternatives Cons
 - **Engine cost against a library's maturity.** The BEAM veteran's strongest case is: "StreamData and qcheck have years of shrinking heuristics; yours has five passes." It is a fair point: Hypothesis's reducer took years. The answer has two parts. Choice-sequence shrinking is good with few passes, because the passes act on one integer list and not on every type. And the passes can grow behind the same API without changing any test. Phase 0's gate is that the shrinker reaches the minimal case on a set of known bugs (Implementation). If it does not, the design is reconsidered before anything merges.
 - **Fixed seeds on a pull request.** The newcomer and the maintainer want a red pull request to be their own change's fault. The language designer wants every run to explore. ADR 0162 settled this for the runtime, and this ADR follows it. Exploring is the nightly soak's job, and `--property-seed random` is one flag away locally.
 - **Stateful now or later.** The Smalltalk purist would like a proper `StateMachine` class from day one. The maintainer would rather not freeze an API before two libraries have used the pattern. Decision 4 takes the maintainer's side and makes the data pattern good enough for the hpack pilot.
-- **Stdlib or a package** (decision 6). The operator and the Erlang developer would rather keep test machinery out of production images and let it release on its own schedule. The maintainer and the library author would rather have one runner with the flags built in and nothing to declare. With no test-only dependencies and no runner extension point today, the second group's option costs less now. That balance changes if either of those arrives for another reason.
+- **Stdlib or a package** (decision 6). The operator and the Erlang developer would rather keep test machinery out of production images and let it release on its own schedule. The maintainer and the library author would rather have one runner with the flags built in and nothing to declare. The split gives the second group the runner and keeps the first group's cost to one small core. Domain generators, the part that grows and changes fastest, stay out of the stdlib.
 - **`setUp` once per test, not per case.** A newcomer may expect a fresh fixture per case, as each test method gets. Per-case `setUp` would make shrinking slow, since it runs a fixture per evaluation. Hypothesis and StreamData also do it once. The documentation says it plainly, and a property that needs a fresh object builds it inside the block.
 
 ## Alternatives Considered
@@ -514,6 +529,7 @@ The case for it: more inputs explored for free, and no fixed seed to maintain. R
 - No syntax, parser, codegen or type-checker change. It is library code in the stdlib.
 - `Random` is unchanged. Whether its instance side should advance is a separate issue (decided question 6).
 - `proptest`, `cargo-fuzz` and the PropEr models are unchanged.
+- The stdlib gains no domain generators. Each library keeps its own in `test/`. A shared generator package waits for `[dev-dependencies]`, which is a package-manager issue outside this ADR (decision 6).
 - ADR 0159's budget table and layer table gain no row. A property is a BUnit test.
 
 ## Implementation
@@ -551,7 +567,7 @@ The first draft (2026-12-19) left seven questions open. The maintainer answered 
 
 ### Open questions
 
-1. **Stdlib or a separate package** (decision 6). *Recommendation:* the stdlib. This is the one question left before acceptance.
+None. Decision 6, the last open question, was decided on 2026-12-19 (the split). The status stays Proposed until the independent review has run.
 
 ## Migration Path
 
