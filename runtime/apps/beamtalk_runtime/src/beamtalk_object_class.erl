@@ -217,17 +217,32 @@ do_start(ClassName, ClassInfo, Cleanup) ->
             %% row, so the error answer means "no class". A class that registered under
             %% the name meanwhile (a restart from its module) is live, and the caller
             %% sees `already_started`, so a reload applies its ClassInfo with `update_class/2`.
-            case
-                Cleanup andalso
-                    beamtalk_object_class_teardown:remove_dead_class_registration(
-                        ClassName, maps:get(module, ClassInfo, ClassName)
-                    )
-            of
-                {alive, LivePid} -> {error, {already_started, LivePid}};
-                _ -> Failed
-            end;
+            drop_failed_start_row(Cleanup, ClassName, Failed);
         Other ->
             Other
+    end.
+
+%% The row a failed start left behind: its owner is the dead process that published it.
+%% Only the metadata row goes (`delete_if_owner/2`, so a rebuilt class's row stays). The
+%% pid-keyed index rows are kept: a holder of the dead class object recovers through them
+%% (BT-4552). A class that registered under the name meanwhile is live.
+-spec drop_failed_start_row(boolean(), class_name(), {error, term()}) -> {error, term()}.
+drop_failed_start_row(false, _ClassName, Failed) ->
+    Failed;
+drop_failed_start_row(true, ClassName, Failed) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        LivePid when is_pid(LivePid) ->
+            {error, {already_started, LivePid}};
+        undefined ->
+            case beamtalk_class_metadata:lookup_owner(ClassName) of
+                {ok, Owner} ->
+                    _ =
+                        (not is_process_alive(Owner) andalso
+                            beamtalk_class_metadata:delete_if_owner(ClassName, Owner)),
+                    Failed;
+                not_found ->
+                    Failed
+            end
     end.
 
 -doc "Start a class process with full options.".
