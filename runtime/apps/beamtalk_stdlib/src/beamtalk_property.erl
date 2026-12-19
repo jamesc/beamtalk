@@ -95,6 +95,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
     assume/1,
     signature/1,
     check/3,
+    default_max_shrink_ms/0,
     replay/3,
     shrink_choices/4,
     sample/3,
@@ -1145,6 +1146,10 @@ signature(#{kind := Kind, error := Error, where := Where}) ->
 %%% ============================================================================
 %%% Properties
 %%% ============================================================================
+
+-doc "Shrinking's default time budget, in ms.".
+-spec default_max_shrink_ms() -> pos_integer().
+default_max_shrink_ms() -> ?DEFAULT_MAX_SHRINK_MS.
 
 -doc """
 Run a property: cases `1..` until `cases` cases pass, the first failure (then

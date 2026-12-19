@@ -548,7 +548,15 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
         end,
     case Test of
         #{error := Error} ->
-            Base1 = Base2#{<<"error">> => error_text(Error)},
+            Base0a = Base2#{<<"error">> => error_text(Error)},
+            %% BT-6453: where a property killed at its deadline had got to.
+            Base1 =
+                case Test of
+                    #{property := Property} when is_map(Property) ->
+                        Base0a#{<<"property">> => serialize_property(Property)};
+                    _ ->
+                        Base0a
+                end,
             case Test of
                 #{frames := Frames} when is_list(Frames) ->
                     Base1#{<<"frames">> => [serialize_frame(F) || F <- Frames]};
@@ -558,6 +566,15 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
         _ ->
             Base2
     end.
+
+-doc """
+Serialize a timed-out property's progress (BT-6453): `name`, `case`, `shrunk`,
+`token`, `shrinkSteps` and the run's `baseSeed`. `case` and `token` are `null`
+until the property reaches them.
+""".
+-spec serialize_property(map()) -> map().
+serialize_property(Property) ->
+    maps:fold(fun(K, V, Acc) -> Acc#{atom_to_binary(K, utf8) => V} end, #{}, Property).
 
 -doc """
 Serialize one structured stack frame (BT-4355): Beamtalk terms only —
