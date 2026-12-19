@@ -31,9 +31,7 @@ The limit defaults to 3 restarts in 30 s, the one value
 window_ms => Ms}`) overrides it; tests shrink the window with it.
 """.
 
--export([
-    check/1, spent/1, record/1, forget/1, limit/0, describe/1, limit_error/1, limit_error/2
-]).
+-export([check/1, record/1, forget/1, limit/0, describe/1, limit_error/1, limit_error/2]).
 
 -define(TABLE, beamtalk_class_restart_history).
 -define(DEFAULT_MAX, 3).
@@ -50,19 +48,9 @@ check(ClassName) ->
     ensure_table(),
     {Max, Window} = limit(),
     case recent(ClassName, Window) >= Max of
-        true -> spent(ClassName);
+        true -> {error, {restart_limit, ClassName, Max, Window}};
         false -> ok
     end.
-
--doc """
-The answer for `ClassName` once its restart limit is spent: `{error, {restart_limit,
-ClassName, Max, WindowMs}}` with the configured limit. `check/1` answers it, and so does
-a caller that has itself seen `Max` restarts fail (BT-6467).
-""".
--spec spent(atom()) -> {error, {restart_limit, atom(), pos_integer(), pos_integer()}}.
-spent(ClassName) ->
-    {Max, Window} = limit(),
-    {error, {restart_limit, ClassName, Max, Window}}.
 
 -doc """
 Record one restart attempt that started (or tried to start) a class process,

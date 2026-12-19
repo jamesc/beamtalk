@@ -292,6 +292,30 @@ kill_during_lookup_test_() ->
                 ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name)),
                 ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name))
             end},
+        {"BT-6467: kills the limit does not count end in the kill, not a made-up down", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+            ),
+            Name = ?NAME('KilledUncounted'),
+            _ = crashed_class(Name),
+            ok = beamtalk_class_restart_limit:check(Name),
+            hold_every_init(),
+            Lookup = async_lookup(Name),
+            %% Each start is killed in `init/1`, and the history is forgotten just
+            %% before, as a short window would: three kills, never two slots. The
+            %% lookup retries `max` kills, then makes its last real restart.
+            Kill = fun() ->
+                Pid = await_init(),
+                ok = beamtalk_class_restart_limit:forget(Name),
+                ok = beamtalk_test_proc:kill_and_wait(Pid)
+            end,
+            ok = Kill(),
+            ok = Kill(),
+            ok = Kill(),
+            ?assertEqual({error, killed}, await_lookup(Lookup)),
+            ?assertEqual(3, start_calls()),
+            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
+        end},
         {"BT-6467: a lookup that meets a restart registering while it reads the row answers it",
             fun() ->
                 Name = ?NAME('RegisteredMidLookup'),
