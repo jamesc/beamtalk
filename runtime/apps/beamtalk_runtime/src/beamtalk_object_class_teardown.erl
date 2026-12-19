@@ -72,7 +72,9 @@ remove_dead_class_registration(ClassName, Module) ->
             case beamtalk_class_metadata:lookup_owner(ClassName) of
                 not_found ->
                     %% Already removed by someone else: nothing left to claim
-                    %% or announce.
+                    %% or announce. The history goes too (BT-6470): the class
+                    %% was removed, so its crashes no longer count.
+                    ok = beamtalk_class_restart_limit:forget(ClassName),
                     beamtalk_class_registry:forget_dead_incarnations(ClassName);
                 {ok, Owner} ->
                     %% The name is registered before `init/1` writes the row,
@@ -121,6 +123,10 @@ remove_claimed_dead_class(ClassName, Module, Owner) ->
                 RebuiltPid when is_pid(RebuiltPid) ->
                     {alive, RebuiltPid};
                 undefined ->
+                    %% BT-6470: a removed class is not a crash loop, however it
+                    %% died: a class that is down (restart limit spent) starts
+                    %% again with a full restart allowance once redefined.
+                    ok = beamtalk_class_restart_limit:forget(ClassName),
                     beamtalk_class_registry:forget_dead_incarnations(ClassName),
                     announce_dead_class_removed(ClassName, Module)
             end
