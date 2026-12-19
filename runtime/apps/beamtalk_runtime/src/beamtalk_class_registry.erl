@@ -1000,11 +1000,19 @@ forget_dead_incarnations(ClassName) ->
 %% old process of an ordinary rename drops nothing a chain still needs.
 -spec forget_renames_to(class_name()) -> ok.
 forget_renames_to(ClassName) ->
-    try
-        true = ets:match_delete(beamtalk_class_renames, {'_', ClassName}),
-        ok
-    catch
-        error:badarg -> ok
+    %% Skipped while another live process holds the name: a caller-side teardown can run after a
+    %% class was renamed to `ClassName` (or defined under it), and the records that now lead
+    %% to that live class must stay. The dying class's own process (`self()`) does not count.
+    case whereis_class(ClassName) of
+        Holder when is_pid(Holder), Holder =/= self() ->
+            ok;
+        _ ->
+            try
+                true = ets:match_delete(beamtalk_class_renames, {'_', ClassName}),
+                ok
+            catch
+                error:badarg -> ok
+            end
     end.
 
 -doc """

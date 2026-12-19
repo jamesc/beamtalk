@@ -55,7 +55,9 @@ class_object_read_test_() ->
         {"the rename record resolves across processes", fun rename_record_across_processes/0},
         {"a removed rename target is not resurrected by a later class",
             fun renamed_removed_reused/0},
-        {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0}
+        {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0},
+        {"a late teardown keeps the records to a live holder",
+            fun late_teardown_keeps_live_holder/0}
     ]}.
 
 setup() ->
@@ -383,6 +385,15 @@ renamed_chain_middle_removed() ->
     ok = define(?RENAMED, none, [gamma]),
     remove(?RENAMED),
     ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    clear().
+
+%% A caller-side teardown of a dead class can run after another class took the name: the
+%% records that lead to the live holder stay.
+late_teardown_keeps_live_holder() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    ok = beamtalk_class_registry:forget_dead_incarnations(?RENAMED),
+    ?assertEqual(?RENAMED, beamtalk_behaviour_intrinsics:className(Obj)),
     clear().
 
 renamed_back() ->
