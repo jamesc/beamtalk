@@ -1386,11 +1386,15 @@ remove_from_system_locked(ClassName, Author) ->
 -doc """
 The removal of a class, live or down (BT-6480), so the two paths cannot drift apart: the
 safety checks, the actor scan and stop, the unload of the BEAM module and the registry
-purge are one sequence. `Target` is `{live, ClassPid}` or `down` (the process is dead and
-the restart limit is spent). A down class has no process to stop; its rows go through
-`beamtalk_object_class_teardown:remove_dead_class_registration/2`, which also clears the
-restart history (`beamtalk_class_restart_limit`, the only budget) and announces the
-removal itself. Never a call to the class monitor from that teardown (BT-6481).
+purge are one sequence, in one order: stop (or remove the dead rows), unload the module,
+then announce, so a failed unload announces nothing. `Target` is `{live, ClassPid}` or
+`down` (the process is dead and the restart limit is spent). A down class has no process
+to stop; its rows go through
+`beamtalk_object_class_teardown:remove_dead_class_registration/3` (`silent`), which also
+clears the restart history (`beamtalk_class_restart_limit`, the only budget). Never a call
+to the class monitor from that teardown (BT-6481). A define that revives the down class
+meanwhile does not win: the removal runs again on the revived class (a define does not
+take the class edit lock), so the removal wins.
 """.
 -spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
@@ -1419,7 +1423,7 @@ remove_class(ClassName, Module, Target, Author) ->
             case remove_class_process(ClassName, Module, Target) of
                 {alive, _Pid} ->
                     retry;
-                Announced ->
+                _Stopped ->
                     %% Fully unload the BEAM module: soft_purge removes old-slot code of
                     %% a prior reload, delete moves current code to the old slot, and a
                     %% second purge frees it. Actors are stopped, so no process runs old
@@ -1434,8 +1438,7 @@ remove_class(ClassName, Module, Target, Author) ->
                     ),
                     %% Purge every derived registry (xref, protocol registry, compiler
                     %% cache, workspace class_sources), then notify the workspace and REPL.
-                    %% The dead-class teardown has done both already.
-                    ok = purge_unless_announced(Announced, ClassName, Module),
+                    ok = announce_removal(Target, ClassName, Module),
                     beamtalk_refactor_support:log_class_removal(
                         ClassNameBin, RemovalSnapshot, Author
                     )
@@ -1449,24 +1452,24 @@ remove_class(ClassName, Module, Target, Author) ->
     end.
 
 %% Stop the class gen_server (`terminate/2` removes the ETS entry and pg group) or, for a
-%% down class, remove its dead registration. `announced` says the registry purge and the
-%% workspace notification were run; `{alive, Pid}` says the class was revived meanwhile.
+%% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
+%% class was revived meanwhile.
 -spec remove_class_process(atom(), atom(), {live, pid()} | down) ->
-    ok | announced | {alive, pid()}.
+    ok | {alive, pid()}.
 remove_class_process(ClassName, _Module, {live, ClassPid}) ->
     ok = stop_class_gen_server(ClassName, ClassPid);
 remove_class_process(ClassName, Module, down) ->
-    case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module) of
-        ok -> announced;
-        {alive, _} = Alive -> Alive
-    end.
+    beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module, silent).
 
--spec purge_unless_announced(ok | announced, atom(), atom()) -> ok.
-purge_unless_announced(announced, _ClassName, _Module) ->
-    ok;
-purge_unless_announced(ok, ClassName, Module) ->
+%% The registry purge and the workspace notification, after the module is unloaded, so a
+%% failed unload announces nothing. A down class's announcement also flushes the derived
+%% facts and announces `ClassRemoved`.
+-spec announce_removal({live, pid()} | down, atom(), atom()) -> ok.
+announce_removal({live, _}, ClassName, Module) ->
     ok = beamtalk_class_lifecycle:class_removed(ClassName, Module),
-    publish_class_removed(ClassName, Module).
+    publish_class_removed(ClassName, Module);
+announce_removal(down, ClassName, Module) ->
+    beamtalk_object_class_teardown:announce_dead_class_removed(ClassName, Module).
 
 -doc """
 The safety checks of a removal, for a live class and for a down one alike: refuse a
