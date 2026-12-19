@@ -40,7 +40,8 @@ window_ms => Ms}`) overrides it; tests shrink the window with it.
     describe/1,
     limit_error/1,
     limit_error/2,
-    is_limit_error/1
+    is_limit_error/1,
+    catch_down/1
 ]).
 
 -define(TABLE, beamtalk_class_restart_history).
@@ -133,6 +134,29 @@ limit_error({restart_limit, ClassName, _, _} = Limit, Selector) ->
 -spec tag(#beamtalk_error{}) -> #beamtalk_error{}.
 tag(Error) ->
     beamtalk_error:with_details(Error, #{restart_limit => true}).
+
+-doc """
+Run `Fun`; `{down, Error}` when it raises the restart-limit error of a class that is down
+(BT-6490), else `{ok, Value}`. Any other raise passes through with its stacktrace. The one
+classifier for a caller that must answer for a down class itself (a reply in a class process,
+a candidate that cannot match).
+""".
+-spec catch_down(fun(() -> Value)) -> {ok, Value} | {down, #beamtalk_error{}}.
+catch_down(Fun) ->
+    try
+        {ok, Fun()}
+    catch
+        error:Raised:Stack ->
+            case beamtalk_error:extract_beamtalk_error(Raised, 3) of
+                #beamtalk_error{} = E ->
+                    case is_limit_error(E) of
+                        true -> {down, E};
+                        false -> erlang:raise(error, Raised, Stack)
+                    end;
+                _ ->
+                    erlang:raise(error, Raised, Stack)
+            end
+    end.
 
 -doc "Whether `Error` is a `limit_error/1,2`: the class exists but its restart limit is spent.".
 -spec is_limit_error(term()) -> boolean().

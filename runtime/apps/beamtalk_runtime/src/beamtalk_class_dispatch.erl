@@ -1485,19 +1485,13 @@ handle_class_method_call(Selector, Args, ClassName, Module, LocalClassMethods) -
 -spec find_inherited_or_limit(selector(), class_name()) ->
     class_side_found() | {down, #beamtalk_error{}}.
 find_inherited_or_limit(Selector, ClassName) ->
-    try
-        find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName)
-    catch
-        error:Raised ->
-            case beamtalk_error:extract_beamtalk_error(Raised, 3) of
-                #beamtalk_error{} = E ->
-                    case beamtalk_class_restart_limit:is_limit_error(E) of
-                        true -> {down, E};
-                        false -> erlang:raise(error, Raised, [])
-                    end;
-                _ ->
-                    erlang:raise(error, Raised, [])
-            end
+    case
+        beamtalk_class_restart_limit:catch_down(fun() ->
+            find_class_side_method(Selector, superclass_from_ets(ClassName), ClassName)
+        end)
+    of
+        {ok, Found} -> Found;
+        {down, _} = Down -> Down
     end.
 
 -doc """
