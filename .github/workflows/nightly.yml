@@ -511,7 +511,7 @@ jobs:
     needs: [check-activity, models-soak-otp]
     if: needs.check-activity.outputs.has_commits == 'true'
     runs-on: ubuntu-24.04
-    # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`);
+    # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
     # this one also covers the toolchain setup and the build.
     timeout-minutes: 60
     steps:
