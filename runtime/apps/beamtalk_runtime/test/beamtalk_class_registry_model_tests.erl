@@ -151,11 +151,7 @@ reset_class(Name, Left) ->
         Pid when is_pid(Pid) ->
             %% A class that dies on its own while it is stopped is a pid that is gone:
             %% look again.
-            try gen_server:stop(Pid) of
-                _ -> ok
-            catch
-                exit:_ -> ok
-            end,
+            beamtalk_test_proc:stop(Pid),
             reset_class(Name, Left - 1);
         undefined ->
             case
@@ -516,9 +512,14 @@ method_at(Name, Sel) ->
             nil -> {ok, false};
             _Method -> {ok, true}
         catch
-            error:#{error := #beamtalk_error{kind = does_not_understand}} -> not_found
+            error:Raised -> raised_not_found(Raised)
         end
     end).
+
+%% The raise `>>` makes for a class that is not there: a `does_not_understand` error.
+%% Anything else is not an answer the model knows, so it re-raises.
+raised_not_found(#{error := #beamtalk_error{kind = does_not_understand}}) -> not_found;
+raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
 resolve(Name) ->

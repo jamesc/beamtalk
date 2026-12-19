@@ -162,7 +162,9 @@ check_wraps_every_case_in_around_case(Dir) ->
     fun() ->
         ?assertEqual(
             ok,
-            beamtalk_test_model:check(sequential, ?FIXTURE, opts(Dir, #{enabled => true, cases => 7}))
+            beamtalk_test_model:check(
+                sequential, ?FIXTURE, opts(Dir, #{enabled => true, cases => 7})
+            )
         ),
         ?assertEqual(7, ?FIXTURE:cases_run())
     end.
