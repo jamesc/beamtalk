@@ -665,7 +665,13 @@ spawn_branch(Parent, Cmds, Env, Tab) ->
     spawn_link(fun() ->
         lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Inherited),
         proper_arith:rand_reseed(),
-        Parent ! {self(), catch {ok, execute_timed(Cmds, Env, Tab)}}
+        Outcome =
+            try
+                {ok, execute_timed(Cmds, Env, Tab)}
+            catch
+                Class:Reason:Stack -> {'EXIT', {{Class, Reason}, Stack}}
+            end,
+        Parent ! {self(), Outcome}
     end).
 
 await_run(Pid, Pids) ->
