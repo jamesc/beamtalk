@@ -140,7 +140,7 @@ real_engine_hang_at_the_first_case_is_reported_with_its_case_test() ->
     ?assert(contains(Text, <<"FakeTest>>testRealPropertyHangsAtCase#1">>)),
     ?assert(contains(Text, <<"timed out at case 1 of 100">>)).
 
-%% Shrinking knows the test's deadline (the runner answers `property_start` with
+%% Shrinking knows the test's deadline (the runner answers a property `start` with
 %% it): it stops 1 s before it and the engine reports the failure itself, rather
 %% than the runner killing the test with the best shrink so far.
 real_engine_shrinking_stops_before_the_deadline_test() ->
@@ -165,14 +165,40 @@ real_engine_shrinking_stops_before_the_deadline_test() ->
     ?assert(contains(Text, <<"property-replay">>)),
     ?assert(Elapsed < 400).
 
+%%% BT-6498: a caught property failure leaves no `property` object on a later
+%%% plain failure, and a replay that never reaches its property is not a pass.
+
+a_caught_property_failure_is_not_a_later_failures_property_test() ->
+    Result = run(testCaughtPropertyThenPlainFailure, 5000, 60000),
+    ?assertMatch({fail, testCaughtPropertyThenPlainFailure, _, _}, Result),
+    ?assert(contains(failure_text(Result), <<"a later assert failed">>)).
+
+a_replay_whose_property_is_never_reached_fails_test() ->
+    Token = <<"FakeTest>>testRealPropertyPasses#2=p1.AA">>,
+    Result = beamtalk_test_case:with_property_options(#{replay => Token}, fun() ->
+        run(testRealPropertyPasses, 5000, 60000)
+    end),
+    Text = failure_text(Result),
+    ?assert(contains(Text, <<"property not replayed">>)),
+    ?assert(contains(Text, <<"FakeTest>>testRealPropertyPasses#2">>)),
+    ?assert(contains(Text, Token)).
+
+a_replay_that_reaches_its_passing_property_passes_test() ->
+    Token = <<"FakeTest>>testRealPropertyPasses#1=p1.AA">>,
+    ?assertEqual(
+        {pass, testRealPropertyPasses},
+        beamtalk_test_case:with_property_options(#{replay => Token}, fun() ->
+            run(testRealPropertyPasses, 5000, 60000)
+        end)
+    ).
+
 %%% A test that ends drops the messages.
 
 a_property_that_ends_leaves_no_messages_and_no_property_entry_test() ->
     Result = run(testPropertyEnds, 5000, 60000),
     ?assertEqual({pass, testPropertyEnds}, Result),
     receive
-        {property_case, _, _, _, _} -> ?assert(false);
-        {property_start, _, _, _, _} -> ?assert(false)
+        {property, _, _} -> ?assert(false)
     after 0 -> ok
     end.
 

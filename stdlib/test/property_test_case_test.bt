@@ -131,12 +131,21 @@ TestCase subclass: PropertyTestCaseTest
     self deny: (summary includesSubstring: "failed")
 
   testReplayRunsOnlyThePropertyTheTokenNames =>
-    // `testTwoArguments` has one property; a token for another test's
-    // property number 2 leaves its property 1 skipped, so the test passes.
+    // The token names property 2, which passes: property 1, which would fail,
+    // is skipped, so the test passes.
+    summary := Bt6452PropertyFixture
+      run: #testFirstFailsSecondPasses
+      replay: "Bt6452PropertyFixture>>testFirstFailsSecondPasses#2=p1.AA"
+    self assert: (summary includesSubstring: "1 passed")
+
+  testReplayWhosePropertyIsNeverReachedFails =>
+    // `testTwoArguments` has one property: a token for its property 2 names a
+    // case that never runs, which is not a pass.
     summary := Bt6452PropertyFixture
       run: #testTwoArguments
       replay: "Bt6452PropertyFixture>>testTwoArguments#2=p1.AA"
-    self assert: (summary includesSubstring: "1 passed")
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "property not replayed")
 
   testReplayTokenForAnotherTestIsRefused =>
     token := self tokenOf: (self run: #testAnswersFalse)

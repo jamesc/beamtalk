@@ -52,7 +52,8 @@ TestResult is a tagged map:
     hasPassed/1,
     summary/1,
     printString/1,
-    result_to_json/1
+    result_to_json/1,
+    serialize_property/1
 ]).
 
 %% Exported for white-box tests only (no production caller).
@@ -570,9 +571,10 @@ serialize_test_result(#{name := Name, status := Status} = Test) ->
     end.
 
 -doc """
-Serialize a timed-out property's progress (BT-6453): `name`, `case`, `shrunk`,
-`token`, `shrinkSteps` and the run's `baseSeed`. `case` and `token` are `null`
-until the property reaches them.
+Serialize a failed test's `property` object (BT-6453, BT-6454): `name`,
+`case`, `shrunk`, `token`, `shrinkSteps` and the run's `baseSeed`. `case` and
+`token` are `null` until the property reaches them. The one encoder of the
+object: `--format json` and the `test` op's wire entries both use it.
 """.
 -spec serialize_property(map()) -> map().
 serialize_property(Property) ->
@@ -689,7 +691,7 @@ run_replay(Token) when is_binary(Token) ->
                     )
             end;
         {error, Reason} ->
-            raise_bad_replay_token(io_lib:format("Invalid property replay token: ~tp", [Reason]))
+            raise_bad_replay_token(beamtalk_test_case:bad_token_text(Reason))
     end.
 
 -doc """
