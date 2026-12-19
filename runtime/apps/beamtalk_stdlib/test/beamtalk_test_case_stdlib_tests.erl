@@ -808,6 +808,20 @@ resolve_timeout_clamps_to_the_largest_receive_after_value_test() ->
         16#FFFFFFFF, beamtalk_test_case:resolve_timeout(#{testA => 5000000000}, testA)
     ).
 
+%% BT-6452: `propertyCases` and `propertyCaseLimits` use the lookup of `testTimeouts`.
+resolve_class_setting_is_the_one_per_selector_lookup_test() ->
+    Max = 16#FFFFFFFF,
+    ?assertEqual(100, beamtalk_test_case:resolve_class_setting(#{}, testA, 100, Max)),
+    ?assertEqual(100, beamtalk_test_case:resolve_class_setting(nil, testA, 100, Max)),
+    ?assertEqual(300, beamtalk_test_case:resolve_class_setting(#{testA => 300}, testA, 100, Max)),
+    ?assertEqual(100, beamtalk_test_case:resolve_class_setting(#{testA => 300}, testB, 100, Max)),
+    ?assertEqual(100, beamtalk_test_case:resolve_class_setting(#{testA => 0}, testA, 100, Max)),
+    ?assertEqual(7, beamtalk_test_case:resolve_class_setting(#{testA => 90}, testA, 100, 7)),
+    ?assertEqual(
+        beamtalk_test_case:resolve_timeout(#{testA => 5}, testA),
+        beamtalk_test_case:resolve_class_setting(#{testA => 5}, testA, 30000, Max)
+    ).
+
 timeout_message_names_class_selector_and_limit_test() ->
     Msg = beamtalk_test_case:timeout_message('FooTest', testBar, 1234),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"FooTest">>)),

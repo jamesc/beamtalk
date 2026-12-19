@@ -8733,12 +8733,18 @@
       "fail:",
       "skip:",
       "skip",
+      "forAll:check:",
+      "forAll:and:check:",
+      "forAll:check:ensure:",
+      "assume:",
       "assertOk:",
       "assertError:equals:",
       "runAll",
       "run:",
       "serial",
-      "testTimeouts"
+      "testTimeouts",
+      "propertyCases",
+      "propertyCaseLimits"
     ],
     "method_details": [
       {
@@ -8802,6 +8808,26 @@
         "doc": "Skip the current test with no reason.\n\nEquivalent to `self skip: \"\"`. The test is counted as skipped, not\nfailed. Like `skip:`, it ends the test immediately; nothing after it runs."
       },
       {
+        "selector": "forAll:check:",
+        "signature": "forAll: generator check: check",
+        "doc": "State a property: `check` must hold for every value `generator` makes.\n\nA case fails when `check` raises (a failed `assert:`, a\n`does_not_understand`, any error) or answers `false`; any other answer\npasses. The first failing case is shrunk to a smaller value that fails the\nsame way, and the test fails with that value and a replay token.\n\nEach evaluation of `check` runs in a fresh worker process that is killed\nwhen the evaluation ends, with a deadline (`propertyCaseLimits`). The case\ncount is `propertyCases` (default 100). `setUp` and `tearDown` run once per\ntest, not once per case.\n\n## Examples\n```beamtalk\nself forAll: Gen integer check: [:n | n + 0 =:= n]\n```"
+      },
+      {
+        "selector": "forAll:and:check:",
+        "signature": "forAll: first and: second check: check",
+        "doc": "Like `forAll:check:`, for two generators: `check` takes both values.\nA failure shows both. For more values, draw them with `Gen tuple:`.\n\n## Examples\n```beamtalk\nself forAll: Gen integer and: Gen integer check: [:a :b | a + b =:= b + a]\n```"
+      },
+      {
+        "selector": "forAll:check:ensure:",
+        "signature": "forAll: generator check: check ensure: ensure",
+        "doc": "Like `forAll:check:`, with a teardown for one case.\n\n`ensure` receives the generated value and runs after every evaluation, in\nthe test process, once the worker is gone: after a case that passed, failed,\ntimed out or was discarded, and during shrinking too. Use it for what a kill\ndoes not reach: an unlinked actor, a registered name, a file, a row in a\nshared table. A failure in `ensure` fails the test with its own message and\nstops shrinking, because the cases after it are no longer independent.\n\n## Examples\n```beamtalk\nself forAll: Gen string\n  check: [:text | File writeAll: path contents: text]\n  ensure: [:text | File delete: path]\n```"
+      },
+      {
+        "selector": "assume:",
+        "signature": "assume: condition",
+        "doc": "Inside a `forAll:check:` block: discard this case, not fail it, unless\n`condition` is true.\n\nDiscards from `assume:` and from `Generator>>filter:` count together. A\nproperty that discards more than 10 cases per accepted case, after 50\nattempts, fails and names the cause.\n\n## Examples\n```beamtalk\nself forAll: Gen integer check: [:n | self assume: n isEven. n isEven]\n```"
+      },
+      {
         "selector": "assertOk:",
         "signature": "assertOk: result",
         "doc": "Assert that `result` is a successful Result and return its value.\n\nFails the test with a clear message if `result` is an error Result.\nReturns the unwrapped value so it can be used directly in the next\nassertion.\n\n## Examples\n```beamtalk\nvalue := self assertOk: (Result ok: 42)\nself assert: value equals: 42\n\nself assertOk: (Result ok: \"hello\")   // => \"hello\"\nself assertOk: (Result error: #nope) // fails: \"Expected Result ok: but got Result error: #nope\"\n```"
@@ -8833,6 +8859,18 @@
         "selector": "testTimeouts",
         "signature": "testTimeouts",
         "doc": "Per-test timeout overrides, in milliseconds, keyed by test selector.\n\nA test that runs past its timeout is stopped and fails with a message\nnaming the class, the selector and the limit; the rest of the class still\nruns. The default is far above a normal test (see\n`docs/development/testing-strategy.md`, \"Test timeouts\"), so a raise is\nrare: first try to make the test faster. Override to raise the limit for\nthe named tests only.\n\nEach test (`setUp`, the test and `tearDown`) runs in its own process, not\nthe caller's: it does not see the caller's process dictionary (REPL\nsession context), and a resource `setUpOnce` creates that only its owner\nmay write cannot be written from a test.\n\n## Examples\n```beamtalk\nTestCase subclass: ReindexTest\n  class testTimeouts -> Dictionary => #{#testFullReindex => 60000}\n```",
+        "class_side": true
+      },
+      {
+        "selector": "propertyCases",
+        "signature": "propertyCases",
+        "doc": "Per-property case counts, keyed by test selector (ADR 0163).\n\n`forAll:check:` draws this many passing cases from its generator. A\nselector that is not listed gets 100, the default of QuickCheck,\nHypothesis and StreamData. Read the way `testTimeouts` is.\n\n## Examples\n```beamtalk\nTestCase subclass: HpackPropertyTest\n  class propertyCases -> Dictionary => #{#testTablesStayInStep => 300}\n```",
+        "class_side": true
+      },
+      {
+        "selector": "propertyCaseLimits",
+        "signature": "propertyCaseLimits",
+        "doc": "Per-case deadlines of a property, in milliseconds, keyed by test selector\n(ADR 0163).\n\nEvery evaluation of a property's block, while generating and while\nshrinking, runs in a worker that is killed at its deadline; the property\nthen fails at that case, with its replay token. A selector that is not\nlisted gets 1,000 ms. Read the way `testTimeouts` is.\n\n## Examples\n```beamtalk\nTestCase subclass: ParserPropertyTest\n  class propertyCaseLimits -> Dictionary => #{#testParseAnyText => 5000}\n```",
         "class_side": true
       }
     ],

@@ -904,3 +904,204 @@ beam_file() ->
         Path when is_list(Path) -> Path;
         _ -> code:where_is_file(atom_to_list(?P) ++ ".beam")
     end.
+
+%%% ============================================================================
+%%% Isolated evaluation, per-case deadline and ensure (BT-6452)
+%%% ============================================================================
+
+isolated_name() -> {<<"Iso">>, <<"check">>, 1}.
+
+isolated_passes_test() ->
+    G = ?P:integer_range(0, 9),
+    ?assertMatch(
+        #{result := passed, cases := 20},
+        ?P:check(G, fun(N) -> N >= 0 end, #{cases => 20, case_limit_ms => 1000})
+    ).
+
+%% The check runs in a worker, not in the caller.
+isolated_runs_in_a_worker_test() ->
+    Caller = self(),
+    #{result := passed} = ?P:check(
+        ?P:integer(),
+        fun(_) ->
+            Caller ! {ran_in, self()},
+            true
+        end,
+        #{cases => 1, case_limit_ms => 1000}
+    ),
+    receive
+        {ran_in, Pid} -> ?assertNotEqual(Caller, Pid)
+    after 1000 -> ?assert(false)
+    end.
+
+%% A worker is gone, with the name it registered, when the evaluation returns.
+isolated_raising_case_leaves_no_registered_name_test() ->
+    Name = bt6452_eunit_leaked_name,
+    Check = fun(_) ->
+        register(Name, self()),
+        error(boom)
+    end,
+    #{result := failed} = ?P:check(?P:byte(), Check, #{cases => 5, case_limit_ms => 1000}),
+    ?assertEqual(undefined, whereis(Name)).
+
+%% A linked process gets the worker's exit signal.
+isolated_kills_linked_processes_test() ->
+    Caller = self(),
+    Check = fun(_) ->
+        Linked = spawn_link(fun() ->
+            receive
+                stop -> ok
+            end
+        end),
+        Caller ! {linked, Linked},
+        true
+    end,
+    #{result := passed} = ?P:check(?P:byte(), Check, #{cases => 1, case_limit_ms => 1000}),
+    %% The exit signal is asynchronous: wait for the linked process to go.
+    receive
+        {linked, Pid} ->
+            Mon = erlang:monitor(process, Pid),
+            receive
+                {'DOWN', Mon, process, Pid, _} -> ok
+            after 1000 -> ?assert(false)
+            end
+    after 1000 -> ?assert(false)
+    end.
+
+%% A hung case fails at that case, as a timeout, with a token.
+isolated_hung_case_fails_with_a_token_test() ->
+    Check = fun(_) ->
+        receive
+            never -> ok
+        end
+    end,
+    R = ?P:check(?P:byte(), Check, #{name => isolated_name(), case_limit_ms => 50}),
+    ?assertMatch(#{result := failed, failing_case := 1}, R),
+    #{shrunk := #{outcome := {fail, Failure}}, token := Token} = R,
+    ?assertMatch(#{kind := timeout, limit_ms := 50}, Failure),
+    ?assertMatch(<<"Iso>>check#1=p1.", _/binary>>, Token),
+    %% The token is the failing case's choices, and replays to the same failure.
+    {ok, _Name, Choices} = ?P:decode_token(Token),
+    ?assertMatch(
+        #{outcome := {fail, #{kind := timeout}}},
+        ?P:evaluate_isolated(?P:byte(), Check, ?P:replay_source(Choices), 50)
+    ).
+
+%% The worker is killed at the deadline, not left running.
+isolated_hung_worker_is_killed_test() ->
+    Caller = self(),
+    Check = fun(_) ->
+        Caller ! {worker, self()},
+        receive
+            never -> ok
+        end
+    end,
+    #{result := failed} = ?P:check(?P:byte(), Check, #{case_limit_ms => 50, max_evaluations => 3}),
+    receive
+        {worker, Pid} -> ?assertEqual(false, is_process_alive(Pid))
+    after 1000 -> ?assert(false)
+    end.
+
+%% A worker that exits without answering is a raised exit, not a hang.
+isolated_worker_exit_is_a_failure_test() ->
+    Check = fun(_) -> exit(self(), kill) end,
+    #{result := failed, shrunk := #{outcome := {fail, Failure}}} =
+        ?P:check(?P:byte(), Check, #{case_limit_ms => 1000, max_evaluations => 3}),
+    ?assertMatch(#{kind := raised, class := exit}, Failure).
+
+isolated_assume_discards_test() ->
+    Check = fun(N) ->
+        ?P:assume(N rem 2 =:= 0),
+        true
+    end,
+    ?assertMatch(
+        #{result := passed, cases := 10},
+        ?P:check(?P:integer_range(0, 9), Check, #{cases => 10, case_limit_ms => 1000})
+    ).
+
+ensure_runs_after_every_evaluation_test() ->
+    Caller = self(),
+    Ensure = fun(V) -> Caller ! {ensured, V} end,
+    #{result := passed} = ?P:check(
+        ?P:integer_range(0, 9),
+        fun(_) -> true end,
+        #{cases => 5, case_limit_ms => 1000, ensure => Ensure}
+    ),
+    ?assertEqual(5, length(drain_ensured([]))).
+
+%% It runs in the calling process, after the worker is gone.
+ensure_runs_in_the_caller_after_the_worker_is_gone_test() ->
+    Caller = self(),
+    Tag = make_ref(),
+    Check = fun(_) ->
+        Caller ! {Tag, worker, self()},
+        true
+    end,
+    Ensure = fun(_) ->
+        receive
+            {Tag, worker, W} -> Caller ! {Tag, ensure, self(), is_process_alive(W)}
+        after 1000 -> Caller ! {Tag, ensure, self(), no_worker}
+        end
+    end,
+    #{result := passed} = ?P:check(
+        ?P:byte(), Check, #{cases => 1, case_limit_ms => 1000, ensure => Ensure}
+    ),
+    receive
+        {Tag, ensure, Pid, Alive} ->
+            ?assertEqual(Caller, Pid),
+            ?assertEqual(false, Alive)
+    after 1000 -> ?assert(false)
+    end.
+
+ensure_runs_during_shrinking_test() ->
+    Caller = self(),
+    Ensure = fun(V) -> Caller ! {ensured, V} end,
+    #{result := failed, shrunk := #{value := 10}} = ?P:check(
+        ?P:integer(),
+        fun(N) -> N < 10 end,
+        #{case_limit_ms => 1000, ensure => Ensure}
+    ),
+    ?assert(length(drain_ensured([])) > 5).
+
+ensure_runs_after_a_hung_case_test() ->
+    Caller = self(),
+    Check = fun(_) ->
+        receive
+            never -> ok
+        end
+    end,
+    Ensure = fun(V) -> Caller ! {ensured, V} end,
+    #{result := failed} = ?P:check(
+        ?P:byte(), Check, #{case_limit_ms => 50, max_evaluations => 2, ensure => Ensure}
+    ),
+    ?assert(length(drain_ensured([])) >= 1).
+
+%% A failing ensure stops shrinking at once: no evaluation follows it.
+ensure_failure_stops_shrinking_test() ->
+    Caller = self(),
+    Ensure = fun(V) ->
+        Caller ! {ensured, V},
+        case V >= 10 of
+            true -> erlang:error(teardown_broke);
+            false -> ok
+        end
+    end,
+    R = ?P:check(?P:integer(), fun(N) -> N < 10 end, #{case_limit_ms => 1000, ensure => Ensure}),
+    ?assertMatch(
+        #{result := ensure_failed, ensure := #{class := error, reason := teardown_broke}}, R
+    ),
+    %% Only the original failing case was torn down after the first failure.
+    Seen = drain_ensured([]),
+    ?assertEqual(1, length([V || V <- Seen, V >= 10])).
+
+drain_ensured(Acc) ->
+    receive
+        {ensured, V} -> drain_ensured([V | Acc])
+    after 0 -> lists:reverse(Acc)
+    end.
+
+receive_one() ->
+    receive
+        M -> M
+    after 1000 -> timeout
+    end.

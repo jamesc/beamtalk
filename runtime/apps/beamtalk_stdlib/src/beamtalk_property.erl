@@ -40,9 +40,11 @@ This module is the only owner of:
 - **The replay token** (`encode_token/2`, `decode_token/1`):
   `Class>>selector#k=p1.<base64url of LEB128 varints>`.
 
-Evaluation runs in the calling process by default (`evaluate/3`). The caller
-that owns isolation (per-evaluation workers and the per-case deadline, BT-6452)
-passes its own `evaluate` option, a function with `evaluate/3`'s contract.
+Evaluation runs in the calling process by default (`evaluate/3`). With the
+`case_limit_ms` option, `check/3` runs every evaluation, generation and
+shrinking alike, in a fresh monitored worker killed when the evaluation ends,
+with a per-case deadline (`evaluate_isolated/4`, BT-6452). The `ensure` option
+is the per-case teardown, run in the calling process after the worker is gone.
 """.
 
 -export([
@@ -88,6 +90,8 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
     source_spans/1,
     %% Evaluation, properties, shrinking
     evaluate/3,
+    evaluate/4,
+    evaluate_isolated/4,
     assume/1,
     signature/1,
     check/3,
@@ -139,6 +143,7 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
 %% Internal throw tag. Every throw carries the source at the point it was made,
 %% so a raise or a discard during generation still knows the choices consumed.
 -define(STOP, '$beamtalk_property_stop').
+-define(ENSURE_FAILED, '$beamtalk_property_ensure_failed').
 -define(ASSUME, '$beamtalk_property_assume').
 
 -type choices() :: [non_neg_integer()].
@@ -912,6 +917,16 @@ as the `evaluate` option of `check/3`.
 """.
 -spec evaluate(generator(), fun((term()) -> term()), source()) -> evaluation().
 evaluate(G, Check, Source0) ->
+    evaluate(G, Check, Source0, fun(_Generated) -> ok end).
+
+-doc """
+Like `evaluate/3`. `Generated` is called once with the evaluation so far (its
+choices, spans and value, outcome `pass`) after the value is made and before
+`Check` runs, so a caller that kills a hung check still knows the choices.
+""".
+-spec evaluate(generator(), fun((term()) -> term()), source(), fun((evaluation()) -> term())) ->
+    evaluation().
+evaluate(G, Check, Source0, Generated) ->
     case
         try gen(G, Source0) of
             {V, Source1} -> {generated, V, Source1}
@@ -920,6 +935,7 @@ evaluate(G, Check, Source0) ->
         end
     of
         {generated, Value, Source} ->
+            Generated(evaluation(pass, Source, Value)),
             Outcome =
                 try Check(Value) of
                     false -> {fail, #{kind => false, error => false, where => undefined}};
@@ -933,6 +949,87 @@ evaluate(G, Check, Source0) ->
             evaluation({discard, Reason}, Source, undefined);
         {stopped, {raised, Class, Reason, Stack}, Source} ->
             evaluation({fail, raised(Class, Reason, Stack)}, Source, undefined)
+    end.
+
+-doc """
+Like `evaluate/3`, in a fresh worker process that is monitored and killed when
+the evaluation ends, however it ends (BT-6452, ADR 0163 decision 2). A process
+the case linked to the worker gets the exit signal, and so does the worker's
+registered name and process dictionary. The call returns only once the worker is
+gone.
+
+An evaluation still running after `LimitMs` is killed and fails as `timeout`:
+the failure's `kind` is `timeout`, with the limit in `limit_ms`. Its choices are
+those generated before the check hung, so the failure still has a replay token.
+A worker that dies without answering (an exit signal from a linked process)
+fails as a raise of that exit.
+""".
+-spec evaluate_isolated(generator(), fun((term()) -> term()), source(), pos_integer()) ->
+    evaluation().
+evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs > 0 ->
+    Parent = self(),
+    Ref = make_ref(),
+    Deadline = erlang:monotonic_time(millisecond) + LimitMs,
+    {Worker, Mon} = spawn_monitor(fun() ->
+        Notify = fun(Partial) -> Parent ! {Ref, generated, Partial} end,
+        Parent ! {Ref, done, evaluate(G, Check, Source0, Notify)},
+        %% Wait to be killed rather than exit: a normal exit would not take the
+        %% processes the case linked to the worker down with it.
+        receive
+            {Ref, never} -> ok
+        end
+    end),
+    %% Killed with the caller, so a test killed at its own deadline leaves no
+    %% hung worker behind (BT-5189).
+    _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Worker) end),
+    {Evaluation, State} = await_worker(Ref, Worker, Mon, Deadline, LimitMs, undefined),
+    stop_worker(Ref, Worker, Mon, State),
+    Evaluation.
+
+await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
+    Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    receive
+        {Ref, generated, Generated} ->
+            await_worker(Ref, Worker, Mon, Deadline, LimitMs, Generated);
+        {Ref, done, Done} ->
+            {Done, running};
+        {'DOWN', Mon, process, Worker, Reason} ->
+            %% The answer may have been sent just before the exit signal.
+            receive
+                {Ref, done, Done} -> {Done, down}
+            after 0 ->
+                {interrupted({fail, raised(exit, Reason, [])}, Partial), down}
+            end
+    after Left ->
+        Failure = #{kind => timeout, error => timeout, where => undefined, limit_ms => LimitMs},
+        {interrupted({fail, Failure}, Partial), running}
+    end.
+
+%% An evaluation the worker did not finish: the choices it generated, if it got
+%% that far, else none.
+interrupted(Outcome, undefined) ->
+    #{outcome => Outcome, choices => [], spans => [], alternatives => [], value => undefined};
+interrupted(Outcome, Partial) ->
+    Partial#{outcome => Outcome}.
+
+%% Kill the worker and wait for its DOWN, so that what it registered or linked
+%% is gone before the next evaluation, then drop what it sent.
+stop_worker(Ref, Worker, Mon, State) ->
+    exit(Worker, kill),
+    case State of
+        down ->
+            ok;
+        running ->
+            receive
+                {'DOWN', Mon, process, Worker, _} -> ok
+            end
+    end,
+    flush(Ref).
+
+flush(Ref) ->
+    receive
+        {Ref, _, _} -> flush(Ref)
+    after 0 -> ok
     end.
 
 evaluation(Outcome, Source, Value) ->
@@ -1016,7 +1113,14 @@ shrunk), or the discard limit. Options (all optional):
 - `max_shrink_ms`: shrinking's time budget (default 10,000)
 - `deadline`: a `erlang:monotonic_time(millisecond)` the property must end by;
   shrinking stops 1 s before it
-- `evaluate`: a function with `evaluate/3`'s contract (default `evaluate/3`)
+- `evaluate`: a function with `evaluate/3`'s contract (default `evaluate/3`, or
+  `evaluate_isolated/4` with `case_limit_ms`)
+- `case_limit_ms`: run every evaluation in its own worker with this deadline
+- `ensure`: a function called with the generated value after every evaluation
+  (the original, every shrink evaluation; a case that was discarded or failed
+  too), in the calling process, once the worker is gone. An evaluation that made
+  no value is not torn down. If it raises, shrinking stops and the answer is
+  `#{result => ensure_failed, ensure => #{class, reason, stacktrace, value}}`
 - `on_event`: called with `{case_start, I}`, `{failed, I, Evaluation}` and
   `{shrunk, Steps, Evaluation}`
 
@@ -1034,11 +1138,48 @@ check(G, Check, Opts) ->
         check => Check,
         base => maps:get(base_seed, Opts, 0),
         cases => maps:get(cases, Opts, 100),
-        evaluate => maps:get(evaluate, Opts, fun evaluate/3),
+        evaluate => with_ensure(evaluator(Opts), maps:get(ensure, Opts, undefined)),
         on_event => maps:get(on_event, Opts, fun(_) -> ok end),
         opts => Opts
     },
-    run_cases(Ctx, Class, Selector, K, 1, 0, #{}).
+    try
+        run_cases(Ctx, Class, Selector, K, 1, 0, #{})
+    catch
+        throw:{?ENSURE_FAILED, Ensure} -> #{result => ensure_failed, ensure => Ensure}
+    end.
+
+evaluator(#{evaluate := Eval}) ->
+    Eval;
+evaluator(#{case_limit_ms := LimitMs}) ->
+    fun(G, Check, Source) -> evaluate_isolated(G, Check, Source, LimitMs) end;
+evaluator(_Opts) ->
+    fun evaluate/3.
+
+with_ensure(Eval, undefined) ->
+    Eval;
+with_ensure(Eval, Ensure) when is_function(Ensure, 1) ->
+    fun(G, Check, Source) ->
+        Evaluation = Eval(G, Check, Source),
+        case maps:get(value, Evaluation) of
+            undefined ->
+                ok;
+            Value ->
+                try
+                    Ensure(Value)
+                catch
+                    Class:Reason:Stack ->
+                        throw(
+                            {?ENSURE_FAILED, #{
+                                class => Class,
+                                reason => Reason,
+                                stacktrace => Stack,
+                                value => Value
+                            }}
+                        )
+                end
+        end,
+        Evaluation
+    end.
 
 run_cases(#{cases := Cases} = Ctx, _C, _S, _K, I, Passed, Discards) when Passed >= Cases ->
     summary(passed, Ctx, I - 1, Passed, Discards);
