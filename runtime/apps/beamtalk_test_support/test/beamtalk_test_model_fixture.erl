@@ -15,7 +15,7 @@ passes on it. `set_bug(true)` makes `incr` skip a step once the counter is at 3 
 more, so a failing sequence needs at least four `incr` commands.
 """.
 
--export([setup/0, teardown/1, reset/0, set_bug/1, set_enabled/1]).
+-export([setup/0, teardown/1, reset/0, around_case/1, cases_run/0, set_bug/1, set_enabled/1]).
 -export([
     initial_state/0,
     command/1,
@@ -29,7 +29,7 @@ more, so a failing sequence needs at least four `incr` commands.
 -define(COUNTER_KEY, {?MODULE, counter}).
 
 setup() ->
-    ok = persistent_term:put(?COUNTER_KEY, atomics:new(1, [])),
+    ok = persistent_term:put(?COUNTER_KEY, atomics:new(2, [])),
     reset().
 
 teardown(_) ->
@@ -39,6 +39,14 @@ teardown(_) ->
     ok.
 
 reset() -> atomics:put(counter(), 1, 0).
+
+%% Optional callback: counts the cases run, so the helper's self-test can see that the
+%% helper wraps every case.
+around_case(Fun) ->
+    atomics:add(counter(), 2, 1),
+    Fun().
+
+cases_run() -> atomics:get(counter(), 2).
 
 counter() -> persistent_term:get(?COUNTER_KEY).
 
