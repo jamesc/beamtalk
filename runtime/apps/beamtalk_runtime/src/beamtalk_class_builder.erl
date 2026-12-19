@@ -273,7 +273,9 @@ revived by a define, with a fresh restart budget (BT-6471): a define is a
 deliberate act, like a fresh start, so its restart history is cleared and the
 next kill is restarted as for any new class. `update_class/2` of a down class
 is not a define: it keeps its `class_unavailable` answer with the restart-limit
-reason. Removing a class clears its history the same way (BT-6470).
+reason. Removing a class clears its history the same way (BT-6470), and so does
+`removeFromSystem` of a down class (BT-6480). The fresh budget is granted only
+after `start/2` has succeeded, so a refused define leaves the class down.
 
 The retry is not repeated. Its own answer is returned, as `{error, start, _}`
 or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
