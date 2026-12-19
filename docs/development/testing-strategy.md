@@ -880,6 +880,13 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   through `eunit-isolation.escript alone`, with `BT_MODEL_CASES` (default 20000). The `nightly.yml`
   job `models-soak` calls it through `.github/actions/beam-suite-models-soak` on the newest OTP of
   the window, with a timeout on the soak step of its own. It has no `ci-table.toml` row.
+- **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
+  `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
+  The seed is printed first; a failing property prints its name, case and replay token in the log
+  (`beamtalk test --property-replay <token>`). The `nightly.yml` job `properties-soak` calls it
+  through `.github/actions/beam-suite-properties-soak` on the newest OTP of the window, with a
+  `timeout(1)` on the soak step of its own. `ci-triage.yml` triages it as "Nightly"; `fuzz.yml` is
+  not used. It has no `ci-table.toml` row. N and S are tuned again after ten nights.
 - **A hang fails as a counterexample** (BT-6489), never as a soak the step's timeout kills. Each soak
   case runs in a process of its own, and one still running after 60 s is killed and fails as
   `{case_timeout, Ms, Stacks}`, with the stacks of the case and its parallel branches. The first
