@@ -1488,6 +1488,10 @@ remove_class(ClassName, Module, Target, Author) ->
     of
         %% BT-6497: the rerun holds this removal's mark, so a waiter
         %% (`beamtalk_class_removal:await/1`) never sees the class unmarked between passes.
+        %% The rerun is not a tail call: the first `unmark` to run, once the last pass is
+        %% done, clears the mark and wakes the waiters; each outer one finds no row.
+        %% One frame per pass is accepted; a pass only repeats while a define keeps
+        %% reviving the class.
         retry -> rerun_removal(ClassName, Author);
         Seq -> Seq
     after
