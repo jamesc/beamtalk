@@ -568,14 +568,14 @@ compute_step(ClassName, Selector) ->
 The one per-class probe of the instance-side chain, read by the one walk
 (`compute_step/2`) so that a send, the inherited-target resolution and
 `displayString` cannot disagree about where a selector is defined: is `ClassName`
-registered, does this exact class define `Selector` (`has_method_local/2`:
+registered (and acknowledged, BT-6484), does this exact class define `Selector` (`has_method_local/2`:
 compiled methods and the reflection arms of its dispatch function), and if not, who is its superclass. `superclass_safe/1` is only read
 when the class does not define the selector, as before.
 """.
 -spec probe_class(class_name(), selector()) ->
     unregistered | {defines, pid()} | {inherits, class_name() | none}.
 probe_class(ClassName, Selector) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
+    case visible_class(ClassName) of
         undefined ->
             unregistered;
         ClassPid ->
@@ -584,6 +584,20 @@ probe_class(ClassName, Selector) ->
                     {defines, ClassPid};
                 false ->
                     {inherits, beamtalk_object_class_read:superclass_safe(ClassPid)}
+            end
+    end.
+
+%% BT-6484: a class whose first start has not returned is unregistered to the walk,
+%% though its name is: it is no class yet for any reader by name.
+-spec visible_class(class_name()) -> pid() | undefined.
+visible_class(ClassName) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        undefined ->
+            undefined;
+        ClassPid ->
+            case beamtalk_class_metadata:is_acknowledged(ClassName) of
+                true -> ClassPid;
+                false -> undefined
             end
     end.
 

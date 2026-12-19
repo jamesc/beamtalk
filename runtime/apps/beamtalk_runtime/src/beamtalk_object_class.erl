@@ -26,6 +26,13 @@ and are enumerated through the owner of their metadata row
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% BT-6484: the `ClassInfo` key `start/2` adds for `init/1`: this is a first start, whose
+%% row is published unacknowledged until the starter has `{ok, Pid}` back.
+-define(FIRST_START_KEY, '$first_start').
+
+%% BT-6484: what a first start's class process does right after `init/1` returns.
+-type first_start_continue() :: acknowledge_first_start | watch_first_start.
+
 %% API
 -export([
     start/2,
@@ -68,6 +75,7 @@ and are enumerated through the owner of their metadata row
 -export([
     init/1,
     handle_call/3,
+    handle_continue/2,
     handle_cast/2,
     handle_info/2,
     terminate/2,
@@ -160,6 +168,16 @@ registrations, so neither incarnation leaves a trace), before it answers, so an 
 the class does not exist, never a half-started class that the monitor does not
 watch. `{error, {already_started, _}}` is the exception: the class that is
 running is not this call's and is left alone.
+
+A first start is acknowledged (BT-6484): its row is published unacknowledged, and
+`start/2` marks it acknowledged once `init/1` has returned `{ok, Pid}`, before the
+monitor watches the class. The class process marks it too, right after `init/1`
+returns (`handle_continue/2`), so a starter that dies inside the start does not leave
+the class hidden; `ClassLoaded` is announced by whichever sets the mark. Until then a reader by name
+(`beamtalk_class_registry:ensure_class/1`, the `named_*` readers) treats the class as
+missing, although the name is registered. A class that already existed (its crashed
+process's row is still there) keeps its mark. `restart/2` publishes the row
+acknowledged.
 """.
 -spec start(class_name(), map()) -> {ok, pid()} | {error, term()}.
 start(ClassName, ClassInfo) ->
@@ -167,7 +185,7 @@ start(ClassName, ClassInfo) ->
     %% `module_abi` before any process is started (see
     %% `beamtalk_module_abi:check_class_info_abi/2`).
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok -> do_start(ClassName, ClassInfo, true);
+        ok -> do_start(ClassName, ClassInfo#{?FIRST_START_KEY => true}, true);
         {error, _} = Refused -> Refused
     end.
 
@@ -211,6 +229,10 @@ do_start(ClassName, ClassInfo, Cleanup) ->
         end,
     case Result of
         {ok, Pid} ->
+            %% BT-6484: a first start is acknowledged once `init/1` has returned, before
+            %% the monitor watches it: only then do readers by name see the class. A
+            %% restart's row is born acknowledged.
+            ok = acknowledge_first_start(Cleanup, ClassName, Pid),
             beamtalk_class_monitor:watch(ClassName, Pid),
             {ok, Pid};
         {error, {already_started, _}} = Started ->
@@ -221,6 +243,32 @@ do_start(ClassName, ClassInfo, Cleanup) ->
             %% the name meanwhile (a restart from its module) is live, and the caller
             %% sees `already_started`, so a reload applies its ClassInfo with `update_class/2`.
             drop_failed_start_row(Cleanup, ClassName, RowBefore, Failed)
+    end.
+
+%% BT-6484: the starter and the class process (`handle_continue/2`) both acknowledge a
+%% first start; the one that flips the mark announces the class, so `ClassLoaded` goes
+%% out once, after readers by name can see the class. When the class process set the
+%% mark (or the row was born acknowledged), it also asked the monitor to watch it. The
+%% starter then waits for that continue to finish, so the class's own `watch/2` reaches
+%% the monitor before `start/2` returns and never lands after a caller's later
+%% `beamtalk_class_monitor:unwatch/1`.
+-spec acknowledge_first_start(boolean(), class_name(), pid()) -> ok.
+acknowledge_first_start(true, ClassName, Pid) ->
+    case beamtalk_class_metadata:acknowledge(ClassName, Pid) of
+        acknowledged -> announce_loaded(ClassName);
+        unchanged -> await_continue(Pid)
+    end;
+acknowledge_first_start(false, _ClassName, _Pid) ->
+    ok.
+
+%% Any call is answered only after `handle_continue/2` has returned. A class that died
+%% meanwhile is the monitor's to handle, as for any watched class.
+-spec await_continue(pid()) -> ok.
+await_continue(Pid) ->
+    try gen_server:call(Pid, class_name) of
+        _ -> ok
+    catch
+        exit:_ -> ok
     end.
 
 %% The row a failed start left behind: its owner is the dead process that published it.
@@ -372,6 +420,9 @@ when the class did not answer in time (the update may still be applied); and
 `{error, {class_crashed, Name, Reason}}` when it died handling the update.
 A retry after a lost race applies this caller's `ClassInfo` again; concurrent
 reloads of one class are not ordered.
+
+A first start that is not acknowledged yet (BT-6484) is updated too: the call waits
+for its `init/1` to return, and by then the class has acknowledged itself.
 """.
 -spec update_class(class_name(), map()) -> {ok, [atom()]} | {error, term()}.
 update_class(ClassName, ClassInfo) ->
@@ -402,27 +453,51 @@ update_class_resolved(ClassName, _ClassInfo, 0) ->
 update_class_resolved(ClassName, ClassInfo, Attempts) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
-            try
-                gen_server:call(Pid, {update_class, ClassInfo})
-            catch
-                exit:{Reason, {gen_server, call, _}} ->
-                    case is_gone_reason(Reason) of
-                        true ->
-                            update_class_resolved(ClassName, ClassInfo, Attempts - 1);
-                        false when Reason =:= timeout ->
-                            %% The class is alive and the queued update may still
-                            %% be applied: the outcome is unknown.
-                            {error, {class_timeout, ClassName}};
-                        false ->
-                            %% Any other exit (the class crashed handling the
-                            %% update, or a linked process took it down).
-                            {error, {class_crashed, ClassName, Reason}}
-                    end
-            end;
+            send_update_class(ClassName, ClassInfo, Pid, Attempts);
         {error, not_registered} ->
-            {error, {class_not_found, ClassName}};
+            update_unacknowledged(ClassName, ClassInfo, Attempts);
         {error, Reason} ->
             {error, {class_unavailable, ClassName, Reason}}
+    end.
+
+%% BT-6484: `recover_class/1` answers `not_registered` for a first start that is not
+%% acknowledged yet, as for a class that does not exist. A writer, though, may reach that
+%% class: the call waits for its `init/1` to return, so a define that overlaps another
+%% define's first start updates the class it finds instead of failing. By the time the
+%% update is handled the class has acknowledged itself (`handle_continue/2` runs before
+%% any message), so the class exists from this call on. A start killed in `init/1` exits the call, and the
+%% retry finds no class (`class_not_found`), as before.
+-spec update_unacknowledged(class_name(), map(), non_neg_integer()) ->
+    {ok, [atom()]} | {error, term()}.
+update_unacknowledged(ClassName, ClassInfo, Attempts) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            send_update_class(ClassName, ClassInfo, Pid, Attempts);
+        undefined ->
+            {error, {class_not_found, ClassName}}
+    end.
+
+%% The update call itself. The class can die before or during the call (`noproc`), or be
+%% removed under it (`normal`/`shutdown`): re-resolve, bounded.
+-spec send_update_class(class_name(), map(), pid(), non_neg_integer()) ->
+    {ok, [atom()]} | {error, term()}.
+send_update_class(ClassName, ClassInfo, Pid, Attempts) ->
+    try
+        gen_server:call(Pid, {update_class, ClassInfo})
+    catch
+        exit:{Reason, {gen_server, call, _}} ->
+            case is_gone_reason(Reason) of
+                true ->
+                    update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                false when Reason =:= timeout ->
+                    %% The class is alive and the queued update may still
+                    %% be applied: the outcome is unknown.
+                    {error, {class_timeout, ClassName}};
+                false ->
+                    %% Any other exit (the class crashed handling the
+                    %% update, or a linked process took it down).
+                    {error, {class_crashed, ClassName, Reason}}
+            end
     end.
 
 %% `noproc` and `killed` leave the row, so the retry restarts the class; a
@@ -827,15 +902,57 @@ init({ClassName, ClassInfo}) ->
     %% that resolves it early gets `not_found` from the row lookups, the same as
     %% for a class that does not exist yet, and waits for `init/1` to return
     %% before reading again: `beamtalk_object_class_read:read_published/3`.)
+    FirstStart = maps:get(?FIRST_START_KEY, ClassInfo, false),
     publish_init_identity(
         State,
+        FirstStart,
         Meta,
         maps:get(is_constructible, ClassInfo, undefined),
         beamtalk_class_publish:xref_inputs(ClassInfo)
     ),
     register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
+    init_done(FirstStart, State).
+
+%% BT-6484: a first start's row is unacknowledged until `init/1` has returned. The class
+%% acknowledges itself in `handle_continue/2`, which runs right after `init/1` returns and
+%% before any message, so the class is visible even when its starter died inside the
+%% start; the starter acknowledges too (`do_start/3`), so the define's answer already
+%% sees it. A first start over a surviving row (a crashed or down class's) keeps that
+%% row's mark (`beamtalk_class_metadata:publish/3`): when it is already acknowledged no
+%% one flips it, so the class is announced here, as a restart is. Nothing else can flip
+%% the mark before `init/1` returns, so this check and the flip never both announce.
+-spec init_done(boolean(), #class_state{}) ->
+    {ok, #class_state{}} | {ok, #class_state{}, {continue, first_start_continue()}}.
+init_done(true, #class_state{name = ClassName} = State) ->
+    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+        true ->
+            announce_loaded(ClassName),
+            {ok, State, {continue, watch_first_start}};
+        false ->
+            {ok, State, {continue, acknowledge_first_start}}
+    end;
+init_done(false, #class_state{name = ClassName} = State) ->
+    announce_loaded(ClassName),
     {ok, State}.
+
+%% A first start that the class process itself makes visible also asks the monitor to
+%% watch it, as `do_start/3` does once the starter has `{ok, Pid}`: a starter that died
+%% inside the start would otherwise leave a visible class with no eager crash restart.
+%% When the starter set the mark, it watches the class itself. `watch/2` is idempotent
+%% per pid, and the starter waits for this continue (`acknowledge_first_start/3`).
+handle_continue(acknowledge_first_start, #class_state{name = ClassName} = State) ->
+    case beamtalk_class_metadata:acknowledge(ClassName, self()) of
+        acknowledged ->
+            announce_loaded(ClassName),
+            ok = beamtalk_class_monitor:watch(ClassName, self());
+        unchanged ->
+            ok
+    end,
+    {noreply, State};
+handle_continue(watch_first_start, #class_state{name = ClassName} = State) ->
+    ok = beamtalk_class_monitor:watch(ClassName, self()),
+    {noreply, State}.
 
 %% Create the shared registry tables (idempotent).
 -spec ensure_registry_tables() -> ok.
@@ -944,18 +1061,24 @@ is_internal_from(Meta, ClassInfo, Default) ->
 %% instead (BT-4646).
 -spec publish_init_identity(
     #class_state{},
+    boolean(),
     map(),
     boolean() | undefined,
     beamtalk_class_publish:xref_inputs()
 ) -> ok.
 publish_init_identity(
     State,
+    FirstStart,
     Meta,
     ExplicitConstructible,
     XrefInputs
 ) ->
     beamtalk_class_publish:publish_class(
-        create, reflection_view(State), Meta, ExplicitConstructible, XrefInputs
+        create,
+        (reflection_view(State))#{first_start => FirstStart},
+        Meta,
+        ExplicitConstructible,
+        XrefInputs
     ).
 
 %% Record this class in the registry's reverse and index tables and tell the
@@ -977,9 +1100,10 @@ register_class_indexes(ClassName, Meta) ->
     end.
 
 %% Publish the rest of the freshly built state to the readers outside this
-%% process: the xref index, the protocol registry and the system bus (the
-%% metadata row itself was published by publish_init_identity/7). The order is
-%% the init/1 contract.
+%% process: the xref index and the protocol registry (the metadata row itself was
+%% published by publish_init_identity/7; the system bus hears of the class from
+%% announce_loaded/1, once readers by name can see it). The order is the init/1
+%% contract.
 -spec publish_init_state(#class_state{}, map(), map()) -> ok.
 publish_init_state(#class_state{name = ClassName}, ClassInfo, Meta) ->
     %% ADR 0087 Phase 2: Forward the per-method cross-reference index
@@ -1004,10 +1128,14 @@ publish_init_state(#class_state{name = ClassName}, ClassInfo, Meta) ->
     %% class today, ready for codegen to start populating it.
     Uses = maps:get(uses, Meta, maps:get(uses, ClassInfo, [])),
     ok = beamtalk_protocol_registry:register_uses(ClassName, Uses),
-    %% ADR 0093 §2: Announce ClassLoaded on the system bus *after* the
-    %% metadata row is written, so any subscriber that reads the
-    %% class hierarchy during dispatch sees a consistent view (announce-after-
-    %% commit). Fire-and-forget; never fails class creation.
+    ok.
+
+%% ADR 0093 §2: Announce ClassLoaded on the system bus *after* the metadata row is
+%% written and, for a first start, acknowledged (BT-6484), so any subscriber that reads
+%% the class hierarchy during dispatch sees a consistent view (announce-after-commit).
+%% Fire-and-forget; never fails class creation.
+-spec announce_loaded(class_name()) -> ok.
+announce_loaded(ClassName) ->
     beamtalk_class_publish:announce_class_lifecycle('ClassLoaded', ClassName),
     %% A newly-registered class may change conforms_to/2 results for
     %% ClassName itself (a prior call, made before this class existed, could

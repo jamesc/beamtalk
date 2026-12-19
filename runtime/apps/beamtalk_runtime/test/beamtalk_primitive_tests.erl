@@ -742,16 +742,14 @@ class_of_object_by_name_test_() ->
                 ClassObj = beamtalk_primitive:class_of_object_by_name('Integer'),
                 ?assertEqual(ExpectedModule, beamtalk_class_object:module(ClassObj))
             end},
-        {"falls back to gen_server:call when the metadata row is missing (BT-3052)", fun() ->
-            %% Flagged by the Claude review bot: the not_found fallback branch (still
-            %% the old beamtalk_object_class:module_name/1 gen_server:call) had no
-            %% direct coverage — it was only indirectly "covered" by being currently
-            %% unreachable. Delete 'Integer's live metadata row to force the fallback,
-            %% and confirm it still resolves correctly via the gen_server call, so a
-            %% future change that breaks the fallback doesn't go unnoticed. Save and
-            %% restore the row (in an after-clause, so it survives an assertion
-            %% failure) since 'Integer' is a shared bootstrap class other tests in
-            %% this suite depend on.
+        {"a live class process with no metadata row is no class (BT-3052, BT-6484)", fun() ->
+            %% A registered class process without a row is what a first start looks like
+            %% before `init/1` publishes it; a reader by name treats that class as missing
+            %% (BT-6484, `beamtalk_class_metadata:is_acknowledged/1`). Delete 'Integer's
+            %% live row to reach that state: the name answers unresolved (the bare atom,
+            %% not cached), and never a gen_server call. Save and restore the row (in an
+            %% after-clause, so it survives an assertion failure) since 'Integer' is a
+            %% shared bootstrap class other tests in this suite depend on.
             %% The row is put back whole, owner included (a re-insert would make
             %% this test process the owner, and `Integer` would leave
             %% `all_classes/0`).
@@ -759,11 +757,8 @@ class_of_object_by_name_test_() ->
             beamtalk_test_class_row:delete('Integer'),
             try
                 ?assertEqual(not_found, beamtalk_class_metadata:lookup_module('Integer')),
-                Result = beamtalk_primitive:class_of_object_by_name('Integer'),
-                ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, Result),
-                %% A class object carries no module (ADR 0158 D2): with the
-                %% row gone the object still resolves and has no module.
-                ?assertEqual(undefined, beamtalk_class_object:module(Result))
+                ?assert(is_pid(beamtalk_class_registry:whereis_class('Integer'))),
+                ?assertEqual('Integer', beamtalk_primitive:class_of_object_by_name('Integer'))
             after
                 beamtalk_test_class_row:restore_tables(Saved)
             end

@@ -107,7 +107,11 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 %% Class Lookup
 %%====================================================================
 
--doc "Look up a class by name.".
+-doc """
+Look up a class's process by its registered name. This is the raw process lookup: it
+sees a first start from before `init/1` runs, which readers by name treat as no class
+until the start is acknowledged (BT-6484). Ask `ensure_class/1` whether a class exists.
+""".
 -spec whereis_class(class_name()) -> pid() | undefined.
 whereis_class(ClassName) ->
     RegName = registry_name(ClassName),
@@ -141,6 +145,18 @@ retries answers `undefined` too (`recover_class/1`: `{error, killed}`).
 A read-only caller (REPL completion, browse, docs) restarts a crashed class too,
 and spends a slot of the restart limit the first time it does; a class whose
 `init/1` always crashes stops being tried once the limit is spent.
+
+A class whose first start has not returned does not exist yet (BT-6484). A define
+(`beamtalk_object_class:start/2`) registers the name before `init/1` runs, but the
+class is acknowledged only once its `init/1` has returned, by `start/2` when it has
+`{ok, Pid}` back or by the class process itself
+(`beamtalk_class_metadata:is_acknowledged/1`). Until then this answers `undefined`
+at once, without waiting: the define is not linearized yet, and the answer is that
+of a read before the define. A kill inside that `init/1`, which makes
+`beamtalk_class_builder:start_or_update/2` start the class again, is then never seen
+by a reader: kill-then-define holds for readers too. A restart of a class that
+existed stays visible while its `init/1` runs (BT-6467): its row is acknowledged,
+and nothing clears the mark.
 """.
 -spec ensure_class(class_name()) -> pid() | undefined.
 ensure_class(ClassName) ->
@@ -206,7 +222,8 @@ raise_if_down(ClassName, Selector) ->
 `ensure_class/1` with the reason.
 
 Returns `{ok, Pid}` for a live or restarted class; `{error, not_registered}` when
-there is no class of that name (no metadata row); `{error, in_class_process}`
+there is no class of that name (no metadata row, or a first start not yet
+acknowledged, BT-6484); `{error, in_class_process}`
 when the caller is itself a class process and the class is down (a class process
 must not start a class: `beamtalk_class_sup:start_child/2` blocks the supervisor
 for the whole of the new class's `init/1`, which can call back); 
@@ -233,6 +250,15 @@ recover_class(ClassName) ->
 
 -spec recover_class(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName, KilledLeft) ->
+    %% BT-6484: a first start not yet acknowledged is no class, whether its process is
+    %% inside `init/1` or was killed there (no row is an unacknowledged row too).
+    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+        false -> {error, not_registered};
+        true -> recover_acknowledged(ClassName, KilledLeft)
+    end.
+
+-spec recover_acknowledged(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
+recover_acknowledged(ClassName, KilledLeft) ->
     case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             {ok, Pid};

@@ -102,6 +102,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     publish/3,
     delete_if_owner/2,
     lookup_owner/1,
+    %% BT-6484: whether readers by name see the class (a first start acknowledged).
+    is_acknowledged/1,
+    acknowledge/2,
     classes_backing_module/1,
     owners/0,
     lookup_module/1,
@@ -320,6 +323,15 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% dead pid, so a class rebuilt under the same name in the meantime (its
     %% `publish/3` in `create` mode replaces the row, owner included) is never deleted.
     owner :: pid() | undefined,
+    %% BT-6484: whether the readers by name (`beamtalk_class_registry:ensure_class/1`,
+    %% the `named_*` readers of `beamtalk_object_class_read`) see the class. `false`
+    %% only from a first start (`beamtalk_object_class:start/2`) until the starter has
+    %% had `{ok, Pid}` back and calls `acknowledge/2`: until then the start is not
+    %% linearized, so the class is missing to a reader. Any other row is born `true`:
+    %% a restart, a rename, a reload, a test's `start_link`. A first start that
+    %% replaces the row of a class that already existed (a crashed class's dead row)
+    %% keeps that row's mark, so nothing ever clears a mark once it is set.
+    acknowledged = true :: boolean(),
     %% BT-5161: a module-less (`ClassBuilder`) class's own field defaults
     %% (`field_defaults` from its `ClassInfo`), mirrored from the class process
     %% so a `self new` in one of its class methods, which runs in the caller
@@ -363,6 +375,9 @@ a table deleted between an existence check and the op (teardown/shutdown).
     field_defaults := map(),
     %% The explicit `ClassBuilder isConstructible:` value, `undefined` when none.
     is_constructible := boolean() | undefined,
+    %% BT-6484: a first start (`beamtalk_object_class:start/2`) publishes its row
+    %% unacknowledged; absent means `false` (born acknowledged).
+    first_start => boolean(),
     %% The native backing module (ADR 0056), or `none`.
     backing_module := atom(),
     method_records := #{side() => #{selector() => method_record()}},
@@ -746,7 +761,11 @@ publish_row(Name, Mode, Facts, HasFuns) ->
     Base =
         case Mode of
             create ->
-                #class_metadata{name = Name, owner = self()};
+                #class_metadata{
+                    name = Name,
+                    owner = self(),
+                    acknowledged = born_acknowledged(Name, maps:get(first_start, Facts, false))
+                };
             reload ->
                 case row(Name) of
                     {ok, Existing} -> Existing;
@@ -802,6 +821,73 @@ insert_row(Row) ->
             ok
     end.
 
+%% BT-6484: a row is born acknowledged unless a first start publishes it. A first start
+%% over the row of a class that already existed (a crashed class, whose row survives)
+%% keeps that row's mark: the class was there before this define, so it stays visible.
+-spec born_acknowledged(class_name(), boolean()) -> boolean().
+born_acknowledged(_Name, false) ->
+    true;
+born_acknowledged(Name, true) ->
+    is_acknowledged(Name).
+
+-doc """
+Whether the class `Name` exists for a reader by name (BT-6484): it has a row, and the
+row is not that of a first start still waiting for its starter (`acknowledge/2`).
+`false` for a name with no row.
+
+A class's first start (`beamtalk_object_class:start/2`) registers the name before
+`init/1` runs and publishes the row inside `init/1`. Until `start/2` has returned
+`{ok, Pid}` to the starter, the define is not linearized, and a kill inside `init/1`
+makes `beamtalk_class_builder:start_or_update/2` start the class again. So a reader
+treats that class as missing (`beamtalk_class_registry:ensure_class/1`, the `named_*`
+readers of `beamtalk_object_class_read`), the same order as read-then-define. So do
+the chain walks of a send: an unacknowledged ancestor ends the walk as a missing one does
+(`beamtalk_class_dispatch:find_class_side_method/3`, `beamtalk_dispatch:probe_class/2`).
+""".
+-spec is_acknowledged(class_name()) -> boolean().
+is_acknowledged(Name) ->
+    field(Name, #class_metadata.acknowledged) =:= true.
+
+-doc """
+Mark the row of `Name` acknowledged when `Owner` still owns it and it is not yet
+acknowledged (BT-6484). Two callers race to it, and exactly one wins: the starter of a
+first start, once `start/2` has had `{ok, Owner}` back, and the class process itself,
+right after its `init/1` has returned (`handle_continue/2`), so a starter that dies
+inside the start cannot leave the class invisible. One atomic `ets:select_replace/2` on the row's owner, so a
+row another process has published since is never marked. The mark is never cleared: a
+restart's row is born acknowledged (`publish/3`).
+
+Answers `acknowledged` to the one call that flipped the mark, and `unchanged` when the
+row was already acknowledged, has another owner or is gone; the winner announces the
+class (`beamtalk_object_class`). The flip invalidates the class's derived facts, as a
+row write does: the chain walks of dispatch skip an unacknowledged class, and their
+memoised verdicts must not outlive the flip.
+""".
+-spec acknowledge(class_name(), pid()) -> acknowledged | unchanged.
+acknowledge(Name, Owner) when is_pid(Owner) ->
+    Size = record_info(size, class_metadata),
+    Vars = [list_to_atom([$$ | integer_to_list(I)]) || I <- lists:seq(2, Size)],
+    Fields = [class_metadata | Vars],
+    Bound = setelement(
+        #class_metadata.owner,
+        setelement(#class_metadata.name, list_to_tuple(Fields), Name),
+        Owner
+    ),
+    Head = setelement(#class_metadata.acknowledged, Bound, false),
+    Body = setelement(#class_metadata.acknowledged, Bound, true),
+    try ets:select_replace(?TABLE, [{Head, [], [{Body}]}]) of
+        0 ->
+            unchanged;
+        _ ->
+            %% Visibility is a fact the derived cache and the static call keys are
+            %% built from (the chain walks skip an unacknowledged class), so the flip
+            %% invalidates like any row write.
+            invalidate_derived({class, Name}),
+            acknowledged
+    catch
+        error:badarg -> unchanged
+    end.
+
 -doc """
 The pid that wrote `Name`'s metadata row (`publish/3`), or `not_found`.
 """.
@@ -819,14 +905,16 @@ are loaded and who runs them": `beamtalk_class_registry:all_classes/0` and
 `loaded_class_entries/0` read it, so there is no separate membership list to
 keep in step with the row. A row whose owner crashed (its row is kept for
 recovery) is skipped by liveness, a cheap local `is_process_alive/1`, never a
-message.
+message. A first start not yet acknowledged (`acknowledge/2`) is skipped too: it is
+no class yet for any reader (BT-6484).
 """.
 -spec owners() -> [{class_name(), pid()}].
 owners() ->
     Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
         {1, class_metadata},
         {#class_metadata.name, '$1'},
-        {#class_metadata.owner, '$2'}
+        {#class_metadata.owner, '$2'},
+        {#class_metadata.acknowledged, true}
     ]),
     try ets:select(?TABLE, [{Head, [{is_pid, '$2'}], [{{'$1', '$2'}}]}]) of
         Rows -> [{Name, Pid} || {Name, Pid} <- Rows, node(Pid) =:= node(), is_process_alive(Pid)]
