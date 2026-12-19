@@ -104,7 +104,7 @@ A user generator built from these with `map:`, `bind:` and `filter:` gets shrink
 
 | Piece | Location | Notes |
 |---|---|---|
-| Engine: the choice source, generation, the shrinker, the replay token | `runtime/apps/beamtalk_stdlib/src/beamtalk_property.erl` | One module, the only owner of the PRNG state. It uses `rand:seed_s/2` and `rand:uniform_s/2` with explicit state, never the process dictionary. It is the single source for the token format |
+| Engine: the choice source, generation, the shrinker, the replay token | `runtime/apps/beamtalk_stdlib/src/beamtalk_property.erl` | One module, the only owner of the PRNG state. Its own SplitMix64 PRNG with explicit state (decision 3, Derivation). It uses neither `rand` nor the process dictionary. It is the single source for the token format |
 | `Generator` | `stdlib/src/generator.bt`, `sealed typed Value subclass: Generator native: beamtalk_property` | An immutable description of a generator: a built-in tag with arguments, or a `map:`/`bind:`/`filter:` node holding a block. The engine interprets it. User blocks receive plain values and never see the choice source |
 | `Gen` | `stdlib/src/gen.bt`, a sealed class-side facade (`principles.md` §4: "stateless services are sealed class-side facades") | Builds `Generator`s. It has no state |
 | `forAll:check:` and friends | `stdlib/src/test_case.bt` | Thin `self delegate` methods into the engine |
