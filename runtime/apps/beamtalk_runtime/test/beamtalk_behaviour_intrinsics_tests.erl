@@ -2965,11 +2965,11 @@ rename_partial_failure_error_uses_structured_message_test() ->
     ?assertNotEqual(nomatch, binary:match(Msg, <<"Class Foo is being changed by another edit">>)),
     ?assertEqual(nomatch, binary:match(Msg, <<"beamtalk_error">>)).
 
-%%% --- by-name readers: class dies between ensure_class/1 and the row read (BT-6431) ---
-%%% `walk_hierarchy/3` resolves the class with `ensure_class/1` and then reads its row
+%%% --- by-name readers: class dies between ensure_available/1 and the row read (BT-6431) ---
+%%% `walk_hierarchy/3` resolves the class with `ensure_available/1` and then reads its row
 %%% by pid. A class killed in that window must not make the reader exit `noproc`
 %%% into the caller: the walk re-resolves, and a class that is gone answers as an
-%%% unknown class does. meck (passthrough) on `ensure_class/1` kills the class (a
+%%% unknown class does. meck (passthrough) on `ensure_available/1` kills the class (a
 %%% module-less one, so its recovery removes it) right after the real lookup returned its pid, the first time only.
 
 from_name_reader_class_dies_after_lookup_test_() ->
@@ -3004,7 +3004,7 @@ from_name_reader_class_dies_after_lookup_test_() ->
                 beamtalk_test_class:with_class(Pid, fun() ->
                     ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
                     try
-                        meck:expect(beamtalk_class_registry, ensure_class, fun(N) ->
+                        meck:expect(beamtalk_class_registry, ensure_available, fun(N) ->
                             Real = meck:passthrough([N]),
                             case N =:= Name andalso Real =:= Pid of
                                 true ->
@@ -3030,7 +3030,7 @@ from_name_reader_class_dies_after_lookup_test_() ->
     ]}.
 
 %%% `Foo >> #sel` resolves a name through `beamtalk_method_resolver:resolve/2`, which reads
-%%% the class and each ancestor by pid after `ensure_class/1` (BT-6431). A class killed in
+%%% the class and each ancestor by pid after `ensure_available/1` (BT-6431). A class killed in
 %%% that window is not found, as an unregistered one is; no exit reaches the caller.
 method_resolver_class_dies_after_lookup_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
@@ -3040,7 +3040,7 @@ method_resolver_class_dies_after_lookup_test_() ->
             beamtalk_test_class:with_class(Pid, fun() ->
                 ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
                 try
-                    meck:expect(beamtalk_class_registry, ensure_class, fun(N) ->
+                    meck:expect(beamtalk_class_registry, ensure_available, fun(N) ->
                         Real = meck:passthrough([N]),
                         case N =:= Name andalso Real =:= Pid of
                             true ->

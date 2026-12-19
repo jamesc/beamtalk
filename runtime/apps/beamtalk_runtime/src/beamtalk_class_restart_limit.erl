@@ -32,7 +32,16 @@ gives up on is down. The limit defaults to 3 restarts in 30 s. The
 window_ms => Ms}`) overrides it; tests shrink the window with it.
 """.
 
--export([check/1, record/1, forget/1, limit/0, describe/1, limit_error/1, limit_error/2]).
+-export([
+    check/1,
+    record/1,
+    forget/1,
+    limit/0,
+    describe/1,
+    limit_error/1,
+    limit_error/2,
+    is_limit_error/1
+]).
 
 -define(TABLE, beamtalk_class_restart_history).
 -define(DEFAULT_MAX, 3).
@@ -105,17 +114,28 @@ reason, with `describe/1` as its message. The one place that fixes the kind and 
 """.
 -spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}) -> #beamtalk_error{}.
 limit_error({restart_limit, ClassName, _, _} = Limit) ->
-    beamtalk_error:with_message(
-        beamtalk_error:new(class_not_found, ClassName), describe(Limit)
-    ).
+    tag(beamtalk_error:with_message(beamtalk_error:new(class_not_found, ClassName), describe(Limit))).
 
 -doc "`limit_error/1` for a send of `Selector`.".
 -spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}, atom()) ->
     #beamtalk_error{}.
 limit_error({restart_limit, ClassName, _, _} = Limit, Selector) ->
-    beamtalk_error:with_message(
-        beamtalk_error:new(class_not_found, ClassName, Selector), describe(Limit)
+    tag(
+        beamtalk_error:with_message(
+            beamtalk_error:new(class_not_found, ClassName, Selector), describe(Limit)
+        )
     ).
+
+%% The detail that tells this error from a class that is not there (BT-6490): both are
+%% `class_not_found`, so a caller that must tell them apart reads it with `is_limit_error/1`.
+-spec tag(#beamtalk_error{}) -> #beamtalk_error{}.
+tag(Error) ->
+    beamtalk_error:with_details(Error, #{restart_limit => true}).
+
+-doc "Whether `Error` is a `limit_error/1,2`: the class exists but its restart limit is spent.".
+-spec is_limit_error(term()) -> boolean().
+is_limit_error(#beamtalk_error{kind = class_not_found, details = #{restart_limit := true}}) -> true;
+is_limit_error(_) -> false.
 
 %% The attempts of `ClassName` inside the window. Older rows are dropped here, so
 %% a crash-looping class's rows stay bounded by the limit and the window.

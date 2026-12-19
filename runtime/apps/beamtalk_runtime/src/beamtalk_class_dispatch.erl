@@ -917,6 +917,10 @@ find_class_side_method(Selector, StartName, ClassName) ->
     StepFun = fun(AncestorName, _Depth) ->
         case beamtalk_class_metadata:lookup_methods(AncestorName) of
             {ok, AncestorModule, Selectors} ->
+                %% A class that is down is unavailable, not absent (BT-6490): a send that
+                %% reaches it raises the restart-limit error, whether or not it holds the
+                %% selector. A class whose process is only restarting is not down.
+                ok = beamtalk_class_registry:raise_if_down(AncestorName),
                 case lists:member(Selector, Selectors) of
                     true -> {found, {method, AncestorName, AncestorModule}};
                     false -> {next, superclass_from_ets(AncestorName)}
