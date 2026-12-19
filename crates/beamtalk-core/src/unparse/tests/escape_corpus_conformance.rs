@@ -202,7 +202,7 @@ mod escape_properties {
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(512))]
+        #![proptest_config(crate::test_helpers::test_support::proptest_config_default())]
 
         #[test]
         fn display_spelling_relexes_to_value(s in arb_string_value()) {
