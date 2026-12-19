@@ -508,15 +508,11 @@ resolve(Name) ->
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
 %% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
 %% class is recovered and a gone one answers `[]` / `false`. None exits `noproc`; an exit
-%% fails the case. `allMethods` still takes the `read_kill`/`read_remove` locks while the
-%% hierarchy walk reads the superclass by pid after it resolves each level (BT-6431).
+%% fails the case. `allMethods` walks the hierarchy by name too (`all_selectors/2`).
 class_methods(undefined) ->
     unresolved;
 class_methods(Obj) ->
-    {?BT_CLASS_OBJECT_TAG, Name, _Pid} = Obj,
-    excluding(Name, ?READER_LOCKS, fun() ->
-        {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}
-    end).
+    {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}.
 
 class_local_methods(undefined) ->
     unresolved;

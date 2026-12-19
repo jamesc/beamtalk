@@ -1910,20 +1910,34 @@ named_fact(Kind, ClassName) ->
         _Pid -> beamtalk_object_class_read:named_selectors(Kind, ClassName)
     end.
 
-%% Every selector of `ClassName` and its ancestors, read by name at each level.
+%% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
+%% Unlike `walk_hierarchy/3`, which resolves a level to a pid and then reads its
+%% superclass by pid, this reads the superclass row by name too, so a class removed or
+%% crashed between two steps ends the walk (`[]` for that level) and never exits
+%% `noproc`. The depth guard and cycle handling are `beamtalk_hierarchy:walk_or_warn/4`'s.
 -spec all_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
 all_selectors(Kind, ClassName) ->
-    Acc = walk_hierarchy(
-        ClassName,
-        fun(CN, _CPid, A) ->
-            {cont,
-                ordsets:union(
-                    A, ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
-                )}
-        end,
-        ordsets:new()
-    ),
-    ordsets:to_list(Acc).
+    StepFun = fun({CurrentName, Acc}, _Depth) ->
+        case beamtalk_class_registry:ensure_class(CurrentName) of
+            undefined ->
+                {found, {result, Acc}};
+            _Pid ->
+                NewAcc = ordsets:union(
+                    Acc,
+                    ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CurrentName))
+                ),
+                case beamtalk_class_metadata:lookup_superclass(CurrentName) of
+                    {ok, Super} when Super =/= none -> {next, {Super, NewAcc}};
+                    _ -> {found, {result, NewAcc}}
+                end
+        end
+    end,
+    Ctx = #{node_name => fun({Name, _Acc}) -> Name end},
+    case beamtalk_hierarchy:walk_or_warn({ClassName, ordsets:new()}, StepFun, all_selectors, Ctx) of
+        {found, {result, Acc}} -> ordsets:to_list(Acc);
+        {cycle, {_CycleName, PartialAcc}} -> ordsets:to_list(PartialAcc);
+        not_found -> []
+    end.
 
 -doc """
 Try to retrieve reflection metadata from a compiled module's __beamtalk_meta/0.

@@ -22,6 +22,7 @@ index, the state that used to exit `noproc`.
 -include_lib("eunit/include/eunit.hrl").
 
 -define(NAME, 'BT6432ReadClass').
+-define(PARENT, 'BT6432ReadParent').
 
 class_object_read_test_() ->
     {setup, fun setup/0, fun teardown/1, [
@@ -29,6 +30,7 @@ class_object_read_test_() ->
         {"crashed and redefined answers the new class", fun crashed_and_redefined/0},
         {"deliberately removed answers empty", fun deliberately_removed/0},
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
+        {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
         {"a metaclass object answers by name too", fun metaclass_removed/0}
     ]}.
@@ -88,6 +90,18 @@ metaclass_removed() ->
     ?assertNot(beamtalk_behaviour_intrinsics:classIncludesSelector(Meta, alpha)),
     clear().
 
+%% `classMethods/1` walks up by name: an ancestor that is gone ends the walk, it does
+%% not exit.
+ancestor_removed() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
+    remove(?PARENT),
+    ?assertEqual([beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
+    clear().
+
 assert_empty(Obj) ->
     ?assertEqual([], beamtalk_behaviour_intrinsics:classMethods(Obj)),
     ?assertEqual([], beamtalk_behaviour_intrinsics:classLocalMethods(Obj)),
@@ -101,12 +115,15 @@ assert_selectors(Obj, Sels) ->
 
 %% A class with no backing module, so the monitor removes it when it crashes (BT-4646).
 define(Sels) ->
+    define(?NAME, none, Sels).
+
+define(Name, Super, Sels) ->
     Info = #{
-        superclass => none,
+        superclass => Super,
         instance_methods => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
         class_methods => #{}
     },
-    {ok, _} = beamtalk_class_builder:start_or_update(?NAME, Info),
+    {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
     ok.
 
 fresh(Sels) ->
@@ -126,20 +143,29 @@ crash_until_gone(Obj) ->
     end).
 
 remove() ->
-    ok = beamtalk_class_removal:mark(?NAME),
+    remove(?NAME).
+
+remove(Name) ->
+    ok = beamtalk_class_removal:mark(Name),
     try
-        ok = beamtalk_class_monitor:unwatch(?NAME),
-        case beamtalk_class_registry:whereis_class(?NAME) of
-            Pid when is_pid(Pid) -> beamtalk_behaviour_intrinsics:stop_class_gen_server(?NAME, Pid);
+        ok = beamtalk_class_monitor:unwatch(Name),
+        case beamtalk_class_registry:whereis_class(Name) of
+            Pid when is_pid(Pid) -> beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Pid);
             undefined -> ok
         end
     after
-        beamtalk_class_removal:unmark(?NAME)
+        beamtalk_class_removal:unmark(Name)
     end.
 
 clear() ->
-    case beamtalk_class_registry:whereis_class(?NAME) of
-        Pid when is_pid(Pid) -> remove();
-        undefined -> ok
-    end,
-    beamtalk_class_restart_limit:forget(?NAME).
+    [
+        begin
+            case beamtalk_class_registry:whereis_class(Name) of
+                Pid when is_pid(Pid) -> remove(Name);
+                undefined -> ok
+            end,
+            beamtalk_class_restart_limit:forget(Name)
+        end
+     || Name <- [?NAME, ?PARENT]
+    ],
+    ok.
