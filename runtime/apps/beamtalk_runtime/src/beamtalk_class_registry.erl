@@ -174,7 +174,8 @@ raise_if_down(ClassName) ->
         undefined ->
             case beamtalk_class_restart_limit:check(ClassName) of
                 ok -> ok;
-                {error, Limit} -> beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit))
+                {error, Limit} ->
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit))
             end
     end.
 

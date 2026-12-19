@@ -19,7 +19,9 @@ rows and indexes, and announcing the removal. `terminate/2` itself stays in
 -export([
     remove_class_registration/1,
     remove_registration_of/2,
-    remove_dead_class_registration/2
+    remove_dead_class_registration/2,
+    remove_dead_class_registration/3,
+    announce_dead_class_removed/2
 ]).
 
 -doc """
@@ -58,6 +60,18 @@ rather than by `self()`. Also runs the registry purge
 -spec remove_dead_class_registration(beamtalk_object_class:class_name(), module()) ->
     ok | {alive, pid()}.
 remove_dead_class_registration(ClassName, Module) ->
+    remove_dead_class_registration(ClassName, Module, announce).
+
+-doc """
+`remove_dead_class_registration/2`, with the announcement optional (BT-6480). With `silent`
+the rows and the restart history are removed and nothing is announced: the caller then
+runs `announce_dead_class_removed/2` itself, once the rest of its removal has succeeded.
+`removeFromSystem` of a down class unloads the BEAM module in between.
+""".
+-spec remove_dead_class_registration(
+    beamtalk_object_class:class_name(), module(), announce | silent
+) -> ok | {alive, pid()}.
+remove_dead_class_registration(ClassName, Module, Announce) ->
     %% Registration does not take the removal lock, so a class of the same name
     %% can be rebuilt while this runs (BT-4794). The metadata row is therefore
     %% deleted only while it still names the dead owner seen here
@@ -91,14 +105,16 @@ remove_dead_class_registration(ClassName, Module) ->
                                 undefined -> ok
                             end;
                         false ->
-                            remove_claimed_dead_class(ClassName, Module, Owner)
+                            remove_claimed_dead_class(ClassName, Module, Owner, Announce)
                     end
             end
     end.
 
--spec remove_claimed_dead_class(beamtalk_object_class:class_name(), module(), pid()) ->
+-spec remove_claimed_dead_class(
+    beamtalk_object_class:class_name(), module(), pid(), announce | silent
+) ->
     ok | {alive, pid()}.
-remove_claimed_dead_class(ClassName, Module, Owner) ->
+remove_claimed_dead_class(ClassName, Module, Owner, Announce) ->
     case beamtalk_class_metadata:delete_if_owner(ClassName, Owner) of
         false ->
             %% The row names another owner (the class was rebuilt after the
@@ -128,7 +144,10 @@ remove_claimed_dead_class(ClassName, Module, Owner) ->
                     %% again with a full restart allowance once redefined.
                     ok = forget_restart_budget(ClassName),
                     beamtalk_class_registry:forget_dead_incarnations(ClassName),
-                    announce_dead_class_removed(ClassName, Module)
+                    case Announce of
+                        announce -> announce_dead_class_removed(ClassName, Module);
+                        silent -> ok
+                    end
             end
     end.
 

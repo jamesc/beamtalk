@@ -56,7 +56,9 @@ answer now: the method the class currently holds (a backed class's compiled `cla
 unbacked class's runtime fun, or a `patch/2` fun that shadows the compiled one), else
 `does_not_understand`, else `class_not_found`. A removed, replaced or shadowed method must not
 run once the call that removed it has returned. The same linearizability rule as the other readers
-applies, and the nightly form also accepts the killed incarnation's answer (`stale`).
+applies, and the nightly form also accepts the killed incarnation's answer (`stale`), of the
+receiver or of any class on its chain: `kill/1` returns at the `'DOWN'`, before the monitor has
+removed a module-less class's row and funs (BT-6488).
 
 The model catches these mutations of `beamtalk_class_shadow_flags` (each run to a failing sequential
 and parallel property): the static-call map is never erased (`erase_static_calls/1`); the derived
@@ -103,9 +105,7 @@ runs longer than the window, so the model does not expire it. The window is exer
 ends, or until it is defined or removed. A `define` of it revives it with a fresh restart
 budget (BT-6471), and a `remove` of it clears the restart history (BT-6470), so both are
 generated for a down class; the model clears `down` and the kill count. `update_class/2` of
-it keeps answering `class_unavailable` (`redefine`). `remove` is the internal teardown
-(`remove_class/1`); `removeFromSystem` of a down class still raises the restart-limit error
-first (BT-6254), so a user cannot reach it that way (BT-6480). `exhaust/1` needs a class that has used none of its budget, so the model
+it keeps answering `class_unavailable` (`redefine`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)
@@ -210,6 +210,20 @@ held_object_follows_name() ->
     ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
     ?assertEqual({ok, false}, class_includes(Held, alpha)),
     ?assertEqual({ok, true}, class_includes(Held, beta)).
+
+%% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
+%% as through `held/5`: define, resolve, remove, then `class_methods` of the held object.
+held_all_removed_class_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun() ->
+            Name = 'BT0162RegC',
+            ok = define(Name, [alpha, beta]),
+            Held = resolve(Name),
+            ?assertNotEqual(undefined, Held),
+            ok = remove(Name),
+            ?assertEqual(class_not_found, class_methods(Held))
+        end)
+    end}.
 
 %% The window of the restart limit ends: a class that is down comes back once its
 %% restarts fall out of the window (BT-6442). The window is shrunk through the application
@@ -405,6 +419,75 @@ exhaust_after_kill_remove_and_killed_defines_test_() ->
         ?assertEqual(ok, exhaust('BT0162RegB')),
         ?assertEqual(down, recover('BT0162RegB'))
     end).
+
+%% BT-6488 (ADR 0162 decision 6: a model bug, not a runtime one). In the nightly form
+%% `kill/1` returns at the `'DOWN'`, before the monitor has seen it, so the killed class's
+%% row and runtime funs are still there. A send to B of a selector only its ancestor C held
+%% may still run the killed C's fun, as a row reader may still read C's killed incarnation;
+%% once the monitor has handled the death (C is module-less, so it is removed, BT-4646),
+%% neither the static-call map nor a shadow flag serves it: both paths answer
+%% `does_not_understand`. The model must accept the window answer for an ancestor too: the
+%% shrunk counterexample of seed `7,8,9` (case 1482, and the parallel property's prefix),
+%% judged by the model in both forms.
+send_to_subclass_after_kill_of_ancestor_test_() ->
+    recovery_window_case(fun() ->
+        ok = define('BT0162RegB', [alpha, beta, gamma]),
+        ok = define('BT0162RegC', [alpha, beta, gamma]),
+        ok = kill('BT0162RegC'),
+        Window = send('BT0162RegB', alpha, static),
+        ?assert(
+            lists:member(Window, [
+                {ran, fun_, 'BT0162RegC', [alpha, beta, gamma]}, does_not_understand
+            ])
+        ),
+        beamtalk_test_wait:sync(beamtalk_class_monitor),
+        ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT0162RegC')),
+        ?assertEqual(does_not_understand, send('BT0162RegB', alpha, static)),
+        ?assertEqual(does_not_understand, send('BT0162RegB', alpha, dynamic)),
+        %% A backed ancestor's static-call map after its restart serves the new
+        %% incarnation, never the killed one's patch (ADR 0084). The walk from B stops
+        %% at a class that is not there, so C is defined again, without `alpha`.
+        ok = define('BT0162RegA', [alpha]),
+        ok = define('BT0162RegC', [beta]),
+        ok = patch('BT0162RegA', alpha),
+        ?assertEqual({ran, patched, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, static)),
+        ok = kill('BT0162RegA'),
+        beamtalk_test_wait:until(fun() ->
+            is_pid(beamtalk_class_registry:whereis_class('BT0162RegA'))
+        end),
+        beamtalk_test_wait:sync(beamtalk_class_monitor),
+        ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, static)),
+        ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, dynamic))
+    end).
+
+send_after_kill_of_ancestor_cases_test_() ->
+    Cases = [
+        [
+            {set, {var, 1}, {call, ?MODULE, define, ['BT0162RegB', [alpha, beta, gamma]]}},
+            {set, {var, 2}, {call, ?MODULE, define, ['BT0162RegC', [alpha, beta, gamma]]}},
+            {set, {var, 3}, {call, ?MODULE, kill, ['BT0162RegC']}},
+            {set, {var, 4}, {call, ?MODULE, send, ['BT0162RegB', alpha, Via]}}
+        ]
+     || Via <- [static, dynamic]
+    ],
+    [
+        {setup, fun() -> setup(Form) end, fun teardown/1, fun() ->
+            lists:foreach(
+                fun(Cmds) ->
+                    reset(),
+                    {_, _, Result} = around_case(fun() ->
+                        proper_statem:run_commands(?MODULE, Cmds)
+                    end),
+                    ?assertEqual(ok, Result),
+                    ?assertMatch(
+                        {ok, _}, beamtalk_test_model:run_parallel(?MODULE, {Cmds, [[], []]})
+                    )
+                end,
+                Cases
+            )
+        end}
+     || Form <- [settled, recovery_window]
+    ].
 
 %% BT-6481: a killed define of a class that two kills have restarted only updates it. The
 %% shrunk sequence of seed `1797,689626,130531264` (the BT-6441 soak), which failed on main
@@ -959,22 +1042,23 @@ chain_names(N) ->
 %% step. Exact against the state, or (parallel) a subset of everything the chain held.
 held_all(_S, _H, unresolved) ->
     true;
-held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
+held_all(S = #{handles := Hs, hist := Hist, classes := All}, H, R) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
-    View = view(S),
-    case View of
-        #{N := _} ->
-            case chain_sels(View, N) of
-                down -> R =:= down;
-                Sels -> R =:= {ok, Sels} orelse held_all_spans(C, Hist, N, R)
-            end;
-        %% No class holds the name: the read raises `class_not_found` (BT-6466), as `held/5`.
-        _ ->
-            R =:= class_not_found
+    %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491). A class
+    %% that is down still holds it: the read raises the restart-limit error (BT-6490).
+    case maps:is_key(N, All) of
+        false -> R =:= class_not_found;
+        true -> held_all_present(R, S, C, N, Hist)
     end.
 
-held_all_spans(C, Hist, N, R) ->
+held_all_present(R, S, C, N, Hist) ->
+    case chain_sels(view(S), N) of
+        down -> R =:= down;
+        Sels -> R =:= {ok, Sels} orelse held_all_spans(R, C, N, Hist)
+    end.
+
+held_all_spans(R, C, N, Hist) ->
     beamtalk_test_model:concurrent() andalso
             case R of
                 {ok, Got} ->
@@ -1000,27 +1084,41 @@ held_all_spans(C, Hist, N, R) ->
 %% map shows as. In the nightly form the killed incarnation's row, of the receiver or of an ancestor, may still answer
 %% (`stale`), as for the row readers. A send that spans classes is linearizable per step,
 %% as the other chain reads are (`sent_spans/4`).
-sent(S = #{stale := St, patched := P, down := Down}, N, Sel, R) ->
+sent(S = #{stale := St, patched := P}, N, Sel, R) ->
     C = view(S),
     Now =
         case C of
             #{N := _} -> [sent_answer(C, P, N, Sel)];
             _ -> [class_not_found]
         end,
+    %% The window is the whole chain's (BT-6488): an ancestor killed by the command before
+    %% may still answer from its killed incarnation, as the receiver may.
     Window =
         case form() of
             recovery_window ->
                 [
-                    sent_answer(C#{K => Sels}, P#{K => Pn}, N, Sel)
-                 || K <- chain_names(N),
-                    Sels <- maps:get(K, St, []),
-                    Pn <- [[], [Sel]],
-                    not is_map_key(K, Down)
+                    sent_answer(C1, P1, N, Sel)
+                 || {C1, P1} <- incarnations(C, P, St, Sel, chain_names(N)), is_map_key(N, C1)
                 ];
             settled ->
                 []
         end,
     lists:member(R, Now ++ Window) orelse sent_spans(S, N, Sel, R).
+
+%% Every mix of the chain's classes as they are now and as a killed incarnation of each
+%% was (with or without a patch of `Sel`, which the restart dropped). A class that is down has
+%% no incarnation to answer from.
+incarnations(C, P, _St, _Sel, []) ->
+    [{C, P}];
+incarnations(C, P, St, Sel, [K | Ks]) ->
+    [
+        Mix
+     || {C1, P1} <- incarnations(C, P, St, Sel, Ks),
+        Mix <- [
+            {C1, P1}
+            | [{C1#{K => Sels}, P1#{K => Pn}} || Sels <- maps:get(K, St, []), Pn <- [[], [Sel]]]
+        ]
+    ].
 
 sent_answer(C, P, K, Sel) ->
     case C of
@@ -1553,7 +1651,11 @@ responds(Name, Sel) ->
         try
             beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel)
         catch
-            error:#{error := #beamtalk_error{kind = class_not_found} = E} -> not_found_or_down(E)
+            error:Reason:Stack ->
+                case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                    #beamtalk_error{kind = class_not_found} = E -> not_found_or_down(E);
+                    _ -> erlang:raise(error, Reason, Stack)
+                end
         end
     end).
 
