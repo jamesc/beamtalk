@@ -12,6 +12,7 @@ runs.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -define(APP, beamtalk_stdlib).
 -define(KEYS, [property_seed, property_cases, property_replay]).
@@ -75,6 +76,7 @@ an_override_applies_to_one_call_and_is_undone_test() ->
             #{seed => 1, cases => undefined, replay => undefined},
             beamtalk_test_case:property_options()
         ),
+        %% White-box: the override must leave no process-dictionary key behind.
         ?assertEqual(undefined, get(beamtalk_property_options))
     end).
 
@@ -156,14 +158,17 @@ replay_target_test_() ->
 run_replay_refuses_a_bad_token_test_() ->
     Refused = fun(Token, Part) ->
         fun() ->
-            try beamtalk_test_runner:run_replay(Token) of
-                R -> erlang:error({not_refused, R})
-            catch
-                error:#{error := #beamtalk_error{kind = invalid_argument, message = Msg}} ->
-                    ?assertNotEqual(
-                        nomatch, binary:match(beamtalk_text:to_binary(Msg), Part)
-                    )
-            end
+            ?assertBtError(
+                invalid_argument, 'TestRunner', run_replay, beamtalk_test_runner:run_replay(Token)
+            ),
+            Error =
+                try beamtalk_test_runner:run_replay(Token) of
+                    R -> erlang:error({not_refused, R})
+                catch
+                    error:Raised -> Raised
+                end,
+            #{error := #beamtalk_error{message = Msg}} = Error,
+            ?assertNotEqual(nomatch, binary:match(beamtalk_text:to_binary(Msg), Part))
         end
     end,
     [
