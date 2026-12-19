@@ -507,21 +507,16 @@ class_fun(Name, Sels) ->
 %%% The locks are always taken in the order of `?LOCK_ORDER`, so they cannot deadlock.
 %%% ---------------------------------------------------------------------------
 
-%% EXCLUDED, contract undecided (BT-6430): a `define` that overlaps a `remove` of the
-%% same class. `start_or_update/2` answers `{error, update_class, {class_not_found, Name}}`
-%% when the removal finishes between its `start/2` and its `update_class/2`, and no order
-%% of the two calls answers that. Lock `define_remove`: `define`, `remove`.
-%%
-%% EXCLUDED, contract undecided (BT-6433): a `define` of a class that is not there,
-%% overlapping a `kill` of it. A kill inside `init/1` makes `start/2` answer
-%% `{error, killed}`, and whether the class (with a module) exists afterwards differs
-%% between runs. Lock `define_kill`: `define`, `kill`. `redefine` and `kill` still overlap.
+%% EXCLUDED, contract undecided (BT-6444): a `define` that overlaps a `remove` of the same
+%% class. A reload that meets the removal in flight (`class_being_removed`) answers
+%% `{error, update_class, ...}`; the decision is that it waits for the removal and starts
+%% the class fresh. Lock `define_remove`: `define`, `remove`.
 %%
 %% EXCLUDED, contract undecided (BT-6436 finding): `lookup` (`ensure_class/1`) that
 %% overlaps a `kill` of the same class answers `undefined` while the class is between its
 %% death and its restart, and the model says the class exists. Found once branches start
-%% together (the real-time check's runner). Lock `read_kill`: `lookup`, `kill`. The held
-%% readers read by name (BT-6432) and never exit.
+%% together (the real-time check's runner). Lock `read_kill`: `lookup`, `resolve` (the same
+%% `ensure_class/1`, BT-6467), `kill`. The held readers read by name (BT-6432) and never exit.
 %%
 %% EXCLUDED, contract undecided (BT-6472, same shape as BT-6466): a `send` of a class-side
 %% method that runs in the class process (a runtime fun), overlapping a `kill` or a
@@ -536,7 +531,7 @@ class_fun(Name, Sels) ->
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
 %% `define`, `redefine`, `kill`, `remove`.
--define(LOCK_ORDER, [read_kill, send_gone, patch_write, define_kill, define_remove]).
+-define(LOCK_ORDER, [read_kill, send_gone, patch_write, define_remove]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -552,14 +547,28 @@ excluding(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [patch_write, define_kill, define_remove], fun() ->
-        case beamtalk_class_builder:start_or_update(Name, info(Name, Sels)) of
-            {ok, _Pid} ->
-                ok;
-            Other ->
-                {start_or_update, Other}
-        end
-    end).
+    excluding(Name, [patch_write, define_remove], fun() -> define(Name, Sels, retry) end).
+
+%% `start_or_update/2` retries a start that was killed once (BT-6433). A kill command that
+%% follows another kill of the same class can kill the retry too; the contract is then
+%% `{error, start, killed}` with no class left behind (no row, no process). The command
+%% checks that, and defines again, so a define overlapping kills still answers `ok` once
+%% the kills are over, which is what the model says.
+define(Name, Sels, Again) ->
+    case beamtalk_class_builder:start_or_update(Name, info(Name, Sels)) of
+        {ok, _Pid} ->
+            ok;
+        {error, start, killed} when Again =:= retry ->
+            case
+                beamtalk_class_registry:whereis_class(Name) =:= undefined andalso
+                    beamtalk_class_metadata:lookup_owner(Name) =:= not_found
+            of
+                true -> define(Name, Sels, no_retry);
+                false -> {start_or_update, {error, start, killed, class_left_behind}}
+            end;
+        Other ->
+            {start_or_update, Other}
+    end.
 
 redefine(Name, Sels) ->
     excluding(Name, [patch_write], fun() ->
@@ -624,7 +633,7 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [send_gone, patch_write, define_kill], fun() -> kill_class(Name) end).
+    excluding(Name, [read_kill, send_gone, patch_write], fun() -> kill_class(Name) end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -741,10 +750,12 @@ raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
 resolve(Name) ->
-    case beamtalk_class_registry:ensure_class(Name) of
-        undefined -> undefined;
-        Pid -> beamtalk_class_object:new(Name, Pid)
-    end.
+    excluding(Name, [read_kill], fun() ->
+        case beamtalk_class_registry:ensure_class(Name) of
+            undefined -> undefined;
+            Pid -> beamtalk_class_object:new(Name, Pid)
+        end
+    end).
 
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
 %% with `ensure_class/1` and answers for whichever class holds the name now, so a killed

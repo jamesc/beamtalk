@@ -29,6 +29,7 @@ and are enumerated through the owner of their metadata row
 %% API
 -export([
     start/2,
+    restart/2,
     start_link/1,
     start_link/2,
     new/1,
@@ -149,6 +150,15 @@ start class processes without the runtime supervision tree), falls back to
 an unlinked `gen_server:start/4` — that fallback never fires
 in a running release, where `beamtalk_runtime_sup` starts the supervisor
 before any class registers.
+
+An `{error, _}` answer leaves no class behind (BT-6433). The process registers
+its name before `init/1` publishes its metadata row, so a start that dies in
+between (`{error, killed}`) can leave a published row that nothing watches. A
+failed start removes the row it (or a concurrent start) published, including the
+row of a crashed class that it overwrote, before it answers, so an error always means
+the class does not exist, never a half-started class that the monitor does not
+watch. `{error, {already_started, _}}` is the exception: the class that is
+running is not this call's and is left alone.
 """.
 -spec start(class_name(), map()) -> {ok, pid()} | {error, term()}.
 start(ClassName, ClassInfo) ->
@@ -156,12 +166,25 @@ start(ClassName, ClassInfo) ->
     %% `module_abi` before any process is started (see
     %% `beamtalk_module_abi:check_class_info_abi/2`).
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok -> do_start(ClassName, ClassInfo);
+        ok -> do_start(ClassName, ClassInfo, true);
         {error, _} = Refused -> Refused
     end.
 
--spec do_start(class_name(), map()) -> {ok, pid()} | {error, term()}.
-do_start(ClassName, ClassInfo) ->
+-doc """
+`start/2` for a crash restart (`beamtalk_class_registry:restart_class/1`): a failed
+start leaves the dead incarnation's row where it is, so `ensure_class/1` recovers the
+class later (the monitor's "failed restart leaves the class dead"). `start/2` removes it.
+""".
+-spec restart(class_name(), map()) -> {ok, pid()} | {error, term()}.
+restart(ClassName, ClassInfo) ->
+    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
+        ok -> do_start(ClassName, ClassInfo, false);
+        {error, _} = Refused -> Refused
+    end.
+
+-spec do_start(class_name(), map(), boolean()) -> {ok, pid()} | {error, term()}.
+do_start(ClassName, ClassInfo, Cleanup) ->
+    RowBefore = beamtalk_class_metadata:lookup_owner(ClassName),
     Result =
         case whereis(beamtalk_class_sup) of
             undefined ->
@@ -189,8 +212,48 @@ do_start(ClassName, ClassInfo) ->
         {ok, Pid} ->
             beamtalk_class_monitor:watch(ClassName, Pid),
             {ok, Pid};
+        {error, {already_started, _}} = Started ->
+            Started;
+        {error, _} = Failed ->
+            %% BT-6433: the start died after publishing its row (or before): drop the
+            %% row, so the error answer means "no class". A class that registered under
+            %% the name meanwhile (a restart from its module) is live, and the caller
+            %% sees `already_started`, so a reload applies its ClassInfo with `update_class/2`.
+            drop_failed_start_row(Cleanup, ClassName, RowBefore, Failed);
         Other ->
             Other
+    end.
+
+%% The row a failed start left behind: its owner is the dead process that published it.
+%% Only the metadata row goes (`delete_if_owner/2`, so a rebuilt class's row stays). The
+%% pid-keyed index rows are kept: a holder of the dead class object recovers through them
+%% (BT-4552). A class that registered under the name meanwhile is live.
+-spec drop_failed_start_row(
+    boolean(), class_name(), {ok, pid()} | not_found, {error, term()}
+) -> {error, term()}.
+drop_failed_start_row(false, _ClassName, _RowBefore, Failed) ->
+    Failed;
+drop_failed_start_row(true, ClassName, RowBefore, Failed) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        LivePid when is_pid(LivePid) ->
+            {error, {already_started, LivePid}};
+        undefined ->
+            case beamtalk_class_metadata:lookup_owner(ClassName) of
+                {ok, Owner} when {ok, Owner} =/= RowBefore ->
+                    %% The row changed during the start, so a start process published
+                    %% it (an `init/1` that overwrote a crashed class's dead row has
+                    %% replaced it, and that class is removed too: an error answer means
+                    %% no class). A start that died before publishing leaves the dead
+                    %% predecessor's row, which `ensure_class/1` recovers from. A
+                    %% concurrent failed restart's dead row can also be taken here; both
+                    %% ends match "an error means no class".
+                    _ =
+                        (not is_process_alive(Owner) andalso
+                            beamtalk_class_metadata:delete_if_owner(ClassName, Owner)),
+                    Failed;
+                _ ->
+                    Failed
+            end
     end.
 
 -doc "Start a class process with full options.".

@@ -232,7 +232,7 @@ recovery_test_() ->
 %% `init/1` always crashing, as `restart_class/1` sees it: every start fails.
 mock_init_always_crashes() ->
     ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
-    ok = meck:expect(beamtalk_object_class, start, fun(_Name, _Info) ->
+    ok = meck:expect(beamtalk_object_class, restart, fun(_Name, _Info) ->
         {error, {init_crashed, always}}
     end).
 
@@ -249,7 +249,7 @@ spent_limit_class(Suffix) ->
     Name.
 
 start_calls() ->
-    meck:num_calls(beamtalk_object_class, start, '_').
+    meck:num_calls(beamtalk_object_class, restart, '_').
 
 %%====================================================================
 %% BT-6427: a lazy restart part-way through must not revive a removed class
@@ -265,7 +265,7 @@ removal_race_test_() ->
                 _ = crashed_class(Name),
                 Test = self(),
                 ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
-                ok = meck:expect(beamtalk_object_class, start, fun(N, Info) ->
+                ok = meck:expect(beamtalk_object_class, restart, fun(N, Info) ->
                     case erlang:get(hold_start) of
                         true ->
                             Test ! {start_held, self()},

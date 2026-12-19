@@ -252,11 +252,41 @@ do_register(ClassName, ClassInfo) ->
             {error, Error}
     end.
 
-%% Start the class gen_server, or update it in place when it already exists
-%% (hot reload). A failure is tagged with the step that failed.
+-doc """
+Start the class gen_server, or update it in place when it already exists
+(hot reload). A failure is tagged with the step that failed.
+
+A reload that races a removal or a kill answers what one of the two orders of
+the calls would have answered, so the define wins (BT-6430, BT-6433):
+
+* `start/2` answers `already_started`, then `update_class/2` answers
+  `class_not_found` because a removal finished in between: `start/2` is retried
+  once.
+* `update_class/2` answers that a module-less class is gone
+  (`{class_unavailable, Name, {no_module_for_class | module_less_class_removed, Name}}`)
+  because the class was killed or removed in between: the same retry.
+* `start/2` answers `{error, killed}` because the class was killed during its
+  `init/1`: `start/2` is retried once, so the kill behaves as kill-then-define.
+
+The retry is not repeated. Its own answer is returned, as `{error, start, _}`
+or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
+(`beamtalk_object_class:start/2` removes what it published).
+""".
 -spec start_or_update(atom(), map()) ->
     {ok, pid()} | {error, start | update_class, term()}.
 start_or_update(ClassName, ClassInfo) ->
+    start_or_update(ClassName, ClassInfo, retry).
+
+%% `update_class/2` answers that the class it was told exists is gone.
+-spec class_gone(term()) -> boolean().
+class_gone({class_not_found, _}) -> true;
+class_gone({class_unavailable, _, {no_module_for_class, _}}) -> true;
+class_gone({class_unavailable, _, {module_less_class_removed, _}}) -> true;
+class_gone(_) -> false.
+
+-spec start_or_update(atom(), map(), retry | no_retry) ->
+    {ok, pid()} | {error, start | update_class, term()}.
+start_or_update(ClassName, ClassInfo, Retry) ->
     case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, Pid} ->
             ?LOG_DEBUG("Registered class via ClassBuilder", #{
@@ -265,9 +295,16 @@ start_or_update(ClassName, ClassInfo) ->
             {ok, Pid};
         {error, {already_started, _}} ->
             case beamtalk_object_class:update_class(ClassName, ClassInfo) of
-                {ok, _IVars} -> {ok, beamtalk_class_registry:ensure_class(ClassName)};
-                {error, Reason} -> {error, update_class, Reason}
+                {ok, _IVars} ->
+                    {ok, beamtalk_class_registry:ensure_class(ClassName)};
+                {error, Reason} ->
+                    case Retry =:= retry andalso class_gone(Reason) of
+                        true -> start_or_update(ClassName, ClassInfo, no_retry);
+                        false -> {error, update_class, Reason}
+                    end
             end;
+        {error, killed} when Retry =:= retry ->
+            start_or_update(ClassName, ClassInfo, no_retry);
         {error, Reason} ->
             {error, start, Reason}
     end.
