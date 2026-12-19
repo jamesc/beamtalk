@@ -58,6 +58,9 @@ The short form:
    - A failure prints the base seed, the case, the shrunk value and a replay token. The shrunk value becomes an example test before its fix merges (ADR 0162 decision 5).
 4. **Stateful testing:** a command list generated as plain data and folded through the system is in scope now, and hpack's table pilot uses it. A state-machine API (preconditions, symbolic results, parallel runs) is deferred to an amendment, once two pilots have written the pattern by hand.
 5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, comes in phase 4 and is triaged like `fuzz.yml`.
+6. **Where it lives:** in the stdlib, beside `TestCase` (recommended), or in a separate package. This is still open; section 6 sets out both.
+
+Decisions 1 to 5 include the maintainer's answers of 2026-12-19 to the first draft's seven open questions. Those answers are listed under [Decided questions](#decided-questions).
 
 ### 1. Engine: native, with shrinking over a choice sequence
 
@@ -93,7 +96,7 @@ A user generator built from these with `map:`, `bind:` and `filter:` gets shrink
 - *A choice sequence, not rose trees.* Shrinking works through `bind:` and through any user-written combination with no extra code. A Hedgehog- or StreamData-style tree shrinks a `bind` poorly, because it keeps the first value and then regenerates the second. A choice sequence also reproduces without the seed, the case count or the PRNG: it is a list of small integers. That is ADR 0162 decision 5 ("the unit of reproduction is the counterexample, not the seed") in its cheapest form. Lazy trees would also put a closure at every node of every value. That is cheap in Haskell, but on the BEAM it is allocation that a `Value` class cannot share.
 - *Native, not a library.* There is no permissive, maintained Erlang library to wrap (Prior Art). StreamData is Elixir, and Gleam's `qcheck` would mean vendoring Gleam's standard library into the stdlib (Alternatives).
 
-**Where the code goes.**
+**Where the code goes** (under decision 6's recommended option, the stdlib; under a separate package, the same files move to that package's repository).
 
 | Piece | Location | Notes |
 |---|---|---|
@@ -104,7 +107,7 @@ A user generator built from these with `map:`, `bind:` and `filter:` gets shrink
 
 Generating inside Erlang keeps the per-case cost to one interpreter walk plus the user's blocks. It also keeps the PRNG and the choice record out of Beamtalk values entirely: a Beamtalk generator never threads state, because the engine threads it.
 
-The engine is not built on `Random`, and this ADR does not change `Random`. Fixing `Random`'s instance side to advance is a separate question, raised in open question 6.
+The engine is not built on `Random`, and this ADR does not change `Random`. Fixing `Random`'s instance side to advance is a separate issue ([decided question](#decided-questions) 6).
 
 ### 2. API
 
@@ -150,7 +153,15 @@ A case **fails** when its block:
 
 Any other answer passes. That lets a block end on an assertion or on a plain Boolean.
 
-`skip:` inside a block skips the whole test, as it does today. More than two generators go through `Gen tuple:`. `setUp` and `tearDown` run once per test method, not once per case, as in Hypothesis and ExUnitProperties. A property that spawns an actor in a case stops it in the same case.
+`skip:` inside a block skips the whole test, as it does today. More than two generators go through `Gen tuple:`.
+
+`setUp` and `tearDown` run once per property test, not once per case, as in Hypothesis and ExUnitProperties. That is decided (2026-12-19), and it has three consequences:
+
+- A property whose cases change shared state must reset that state itself, at the start of each case, inside the block. Shared state here means an actor made in `setUp`, a registered name, a table or a file. Without the reset, a case's result depends on the cases before it, and neither shrinking nor replay of that case is sound.
+- The simplest way to need no reset is to build what a case needs inside the block, as the hpack examples below do with their tables.
+- A property that spawns an actor in a case stops it in the same case.
+
+`forAll:check:`, `forAll:and:check:` and `assume:` are defined on `TestCase` only (decided 2026-12-19). They are not on `Object`, because a property uses the test's assertions and the runner's seed, case count and timeout. In the REPL, a property is run as its test is (`run:`). A generator is explored there with `sample:seed:`.
 
 **Case counts.** These are per selector, set by an override with the same shape as `testTimeouts`:
 
@@ -305,7 +316,7 @@ The soak is not coverage-guided and does not replace `cargo-fuzz`. A failure pri
 | Nightly | 10,000 cases | 5 minutes per target | 20,000 cases, random seed, printed | 10,000 cases, random seed, printed |
 | Unit of reproduction | Seed or regression file | Crash artifact | Saved counterexample term | Replay token, then the example test |
 
-BUnit properties add the language-level law: a semantic property, such as a round-trip, in the same terms and on the same values a library's user writes. They replace none of the other three. The pull-request divergence in the first row is recorded as open question 4.
+BUnit properties add the language-level law: a semantic property, such as a round-trip, in the same terms and on the same values a library's user writes. They replace none of the other three. The pull-request divergence in the first row is a separate issue ([decided question](#decided-questions) 4).
 
 ### 4. Stateful testing
 
@@ -323,6 +334,37 @@ hpack goes first:
 - It is a dependency of mint and buccaneer, so a bug found there helps three repositories.
 
 The order and gates are under Implementation.
+
+### 6. Where it lives: the stdlib or a separate package
+
+**Status: open.** The maintainer is deciding this before acceptance. The recommendation is the stdlib, for the reasons below. Decisions 1 to 5 hold either way. Only the location of `beamtalk_property`, `Gen` and `Generator` changes, plus how `forAll:check:` reaches the runner.
+
+**Option A: in the stdlib, beside `TestCase`** (recommended). The engine, `Gen` and `Generator` are in `stdlib/src` and `beamtalk_stdlib`. `forAll:check:` is a `TestCase` method.
+
+**Option B: a separate package.** For example `jamesc/beamtalk-property`, with its own repository and release. A library adds it to `beamtalk.toml`, and its test classes use `self forAll:check:` through a trait or a `PropertyTestCase` subclass.
+
+| | A: stdlib | B: separate package |
+|---|---|---|
+| **Runner and CLI integration** | Direct. `--property-seed`, `--property-cases` and `--property-replay`, the timeout scaled with the case count, the JSON and JUnit fields, and the "print before shrinking" rule all live in the runner that already owns `testTimeouts` (`beamtalk_test_case`, `beamtalk_test_runner`) | The runner still needs hooks for all of these: a way to pass the run's seed and case count to the test process, a way to scale one test's timeout, and a place in the failure output. Those hooks are stdlib changes for a client that is not in the stdlib. Without them, the flags become package-specific environment variables and the failure output is plain text inside an assertion message |
+| **Release coupling** | A fix to a generator or the shrinker ships with a Beamtalk release. Libraries get it when they move to that release | The package releases on its own and can change faster, for example to grow the shrinker's passes. Each package release must still match the runner hooks of the Beamtalk releases it supports |
+| **What ships in production images** | One Erlang module and two small classes in every release, never called outside a test. `TestCase`, `TestRunner` and `TestResult` already ship the same way | Nothing. That holds only if the package is a test-only dependency (next row) |
+| **How library repos depend on it** | Nothing to declare. A library needs a Beamtalk release with phases 1 and 2 | `beamtalk.toml` has no dev or test dependency section today: `[dependencies]` is all there is (`docs/beamtalk-packages.md`). So a library that uses the package makes it a runtime dependency of every application that depends on that library. Option B therefore needs a new package-manager feature (`[dev-dependencies]`, resolved for `beamtalk test` only and left out of the lock file's runtime closure) before the hpack pilot |
+| **One rule for every surface** | The REPL's `run:`, `beamtalk test` and MCP see the same cases (`surface-parity.md`) | The same, once the hooks exist, for any test class whose package declares the dependency |
+| **Who maintains it** | The stdlib's owners, under the stdlib's review, its `///` examples (`just test-stdlib-docs`) and its CI | A second repository with its own CI, release machinery and triage, on the model of the library repositories |
+
+**Prior art, by where it lives:**
+
+| Language | Where | Integration |
+|---|---|---|
+| **Go** | `testing/quick` is in the standard library, but has been frozen for years with no shrinking. Native fuzzing (`testing.F`, `go test -fuzz`, since Go 1.18) is also in the standard library | Fuzzing is built into the test runner: seed corpus in `testdata/fuzz`, failing inputs written there, and flags on `go test`. That integration is what being in the standard library made possible. `testing/quick` shows the other risk: in the standard library, it was too costly to improve |
+| **Elixir** | StreamData and `ExUnitProperties` are a separate package, a dev/test dependency. Inclusion in Elixir itself was planned and then not done | It uses ExUnit's seed and `check all` without runner hooks, because Mix has `only: :test` dependencies and ExUnit exposes its seed |
+| **Python** | Hypothesis is a separate package | A pytest plugin (`--hypothesis-seed`, the `ci` profile) on pytest's plugin system. The runner was built to be extended by packages |
+| **Rust** | `proptest` and `quickcheck` are separate crates, dev-dependencies. `cargo-fuzz` is a separate tool | Through ordinary `#[test]` functions and environment variables (`PROPTEST_CASES`). There are no runner hooks: a failure is a panic with a message |
+| **Smalltalk** | SUnit is in the image. Pharo's QuickCheck was a separate package | Loaded into the image beside SUnit |
+
+The pattern: a separate package works where the package manager has test-only dependencies and the runner has an extension point (Mix, pytest, Cargo). It degrades to environment variables and panic messages where the runner has no extension point (Rust). Beamtalk has neither yet. Being in the standard library buys runner integration (Go's fuzzing), at the price of release coupling and a slower rate of change (Go's `testing/quick`).
+
+**Recommendation: A.** BUnit itself is in the stdlib. Decision 3's rules (fixed seeds, timeout scaling, print before shrinking, replay flag) all live in the runner, and Option B would add the same hooks to the stdlib anyway, plus a package-manager feature, before the first pilot can start. The production cost of A is one module that is never called. *What would change the recommendation:* `[dev-dependencies]` arriving for other reasons, together with a runner extension point (seed, case count, per-test timeout, failure section) that another tool also needs. Then B costs only the package. Phase 1 should keep the engine's Erlang module and the two classes free of runner internals, so that a move to B later is a move of files and not a rewrite. If B is chosen now, the Implementation table gains a phase before phase 1: `[dev-dependencies]` and the runner hooks, effort M.
 
 ## Prior Art
 
@@ -372,7 +414,7 @@ It is the closest permissive model on the BEAM. *Adopted:* the idea of seeding f
 
 **Erlang/BEAM developer.** It works like PropEr or StreamData, without the licence question. A generator is a value that can be built in Beamtalk and passed around. `beamtalk_property` is a plain Erlang module, and an EUnit test in a library's `native/test` can call it directly. It is not a replacement for PropEr's `statem` in the runtime.
 
-**Operator.** Nothing changes at run time. The engine ships in the stdlib beside `TestCase`, about one module, and is never called outside a test.
+**Operator.** Nothing changes at run time. Under the recommended option, the engine ships in the stdlib beside `TestCase`: about one module, never called outside a test. Under the separate-package option, nothing ships, provided a test-only dependency section exists (decision 6).
 
 **Library author** (hpack, yaml, mint, buccaneer):
 - The seeded loops and their copied helpers become one generator class and a few properties.
@@ -390,6 +432,7 @@ The options not taken are argued in their strongest form under Alternatives Cons
 - **Engine cost against a library's maturity.** The BEAM veteran's strongest case is: "StreamData and qcheck have years of shrinking heuristics; yours has five passes." It is a fair point: Hypothesis's reducer took years. The answer has two parts. Choice-sequence shrinking is good with few passes, because the passes act on one integer list and not on every type. And the passes can grow behind the same API without changing any test. Phase 0's gate is that the shrinker reaches the minimal case on a set of known bugs (Implementation). If it does not, the design is reconsidered before anything merges.
 - **Fixed seeds on a pull request.** The newcomer and the maintainer want a red pull request to be their own change's fault. The language designer wants every run to explore. ADR 0162 settled this for the runtime, and this ADR follows it. Exploring is the nightly soak's job, and `--property-seed random` is one flag away locally.
 - **Stateful now or later.** The Smalltalk purist would like a proper `StateMachine` class from day one. The maintainer would rather not freeze an API before two libraries have used the pattern. Decision 4 takes the maintainer's side and makes the data pattern good enough for the hpack pilot.
+- **Stdlib or a package** (decision 6). The operator and the Erlang developer would rather keep test machinery out of production images and let it release on its own schedule. The maintainer and the library author would rather have one runner with the flags built in and nothing to declare. With no test-only dependencies and no runner extension point today, the second group's option costs less now. That balance changes if either of those arrives for another reason.
 - **`setUp` once per test, not per case.** A newcomer may expect a fresh fixture per case, as each test method gets. Per-case `setUp` would make shrinking slow, since it runs a fixture per evaluation. Hypothesis and StreamData also do it once. The documentation says it plainly, and a property that needs a fresh object builds it inside the block.
 
 ## Alternatives Considered
@@ -469,7 +512,7 @@ The case for it: more inputs explored for free, and no fixed seed to maintain. R
 
 ### Neutral
 - No syntax, parser, codegen or type-checker change. It is library code in the stdlib.
-- `Random` is unchanged. Whether its instance side should advance is open question 6.
+- `Random` is unchanged. Whether its instance side should advance is a separate issue (decided question 6).
 - `proptest`, `cargo-fuzz` and the PropEr models are unchanged.
 - ADR 0159's budget table and layer table gain no row. A property is a BUnit test.
 
@@ -494,15 +537,21 @@ Each phase ships on its own. `/plan-adr` cuts the issues after acceptance. Effor
 - The pull-request-fixed, nightly-random rule is stated once, in `testing-strategy.md`, for both ADR 0162 and this ADR.
 - Nothing crosses the Rust and Erlang boundary except the CLI passing the run's options to the runner, which the existing run options already do.
 
+### Decided questions
+
+The first draft (2026-12-19) left seven questions open. The maintainer answered all seven the same day, each with the draft's recommendation. They are kept here with their answers.
+
+1. **Facade name.** *Decided:* `Gen` for the facade, `Generator` for the values (decision 2).
+2. **Where `forAll:check:` is defined.** *Decided:* on `TestCase` only. In the REPL, use `run:` for a property and `sample:seed:` for a generator (decision 2).
+3. **`setUp` per test or per case.** *Decided:* once per property test. A property whose cases change shared state resets that state itself, inside the block (decision 2). A `forAll:fresh:check:` is the extension if a pilot needs per-case fixtures.
+4. **Fixed `proptest` seeds on a pull request.** *Decided:* a separate issue, outside this ADR. It would set a fixed `rng_seed` in `proptest_config_default()` and keep the nightly 10,000 cases random. Decision 3's table records the difference until then.
+5. **A coverage-guided soak.** *Decided:* not now. The soak of decision 3 is random, not coverage-guided. Reconsider after six months of soak results.
+6. **A reproducible stream from `Random`** (an instance side that answers a value and a new `Random`). *Decided:* a separate issue, because it changes documented behaviour. This ADR's engine does not need it.
+7. **How library soak failures are triaged.** *Decided:* in phase 4, from hpack's first month: either each library's own workflow, or a shared reusable workflow in this repository.
+
 ### Open questions
 
-1. **`Gen` or `Generator` for the facade?** `Gen` is short and matches Hedgehog and StreamData. `Generator` is the type. *Recommendation:* `Gen` for the facade, `Generator` for the values.
-2. **Should `forAll:check:` be on `TestCase` only, or also on `Object` for the REPL?** On `TestCase` it uses the test's assertions. *Recommendation:* `TestCase` only. In the REPL, use `run:`.
-3. **`setUp` per test or per case?** *Recommendation:* per test (decision 2), revisited if a pilot needs per-case fixtures. A `forAll:fresh:check:` would be the extension.
-4. **Should `proptest` on a pull request be derandomized to match?** Its fresh seed per run differs from ADR 0162 and this ADR. Out of this ADR's scope. *Recommendation:* a separate issue that sets a fixed `rng_seed` in `proptest_config_default()` and keeps the nightly 10,000 random.
-5. **A coverage-guided soak?** Hypothesis has targeted search, and `cargo-fuzz` is coverage-guided. Not in scope. *Recommendation:* reconsider after six months of soak results.
-6. **Should `Random`'s instance side advance** (answer a value and a new `Random`), so that Beamtalk code has a reproducible stream without FFI? It is not needed by this ADR's engine. *Recommendation:* a separate issue, because it changes a documented behaviour.
-7. **How are library soak failures triaged?** Each library repository's own workflow, or a shared reusable workflow in this repository? *Recommendation:* decided in phase 4 from hpack's first month.
+1. **Stdlib or a separate package** (decision 6). *Recommendation:* the stdlib. This is the one question left before acceptance.
 
 ## Migration Path
 
