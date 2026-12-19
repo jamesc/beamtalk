@@ -894,7 +894,8 @@ inherits_from(ClassName, Ancestor) ->
         case beamtalk_class_metadata:is_hidden(Name) of
             %% BT-6496: a class whose first start has not returned is not on the chain
             %% yet, so the walk ends there as at a class that is not there.
-            true -> not_found;
+            true ->
+                not_found;
             false when Name =:= Ancestor -> {found, true};
             false ->
                 case beamtalk_class_metadata:lookup_superclass(Name) of

@@ -1574,7 +1574,9 @@ start_or_update_chain_misses_first_start_test_() ->
             %% BT-6496: so do `inherits_from/2` and the field defaults of an instantiation.
             ?assertNot(beamtalk_class_registry:inherits_from(Sub, Super)),
             ?assertNot(beamtalk_class_registry:inherits_from(Super, Super)),
-            ?assertNot(maps:is_key(inheritedField, beamtalk_message_dispatch:send(SubObj, new, []))),
+            ?assertNot(
+                maps:is_key(inheritedField, beamtalk_message_dispatch:send(SubObj, new, []))
+            ),
             First ! release,
             ?assertEqual(
                 {ok, First},
