@@ -1096,7 +1096,9 @@ current_name(HeldName) ->
 follow_rename(Name, _Held, Depth) when Depth > ?MAX_RENAME_HOPS ->
     %% A cycle cannot be recorded (`record_class_pid/2` drops the record of a name a
     %% class takes), so this is a backstop, not a path.
-    ?LOG_WARNING("Rename record chain too long", #{class => Name}),
+    ?LOG_WARNING("Rename record chain too long", #{
+        class => Name, domain => [beamtalk, runtime]
+    }),
     not_found;
 follow_rename(Name, Held, Depth) ->
     case holds_name(Name) of
