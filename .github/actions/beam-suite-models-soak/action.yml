@@ -5,7 +5,9 @@
 # one per fresh node through `eunit-isolation.escript`, with BT_MODEL_CASES set, on one OTP.
 # Called by nightly.yml (the newest OTP in the window); no ci.yml row, no ci-table.toml row.
 # The caller checks the repository out first. The soak step has its own timeout, shorter
-# than the job's, because the job builds first.
+# than the job's, because the job builds first. A step of a composite action cannot take
+# `timeout-minutes` (GitHub rejects the action file), so the step wraps the command in
+# `timeout(1)` instead.
 #
 # A failure prints the counterexample term in the log (ci-triage.yml reads logs and cannot
 # download artifacts) and uploads the saved `file:consult/1` files.
@@ -45,13 +47,13 @@ runs:
 
     - name: Model soak (${{ inputs.cases }} cases per property, OTP ${{ inputs.otp }})
       shell: bash
-      timeout-minutes: ${{ fromJSON(inputs.soak-timeout-minutes) }}
       env:
         BT_MODEL_CASES: ${{ inputs.cases }}
         SEED: ${{ inputs.seed }}
+        SOAK_TIMEOUT_MINUTES: ${{ inputs.soak-timeout-minutes }}
       run: |
         if [ -n "$SEED" ]; then export BT_MODEL_SEED="$SEED"; fi
-        just test-models-soak
+        timeout --kill-after=60s "${SOAK_TIMEOUT_MINUTES}m" just test-models-soak
 
     - name: Upload model counterexamples
       if: failure()

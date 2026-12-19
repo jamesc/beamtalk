@@ -90,6 +90,7 @@ mod tests {
             status: status.to_string(),
             error: (status == "fail").then(|| "a < b & \"c\"".to_string()),
             frames: None,
+            property: None,
             duration,
         }
     }
@@ -115,5 +116,30 @@ mod tests {
         assert!(xml.contains("name=\"testB\" time=\"0.250\"/>"));
         assert!(xml.contains("tests=\"2\" failures=\"1\" skipped=\"0\""));
         assert!(xml.contains("<failure message=\"a &lt; b &amp; &quot;c&quot;\"/>"));
+    }
+
+    /// BT-6453: a property killed at its deadline carries its last case and
+    /// replay token in the failure, as in the text output.
+    #[test]
+    fn a_timed_out_property_failure_carries_its_case_and_token() {
+        let mut test = detail("PTest", "testProp", "fail", Some(30.0));
+        test.error = Some(
+            "property PTest>>testProp#1 timed out at case 37 of 100\n  replay: \
+             beamtalk test --property-replay \"PTest>>testProp#1=p1.AB\""
+                .to_string(),
+        );
+        let result = BunitResult {
+            total: 1,
+            passed: 0,
+            failed: 1,
+            tests: vec![test],
+            profile: None,
+        };
+        let xml = render(&result);
+        assert!(xml.contains("timed out at case 37 of 100&#10;"), "{xml}");
+        assert!(
+            xml.contains("--property-replay &quot;PTest&gt;&gt;testProp#1=p1.AB&quot;"),
+            "{xml}"
+        );
     }
 }

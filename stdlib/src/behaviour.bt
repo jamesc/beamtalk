@@ -632,6 +632,12 @@ abstract Object subclass: Behaviour
   /// - Refuses if class has subclasses (must remove children first)
   /// - Stops all live actors of this class before removal
   ///
+  /// A class that is down (its process died and its restart limit is spent) is
+  /// removed too, not refused with the restart-limit error: removing it clears
+  /// its restart history, so a later define of the name starts with a full
+  /// restart budget. The restart-limit error stays for operations that need the
+  /// class running, such as sends.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// Counter removeFromSystem   // => nil  // Counter class removed
