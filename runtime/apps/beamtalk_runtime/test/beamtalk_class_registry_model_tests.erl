@@ -352,16 +352,11 @@ info(Name, Sels) ->
 %% when the removal finishes between its `start/2` and its `update_class/2`, and no order
 %% of the two calls answers that. Lock `define_remove`: `define`, `remove`.
 %%
-%% EXCLUDED, runtime bug (BT-6431): a reader that takes a class NAME, resolves it with
-%% `ensure_class/1` and then reads the row by pid exits `noproc` when the class is killed
-%% or removed in between (`responds`, `method_at`, `class_methods`). Locks `read_kill`:
-%% those readers, `kill`; `read_remove`: those readers, `remove`.
-%%
 %% EXCLUDED, contract undecided (BT-6433): a `define` of a class that is not there,
 %% overlapping a `kill` of it. A kill inside `init/1` makes `start/2` answer
 %% `{error, killed}`, and whether the class (with a module) exists afterwards differs
 %% between runs. Lock `define_kill`: `define`, `kill`. `redefine` and `kill` still overlap.
--define(LOCK_ORDER, [read_kill, read_remove, define_kill, define_remove]).
+-define(LOCK_ORDER, [define_kill, define_remove]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -373,8 +368,6 @@ excluding(Name, Locks, Fun) ->
         Ordered
     ),
     Locked().
-
--define(READER_LOCKS, [read_kill, read_remove]).
 
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
@@ -416,7 +409,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [read_remove, define_remove], fun() -> remove_class(Name) end).
+    excluding(Name, [define_remove], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -449,7 +442,7 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [read_kill, define_kill], fun() -> kill_class(Name) end).
+    excluding(Name, [define_kill], fun() -> kill_class(Name) end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -478,20 +471,16 @@ lookup(Name) ->
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
-    excluding(Name, ?READER_LOCKS, fun() ->
-        beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel)
-    end).
+    beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel).
 
 %% `Foo >> #sel`: the runtime resolves the name itself; an unknown class raises.
 method_at(Name, Sel) ->
-    excluding(Name, ?READER_LOCKS, fun() ->
-        try beamtalk_method_resolver:resolve(Name, Sel) of
-            nil -> {ok, false};
-            _Method -> {ok, true}
-        catch
-            error:Raised -> raised_not_found(Raised)
-        end
-    end).
+    try beamtalk_method_resolver:resolve(Name, Sel) of
+        nil -> {ok, false};
+        _Method -> {ok, true}
+    catch
+        error:Raised -> raised_not_found(Raised)
+    end.
 
 %% The raise `>>` makes for a class that is not there: a `does_not_understand` error.
 %% Anything else is not an answer the model knows, so it re-raises.

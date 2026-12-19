@@ -1911,33 +1911,21 @@ named_fact(Kind, ClassName) ->
     end.
 
 %% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
-%% Unlike `walk_hierarchy/3`, which resolves a level to a pid and then reads its
-%% superclass by pid, this reads the superclass row by name too, so a class removed or
-%% crashed between two steps ends the walk (`[]` for that level) and never exits
-%% `noproc`. The depth guard and cycle handling are `beamtalk_hierarchy:walk_or_warn/4`'s.
+%% The one hierarchy walk (`walk_hierarchy/3`) tolerates a level that dies mid-walk
+%% (`walk_step/4`, BT-6431); the visit reads the row by name, never by pid.
 -spec all_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
 all_selectors(Kind, ClassName) ->
-    StepFun = fun({CurrentName, Acc}, _Depth) ->
-        case beamtalk_class_registry:ensure_class(CurrentName) of
-            undefined ->
-                {found, {result, Acc}};
-            _Pid ->
-                NewAcc = ordsets:union(
-                    Acc,
-                    ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CurrentName))
-                ),
-                case beamtalk_class_metadata:lookup_superclass(CurrentName) of
-                    {ok, Super} when Super =/= none -> {next, {Super, NewAcc}};
-                    _ -> {found, {result, NewAcc}}
-                end
-        end
-    end,
-    Ctx = #{node_name => fun({Name, _Acc}) -> Name end},
-    case beamtalk_hierarchy:walk_or_warn({ClassName, ordsets:new()}, StepFun, all_selectors, Ctx) of
-        {found, {result, Acc}} -> ordsets:to_list(Acc);
-        {cycle, {_CycleName, PartialAcc}} -> ordsets:to_list(PartialAcc);
-        not_found -> []
-    end.
+    Acc = walk_hierarchy(
+        ClassName,
+        fun(CN, _CPid, A) ->
+            {cont,
+                ordsets:union(
+                    A, ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
+                )}
+        end,
+        ordsets:new()
+    ),
+    ordsets:to_list(Acc).
 
 -doc """
 Try to retrieve reflection metadata from a compiled module's __beamtalk_meta/0.
@@ -1982,6 +1970,9 @@ flattened_meta_map(ClassName, Key, Fallback) ->
 eager_field_kinds(ClassPid) ->
     maps:from_list([{F, eager} || F <- row_fact(fields, ClassPid)]).
 
+%% Re-resolve attempts for one `walk_hierarchy/3` step (BT-6431).
+-define(WALK_STEP_ATTEMPTS, 3).
+
 -doc """
 Generic fold over the superclass chain starting from ClassName.
 
@@ -2001,6 +1992,11 @@ replaced, which also returned the partial fold on depth exhaustion. Only
 reachable via an actual hierarchy cycle or a legitimately
 `?MAX_HIERARCHY_DEPTH`-level-deep hierarchy.
 
+A class (the receiver or an ancestor) that is killed or removed during the walk is
+re-resolved a bounded number of times (BT-6431); one still gone then ends the walk
+with the accumulator folded so far, as an unregistered class does. A `Fun` must read
+only the class pid it is given: an exit from a call to any other process is not retried.
+
 The walk itself (depth guard, cycle warning, advance-to-superclass)
 is `beamtalk_hierarchy:walk_or_warn/4`; this function supplies only the
 per-ancestor registry lookup and threads Acc through the walk. Since
@@ -2016,22 +2012,7 @@ walk_hierarchy(none, _Fun, Acc) ->
     Acc;
 walk_hierarchy(ClassName, Fun, Acc) ->
     StepFun = fun({CurrentClassName, CurrentAcc}, _Depth) ->
-        case beamtalk_class_registry:ensure_class(CurrentClassName) of
-            undefined ->
-                {found, {result, CurrentAcc}};
-            ClassPid ->
-                case Fun(CurrentClassName, ClassPid, CurrentAcc) of
-                    {halt, Result} ->
-                        {found, {result, Result}};
-                    {cont, NewAcc} ->
-                        %% deadlock-safe metadata lookup, same source
-                        %% dispatch reads, instead of a separate gen_server:call.
-                        case beamtalk_object_class_read:superclass_safe(ClassPid) of
-                            none -> {found, {result, NewAcc}};
-                            Super -> {next, {Super, NewAcc}}
-                        end
-                end
-        end
+        walk_step(CurrentClassName, Fun, CurrentAcc, ?WALK_STEP_ATTEMPTS)
     end,
     Ctx = #{node_name => fun({Name, _Acc}) -> Name end},
     case beamtalk_hierarchy:walk_or_warn({ClassName, Acc}, StepFun, walk_hierarchy, Ctx) of
@@ -2044,6 +2025,44 @@ walk_hierarchy(ClassName, Fun, Acc) ->
             %% `none` superclass or an unregistered ancestor is translated to
             %% a terminal {found, {result, _}}, never a bare `none` node.
             erlang:error({unreachable, not_found, ClassName})
+    end.
+
+%% BT-6431: one step of `walk_hierarchy/3`. The class can be killed or removed
+%% between `ensure_class/1` and the read by pid (`noproc`, `killed`, or a deliberate
+%% stop). Re-resolve a bounded number of times, as `update_class/2` does (BT-6419):
+%% the lookup restarts a killed class and answers `undefined` for a removed one. A
+%% class that is still unavailable after the last attempt is gone for this read, so the
+%% walk ends with the accumulator and no exit reaches the caller.
+-spec walk_step(
+    atom(), fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}), Acc, non_neg_integer()
+) ->
+    {found, {result, Acc | Result}} | {next, {atom(), Acc}}.
+walk_step(_ClassName, _Fun, Acc, 0) ->
+    {found, {result, Acc}};
+walk_step(ClassName, Fun, Acc, Attempts) ->
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined ->
+            {found, {result, Acc}};
+        ClassPid ->
+            try
+                case Fun(ClassName, ClassPid, Acc) of
+                    {halt, Result} ->
+                        {found, {result, Result}};
+                    {cont, NewAcc} ->
+                        %% deadlock-safe metadata lookup, same source
+                        %% dispatch reads, instead of a separate gen_server:call.
+                        case beamtalk_object_class_read:superclass_safe(ClassPid) of
+                            none -> {found, {result, NewAcc}};
+                            Super -> {next, {Super, NewAcc}}
+                        end
+                end
+            catch
+                exit:{Reason, {gen_server, call, [ClassPid | _]}} = Exit:Stack ->
+                    case beamtalk_object_class:is_gone_reason(Reason) of
+                        true -> walk_step(ClassName, Fun, Acc, Attempts - 1);
+                        false -> erlang:raise(exit, Exit, Stack)
+                    end
+            end
     end.
 
 -doc """

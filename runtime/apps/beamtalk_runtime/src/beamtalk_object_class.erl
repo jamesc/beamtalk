@@ -53,6 +53,7 @@ and are enumerated through the owner of their metadata row
     class_send/4,
     local_call/3,
     update_class/2,
+    is_gone_reason/1,
     local_class_methods/1,
     local_instance_methods/1,
     dispatch_caller_pid/0,
@@ -335,7 +336,8 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
 
 %% `noproc` and `killed` leave the row, so the retry restarts the class; a
 %% deliberate stop has already removed the row, so the retry answers
-%% `class_not_found`. The deliberate-stop rule is the registry's.
+%% `class_not_found`. The deliberate-stop rule is the registry's. Exported for the
+%% by-name readers of `beamtalk_behaviour_intrinsics` (BT-6431), which retry the same way.
 -spec is_gone_reason(term()) -> boolean().
 is_gone_reason(noproc) -> true;
 is_gone_reason(killed) -> true;

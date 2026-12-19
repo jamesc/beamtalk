@@ -83,3 +83,75 @@ label_names_source_line_and_desc_test() ->
     ?assertEqual("m:f_test/0", beamtalk_eunit_progress:label(test, [{source, {m, f_test, 0}}])),
     ?assertEqual("module 'm'", beamtalk_eunit_progress:label(group, [{desc, <<"module 'm'">>}])),
     ?assertEqual(?U, beamtalk_eunit_progress:label(group, [{desc, undefined}])).
+
+label_desc_accepts_lists_and_other_terms_test() ->
+    ?assertEqual("plain list", beamtalk_eunit_progress:label(group, [{desc, "plain list"}])),
+    ?assertEqual("{a,1}", beamtalk_eunit_progress:label(group, [{desc, {a, 1}}])),
+    ?assertEqual("module 'm'", beamtalk_eunit_progress:label(group, [{desc, <<"module 'm'">>}])).
+
+label_omits_a_missing_or_zero_line_test() ->
+    Src = {source, {m, f_test, 0}},
+    ?assertEqual("m:f_test/0", beamtalk_eunit_progress:label(test, [Src, {line, 0}])),
+    ?assertEqual("m:f_test/0", beamtalk_eunit_progress:label(test, [Src, {line, undefined}])),
+    ?assertEqual("test", beamtalk_eunit_progress:label(test, [])).
+
+%% The callbacks run in the test process, which stands in for the watchdog.
+init_starts_a_linked_watchdog_and_terminate_stops_it_test() ->
+    %% In its own process: the watchdog is linked to the caller, and
+    %% `terminate/2` kills it with `shutdown`.
+    Self = self(),
+    {Pid, MRef} = spawn_monitor(fun() ->
+        process_flag(trap_exit, true),
+        #{watchdog := W} = St = beamtalk_eunit_progress:init([]),
+        Alive = is_process_alive(W),
+        WRef = monitor(process, W),
+        ok = beamtalk_eunit_progress:terminate(ok, St),
+        receive
+            {'DOWN', WRef, process, W, Reason} -> Self ! {done, Alive, Reason}
+        after 1000 -> Self ! {done, Alive, timeout}
+        end
+    end),
+    receive
+        {done, Alive, Reason} -> ?assertEqual({true, shutdown}, {Alive, Reason})
+    after 2000 -> ?assert(false)
+    end,
+    receive
+        {'DOWN', MRef, process, Pid, _} -> ok
+    after 2000 -> ?assert(false)
+    end.
+
+begin_opens_the_entry_and_returns_the_state_test() ->
+    St = #{watchdog => self()},
+    Data = [{id, [1, 2]}, {desc, <<"module 'm'">>}],
+    ?assertEqual(St, beamtalk_eunit_progress:handle_begin(group, Data, St)),
+    ?assertMatch({open, [1, 2], group, "module 'm'", T} when is_integer(T), next_msg()),
+    %% A test has no module line, and a missing id is the empty id.
+    ?assertEqual(St, beamtalk_eunit_progress:handle_begin(test, [{source, {m, t_test, 0}}], St)),
+    ?assertMatch({open, [], test, "m:t_test/0", _}, next_msg()).
+
+end_closes_the_entry_and_returns_the_state_test() ->
+    St = #{watchdog => self()},
+    ?assertEqual(
+        St,
+        beamtalk_eunit_progress:handle_end(
+            group, [{id, [3]}, {desc, <<"module 'm'">>}, {time, 1500}], St
+        )
+    ),
+    ?assertMatch({close, [3], T} when is_integer(T), next_msg()),
+    ?assertEqual(St, beamtalk_eunit_progress:handle_end(test, [{id, [3, 1]}], St)),
+    ?assertMatch({close, [3, 1], _}, next_msg()).
+
+cancel_closes_the_entry_and_returns_the_state_test() ->
+    St = #{watchdog => self()},
+    Data = [{id, [4]}, {desc, <<"fixture">>}, {reason, timeout}],
+    ?assertEqual(St, beamtalk_eunit_progress:handle_cancel(group, Data, St)),
+    ?assertMatch({close, [4], T} when is_integer(T), next_msg()).
+
+%% Only the watchdog protocol messages: the shared EUnit process may hold
+%% unrelated mailbox entries (e.g. `{'EXIT', _, normal}` from earlier tests).
+next_msg() ->
+    receive
+        {open, _, _, _, _} = M -> M;
+        {close, _, _} = M -> M
+    after 0 -> no_message
+    end.
