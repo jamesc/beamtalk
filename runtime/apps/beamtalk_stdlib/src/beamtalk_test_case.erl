@@ -1615,6 +1615,7 @@ failure_text(#{kind := raised, class := Class, reason := Reason}, _LimitMs) ->
     error_head(Class, Reason).
 
 %% The block's arity is the user's contract; a wrong one is not a failing case.
+-spec arity_error(atom(), pos_integer(), term()) -> no_return().
 arity_error(Selector, Arity, Block) ->
     Error0 = beamtalk_error:new(arity_mismatch, 'TestCase', Selector),
     Error1 = beamtalk_error:with_message(
