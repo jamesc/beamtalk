@@ -194,7 +194,9 @@ is the per-case teardown, run in the calling process after the worker is gone.
     choices := choices(),
     spans := [span()],
     alternatives => [span()],
-    value := term()
+    value := term(),
+    %% False when no value was made (a discard or a raise during generation).
+    has_value := boolean()
 }.
 -type property_name() :: {Class :: binary(), Selector :: binary(), K :: pos_integer()}.
 
@@ -946,9 +948,9 @@ evaluate(G, Check, Source0, Generated) ->
                 end,
             evaluation(Outcome, Source, Value);
         {stopped, {discard, Reason}, Source} ->
-            evaluation({discard, Reason}, Source, undefined);
+            no_value(evaluation({discard, Reason}, Source, undefined));
         {stopped, {raised, Class, Reason, Stack}, Source} ->
-            evaluation({fail, raised(Class, Reason, Stack)}, Source, undefined)
+            no_value(evaluation({fail, raised(Class, Reason, Stack)}, Source, undefined))
     end.
 
 -doc """
@@ -959,8 +961,10 @@ registered name and process dictionary. The call returns only once the worker is
 gone.
 
 An evaluation still running after `LimitMs` is killed and fails as `timeout`:
-the failure's `kind` is `timeout`, with the limit in `limit_ms`. Its choices are
-those generated before the check hung, so the failure still has a replay token.
+the failure's `kind` is `timeout`, with the limit in `limit_ms` and `phase` (`check`
+or `generate`). A hang in the check keeps the choices generated before it, so the
+failure has a replay token. A hang in generation has no choices (`phase` is
+`generate`) and its token does not reproduce it.
 A worker that dies without answering (an exit signal from a linked process)
 fails as a raise of that exit.
 """.
@@ -1001,14 +1005,33 @@ await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
                 {interrupted({fail, raised(exit, Reason, [])}, Partial), down}
             end
     after Left ->
-        Failure = #{kind => timeout, error => timeout, where => undefined, limit_ms => LimitMs},
+        %% No `Generated` yet: the hang is in generation, and there are no choices.
+        Phase =
+            case Partial of
+                undefined -> generate;
+                _ -> check
+            end,
+        Failure = #{
+            kind => timeout,
+            error => timeout,
+            where => undefined,
+            limit_ms => LimitMs,
+            phase => Phase
+        },
         {interrupted({fail, Failure}, Partial), running}
     end.
 
 %% An evaluation the worker did not finish: the choices it generated, if it got
 %% that far, else none.
 interrupted(Outcome, undefined) ->
-    #{outcome => Outcome, choices => [], spans => [], alternatives => [], value => undefined};
+    #{
+        outcome => Outcome,
+        choices => [],
+        spans => [],
+        alternatives => [],
+        value => undefined,
+        has_value => false
+    };
 interrupted(Outcome, Partial) ->
     Partial#{outcome => Outcome}.
 
@@ -1038,8 +1061,14 @@ evaluation(Outcome, Source, Value) ->
         choices => source_choices(Source),
         spans => source_spans(Source),
         alternatives => Source#src.alternatives,
-        value => Value
+        value => Value,
+        has_value => true
     }.
+
+%% The evaluation of a case that made no value (`value` is a placeholder, and a
+%% generator may itself make the atom `undefined`, so `has_value` says which).
+no_value(Evaluation) ->
+    Evaluation#{has_value => false}.
 
 -doc """
 Inside a check: discard this case, not fail it, unless `Bool` is `true`.
@@ -1160,10 +1189,11 @@ with_ensure(Eval, undefined) ->
 with_ensure(Eval, Ensure) when is_function(Ensure, 1) ->
     fun(G, Check, Source) ->
         Evaluation = Eval(G, Check, Source),
-        case maps:get(value, Evaluation) of
-            undefined ->
+        case maps:get(has_value, Evaluation) of
+            false ->
                 ok;
-            Value ->
+            true ->
+                Value = maps:get(value, Evaluation),
                 try
                     Ensure(Value)
                 catch

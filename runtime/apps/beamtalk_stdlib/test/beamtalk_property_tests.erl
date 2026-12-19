@@ -1105,3 +1105,25 @@ receive_one() ->
         M -> M
     after 1000 -> timeout
     end.
+
+%% A generator may make the atom `undefined`: its case is still torn down.
+ensure_runs_for_a_generated_undefined_test() ->
+    Caller = self(),
+    Ensure = fun(V) -> Caller ! {ensured, V} end,
+    #{result := passed} = ?P:check(
+        ?P:constant(undefined),
+        fun(_) -> true end,
+        #{cases => 3, case_limit_ms => 1000, ensure => Ensure}
+    ),
+    ?assertEqual([undefined, undefined, undefined], drain_ensured([])).
+
+%% A hang in generation is a timeout with no choices, and says so.
+isolated_hung_generation_is_marked_test() ->
+    G = ?P:map(?P:byte(), fun(_) ->
+        receive
+            never -> ok
+        end
+    end),
+    #{result := failed, shrunk := #{outcome := {fail, Failure}}} =
+        ?P:check(G, fun(_) -> true end, #{case_limit_ms => 50, max_evaluations => 2}),
+    ?assertMatch(#{kind := timeout, phase := generate}, Failure).

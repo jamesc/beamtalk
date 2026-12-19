@@ -1554,16 +1554,17 @@ property_result(#{result := gave_up, discards := Discards, attempts := N}, _, _,
 property_result(
     #{result := ensure_failed, ensure := Ensure}, _Name, _Cases, _Seed, _LimitMs, Arity
 ) ->
-    #{class := Class, reason := Reason, value := Value} = Ensure,
+    #{class := Class, reason := Reason, value := Value0} = Ensure,
+    Value = value_text(Value0, Arity),
     fail(
         iolist_to_binary(
             io_lib:format(
                 "property ensure: block failed, and shrinking stopped (it ran on ~ts): ~ts",
-                [value_text(Value, Arity), error_head(Class, Reason)]
+                [Value, error_head(Class, Reason)]
             )
         )
     );
-property_result(#{result := failed} = Result, {_, _, _} = Name, Cases, Seed, LimitMs, Arity) ->
+property_result(#{result := failed} = Result, _Name, Cases, Seed, LimitMs, Arity) ->
     #{failing_case := Case, shrunk := Shrunk, shrink := Shrink, token := Token} = Result,
     Steps = maps:get(steps, Shrink),
     Header =
@@ -1580,20 +1581,26 @@ property_result(#{result := failed} = Result, {_, _, _} = Name, Cases, Seed, Lim
                     [Case, Cases, Seed, Steps]
                 )
         end,
-    #{outcome := {fail, Failure}, value := Value} = Shrunk,
+    #{outcome := {fail, Failure}} = Shrunk,
+    Value = shrunk_value_text(Shrunk, Arity),
+    Replay =
+        case Failure of
+            #{phase := generate} ->
+                <<"(the Generator hung before it made a value: there is no replay token)">>;
+            _ ->
+                [<<"beamtalk test --property-replay \"">>, Token, <<"\"">>]
+        end,
     fail(
         iolist_to_binary([
             Header,
             "\n    ",
-            value_text(Value, Arity),
+            Value,
             "\n  failure: ",
             failure_text(Failure, LimitMs),
-            "\n  replay: beamtalk test --property-replay \"",
-            Token,
-            "\""
+            "\n  replay: ",
+            Replay
         ])
-    ),
-    _ = Name.
+    ).
 
 %% The discard that happened most, and how often.
 most_discarded(Discards) ->
@@ -1606,8 +1613,11 @@ discard_cause(invalid_choice) -> <<"generation (an invalid choice)">>.
 
 %% The value a failing case was made with. `forAll:and:check:` draws a Tuple of
 %% its two values; both are shown as the block's two arguments.
-value_text(undefined, _Arity) ->
+shrunk_value_text(#{has_value := false}, _Arity) ->
     <<"(no value: the Generator raised)">>;
+shrunk_value_text(#{value := Value}, Arity) ->
+    value_text(Value, Arity).
+
 value_text(Value, 2) when is_tuple(Value) ->
     lists:join(<<", ">>, [beamtalk_primitive:print_string(V) || V <- tuple_to_list(Value)]);
 value_text(Value, _Arity) ->
@@ -1615,6 +1625,10 @@ value_text(Value, _Arity) ->
 
 failure_text(#{kind := false}, _LimitMs) ->
     <<"the block answered false">>;
+failure_text(#{kind := timeout, phase := generate}, LimitMs) ->
+    iolist_to_binary(
+        io_lib:format("the Generator exceeded the ~b ms case limit and was stopped", [LimitMs])
+    );
 failure_text(#{kind := timeout}, LimitMs) ->
     iolist_to_binary(
         io_lib:format("the case exceeded the ~b ms case limit and was stopped", [LimitMs])
