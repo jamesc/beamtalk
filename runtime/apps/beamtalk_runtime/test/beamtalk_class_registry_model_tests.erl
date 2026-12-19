@@ -708,6 +708,8 @@ form() -> persistent_term:get(?FORM_KEY, settled).
 %% restart-limit history. Then the monitor is synced, so that no queued `'DOWN'`
 %% restarts a class after this, and each class is checked once more.
 reset() ->
+    %% A case killed at its deadline (BT-6489) may have left a `define_killed` armed.
+    lists:foreach(fun disarm_kills/1, ?NAMES),
     lists:foreach(fun reset_class/1, ?NAMES),
     beamtalk_test_wait:sync(beamtalk_class_monitor),
     lists:foreach(fun reset_class/1, ?NAMES),
@@ -1440,7 +1442,7 @@ define_killed_armed(Name, Sels) ->
 %% until the class is live or its row is gone.
 quiesce(Name) ->
     beamtalk_test_wait:sync(beamtalk_class_monitor),
-    beamtalk_test_wait:until(fun() ->
+    await_class(Name, quiesce, fun() ->
         is_pid(beamtalk_class_registry:whereis_class(Name)) orelse
             beamtalk_class_metadata:lookup_owner(Name) =:= not_found
     end).
@@ -1627,7 +1629,7 @@ exhaust_class(Name, Left) ->
                     ok;
                 false ->
                     %% A restart is on its way: wait for it, then kill that process.
-                    beamtalk_test_wait:until(fun() ->
+                    await_class(Name, exhaust, fun() ->
                         beamtalk_class_registry:whereis_class(Name) =/= undefined orelse
                             gone_or_down(Name)
                     end),
@@ -1654,12 +1656,50 @@ recover(Name) ->
 %% The pull-request form: return once the class is a live (new) process again, or its
 %% row is gone. Nothing here resolves the class, so only the monitor restarts it.
 settle(Name, Old) ->
-    beamtalk_test_wait:until(fun() ->
+    await_class(Name, settle, fun() ->
         case beamtalk_class_registry:whereis_class(Name) of
             Pid when is_pid(Pid) -> Pid =/= Old;
             undefined -> gone_or_down(Name)
         end
     end).
+
+%% A wait for a class's restart (`quiesce/1`, `exhaust_class/2`, `settle/2`). A timeout
+%% raises `{class_wait_timeout, Where, Name, State}` with what the runtime holds for the class
+%% (`class_state/1`), so the counterexample of a hang classifies it (BT-6489): a class left
+%% dead with restarts left, one down too early, or a monitor that is stuck.
+await_class(Name, Where, Pred) ->
+    try beamtalk_test_wait:until(Pred) of
+        Answer -> Answer
+    catch
+        error:{wait_timeout, _} ->
+            erlang:error({class_wait_timeout, Where, Name, class_state(Name)})
+    end.
+
+class_state(Name) ->
+    Mon = whereis(beamtalk_class_monitor),
+    #{
+        pid => beamtalk_class_registry:whereis_class(Name),
+        row => beamtalk_class_metadata:lookup_owner(Name),
+        restart_limit => beamtalk_class_restart_limit:check(Name),
+        being_removed => beamtalk_class_removal:in_progress(Name),
+        monitor => monitor_state(Mon, Name)
+    }.
+
+%% Whether the monitor watches the class, or, if it does not answer, where it is stuck.
+monitor_state(undefined, _Name) ->
+    not_running;
+monitor_state(Mon, Name) ->
+    %% White-box: the monitor's `refs` (monitor ref to class name), as in `no_effect/2`;
+    %% with a short timeout, because a stuck monitor is one of the answers.
+    try sys:get_state(Mon, 1000) of
+        State -> #{watched => [N || N <- maps:values(element(3, State)), N =:= Name]}
+    catch
+        exit:{timeout, _} ->
+            #{
+                stuck => erlang:process_info(Mon, current_stacktrace),
+                queue => erlang:process_info(Mon, message_queue_len)
+            }
+    end.
 
 %% No process, and no restart coming: the row is gone, or the restart limit is spent, so
 %% the class is down (BT-6442). A restart on its way has not spent its slot yet (`record/1`

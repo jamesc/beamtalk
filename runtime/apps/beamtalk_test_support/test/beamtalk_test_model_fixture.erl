@@ -13,6 +13,7 @@ its generators come from the helper, as every model's do.
 The counter is linearizable (`atomics:add_get/3`), so the parallel property
 passes on it. `set_bug(true)` makes `incr` skip a step once the counter is at 3 or
 more, so a failing sequence needs at least four `incr` commands.
+`set_bug(hang)` makes that `incr` never return instead (BT-6489).
 """.
 
 -export([setup/0, teardown/1, reset/0, around_case/1, cases_run/0, set_bug/1, set_enabled/1]).
@@ -59,9 +60,16 @@ pull_request_enabled() -> persistent_term:get({?MODULE, enabled}, false).
 %% The system under test.
 incr() ->
     New = atomics:add_get(counter(), 1, 1),
-    case persistent_term:get({?MODULE, bug}, false) andalso New > 3 of
-        true -> atomics:add_get(counter(), 1, 1);
-        false -> New
+    case {persistent_term:get({?MODULE, bug}, false), New > 3} of
+        {true, true} -> atomics:add_get(counter(), 1, 1);
+        {hang, true} -> hang();
+        _ -> New
+    end.
+
+%% A command that never returns: only the soak's case deadline ends it.
+hang() ->
+    receive
+        never_sent -> hang()
     end.
 
 add(N) -> atomics:add_get(counter(), 1, N).
