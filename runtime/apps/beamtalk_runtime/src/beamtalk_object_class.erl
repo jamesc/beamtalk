@@ -345,7 +345,9 @@ rename(OldName, NewName) ->
                 {error, {already_registered, NewName}}
         end
     end,
-    call_class(OldName, Request, update_class_attempts()).
+    %% A rename is not idempotent: only `noproc` proves the call never reached the handler.
+    %% A `killed` mid-handler may have moved the class half way, so it is answered, not retried.
+    call_class(OldName, Request, update_class_attempts(), fun(Reason) -> Reason =:= noproc end).
 
 -define(UPDATE_CLASS_ATTEMPTS, 3).
 
@@ -367,7 +369,8 @@ A class whose process crashed but whose row survives is restarted first
 exits. It answers `{error, {class_not_found, Name}}` only when there is no row
 (including a removal racing the call); `{error, {class_unavailable, Name,
 Reason}}` when the class cannot be recovered (restart limit, a caller that is
-itself a class process while the class is down, a rename or reload in flight)
+itself a class process while the class is down, a rename or reload still in flight after
+the wait)
 or the call lost its race `retries_exhausted`; `{error, {class_timeout, Name}}`
 when the class did not answer in time (the update may still be applied); and
 `{error, {class_crashed, Name, Reason}}` when it died handling the update.
@@ -401,11 +404,14 @@ update_class_attempts() ->
     {ok, [atom()]} | {error, term()}.
 update_class_resolved(ClassName, ClassInfo, Attempts) ->
     call_class(
-        ClassName, fun(Pid) -> gen_server:call(Pid, {update_class, ClassInfo}) end, Attempts
+        ClassName,
+        fun(Pid) -> gen_server:call(Pid, {update_class, ClassInfo}) end,
+        Attempts,
+        fun is_gone_reason/1
     ).
 
-%% How long a caller waits for a rename in flight to register the class's new name.
--define(UNREGISTERED_POLLS, 1000).
+%% How long (ms, monotonic) a caller waits for a rename in flight to register the new name.
+-define(UNREGISTERED_WAIT_MS, 1000).
 
 %% The one resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494).
 %% The class can die between the look-up and the call (`noproc`), or be removed under it
@@ -415,25 +421,26 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
 %% BT-6492: a class that a rename is moving is alive and holds no name for a moment
 %% (`unregistered_alive`). The caller waits for the rename, so the answer is as if the call
 %% ran after it (`class_not_found` for the old name) and not `class_unavailable`.
--spec call_class(class_name(), fun((pid()) -> Reply), non_neg_integer()) ->
+-spec call_class(class_name(), fun((pid()) -> Reply), non_neg_integer(), fun((term()) -> boolean())) ->
     Reply | {error, term()}
 when
     Reply :: term().
-call_class(ClassName, Request, Attempts) ->
-    call_class(ClassName, Request, Attempts, ?UNREGISTERED_POLLS).
+call_class(ClassName, Request, Attempts, Retryable) ->
+    Deadline = erlang:monotonic_time(millisecond) + ?UNREGISTERED_WAIT_MS,
+    call_class(ClassName, Request, Attempts, Retryable, Deadline).
 
-call_class(ClassName, _Request, 0, _Polls) ->
+call_class(ClassName, _Request, 0, _Retryable, _Deadline) ->
     {error, {class_unavailable, ClassName, retries_exhausted}};
-call_class(ClassName, Request, Attempts, Polls) ->
+call_class(ClassName, Request, Attempts, Retryable, Deadline) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
             try
                 Request(Pid)
             catch
                 exit:{Reason, {gen_server, call, _}} ->
-                    case is_gone_reason(Reason) of
+                    case Retryable(Reason) of
                         true ->
-                            call_class(ClassName, Request, Attempts - 1, Polls);
+                            call_class(ClassName, Request, Attempts - 1, Retryable, Deadline);
                         false when Reason =:= timeout ->
                             %% The class is alive and the queued request may still
                             %% be applied: the outcome is unknown.
@@ -444,10 +451,15 @@ call_class(ClassName, Request, Attempts, Polls) ->
                             {error, {class_crashed, ClassName, Reason}}
                     end
             end;
-        {error, unregistered_alive} when Polls > 0 ->
-            %% A rename (or reload) in flight: yield, and resolve again.
-            timer:sleep(1),
-            call_class(ClassName, Request, Attempts, Polls - 1);
+        {error, unregistered_alive} ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    %% A rename (or reload) in flight: yield, and resolve again.
+                    timer:sleep(1),
+                    call_class(ClassName, Request, Attempts, Retryable, Deadline);
+                false ->
+                    {error, {class_unavailable, ClassName, unregistered_alive}}
+            end;
         {error, not_registered} ->
             {error, {class_not_found, ClassName}};
         {error, Reason} ->

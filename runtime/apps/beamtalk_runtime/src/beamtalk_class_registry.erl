@@ -1211,7 +1211,7 @@ move_class_pids(Pids, OldName, NewName) ->
 -ifdef(TEST).
 -doc """
 Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
-removal (`forget_renames_to/1`). Part of `record_rename/2`. An in-place rename does not call it:
+removal (`forget_renames_to/1`). Test-only. An in-place rename does not call it:
 it moves the records it snapshotted before it released its old name (`move_renames/3`, BT-6486).
 """.
 -spec repoint_renames(class_name(), class_name()) -> ok.
