@@ -135,10 +135,10 @@ Value subclass: TestCase
   /// Per-case deadlines of a property, in milliseconds, keyed by test selector
   /// (ADR 0163).
   ///
-  /// Every evaluation of a property's block, while generating and while
-  /// shrinking, runs in a worker that is killed at its deadline; the property
-  /// then fails at that case, with its replay token (a hang in the Generator has none). A selector that is not
-  /// listed gets 1,000 ms. Read the way `testTimeouts` is.
+  /// Every evaluation of a property's block, while generating and while shrinking, runs in a worker
+  /// that is killed at its deadline; the property then fails at that case, with its replay token (a
+  /// hang in the Generator has none). A selector that is not listed gets 1,000 ms. Read the way
+  /// `testTimeouts` is.
   ///
   /// ## Examples
   /// ```beamtalk
