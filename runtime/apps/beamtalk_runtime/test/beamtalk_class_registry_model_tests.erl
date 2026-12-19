@@ -25,6 +25,7 @@ without) and three selectors. Collisions are where the bugs are.
 | Command | Runtime call |
 |---|---|
 | `define/2`, `redefine/2` | `beamtalk_object_class:start/2` then `update_class/2`, as `beamtalk_class_builder:start_or_update/2` does; `update_class/2` |
+| `define_killed/2` | `start_or_update/2` with every start of the name killed after it published its row (a hook on `beamtalk_class_publish:register_xref/2`), alone on its name. A name that is not there answers `{error, start, killed}`, which has had no effect (BT-6438): no row, no process, no monitor entry, and a lookup that answers `undefined`; the model state is unchanged. A name that is there is only updated |
 | `remove/1` | the runtime's removal order: `beamtalk_class_monitor:unwatch/1`, then a stop of the class process |
 | `kill/1` | `beamtalk_test_proc:kill_and_wait/1` on the class process; the pull-request form then waits until the class is live again or its row is gone |
 | `exhaust/1` | kills a backed class, waiting for each restart, until a kill is not restarted: the restart limit is spent and the class is **down** (BT-6442) |
@@ -92,6 +93,7 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     exhaust/1,
     recover/1,
     define/2,
+    define_killed/2,
     redefine/2,
     remove/1,
     kill/1,
@@ -225,6 +227,9 @@ real_time_order() -> true.
 
 setup(Form) ->
     ok = persistent_term:put(?FORM_KEY, Form),
+    lists:foreach(
+        fun(N) -> persistent_term:put({?MODULE, gate_count, N}, counters:new(1, [])) end, ?NAMES
+    ),
     beamtalk_test_boot:registry(),
     Sup = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
     Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
@@ -242,12 +247,20 @@ setup(Form) ->
         end,
         ?MODS
     ),
+    ok = meck:new(beamtalk_class_publish, [passthrough]),
+    ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+        case take_kill(N) of
+            true -> exit(self(), kill);
+            false -> meck:passthrough([N, X])
+        end
+    end),
     reset(),
     #{sup => Sup, mon => Mon}.
 
 %% Teardown order (decision 2): unwatch, deliberate stop, sync on the monitor, unload.
 teardown(#{sup := Sup, mon := Mon}) ->
     reset(),
+    ok = meck:unload(beamtalk_class_publish),
     maps:foreach(fun(_, Mod) -> beamtalk_test_module:unload(Mod) end, ?MODS),
     beamtalk_test_boot:stop_server(Mon),
     beamtalk_test_boot:stop_server(Sup),
@@ -343,6 +356,7 @@ command(#{handles := Handles}) ->
     ?M:frequency(
         [
             {4, ?M:call(?MODULE, define, [name(), sels()])},
+            {2, ?M:call(?MODULE, define_killed, [name(), sels()])},
             {2, ?M:call(?MODULE, redefine, [name(), sels()])},
             {2, ?M:call(?MODULE, remove, [name()])},
             {2, ?M:call(?MODULE, kill, [name()])},
@@ -364,12 +378,16 @@ precondition(#{handles := Handles}, {call, _, F, [H | _]}) when
 precondition(_, _) ->
     true.
 
+%% An error answer has had no effect (BT-6438): the state stays as it was. `R` is symbolic
+%% while the case is generated, so only a real error answer matches.
+next_state(S, {error, _, _}, {call, _, F, _}) when F =:= define; F =:= define_killed ->
+    S;
 %% A class that is down (BT-6442) stays down until the case ends, or until it is defined
 %% (BT-6471: revived, with a fresh restart budget) or removed (BT-6470: the history is
 %% cleared). A `kill` finds no process. `redefine` answers the restart-limit error and
-%% changes nothing.
+%% changes nothing. `define_killed` skips a down class (`skip_if_down/2`): it changes nothing.
 next_state(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}) when
-    F =:= define; F =:= remove; F =:= kill; F =:= redefine
+    F =:= define; F =:= define_killed; F =:= remove; F =:= kill; F =:= redefine
 ->
     case Down of
         #{N := _} when F =:= define; F =:= remove ->
@@ -384,6 +402,12 @@ next_state(S, R, Call) ->
 
 next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define, [N, Sels]}) ->
     S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
+next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define_killed, [N, Sels]}) ->
+    %% A class that is there is only updated (no start, so no kill to meet).
+    case C of
+        #{N := _} -> S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
+        _ -> S
+    end;
 next_state_up(S = #{classes := C, stale := St}, _R, {call, _, redefine, [N, Sels]}) ->
     case C of
         #{N := _} -> S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
@@ -440,6 +464,15 @@ postcondition(_S, {call, _, define, _}, R) ->
     R =:= ok;
 postcondition(#{down := Down}, {call, _, redefine, [N, _]}, R) when is_map_key(N, Down) ->
     R =:= down;
+%% Every start of a name that is not there is killed, so the retry-once is spent and the
+%% answer is the typed error, with no row, no process and no monitor entry left (checked
+%% by the command, with a lookup that answers `undefined`). A class that is there is only
+%% updated.
+postcondition(#{classes := C}, {call, _, define_killed, [N, _]}, R) ->
+    case C of
+        #{N := _} -> R =:= ok;
+        _ -> R =:= {error, start, killed}
+    end;
 postcondition(#{classes := C}, {call, _, redefine, [N, _]}, R) ->
     case C of
         #{N := _} -> R =:= ok;
@@ -547,6 +580,38 @@ info(Name, Sels) ->
 -define(LOCK_ORDER, [read_kill, define_remove]).
 
 excluding(Name, Locks, Fun) ->
+    shared(Name, fun() -> locked(Name, Locks, Fun) end).
+
+%% The gate of a name (BT-6438): every command on the name runs `shared`; `define_killed`
+%% runs `exclusive`, alone on its name. Its armed kills would otherwise hit a class that
+%% another command is reading or updating, which only the hook does: the runtime never
+%% kills a class in `init/1`. A name that no command holds is entered at once.
+shared(Name, Fun) ->
+    Count = gate_count(Name),
+    ok = global:trans({{?MODULE, gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
+        node()
+    ]),
+    try
+        Fun()
+    after
+        counters:sub(Count, 1, 1)
+    end.
+
+exclusive(Name, Fun) ->
+    Count = gate_count(Name),
+    global:trans(
+        {{?MODULE, gate, Name}, self()},
+        fun() ->
+            ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
+            Fun()
+        end,
+        [node()]
+    ).
+
+gate_count(Name) ->
+    persistent_term:get({?MODULE, gate_count, Name}).
+
+locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
     Locked = lists:foldr(
         fun(Lock, Inner) ->
@@ -561,6 +626,92 @@ excluding(Name, Locks, Fun) ->
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
     excluding(Name, [define_remove], fun() -> define(Name, Sels, retry) end).
+
+%% `define_killed`: a define of which every start is killed after it published its row (the
+%% hook in `setup/1`; `start_or_update/2` retries once, so two kills). On a name that is not
+%% there the answer is `{error, start, killed}` and the class is not there: no row, no
+%% process, no monitor entry, and the next lookup answers `undefined` (BT-6438). A leak is
+%% reported as `{left_behind, _}`, which no postcondition accepts. On a name that is there
+%% nothing is started, so nothing is killed.
+define_killed(Name, Sels) ->
+    exclusive(Name, fun() ->
+        locked(Name, [read_kill, define_remove], fun() ->
+            %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
+            %% would wait for a restart that the limit refuses.
+            skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
+        end)
+    end).
+
+define_killed_armed(Name, Sels) ->
+    quiesce(Name),
+    arm_kills(Name, 2),
+    try beamtalk_class_builder:start_or_update(Name, info(Name, Sels)) of
+        {ok, _Pid} -> ok;
+        {error, start, killed} = Error -> no_effect(Name, Error);
+        Other -> {start_or_update, Other}
+    after
+        disarm_kills(Name)
+    end.
+
+%% A kill that an earlier command made may still be restarting the class (the monitor
+%% restarts a backed class eagerly), and the restart would spend the armed kills: wait
+%% until the class is live or its row is gone.
+quiesce(Name) ->
+    beamtalk_test_wait:sync(beamtalk_class_monitor),
+    beamtalk_test_wait:until(fun() ->
+        is_pid(beamtalk_class_registry:whereis_class(Name)) orelse
+            beamtalk_class_metadata:lookup_owner(Name) =:= not_found
+    end).
+
+no_effect(Name, Error) ->
+    beamtalk_test_wait:sync(beamtalk_class_monitor),
+    %% White-box: the monitor's `refs` (monitor ref to class name) holds an entry for
+    %% every class it watches; none may be left for a class that is not there.
+    Watched = [
+        N
+     || N <- maps:values(element(5, sys:get_state(beamtalk_class_monitor))), N =:= Name
+    ],
+    Left = {
+        beamtalk_class_registry:whereis_class(Name),
+        beamtalk_class_metadata:lookup_owner(Name),
+        Watched,
+        beamtalk_class_registry:ensure_class(Name)
+    },
+    case Left of
+        {undefined, not_found, [], undefined} -> Error;
+        _ -> {left_behind, Left}
+    end.
+
+arm_kills(Name, Limit) ->
+    persistent_term:put({?MODULE, kills, Name}, {counters:new(1, []), Limit}).
+
+disarm_kills(Name) ->
+    persistent_term:erase({?MODULE, kills, Name}),
+    ok.
+
+%% The class process that reaches `register_xref/2` while its name is armed is killed.
+take_kill(Name) ->
+    case persistent_term:get({?MODULE, kills, Name}, none) of
+        {Counter, Limit} ->
+            case counters:get(Counter, 1) < Limit of
+                true ->
+                    counters:add(Counter, 1, 1),
+                    true;
+                false ->
+                    false
+            end;
+        none ->
+            false
+    end.
+
+%% `define_killed` skips a down class: what a define answers when every start is killed is
+%% not part of the revive contract (BT-6471). The check and the command are one step, under
+%% the lock `exhaust` holds.
+skip_if_down(Name, Fun) ->
+    case is_down(Name) of
+        true -> ok;
+        false -> Fun()
+    end.
 
 %% `start_or_update/2` retries a start that was killed once (BT-6433). A kill command that
 %% follows another kill of the same class can kill the retry too; the contract is then
@@ -584,12 +735,14 @@ define(Name, Sels, Again) ->
     end.
 
 redefine(Name, Sels) ->
-    case update(Name, info(Name, Sels)) of
-        {ok, _} -> ok;
-        not_found -> not_found;
-        down -> down;
-        Other -> {update_class, Other}
-    end.
+    shared(Name, fun() ->
+        case update(Name, info(Name, Sels)) of
+            {ok, _} -> ok;
+            not_found -> not_found;
+            down -> down;
+            Other -> {update_class, Other}
+        end
+    end).
 
 %% `update_class/2` documents two answers for a class that is not there:
 %% `class_not_found` when there is no row, and `class_unavailable` when the class has a
@@ -738,16 +891,18 @@ lookup(Name) ->
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
-    beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel).
+    shared(Name, fun() -> beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, Sel) end).
 
 %% `Foo >> #sel`: the runtime resolves the name itself; an unknown class raises.
 method_at(Name, Sel) ->
-    try beamtalk_method_resolver:resolve(Name, Sel) of
-        nil -> {ok, false};
-        _Method -> {ok, true}
-    catch
-        error:Raised -> raised_not_found(Raised)
-    end.
+    shared(Name, fun() ->
+        try beamtalk_method_resolver:resolve(Name, Sel) of
+            nil -> {ok, false};
+            _Method -> {ok, true}
+        catch
+            error:Raised -> raised_not_found(Raised)
+        end
+    end).
 
 %% The raise `>>` makes for a class that is not there: a `does_not_understand` error.
 %% Anything else is not an answer the model knows, so it re-raises.
@@ -770,14 +925,20 @@ resolve(Name) ->
 class_methods(undefined) ->
     unresolved;
 class_methods(Obj) ->
-    {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}.
+    shared(element(2, Obj), fun() ->
+        {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}
+    end).
 
 class_local_methods(undefined) ->
     unresolved;
 class_local_methods(Obj) ->
-    {ok, lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))}.
+    shared(element(2, Obj), fun() ->
+        {ok, lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))}
+    end).
 
 class_includes(undefined, _Sel) ->
     unresolved;
 class_includes(Obj, Sel) ->
-    {ok, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel)}.
+    shared(element(2, Obj), fun() ->
+        {ok, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel)}
+    end).
