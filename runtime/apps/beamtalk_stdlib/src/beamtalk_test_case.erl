@@ -30,11 +30,24 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% number of `forAll:` calls the test has made (the `k` of a property's name).
 -define(PD_TEST_SELECTOR, beamtalk_test_selector).
 -define(PD_PROPERTY_ORDINAL, beamtalk_property_ordinal).
+%% The property context the runner gives a test process (ADR 0163 decision 3):
+%% `{RunnerPid, Ref}`, the same pair the runner uses for the result.
+-define(PD_PROPERTY_CTX, beamtalk_property_ctx).
+%% When the last `property_shrunk` message went out (monotonic ms): at most one
+%% per `?SHRUNK_MESSAGE_INTERVAL_MS`.
+-define(PD_SHRUNK_SENT_AT, beamtalk_property_shrunk_sent_at).
+-define(SHRUNK_MESSAGE_INTERVAL_MS, 100).
+%% How long a test waits for the runner's answer to `property_start`.
+-define(DEADLINE_REPLY_MS, 5000).
+%% The most a property test's deadline may be extended to, ms from the test's
+%% start (decision 3: `--property-timeout-cap`, default the 30 s test timeout).
+-define(DEFAULT_PROPERTY_TIMEOUT_CAP_MS, 30000).
 
 -type test_outcome() ::
     {pass, atom()}
     | {fail, atom(), binary()}
     | {fail, atom(), binary(), [map()]}
+    | {fail, atom(), binary(), [map()], map()}
     | {skip, atom(), binary()}.
 %% A test outcome with the milliseconds it took.
 -type timed_result() :: {test_outcome(), non_neg_integer()}.
@@ -45,6 +58,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     status := pass | fail | skip,
     error => binary(),
     frames => [map()],
+    property => map(),
     reason => binary(),
     duration => float()
 }.
@@ -73,6 +87,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     %% Exported for beamtalk_test_runner
     run_test_method/4,
     run_test_method/5,
+    run_test_method_limited/6,
     kill_with_runner/2,
     run_test_method_timed/5,
     structure_timed_results/3,
@@ -82,7 +97,9 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     is_valid_setUp_result/2,
     resolve_timeout/2,
     resolve_class_setting/4,
-    timeout_message/3
+    timeout_message/3,
+    property_announce/3,
+    property_progress/1
 ]).
 
 %% FFI shims for (Erlang beamtalk_test_case) dispatch
@@ -1015,26 +1032,95 @@ instance map after setUp, so test methods can access `self.suiteFixture`.
     {pass, atom()}
     | {fail, atom(), binary()}
     | {fail, atom(), binary(), [map()]}
+    | {fail, atom(), binary(), [map()], map()}
     | {skip, atom(), binary()}.
 run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
-    LimitMs = test_timeout_ms(ClassName, MethodName),
+    run_test_method_limited(
+        ClassName,
+        Module,
+        MethodName,
+        FlatMethods,
+        SuiteFixture,
+        #{
+            timeout_ms => test_timeout_ms(ClassName, MethodName),
+            property_cap_ms => property_timeout_cap_ms()
+        }
+    ).
+
+-doc """
+Like run_test_method/5 with the limits given: `timeout_ms`, the test's own
+timeout, and `property_cap_ms`, the most a property test's deadline may be
+extended to (ms from its start). run_test_method/5 resolves both from the
+class and the run; this is the seam the runner's tests use.
+""".
+-spec run_test_method_limited(atom(), atom(), atom(), map(), term(), map()) ->
+    test_outcome().
+run_test_method_limited(
+    ClassName,
+    Module,
+    MethodName,
+    FlatMethods,
+    SuiteFixture,
+    #{timeout_ms := LimitMs, property_cap_ms := CapMs}
+) ->
     Parent = self(),
     ResultRef = make_ref(),
+    Start = erlang:monotonic_time(millisecond),
     %% The test process starts its own watcher before any user code, so there
     %% is no gap in which a killed caller leaves the test running (BT-5189).
     {Pid, MonRef} = spawn_monitor(fun() ->
         Self = self(),
         _ = spawn(fun() -> kill_with_runner(Parent, Self) end),
         put(?PD_TEST_SELECTOR, MethodName),
+        %% The property context (ADR 0163 decision 3): where a property sends
+        %% its progress, and the reference that names this run.
+        put(?PD_PROPERTY_CTX, {Parent, ResultRef}),
         Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
     end),
+    Wait = #{
+        ref => ResultRef,
+        pid => Pid,
+        mon => MonRef,
+        start => Start,
+        deadline => Start + LimitMs,
+        cap_at => Start + CapMs,
+        property => undefined,
+        last => undefined
+    },
+    await_test(ClassName, MethodName, Wait).
+
+%% The one place a test's deadline is enforced and extended, and the one place
+%% its timeout `fail` entry is built (ADR 0163 decision 3). A test that
+%% announces a property gets its deadline extended; every other test keeps the
+%% limit it started with.
+await_test(ClassName, MethodName, #{ref := Ref, pid := Pid, mon := MonRef} = Wait) ->
+    #{start := Start, deadline := Deadline} = Wait,
+    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
     receive
-        {ResultRef, Result} ->
+        {Ref, Result} ->
             erlang:demonitor(MonRef, [flush]),
+            drop_property_messages(Ref),
             Result;
         {'DOWN', MonRef, process, Pid, Reason} ->
-            {fail, MethodName, <<"test process exited: ", (error_head(exit, Reason))/binary>>}
-    after LimitMs ->
+            drop_property_messages(Ref),
+            {fail, MethodName, <<"test process exited: ", (error_head(exit, Reason))/binary>>};
+        {property_start, Ref, Name, Cases, CaseLimitMs} ->
+            Extended = extended_deadline(Wait, Cases, CaseLimitMs),
+            Pid ! {property_deadline, Ref, Extended},
+            await_test(
+                ClassName,
+                MethodName,
+                note_property(
+                    {property_start, Ref, Name, Cases, CaseLimitMs}, Wait#{deadline := Extended}
+                )
+            );
+        {property_case, Ref, _, _, _} = Msg ->
+            await_test(ClassName, MethodName, note_property(Msg, Wait));
+        {property_failed, Ref, _, _, _, _, _} = Msg ->
+            await_test(ClassName, MethodName, note_property(Msg, Wait));
+        {property_shrunk, Ref, _, _, _, _} = Msg ->
+            await_test(ClassName, MethodName, note_property(Msg, Wait))
+    after Remaining ->
         %% Kill, then wait for the DOWN so the test process is gone before the
         %% next test starts (processes linked to it get the exit signal
         %% asynchronously). A result sent as the limit expired is kept: a real
@@ -1044,9 +1130,191 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
             {'DOWN', MonRef, process, Pid, _} -> ok
         end,
         receive
-            {ResultRef, Late} -> Late
-        after 0 -> {fail, MethodName, timeout_message(ClassName, MethodName, LimitMs)}
+            {Ref, Late} ->
+                drop_property_messages(Ref),
+                Late
+        after 0 ->
+            %% Messages the test sent before it died are in the mailbox, after
+            %% the ones the loop already kept: the last of them is the latest.
+            Final = drain_property_messages(Ref, Wait),
+            Text = timeout_failure_text(ClassName, MethodName, Deadline - Start, Final),
+            case property_info(Final) of
+                Info when map_size(Info) =:= 0 -> {fail, MethodName, Text};
+                Info -> {fail, MethodName, Text, [], Info}
+            end
         end
+    end.
+
+%% The deadline a `property_start` extends the test to: the later of the
+%% current one and `now + Cases x CaseLimit + shrink budget`, never past the
+%% run's property cap.
+-spec extended_deadline(map(), pos_integer(), pos_integer()) -> integer().
+extended_deadline(#{deadline := Deadline, cap_at := CapAt}, Cases, CaseLimitMs) ->
+    Budget = Cases * CaseLimitMs + beamtalk_property:default_max_shrink_ms(),
+    Wanted = min(erlang:monotonic_time(millisecond) + Budget, CapAt),
+    max(Deadline, Wanted).
+
+%% The run's property cap, ms from a test's start: `property_timeout_cap_ms`
+%% of the `beamtalk_stdlib` application (the `--property-timeout-cap` flag sets
+%% it, phase 2), else the 30 s test timeout.
+-spec property_timeout_cap_ms() -> pos_integer().
+property_timeout_cap_ms() ->
+    case
+        application:get_env(
+            beamtalk_stdlib, property_timeout_cap_ms, ?DEFAULT_PROPERTY_TIMEOUT_CAP_MS
+        )
+    of
+        N when is_integer(N), N > 0 -> N;
+        _ -> ?DEFAULT_PROPERTY_TIMEOUT_CAP_MS
+    end.
+
+%% What the runner keeps of a test's property (decision 3): the property's name
+%% and case count, the case that failed once one has, and the last message.
+note_property({property_start, _Ref, Name, Cases, _CaseLimitMs}, Wait) ->
+    Wait#{property := #{name => Name, cases => Cases, failed_case => none}, last := undefined};
+note_property({property_case, _, _, _, _} = Msg, Wait) ->
+    Wait#{last := Msg};
+note_property({property_failed, _, _, CaseNo, _, _, _} = Msg, #{property := Property} = Wait) ->
+    Wait#{property := Property#{failed_case := CaseNo}, last := Msg};
+note_property({property_shrunk, _, _, _, _, _} = Msg, Wait) ->
+    Wait#{last := Msg}.
+
+%% Fold the property messages still in the mailbox into the wait state, in the
+%% order they were sent.
+drain_property_messages(Ref, Wait) ->
+    receive
+        {property_start, Ref, _, _, _} = Msg ->
+            drain_property_messages(Ref, note_property(Msg, Wait));
+        {property_case, Ref, _, _, _} = Msg ->
+            drain_property_messages(Ref, note_property(Msg, Wait));
+        {property_failed, Ref, _, _, _, _, _} = Msg ->
+            drain_property_messages(Ref, note_property(Msg, Wait));
+        {property_shrunk, Ref, _, _, _, _} = Msg ->
+            drain_property_messages(Ref, note_property(Msg, Wait))
+    after 0 ->
+        Wait
+    end.
+
+%% A test that ended on its own leaves its property messages behind.
+drop_property_messages(Ref) ->
+    receive
+        {property_start, Ref, _, _, _} -> drop_property_messages(Ref);
+        {property_case, Ref, _, _, _} -> drop_property_messages(Ref);
+        {property_failed, Ref, _, _, _, _, _} -> drop_property_messages(Ref);
+        {property_shrunk, Ref, _, _, _, _} -> drop_property_messages(Ref)
+    after 0 ->
+        ok
+    end.
+
+%% The timeout `fail` entry's text: the plain timeout message, led by where the
+%% property had got to when one was running.
+-spec timeout_failure_text(atom(), atom(), integer(), map()) -> binary().
+timeout_failure_text(ClassName, MethodName, LimitMs, #{property := undefined}) ->
+    timeout_message(ClassName, MethodName, LimitMs);
+timeout_failure_text(
+    ClassName, MethodName, LimitMs, #{property := #{name := Name, cases := Cases}, last := Last}
+) ->
+    Plain = timeout_message(ClassName, MethodName, LimitMs),
+    Where =
+        case Last of
+            undefined ->
+                io_lib:format("timed out before its first case (of ~b)", [Cases]);
+            {property_case, _, _, CaseNo, _Token} ->
+                io_lib:format("timed out at case ~b of ~b", [CaseNo, Cases]);
+            {property_failed, _, _, CaseNo, Token, Value, Error} ->
+                io_lib:format(
+                    "timed out while shrinking; failed at case ~b of ~b with ~ts: ~ts"
+                    "\n  replay: beamtalk test --property-replay \"~ts\"",
+                    [CaseNo, Cases, Value, Error, Token]
+                );
+            {property_shrunk, _, _, Steps, Token, Value} ->
+                io_lib:format(
+                    "timed out while shrinking; best so far after ~b steps: ~ts"
+                    "\n  replay: beamtalk test --property-replay \"~ts\"",
+                    [Steps, Value, Token]
+                )
+        end,
+    iolist_to_binary(["property ", property_name_text(Name), " ", Where, "\n", Plain]).
+
+property_name_text({Class, Selector, K}) ->
+    io_lib:format("~ts>>~ts#~b", [Class, Selector, K]).
+
+%% The structured form of the last message, for `--format json`:
+%% `property: {name, case, shrunk, token, shrinkSteps}` and the base seed.
+-spec property_info(map()) -> map().
+property_info(#{property := undefined}) ->
+    #{};
+property_info(#{property := #{name := Name} = Property, last := Last}) ->
+    Seed = application:get_env(beamtalk_stdlib, property_seed, 0),
+    Base = #{
+        name => iolist_to_binary(property_name_text(Name)),
+        baseSeed => Seed,
+        shrunk => false,
+        shrinkSteps => 0,
+        token => null,
+        'case' => null
+    },
+    #{property => property_fields(Last, Property, Base)}.
+
+property_fields({property_case, _, _, CaseNo, _Token}, _Property, Base) ->
+    Base#{'case' => CaseNo};
+property_fields({property_failed, _, _, CaseNo, Token, _, _}, _Property, Base) ->
+    Base#{'case' => CaseNo, token => Token};
+property_fields({property_shrunk, _, _, Steps, Token, _}, #{failed_case := Failed}, Base) ->
+    Base#{'case' => failed_case_json(Failed), shrunk => true, shrinkSteps => Steps, token => Token};
+property_fields(undefined, _Property, Base) ->
+    Base.
+
+failed_case_json(none) -> null;
+failed_case_json(CaseNo) -> CaseNo.
+
+-doc """
+Tell the runner a property is starting: `Cases` cases, each limited to
+`CaseLimitMs`. The runner extends this test's deadline and answers with the new
+one (`erlang:monotonic_time(millisecond)`), which the engine hands to
+shrinking. `undefined` when the test runs without a runner (a bare instance).
+""".
+-spec property_announce(term(), pos_integer(), pos_integer()) -> integer() | undefined.
+property_announce(Name, Cases, CaseLimitMs) ->
+    case get(?PD_PROPERTY_CTX) of
+        {Runner, Ref} ->
+            Runner ! {property_start, Ref, Name, Cases, CaseLimitMs},
+            receive
+                {property_deadline, Ref, Deadline} -> Deadline
+            after ?DEADLINE_REPLY_MS -> undefined
+            end;
+        undefined ->
+            undefined
+    end.
+
+-doc """
+Send the runner one progress message of the running property. `Event` is
+`{case_no, Name, CaseNo, Token}`, `{failed, Name, CaseNo, Token, Value, Error}`
+or `{shrunk, Name, Steps, Token, Value}`; a `shrunk` goes out at most once per
+100 ms. A test without a runner sends nothing.
+""".
+-spec property_progress(tuple()) -> ok.
+property_progress(Event) ->
+    case get(?PD_PROPERTY_CTX) of
+        {Runner, Ref} -> send_progress(Runner, Ref, Event);
+        undefined -> ok
+    end.
+
+send_progress(Runner, Ref, {case_no, Name, CaseNo, Token}) ->
+    Runner ! {property_case, Ref, Name, CaseNo, Token},
+    ok;
+send_progress(Runner, Ref, {failed, Name, CaseNo, Token, Value, Error}) ->
+    Runner ! {property_failed, Ref, Name, CaseNo, Token, Value, Error},
+    ok;
+send_progress(Runner, Ref, {shrunk, Name, Steps, Token, Value}) ->
+    Now = erlang:monotonic_time(millisecond),
+    case get(?PD_SHRUNK_SENT_AT) of
+        Sent when is_integer(Sent), Now - Sent < ?SHRUNK_MESSAGE_INTERVAL_MS ->
+            ok;
+        _ ->
+            put(?PD_SHRUNK_SENT_AT, Now),
+            Runner ! {property_shrunk, Ref, Name, Steps, Token, Value},
+            ok
     end.
 
 -doc """
@@ -1395,6 +1663,7 @@ failures(Results) ->
         fun
             ({fail, M, Msg}) -> {true, {M, Msg}};
             ({fail, M, Msg, _Frames}) -> {true, {M, Msg}};
+            ({fail, M, Msg, _Frames, _Extra}) -> {true, {M, Msg}};
             (_) -> false
         end,
         Results
@@ -1431,7 +1700,18 @@ structure_results(ClassName, Results, Duration) ->
             ({fail, Name, Msg}) ->
                 #{name => Name, class => ClassName, status => fail, error => Msg};
             ({fail, Name, Msg, Frames}) ->
-                #{name => Name, class => ClassName, status => fail, error => Msg, frames => Frames}
+                #{name => Name, class => ClassName, status => fail, error => Msg, frames => Frames};
+            ({fail, Name, Msg, Frames, Extra}) ->
+                maps:merge(
+                    Extra,
+                    #{
+                        name => Name,
+                        class => ClassName,
+                        status => fail,
+                        error => Msg,
+                        frames => Frames
+                    }
+                )
         end,
         Results
     ),
@@ -1530,14 +1810,52 @@ run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
         cases => Cases,
         case_limit_ms => LimitMs
     },
-    Opts =
+    Opts1 =
         case Ensure of
             nil -> Opts0;
             _ -> Opts0#{ensure => Ensure}
         end,
+    %% The runner extends this test's deadline and says what it now is, so
+    %% shrinking stops before it (BT-6453). No runner: no deadline.
+    Opts2 =
+        case property_announce(Name, Cases, LimitMs) of
+            undefined -> Opts1;
+            Deadline -> Opts1#{deadline => Deadline}
+        end,
+    Opts = Opts2#{on_event => progress_reporter(Name, Arity, LimitMs)},
     property_result(
         beamtalk_property:check(Generator, Check, Opts), Name, Cases, BaseSeed, LimitMs, Arity
     ).
+
+%% The engine's events as the runner's progress messages (decision 3). A case
+%% that is still unfinished has no replay token: its choices are not known
+%% until it ends, so `property_case` carries `none`; a failure and every
+%% accepted shrink carry the token that replays them.
+progress_reporter(Name, Arity, LimitMs) ->
+    fun
+        ({case_start, I}) ->
+            property_progress({case_no, Name, I, none});
+        ({failed, I, Evaluation}) ->
+            property_progress(
+                {failed, Name, I, evaluation_token(Name, Evaluation),
+                    evaluation_value_text(Evaluation, Arity),
+                    evaluation_failure_text(Evaluation, LimitMs)}
+            );
+        ({shrunk, Steps, Evaluation}) ->
+            property_progress(
+                {shrunk, Name, Steps, evaluation_token(Name, Evaluation),
+                    evaluation_value_text(Evaluation, Arity)}
+            )
+    end.
+
+evaluation_token(Name, #{choices := Choices}) ->
+    beamtalk_property:encode_token(Name, Choices).
+
+evaluation_value_text(Evaluation, Arity) ->
+    iolist_to_binary(shrunk_value_text(Evaluation, Arity)).
+
+evaluation_failure_text(#{outcome := {fail, Failure}}, LimitMs) ->
+    iolist_to_binary(failure_text(Failure, LimitMs)).
 
 property_result(#{result := passed}, _Name, _Cases, _Seed, _LimitMs, _Arity) ->
     nil;
