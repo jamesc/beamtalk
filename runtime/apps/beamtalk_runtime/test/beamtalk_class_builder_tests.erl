@@ -1418,6 +1418,78 @@ start_or_update_updates_unacknowledged_first_start_test_() ->
         end
     end}.
 
+%% A first start that has not returned is not on any superclass chain (BT-6484). B is
+%% defined first, with C as its superclass; C's first start then waits inside `init/1`.
+%% Every walk up B's chain stops at C as at a missing class: the class-side send
+%% (`find_class_side_method/3`), the instance-side probe (`classCanUnderstandFromName/2`)
+%% and the held-object reader (`classMethods`). Once C's start returns, the same reads see
+%% C, so nothing memoised while C was hidden outlives the acknowledgement.
+start_or_update_chain_misses_first_start_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Super = 'BT6484ChainSuper',
+        Sub = 'BT6484ChainSub',
+        Test = self(),
+        SubInfo = #{
+            superclass => Super, instance_methods => #{beta => #{arity => 0}}, class_methods => #{}
+        },
+        {ok, SubPid} = beamtalk_class_builder:start_or_update(Sub, SubInfo),
+        SubObj = beamtalk_class_object:new(Sub, SubPid),
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+                case N of
+                    Super ->
+                        Test ! {in_init, self()},
+                        receive
+                            release -> ok
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([N, X])
+            end),
+            SuperInfo = #{
+                superclass => none,
+                instance_methods => #{alpha => #{arity => 0}},
+                class_methods => #{
+                    alpha => #{block => fun(_ClassSelf) -> from_super end, arity => 1}
+                }
+            },
+            {Definer, Ref} = spawn_monitor(fun() ->
+                exit({define, beamtalk_class_builder:start_or_update(Super, SuperInfo)})
+            end),
+            First =
+                receive
+                    {in_init, P} -> P
+                after 5000 -> erlang:error(no_first_start)
+                end,
+            %% C's row is published, its start has not returned: B's chain ends at C.
+            ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_owner(Super)),
+            ?assertBtError(
+                does_not_understand, beamtalk_message_dispatch:send(SubObj, alpha, [])
+            ),
+            ?assertNot(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Sub, alpha)),
+            ?assertEqual([beta], lists:sort(beamtalk_behaviour_intrinsics:classMethods(SubObj))),
+            First ! release,
+            ?assertEqual(
+                {ok, First},
+                receive
+                    {'DOWN', Ref, process, Definer, {define, A}} -> A
+                after 5000 -> erlang:error(no_define_answer)
+                end
+            ),
+            %% Acknowledged: the same reads now see C.
+            ?assertEqual(from_super, beamtalk_message_dispatch:send(SubObj, alpha, [])),
+            ?assert(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Sub, alpha)),
+            ?assertEqual(
+                [alpha, beta], lists:sort(beamtalk_behaviour_intrinsics:classMethods(SubObj))
+            ),
+            teardown([Sub, Super])
+        after
+            meck:unload(beamtalk_class_publish)
+        end
+    end}.
+
 %% The first `Kills` class processes to reach `register_xref/2` (which `init/1` calls
 %% after the metadata row is published) are killed there.
 kill_after_row(Kills) ->

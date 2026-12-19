@@ -840,7 +840,9 @@ A class's first start (`beamtalk_object_class:start/2`) registers the name befor
 `{ok, Pid}` to the starter, the define is not linearized, and a kill inside `init/1`
 makes `beamtalk_class_builder:start_or_update/2` start the class again. So a reader
 treats that class as missing (`beamtalk_class_registry:ensure_class/1`, the `named_*`
-readers of `beamtalk_object_class_read`), the same order as read-then-define.
+readers of `beamtalk_object_class_read`), the same order as read-then-define. So do
+the chain walks of a send: an unacknowledged ancestor ends the walk as a missing one does
+(`beamtalk_class_dispatch:find_class_side_method/3`, `beamtalk_dispatch:probe_class/2`).
 """.
 -spec is_acknowledged(class_name()) -> boolean().
 is_acknowledged(Name) ->
@@ -852,7 +854,9 @@ of a first start calls this once `start/2` has had `{ok, Owner}` back; a writer 
 reached the class process (`beamtalk_object_class:update_class/2`) calls it too, since
 the class's `init/1` has then returned. One atomic `ets:select_replace/2` on the row's
 owner, so a row another process has published since is never marked. The mark is never
-cleared: a restart's row is born acknowledged (`publish/3`).
+cleared: a restart's row is born acknowledged (`publish/3`). Setting it invalidates the
+class's derived facts, as a row write does: the chain walks of dispatch skip an
+unacknowledged class, and their memoised verdicts must not outlive the flip.
 """.
 -spec acknowledge(class_name(), pid()) -> ok.
 acknowledge(Name, Owner) when is_pid(Owner) ->
@@ -869,9 +873,14 @@ acknowledge(Name, Owner) when is_pid(Owner) ->
         setelement(#class_metadata.owner, setelement(#class_metadata.name, Head, Name), Owner),
         true
     ),
-    try
-        _ = ets:select_replace(?TABLE, [{Head, [], [{Body}]}]),
-        ok
+    try ets:select_replace(?TABLE, [{Head, [], [{Body}]}]) of
+        0 ->
+            ok;
+        _ ->
+            %% Visibility is a fact the derived cache and the static call keys are
+            %% built from (the chain walks skip an unacknowledged class), so the flip
+            %% invalidates like any row write.
+            invalidate_derived({class, Name})
     catch
         error:badarg -> ok
     end.
