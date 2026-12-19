@@ -728,24 +728,36 @@ classIncludesSelector(Self, Selector) ->
 %% in and has no source, so the answer is the row minus runtime funs. Instance
 %% side: there is no meta to narrow by, so every selector the row lists counts,
 %% ClassBuilder runtime funs included.
+%%
+%% Reads by the class object's name, as `classIncludesSelector/2` does (BT-6443): a class
+%% that is gone answers `false` and the call never exits `noproc`. The refactor
+%% operations resolve the class first (`beamtalk_class_refactor:removal_target/1`), so a
+%% gone class raises `class_not_found` before this is asked.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
-compiled_includes_selector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
-    lists:member(Selector, row_fact(class_selectors, ClassPid)) andalso
-        case meta_for_module(beamtalk_object_class:module_name_safe(ClassPid)) of
+compiled_includes_selector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
+    ClassName = beamtalk_class_object:name(Self),
+    lists:member(Selector, named_fact(class_selectors, ClassName)) andalso
+        case meta_for_module(module_name_by_name(ClassName)) of
             {ok, Meta} ->
                 maps:is_key(Selector, maps:get(class_method_info, Meta, #{}));
             not_available ->
-                not beamtalk_refactor_support:has_runtime_class_fun(
-                    beamtalk_object_class_read:class_name_safe(ClassPid), Selector
-                )
+                not beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector)
         end;
 compiled_includes_selector(Self, Selector) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    lists:member(Selector, row_fact(instance_selectors, ClassPid)) andalso
-        case meta_for_module(beamtalk_object_class:module_name_safe(ClassPid)) of
+    ClassName = beamtalk_class_object:name(Self),
+    lists:member(Selector, named_fact(instance_selectors, ClassName)) andalso
+        case meta_for_module(module_name_by_name(ClassName)) of
             {ok, Meta} -> maps:is_key(Selector, maps:get(method_info, Meta));
             not_available -> true
         end.
+
+%% The module of the class named `ClassName`, read by name (BT-6443), like `named_fact/2`.
+-spec module_name_by_name(atom()) -> atom() | undefined.
+module_name_by_name(ClassName) ->
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined -> undefined;
+        ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
+    end.
 
 -doc """
 Return the names of fields declared in this class (not inherited).
@@ -1361,16 +1373,7 @@ remove_from_system_locked(ClassName, Author) ->
             %% The class exists but is not restarted again (BT-6254).
             beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
         {error, _} ->
-            Error0 = beamtalk_error:new(class_not_found, ClassName),
-            Error1 = beamtalk_error:with_message(
-                Error0,
-                iolist_to_binary([
-                    <<"Class not found: '">>,
-                    atom_to_binary(ClassName, utf8),
-                    <<"'">>
-                ])
-            ),
-            beamtalk_error:raise(Error1);
+            beamtalk_refactor_support:raise_class_not_found(ClassName);
         {ok, ClassPid} ->
             ok = beamtalk_refactor_support:require_class_responsive(
                 ClassPid, ClassName, removeFromSystem
