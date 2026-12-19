@@ -32,6 +32,10 @@ class_object_read_test_() ->
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
         {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
+        {"a row is answered while ensure_class cannot reach the class", fun marked_for_removal/0},
+        {"compiled_includes_selector survives a crash", fun compiled_includes_after_crash/0},
+        {"classAllSuperclasses survives a crash", fun supers_after_crash/0},
+        {"classAllSubclasses survives a crash", fun subs_after_crash/0},
         {"a metaclass object answers by name too", fun metaclass_removed/0}
     ]}.
 
@@ -100,6 +104,68 @@ ancestor_removed() ->
     ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
     remove(?PARENT),
     ?assertEqual([beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
+    clear().
+
+%% BT-6468: `ensure_class/1` answers `undefined` for a live class that holds no registered
+%% name (a rename or reload in flight, `unregistered_alive`), yet its row is there: the
+%% read answers the row, not `[]` / `false`.
+marked_for_removal() ->
+    Obj = fresh([alpha, beta]),
+    Pid = beamtalk_class_object:pid(Obj),
+    RegName = beamtalk_class_registry:registry_name(?NAME),
+    true = erlang:unregister(RegName),
+    try
+        ?assertEqual(undefined, beamtalk_class_registry:ensure_class(?NAME)),
+        assert_selectors_alpha_beta(Obj)
+    after
+        true = erlang:register(RegName, Pid)
+    end,
+    clear().
+
+assert_selectors_alpha_beta(Obj) ->
+    ?assertEqual([alpha, beta], lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))),
+    ?assert(beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, alpha)),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)).
+
+compiled_includes_after_crash() ->
+    Obj = fresh([alpha]),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    crash_until_gone(Obj),
+    ?assertNot(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    define([alpha]),
+    ?assert(beamtalk_behaviour_intrinsics:compiled_includes_selector(Obj, alpha)),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    remove(),
+    ?assertNot(beamtalk_behaviour_intrinsics:compiled_includes_selector(Meta, alpha)),
+    clear().
+
+supers_after_crash() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
+    ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
+    crash_until_gone(Obj),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta))),
+    ok = define(?NAME, ?PARENT, [beta]),
+    ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
+    clear().
+
+subs_after_crash() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Parent = beamtalk_class_object:new(?PARENT, beamtalk_class_registry:whereis_class(?PARENT)),
+    Child = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Names = fun(L) -> [beamtalk_class_object:name(O) || O <- L] end,
+    ?assertEqual([?NAME], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
+    crash_until_gone(Child),
+    %% A held object of a class that is gone reads its (empty) subclass set.
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Child))),
+    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Parent))),
     clear().
 
 assert_empty(Obj) ->
