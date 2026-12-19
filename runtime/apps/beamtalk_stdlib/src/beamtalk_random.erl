@@ -31,6 +31,8 @@ Wraps Erlang's `rand` module. Default algorithm is `exsss` (Xorshift116**).
 |----------------------|-------------------------------------|
 | `next`               | Random float, pure on instance state|
 | `nextInteger:`        | Random integer, pure on instance state|
+| `nextAdvancing`      | `{Float, NextRandom}` — advancing stream |
+| `nextIntegerAdvancing:` | `{Integer, NextRandom}` — advancing stream |
 
 ## FFI Shims
 
@@ -39,7 +41,8 @@ keyword of the Beamtalk selector (stripping the trailing colon). The class-side
 shims (`nextInteger/1`, `seed/1`) bridge the gap so that
 `Random nextInteger: max` dispatches to the canonical `nextInteger/1`
 implementation. The instance-side `next`/`nextInteger:` selectors delegate
-directly to `next/1` / `nextInteger/2` (ADR 0101).
+directly to `next/1` / `nextInteger/2` (ADR 0101), and the advancing forms to
+`nextAdvancing/1` / `nextIntegerAdvancing/2`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
@@ -50,6 +53,7 @@ directly to `next/1` / `nextInteger/2` (ADR 0101).
 %% `rng nextInteger: n` → `nextInteger/2`. They coexist with the arity-0/1
 %% class-side `next/0` / `nextInteger/1` (arity disambiguates).
 -export([next/1, nextInteger/2]).
+-export([nextAdvancing/1, nextIntegerAdvancing/2]).
 -export(['atRandom'/1]).
 
 -type t() :: #{?BT_CLASS_TAG_KEY := 'Random', atom() => term()}.
@@ -128,6 +132,33 @@ nextInteger(#{state := _}, Max) when is_integer(Max) ->
     );
 nextInteger(#{state := _}, _) ->
     beamtalk_error:raise_type_error('Random', 'nextInteger:', <<"Argument must be an Integer">>).
+
+-doc """
+Return `{Float, NextRandom}` — the float for this instance state together
+with a new Random holding the advanced generator state. Same convention as
+`Queue dequeue` (`{Value, NewQueue}`); the receiver is unchanged.
+""".
+-spec nextAdvancing(t()) -> {float(), t()}.
+nextAdvancing(#{state := State0} = Rng) ->
+    {Value, State1} = rand:uniform_s(State0),
+    {Value, Rng#{state := State1}}.
+
+-doc """
+Return `{Integer, NextRandom}` — an integer between 1 and Max for this
+instance state together with a new Random holding the advanced state.
+""".
+-spec nextIntegerAdvancing(t(), integer()) -> {integer(), t()}.
+nextIntegerAdvancing(#{state := State0} = Rng, Max) when is_integer(Max), Max > 0 ->
+    {Value, State1} = rand:uniform_s(Max, State0),
+    {Value, Rng#{state := State1}};
+nextIntegerAdvancing(#{state := _}, Max) when is_integer(Max) ->
+    beamtalk_error:raise_type_error(
+        'Random', 'nextIntegerAdvancing:', <<"Argument must be a positive Integer">>
+    );
+nextIntegerAdvancing(#{state := _}, _) ->
+    beamtalk_error:raise_type_error(
+        'Random', 'nextIntegerAdvancing:', <<"Argument must be an Integer">>
+    ).
 
 %%% ============================================================================
 %%% Collection Integration

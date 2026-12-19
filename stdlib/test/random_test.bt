@@ -63,6 +63,36 @@ TestCase subclass: RandomTest
     g := Random seed: 42
     self assert: (g next) =:= g next
 
+  testAdvancingStreamReproduces =>
+    // Same seed, same advancing stream across runs
+    a1 := (Random seed: 42) nextAdvancing
+    a2 := (a1 at: 2) nextAdvancing
+    a3 := (a2 at: 2) nextIntegerAdvancing: 1000
+    b1 := (Random seed: 42) nextAdvancing
+    b2 := (b1 at: 2) nextAdvancing
+    b3 := (b2 at: 2) nextIntegerAdvancing: 1000
+    self assert: (a1 at: 1) equals: (b1 at: 1)
+    self assert: (a2 at: 1) equals: (b2 at: 1)
+    self assert: (a3 at: 1) equals: (b3 at: 1)
+    // The stream actually advances
+    r1 := (Random seed: 42) nextAdvancing
+    r2 := (r1 at: 2) nextAdvancing
+    self assert: ((r1 at: 1) /= (r2 at: 1))
+    // Receiver is unchanged and the legacy form still repeats
+    g := Random seed: 42
+    g nextAdvancing
+    self assert: (g next) =:= g next
+    // First advancing value matches the non-advancing form
+    self assert: ((g nextAdvancing) at: 1) equals: g next
+    self assert: ((g nextIntegerAdvancing: 50) at: 1) equals: (g nextInteger: 50)
+
+  testAdvancingErrors =>
+    rng := Random seed: 1
+    self should: [rng nextIntegerAdvancing: 0] raise: #type_error
+    self should: [rng nextIntegerAdvancing: -1] raise: #type_error
+    @expect type
+    self should: [rng nextIntegerAdvancing: "x"] raise: #type_error
+
   testCollectionIntegrationAtrandom =>
     // List atRandom returns an element from the list
     self assert: #(10, 20, 30) atRandom class equals: Integer
