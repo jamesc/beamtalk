@@ -199,6 +199,22 @@ define_revives_a_down_class_test_() ->
         ?assertEqual(ok, recover(Name))
     end).
 
+%% A define that fails has had no effect (BT-6438): refused by the ABI gate before any
+%% process starts, it leaves the class down, with its restart history.
+failed_define_leaves_a_down_class_down_test_() ->
+    down_case(fun() ->
+        Name = 'BT0162RegA',
+        ok = define(Name, [alpha]),
+        ok = exhaust(Name),
+        Bad = (info(Name, [beta]))#{meta => #{class => Name, module_abi => -1}},
+        ?assertMatch(
+            {error, start, #beamtalk_error{kind = abi_mismatch}},
+            beamtalk_class_builder:start_or_update(Name, Bad)
+        ),
+        ?assertEqual(down, recover(Name)),
+        ?assertNotEqual(ok, beamtalk_class_restart_limit:check(Name))
+    end).
+
 remove_clears_the_history_of_a_down_class_test_() ->
     down_case(fun() ->
         Name = 'BT0162RegA',
@@ -413,8 +429,12 @@ next_state_up(S = #{classes := C, stale := St}, _R, {call, _, redefine, [N, Sels
         #{N := _} -> S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
         _ -> S
     end;
-next_state_up(S = #{classes := C, stale := St, handles := Hs}, _R, {call, _, remove, [N]}) ->
+next_state_up(
+    S = #{classes := C, stale := St, handles := Hs, kills := K}, _R, {call, _, remove, [N]}
+) ->
+    %% A removal forgets the restart history, whether the class was up or down.
     S#{
+        kills := maps:remove(N, K),
         classes := maps:remove(N, C),
         stale := maps:remove(N, St),
         handles := Hs
