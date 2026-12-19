@@ -1400,10 +1400,14 @@ edit lock): the removal runs again on the revived class (BT-6493), whether the d
 registered it before the teardown (`{alive, _}`) or after it, before the module was
 unloaded (the check after the unload). The check is the last step before the announcement,
 so the pass that announces is the one that saw no class. A define whose registration lands
-after that check, and after the announcement began, is a define after the removal and
-stays: it is not undone. A removal that finds nothing to remove because another teardown
-removed the registration after `recover_class/1` raises `class_not_found` and announces
-nothing: that teardown announced `ClassRemoved`, so it is announced once per removed class.
+after that check is not undone: its class process stays. Accepted (BT-6493): the purge
+and the announcement are keyed by name, so that class's derived facts (xref, workspace
+class sources) are purged and `ClassRemoved` is announced for it; the next define restores
+the facts. A removal that finds nothing to remove because another teardown removed the
+registration after `recover_class/1` raises `class_not_found` and announces nothing: that
+teardown announced `ClassRemoved`, so it is announced once per removed class. That teardown
+does not unload the BEAM module, so a class built from a module (not a module-less
+`ClassBuilder` class, the one the racing teardown serves) can leave it loaded then.
 """.
 -spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
