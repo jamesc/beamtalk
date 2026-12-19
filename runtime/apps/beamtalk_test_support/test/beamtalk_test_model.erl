@@ -26,6 +26,8 @@ includes no PropEr header. Two optional callbacks:
   (`beamtalk_test_log:quietly/1` per case, decision 2). It wraps the commands
   only, after `reset/0`, so it covers every command of a parallel case and never
   overlaps another case.
+- `real_time_order/0` returns `true` to make the parallel property check
+  real-time order as well (BT-6436, see below).
 - `pull_request_enabled/0` returns `true` once the model's sequential property
   may run on a pull request (stage 1, phase 3 adds it). Without it, `check/2`
   skips and says so.
@@ -46,6 +48,22 @@ nothing), and the shrunk case overwrites the file.
 prints the seed first, and runs the sequential and the parallel property for
 that many cases each.
 
+## Real-time order (opt-in, BT-6436)
+
+PropEr's parallel check (`proper_statem:run_parallel_commands/3`) records only
+`{Cmd, Result}` per branch and accepts any interleaving that keeps each branch's
+order and satisfies the postconditions. That is serializability: it ignores that an
+operation which had *returned* before another was *called* must come first. A model
+that exports `real_time_order/0` returning `true` runs its parallel cases through
+`run_parallel/2,3` instead: each command records a monotonic call time and return
+time, and a case passes only if some interleaving explains the results **and** puts
+no operation after one that had not yet been called when it returned. The search is
+a depth-first search over the branches with memoised dead ends. A failure is
+`no_real_time_order` when a plain interleaving exists and `no_possible_interleaving`
+when none does. The recorded times are wider than the true interval (taken just
+outside the call), so an overlap is never reported as an order: the check can miss a
+violation, it cannot invent one.
+
 ## Counterexample file
 
 Saved to `_build/test/model-failures/<Module>-<Kind>-<Tag>.term` in
@@ -57,6 +75,8 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 
 %% Runs
 -export([check/2, check/3, soak/3, generate/2]).
+%% Parallel runs with the real-time check
+-export([run_parallel/2, run_parallel/3, await_return/1]).
 %% Seeds (the guard test pins them)
 -export([seed/1, case_size/1, seeds/0, failure_file/3]).
 %% Generator wrappers: a model module calls these, never PropEr.
@@ -84,7 +104,11 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
     resize/2
 ]).
 
--export_type([kind/0, opts/0, seed/0]).
+-export_type([kind/0, opts/0, seed/0, timing/0]).
+
+-type timing() :: [
+    {VarNumber :: pos_integer(), Branch :: pos_integer(), Call :: integer(), Return :: integer()}
+].
 
 -type kind() :: sequential | parallel.
 -type seed() :: {non_neg_integer(), non_neg_integer(), non_neg_integer()}.
@@ -103,6 +127,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 %% The soak step has its own, shorter timeout in the workflow; this only stops EUnit's 5 s.
 -define(SOAK_TIMEOUT_S, 3600).
 -define(FIRST_FAILURE, {?MODULE, first_failure}).
+-define(RETURNS, beamtalk_test_model_returns).
 -define(CASES_ENV, "BT_MODEL_CASES").
 -define(SEED_ENV, "BT_MODEL_SEED").
 
@@ -478,8 +503,10 @@ soak_property(Kind, Module, Cases, Seed) ->
                 shrunk => true,
                 result => failed
             },
-            Saved = save(#{}, Info, Counterexample),
+            Timing = erlang:get({?MODULE, timing, Counterexample}),
+            Saved = save(#{}, Info#{timing => Timing}, Counterexample),
             report(Info#{file => Saved}, Counterexample),
+            report_timing(Timing),
             report_first_failure(erlang:get(?FIRST_FAILURE)),
             erlang:error({model_failure, Module, Kind, Info#{file => Saved}});
         Other ->
@@ -501,12 +528,9 @@ soak_prop(parallel, Module, Counter) ->
     proper:forall(
         proper_statem:parallel_commands(Module),
         fun(Testcase) ->
-            reset(Module),
-            {Seq, Par, Result} =
-                around_case(Module, fun() ->
-                    proper_statem:run_parallel_commands(Module, Testcase)
-                end),
-            remember_failure(Result, {Seq, Par}),
+            {Result, #{history := History, timing := Timing}} = run_parallel(Module, Testcase),
+            _ = [remember_timing(Testcase, Timing) || Result =/= ok],
+            remember_failure(Result, {History, Timing}),
             note(Counter, Result =:= ok),
             Result =:= ok
         end
@@ -523,6 +547,14 @@ remember_failure(Result, History) ->
         _ -> ok
     end.
 
+%% Timing of every failing parallel run, by case: the shrunk counterexample is one of them,
+%% and its timestamps go in the saved file.
+remember_timing(_Testcase, []) ->
+    ok;
+remember_timing(Testcase, Timing) ->
+    erlang:put({?MODULE, timing, Testcase}, Timing),
+    ok.
+
 tail(History) when is_list(History) ->
     lists:nthtail(max(0, length(History) - 3), History);
 tail(History) ->
@@ -536,6 +568,247 @@ note(Counter, Passed) ->
     end.
 
 %%% ---------------------------------------------------------------------
+%%% Parallel runs and the real-time check (BT-6436)
+%%% ---------------------------------------------------------------------
+
+-doc "`run_parallel(Module, Testcase, #{})`.".
+-spec run_parallel(module(), term()) -> {term(), map()}.
+run_parallel(Module, Testcase) -> run_parallel(Module, Testcase, #{}).
+
+-doc """
+Run one `proper_statem:parallel_commands/1` test case after `reset/0`, inside
+`around_case/1`. Returns `{Result, #{history => _, timing => _}}`.
+
+With the real-time check on (`real_time => true`, default `Module:real_time_order/0`,
+else off) each branch command records its call and return time (see the module
+documentation), `Result` is `ok`, `no_real_time_order`, `no_possible_interleaving` or
+a prefix failure, and `timing` lists `{VarNumber, Branch, CallNs, ReturnNs}`. Off, it is
+PropEr's own parallel check and `timing` is `[]`.
+""".
+-spec run_parallel(module(), term(), #{real_time => boolean()}) -> {term(), map()}.
+run_parallel(Module, Testcase, Opts) ->
+    reset(Module),
+    RealTime = maps:get(real_time, Opts, real_time_enabled(Module)),
+    around_case(Module, fun() ->
+        case RealTime of
+            true ->
+                run_timed(Module, Testcase);
+            false ->
+                {Seq, Par, Result} = proper_statem:run_parallel_commands(Module, Testcase),
+                {Result, #{history => {Seq, Par}, timing => []}}
+        end
+    end).
+
+real_time_enabled(Module) ->
+    _ = code:ensure_loaded(Module),
+    erlang:function_exported(Module, real_time_order, 0) andalso
+        Module:real_time_order() =:= true.
+
+-doc """
+Block until the parallel command that binds `{var, VarNumber}` has returned, i.e. its
+return time is recorded. For the self-test fakes (a command that must start strictly
+after another has returned); outside a `real_time` run there is nothing to wait for and it returns at once.
+""".
+-spec await_return(pos_integer()) -> ok.
+await_return(VarNumber) ->
+    case ets:whereis(?RETURNS) of
+        undefined ->
+            ok;
+        Tab ->
+            beamtalk_test_wait:until(fun() -> ets:member(Tab, VarNumber) end),
+            ok
+    end.
+
+%% Same shape as `proper_statem:run_parallel_commands/3`: the prefix, then one process per
+%% branch, then a search for an order that explains the results.
+run_timed(Module, {Sequential, Branches}) ->
+    case proper_statem:run_commands(Module, Sequential) of
+        {SeqHistory, State, ok} ->
+            Env = seq_env(Sequential, SeqHistory),
+            %% One parallel run at a time per node (the soak runs its cases in turn).
+            Tab = ets:new(?RETURNS, [public, set, named_table]),
+            try
+                Runs = pmap_timed(Branches, Env, Tab),
+                {Result, Timing} = judge(Module, State, Env, Runs),
+                {Result, #{
+                    history => {SeqHistory, [[{C, R} || {C, R, _, _} <- B] || B <- Runs]},
+                    timing => Timing
+                }}
+            after
+                ets:delete(Tab)
+            end;
+        {SeqHistory, _State, Failure} ->
+            {Failure, #{history => {SeqHistory, []}, timing => []}}
+    end.
+
+%% The variables the prefix bound, as `run_commands` threads them.
+seq_env(Commands, History) ->
+    Sets = [N || {set, {var, N}, _} <- Commands],
+    lists:reverse(lists:zip(Sets, [R || {_State, R} <- History])).
+
+pmap_timed(Branches, Env, Tab) ->
+    Parent = self(),
+    Pids = [spawn_branch(Parent, Cmds, Env, Tab) || Cmds <- Branches],
+    [await_run(Pid, Pids) || Pid <- Pids].
+
+%% As PropEr's `spawn_link_cp` does, scan done per branch in the parent before the spawn
+%% and all: a branch starts with the parent's `$`-keys in its process dictionary (the runtime
+%% reads some) and its own random state. Same start-up gap between branches as PropEr's own
+%% runner, so the schedule the model sees does not change, only what is recorded and checked.
+spawn_branch(Parent, Cmds, Env, Tab) ->
+    Inherited = [
+        KV
+     || {K, _} = KV <- erlang:get(),
+        is_atom(K),
+        re:run(atom_to_list(K), ["^[$]"], [{capture, none}]) =:= match
+    ],
+    spawn_link(fun() ->
+        lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Inherited),
+        proper_arith:rand_reseed(),
+        Outcome =
+            try
+                {ok, execute_timed(Cmds, Env, Tab)}
+            catch
+                Class:Reason:Stack -> {'EXIT', {{Class, Reason}, Stack}}
+            end,
+        Parent ! {self(), Outcome}
+    end).
+
+await_run(Pid, Pids) ->
+    receive
+        {Pid, {ok, Run}} ->
+            Run;
+        {Pid, {'EXIT', _} = Err} ->
+            %% Unlink first: a killed branch would take this process down with it.
+            _ = [(unlink(P) andalso exit(P, kill)) || P <- Pids, P =/= Pid],
+            erlang:error(Err)
+    end.
+
+%% `{Cmd, Result, Call, Return}`, monotonic nanoseconds. Taken just outside the call, so the
+%% recorded interval contains the true one.
+execute_timed([], _Env, _Tab) ->
+    [];
+execute_timed([{set, {var, N}, {call, M, F, A}} = Cmd | Rest], Env, Tab) ->
+    M2 = proper_symb:eval(Env, M),
+    F2 = proper_symb:eval(Env, F),
+    A2 = proper_symb:eval(Env, A),
+    T0 = erlang:monotonic_time(nanosecond),
+    Res = apply(M2, F2, A2),
+    T1 = erlang:monotonic_time(nanosecond),
+    ets:insert(Tab, {N, T1}),
+    [{Cmd, Res, T0, T1} | execute_timed(Rest, [{N, Res} | Env], Tab)].
+
+judge(Module, State, Env, Runs) ->
+    Branches = [
+        [
+            #{n => N, call => Cmd, res => Res, t0 => T0, t1 => T1}
+         || {{set, {var, N}, _} = Cmd, Res, T0, T1} <- Run
+        ]
+     || Run <- Runs
+    ],
+    Timing = timing(Branches),
+    Result =
+        case linearize(Module, State, Env, Branches, true) of
+            true ->
+                ok;
+            false ->
+                case linearize(Module, State, Env, Branches, false) of
+                    true -> no_real_time_order;
+                    false -> no_possible_interleaving
+                end
+        end,
+    {Result, Timing}.
+
+timing(Branches) ->
+    case [T0 || B <- Branches, #{t0 := T0} <- B] of
+        [] ->
+            [];
+        Calls ->
+            Base = lists:min(Calls),
+            [
+                {N, I, T0 - Base, T1 - Base}
+             || {I, B} <- lists:zip(lists:seq(1, length(Branches)), Branches),
+                #{n := N, t0 := T0, t1 := T1} <- B
+            ]
+    end.
+
+%% Does some order of all operations satisfy the postconditions, keep every branch's order
+%% and (with `RealTime`) never put an operation before one that had already returned when
+%% it was called? Depth first, with the dead ends `{remaining, state}` remembered.
+linearize(Module, State, Env, Branches, RealTime) ->
+    {Found, _Dead} = search(Module, State, Env, Branches, RealTime, #{}),
+    Found.
+
+search(_Module, _State, _Env, Branches, _RealTime, Dead) when
+    Branches =:= []
+->
+    {true, Dead};
+search(Module, State, Env, Branches, RealTime, Dead) ->
+    case lists:all(fun(B) -> B =:= [] end, Branches) of
+        true ->
+            {true, Dead};
+        false ->
+            Key = {[length(B) || B <- Branches], State},
+            case maps:is_key(Key, Dead) of
+                true -> {false, Dead};
+                false -> try_heads(Module, State, Env, Branches, RealTime, Dead, Key, 1)
+            end
+    end.
+
+try_heads(_Module, _State, _Env, Branches, _RealTime, Dead, Key, I) when I > length(Branches) ->
+    {false, Dead#{Key => true}};
+try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I) ->
+    case lists:nth(I, Branches) of
+        [] ->
+            try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I + 1);
+        [Op | Rest] ->
+            case RealTime andalso returned_before(Op, Branches) of
+                true ->
+                    try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I + 1);
+                false ->
+                    case apply_op(Module, State, Env, Op) of
+                        {ok, State2, Env2} ->
+                            Branches2 = replace_nth(I, Rest, Branches),
+                            case search(Module, State2, Env2, Branches2, RealTime, Dead) of
+                                {true, _} = Done ->
+                                    Done;
+                                {false, Dead2} ->
+                                    try_heads(
+                                        Module, State, Env, Branches, RealTime, Dead2, Key, I + 1
+                                    )
+                            end;
+                        error ->
+                            try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I + 1)
+                    end
+            end
+    end.
+
+%% Another branch's next operation returned before this one was called, so it goes first.
+%% (A later operation of that branch returned later still, so the head is enough.)
+returned_before(#{t0 := T0, n := N}, Branches) ->
+    lists:any(
+        fun
+            ([#{n := M, t1 := T1} | _]) -> M =/= N andalso T1 < T0;
+            ([]) -> false
+        end,
+        Branches
+    ).
+
+apply_op(Module, State, Env, #{n := N, call := {set, _, {call, M, F, A}}, res := Res}) ->
+    Call = {call, proper_symb:eval(Env, M), proper_symb:eval(Env, F), proper_symb:eval(Env, A)},
+    case Module:postcondition(State, Call, Res) of
+        true ->
+            Env2 = [{N, Res} | Env],
+            {ok, proper_symb:eval(Env2, Module:next_state(State, Res, Call)), Env2};
+        false ->
+            error
+    end.
+
+replace_nth(I, New, List) ->
+    {Before, [_ | After]} = lists:split(I - 1, List),
+    Before ++ [New | After].
+
+%%% ---------------------------------------------------------------------
 %%% Counterexample file
 %%% ---------------------------------------------------------------------
 
@@ -544,17 +817,17 @@ save(Opts, Info, Commands) ->
     Dir = maps:get(failure_dir, Opts, failure_dir()),
     File = file_in(Dir, maps:get(module, Info), maps:get(kind, Info), maps:get(tag, Info)),
     ok = filelib:ensure_path(Dir),
-    Terms = [
-        {module, maps:get(module, Info)},
-        {kind, maps:get(kind, Info)},
-        {seed, maps:get(seed, Info)},
-        {size, maps:get(size, Info)},
-        {cases, maps:get(cases, Info)},
-        {case_index, maps:get(case_index, Info)},
-        {shrunk, maps:get(shrunk, Info)},
-        {result, maps:get(result, Info)},
-        {commands, Commands}
-    ],
+    Terms =
+        [
+            {module, maps:get(module, Info)},
+            {kind, maps:get(kind, Info)},
+            {seed, maps:get(seed, Info)},
+            {size, maps:get(size, Info)},
+            {cases, maps:get(cases, Info)},
+            {case_index, maps:get(case_index, Info)},
+            {shrunk, maps:get(shrunk, Info)},
+            {result, maps:get(result, Info)}
+        ] ++ timing_terms(maps:get(timing, Info, undefined)) ++ [{commands, Commands}],
     Text = [io_lib:format("~0tp.~n", [Term]) || Term <- Terms],
     ok = file:write_file(File, unicode:characters_to_binary(Text)),
     File.
@@ -574,6 +847,18 @@ failure_dir() ->
         {error, _} -> filename:join(["_build", "test", "model-failures"]);
         LibDir -> filename:join([filename:dirname(filename:dirname(LibDir)), "model-failures"])
     end.
+
+%% `{real_time, [{Var, Branch, CallNs, ReturnNs}]}`: nanoseconds from the first call of the
+%% run, so a reader sees which command returned before which was called.
+timing_terms(Timing) when is_list(Timing), Timing =/= [] -> [{real_time, Timing}];
+timing_terms(_) -> [].
+
+report_timing(Timing) when is_list(Timing), Timing =/= [] ->
+    io:format("  real-time order of the failing run {var, branch, call_ns, return_ns}:~n~tp~n", [
+        Timing
+    ]);
+report_timing(_) ->
+    ok.
 
 report_first_failure(undefined) ->
     ok;
