@@ -28,7 +28,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `remove/1` | the runtime's removal order: `beamtalk_class_monitor:unwatch/1`, then a stop of the class process |
 | `kill/1` | `beamtalk_test_proc:kill_and_wait/1` on the class process; the pull-request form then waits until the class is live again or its row is gone |
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
-| `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which holds a pid: resolve, then use, with a kill allowed between the two (finding 6 of the ADR evidence) |
+| `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
 
 ## Forms
 
@@ -180,12 +180,6 @@ around_case(Fun) ->
 
 backed(Name) -> maps:is_key(Name, ?MODS).
 
-killed_status(Name) ->
-    case backed(Name) of
-        true -> crashed;
-        false -> lost
-    end.
-
 %% A module-backed class takes its selectors from its module (`update_class/2` and
 %% `start/2` read `__beamtalk_meta/0`, not the `instance_methods` of the `ClassInfo`),
 %% so a definition does not change them. Phase 0 measured this (ADR 0162 evidence).
@@ -229,19 +223,10 @@ command(#{handles := Handles}) ->
 
 precondition(#{kills := Kills}, {call, _, kill, [N]}) ->
     maps:get(N, Kills, 0) < ?MAX_KILLS;
-%% EXCLUDED, contract undecided (BT-6432): a read through a class object whose process
-%% crashed and whose class was then removed (the status `lost`). The answer depends on
-%% whether the pid's reverse index entry has been purged yet: the current row, `[]`, or
-%% an exit `noproc`. Only handles with a decided answer are generated.
-precondition(#{handles := Handles, classes := C}, {call, _, F, [H | _]}) when
+precondition(#{handles := Handles}, {call, _, F, [H | _]}) when
     F =:= class_methods; F =:= class_local_methods; F =:= class_includes
 ->
-    case lists:keyfind(H, 1, Handles) of
-        {H, N, live} -> maps:is_key(N, C);
-        {H, N, crashed} -> maps:is_key(N, C);
-        {H, _, removed} -> true;
-        _ -> false
-    end;
+    lists:keymember(H, 1, Handles);
 precondition(_, _) ->
     true.
 
@@ -256,28 +241,14 @@ next_state(S = #{classes := C, stale := St, handles := Hs}, _R, {call, _, remove
     S#{
         classes := maps:remove(N, C),
         stale := maps:remove(N, St),
-        handles := [
-            case {HN, Status} of
-                {N, live} -> {H, HN, removed};
-                {N, crashed} -> {H, HN, lost};
-                _ -> Handle
-            end
-         || Handle = {H, HN, Status} <- Hs
-        ]
+        handles := Hs
     };
 next_state(S = #{classes := C, kills := K, stale := St, handles := Hs}, _R, {call, _, kill, [N]}) ->
     case C of
         #{N := Before} ->
-            %% A backed class restarts from its module, and a handle to the crashed pid
-            %% still reads that class's row. An unbacked class is removed by the monitor.
-            Hs1 = [
-                case {HN, Status} of
-                    {N, live} -> {H, HN, killed_status(N)};
-                    {N, crashed} -> {H, HN, killed_status(N)};
-                    _ -> Handle
-                end
-             || Handle = {H, HN, Status} <- Hs
-            ],
+            %% A class object stands for its name (BT-6432), so a kill changes no
+            %% handle: it reads whichever class holds the name now.
+            Hs1 = Hs,
             %% The killed incarnation's row stays readable by a held class object
             %% until the restart replaces it (the nightly form).
             S1 = S#{
@@ -333,25 +304,23 @@ postcondition(S, {call, _, class_local_methods, [H]}, R) ->
 postcondition(S, {call, _, class_includes, [H, Sel]}, R) ->
     held(S, H, fun(Sels) -> {ok, lists:member(Sel, Sels)} end, R, row).
 
-%% A reader that holds a class object holds a pid. For a pid whose class was removed
-%% deliberately (`removed`), the reverse index is purged and the read exits `noproc`,
-%% which `read_published/3` documents (finding 6 of the evidence: a contract gap, not a
-%% runtime bug). Otherwise it answers what the model has now. A row reader (`row`) may
-%% in the nightly form also answer from the killed incarnation's row (`stale`) until the
-%% restart replaces it; `allMethods` (`exact`) walks by name and recovers the class.
+%% A class object stands for its class name, not for one process (BT-6432): every read
+%% through it resolves the name and answers for whichever class holds it now, `[]` or
+%% `false` when none does, and never exits. A row reader (`row`) is the same in the
+%% model; in the nightly form it may also answer from the killed incarnation's row
+%% (`stale`) until the restart replaces it. A `resolve` that raced a removal in a parallel
+%% run holds no class object (`undefined`): there is nothing to read (`unresolved`).
+held(_S, _H, _Answer, unresolved, _Kind) ->
+    true;
 held(#{classes := C, stale := St, handles := Hs}, H, Answer, R, Kind) ->
-    case lists:keyfind(H, 1, Hs) of
-        {H, _, removed} ->
-            R =:= {exit, noproc};
-        {H, N, _} ->
-            Now = [Answer(maps:get(N, C))],
-            Window =
-                case {form(), Kind} of
-                    {recovery_window, row} -> [Answer(Sels) || Sels <- maps:get(N, St, [])];
-                    _ -> []
-                end,
-            lists:member(R, Now ++ Window)
-    end.
+    {H, N, _} = lists:keyfind(H, 1, Hs),
+    Now = [Answer(maps:get(N, C, []))],
+    Window =
+        case {form(), Kind} of
+            {recovery_window, row} -> [Answer(Sels) || Sels <- maps:get(N, St, [])];
+            _ -> []
+        end,
+    lists:member(R, Now ++ Window).
 
 %%% ===========================================================================
 %%% The calls the commands make
@@ -536,27 +505,25 @@ resolve(Name) ->
         Pid -> beamtalk_class_object:new(Name, Pid)
     end.
 
-%% `allMethods` walks the hierarchy BY NAME (`ensure_class/1`), so it is a by-name reader
-%% after the first step: it recovers a killed class, and it does not answer from the
-%% killed incarnation's row. A class that is gone answers `[]` or exits `noproc`
-%% depending on whether the monitor has purged the pid's reverse index yet, which the
-%% runtime does not decide (BT-6432): the command needs a class that exists.
+%% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
+%% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
+%% class is recovered and a gone one answers `[]` / `false`. None exits `noproc`; an exit
+%% fails the case. `allMethods` still takes the `read_kill`/`read_remove` locks while the
+%% hierarchy walk reads the superclass by pid after it resolves each level (BT-6431).
+class_methods(undefined) ->
+    unresolved;
 class_methods(Obj) ->
     {?BT_CLASS_OBJECT_TAG, Name, _Pid} = Obj,
     excluding(Name, ?READER_LOCKS, fun() ->
-        held_call(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj)) end)
+        {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}
     end).
 
+class_local_methods(undefined) ->
+    unresolved;
 class_local_methods(Obj) ->
-    held_call(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj)) end).
+    {ok, lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))}.
 
+class_includes(undefined, _Sel) ->
+    unresolved;
 class_includes(Obj, Sel) ->
-    held_call(fun() -> beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel) end).
-
-%% The documented exit of a read by a pid that has no row (`read_published/3`).
-held_call(Fun) ->
-    try Fun() of
-        Answer -> {ok, Answer}
-    catch
-        exit:{noproc, _} -> {exit, noproc}
-    end.
+    {ok, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel)}.
