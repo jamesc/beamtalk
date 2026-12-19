@@ -1112,12 +1112,12 @@ call_rename_class(
             %% that led to `OldName` still move on to `NewName`.
             case beamtalk_class_registry:whereis_class(OldName) of
                 undefined -> beamtalk_class_registry:record_rename(OldName, NewName, Leading);
-                _OtherClass -> beamtalk_class_registry:move_renames(Leading, NewName)
+                _OtherClass -> beamtalk_class_registry:move_renames(Leading, OldName, NewName)
             end,
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is
             %% left naming `OldName` for a later, unrelated class of that name.
-            beamtalk_class_registry:move_class_pids(DeadPids, NewName),
+            beamtalk_class_registry:move_class_pids(DeadPids, OldName, NewName),
             %% BT-4808: only this class's own row and dependents; a class that
             %% registered `OldName` since the unregister keeps its own.
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),

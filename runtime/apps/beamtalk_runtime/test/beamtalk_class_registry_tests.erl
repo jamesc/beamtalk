@@ -2838,7 +2838,9 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
 %% BT-6486: two renames in flight. `Old -> New` is parked at `publish_class`, just after
 %% it released `Old`. A second class `Other` is renamed to the free `Old` meanwhile, which
 %% writes the record `Other -> Old`. The first rename must not move that record on to `New`:
-%% it moves only the records that led to `Old` when it started (`Earlier -> Old`).
+%% it moves only the records that led to `Old` when it started (`Earlier -> Old`), and only
+%% while they still do: a class that registers `Earlier` meanwhile ends that record, and the
+%% rename must not write it back.
 bt6486_two_renames_move_only_their_own_records_test() ->
     Old = 'BT6486RenameOld',
     New = 'BT6486RenameNew',
@@ -2873,13 +2875,19 @@ bt6486_two_renames_move_only_their_own_records_test() ->
         %% `Old` is free: the second rename takes it, and writes its record.
         ?assertEqual({ok, OtherPid}, beamtalk_object_class:rename(Other, Old)),
         ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
+        %% A class registers `Earlier`, which ends the record `Earlier -> Old`.
+        EarlierPid = bt4808_builder_class(Earlier, 'Object'),
+        ok = beamtalk_class_monitor:unwatch(Earlier),
         Parked ! bt6486_go,
         ?awaitMessage({bt6486_renamed, Result}),
         ?assertEqual({ok, Pid}, Result),
         %% The record of the second rename still leads to the class that holds `Old`.
         ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Other)),
-        %% The record the first rename started with follows it.
-        ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Earlier)),
+        %% The record the first rename started with stays dropped: it does not come back
+        %% once the class that took `Earlier` is removed.
+        ?assertEqual({ok, Earlier}, beamtalk_class_registry:current_name(Earlier)),
+        ok = gen_server:stop(EarlierPid),
+        ?assertEqual(not_found, beamtalk_class_registry:current_name(Earlier)),
         _ = Renamer,
         ok = gen_server:stop(OtherPid),
         ok = gen_server:stop(Pid)

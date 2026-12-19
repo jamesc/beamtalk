@@ -88,6 +88,7 @@ which checks the new name before it turns it into an atom (BT-5728).
     method_token_span/4,
     refuse_if_protocol_provided/4,
     removal_target/1,
+    class_target/1,
     rewrite_class_sites/5,
     selector_not_found_error/2,
     %% Shared with the workspace `rename-class` op (BT-5728).
@@ -192,12 +193,11 @@ classRemoveSelectorIfAbsent(Self, Selector, AbsentBlock) ->
     beamtalk_class_object:t(), atom(), atom(), beamtalk_refactor_support:author()
 ) -> removed | absent.
 remove_selector(Self, Selector, Sent, Author) ->
-    {Side, ClassPid} = removal_target(Self),
+    {Side, ClassName, ClassPid} = class_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, Sent),
-    ClassName = beamtalk_class_object:current_name(Self),
     case Side =:= instance andalso beamtalk_protocol_registry:is_protocol(ClassName) of
         true -> remove_protocol_selector(ClassName, Selector, Author);
-        false -> remove_class_selector(Self, ClassName, Side, Selector, Author)
+        false -> remove_class_selector(Self, ClassName, ClassPid, Side, Selector, Author)
     end.
 
 %% ADR 0127 §11: `Describable removeSelector: #sel` removes a protocol's
@@ -219,16 +219,21 @@ remove_protocol_selector(ClassName, Selector, Author) ->
     end.
 
 -spec remove_class_selector(
-    beamtalk_class_object:t(), atom(), instance | class, atom(), beamtalk_refactor_support:author()
+    beamtalk_class_object:t(),
+    atom(),
+    pid(),
+    instance | class,
+    atom(),
+    beamtalk_refactor_support:author()
 ) -> removed | absent.
-remove_class_selector(Self, ClassName, Side, Selector, Author) ->
+remove_class_selector(Self, ClassName, ClassPid, Side, Selector, Author) ->
     %% ADR 0142 §2 (BT-4299): a class-side removal is a class-metadata write;
     %% erase the derived direct-call flag before it becomes visible.
     case Side of
         class -> beamtalk_class_shadow_flags:invalidate(ClassName);
         instance -> ok
     end,
-    remove_runtime_or_local_selector(Self, ClassName, Side, Selector, Author).
+    remove_runtime_or_local_selector(Self, ClassName, ClassPid, Side, Selector, Author).
 
 %% BT-4438: a class-side removal checks the
 %% class's ADR 0084 runtime fun (a ClassBuilder `classMethods:` fun) before its compiled
@@ -237,23 +242,24 @@ remove_class_selector(Self, ClassName, Side, Selector, Author) ->
 %% if the fun went in the meantime, in which case the compiled method (if
 %% any) is the next thing to remove.
 -spec remove_runtime_or_local_selector(
-    beamtalk_class_object:t(), atom(), instance | class, atom(), beamtalk_refactor_support:author()
+    beamtalk_class_object:t(),
+    atom(),
+    pid(),
+    instance | class,
+    atom(),
+    beamtalk_refactor_support:author()
 ) -> removed | absent.
-remove_runtime_or_local_selector(Self, ClassName, class, Selector, Author) ->
+remove_runtime_or_local_selector(Self, ClassName, ClassPid, class, Selector, Author) ->
     case beamtalk_refactor_support:has_runtime_class_fun(ClassName, Selector) of
         true ->
-            case
-                beamtalk_object_class:remove_class_method(
-                    beamtalk_refactor_support:current_class_pid(Self), Selector
-                )
-            of
+            case beamtalk_object_class:remove_class_method(ClassPid, Selector) of
                 removed -> removed;
                 absent -> remove_local_selector(Self, ClassName, class, Selector, Author)
             end;
         false ->
             remove_local_selector(Self, ClassName, class, Selector, Author)
     end;
-remove_runtime_or_local_selector(Self, ClassName, instance, Selector, Author) ->
+remove_runtime_or_local_selector(Self, ClassName, _ClassPid, instance, Selector, Author) ->
     remove_local_selector(Self, ClassName, instance, Selector, Author).
 
 -spec remove_local_selector(
@@ -345,12 +351,20 @@ protocol_provided_selector_hint(SelectorBin, ProtocolBin, rename) ->
 %% never used: a stale class object acts on whichever class holds the name.
 -spec removal_target(beamtalk_class_object:t()) -> {instance | class, pid()}.
 removal_target(Self) ->
+    {Side, _ClassName, ClassPid} = class_target(Self),
+    {Side, ClassPid}.
+
+%% `removal_target/1` with the name of the class too, from the same resolution (BT-6486):
+%% an edit takes the side, the name and the pid here and resolves neither again.
+-spec class_target(beamtalk_class_object:t()) -> {instance | class, atom(), pid()}.
+class_target(Self) ->
     Side =
         case Self of
             {?BT_METACLASS_OBJECT_TAG, _, _} -> class;
             _ -> instance
         end,
-    {Side, beamtalk_refactor_support:current_class_pid(Self)}.
+    {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
+    {Side, ClassName, ClassPid}.
 
 %% Remove `Selector` from `ClassName`'s own method table via
 %% the existing revert-of-add removal mechanism (ADR 0082, generalized
@@ -1351,9 +1365,8 @@ compile_source_op(ephemeral) -> 'tryCompile:source:'.
 -spec do_compile_source(beamtalk_class_object:t(), atom(), binary(), durable | ephemeral) ->
     beamtalk_class_object:t().
 do_compile_source(Self, Selector, Source, Intent) ->
-    {Side, ClassPid} = removal_target(Self),
+    {Side, ClassName, ClassPid} = class_target(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, compile_source_op(Intent)),
-    ClassName = beamtalk_class_object:current_name(Self),
     ok = beamtalk_capability:require_workspace(compile_source_op(Intent), ClassName),
     ok = beamtalk_refactor_support:require_method_capability(
         compile_source_op(Intent), ClassName, Selector
