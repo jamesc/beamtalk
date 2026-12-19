@@ -214,11 +214,18 @@ restart_unless_killed(ClassName, KilledLeft) ->
         Answer -> Answer
     end.
 
+%% The last step is one more real restart, not an answer made up from the count: a
+%% caller that only saw a row owner die recorded no restart, and `restart_class/1`
+%% asks the limit itself (`check/1`), so a class with slots left is restarted and a
+%% class whose slots are spent answers the limit's own error.
 -spec recover_after_kill(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
 recover_after_kill(ClassName, KilledLeft) when KilledLeft > 1 ->
     recover_class(ClassName, KilledLeft - 1);
 recover_after_kill(ClassName, _KilledLeft) ->
-    beamtalk_class_restart_limit:spent(ClassName).
+    case restart_class(ClassName) of
+        {error, killed} -> beamtalk_class_restart_limit:spent(ClassName);
+        Answer -> Answer
+    end.
 
 %% A live process wrote the class's row but holds no registered name: it is on
 %% its way out, or renamed, or reloading. It is not a crashed class, and a restart
