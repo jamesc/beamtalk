@@ -52,6 +52,7 @@ verbatim.
     site_classes/2,
     refuse_in_own_class_process/2,
     raise_class_not_found/1,
+    current_class/1,
     current_class_pid/1,
     require_class_responsive/3,
     require_class_capability/3,
@@ -115,10 +116,20 @@ raise_class_not_found(ClassName) ->
 %% loudly. The held pid of the object is never used.
 -spec current_class_pid(beamtalk_class_object:t()) -> pid().
 current_class_pid(Self) ->
+    {_ClassName, ClassPid} = current_class(Self),
+    ClassPid.
+
+%% The name and the pid of the class a class object stands for now (BT-6486): resolved
+%% once, so an edit that needs both acts on one class. Resolving the name and then the pid in
+%% two steps can name one class and act on another when a rename lands between them. An edit
+%% takes the pair from here and never asks for either again. `class_not_found` when none holds
+%% the name.
+-spec current_class(beamtalk_class_object:t()) -> {atom(), pid()}.
+current_class(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
     case beamtalk_class_registry:ensure_class(ClassName) of
         undefined -> raise_class_not_found(ClassName);
-        ClassPid -> ClassPid
+        ClassPid -> {ClassName, ClassPid}
     end.
 
 %% BT-4290: `removeFromSystem` and `renameTo:` end in `gen_server:stop/1`,

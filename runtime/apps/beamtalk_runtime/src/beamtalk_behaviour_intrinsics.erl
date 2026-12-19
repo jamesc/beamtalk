@@ -1317,9 +1317,8 @@ remove_class_recorded(Self) ->
 -spec remove_class_recorded(beamtalk_class_object:t(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_class_recorded(Self, Author) ->
-    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
+    {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, removeFromSystem),
-    ClassName = beamtalk_class_object:current_name(Self),
     remove_class_by_name_recorded(ClassName, Author).
 
 -doc """
@@ -1559,9 +1558,8 @@ protocol_or_class_module(ClassName, ClassPid) ->
 
 -spec classReload(beamtalk_class_object:t()) -> beamtalk_class_object:t().
 classReload(Self) ->
-    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
+    {ClassName, ClassPid} = beamtalk_refactor_support:current_class(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, reload),
-    ClassName = beamtalk_class_object:current_name(Self),
     ok = beamtalk_refactor_support:require_class_capability(reload, ClassName, <<"reload">>),
     ModuleName = protocol_or_class_module(ClassName, ClassPid),
     SourceFile = beamtalk_reflection:source_file_from_module(ModuleName),
@@ -1639,13 +1637,15 @@ classReload(Self) ->
 -doc """
 Return the class's declared shape version — the compiled `shapeVersion: N`
 header clause or the `ClassBuilder shapeVersion:` builder keyword, default
-`1` (ADR 0123 §1). Reads the class gen_server's own `shape_version` field
+`1` (ADR 0123 §1). Reads the `shape_version` flag of the row the class publishes
 (`beamtalk_object_class:shape_version/1`), not `__beamtalk_meta/0`
 directly — same as `classDoc`/`classIsSealed`-shaped reflection above: the
 class process seeds it at registration from meta-then-ClassInfo (see
-`beamtalk_object_class:init/1`/`apply_class_info/2`), so this answers
-correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
-with no `__beamtalk_meta/0` at all.
+`beamtalk_object_class:init/1`/`apply_class_info/2`) and publishes it, so this
+answers correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
+with no `__beamtalk_meta/0` at all. The class is the one the object's name holds now
+(`beamtalk_refactor_support:current_class/1`), so a stale object reads the class that
+took over its name and `class_not_found` is raised when none holds it.
 """.
 -spec classShapeVersion(beamtalk_class_object:t()) -> pos_integer().
 classShapeVersion(Self) ->

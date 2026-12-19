@@ -473,8 +473,7 @@ is a value closed over here and never read from a process dictionary there.
 classRenameTo(Self, NewName, Author) when is_atom(NewName) ->
     %% By name (BT-6468): the class the object's name holds now, `class_not_found` when
     %% none does; never the pid the object holds.
-    OldName = beamtalk_class_object:current_name(Self),
-    ClassPid = beamtalk_refactor_support:current_class_pid(Self),
+    {OldName, ClassPid} = beamtalk_refactor_support:current_class(Self),
     ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, 'renameTo:'),
     ok = beamtalk_refactor_support:require_class_capability(
         'renameTo:', OldName, [<<"renameTo: #">>, atom_to_binary(NewName, utf8)]
