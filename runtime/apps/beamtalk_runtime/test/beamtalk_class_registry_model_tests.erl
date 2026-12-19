@@ -101,9 +101,7 @@ runs longer than the window, so the model does not expire it. The window is exer
 ends, or until it is defined or removed. A `define` of it revives it with a fresh restart
 budget (BT-6471), and a `remove` of it clears the restart history (BT-6470), so both are
 generated for a down class; the model clears `down` and the kill count. `update_class/2` of
-it keeps answering `class_unavailable` (`redefine`). `remove` is the internal teardown
-(`remove_class/1`); `removeFromSystem` of a down class still raises the restart-limit error
-first (BT-6254), so a user cannot reach it that way (BT-6480). `exhaust/1` needs a class that has used none of its budget, so the model
+it keeps answering `class_unavailable` (`redefine`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)
@@ -386,7 +384,13 @@ real_time_order() -> true.
 setup(Form) ->
     ok = persistent_term:put(?FORM_KEY, Form),
     lists:foreach(
-        fun(N) -> persistent_term:put({?MODULE, gate_count, N}, counters:new(1, [])) end, ?NAMES
+        fun(N) ->
+            [
+                persistent_term:put({?MODULE, gate_count, G, N}, counters:new(1, []))
+             || G <- [gate, define_kill]
+            ]
+        end,
+        ?NAMES
     ),
     beamtalk_test_boot:registry(),
     Sup = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
@@ -1101,6 +1105,17 @@ class_fun(Name, Sels) ->
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
 %% `define`, `redefine`, `kill`, `remove`.
 %%
+%% EXCLUDED, contract undecided (BT-6484, found by BT-6483): a `define` that overlaps a
+%% `kill` of the same class. The kill can hit the define's first start inside `init/1`,
+%% after the start registered the name, so a reader has already seen the class;
+%% `start_or_update/2` then retries (BT-6433), and to a reader the one define is define,
+%% kill, define, which no order of single steps explains. Gate `define_kill`: `kill` is
+%% shared, so it orders no two kills; `define` is exclusive, so it waits for the kills in
+%% flight and holds new ones back. `patch_write` also keeps `define` and `kill` apart today
+%% (BT-6441), for its own reason; this gate keeps them apart if that lock narrows.
+%% `redefine` and `define_killed` overlap a kill as far as `patch_write` allows. `exhaust`
+%% kills without the gate; `define_down` already keeps it apart from `define`.
+%%
 %% EXCLUDED, a runtime bug (BT-6492): an `update_class/2` (`define` of a class that is there,
 %% `redefine`, `define_killed`) of a class that a `rename` is moving, on either name. In the
 %% window between the rename's unregister and register the update answers
@@ -1117,8 +1132,12 @@ excluding(Name, Locks, Fun) ->
 %% another command is reading or updating, which only the hook does: the runtime never
 %% kills a class in `init/1`. A name that no command holds is entered at once.
 shared(Name, Fun) ->
-    Count = gate_count(Name),
-    ok = global:trans({{?MODULE, gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
+    shared(gate, Name, Fun).
+
+%% `Gate` is `gate`, or `define_kill` (BT-6484): the same shape, for one pair of commands.
+shared(Gate, Name, Fun) ->
+    Count = gate_count(Gate, Name),
+    ok = global:trans({{?MODULE, Gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
         node()
     ]),
     try
@@ -1128,9 +1147,12 @@ shared(Name, Fun) ->
     end.
 
 exclusive(Name, Fun) ->
-    Count = gate_count(Name),
+    exclusive(gate, Name, Fun).
+
+exclusive(Gate, Name, Fun) ->
+    Count = gate_count(Gate, Name),
     global:trans(
-        {{?MODULE, gate, Name}, self()},
+        {{?MODULE, Gate, Name}, self()},
         fun() ->
             ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
             Fun()
@@ -1138,8 +1160,8 @@ exclusive(Name, Fun) ->
         [node()]
     ).
 
-gate_count(Name) ->
-    persistent_term:get({?MODULE, gate_count, Name}).
+gate_count(Gate, Name) ->
+    persistent_term:get({?MODULE, gate_count, Gate, Name}).
 
 locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -1156,7 +1178,7 @@ locked(Name, Locks, Fun) ->
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
     excluding(Name, [patch_write, define_down, rename_update], fun() ->
-        define(Name, Sels, retry)
+        exclusive(define_kill, Name, fun() -> define(Name, Sels, retry) end)
     end).
 
 %% `define_killed`: a define of which every start is killed after it published its row (the
@@ -1358,7 +1380,9 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [send_gone, patch_write], fun() -> kill_class(Name) end).
+    excluding(Name, [send_gone, patch_write], fun() ->
+        shared(define_kill, Name, fun() -> kill_class(Name) end)
+    end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
