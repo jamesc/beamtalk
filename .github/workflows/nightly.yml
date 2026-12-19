@@ -523,6 +523,29 @@ jobs:
         with:
           otp: ${{ needs.models-soak-otp.outputs.otp }}
 
+  # ─── Property soak (BT-6456, ADR 0163 phase 4) ───────────────────────
+  # Every BUnit property of stdlib/test with `--property-seed random --property-cases 10000
+  # --property-timeout-cap 300` (`just test-properties-soak`), on the newest OTP in the
+  # window. The seed is printed first; a failure prints the property, case and replay token
+  # in the log, where ci-triage.yml reads it ("Nightly"; fuzz.yml is not used). It is replayed
+  # and classified, never re-run to green. No row in ci-table.toml. It does not gate
+  # `publish-nightly`. Reuses models-soak-otp for the OTP.
+  properties-soak:
+    needs: [check-activity, models-soak-otp]
+    if: needs.check-activity.outputs.has_commits == 'true'
+    runs-on: ubuntu-24.04
+    # The soak step has its own, shorter timeout (the action's `soak-timeout-minutes`, via timeout(1));
+    # this one also covers the toolchain setup and the build.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/beam-suite-properties-soak
+        with:
+          otp: ${{ needs.models-soak-otp.outputs.otp }}
+
   # The node-group shadow run (BT-6078); see above. Its own job so the order
   # check's action stays one definition; `continue-on-error` keeps it from
   # failing the night.
