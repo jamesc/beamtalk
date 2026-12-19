@@ -644,7 +644,7 @@ no_effect(Name, Error) ->
     %% every class it watches; none may be left for a class that is not there.
     Watched = [
         N
-     || N <- maps:values(element(5, sys:get_state(beamtalk_class_monitor))), N =:= Name
+     || N <- maps:values(element(3, sys:get_state(beamtalk_class_monitor))), N =:= Name
     ],
     Left = {
         beamtalk_class_registry:whereis_class(Name),
