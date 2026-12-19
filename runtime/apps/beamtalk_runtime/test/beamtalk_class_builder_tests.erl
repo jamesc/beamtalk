@@ -1291,6 +1291,59 @@ start_or_update_killed_start_test_() ->
                 end}}
     ]}.
 
+%% A reader sees a class whose first start is still inside `init/1`: the name is
+%% registered before `init/1` runs. A kill there makes `start_or_update/2` retry
+%% (BT-6433), so the define answers `ok` and a reader sees a second process. To a reader
+%% that is define, kill, define, not the kill-then-define the define's answer suggests.
+%% Which one is the contract is BT-6484's question; this pins what the runtime does now
+%% (BT-6483), and it changes with the answer.
+start_or_update_reader_sees_first_start_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Name = 'BT6483FirstStartSeen',
+        Test = self(),
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            Counter = counters:new(1, []),
+            ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+                %% The first start stops here, inside `init/1`, until it is killed.
+                case counters:get(Counter, 1) of
+                    0 ->
+                        counters:add(Counter, 1, 1),
+                        Test ! {in_init, self()},
+                        receive
+                            never -> ok
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([N, X])
+            end),
+            Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+            {Definer, DefRef} = spawn_monitor(fun() ->
+                exit({define, beamtalk_class_builder:start_or_update(Name, Info)})
+            end),
+            First =
+                receive
+                    {in_init, P} -> P
+                after 5000 -> erlang:error(no_first_start)
+                end,
+            %% The reader answers the start that has not returned.
+            ?assertEqual(First, beamtalk_class_registry:ensure_class(Name)),
+            ok = beamtalk_test_proc:kill_and_wait(First),
+            Answer =
+                receive
+                    {'DOWN', DefRef, process, Definer, {define, A}} -> A
+                after 5000 -> erlang:error(no_define_answer)
+                end,
+            ?assertMatch({ok, P2} when is_pid(P2) andalso P2 =/= First, Answer),
+            {ok, Second} = Answer,
+            ?assertEqual(Second, beamtalk_class_registry:ensure_class(Name)),
+            teardown([Name])
+        after
+            meck:unload(beamtalk_class_publish)
+        end
+    end}.
+
 %% The first `Kills` class processes to reach `register_xref/2` (which `init/1` calls
 %% after the metadata row is published) are killed there.
 kill_after_row(Kills) ->
