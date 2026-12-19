@@ -975,6 +975,11 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
     Ref = make_ref(),
     Deadline = erlang:monotonic_time(millisecond) + LimitMs,
     {Worker, Mon} = spawn_monitor(fun() ->
+        %% The watcher starts before any user code, so there is no gap in which
+        %% a killed caller leaves the worker running (BT-5189): a test killed at
+        %% its own deadline leaves no hung worker behind.
+        Self = self(),
+        _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Self) end),
         Notify = fun(Partial) -> Parent ! {Ref, generated, Partial} end,
         Parent ! {Ref, done, evaluate(G, Check, Source0, Notify)},
         %% Wait to be killed rather than exit: a normal exit would not take the
@@ -983,12 +988,13 @@ evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs 
             {Ref, never} -> ok
         end
     end),
-    %% Killed with the caller, so a test killed at its own deadline leaves no
-    %% hung worker behind (BT-5189).
-    _ = spawn(fun() -> beamtalk_test_case:kill_with_runner(Parent, Worker) end),
     {Evaluation, State} = await_worker(Ref, Worker, Mon, Deadline, LimitMs, undefined),
-    stop_worker(Ref, Worker, Mon, State),
-    Evaluation.
+    case stop_worker(Ref, Worker, Mon, State) of
+        %% A result sent as the limit expired beats a timeout (as in
+        %% `beamtalk_test_case:run_test_method/5`).
+        {late, Late} when State =:= timeout -> Late;
+        _ -> Evaluation
+    end.
 
 await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
     Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
@@ -1018,7 +1024,7 @@ await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
             limit_ms => LimitMs,
             phase => Phase
         },
-        {interrupted({fail, Failure}, Partial), running}
+        {interrupted({fail, Failure}, Partial), timeout}
     end.
 
 %% An evaluation the worker did not finish: the choices it generated, if it got
@@ -1042,12 +1048,18 @@ stop_worker(Ref, Worker, Mon, State) ->
     case State of
         down ->
             ok;
-        running ->
+        _ ->
             receive
                 {'DOWN', Mon, process, Worker, _} -> ok
             end
     end,
-    flush(Ref).
+    Late =
+        receive
+            {Ref, done, Done} -> {late, Done}
+        after 0 -> none
+        end,
+    flush(Ref),
+    Late.
 
 flush(Ref) ->
     receive

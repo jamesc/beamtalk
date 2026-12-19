@@ -8870,7 +8870,7 @@
       {
         "selector": "propertyCaseLimits",
         "signature": "propertyCaseLimits",
-        "doc": "Per-case deadlines of a property, in milliseconds, keyed by test selector\n(ADR 0163).\n\nEvery evaluation of a property's block, while generating and while\nshrinking, runs in a worker that is killed at its deadline; the property\nthen fails at that case, with its replay token. A selector that is not\nlisted gets 1,000 ms. Read the way `testTimeouts` is.\n\n## Examples\n```beamtalk\nTestCase subclass: ParserPropertyTest\n  class propertyCaseLimits -> Dictionary => #{#testParseAnyText => 5000}\n```",
+        "doc": "Per-case deadlines of a property, in milliseconds, keyed by test selector\n(ADR 0163).\n\nEvery evaluation of a property's block, while generating and while shrinking, runs in a worker\nthat is killed at its deadline; the property then fails at that case, with its replay token (a\nhang in the Generator has none). A selector that is not listed gets 1,000 ms. Read the way\n`testTimeouts` is.\n\n## Examples\n```beamtalk\nTestCase subclass: ParserPropertyTest\n  class propertyCaseLimits -> Dictionary => #{#testParseAnyText => 5000}\n```",
         "class_side": true
       }
     ],
