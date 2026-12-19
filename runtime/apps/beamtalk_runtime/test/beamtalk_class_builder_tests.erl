@@ -1291,13 +1291,13 @@ start_or_update_killed_start_test_() ->
                 end}}
     ]}.
 
-%% A reader sees a class whose first start is still inside `init/1`: the name is
-%% registered before `init/1` runs. A kill there makes `start_or_update/2` retry
-%% (BT-6433), so the define answers `ok` and a reader sees a second process. To a reader
-%% that is define, kill, define, not the kill-then-define the define's answer suggests.
-%% Which one is the contract is BT-6484's question; this pins what the runtime does now
-%% (BT-6483), and it changes with the answer.
-start_or_update_reader_sees_first_start_test_() ->
+%% A reader does not see a class whose first start is still inside `init/1` (BT-6484): the
+%% name is registered before `init/1` runs, but the class is acknowledged only once
+%% `start/2` returns. A kill there makes `start_or_update/2` retry (BT-6433), and the
+%% define answers `ok` with the second process. To a reader the kill is invisible: it
+%% sees no class, then the class the define answered, so kill-then-define holds for
+%% readers too (BT-6483 pinned the old answer, the first start).
+start_or_update_reader_misses_first_start_test_() ->
     {setup, fun setup/0, fun teardown/1, fun() ->
         Name = 'BT6483FirstStartSeen',
         Test = self(),
@@ -1327,9 +1327,23 @@ start_or_update_reader_sees_first_start_test_() ->
                     {in_init, P} -> P
                 after 5000 -> erlang:error(no_first_start)
                 end,
-            %% The reader answers the start that has not returned.
-            ?assertEqual(First, beamtalk_class_registry:ensure_class(Name)),
+            %% The start has not returned: every reader by name answers a missing class,
+            %% at once, though the name is registered and the row is published.
+            ?assertEqual(First, beamtalk_class_registry:whereis_class(Name)),
+            ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_owner(Name)),
+            ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name)),
+            ?assertEqual(
+                {error, not_registered}, beamtalk_class_registry:recover_class(Name)
+            ),
+            ?assertEqual(
+                not_found, beamtalk_object_class_read:lookup_named_selectors(class_selectors, Name)
+            ),
+            ?assertEqual(none, beamtalk_object_class_read:named_superclass(Name)),
+            ?assertNot(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Name, foo)),
             ok = beamtalk_test_proc:kill_and_wait(First),
+            %% Killed in `init/1`: the reader never answers that process, and never
+            %% restarts it (the define's own retry is the only start that follows).
+            ?assertNotEqual(First, beamtalk_class_registry:ensure_class(Name)),
             Answer =
                 receive
                     {'DOWN', DefRef, process, Definer, {define, A}} -> A
@@ -1339,6 +1353,238 @@ start_or_update_reader_sees_first_start_test_() ->
             {ok, Second} = Answer,
             ?assertEqual(Second, beamtalk_class_registry:ensure_class(Name)),
             teardown([Name])
+        after
+            meck:unload(beamtalk_class_publish)
+        end
+    end}.
+
+%% A define that finds another define's first start still inside `init/1` (BT-6484) gets
+%% `already_started` and updates that class: the update waits for `init/1` to return, so
+%% the second define answers the first's process and acknowledges it, and a reader sees
+%% the class as soon as either define has answered.
+start_or_update_updates_unacknowledged_first_start_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Name = 'BT6484SecondDefine',
+        Test = self(),
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            Counter = counters:new(1, []),
+            ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+                %% The first start waits here, inside `init/1`, until released.
+                case counters:get(Counter, 1) of
+                    0 ->
+                        counters:add(Counter, 1, 1),
+                        Test ! {in_init, self()},
+                        receive
+                            release -> ok
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([N, X])
+            end),
+            Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+            Define = fun() ->
+                spawn_monitor(fun() ->
+                    exit({define, beamtalk_class_builder:start_or_update(Name, Info)})
+                end)
+            end,
+            {D1, R1} = Define(),
+            First =
+                receive
+                    {in_init, P} -> P
+                after 5000 -> erlang:error(no_first_start)
+                end,
+            {D2, R2} = Define(),
+            %% The second define is blocked on the first start's `init/1`.
+            ok = beamtalk_test_wait:until(fun() ->
+                {status, S} = erlang:process_info(D2, status),
+                S =:= waiting
+            end),
+            ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name)),
+            First ! release,
+            Answer = fun(D, R) ->
+                receive
+                    {'DOWN', R, process, D, {define, A}} -> A
+                after 5000 -> erlang:error(no_define_answer)
+                end
+            end,
+            ?assertEqual({ok, First}, Answer(D2, R2)),
+            ?assertEqual(First, beamtalk_class_registry:ensure_class(Name)),
+            ?assertEqual({ok, First}, Answer(D1, R1)),
+            teardown([Name])
+        after
+            meck:unload(beamtalk_class_publish)
+        end
+    end}.
+
+%% A first start whose starter dies inside the start still becomes visible (BT-6484): the
+%% class acknowledges itself once its `init/1` has returned (`handle_continue/2`), so the
+%% mark does not depend on the starter living to see `{ok, Pid}`. `ClassLoaded` goes out
+%% once, after the mark, whichever of the two set it, and the class process asks the
+%% monitor to watch it, so it keeps its eager crash restart.
+start_or_update_starter_death_still_acknowledges_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Name = 'BT6484StarterDies',
+        Test = self(),
+        Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+                case N of
+                    Name ->
+                        Test ! {in_init, self()},
+                        receive
+                            release -> ok
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([N, X])
+            end),
+            Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+            {Starter, Ref} = spawn_monitor(fun() ->
+                beamtalk_class_builder:start_or_update(Name, Info)
+            end),
+            First =
+                receive
+                    {in_init, P} -> P
+                after 5000 -> erlang:error(no_first_start)
+                end,
+            exit(Starter, kill),
+            receive
+                {'DOWN', Ref, process, Starter, killed} -> ok
+            after 5000 -> erlang:error(starter_not_dead)
+            end,
+            ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name)),
+            First ! release,
+            ok = beamtalk_test_wait:until(fun() ->
+                beamtalk_class_registry:ensure_class(Name) =:= First
+            end),
+            %% The announcement follows the mark in `handle_continue/2`.
+            ok = beamtalk_test_wait:sync(First),
+            ?assertEqual(
+                1,
+                meck:num_calls(
+                    beamtalk_class_publish, announce_class_lifecycle, ['ClassLoaded', Name]
+                )
+            ),
+            ?assert(watched(First)),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            teardown([Name])
+        after
+            meck:unload(beamtalk_class_publish),
+            beamtalk_test_boot:stop_server(Mon)
+        end
+    end}.
+
+%% A define over a crashed class's surviving row is a first start whose row is born
+%% acknowledged (it keeps the crashed row's mark, BT-6484): nobody flips the mark, so
+%% `init/1` announces the class itself. `ClassLoaded` goes out exactly once, and the
+%% class is watched.
+start_or_update_over_crashed_row_announces_once_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Name = 'BT6484OverCrashedRow',
+        Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
+        Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            {ok, Old} = beamtalk_object_class:start(Name, Info),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_test_proc:kill_and_wait(Old),
+            ?assert(beamtalk_class_metadata:is_acknowledged(Name)),
+            %% Count only the define's announcements, not the first incarnation's.
+            meck:reset(beamtalk_class_publish),
+            {ok, New} = beamtalk_class_builder:start_or_update(Name, Info),
+            ok = beamtalk_test_wait:sync(New),
+            ?assertEqual(New, beamtalk_class_registry:ensure_class(Name)),
+            ?assertEqual(
+                1,
+                meck:num_calls(
+                    beamtalk_class_publish, announce_class_lifecycle, ['ClassLoaded', Name]
+                )
+            ),
+            ?assert(watched(New)),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            teardown([Name])
+        after
+            meck:unload(beamtalk_class_publish),
+            beamtalk_test_boot:stop_server(Mon)
+        end
+    end}.
+
+%% Whether the class monitor watches `Pid`.
+watched(Pid) ->
+    {monitored_by, By} = erlang:process_info(Pid, monitored_by),
+    lists:member(whereis(beamtalk_class_monitor), By).
+
+%% A first start that has not returned is not on any superclass chain (BT-6484). B is
+%% defined first, with C as its superclass; C's first start then waits inside `init/1`.
+%% Every walk up B's chain stops at C as at a missing class: the class-side send
+%% (`find_class_side_method/3`), the instance-side probe (`classCanUnderstandFromName/2`)
+%% and the held-object reader (`classMethods`). Once C's start returns, the same reads see
+%% C, so nothing memoised while C was hidden outlives the acknowledgement.
+start_or_update_chain_misses_first_start_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Super = 'BT6484ChainSuper',
+        Sub = 'BT6484ChainSub',
+        Test = self(),
+        SubInfo = #{
+            superclass => Super, instance_methods => #{beta => #{arity => 0}}, class_methods => #{}
+        },
+        {ok, SubPid} = beamtalk_class_builder:start_or_update(Sub, SubInfo),
+        SubObj = beamtalk_class_object:new(Sub, SubPid),
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+                case N of
+                    Super ->
+                        Test ! {in_init, self()},
+                        receive
+                            release -> ok
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([N, X])
+            end),
+            SuperInfo = #{
+                superclass => none,
+                instance_methods => #{alpha => #{arity => 0}},
+                class_methods => #{
+                    alpha => #{block => fun(_ClassSelf) -> from_super end, arity => 1}
+                }
+            },
+            {Definer, Ref} = spawn_monitor(fun() ->
+                exit({define, beamtalk_class_builder:start_or_update(Super, SuperInfo)})
+            end),
+            First =
+                receive
+                    {in_init, P} -> P
+                after 5000 -> erlang:error(no_first_start)
+                end,
+            %% C's row is published, its start has not returned: B's chain ends at C.
+            ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_owner(Super)),
+            ?assertBtError(
+                does_not_understand, beamtalk_message_dispatch:send(SubObj, alpha, [])
+            ),
+            ?assertNot(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Sub, alpha)),
+            ?assertEqual([beta], lists:sort(beamtalk_behaviour_intrinsics:classMethods(SubObj))),
+            First ! release,
+            ?assertEqual(
+                {ok, First},
+                receive
+                    {'DOWN', Ref, process, Definer, {define, A}} -> A
+                after 5000 -> erlang:error(no_define_answer)
+                end
+            ),
+            %% Acknowledged: the same reads now see C.
+            ?assertEqual(from_super, beamtalk_message_dispatch:send(SubObj, alpha, [])),
+            ?assert(beamtalk_behaviour_intrinsics:classCanUnderstandFromName(Sub, alpha)),
+            ?assertEqual(
+                [alpha, beta], lists:sort(beamtalk_behaviour_intrinsics:classMethods(SubObj))
+            ),
+            teardown([Sub, Super])
         after
             meck:unload(beamtalk_class_publish)
         end

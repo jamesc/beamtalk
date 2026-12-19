@@ -10351,6 +10351,66 @@ TestCase subclass: DatabaseTest
 - If `setUpOnce` raises an error, all tests in the class fail with a clear message.
 - Per-test `setUp`/`tearDown` still run for each test, providing both shared and per-test state.
 
+#### Property Tests — Generated Cases
+
+A property test states a law and lets the runner look for a value that breaks it ([ADR 0163](ADR/0163-property-based-testing-in-bunit.md)). `self forAll: anArbitrary check: [:value | ...]` runs the block on generated values, 100 by default, and fails with the smallest value it can find. An `Arbitrary` is built with the class-side constructors of `Arbitrary` and can be tried in the REPL with `sample:seed:` (the same seed always gives the same values):
+
+```beamtalk
+(Arbitrary integerFrom: 1 to: 6) sample: 5 seed: 42
+// => #(5, 2, 3, 5, 4)
+((Arbitrary listOf: Arbitrary byte maxSize: 3) sample: 2 seed: 1) allSatisfy: [:l | l class =:= List]
+// => true
+((Arbitrary integerFrom: 1 to: 3) map: [:n | n * 10]) sample: 4 seed: 7
+// => _
+```
+
+`map:`, `bind:` and `filter:` reshape an `Arbitrary`. `Arbitrary oneOf:`, `elements:`, `frequency:`, `listOf:`, `tuple:`, `dictionaryOf:to:` and `recursive:base:` build structure from other Arbitraries; `Arbitrary constant:` is a fixed value. Every `Arbitrary`'s simplest value is its all-zero choice (`0`, `false`, `""`, the empty list, the first element), which is what a failure shrinks toward, so put the simplest alternative first.
+
+```beamtalk
+TestCase subclass: ListLawsTest
+
+  class propertyCases -> Dictionary => #{#testConcatLength => 200}
+
+  testReverseTwice =>
+    self forAll: (Arbitrary listOf: Arbitrary integer) check: [:xs | xs reversed reversed =:= xs]
+
+  testConcatLength =>
+    self forAll: (Arbitrary listOf: Arbitrary integer) and: (Arbitrary listOf: Arbitrary integer) check: [:a :b |
+      self assert: (a ++ b) size equals: a size + b size]
+
+  testEvenSquaresAreEven =>
+    self forAll: Arbitrary integer check: [:n |
+      self assume: n isEven.
+      (n * n) isEven]
+```
+
+A case **fails** when the block raises (a failed `assert:`, `does_not_understand`, any error) or answers `false`; any other answer passes, so a block can end on an assertion or on a plain Boolean. `self assume: cond` discards the case instead of failing it; discards from `assume:` and `filter:` are counted together, and a property that discards more than 10 cases per accepted case fails with a message naming which one. `forAll:and:check:` takes two Arbitraries; use `Arbitrary tuple:` for more. `class propertyCases` sets the case count per selector, and `class propertyCaseLimits` (default 1,000 ms) the deadline for one case, so a case that hangs fails at that case with a replay token.
+
+**`setUp` runs once per property test, not once per case.** A case that changes shared state (an actor made in `setUp`, a registered name, a table, a file) must reset it at its start, inside the block, or build what it needs there. Each case runs in its own worker process, which is killed when the case ends, so linked processes and ports are cleaned up. `forAll:check:ensure:` takes a third block that runs after every case (and every shrink), in the test process, with the generated value, for what a kill does not reach: an unlinked actor, a registered name or a file.
+
+```beamtalk
+TestCase subclass: FileRoundTripTest
+
+  testWriteThenRead =>
+    path := File tempDirectory ++ "/bunit-prop-doc.txt"
+    self forAll: Arbitrary string
+      check: [:text |
+        (File writeAll: path contents: text) unwrap
+        self assert: (File readAll: path) unwrap equals: text]
+      ensure: [:text | File delete: path]
+```
+
+**Reading a failure.** The base seed is 0, so the same cases run every time, and a failure prints the case, the shrunk value and a replay token (here the buggy law `xs reversed =:= xs`):
+
+```text
+FAIL ListLawsTest testReverseOnce: property falsified at case 1 of 100 (base seed 0); shrunk in 15 steps to:
+    #(0, 1)
+  failure: the block answered false
+  replay: beamtalk test --property-replay "ListLawsTest>>testReverseOnce#1=p1.AQAAAQABAAA"
+```
+
+`beamtalk test --property-replay TOKEN` (or `ListLawsTest run: #testReverseOnce replay: TOKEN` in the REPL) runs exactly that case. `beamtalk test --property-seed random --property-cases 10000` explores further; see [Parallel Test Runner](beamtalk-tooling.md#parallel-test-runner) for all the options. Before the fix merges, write the shrunk value as an example test (a literal, not the token). Generators for a library's own types live in that library's `test/` folder. See [Testing Strategy](development/testing-strategy.md#4c-bunit-property-tests-adr-0163) for seeds in CI and how properties relate to the other test tools.
+
 #### Shared Tests — Abstract Test Cases
 
 To run one list of tests against several subjects, write the tests once on an `abstract` `TestCase` subclass with a hook the subclasses answer, and give each subject a concrete subclass. A test class runs its own `test*` methods and those it inherits from every superclass below `TestCase` (as well as an inherited `setUp`/`tearDown`/`setUpOnce`/`tearDownOnce`); an `abstract` test class is never run itself.

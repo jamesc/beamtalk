@@ -38,6 +38,8 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% test process it starts; with none, the application env of `beamtalk_stdlib`
 %% (`property_seed`, `property_cases`, `property_replay`) is the run's.
 -define(PD_PROPERTY_OPTIONS, beamtalk_property_options).
+%% The options of a plain `run:`: base seed 0, no case override, no replay (ADR 0163 decision 3).
+-define(DEFAULT_PROPERTY_OPTIONS, #{seed => 0, cases => undefined, replay => undefined}).
 %% What a property that failed on its own (not at the runner's deadline) leaves
 %% for the runner: the `property` object of the test's `fail` entry (BT-6454).
 -define(PD_PROPERTY_FAILURE, beamtalk_property_failure).
@@ -284,7 +286,12 @@ execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
                 io_lib:format("Method '~ts' not found in ~ts", [TestMethodName, ClassName])
             );
         true ->
-            format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+            %% ADR 0163 decision 3: a plain `run:` uses the defaults (base seed 0, each
+            %% property's own count), whatever the enclosing run was given. A soak
+            %% (`--property-cases N`) must not change what a test of the engine asserts.
+            with_property_options(?DEFAULT_PROPERTY_OPTIONS, fun() ->
+                format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+            end)
     end;
 execute_tests('run:replay:', [TestMethodName, Token0], ClassName, Module, FlatMethods) ->
     Token = beamtalk_text:to_binary(Token0),
@@ -296,9 +303,11 @@ execute_tests('run:replay:', [TestMethodName, Token0], ClassName, Module, FlatMe
         true ->
             case replay_token_target(Token, ClassName, TestMethodName) of
                 ok ->
-                    with_property_options(#{replay => Token}, fun() ->
-                        format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
-                    end);
+                    with_property_options(
+                        maps:merge(?DEFAULT_PROPERTY_OPTIONS, #{replay => Token}), fun() ->
+                            format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+                        end
+                    );
                 {error, Message} ->
                     Message
             end
@@ -1827,8 +1836,8 @@ spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) -
 %%====================================================================
 
 -doc """
-Run a property on behalf of `Self` (a test instance): `Generator` is the
-`Generator`, `Check` the one-argument check on the generated value, `Arity`
+Run a property on behalf of `Self` (a test instance): `Arbitrary` is the
+`Arbitrary`, `Check` the one-argument check on the generated value, `Arity`
 the number of arguments the user's block takes (to show a failing value),
 `Ensure` the per-case teardown block or `nil`, `Selector` the message the test sent, for error text.
 
@@ -1837,14 +1846,14 @@ test has made, so two properties in one test get different streams and tokens.
 A failure raises `assertion_failed` with the text of decision 2.
 """.
 -spec run_property(term(), term(), fun(), pos_integer(), term(), atom()) -> nil.
-run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
+run_property(Self, Arbitrary, Check, Arity, Ensure, Selector) ->
     ClassName = beamtalk_primitive:class_of(Self),
-    case beamtalk_property:is_generator(Generator) of
+    case beamtalk_property:is_arbitrary(Arbitrary) of
         true ->
             ok;
         false ->
             beamtalk_error:raise_arg_type(
-                'TestCase', Selector, 1, aGenerator, 'Generator', Generator
+                'TestCase', Selector, 1, anArbitrary, 'Arbitrary', Arbitrary
             )
     end,
     Ensure =:= nil orelse is_function(Ensure, 1) orelse arity_error(Selector, 1, Ensure),
@@ -1872,7 +1881,7 @@ run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
                         Override
                 end,
             run_property_cases(
-                Generator,
+                Arbitrary,
                 Check,
                 Arity,
                 Ensure,
@@ -1882,10 +1891,10 @@ run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
                 LimitMs
             );
         Token ->
-            replay_property(Token, Name, Generator, Check, Arity, Ensure, LimitMs)
+            replay_property(Token, Name, Arbitrary, Check, Arity, Ensure, LimitMs)
     end.
 
-run_property_cases(Generator, Check, Arity, Ensure, Name, BaseSeed, Cases, LimitMs) ->
+run_property_cases(Arbitrary, Check, Arity, Ensure, Name, BaseSeed, Cases, LimitMs) ->
     Opts0 = #{
         name => Name,
         base_seed => BaseSeed,
@@ -1906,7 +1915,7 @@ run_property_cases(Generator, Check, Arity, Ensure, Name, BaseSeed, Cases, Limit
         end,
     Opts = Opts2#{on_event => progress_reporter(Name, Arity, LimitMs)},
     property_result(
-        beamtalk_property:check(Generator, Check, Opts), Name, Cases, BaseSeed, LimitMs, Arity
+        beamtalk_property:check(Arbitrary, Check, Opts), Name, Cases, BaseSeed, LimitMs, Arity
     ).
 
 -doc """
@@ -1953,10 +1962,10 @@ with_property_options(Overrides, Fun) ->
 %% Replay mode (`--property-replay`, `run:replay:`): the one property the token
 %% names runs once, on the token's recorded choices; every other `forAll:` of
 %% the test is skipped. A case that no longer fails passes.
-replay_property(Token, Name, Generator, Check, Arity, Ensure, LimitMs) ->
+replay_property(Token, Name, Arbitrary, Check, Arity, Ensure, LimitMs) ->
     case beamtalk_property:decode_token(Token) of
         {ok, Name, Choices} ->
-            replay_case(Token, Name, Choices, Generator, Check, Arity, Ensure, LimitMs);
+            replay_case(Token, Name, Choices, Arbitrary, Check, Arity, Ensure, LimitMs);
         {ok, _OtherProperty, _} ->
             nil;
         {error, Reason} ->
@@ -1967,9 +1976,9 @@ replay_property(Token, Name, Generator, Check, Arity, Ensure, LimitMs) ->
             )
     end.
 
-replay_case(Token, Name, Choices, Generator, Check, Arity, Ensure, LimitMs) ->
+replay_case(Token, Name, Choices, Arbitrary, Check, Arity, Ensure, LimitMs) ->
     Source = beamtalk_property:replay_source(Choices),
-    Evaluation = beamtalk_property:evaluate_isolated(Generator, Check, Source, LimitMs),
+    Evaluation = beamtalk_property:evaluate_isolated(Arbitrary, Check, Source, LimitMs),
     case {Ensure, maps:get(has_value, Evaluation, true)} of
         {nil, _} -> ok;
         {_, false} -> ok;
@@ -2095,7 +2104,7 @@ property_result(#{result := failed} = Result, Name, Cases, Seed, LimitMs, Arity)
     Replay =
         case Failure of
             #{phase := generate} ->
-                <<"(the Generator hung before it made a value: there is no replay token)">>;
+                <<"(the Arbitrary hung before it made a value: there is no replay token)">>;
             _ ->
                 [<<"beamtalk test --property-replay \"">>, Token, <<"\"">>]
         end,
@@ -2123,7 +2132,7 @@ discard_cause(invalid_choice) -> <<"generation (an invalid choice)">>.
 %% The value a failing case was made with. `forAll:and:check:` draws a Tuple of
 %% its two values; both are shown as the block's two arguments.
 shrunk_value_text(#{has_value := false}, _Arity) ->
-    <<"(no value: the Generator did not make one)">>;
+    <<"(no value: the Arbitrary did not make one)">>;
 shrunk_value_text(#{value := Value}, Arity) ->
     value_text(Value, Arity).
 
@@ -2136,7 +2145,7 @@ failure_text(#{kind := false}, _LimitMs) ->
     <<"the block answered false">>;
 failure_text(#{kind := timeout, phase := generate}, LimitMs) ->
     iolist_to_binary(
-        io_lib:format("the Generator exceeded the ~b ms case limit and was stopped", [LimitMs])
+        io_lib:format("the Arbitrary exceeded the ~b ms case limit and was stopped", [LimitMs])
     );
 failure_text(#{kind := timeout}, LimitMs) ->
     iolist_to_binary(
@@ -2227,23 +2236,23 @@ suiteFixture(_Self) ->
 %% forAll:check: / forAll:check:ensure: -> propertyCheck/4. The Beamtalk side
 %% sends `nil` when there is no `ensure:` block.
 -spec propertyCheck(term(), term(), term(), term()) -> nil.
-propertyCheck(Self, Generator, Check, Ensure) ->
+propertyCheck(Self, Arbitrary, Check, Ensure) ->
     Selector =
         case Ensure of
             nil -> 'forAll:check:';
             _ -> 'forAll:check:ensure:'
         end,
     is_function(Check, 1) orelse arity_error(Selector, 1, Check),
-    run_property(Self, Generator, Check, 1, Ensure, Selector).
+    run_property(Self, Arbitrary, Check, 1, Ensure, Selector).
 
-%% forAll:and:check: -> propertyCheck2/4: one Generator of both values.
+%% forAll:and:check: -> propertyCheck2/4: one Arbitrary of both values.
 -spec propertyCheck2(term(), term(), term(), term()) -> nil.
 propertyCheck2(Self, G1, G2, Check) ->
     Selector = 'forAll:and:check:',
-    beamtalk_property:is_generator(G1) orelse
-        beamtalk_error:raise_arg_type('TestCase', Selector, 1, aGenerator, 'Generator', G1),
-    beamtalk_property:is_generator(G2) orelse
-        beamtalk_error:raise_arg_type('TestCase', Selector, 2, anotherGenerator, 'Generator', G2),
+    beamtalk_property:is_arbitrary(G1) orelse
+        beamtalk_error:raise_arg_type('TestCase', Selector, 1, anArbitrary, 'Arbitrary', G1),
+    beamtalk_property:is_arbitrary(G2) orelse
+        beamtalk_error:raise_arg_type('TestCase', Selector, 2, anotherArbitrary, 'Arbitrary', G2),
     is_function(Check, 2) orelse arity_error(Selector, 2, Check),
     Pair = beamtalk_property:tuple([G1, G2]),
     run_property(

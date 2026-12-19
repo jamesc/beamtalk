@@ -2603,6 +2603,13 @@ test-models-soak *ARGS: build-stdlib
     export BT_MODEL_CASES="${BT_MODEL_CASES:-20000}"
     {{py}} -I ../scripts/ci/just_recipes.py isolation '--epmd-port={{ test_epmd_port }}' alone --only "$mods" {{ARGS}}
 
+# The nightly property soak (ADR 0163 decision 3, BT-6456): every BUnit property of stdlib/test
+# with a random base seed, N cases each and a raised per-test deadline cap. The seed is printed
+# first; a failing property prints its name, case and replay token (`--property-replay`). The
+# step of nightly.yml is the time bound. Tune N and S after ten nights. ARGS go to `beamtalk test`.
+[unix]
+test-properties-soak *ARGS: build-stdlib build-bins (run-test-bunit '--property-seed random --property-cases 10000 --property-timeout-cap 300' ARGS)
+
 # Run performance benchmarks (separate from unit tests, ~30s)
 [working-directory: 'runtime']
 perf: build-stdlib

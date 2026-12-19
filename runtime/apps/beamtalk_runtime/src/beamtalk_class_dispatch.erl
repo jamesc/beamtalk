@@ -936,7 +936,8 @@ find_class_side_method_from_class(Selector, ClassName) ->
 The one class-side method lookup, walked from `StartName` up the superclass
 chain: `{method, Class, Module}` for the first class whose published selector
 list (compiled class methods, or ADR 0084 runtime funs) has `Selector`, else
-`not_found`.
+`not_found`. A class whose first start has not returned (BT-6484,
+`beamtalk_class_metadata:is_acknowledged/1`) ends the walk as a missing class does.
 
 Shared by every class-side lookup: the external send
 (`handle_class_method_call/5`), the in-caller owner memo
@@ -951,7 +952,7 @@ in the cycle warning.
     class_side_found().
 find_class_side_method(Selector, StartName, ClassName) ->
     StepFun = fun(AncestorName, _Depth) ->
-        case beamtalk_class_metadata:lookup_methods(AncestorName) of
+        case acknowledged_methods(AncestorName) of
             {ok, AncestorModule, Selectors} ->
                 %% A class that is down is unavailable, not absent (BT-6490): a send that
                 %% reaches it raises the restart-limit error, whether or not it holds the
@@ -973,6 +974,15 @@ find_class_side_method(Selector, StartName, ClassName) ->
         {found, Found} -> Found;
         not_found -> not_found;
         {cycle, _} -> not_found
+    end.
+
+%% BT-6484: a class whose first start has not returned is not on the chain yet: its row
+%% reads as missing, so the walk ends there as at a class that is not there.
+-spec acknowledged_methods(class_name()) -> {ok, atom(), [selector()]} | not_found.
+acknowledged_methods(ClassName) ->
+    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+        true -> beamtalk_class_metadata:lookup_methods(ClassName);
+        false -> not_found
     end.
 
 %% The class-side *key* the shadow flags and static-call keys use

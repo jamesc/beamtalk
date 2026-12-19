@@ -52,7 +52,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
     splitmix64/1,
     bounded/2,
     case_seed/5,
-    %% Generator descriptions
+    %% Arbitrary descriptions
     integer/0,
     integer_range/2,
     integerFrom/2,
@@ -81,7 +81,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
     map/2,
     bind/2,
     filter/2,
-    is_generator/1,
+    is_arbitrary/1,
     %% Choice source and interpreter
     fresh_source/1,
     replay_source/1,
@@ -106,7 +106,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
 ]).
 
 -export_type([
-    generator/0,
+    arbitrary/0,
     choices/0,
     source/0,
     evaluation/0,
@@ -120,13 +120,18 @@ is the per-case teardown, run in the calling process after the worker is gone.
 -define(M64, 16#FFFFFFFFFFFFFFFF).
 -define(SEED_TAG, <<"bt-prop-v1">>).
 -define(TOKEN_VERSION, <<"p1.">>).
+%% The class name `sample/3` hashes into its case seeds. It is the name the
+%% class had when the seeds were first documented (ADR 0163), kept so the same
+%% `sample:seed:` still answers the same values after the rename to `Arbitrary`.
+%% It is a derivation key, not a class reference: never "fix" it.
+-define(SAMPLE_SEED_CLASS, <<"Generator">>).
 %% A generation that consumes more choices than this is discarded (overrun).
 -define(MAX_CHOICES, 20000).
 %% The default `maxSize` of a collection, binary or string generator.
 -define(DEFAULT_MAX_SIZE, 32).
-%% `Gen recursive:base:` expands at most this many levels.
+%% `Arbitrary recursive:base:` expands at most this many levels.
 -define(RECURSION_DEPTH, 4).
-%% `Gen splitsOf:` cuts a binary in at most this many places.
+%% `Arbitrary splitsOf:` cuts a binary in at most this many places.
 -define(MAX_SPLITS, 256).
 %% A list draws this flag before each optional element: 0 stops, 1..4 continue.
 -define(LIST_FLAG_BOUND, 5).
@@ -150,7 +155,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
 -type choices() :: [non_neg_integer()].
 -type span() :: {non_neg_integer(), non_neg_integer()}.
 
--opaque generator() :: #{?BT_CLASS_TAG_KEY := 'Generator', description := description()}.
+-opaque arbitrary() :: #{?BT_CLASS_TAG_KEY := 'Arbitrary', description := description()}.
 
 -type description() ::
     {integer}
@@ -159,14 +164,14 @@ is the per-case teardown, run in the calling process after the worker is gone.
     | {float}
     | {constant, term()}
     | {elements, [term(), ...]}
-    | {one_of, [generator(), ...]}
-    | {frequency, [{pos_integer(), generator()}, ...], pos_integer()}
-    | {list_of, generator(), non_neg_integer(), non_neg_integer()}
-    | {tuple, [generator()]}
-    | {map, generator(), fun((term()) -> term())}
-    | {bind, generator(), fun((term()) -> generator())}
-    | {filter, generator(), fun((term()) -> term())}
-    | {recursive, fun((generator()) -> generator()), generator(), non_neg_integer()}.
+    | {one_of, [arbitrary(), ...]}
+    | {frequency, [{pos_integer(), arbitrary()}, ...], pos_integer()}
+    | {list_of, arbitrary(), non_neg_integer(), non_neg_integer()}
+    | {tuple, [arbitrary()]}
+    | {map, arbitrary(), fun((term()) -> term())}
+    | {bind, arbitrary(), fun((term()) -> arbitrary())}
+    | {filter, arbitrary(), fun((term()) -> term())}
+    | {recursive, fun((arbitrary()) -> arbitrary()), arbitrary(), non_neg_integer()}.
 
 -record(src, {
     mode :: {fresh, non_neg_integer()} | {replay, tuple()},
@@ -274,32 +279,34 @@ name_bin(B) when is_binary(B) -> B;
 name_bin(A) when is_atom(A) -> atom_to_binary(A, utf8).
 
 %%% ============================================================================
-%%% Generator descriptions
+%%% Arbitrary descriptions
 %%% ============================================================================
 
 -doc """
-Wrap a generator description as the `Generator` Value the stdlib sees: a
+Wrap a generator description as the `Arbitrary` Value the stdlib sees: a
 tagged map. The interpreter unwraps it (`gen1/2`); nothing else reads the
-description, so a combinator holds its arguments as the `Generator`s it was
+description, so a combinator holds its arguments as the `Arbitrary`s it was
 given.
 """.
--spec wrap(tuple()) -> generator().
+-spec wrap(tuple()) -> arbitrary().
 wrap(Description) ->
-    #{?BT_CLASS_TAG_KEY => 'Generator', description => Description}.
+    #{?BT_CLASS_TAG_KEY => 'Arbitrary', description => Description}.
 
--doc "True for a `Generator` value.".
--spec is_generator(term()) -> boolean().
-is_generator(#{?BT_CLASS_TAG_KEY := 'Generator', description := _}) -> true;
-is_generator(_) -> false.
+-doc "True for an `Arbitrary` value.".
+-spec is_arbitrary(term()) -> boolean().
+is_arbitrary(#{?BT_CLASS_TAG_KEY := 'Arbitrary', description := _}) -> true;
+is_arbitrary(_) -> false.
 
 %% --- Construction errors (`#beamtalk_error{}`, raised when the generator is
 %% built, not at the first case; ADR 0163 decision 2, Misuse) ----------------
 
-%% A wrong-typed argument of a class-side `Gen` message.
-expect_generator(G, Selector, N, Param) ->
-    case is_generator(G) of
-        true -> G;
-        false -> beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, 'Generator', G)
+%% A wrong-typed argument of a class-side `Arbitrary` message.
+expect_arbitrary(G, Selector, N, Param) ->
+    case is_arbitrary(G) of
+        true ->
+            G;
+        false ->
+            beamtalk_error:raise_arg_type('Arbitrary class', Selector, N, Param, 'Arbitrary', G)
     end.
 
 %% A List or a Tuple (not a String or another tagged tuple) as a list.
@@ -322,7 +329,7 @@ expect_sequence_failed(Xs, Selector, N, Param) ->
             elements -> 'List';
             _ -> 'Tuple'
         end,
-    beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, Expected, Xs).
+    beamtalk_error:raise_arg_type('Arbitrary class', Selector, N, Param, Expected, Xs).
 
 %% The argument of a block-taking message is not a one-argument Block: say
 %% how many arguments it takes when it is a Block of the wrong arity.
@@ -353,7 +360,7 @@ plural_arguments(_) -> "arguments".
 %% A rejected value of the right type.
 -spec invalid(atom(), io:format(), [term()], term()) -> no_return().
 invalid(Selector, Fmt, Args, Value) ->
-    Error = beamtalk_error:new_fmt(invalid_argument, 'Gen', Selector, Fmt, Args),
+    Error = beamtalk_error:new_fmt(invalid_argument, 'Arbitrary', Selector, Fmt, Args),
     beamtalk_error:raise(beamtalk_error:with_details(Error, #{value => Value})).
 
 %% A collection argument holding something of the wrong type.
@@ -361,7 +368,7 @@ invalid(Selector, Fmt, Args, Value) ->
 wrong_element(Selector, Expected, Value) ->
     beamtalk_error:raise(
         beamtalk_error:bad_value(
-            'Gen',
+            'Arbitrary',
             Selector,
             "Expected ~ts, got ~ts",
             [Expected, beamtalk_primitive:class_of(Value)],
@@ -369,10 +376,10 @@ wrong_element(Selector, Expected, Value) ->
         )
     ).
 
-expect_generators(Gs, Selector, Param) ->
+expect_arbitraries(Gs, Selector, Param) ->
     lists:foreach(
         fun(G) ->
-            is_generator(G) orelse wrong_element(Selector, <<"a Generator in ", Param/binary>>, G)
+            is_arbitrary(G) orelse wrong_element(Selector, <<"an Arbitrary in ", Param/binary>>, G)
         end,
         Gs
     ).
@@ -381,7 +388,7 @@ expect_max_size(Max, _Selector) when is_integer(Max), Max >= 0 -> Max;
 expect_max_size(Max, Selector) when is_integer(Max) ->
     invalid(Selector, "The maximum size must not be negative, got ~B", [Max], Max);
 expect_max_size(Max, Selector) ->
-    beamtalk_error:raise_arg_type('Gen class', Selector, 1, maxSize, 'Integer', Max).
+    beamtalk_error:raise_arg_type('Arbitrary class', Selector, 1, maxSize, 'Integer', Max).
 
 %% --- Numbers and booleans ---------------------------------------------------
 
@@ -392,7 +399,7 @@ Any integer, mostly small. Choices: a size class `draw(16)` (below 12: up to
 to its class, so lowering the class moves a value into the smaller class
 instead of invalidating it. Simplest: 0.
 """.
--spec integer() -> generator().
+-spec integer() -> arbitrary().
 integer() -> wrap({integer}).
 
 -doc """
@@ -401,26 +408,26 @@ An integer in `Lo..Hi`. With `Lo >= 0` it draws the offset from `Lo`; with
 both signs are in range. Simplest: 0 if in range, else the bound nearer 0.
 An inverted range raises `invalid_argument`.
 """.
--spec integer_range(integer(), integer()) -> generator().
+-spec integer_range(integer(), integer()) -> arbitrary().
 integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi), Lo =< Hi ->
     wrap({integer_range, Lo, Hi});
 integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi) ->
     invalid('integerFrom:to:', "The range is empty: ~B is above ~B", [Lo, Hi], {Lo, Hi});
 integer_range(Lo, _Hi) when not is_integer(Lo) ->
-    beamtalk_error:raise_arg_type('Gen class', 'integerFrom:to:', 1, lo, 'Integer', Lo);
+    beamtalk_error:raise_arg_type('Arbitrary class', 'integerFrom:to:', 1, lo, 'Integer', Lo);
 integer_range(_Lo, Hi) ->
-    beamtalk_error:raise_arg_type('Gen class', 'integerFrom:to:', 2, hi, 'Integer', Hi).
+    beamtalk_error:raise_arg_type('Arbitrary class', 'integerFrom:to:', 2, hi, 'Integer', Hi).
 
--doc "`integer_range/2`, under the name of `Gen integerFrom:to:`.".
--spec integerFrom(integer(), integer()) -> generator().
+-doc "`integer_range/2`, under the name of `Arbitrary integerFrom:to:`.".
+-spec integerFrom(integer(), integer()) -> arbitrary().
 integerFrom(Lo, Hi) -> integer_range(Lo, Hi).
 
 -doc "`false` or `true`. Simplest: `false`.".
--spec boolean() -> generator().
+-spec boolean() -> arbitrary().
 boolean() -> wrap({boolean}).
 
 -doc "An integer in `0..255`. Simplest: 0.".
--spec byte() -> generator().
+-spec byte() -> arbitrary().
 byte() -> wrap({integer_range, 0, 255}).
 
 -doc """
@@ -432,51 +439,51 @@ when the magnitude is not 0), the mantissa's bit count `draw(53)` and the
 mantissa's bits (clamped). The sign is the last choice, 0 positive. Small
 exponents and short mantissas come first. Simplest: `0.0`.
 """.
--spec float() -> generator().
+-spec float() -> arbitrary().
 float() -> wrap({float}).
 
 %% --- Choices ----------------------------------------------------------------
 
 -doc "Always `V`, with no choice.".
--spec constant(term()) -> generator().
+-spec constant(term()) -> arbitrary().
 constant(V) -> wrap({constant, V}).
 
 -doc """
 One of `Xs`, a List or a Tuple. Simplest: the first. An empty `Xs` raises
 `invalid_argument`.
 """.
--spec elements([term()] | tuple()) -> generator().
+-spec elements([term()] | tuple()) -> arbitrary().
 elements(Xs0) ->
     case expect_sequence(Xs0, 'elements:', 1, elements) of
         [_ | _] = Xs -> wrap({elements, Xs});
         [] -> invalid('elements:', "There are no elements to choose from", [], Xs0)
     end.
 
--doc "`one_of/1`, under the name of `Gen oneOf:`.".
--spec oneOf([generator()] | tuple()) -> generator().
+-doc "`one_of/1`, under the name of `Arbitrary oneOf:`.".
+-spec oneOf([arbitrary()] | tuple()) -> arbitrary().
 oneOf(Gs) -> one_of(Gs).
 
 -doc """
-A value from one of `Gs`, a Tuple or List of `Generator`s. Simplest: the first
+A value from one of `Gs`, a Tuple or List of `Arbitrary`s. Simplest: the first
 generator's. An empty `Gs` raises `invalid_argument`.
 """.
--spec one_of([generator()] | tuple()) -> generator().
+-spec one_of([arbitrary()] | tuple()) -> arbitrary().
 one_of(Gs0) ->
     case expect_sequence(Gs0, 'oneOf:', 1, generators) of
         [_ | _] = Gs ->
-            expect_generators(Gs, 'oneOf:', <<"the generators">>),
+            expect_arbitraries(Gs, 'oneOf:', <<"the generators">>),
             wrap({one_of, Gs});
         [] ->
             invalid('oneOf:', "There are no generators to choose from", [], Gs0)
     end.
 
 -doc """
-`{Weight, Generator}` pairs, as a Tuple or List: a value from one generator,
+`{Weight, Arbitrary}` pairs, as a Tuple or List: a value from one generator,
 chosen in proportion to its weight (a positive Integer). Simplest: the first
 pair's generator's. An empty `Pairs` or a weight below 1 raises
-`invalid_argument`; a pair that is not `{weight, Generator}` raises `type_error`.
+`invalid_argument`; a pair that is not `{weight, Arbitrary}` raises `type_error`.
 """.
--spec frequency([{pos_integer(), generator()}] | tuple()) -> generator().
+-spec frequency([{pos_integer(), arbitrary()}] | tuple()) -> arbitrary().
 frequency(Pairs0) ->
     case expect_sequence(Pairs0, 'frequency:', 1, pairs) of
         [] ->
@@ -487,7 +494,7 @@ frequency(Pairs0) ->
     end.
 
 check_pair({W, G}) when is_integer(W), W > 0 ->
-    is_generator(G) orelse wrong_element('frequency:', <<"a Generator in the pair">>, G),
+    is_arbitrary(G) orelse wrong_element('frequency:', <<"an Arbitrary in the pair">>, G),
     ok;
 check_pair({W, _}) when is_integer(W) ->
     invalid('frequency:', "A weight must be positive, got ~B", [W], W);
@@ -501,14 +508,14 @@ A list of `Min..Max` values of `G`. Before each element past `Min` a flag is
 drawn, 0 stops; the element's span starts at its flag. Simplest: the shortest.
 A negative size or `Min` above `Max` raises `invalid_argument`.
 """.
--spec list_of(generator(), non_neg_integer(), non_neg_integer()) -> generator().
+-spec list_of(arbitrary(), non_neg_integer(), non_neg_integer()) -> arbitrary().
 list_of(G, Min, Max) -> list_of(G, Min, Max, 'listOf:minSize:maxSize:').
 
 %% The selector the user sent, for the error.
 list_of(G, Min, Max, Selector) when is_integer(Min), is_integer(Max), 0 =< Min, Min =< Max ->
-    wrap({list_of, expect_generator(G, Selector, 1, element), Min, Max});
+    wrap({list_of, expect_arbitrary(G, Selector, 1, element), Min, Max});
 list_of(G, Min, Max, Selector) when is_integer(Min), is_integer(Max) ->
-    _ = expect_generator(G, Selector, 1, element),
+    _ = expect_arbitrary(G, Selector, 1, element),
     invalid(
         Selector,
         "The size range is empty or negative: minSize ~B, maxSize ~B",
@@ -516,12 +523,12 @@ list_of(G, Min, Max, Selector) when is_integer(Min), is_integer(Max) ->
         {Min, Max}
     );
 list_of(G, Min, _Max, Selector) when not is_integer(Min) ->
-    _ = expect_generator(G, Selector, 1, element),
-    beamtalk_error:raise_arg_type('Gen class', Selector, 2, minSize, 'Integer', Min);
+    _ = expect_arbitrary(G, Selector, 1, element),
+    beamtalk_error:raise_arg_type('Arbitrary class', Selector, 2, minSize, 'Integer', Min);
 list_of(G, _Min, Max, Selector) ->
-    _ = expect_generator(G, Selector, 1, element),
+    _ = expect_arbitrary(G, Selector, 1, element),
     beamtalk_error:raise_arg_type(
-        'Gen class',
+        'Arbitrary class',
         Selector,
         case Selector of
             'listOf:minSize:maxSize:' -> 3;
@@ -533,22 +540,22 @@ list_of(G, _Min, Max, Selector) ->
     ).
 
 -doc "Up to 32 values of `G`.".
--spec listOf(generator()) -> generator().
+-spec listOf(arbitrary()) -> arbitrary().
 listOf(G) -> list_of(G, 0, ?DEFAULT_MAX_SIZE, 'listOf:').
 
 -doc "Up to `Max` values of `G`.".
--spec listOf(generator(), non_neg_integer()) -> generator().
+-spec listOf(arbitrary(), non_neg_integer()) -> arbitrary().
 listOf(G, Max) -> list_of(G, 0, Max, 'listOf:maxSize:').
 
 -doc "`Min..Max` values of `G` (`list_of/3`).".
--spec listOf(generator(), non_neg_integer(), non_neg_integer()) -> generator().
+-spec listOf(arbitrary(), non_neg_integer(), non_neg_integer()) -> arbitrary().
 listOf(G, Min, Max) -> list_of(G, Min, Max).
 
--doc "A tuple with one value per generator (a Tuple or List of `Generator`s), in order.".
--spec tuple([generator()] | tuple()) -> generator().
+-doc "A tuple with one value per generator (a Tuple or List of `Arbitrary`s), in order.".
+-spec tuple([arbitrary()] | tuple()) -> arbitrary().
 tuple(Gs0) ->
     Gs = expect_sequence(Gs0, 'tuple:', 1, generators),
-    expect_generators(Gs, 'tuple:', <<"the generators">>),
+    expect_arbitraries(Gs, 'tuple:', <<"the generators">>),
     wrap({tuple, Gs}).
 
 -doc """
@@ -556,30 +563,30 @@ A map of up to `Max` entries, keys from `K` and values from `V`. A repeated key
 keeps its last value, so the map can be smaller than the list drawn. Simplest:
 empty.
 """.
--spec dictionaryOf(generator(), generator(), non_neg_integer()) -> generator().
+-spec dictionaryOf(arbitrary(), arbitrary(), non_neg_integer()) -> arbitrary().
 dictionaryOf(K, V, Max) ->
-    _ = expect_generator(K, 'dictionaryOf:to:maxSize:', 1, keys),
-    _ = expect_generator(V, 'dictionaryOf:to:maxSize:', 2, values),
+    _ = expect_arbitrary(K, 'dictionaryOf:to:maxSize:', 1, keys),
+    _ = expect_arbitrary(V, 'dictionaryOf:to:maxSize:', 2, values),
     _ = expect_max_size(Max, 'dictionaryOf:to:maxSize:'),
     map(list_of(tuple([K, V]), 0, Max), fun maps:from_list/1).
 
 %% --- Binary and text --------------------------------------------------------
 
 -doc "A binary of up to 32 bytes. Simplest: empty.".
--spec binary() -> generator().
+-spec binary() -> arbitrary().
 binary() -> binaryMaxSize(?DEFAULT_MAX_SIZE).
 
 -doc "A binary of up to `Max` bytes. Simplest: empty.".
--spec binaryMaxSize(non_neg_integer()) -> generator().
+-spec binaryMaxSize(non_neg_integer()) -> arbitrary().
 binaryMaxSize(Max) ->
     map(list_of(byte(), 0, expect_max_size(Max, 'binaryMaxSize:')), fun erlang:list_to_binary/1).
 
 -doc "A printable-ASCII String of up to 32 characters. Simplest: the empty String.".
--spec asciiString() -> generator().
+-spec asciiString() -> arbitrary().
 asciiString() -> asciiStringMaxSize(?DEFAULT_MAX_SIZE).
 
 -doc "A printable-ASCII String of up to `Max` characters. Simplest: the empty String.".
--spec asciiStringMaxSize(non_neg_integer()) -> generator().
+-spec asciiStringMaxSize(non_neg_integer()) -> arbitrary().
 asciiStringMaxSize(Max) ->
     map(
         list_of(elements(ascii_order()), 0, expect_max_size(Max, 'asciiStringMaxSize:')),
@@ -590,11 +597,11 @@ asciiStringMaxSize(Max) ->
 A valid UTF-8 String of up to 32 characters (code points), weighted to
 printable ASCII with some multi-byte ones. Simplest: the empty String.
 """.
--spec string() -> generator().
+-spec string() -> arbitrary().
 string() -> stringMaxSize(?DEFAULT_MAX_SIZE).
 
 -doc "Like `string/0`, with up to `Max` characters.".
--spec stringMaxSize(non_neg_integer()) -> generator().
+-spec stringMaxSize(non_neg_integer()) -> arbitrary().
 stringMaxSize(Max) ->
     map(list_of(text_char(), 0, expect_max_size(Max, 'stringMaxSize:')), fun to_string/1).
 
@@ -623,18 +630,18 @@ level down and answers the generator for one level; at each level a draw of 0
 takes `Base` instead. The depth is bounded by the engine (4 levels). Simplest:
 `Base`'s.
 """.
--spec recursive(fun((generator()) -> generator()), generator()) -> generator().
+-spec recursive(fun((arbitrary()) -> arbitrary()), arbitrary()) -> arbitrary().
 recursive(F, Base) when is_function(F, 1) ->
-    wrap({recursive, F, expect_generator(Base, 'recursive:base:', 2, base), ?RECURSION_DEPTH});
+    wrap({recursive, F, expect_arbitrary(Base, 'recursive:base:', 2, base), ?RECURSION_DEPTH});
 recursive(F, _Base) ->
-    expect_block('Gen class', 'recursive:base:', F).
+    expect_block('Arbitrary class', 'recursive:base:', F).
 
 -doc """
 A List of non-empty Binaries (one piece for an argument of fewer than two
 bytes) whose concatenation is `Bin`: cut points chosen from `1..size - 1`, at
 most 256 of them. Simplest: one piece.
 """.
--spec splitsOf(binary()) -> generator().
+-spec splitsOf(binary()) -> arbitrary().
 splitsOf(Bin) when is_binary(Bin), byte_size(Bin) < 2 ->
     constant([Bin]);
 splitsOf(Bin) when is_binary(Bin) ->
@@ -644,38 +651,38 @@ splitsOf(Bin) when is_binary(Bin) ->
         fun(Cuts) -> split_at(Bin, lists:usort(Cuts), 0, []) end
     );
 splitsOf(Other) ->
-    beamtalk_error:raise_arg_type('Gen class', 'splitsOf:', 1, binary, 'Binary', Other).
+    beamtalk_error:raise_arg_type('Arbitrary class', 'splitsOf:', 1, binary, 'Binary', Other).
 
 split_at(Bin, [], Start, Acc) ->
     lists:reverse([binary:part(Bin, Start, byte_size(Bin) - Start) | Acc]);
 split_at(Bin, [Cut | Cuts], Start, Acc) ->
     split_at(Bin, Cuts, Cut, [binary:part(Bin, Start, Cut - Start) | Acc]).
 
-%% --- Combinators on a Generator ---------------------------------------------
+%% --- Combinators on an Arbitrary ---------------------------------------------
 
 -doc "`F` applied to a value of `G`.".
--spec map(generator(), fun((term()) -> term())) -> generator().
+-spec map(arbitrary(), fun((term()) -> term())) -> arbitrary().
 map(G, F) when is_function(F, 1) ->
     wrap({map, G, F});
 map(_G, F) ->
-    expect_block('Generator', 'map:', F).
+    expect_block('Arbitrary', 'map:', F).
 
 -doc "A value of the generator `F` answers for a value of `G`.".
--spec bind(generator(), fun((term()) -> generator())) -> generator().
+-spec bind(arbitrary(), fun((term()) -> arbitrary())) -> arbitrary().
 bind(G, F) when is_function(F, 1) ->
     wrap({bind, G, F});
 bind(_G, F) ->
-    expect_block('Generator', 'bind:', F).
+    expect_block('Arbitrary', 'bind:', F).
 
 -doc """
 A value of `G` that `P` answers `true` for. Up to three attempts, each drawing
 afresh; then the case is discarded (reason `filter`).
 """.
--spec filter(generator(), fun((term()) -> term())) -> generator().
+-spec filter(arbitrary(), fun((term()) -> term())) -> arbitrary().
 filter(G, P) when is_function(P, 1) ->
     wrap({filter, G, P});
 filter(_G, P) ->
-    expect_block('Generator', 'filter:', P).
+    expect_block('Arbitrary', 'filter:', P).
 
 %%% ============================================================================
 %%% Choice source and interpreter
@@ -702,7 +709,7 @@ Generate a value of `G` from `Source`. Answers `{ok, Value, Source1}`, or
 `{discard, Reason, Source1}` when the choices cannot make a value. A raise in
 a user block propagates, as an `{error, ...}`-shaped exception of its own.
 """.
--spec generate(generator(), source()) ->
+-spec generate(arbitrary(), source()) ->
     {ok, term(), source()} | {discard, discard_reason(), source()}.
 generate(G, Source) ->
     try gen(G, Source) of
@@ -743,7 +750,7 @@ gen(G, #src{pos = Start} = Src0) ->
         false -> {V, Src1}
     end.
 
-gen1(#{?BT_CLASS_TAG_KEY := 'Generator', description := Description}, Src) ->
+gen1(#{?BT_CLASS_TAG_KEY := 'Arbitrary', description := Description}, Src) ->
     gen1(Description, Src);
 gen1({integer}, Src0) ->
     {M, Src1} = magnitude(Src0),
@@ -915,11 +922,11 @@ gen_filter(G, P, Attempts, Src0) ->
         _ -> gen_filter(G, P, Attempts - 1, Src1)
     end.
 
-%% Call a block that must answer a Generator (`bind:`, `recursive:base:`).
+%% Call a block that must answer an Arbitrary (`bind:`, `recursive:base:`).
 call_generator(F, V, Selector, Src) ->
     case call_user(F, V, Src) of
         Result ->
-            case is_generator(Result) of
+            case is_arbitrary(Result) of
                 true -> Result;
                 false -> not_a_generator(Result, Selector, Src)
             end
@@ -930,9 +937,9 @@ not_a_generator(Other, Selector, Src) ->
     try
         beamtalk_error:raise(
             beamtalk_error:bad_value(
-                'Generator',
+                'Arbitrary',
                 Selector,
-                "The block must answer a Generator, got ~ts",
+                "The block must answer an Arbitrary, got ~ts",
                 [beamtalk_primitive:class_of(Other)],
                 Other
             )
@@ -963,7 +970,7 @@ check answered `false`. Any other answer passes.
 A caller that isolates evaluations passes its own function with this contract
 as the `evaluate` option of `check/3`.
 """.
--spec evaluate(generator(), fun((term()) -> term()), source()) -> evaluation().
+-spec evaluate(arbitrary(), fun((term()) -> term()), source()) -> evaluation().
 evaluate(G, Check, Source0) ->
     evaluate(G, Check, Source0, fun(_Generated) -> ok end).
 
@@ -972,7 +979,7 @@ Like `evaluate/3`. `Generated` is called once with the evaluation so far (its
 choices, spans and value, outcome `pass`) after the value is made and before
 `Check` runs, so a caller that kills a hung check still knows the choices.
 """.
--spec evaluate(generator(), fun((term()) -> term()), source(), fun((evaluation()) -> term())) ->
+-spec evaluate(arbitrary(), fun((term()) -> term()), source(), fun((evaluation()) -> term())) ->
     evaluation().
 evaluate(G, Check, Source0, Generated) ->
     case
@@ -1014,7 +1021,7 @@ failure has a replay token. A hang in generation has no choices (`phase` is
 A worker that dies without answering (an exit signal from a linked process)
 fails as a raise of that exit.
 """.
--spec evaluate_isolated(generator(), fun((term()) -> term()), source(), pos_integer()) ->
+-spec evaluate_isolated(arbitrary(), fun((term()) -> term()), source(), pos_integer()) ->
     evaluation().
 evaluate_isolated(G, Check, Source0, LimitMs) when is_integer(LimitMs), LimitMs > 0 ->
     Parent = self(),
@@ -1225,7 +1232,7 @@ Answers a map with `result` (`passed`, `gave_up` or `failed`), `cases`
 `failing_case`, `original` and `shrunk` (evaluations), `token`, and `shrink`
 (`evaluations`, `steps`, `stopped` (`fixpoint` or `limit`) and `ms`).
 """.
--spec check(generator(), fun((term()) -> term()), map()) -> map().
+-spec check(arbitrary(), fun((term()) -> term()), map()) -> map().
 check(G, Check, Opts) ->
     Name = {Class, Selector, K} = maps:get(name, Opts, {<<"Property">>, <<"check">>, 1}),
     Ctx = #{
@@ -1351,31 +1358,31 @@ shrinker_opts(G, Check, Eval, OnEvent, Opts, Start) ->
     }.
 
 -doc "Evaluate the property once on a recorded choice sequence.".
--spec replay(generator(), fun((term()) -> term()), choices()) -> evaluation().
+-spec replay(arbitrary(), fun((term()) -> term()), choices()) -> evaluation().
 replay(G, Check, Choices) ->
     evaluate(G, Check, replay_source(Choices)).
 
 -doc """
 `N` values of `G`, the same for the same `Seed`. Value `I` comes from the case
-seed of `Generator>>sample:seed:#1`, case `I`; a discarded draw moves on to the
+seed of `?SAMPLE_SEED_CLASS>>sample:seed:#1`, case `I`; a discarded draw moves on to the
 next case, at most `10 * N + 50` cases in all.
 """.
--spec sample(generator(), non_neg_integer(), non_neg_integer()) -> [term()].
+-spec sample(arbitrary(), non_neg_integer(), non_neg_integer()) -> [term()].
 sample(G, N, Seed) when is_integer(N), N >= 0, is_integer(Seed), Seed >= 0, Seed =< ?M64 ->
     sample(G, N, Seed, 1, (?DISCARD_RATIO * N) + ?DISCARD_MIN_ATTEMPTS, []);
 sample(_G, N, Seed) when is_integer(N), is_integer(Seed) ->
     Error = beamtalk_error:new_fmt(
         invalid_argument,
-        'Generator',
+        'Arbitrary',
         'sample:seed:',
         "The count must not be negative and the seed must be in 0..2^64-1, got ~B and ~B",
         [N, Seed]
     ),
     beamtalk_error:raise(Error);
 sample(_G, N, Seed) when is_integer(N) ->
-    beamtalk_error:raise_arg_type('Generator', 'sample:seed:', 2, seed, 'Integer', Seed);
+    beamtalk_error:raise_arg_type('Arbitrary', 'sample:seed:', 2, seed, 'Integer', Seed);
 sample(_G, N, _Seed) ->
-    beamtalk_error:raise_arg_type('Generator', 'sample:seed:', 1, count, 'Integer', N).
+    beamtalk_error:raise_arg_type('Arbitrary', 'sample:seed:', 1, count, 'Integer', N).
 
 sample(_G, 0, _Seed, _I, _Left, Acc) ->
     lists:reverse(Acc);
@@ -1383,14 +1390,14 @@ sample(_G, _N, _Seed, _I, 0, _Acc) ->
     beamtalk_error:raise(
         beamtalk_error:new_fmt(
             invalid_argument,
-            'Generator',
+            'Arbitrary',
             'sample:seed:',
             "The generator discarded too many draws: a filter: rejects too often",
             []
         )
     );
 sample(G, N, Seed, I, Left, Acc) ->
-    case generate(G, fresh_source(case_seed(Seed, <<"Generator">>, <<"sample:seed:">>, 1, I))) of
+    case generate(G, fresh_source(case_seed(Seed, ?SAMPLE_SEED_CLASS, <<"sample:seed:">>, 1, I))) of
         {ok, V, _} -> sample(G, N - 1, Seed, I + 1, Left - 1, [V | Acc]);
         {discard, _, _} -> sample(G, N, Seed, I + 1, Left - 1, Acc)
     end.
@@ -1404,7 +1411,7 @@ Shrink from a recorded choice sequence that fails, as `check/3` does after its
 first failure, with the same shrinking options. Answers `{Shrunk, Stats}`.
 Raises `badarg` if the sequence does not fail.
 """.
--spec shrink_choices(generator(), fun((term()) -> term()), choices(), map()) ->
+-spec shrink_choices(arbitrary(), fun((term()) -> term()), choices(), map()) ->
     {evaluation(), map()}.
 shrink_choices(G, Check, Choices, Opts) ->
     case replay(G, Check, Choices) of

@@ -17,7 +17,9 @@ That exit is the contract of the by-pid readers (`read_published/3` and every `*
 built on it). A class object is not read that way: `classMethods/1`,
 `classLocalMethods/1` and `classIncludesSelector/2` of `beamtalk_behaviour_intrinsics`
 resolve the object's name with `ensure_class/1` and read the row by name
-(`named_selectors/2`), so they never reach `read_published/3` (BT-6432).
+(`named_selectors/2`), so they never reach `read_published/3` (BT-6432). The
+readers by name (`named_*`, `lookup_named_selectors/2`) read a first start that is not
+acknowledged yet as a missing row (BT-6484, `beamtalk_class_metadata:is_acknowledged/1`).
 
 Callers outside the class process call this module directly.
 """.
@@ -271,9 +273,21 @@ named_selectors(Kind, ClassName) ->
     instance_selectors | class_selectors, beamtalk_object_class:class_name()
 ) -> {ok, [beamtalk_object_class:selector()]} | not_found.
 lookup_named_selectors(instance_selectors, ClassName) ->
-    beamtalk_class_metadata:lookup_instance_methods(ClassName);
+    named_row(ClassName, fun beamtalk_class_metadata:lookup_instance_methods/1);
 lookup_named_selectors(class_selectors, ClassName) ->
-    lookup_class_selectors(ClassName).
+    named_row(ClassName, fun lookup_class_selectors/1).
+
+%% BT-6484: every read by name goes through here. A first start that its starter has
+%% not acknowledged yet (`beamtalk_class_metadata:is_acknowledged/1`) has a row, but the
+%% class does not exist yet for a reader: its row reads as missing, the same answer
+%% `beamtalk_class_registry:ensure_class/1` gives.
+-spec named_row(beamtalk_object_class:class_name(), fun((atom()) -> {ok, T} | not_found)) ->
+    {ok, T} | not_found.
+named_row(ClassName, Lookup) ->
+    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+        true -> Lookup(ClassName);
+        false -> not_found
+    end.
 
 unwrap_or_empty({ok, Selectors}) -> Selectors;
 unwrap_or_empty(not_found) -> [].
@@ -285,7 +299,7 @@ ClassBuilder class) and for a name with no row.
 """.
 -spec named_module(beamtalk_object_class:class_name()) -> atom().
 named_module(ClassName) ->
-    case beamtalk_class_metadata:lookup_module(ClassName) of
+    case named_row(ClassName, fun beamtalk_class_metadata:lookup_module/1) of
         {ok, Module} -> Module;
         not_found -> undefined
     end.
@@ -296,7 +310,7 @@ by name (BT-6479): never exits `noproc`; `[]` for a name with no row.
 """.
 -spec named_instance_variables(beamtalk_object_class:class_name()) -> [atom()].
 named_instance_variables(ClassName) ->
-    case beamtalk_class_metadata:lookup_instance_variables(ClassName) of
+    case named_row(ClassName, fun beamtalk_class_metadata:lookup_instance_variables/1) of
         {ok, Fields} -> Fields;
         not_found -> []
     end.
@@ -307,7 +321,7 @@ The doc of the class named `ClassName`, from its row, read by name (BT-6479): ne
 """.
 -spec named_class_doc(beamtalk_object_class:class_name()) -> term().
 named_class_doc(ClassName) ->
-    case beamtalk_class_metadata:lookup_class_doc(ClassName) of
+    case named_row(ClassName, fun beamtalk_class_metadata:lookup_class_doc/1) of
         {ok, Doc} -> Doc;
         not_found -> none
     end.
@@ -319,7 +333,7 @@ never exits `noproc`. `none` for a root class and for a name with no row.
 -spec named_superclass(beamtalk_object_class:class_name()) ->
     beamtalk_object_class:class_name() | none.
 named_superclass(ClassName) ->
-    case beamtalk_class_metadata:lookup_superclass(ClassName) of
+    case named_row(ClassName, fun beamtalk_class_metadata:lookup_superclass/1) of
         {ok, Super} -> Super;
         not_found -> none
     end.

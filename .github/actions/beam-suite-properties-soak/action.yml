@@ -1,0 +1,44 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# BT-6456 (ADR 0163 decision 3, phase 4): the nightly property soak: every BUnit property of
+# stdlib/test, with a random base seed, on one OTP. Called by nightly.yml (the newest OTP in
+# the window); no ci.yml row, no ci-table.toml row. The caller checks the repository out first.
+# The soak step has its own timeout, shorter than the job's, because the job builds first.
+# A step of a composite action cannot take `timeout-minutes` (GitHub rejects the action file,
+# `just check-pins` fails on it), so the step wraps the command in `timeout(1)` instead.
+#
+# The seed is printed first. A failing property prints its name, case and replay token in the
+# log (ci-triage.yml reads logs and cannot download artifacts); replay it with
+# `beamtalk test --property-replay <token>`, never re-run to green.
+name: BEAM suite (property soak)
+description: "test-properties-soak: the nightly BUnit property tests with a random seed and many cases, on one OTP."
+inputs:
+  otp:
+    description: OTP major to run the suite on
+    required: true
+  soak-timeout-minutes:
+    description: Timeout of the soak step alone
+    required: false
+    default: '60'
+runs:
+  using: composite
+  steps:
+    - name: Setup Beamtalk toolchain
+      uses: ./.github/actions/setup-beamtalk
+      with:
+        otp-version: ${{ inputs.otp }}
+        rust-cache-shared-key: linux-test
+        rust-cache-save-if: 'true'
+        erlang-cache: 'true'
+        erlang-cache-infix: -otp${{ inputs.otp }}
+
+    - name: Build
+      shell: bash
+      run: just build
+
+    - name: Property soak (random seed, OTP ${{ inputs.otp }})
+      shell: bash
+      env:
+        SOAK_TIMEOUT_MINUTES: ${{ inputs.soak-timeout-minutes }}
+      run: timeout --kill-after=60s "${SOAK_TIMEOUT_MINUTES}m" just test-properties-soak

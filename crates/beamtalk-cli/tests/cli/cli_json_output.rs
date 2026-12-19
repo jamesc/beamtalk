@@ -296,7 +296,7 @@ fn add_property_tests(dir: &std::path::Path) {
     std::fs::write(
         dir.join("test/PropTest.bt"),
         "TestCase subclass: PropTest\n\n  \
-         testBelowTen => self forAll: Gen integer check: [:n | n < 10]\n",
+         testBelowTen => self forAll: Arbitrary integer check: [:n | n < 10]\n",
     )
     .unwrap();
 }
@@ -400,7 +400,7 @@ fn test_property_cases_flag_and_variable_override_the_count() {
     std::fs::write(
         project.path().join("test/PropTest.bt"),
         "TestCase subclass: PropTest\n\n  \
-         testAlwaysFalse => self forAll: Gen integer check: [:n | false]\n",
+         testAlwaysFalse => self forAll: Arbitrary integer check: [:n | false]\n",
     )
     .unwrap();
     let run = |args: &[&str], cases_var: Option<&str>| -> String {

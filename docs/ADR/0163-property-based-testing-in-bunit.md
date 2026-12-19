@@ -1,10 +1,14 @@
 # ADR 0163: Property-Based Testing in BUnit
 
+## Amendment 2026-12-19 (BT-6500): `Gen` and `Generator` became `Arbitrary`
+
+The first draft had two stdlib classes: `Gen`, a sealed class-side factory (`Gen integer`, `Gen listOf:`), and `Generator`, the value it returns. The maintainer replaced both with one class, `Arbitrary`, the term QuickCheck and fast-check use. Within a package every class sees every other by its short name, so `Generator` would clash with a user class of that name (code generators, ID generators) and is the word other languages use for `yield`-based producers, which Beamtalk may want later; `Gen` was cryptic in a stdlib that spells names out. Neither name had been released. The constructors keep their selectors (`Arbitrary integer`, `Arbitrary integerFrom:to:`, `Arbitrary listOf:`); an instance is an `Arbitrary(T)` with `map:`, `bind:` and `filter:`. The engine module `beamtalk_property` keeps its name. The examples and the class table below use the new name. The "Facade name" question and the phase issue titles keep the old names as history.
+
 ## Status
 Accepted (2026-12-19). Amended 2026-12-19 after phase 0 (BT-6449, [evidence](0163-property-tests-evidence.md)), by the maintainer's decisions recorded on BT-6450:
 
 - the span pass is in the first version (decision 1);
-- `Gen integer`, and an integer range that contains 0, draw the magnitude and then the sign (decision 1);
+- `Arbitrary integer`, and an integer range that contains 0, draw the magnitude and then the sign (decision 1);
 - shrinking's evaluation budget is 20,000, not 2,000 (decision 3);
 - the shrink-quality gate was relaxed to "found, and shrinks to the pre-registered value or within one shrink step of it" (Implementation, phase 0), until BT-6469 added the three missing shrink passes; it is "the pre-registered value" again;
 - example 2 bounds its resizes by the decoder's protocol maximum (decision 2).
@@ -57,14 +61,14 @@ So each library either has no randomised tests or builds its own, and none of th
 The short form:
 
 1. **Engine:** a native engine in the stdlib, written in Erlang behind Beamtalk classes. Shrinking is integrated, in Hypothesis's style: generators draw from a recorded *choice sequence*, and the shrinker shrinks that sequence and replays it. No third-party library.
-2. **API:** generators are immutable `Generator` values built by a sealed class-side facade, `Gen`. A test states a property with `self forAll: aGenerator check: [:value | ...]`. The case count is set per selector by `class propertyCases`, mirroring `testTimeouts`.
+2. **API:** the generators are immutable `Arbitrary` values, one stdlib class. Its class side builds them (`Arbitrary integer`, `Arbitrary listOf:`); its instance side reshapes them. A test states a property with `self forAll: anArbitrary check: [:value | ...]`. The case count is set per selector by `class propertyCases`, mirroring `testTimeouts`.
 3. **Seeds:**
    - On a pull request, generation is fixed: case *i* of a test comes from a seed derived from the run's base seed (0 by default), the class, the selector and *i*.
    - `beamtalk test --property-seed random` explores, and `--property-cases N` scales.
    - A failure prints the base seed, the case, the shrunk value and a replay token. The shrunk value becomes an example test before its fix merges (ADR 0162 decision 5).
 4. **Stateful testing:** a command list generated as plain data and folded through the system is in scope now, and hpack's table pilot uses it. A state-machine API (preconditions, symbolic results, parallel runs) is deferred to an amendment, once two pilots have written the pattern by hand.
 5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, comes in phase 4 and is triaged like `fuzz.yml`.
-6. **Where it lives:** split, on Go's model (decided 2026-12-19). A small core is in the stdlib: the engine, `forAll:check:` on `TestCase`, the basic `Gen` combinators over the stdlib's own value classes, and the runner and CLI integration. Domain generators (HPACK headers, YAML documents, HTTP requests) live in each library's `test/` directory, or later in a shared package when several libraries need the same ones.
+6. **Where it lives:** split, on Go's model (decided 2026-12-19). A small core is in the stdlib: the engine, `forAll:check:` on `TestCase`, the basic `Arbitrary` combinators over the stdlib's own value classes, and the runner and CLI integration. Domain generators (HPACK headers, YAML documents, HTTP requests) live in each library's `test/` directory, or later in a shared package when several libraries need the same ones.
 
 Decisions 1 to 5 include the maintainer's answers of 2026-12-19 to the first draft's seven open questions. Those answers are listed under [Decided questions](#decided-questions).
 
@@ -89,7 +93,7 @@ These are essentially the passes of Minithesis, David MacIver's small reference 
 
 **Where five passes fall short: nested structure.** Without spans, that is, without knowing which run of choices one generator call produced, pass 1 deletes blocks of fixed size, and a variable-length element (an `actionHeader` whose name and value are each a string) rarely lines up with a block of 8, 4, 2 or 1 choices. Deleting one element of a list of such elements then needs several lucky passes, or none succeeds and the shrunk list keeps elements it does not need. The cost is a worse shrink, not a wrong one: the result still fails and is still a value the generator could produce. Two things follow:
 - Phase 0 includes a nested-structure shrink target and measures it with and without spans.
-- **Span-aware deletion is in the first version** (amended after phase 0). The engine records, for each generator call, the start and end of its choices; a list element's span starts at its "continue?" flag. That is nearly free, because the engine interprets the `Generator` tree itself. Each round first deletes whole spans, largest first, then zeroes them. Phase 0's nested target missed without spans and hit with them, and spans raised its hits over 20 base seeds from 10 to 20 ([evidence](0163-property-tests-evidence.md#the-spans-decision)).
+- **Span-aware deletion is in the first version** (amended after phase 0). The engine records, for each generator call, the start and end of its choices; a list element's span starts at its "continue?" flag. That is nearly free, because the engine interprets the `Arbitrary` tree itself. Each round first deletes whole spans, largest first, then zeroes them. Phase 0's nested target missed without spans and hit with them, and spans raised its hits over 20 base seeds from 10 to 20 ([evidence](0163-property-tests-evidence.md#the-spans-decision)).
 - **Three more passes** (BT-6469, after phase 0), run after the five block passes in each round:
   - *Lower equal choices together.* Every copy of a repeated non-zero choice moves to the same smaller value, 0 first and then by binary search. A sorted list with a duplicate, found as `#(6, 6)`, cannot lose either 6 alone.
   - *Reorder sibling spans* (a span pass). Spans with the same parent that follow one another, such as a list's elements, are put in the order that makes the whole sequence smallest (X before Y when X's choices followed by Y's are smaller than the reverse); if that order passes, each pair is swapped. A list element starts with its flag, so the sort pass never swaps elements.
@@ -99,7 +103,7 @@ These are essentially the passes of Minithesis, David MacIver's small reference 
 
 **What a generator author must do: the simplest value at choice 0.** Each built-in generator is written so that smaller choices mean simpler values:
 
-- An integer range draws its offset from the lower bound. When the range contains 0 it draws the magnitude, then the sign (0 positive) when both signs are in range. `Gen integer` first draws a size class, then the magnitude and the sign; on a replay the magnitude is clamped to its class, so lowering the class moves the value into the smaller class instead of making the replay invalid. Binary search over a magnitude is monotone, which a zigzag is not (amended after phase 0, where T3 needed up to 1,000 one-step shrinks under a zigzag).
+- An integer range draws its offset from the lower bound. When the range contains 0 it draws the magnitude, then the sign (0 positive) when both signs are in range. `Arbitrary integer` first draws a size class, then the magnitude and the sign; on a replay the magnitude is clamped to its class, so lowering the class moves the value into the smaller class instead of making the replay invalid. Binary search over a magnitude is monotone, which a zigzag is not (amended after phase 0, where T3 needed up to 1,000 one-step shrinks under a zigzag).
 - A list draws a "continue?" flag before each element, so 0 means stop.
 - `oneOf:` takes its first alternative at choice 0.
 - `elements:` takes its first element at choice 0.
@@ -117,8 +121,8 @@ A user generator built from these with `map:`, `bind:` and `filter:` gets shrink
 | Piece | Location | Notes |
 |---|---|---|
 | Engine: the choice source, generation, the shrinker, the replay token | `runtime/apps/beamtalk_stdlib/src/beamtalk_property.erl` | One module, the only owner of the PRNG state. Its own SplitMix64 PRNG with explicit state (decision 3, Derivation). It uses neither `rand` nor the process dictionary. It is the single source for the token format |
-| `Generator` | `stdlib/src/generator.bt`, `sealed typed Value subclass: Generator native: beamtalk_property` | An immutable description of a generator: a built-in tag with arguments, or a `map:`/`bind:`/`filter:` node holding a block. The engine interprets it. User blocks receive plain values and never see the choice source |
-| `Gen` | `stdlib/src/gen.bt`, a sealed class-side facade (`principles.md` §4: "stateless services are sealed class-side facades") | Builds `Generator`s. It has no state |
+| `Arbitrary` | `stdlib/src/arbitrary.bt`, `sealed typed Value subclass: Arbitrary(T) native: beamtalk_property` | An immutable description of how to make values: a built-in tag with arguments, or a `map:`/`bind:`/`filter:` node holding a block. The engine interprets it. User blocks receive plain values and never see the choice source. Its class side holds the constructors below, and has no state |
+| *(removed)* | | An earlier draft had a second class, `Gen`, as a class-side facade that built the values (`Generator`). The 2026-12-19 amendment merged both into `Arbitrary` |
 | `forAll:check:` and friends | `stdlib/src/test_case.bt` | Thin `self delegate` methods into the engine |
 
 Generating inside Erlang keeps the per-case cost to one interpreter walk plus the user's blocks. It also keeps the PRNG and the choice record out of Beamtalk values entirely: a Beamtalk generator never threads state, because the engine threads it.
@@ -127,31 +131,31 @@ The engine is not built on `Random`, and this ADR does not change `Random`. Fixi
 
 ### 2. API
 
-**The facade.** These are the first version's generators. Each answers a `Generator`, typed `Generator(T)`:
+**The constructors.** These are the first version's constructors. Each answers an `Arbitrary`, typed `Arbitrary(T)`:
 
 | Message | Values | Simplest (choice 0) |
 |---|---|---|
-| `Gen integer` | Any integer, mostly small; occasionally a large one | `0` |
-| `Gen integerFrom: lo to: hi` | `lo..hi` | `0` if in range, else `lo` |
-| `Gen boolean` | `false`, `true` | `false` |
-| `Gen byte` | `0..255` | `0` |
-| `Gen float` | Finite floats, plus `0.0` and `-0.0`. NaN and the infinities are excluded, as Beamtalk floats cannot hold them. The choices are ordered so that simpler means smaller, after Hypothesis's float encoding. A first choice picks a whole number (then drawn as an integer, so it shrinks to small whole numbers) or a general float (an exponent and a mantissa, ordered so that small exponents and short mantissas come first). The sign is the last choice, with 0 for positive | `0.0`; then `1.0`, `2.0`, …; then simple fractions such as `0.5` |
-| `Gen binary`, `Gen binaryMaxSize: n` | `Binary` | empty |
-| `Gen string`, `Gen stringMaxSize: n` | Valid UTF-8 `String`, weighted to ASCII with some multi-byte graphemes | `""` |
-| `Gen asciiString`, `Gen asciiStringMaxSize: n` | Printable ASCII `String` | `""` |
-| `Gen constant: v` | `v` | `v` |
-| `Gen elements: aList` | One element | the first |
-| `Gen oneOf: aTuple` | A value from one of the generators | the first generator's |
-| `Gen frequency: aTuple` | `{weight, generator}` pairs | the first pair's |
-| `Gen listOf: g`, `Gen listOf: g maxSize: n`, `Gen listOf: g minSize: m maxSize: n` | `List` | the shortest |
-| `Gen tuple: aTuple` | A `Tuple` with one value per generator | each component's simplest |
-| `Gen dictionaryOf: k to: v maxSize: n` | `Dictionary` | empty |
-| `Gen recursive: [:inner \| ...] base: g` | Recursive data, with depth bounded by the engine | `g`'s simplest |
-| `Gen splitsOf: aBinary` | A `List` of `Binary`s whose concatenation is the argument | one piece |
+| `Arbitrary integer` | Any integer, mostly small; occasionally a large one | `0` |
+| `Arbitrary integerFrom: lo to: hi` | `lo..hi` | `0` if in range, else `lo` |
+| `Arbitrary boolean` | `false`, `true` | `false` |
+| `Arbitrary byte` | `0..255` | `0` |
+| `Arbitrary float` | Finite floats, plus `0.0` and `-0.0`. NaN and the infinities are excluded, as Beamtalk floats cannot hold them. The choices are ordered so that simpler means smaller, after Hypothesis's float encoding. A first choice picks a whole number (then drawn as an integer, so it shrinks to small whole numbers) or a general float (an exponent and a mantissa, ordered so that small exponents and short mantissas come first). The sign is the last choice, with 0 for positive | `0.0`; then `1.0`, `2.0`, …; then simple fractions such as `0.5` |
+| `Arbitrary binary`, `Arbitrary binaryMaxSize: n` | `Binary` | empty |
+| `Arbitrary string`, `Arbitrary stringMaxSize: n` | Valid UTF-8 `String`, weighted to ASCII with some multi-byte graphemes | `""` |
+| `Arbitrary asciiString`, `Arbitrary asciiStringMaxSize: n` | Printable ASCII `String` | `""` |
+| `Arbitrary constant: v` | `v` | `v` |
+| `Arbitrary elements: aList` | One element | the first |
+| `Arbitrary oneOf: aTuple` | A value from one of the generators | the first generator's |
+| `Arbitrary frequency: aTuple` | `{weight, generator}` pairs | the first pair's |
+| `Arbitrary listOf: g`, `Arbitrary listOf: g maxSize: n`, `Arbitrary listOf: g minSize: m maxSize: n` | `List` | the shortest |
+| `Arbitrary tuple: aTuple` | A `Tuple` with one value per generator | each component's simplest |
+| `Arbitrary dictionaryOf: k to: v maxSize: n` | `Dictionary` | empty |
+| `Arbitrary recursive: [:inner \| ...] base: g` | Recursive data, with depth bounded by the engine | `g`'s simplest |
+| `Arbitrary splitsOf: aBinary` | A `List` of `Binary`s whose concatenation is the argument | one piece |
 
-**Defaults and encodings (fixed in BT-6451, amended).** The sizes the table leaves open: `listOf:`, `binary`, `string` and `asciiString` make up to 32 elements, bytes or characters; `recursive:base:` expands at most 4 levels (each level draws 0 for `base`, else expands); `splitsOf:` cuts at up to 256 places. A `Generator` is a tagged `Value` map holding the engine's description, so `bind:` and `recursive:base:` blocks, which answer `Generator`s, need no unwrapping. Text is drawn from an alphabet ordered simplest first (letters, digits, space, punctuation), so a shrunk string is `"aa"`, not spaces. `Gen string` mixes in two-, three- and four-byte characters (one draw in three; never a surrogate). `Gen float` draws a kind (0 whole, 1 general), then a whole number's magnitude as `Gen integer` draws it, or a general float's exponent class, exponent magnitude, exponent sign, mantissa bit count and mantissa bits (`(1 + m / 2^bits) * 2^e`, `e` in -1022..1022, so `0.5` is exponent 1 with sign 1), then the float's sign last, so `-0.0` is reachable. Construction errors are `invalid_argument` for a value (an empty `elements:`/`oneOf:`/`frequency:`, an inverted range, a negative size or weight) and `type_error` for a type (an argument or collection element that is not a `Generator`).
+**Defaults and encodings (fixed in BT-6451, amended).** The sizes the table leaves open: `listOf:`, `binary`, `string` and `asciiString` make up to 32 elements, bytes or characters; `recursive:base:` expands at most 4 levels (each level draws 0 for `base`, else expands); `splitsOf:` cuts at up to 256 places. An `Arbitrary` is a tagged `Value` map holding the engine's description, so `bind:` and `recursive:base:` blocks, which answer `Arbitrary` values, need no unwrapping. Text is drawn from an alphabet ordered simplest first (letters, digits, space, punctuation), so a shrunk string is `"aa"`, not spaces. `Arbitrary string` mixes in two-, three- and four-byte characters (one draw in three; never a surrogate). `Arbitrary float` draws a kind (0 whole, 1 general), then a whole number's magnitude as `Arbitrary integer` draws it, or a general float's exponent class, exponent magnitude, exponent sign, mantissa bit count and mantissa bits (`(1 + m / 2^bits) * 2^e`, `e` in -1022..1022, so `0.5` is exponent 1 with sign 1), then the float's sign last, so `-0.0` is reachable. Construction errors are `invalid_argument` for a value (an empty `elements:`/`oneOf:`/`frequency:`, an inverted range, a negative size or weight) and `type_error` for a type (an argument or collection element that is not an `Arbitrary`).
 
-`Generator`'s instance side:
+`Arbitrary`'s instance side:
 
 - `map: [:x | ...]`, `bind: [:x | aGenerator]` and `filter: [:x | aBoolean]`. A filter that rejects too often fails the test with a message naming the filter.
 - **The discard limit** covers both `filter:` rejections and `assume:` discards, counted together per property. A property that discards more than 10 cases per accepted case, after at least 50 attempts, fails with a message naming whichever discarded more ("`assume:` discarded 512 of 560 cases"). This is Hypothesis's health check. Shrinking counts a discarded evaluation as "does not fail".
@@ -172,7 +176,7 @@ A case **fails** when its block:
 
 Any other answer passes. That lets a block end on an assertion or on a plain Boolean.
 
-`skip:` inside a block skips the whole test, as it does today. More than two generators go through `Gen tuple:`.
+`skip:` inside a block skips the whole test, as it does today. More than two generators go through `Arbitrary tuple:`.
 
 `setUp` and `tearDown` run once per property test, not once per case, as in Hypothesis and ExUnitProperties. That is decided (2026-12-19), and it has three consequences:
 
@@ -190,7 +194,7 @@ The worker copies the test instance, as a test process does today. The block sti
 **`forAll:check:ensure:`** handles what a kill does not reach: an unlinked actor (`spawn`, `spawnWith:`), a registered name, a file, a row in a shared table. Its third block is the teardown of one case. It runs after every evaluation, in the test process, after the worker is gone, whether the case passed, failed, timed out or was discarded, and during shrinking too. It receives the generated value, so it can find what the case made:
 
 ```beamtalk
-self forAll: Gen string
+self forAll: Arbitrary string
   check: [:text |
     path := File tempDirectory ++ "/bunit-prop.txt"
     (File writeAll: path contents: text) unwrap
@@ -223,14 +227,14 @@ The default is 100, matching QuickCheck, Hypothesis and StreamData.
 ```beamtalk
 // test/hpack_gen.bt: one place for hpack's generators (replaces the copied helpers)
 sealed Object subclass: HPACKGen
-  class headerName -> Generator =>
-    Gen oneOf: {
-      Gen elements: #(":method", ":path", "content-type", "x-a"),
-      Gen asciiStringMaxSize: 12}
-  class headerValue -> Generator => Gen binaryMaxSize: 16
-  class action -> Generator => Gen elements: #(#store, #store_name, #no_store, #never_store)
-  class actionHeader -> Generator => Gen tuple: {self action, self headerName, self headerValue}
-  class headerBlock -> Generator => Gen listOf: self actionHeader maxSize: 6
+  class headerName -> Arbitrary =>
+    Arbitrary oneOf: {
+      Arbitrary elements: #(":method", ":path", "content-type", "x-a"),
+      Arbitrary asciiStringMaxSize: 12}
+  class headerValue -> Arbitrary => Arbitrary binaryMaxSize: 16
+  class action -> Arbitrary => Arbitrary elements: #(#store, #store_name, #no_store, #never_store)
+  class actionHeader -> Arbitrary => Arbitrary tuple: {self action, self headerName, self headerValue}
+  class headerBlock -> Arbitrary => Arbitrary listOf: self actionHeader maxSize: 6
 
 // test/hpack_property_test.bt
 TestCase subclass: HPACKPropertyTest
@@ -248,10 +252,10 @@ TestCase subclass: HPACKPropertyTest
 
 ```beamtalk
   testTablesStayInStep =>
-    step := Gen frequency: {
+    step := Arbitrary frequency: {
       {4, HPACKGen headerBlock map: [:hs | {#block, hs}]},
-      {1, (Gen integerFrom: 0 to: 256) map: [:n | {#resize, n}]}}
-    self forAll: (Gen listOf: step maxSize: 30) check: [:steps |
+      {1, (Arbitrary integerFrom: 0 to: 256) map: [:n | {#resize, n}]}}
+    self forAll: (Arbitrary listOf: step maxSize: 30) check: [:steps |
       enc := HPACK newTable: 256
       dec := HPACK newTable: 256
       steps do: [:s |
@@ -271,13 +275,13 @@ The decoder's entries are compared after each header block, not after a resize. 
 ```beamtalk
 TestCase subclass: YamlPropertyTest
 
-  scalar => Gen oneOf: {Gen constant: nil, Gen boolean, Gen integer, Gen float, Gen string}
+  scalar => Arbitrary oneOf: {Arbitrary constant: nil, Arbitrary boolean, Arbitrary integer, Arbitrary float, Arbitrary string}
 
   yamlValue =>
-    Gen recursive: [:inner |
-      Gen oneOf: {
-        Gen listOf: inner maxSize: 4,
-        Gen dictionaryOf: Gen asciiString to: inner maxSize: 4}]
+    Arbitrary recursive: [:inner |
+      Arbitrary oneOf: {
+        Arbitrary listOf: inner maxSize: 4,
+        Arbitrary dictionaryOf: Arbitrary asciiString to: inner maxSize: 4}]
       base: self scalar
 
   testGenerateThenParse =>
@@ -286,7 +290,7 @@ TestCase subclass: YamlPropertyTest
 
   testAnyTextAnswersAResult =>
     // Raising is the failure; any Result, ok or error, passes.
-    self forAll: Gen string check: [:text | self assert: ((Yaml parse: text) isKindOf: Result)]
+    self forAll: Arbitrary string check: [:text | self assert: ((Yaml parse: text) isKindOf: Result)]
 ```
 
 The round-trip test is the kind that finds something on its first run, for example a string that YAML reads back as a Boolean or a number. A failure then decides whether `generate:` should quote such strings. That is the point of the test, and it is the "contract undecided" row of ADR 0162 decision 6, applied to a library.
@@ -306,16 +310,16 @@ The shrunk value is the argument as `printString` shows it. For `forAll:and:chec
 **The REPL.** A property is run the way a test is today (`HPACKPropertyTest run: #testTablesStayInStep`), with the same seeds. So the REPL, `beamtalk test` and MCP's test tool see the same cases. A failure's token is replayed in the REPL with `HPACKPropertyTest run: #testTablesStayInStep replay: aToken`. That is a new process-bound selector beside `run:`, routed the same way. Generators can be explored directly:
 
 ```beamtalk
-(Gen integerFrom: 1 to: 6) sample: 5 seed: 42      // => a List of 5 Integers, the same every time
-((Gen listOf: Gen byte) sample: 20 seed: 1) allSatisfy: [:l | l class =:= List]   // => true
+(Arbitrary integerFrom: 1 to: 6) sample: 5 seed: 42      // => a List of 5 Integers, the same every time
+((Arbitrary listOf: Arbitrary byte) sample: 20 seed: 1) allSatisfy: [:l | l class =:= List]   // => true
 ```
 
 **Misuse.** The errors are `#beamtalk_error{}`:
 
-- `self forAll: 42 check: [...]` raises a `type_error` naming the argument (`forAll:check: expects a Generator, got Integer`).
+- `self forAll: 42 check: [...]` raises a `type_error` naming the argument (`forAll:check: expects an Arbitrary, got Integer`).
 - A check block with the wrong arity raises the usual block-arity error.
-- An empty `Gen elements: #()` raises when the generator is built, not at the first case.
-- `(Gen integerFrom: 5 to: 1)` raises when built.
+- An empty `Arbitrary elements: #()` raises when the generator is built, not at the first case.
+- `(Arbitrary integerFrom: 5 to: 1)` raises when built.
 
 ### 3. Seeds, reproducibility and CI
 
@@ -410,19 +414,19 @@ The order and gates are under Implementation.
 | In the stdlib (the core) | Outside the stdlib |
 |---|---|
 | The engine (`beamtalk_property`): the choice sequence, the shrinker, the per-case seeds, the replay token | **Domain generators.** HPACK header lists, YAML documents, HTTP requests and responses, H2 and WebSocket frames, query strings |
-| `Generator` and the `Gen` facade, with the combinators of decision 2's table. These cover the stdlib's own value classes (`Integer`, `Float`, `Boolean`, `Binary`, `String`, `List`, `Tuple`, `Dictionary`) and the structural combinators (`oneOf:`, `frequency:`, `recursive:base:`, `splitsOf:`, `map:`, `bind:`, `filter:`) | They live first in the library's own `test/` directory, as a sealed class-side generator class (`HPACKGen`, `YamlGen`, …) built from `Gen`'s combinators, beside the tests that use them |
+| `Arbitrary`, with the combinators of decision 2's table. These cover the stdlib's own value classes (`Integer`, `Float`, `Boolean`, `Binary`, `String`, `List`, `Tuple`, `Dictionary`) and the structural combinators (`oneOf:`, `frequency:`, `recursive:base:`, `splitsOf:`, `map:`, `bind:`, `filter:`) | They live first in the library's own `test/` directory, as a sealed class-side generator class (`HPACKGen`, `YamlGen`, …) built from `Arbitrary`'s combinators, beside the tests that use them |
 | `TestCase>>forAll:check:`, `forAll:and:check:`, `assume:`, `class propertyCases` | **Later, a shared package** when two or more libraries need the same generators. HTTP/1.1 messages are the likely first case: mint, buccaneer and http all parse or produce them |
 | The runner and CLI integration: `--property-seed`, `--property-cases`, `--property-replay`, the environment variables, timeout scaling, the failure section, and the JSON and JUnit fields | |
 
 **The rule for what joins the core.** A generator joins the stdlib only if it produces a stdlib value class, or combines generators without knowing a domain. A generator whose name is a protocol, a format or a library's class stays with that library. A new core generator is a stdlib change, reviewed as one. A domain generator is the library's own test code.
 
-**Why Go is the model.** Go's standard library carries the engine and the runner integration (`testing.F`, `go test -fuzz`, and the seed corpus under `testdata/fuzz`). A fuzz target's arguments are limited to basic types (`[]byte`, `string`, integers, floats, `bool`). Each package's own test decodes those into its domain values, and nothing domain-specific is in `testing`. Here the core plays the role of `testing` plus its basic types, and a library's `HPACKGen` plays the role of a package's fuzz target body. The difference from Go is that `Gen` has structural combinators, so a library composes typed generators rather than decoding bytes, and shrinking follows the composition.
+**Why Go is the model.** Go's standard library carries the engine and the runner integration (`testing.F`, `go test -fuzz`, and the seed corpus under `testdata/fuzz`). A fuzz target's arguments are limited to basic types (`[]byte`, `string`, integers, floats, `bool`). Each package's own test decodes those into its domain values, and nothing domain-specific is in `testing`. Here the core plays the role of `testing` plus its basic types, and a library's `HPACKGen` plays the role of a package's fuzz target body. The difference from Go is that `Arbitrary` has structural combinators, so a library composes typed generators rather than decoding bytes, and shrinking follows the composition.
 
 **A shared generator package needs a test-only dependency.** `beamtalk.toml` has only `[dependencies]` today (see the table below). A shared package of HTTP generators, declared there, would become a runtime dependency of every application that uses mint or buccaneer. So the first shared generator package waits for `[dev-dependencies]` (resolved for `beamtalk test` only, outside the runtime closure in `beamtalk.lock`). That is a package-manager feature with its own issue and is not part of this ADR's phases. Until it exists, a library that needs another library's generators copies none: it writes its own, or its tests use the other library's public API to build values.
 
 **What was weighed.** The decision was between a stdlib engine and a separate package for the whole engine. The comparison follows. The split takes the integration rows from A, and from B the rule that domain code does not belong in the stdlib.
 
-**Option A: in the stdlib, beside `TestCase`** (recommended). The engine, `Gen` and `Generator` are in `stdlib/src` and `beamtalk_stdlib`. `forAll:check:` is a `TestCase` method.
+**Option A: in the stdlib, beside `TestCase`** (recommended). The engine and `Arbitrary` are in `stdlib/src` and `beamtalk_stdlib`. `forAll:check:` is a `TestCase` method.
 
 **Option B: a separate package.** For example `jamesc/beamtalk-property`, with its own repository and release. A library adds it to `beamtalk.toml`, and its test classes use `self forAll:check:` through a trait or a `PropertyTestCase` subclass.
 
@@ -462,7 +466,7 @@ The pattern: a separate package works where the package manager has test-only de
 
 *Adopted:* the engine's design, fixed generation on CI, and the replay token, which is our `@reproduce_failure`. *Not adopted:* the example database, a directory of past failures replayed first. It is per-machine state that CI throws away, and the example test of decision 3 does its job in the repository. *Not yet:* `RuleBasedStateMachine` (decision 4).
 
-**Hedgehog** (Haskell, BSD-3-Clause; ports to Scala, F# and R). Shrinking is integrated through rose trees: "shrinks obey invariants by construction". It shares integrated shrinking with this ADR's engine. It differs in representation, and a tree shrinks a monadic bind poorly. *Adopted:* the name `Gen` and the combinator vocabulary.
+**Hedgehog** (Haskell, BSD-3-Clause; ports to Scala, F# and R). Shrinking is integrated through rose trees: "shrinks obey invariants by construction". It shares integrated shrinking with this ADR's engine. It differs in representation, and a tree shrinks a monadic bind poorly. *Adopted:* the name `Arbitrary` and the combinator vocabulary.
 
 **PropEr** (Erlang, GPL-3.0-or-later, 1.5.0 on hex). The QuickCheck interface, including `proper_statem` and parallel commands; ADR 0162 uses it. *Not adopted for BUnit*, because of the licence: BUnit ships in the stdlib (see Constraints). **PropCheck** (Elixir) wraps PropEr and inherits its licence.
 
@@ -491,7 +495,7 @@ It is the closest permissive model on the BEAM. *Adopted:* the idea of seeding f
 
 ## User Impact
 
-**Newcomer.** `forAll:check:` reads as English, and a property is an ordinary test method. A failure prints the smallest input, not a random one. The error for a wrong argument names the expected class. `Gen` is discoverable by tab completion and `Gen methods`, and `sample: 5 seed: 1` shows what a generator makes before it is used.
+**Newcomer.** `forAll:check:` reads as English, and a property is an ordinary test method. A failure prints the smallest input, not a random one. The error for a wrong argument names the expected class. `Arbitrary` is discoverable by tab completion and `Arbitrary methods`, and `sample: 5 seed: 1` shows what a generator makes before it is used.
 
 **Smalltalk developer.** It is SUnit with one more message on `TestCase`. Generators are objects built by sending messages, and a property is a block. Nothing in it is new syntax. Pharo's QuickCheck used the same keyword shape.
 
@@ -504,7 +508,7 @@ It is the closest permissive model on the BEAM. *Adopted:* the idea of seeding f
 - A failure is a short value to paste into an example test.
 - There is a nightly soak to switch on.
 
-**Tooling developer.** No syntax, AST or codegen change. The LSP sees ordinary sends. `Generator(T)` is a generic type, so the type checker can check `map:` and the check block's parameter like any other block.
+**Tooling developer.** No syntax, AST or codegen change. The LSP sees ordinary sends. `Arbitrary(T)` is a generic type, so the type checker can check `map:` and the check block's parameter like any other block.
 
 ## Steelman Analysis
 
@@ -610,11 +614,11 @@ Each phase ships on its own. `/plan-adr` cuts the issues after acceptance. Effor
 | # | Phase | Effort | Components | Gate |
 |---|---|---|---|---|
 | 0 | **Throwaway and measure.** The engine with the five passes, the integer, list, `oneOf:`, `map:`, `bind:` and `filter:` generators, and `forAll:check:`, on a branch that does not merge. Port hpack's `testEncodeDecodeCircularSeeded` and plant three bugs in a local copy of hpack (an off-by-one in `evictToSize:`, a dropped pending resize, a Huffman length error). **Before running anything,** write into the evidence file beside this ADR the shrunk value expected for each planted bug and each shrink target. Then record the cost per case and the shrunk outputs against those expectations. Measure the nested target with and without span tracking (decision 1) | M | throwaway | Each planted bug is found within 100 cases at base seed 0, and shrinks to the value written down for it in advance. A suite of 10 known shrink targets, written down in advance, each reaches its target. (After phase 0 the gate was relaxed to "or within one shrink step of it" until BT-6469 added the three missing passes; it asks for the exact value again.) Examples: "a list whose sum exceeds 100" shrinks to `#(101)`; "a sorted list with a duplicate" shrinks to `#(0, 0)`. One target is nested: "a header list in which some value contains byte 255" shrinks to one header with the simplest name and the value `#[255]`. If that target misses without spans, spans join phase 1 (it did, and they did). 100 cases of the hpack round-trip take under 0.5 s |
-| 1 | **Engine and API.** `beamtalk_property.erl`, `Generator`, `Gen` (the table in decision 2), `TestCase>>forAll:check:`, `forAll:and:check:`, `forAll:check:ensure:`, `assume:`, `class propertyCases` and `class propertyCaseLimits`. Per-evaluation workers, the same-failure rule and the discard limit. The runner side of decision 3: the progress messages, the deadline extension and the timeout `fail` entry built from the last message. The failure format and the token. BUnit tests of the engine, including a guard test that pins the values generated for fixed seeds, so a change to generation fails there first (it runs in the OTP window), and the shrink targets from phase 0. `///` examples on every `Gen` message, which run under `just test-stdlib-docs` | L | `runtime/apps/beamtalk_stdlib`, `stdlib/src`, `stdlib/test` | Phase 0's gates, in CI. `just test-stdlib-docs` passes with no new btskip. A property whose case hangs fails at that case with its token. A property killed at its deadline reports its last case in the text, JSON and JUnit output |
+| 1 | **Engine and API.** `beamtalk_property.erl`, `Arbitrary` (the table in decision 2), `TestCase>>forAll:check:`, `forAll:and:check:`, `forAll:check:ensure:`, `assume:`, `class propertyCases` and `class propertyCaseLimits`. Per-evaluation workers, the same-failure rule and the discard limit. The runner side of decision 3: the progress messages, the deadline extension and the timeout `fail` entry built from the last message. The failure format and the token. BUnit tests of the engine, including a guard test that pins the values generated for fixed seeds, so a change to generation fails there first (it runs in the OTP window), and the shrink targets from phase 0. `///` examples on every `Arbitrary` message, which run under `just test-stdlib-docs` | L | `runtime/apps/beamtalk_stdlib`, `stdlib/src`, `stdlib/test` | Phase 0's gates, in CI. `just test-stdlib-docs` passes with no new btskip. A property whose case hangs fails at that case with its token. A property killed at its deadline reports its last case in the text, JSON and JUnit output |
 | 2 | **CLI, surfaces, JSON and docs.** `--property-seed`, `--property-cases`, `--property-replay` and `--property-timeout-cap`, plus the environment variables, resolved through `Env`. The `test` op's `propertySeed`, `propertyCases` and `propertyReplay` parameters (REPL protocol and MCP), and `run:replay:`. The JSON and JUnit fields. A `docs/development/testing-strategy.md` section on BUnit properties. A `docs/beamtalk-language-features.md` § Testing subsection with run examples. `surface-parity.md` rows for the options on each surface, and the LiveView exception | M | `beamtalk-cli`, `beamtalk_test_runner`, docs | Replaying a token from a planted failure reproduces it, from the CLI, from `run:replay:` and through MCP. A test run twice with the same flags produces identical JSON once the duration fields are removed |
 | 3 | **hpack pilot.** Needs a Beamtalk release with phases 1 and 2. In `beamtalk-hpack`: `HPACKGen`, and the eleven seeded loops become properties: integers and strings (`hpacktypes_test.bt`), the Huffman round-trip (`hpackhuffman_test.bt`), add and lookup (`hpacktable_test.bt`), the single-action and encode/decode round-trips and the two resize rejections (`hpacktest.bt`), and the context's three (`hpackcontext_test.bt`). Add `testTablesStayInStep` and the `HPACKContext` against `HPACK` differential property. Delete the copied helpers | M | `jamesc/beamtalk-hpack` | All eleven seeded loops and every copy of their helpers are gone. The phase 0 planted bugs are caught by the new properties. Each failure found becomes an example test before its fix |
 | 4 | **Nightly soak.** In the main repository, a `nightly.yml` job beside `models-soak`, through a `beam-suite-*` action and `just test-properties-soak` (`--property-seed random --property-cases 10000 --property-timeout-cap 300`, with a step timeout of its own), triaged by `ci-triage.yml` as a "Nightly" failure. In hpack, a scheduled workflow with the same command | S | `nightly.yml`, `.github/actions`, `Justfile`, hpack's workflows | The soak runs green for ten nights, or its failures are classified |
-| 5 | **More libraries,** one issue each. yaml: the generate/parse round-trip and any-text-answers-a-result. mint: the parse helpers, then split-invariance with `Gen splitsOf:`, which needs a scripted `MintSocket` (a library change, decided there). buccaneer: `H2Frame` and WebSocket `Frame` round-trips, and chunked decoding from `HTTP1Socket withBuffer:`. `stress_fuzz.erl` stays: it is a differential, multi-server load test that a property does not replace. Seeding it and printing its failing bytes is a buccaneer issue, not this ADR's. http: `QueryParser` and `HTTPRouter` laws | M each | the library repositories | Each library's properties run in its CI |
+| 5 | **More libraries,** one issue each. yaml: the generate/parse round-trip and any-text-answers-a-result. mint: the parse helpers, then split-invariance with `Arbitrary splitsOf:`, which needs a scripted `MintSocket` (a library change, decided there). buccaneer: `H2Frame` and WebSocket `Frame` round-trips, and chunked decoding from `HTTP1Socket withBuffer:`. `stress_fuzz.erl` stays: it is a differential, multi-server load test that a property does not replace. Seeding it and printing its failing bytes is a buccaneer issue, not this ADR's. http: `QueryParser` and `HTTPRouter` laws | M each | the library repositories | Each library's properties run in its CI |
 | 6 | **The state-machine decision,** by amendment to this ADR, after two of phases 3 and 5 have used the command-list pattern | S (decision) | this ADR | The amendment names the features those pilots needed |
 
 **Single sources of truth.**
@@ -629,7 +633,7 @@ Each phase ships on its own. `/plan-adr` cuts the issues after acceptance. Effor
 
 The first draft (2026-12-19) left seven questions open. The maintainer answered all seven the same day, each with the draft's recommendation. They are kept here with their answers.
 
-1. **Facade name.** *Decided:* `Gen` for the facade, `Generator` for the values (decision 2).
+1. **Facade name.** *Decided:* `Gen` for the facade, `Generator` for the values (decision 2). *Superseded 2026-12-19 (BT-6500):* one class, `Arbitrary`; see the amendment at the top.
 2. **Where `forAll:check:` is defined.** *Decided:* on `TestCase` only. In the REPL, use `run:` for a property and `sample:seed:` for a generator (decision 2).
 3. **`setUp` per test or per case.** *Decided:* once per property test. A property whose cases change shared state resets that state itself, inside the block (decision 2). A `forAll:fresh:check:` is the extension if a pilot needs per-case fixtures.
 4. **Fixed `proptest` seeds on a pull request.** *Decided:* a separate issue, outside this ADR. It would set a fixed `rng_seed` in `proptest_config_default()` and keep the nightly 10,000 cases random. Decision 3's table records the difference until then.
