@@ -18,7 +18,7 @@ A Beamtalk library cannot use either. BUnit (`stdlib/src/test_case.bt`, ADR 0014
 
 | Library | What a property would check | What it has today |
 |---|---|---|
-| `jamesc/beamtalk-hpack` (about 80 BUnit tests) | `encode` then `decode` is the identity; the encoder's and decoder's dynamic tables stay in step through resizes and evictions | Ten "seeded loops" ported from hpax's StreamData properties (`testIntegersCircularSeeded`, `testEncodeDecodeCircularSeeded`, …): a fixed `rand` seed and 50 to 300 iterations each, with no shrinking. A failure prints the `assert:equals:` mismatch, but not the seed, the iteration or the input. The helpers (`seedRandom:`, `randomBytes:`, `randomName`, `randomHeaders:`, `randomActionHeaders:`) are copied into four test classes |
+| `jamesc/beamtalk-hpack` (about 80 BUnit tests) | `encode` then `decode` is the identity; the encoder's and decoder's dynamic tables stay in step through resizes and evictions | Eleven "seeded loops" (at `be33f8b`), ported from hpax's StreamData properties. There are 4 in `hpacktest.bt`, 3 in `hpackcontext_test.bt`, 2 in `hpacktypes_test.bt`, and 1 each in `hpacktable_test.bt` and `hpackhuffman_test.bt`; `testIntegersCircularSeeded` and `testEncodeDecodeCircularSeeded` are two of them. Each uses a fixed `rand` seed, runs 50 to 300 iterations and does not shrink. A failure prints the `assert:equals:` mismatch, but not the seed, the iteration or the input. `seedRandom:` and `randomBytes:` are copied into five test classes; `randomName`, `randomHeaders:` and `randomActionHeaders:` into two |
 | `jamesc/beamtalk-yaml` (24 BUnit tests, 67 EUnit) | `parse: (generate: v)` answers `v` for every `YamlValue`; malformed text answers an error `Result` and never raises | Fixed round-trip examples only; no randomness |
 | `jamesc/beamtalk-mint` (about 155 tests) | `MintHTTP1` parses a response the same way whatever the byte splits; `parseDecimal:`/`parseChunkSize:` agree with printing; HTTP/2 frame parse of serialise | Fixed examples; `MintHTTP1 buffered:` takes the whole input at once |
 | `jamesc/beamtalk-http` (about 328 tests) | Query-string and router laws (`QueryParser parse:`, `HTTPRouter match:path:`). It has no HTTP/1.1 parser of its own: that is buccaneer's (server) and mint's (client) | Fixed examples |
@@ -79,7 +79,11 @@ The first version has five passes, repeated until a full round makes no progress
 4. Decrement a choice and delete the choices after it. This is the "shorter list" move.
 5. Sort a block. This handles commuting operations.
 
-These are a subset of the passes in Hypothesis's reducer (MacIver and Donaldson, ECOOP 2020).
+These are essentially the passes of Minithesis, David MacIver's small reference implementation of Hypothesis's design. Minithesis shows that a few hundred lines can shrink well over a choice sequence. Hypothesis's own reducer has many more passes (MacIver and Donaldson, ECOOP 2020).
+
+**Where five passes fall short: nested structure.** The first version does not track spans, that is, which run of choices one generator call produced. Pass 1 deletes blocks of fixed size, and a variable-length element (an `actionHeader` whose name and value are each a string) rarely lines up with a block of 8, 4, 2 or 1 choices. Deleting one element of a list of such elements then needs several lucky passes, or none succeeds and the shrunk list keeps elements it does not need. The cost is a worse shrink, not a wrong one: the result still fails and is still a value the generator could produce. Two things follow:
+- Phase 0 includes a nested-structure shrink target and measures it with and without spans.
+- **Span-aware deletion is the first extension.** The engine records, for each generator call, the start and end of its choices. That is nearly free, because the engine interprets the `Generator` tree itself. A sixth pass then deletes or zeroes whole spans. If phase 0's nested target misses without spans, spans are in the first version, not an extension.
 
 **What a generator author must do: the simplest value at choice 0.** Each built-in generator is written so that smaller choices mean simpler values:
 
@@ -119,7 +123,7 @@ The engine is not built on `Random`, and this ADR does not change `Random`. Fixi
 | `Gen integerFrom: lo to: hi` | `lo..hi` | `0` if in range, else `lo` |
 | `Gen boolean` | `false`, `true` | `false` |
 | `Gen byte` | `0..255` | `0` |
-| `Gen float` | Finite floats, plus `0.0` and `-0.0`. NaN and the infinities are excluded, as Beamtalk floats cannot hold them | `0.0` |
+| `Gen float` | Finite floats, plus `0.0` and `-0.0`. NaN and the infinities are excluded, as Beamtalk floats cannot hold them. The choices are ordered so that simpler means smaller, after Hypothesis's float encoding. A first choice picks a whole number (then drawn as an integer, so it shrinks to small whole numbers) or a general float (an exponent and a mantissa, ordered so that small exponents and short mantissas come first). The sign is the last choice, with 0 for positive | `0.0`; then `1.0`, `2.0`, …; then simple fractions such as `0.5` |
 | `Gen binary`, `Gen binaryMaxSize: n` | `Binary` | empty |
 | `Gen string`, `Gen stringMaxSize: n` | Valid UTF-8 `String`, weighted to ASCII with some multi-byte graphemes | `""` |
 | `Gen asciiString`, `Gen asciiStringMaxSize: n` | Printable ASCII `String` | `""` |
@@ -135,7 +139,8 @@ The engine is not built on `Random`, and this ADR does not change `Random`. Fixi
 
 `Generator`'s instance side:
 
-- `map: [:x | ...]`, `bind: [:x | aGenerator]` and `filter: [:x | aBoolean]`. A filter that rejects too often fails the test with a message naming the filter. The limit is 10 rejections per accepted case, as in Hypothesis's health check.
+- `map: [:x | ...]`, `bind: [:x | aGenerator]` and `filter: [:x | aBoolean]`. A filter that rejects too often fails the test with a message naming the filter.
+- **The discard limit** covers both `filter:` rejections and `assume:` discards, counted together per property. A property that discards more than 10 cases per accepted case, after at least 50 attempts, fails with a message naming whichever discarded more ("`assume:` discarded 512 of 560 cases"). This is Hypothesis's health check. Shrinking counts a discarded evaluation as "does not fail".
 - `sample: n seed: s` (deterministic) and `sample: n`, for the REPL. `sample:` draws from a fresh random seed and is documented as nondeterministic.
 
 **The property.** These are `TestCase` instance methods:
@@ -159,7 +164,34 @@ Any other answer passes. That lets a block end on an assertion or on a plain Boo
 
 - A property whose cases change shared state must reset that state itself, at the start of each case, inside the block. Shared state here means an actor made in `setUp`, a registered name, a table or a file. Without the reset, a case's result depends on the cases before it, and neither shrinking nor replay of that case is sound.
 - The simplest way to need no reset is to build what a case needs inside the block, as the hpack examples below do with their tables.
-- A property that spawns an actor in a case stops it in the same case.
+- A case's own resources are cleaned up by the engine and by `ensure:`, described next.
+
+**Each evaluation runs in its own process.** The engine runs every evaluation of the block, generation and shrinking alike, in a fresh worker process. It monitors the worker and kills it when the evaluation ends, however it ends. This gives three things:
+- **Cleanup of linked resources.** A process the case linked to the worker gets the exit signal (`spawnAs:`, `startLink`, ports, a `Supervisor`), and so does anything the case left in the worker's process dictionary.
+- **The per-case deadline** below.
+- **No leak from a raising case** into later cases or into shrinking.
+
+The worker copies the test instance, as a test process does today. The block still runs in a process of the test, never in a class process (ADR 0153).
+
+**`forAll:check:ensure:`** handles what a kill does not reach: an unlinked actor (`spawn`, `spawnWith:`), a registered name, a file, a row in a shared table. Its third block is the teardown of one case. It runs after every evaluation, in the test process, after the worker is gone, whether the case passed, failed, timed out or was discarded, and during shrinking too. It receives the generated value, so it can find what the case made:
+
+```beamtalk
+self forAll: Gen string
+  check: [:text |
+    path := File tempDirectory ++ "/bunit-prop.txt"
+    (File writeAll: path contents: text) unwrap
+    self assert: (File readAll: path) unwrap equals: text]
+  ensure: [:text | File delete: File tempDirectory ++ "/bunit-prop.txt"]
+```
+
+A failure in `ensure:` fails the test with its own message and stops shrinking, because the cases after it are no longer independent.
+
+**The shrinker accepts an edit only if the failure is the same failure.** "The same" means:
+- the same outcome kind: raised, answered `false`, or past the case deadline;
+- for a raise, the same error kind (the `#beamtalk_error{}` kind, or the Erlang class and reason head);
+- the same raising method, where the stack has one.
+
+A smaller value that fails differently (a leaked name now answering `already_registered`, say) is rejected as a shrink. Without this rule, a leak or a second bug would be "shrunk to" in place of the first bug. Hypothesis uses the same rule, keyed on exception type and location.
 
 `forAll:check:`, `forAll:and:check:` and `assume:` are defined on `TestCase` only (decided 2026-12-19). They are not on `Object`, because a property uses the test's assertions and the runner's seed, case count and timeout. In the REPL, a property is run as its test is (`run:`). A generator is explored there with `sample:seed:`.
 
@@ -175,22 +207,22 @@ The default is 100, matching QuickCheck, Hypothesis and StreamData.
 **Example 1: hpack round-trip** (replaces `testEncodeDecodeCircularSeeded` and the copied helpers):
 
 ```beamtalk
-// test/hpack_gen.bt: one place for hpack's generators (replaces the four copies)
+// test/hpack_gen.bt: one place for hpack's generators (replaces the copied helpers)
 sealed Object subclass: HPACKGen
-  class name -> Generator =>
+  class headerName -> Generator =>
     Gen oneOf: {
       Gen elements: #(":method", ":path", "content-type", "x-a"),
       Gen asciiStringMaxSize: 12}
-  class value -> Generator => Gen binaryMaxSize: 16
+  class headerValue -> Generator => Gen binaryMaxSize: 16
   class action -> Generator => Gen elements: #(#store, #store_name, #no_store, #never_store)
-  class actionHeader -> Generator => Gen tuple: {self action, self name, self value}
-  class block -> Generator => Gen listOf: self actionHeader maxSize: 6
+  class actionHeader -> Generator => Gen tuple: {self action, self headerName, self headerValue}
+  class headerBlock -> Generator => Gen listOf: self actionHeader maxSize: 6
 
 // test/hpack_property_test.bt
 TestCase subclass: HPACKPropertyTest
 
   testEncodeDecodeRoundTrip =>
-    self forAll: HPACKGen block check: [:headers |
+    self forAll: HPACKGen headerBlock check: [:headers |
       enc := HPACK newTable: 4096
       dec := HPACK newTable: 4096
       {io, enc} := HPACK encode: headers table: enc
@@ -203,7 +235,7 @@ TestCase subclass: HPACKPropertyTest
 ```beamtalk
   testTablesStayInStep =>
     step := Gen frequency: {
-      {4, HPACKGen block map: [:hs | {#block, hs}]},
+      {4, HPACKGen headerBlock map: [:hs | {#block, hs}]},
       {1, (Gen integerFrom: 0 to: 512) map: [:n | {#resize, n}]}}
     self forAll: (Gen listOf: step maxSize: 30) check: [:steps |
       enc := HPACK newTable: 256
@@ -252,12 +284,12 @@ HPACKPropertyTest>>testTablesStayInStep FAILED
   property falsified at case 37 of 100 (base seed 0); shrunk in 58 steps to:
     #(#(#block, #(#(#store, "x-a", ""))), #(#resize, 0), #(#block, #(#(#store, "x-a", ""))))
   failure: assert:equals: expected #() but got #(#("x-a", ""))
-  replay: beamtalk test test/hpack_property_test.bt --property-replay "HPACKPropertyTest>>testTablesStayInStep=p1.AwEAAgEC"
+  replay: beamtalk test test/hpack_property_test.bt --property-replay "HPACKPropertyTest>>testTablesStayInStep#1=p1.AwEAAgEC"
 ```
 
-The shrunk value is the argument as `printString` shows it. For `forAll:and:check:` it is both arguments. The replay token is the version tag `p1`, then the shrunk choice sequence as base64url varints. `--property-replay` runs that one case, once. If shrinking stops at its budget, the line says "shrinking stopped at its limit" and prints the smallest value found so far.
+The shrunk value is the argument as `printString` shows it. For `forAll:and:check:` it is both arguments. The replay token is the property's name (`Class>>selector#k`), then the version tag `p1` and the shrunk choice sequence as base64url varints. `--property-replay` runs that one case, once. If shrinking stops at its budget, the line says "shrinking stopped at its limit" and prints the smallest value found so far.
 
-**The REPL.** A property is run the way a test is today (`HPACKPropertyTest run: #testTablesStayInStep`), with the same seeds. So the REPL, `beamtalk test` and MCP's test tool see the same cases. Generators can be explored directly:
+**The REPL.** A property is run the way a test is today (`HPACKPropertyTest run: #testTablesStayInStep`), with the same seeds. So the REPL, `beamtalk test` and MCP's test tool see the same cases. A failure's token is replayed in the REPL with `HPACKPropertyTest run: #testTablesStayInStep replay: aToken`. That is a new process-bound selector beside `run:`, routed the same way. Generators can be explored directly:
 
 ```beamtalk
 (Gen integerFrom: 1 to: 6) sample: 5 seed: 42      // => a List of 5 Integers, the same every time
@@ -273,10 +305,15 @@ The shrunk value is the argument as `printString` shows it. For `forAll:and:chec
 
 ### 3. Seeds, reproducibility and CI
 
-**Derivation.** The seed of case *i* of test `Class>>selector` is a hash of the base seed, the class name, the selector and *i*. The engine expands it into the three-word seed of `rand:seed_s(exsss, ...)`. As in ADR 0162 decision 4, every case stands alone:
+**Derivation.** A property is named by `Class>>selector#k`, where *k* is the ordinal of the `forAll:` call within one run of the test method: 1 for the first `forAll:` the method reaches, 2 for the second, and so on. Two properties in one test therefore get different streams and different tokens. The 64-bit seed of case *i* of that property is the first 8 bytes of a SHA-256 hash (`crypto:hash(sha256, ...)`) of a fixed encoding: the tag `bt-prop-v1`, the base seed as 64 bits, the class name and the selector as UTF-8 each ended by a zero byte, then *k* and *i* as 32 bits each. `erlang:phash2` was considered: it is documented stable, but it is 32 bits, and collisions across the cases of a large soak would repeat cases.
+
+**The engine owns its PRNG.** The choices come from SplitMix64, seeded with that 64-bit value: about twenty lines of Erlang on 64-bit integers, in `beamtalk_property`. A bounded draw uses rejection sampling. The engine does not use `rand`, so an OTP release that changes an algorithm or `uniform_s/2`'s range mapping cannot shift a pull request's cases. A guard test pins the first values generated for fixed seeds. It runs in the OTP window like every BEAM test: both versions in `otp-support.toml` (28 and 29 today) nightly, and both on a pull request that changes the window.
+
+As in ADR 0162 decision 4, every case stands alone:
 
 - A new test, a reordered class, or a change to one test's generator shifts no other test's cases.
 - Running one test alone (`run:`) generates the same cases as the full run.
+- **Renaming a class or a selector changes its cases**, as does inserting a `forAll:` before another in the same method. The pull-request cases of a renamed test are new cases. That is accepted: the rename is in the same diff, and its reviewer sees the result.
 
 **On a pull request,** the base seed is 0 and the case count is the default or `propertyCases`. A pull request therefore runs the same cases every time, and a red property is the change's fault. This is Hypothesis's `derandomize` on CI and ADR 0162's fixed pull-request generation. It is not `proptest`'s default, which draws a fresh seed for each run: see the table below.
 
@@ -287,22 +324,39 @@ The shrunk value is the argument as `printString` shows it. For `forAll:and:chec
 | `--property-seed N\|random` | The base seed. `random` draws one and prints it first (`property base seed: 8412093`). The default is 0 |
 | `--property-cases N` | Overrides every property's count. Use it for a soak |
 | `--property-replay TOKEN` | Runs exactly the one case named by a failure's replay token, once, and runs no other test |
+| `--property-timeout-cap S` | The most a property test's deadline may be extended to, in seconds (decision 3, Budgets). The default is 30, the ordinary test timeout. The soak raises it |
 
-The CLI also reads `BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES`. `main` resolves them once into the run's options (`beamtalk-cli/src/env.rs`, BT-6056), and the runner passes the options to each test process it starts. A REPL `run:` uses the defaults. `--format json` gains the base seed and, for each failing property, `property: {case, shrunk, token, shrinkSteps}`. `--junit` puts the same text in the failure body.
+The CLI also reads `BEAMTALK_PROPERTY_SEED` and `BEAMTALK_PROPERTY_CASES`. `main` resolves them once into the run's options (`beamtalk-cli/src/env.rs`, BT-6056), and the runner passes the options to each test process it starts.
 
-**Budgets.** A property is one BUnit test, under ADR 0159's 0.5 s budget, which is reported, and the 30 s timeout. At 100 cases, the budget allows about 5 ms per case. A slower property lowers its `propertyCases` or makes its cases cheaper; it does not raise its timeout first. Shrinking has its own budget, and two rules make sure a failure always prints something before the test's timeout fires:
+**The same three options on every surface.** `surface-parity.md` treats `test` as one operation across the CLI, the REPL protocol, MCP and the LiveView pane, so the options are not CLI-only:
 
-- **Print first.** When a case first fails, the engine writes it to the test's output before shrinking starts: the case number, the unshrunk value and its replay token. This is ADR 0162's "write the unshrunk case before shrinking". Even a kill by the timeout in the middle of shrinking leaves a replayable failure.
-- **Stop with time to spare.** Shrinking stops at the first of three limits: 2,000 property evaluations, 10 s, or the test's remaining time less a 1 s margin. The remaining time is the per-test timeout (`testTimeouts` or the default) minus the time already spent. It then prints the smallest value found so far, with its token.
+- The `test` op, and so MCP's `test` tool, takes optional `propertySeed`, `propertyCases` and `propertyReplay` parameters with the CLI flags' meaning.
+- In Beamtalk, `run:replay:` replays a token.
+- A plain `run:` or an op without the parameters uses the defaults (base seed 0, each property's own count), which is what a pull request runs.
+- The LiveView Tests pane gets no new control. It runs with the defaults, recorded in `surface-parity.md` as `surface-specific: LiveView pane runs default property options`. `--format json` gains the base seed and, for each failing property, `property: {case, shrunk, token, shrinkSteps}`. `--junit` puts the same text in the failure body.
 
-A property whose cases took 25 s of a 30 s timeout therefore shrinks for at most about 4 s, and it prints both its unshrunk case and the best shrink it reached. The engine stops generating by case count, never by time. When `--property-cases` raises a test's count, the runner raises that test's timeout by the same factor; 10,000 cases over a default of 100 is a factor of 100. A soak would otherwise time out on any property that is fast enough for the pull request. The soak step's own timeout bounds the whole run. A time-based stop would make which cases run depend on the machine.
+**Budgets.** A property is one BUnit test, under ADR 0159's 0.5 s budget, which is reported, and the 30 s timeout. At 100 cases, the budget allows about 5 ms per case. A slower property lowers its `propertyCases` or makes its cases cheaper; it does not raise its timeout first. The engine stops generating by case count, never by time, because a time-based stop would make which cases run depend on the machine.
 
-**Nightly soak ("fuzz mode").** The same properties run with `--property-seed random --property-cases 10000`, at most 20 minutes per repository:
+**Why the runner has to change.** Today `beamtalk_test_case:run_test_method/5` resolves the timeout from the class and the selector before it spawns the test process. On expiry it kills the process and returns only `timeout_message/3`. There is no channel from a running test back to the runner, and `--format json` prints one document at the end. So a property killed by its timeout would lose everything it knew: the case it was on, the failure it had found, the best shrink so far. A case that hangs (a `receive` that never matches, an actor call that never answers; the likely failure in actor code) never fails, so it never reaches the point where it would print. Three changes fix this. All three are in `beamtalk_test_case` and `beamtalk_property`, and phase 1 builds them.
 
-- In the main repository, this is a job beside `fuzz.yml`'s `extended-proptest` over `stdlib/test`.
-- In each library repository, it is a scheduled workflow.
+1. **Progress messages to the runner.** The runner gives the test process a property context: its own pid and a reference, the same pair it already uses for the result. The engine sends the runner:
+   - `{property_case, Ref, Name, CaseNo, Token}` before each case;
+   - `{property_failed, Ref, Name, CaseNo, Token, ValueText, ErrorText}` when a case first fails, before shrinking starts;
+   - `{property_shrunk, Ref, Name, Steps, Token, ValueText}` after each accepted shrink, at most one per 100 ms.
 
-The soak is not coverage-guided and does not replace `cargo-fuzz`. A failure prints its token in the log. In the main repository, `ci-triage.yml` reads it as it reads `fuzz.yml`'s output. In a library, the failing run is the report until that repository has a triage workflow.
+   The runner's wait loop keeps the last message per test. If the test ends normally, the messages are dropped and the engine's own failure text is the result. If the runner kills the test at its deadline, it builds the `fail` entry from the last message: "timed out at case 37 of 100 (token …)", "timed out while shrinking; failed at case 37 with …; best so far … (token …)". So the text output, the JSON document and the JUnit failure body all carry it, through the one `fail` entry they already share. This is ADR 0162's "write the unshrunk case before shrinking", with the runner as the place it is written.
+2. **The engine announces the property and its budget.** When `forAll:` starts, the engine sends `{property_start, Ref, Name, Cases, CaseLimitMs}`. The runner then sets that test's deadline to the later of its current deadline and *Cases × CaseLimitMs + shrink budget*, capped at the run's property cap. The cap is 30 s by default, so a pull-request run keeps ADR 0159's timeout. It is raised by `--property-timeout-cap S`, which the soak sets. Only a test that announces a property is extended, so example tests keep their 30 s. A second `forAll:` in the same test announces again and extends from where the deadline stands.
+3. **A per-case deadline.** Each evaluation runs in its own worker (decision 2). The engine kills a worker that passes the case limit and records the case as failed with the outcome "exceeded the N ms case limit". It is shrunk like any other failure, and only edits that also exceed the limit are accepted. The limit defaults to 1,000 ms and is set per selector by `class propertyCaseLimits -> Dictionary`, the same shape as `testTimeouts`. A hang therefore fails at its case, with its token, instead of at the test's deadline with nothing.
+
+**Shrinking's budget.** Shrinking stops at the first of three limits: 2,000 property evaluations, 10 s, or the test's remaining time (as extended in point 2) less a 1 s margin. It then reports the smallest value found so far, with its token. A property whose cases took 25 s of a 30 s deadline shrinks for at most about 4 s. If it is killed anyway, point 1 has already given the runner the unshrunk case and the best shrink.
+
+**Nightly soak ("fuzz mode").** The same properties run with `--property-seed random --property-cases N --property-timeout-cap S`:
+
+- **In the main repository,** a job in `nightly.yml` beside ADR 0162's `models-soak` runs it over `stdlib/test`, through a `.github/actions/beam-suite-*` action and a `just test-properties-soak` recipe. It has its own step timeout, like `models-soak`. Nightly failures are triaged by `ci-triage.yml`, which already lists the "Nightly" workflow. `fuzz.yml` is not used: `ci-triage.yml` does not list "Nightly Fuzzing", and `fuzz-triage.yml` is written for `cargo-fuzz` crash artifacts.
+- **In each library repository,** it is a scheduled workflow with the same command.
+- **The figures** start at N = 10,000 and S = 300. As ADR 0162 does for its soak (its question 8), they are reset after ten nights, so that the step takes about half its timeout.
+
+The soak is not coverage-guided and does not replace `cargo-fuzz`. A failure prints its property name, case and token in the log, where `ci-triage.yml` reads it. In a library, the failing run is the report until decided question 7 settles that library's triage.
 
 **From counterexample to test.** This is ADR 0162 decision 5, applied to BUnit. Before a fix merges, the shrunk value becomes an example test in the same class. The example test is the shrunk argument written out as a literal, not the token, because a token depends on the generator's code and a literal does not. The fix's pull request shows the example failing before the fix. The pull-request seed is never changed to make room for a fix. A soak failure is replayed with its token and classified with ADR 0162 decision 6's four kinds: runtime bug, contract gap, contract undecided, or model bug, where the model here is the property.
 
@@ -328,7 +382,7 @@ BUnit properties add the language-level law: a semantic property, such as a roun
 
 hpack goes first:
 
-- It has the most randomised tests to replace (ten seeded loops and four copies of their helpers).
+- It has the most randomised tests to replace: eleven seeded loops, with their helpers copied into up to five classes.
 - Its laws are pure and clear-cut.
 - Its table is the natural first stateful case.
 - It is a dependency of mint and buccaneer, so a bug found there helps three repositories.
@@ -512,7 +566,7 @@ The case for it: more inputs explored for free, and no fixed seed to maintain. R
 ### Positive
 - Beamtalk code gets property tests with shrinking, under the repository's licence, in the language's own terms.
 - A failure is a short value and a replay token, and becomes an example test by ADR 0162's rule.
-- hpack's ten seeded loops and four copies of their helpers become one generator class. buccaneer's unreplayable fuzzer has a replayable, shrinking form available for its pure codecs.
+- hpack's eleven seeded loops and their copied helpers become one generator class. buccaneer's unreplayable fuzzer has a replayable, shrinking form available for its pure codecs.
 - The same rules apply in the runtime and in the libraries: fixed seeds on the pull request, random seeds nightly with the seed printed, counterexample to example test, and no re-runs to green.
 - The engine is a candidate for the in-repository runner that ADR 0162 names as its fallback if the PropEr exception is ever reversed.
 
@@ -521,6 +575,9 @@ The case for it: more inputs explored for free, and no fixed seed to maintain. R
 - The "simplest value at choice 0" rule binds every built-in generator. A generator that breaks it still shrinks, but to a value that looks less simple.
 - A replay token depends on the generator's code. After a generator changes, an old token may replay a different value. The example test, not the token, is what is kept.
 - `setUp` runs once per property, not per case, which can surprise someone who expects a fresh fixture.
+- Every evaluation runs in a process of its own. That costs a spawn per case (microseconds), and a case cannot leave anything in the test process's dictionary for the next case. That is intended, but it differs from a seeded loop.
+- The runner changes: a property context, a wait loop that extends the deadline, and a timeout entry built from the last progress message. This is the part of phase 1 that touches the existing BUnit path.
+- Renaming a property test changes its pull-request cases.
 - A pull request does not explore. A bug outside the fixed cases is found by the soak, the next morning.
 - `beamtalk test` gains three flags and two environment variables, and the JSON output gains fields. `surface-parity.md` is updated.
 - The libraries can use properties only from the first Beamtalk release that has phases 1 and 2.
@@ -538,18 +595,19 @@ Each phase ships on its own. `/plan-adr` cuts the issues after acceptance. Effor
 
 | # | Phase | Effort | Components | Gate |
 |---|---|---|---|---|
-| 0 | **Throwaway and measure.** The engine with the five passes, the integer, list, `oneOf:`, `map:`, `bind:` and `filter:` generators, and `forAll:check:`, on a branch that does not merge. Port hpack's `testEncodeDecodeCircularSeeded` and plant three bugs in a local copy of hpack (an off-by-one in `evictToSize:`, a dropped pending resize, a Huffman length error). Record the cost per case and the shrunk outputs in an evidence file beside this ADR | M | throwaway | Each planted bug is found within 100 cases at base seed 0, and shrinks to a case a reviewer agrees is minimal. A suite of 10 known shrink targets (for example "a list whose sum exceeds 100" shrinks to `#(101)`; "a sorted list with a duplicate" shrinks to `#(0, 0)`) reaches the target. 100 cases of the hpack round-trip take under 0.5 s |
-| 1 | **Engine and API.** `beamtalk_property.erl`, `Generator`, `Gen` (the table in decision 2), `TestCase>>forAll:check:`, `forAll:and:check:`, `assume:` and `class propertyCases`. The failure format and the token. BUnit tests of the engine, including a guard test that pins the values generated for fixed seeds, so a change to generation fails there first, and the shrink targets from phase 0. `///` examples on every `Gen` message, which run under `just test-stdlib-docs` | L | `runtime/apps/beamtalk_stdlib`, `stdlib/src`, `stdlib/test` | Phase 0's gates, in CI. `just test-stdlib-docs` passes with no new btskip |
-| 2 | **CLI, JSON and docs.** `--property-seed`, `--property-cases` and `--property-replay`, plus the environment variables, resolved through `Env`. The JSON and JUnit fields. A `docs/development/testing-strategy.md` section on BUnit properties. A `docs/beamtalk-language-features.md` § Testing subsection with run examples. A `surface-parity.md` row (REPL `run:`, CLI and MCP see the same cases) | M | `beamtalk-cli`, `beamtalk_test_runner`, docs | Replaying a token from a planted failure reproduces it. A test run twice with the same flags produces identical JSON |
-| 3 | **hpack pilot.** Needs a Beamtalk release with phases 1 and 2. In `beamtalk-hpack`: `HPACKGen`, and the ten seeded loops become properties (integers, strings, add and lookup, the round-trips, the two resize rejections). Add `testTablesStayInStep` and the `HPACKContext` against `HPACK` differential property. Delete the copied helpers | M | `jamesc/beamtalk-hpack` | Every seeded loop it replaces is gone. The phase 0 planted bugs are caught by the new properties. Each failure found becomes an example test before its fix |
-| 4 | **Nightly soak.** In the main repository, a job beside `extended-proptest` (`beamtalk test stdlib/test --property-seed random --property-cases 10000`, a 20-minute step timeout), read by `ci-triage.yml`. In hpack, a scheduled workflow with the same command | S | `fuzz.yml` or `nightly.yml`, hpack's workflows | The soak runs green for ten nights, or its failures are classified |
+| 0 | **Throwaway and measure.** The engine with the five passes, the integer, list, `oneOf:`, `map:`, `bind:` and `filter:` generators, and `forAll:check:`, on a branch that does not merge. Port hpack's `testEncodeDecodeCircularSeeded` and plant three bugs in a local copy of hpack (an off-by-one in `evictToSize:`, a dropped pending resize, a Huffman length error). **Before running anything,** write into the evidence file beside this ADR the shrunk value expected for each planted bug and each shrink target. Then record the cost per case and the shrunk outputs against those expectations. Measure the nested target with and without span tracking (decision 1) | M | throwaway | Each planted bug is found within 100 cases at base seed 0, and shrinks to the value written down for it in advance. A suite of 10 known shrink targets, written down in advance, reaches its target. Examples: "a list whose sum exceeds 100" shrinks to `#(101)`; "a sorted list with a duplicate" shrinks to `#(0, 0)`. One target is nested: "a header list in which some value contains byte 255" shrinks to one header with the simplest name and the value `#[255]`. If that target misses without spans, spans join phase 1. 100 cases of the hpack round-trip take under 0.5 s |
+| 1 | **Engine and API.** `beamtalk_property.erl`, `Generator`, `Gen` (the table in decision 2), `TestCase>>forAll:check:`, `forAll:and:check:`, `forAll:check:ensure:`, `assume:`, `class propertyCases` and `class propertyCaseLimits`. Per-evaluation workers, the same-failure rule and the discard limit. The runner side of decision 3: the progress messages, the deadline extension and the timeout `fail` entry built from the last message. The failure format and the token. BUnit tests of the engine, including a guard test that pins the values generated for fixed seeds, so a change to generation fails there first (it runs in the OTP window), and the shrink targets from phase 0. `///` examples on every `Gen` message, which run under `just test-stdlib-docs` | L | `runtime/apps/beamtalk_stdlib`, `stdlib/src`, `stdlib/test` | Phase 0's gates, in CI. `just test-stdlib-docs` passes with no new btskip. A property whose case hangs fails at that case with its token. A property killed at its deadline reports its last case in the text, JSON and JUnit output |
+| 2 | **CLI, surfaces, JSON and docs.** `--property-seed`, `--property-cases`, `--property-replay` and `--property-timeout-cap`, plus the environment variables, resolved through `Env`. The `test` op's `propertySeed`, `propertyCases` and `propertyReplay` parameters (REPL protocol and MCP), and `run:replay:`. The JSON and JUnit fields. A `docs/development/testing-strategy.md` section on BUnit properties. A `docs/beamtalk-language-features.md` § Testing subsection with run examples. `surface-parity.md` rows for the options on each surface, and the LiveView exception | M | `beamtalk-cli`, `beamtalk_test_runner`, docs | Replaying a token from a planted failure reproduces it, from the CLI, from `run:replay:` and through MCP. A test run twice with the same flags produces identical JSON once the duration fields are removed |
+| 3 | **hpack pilot.** Needs a Beamtalk release with phases 1 and 2. In `beamtalk-hpack`: `HPACKGen`, and the eleven seeded loops become properties: integers and strings (`hpacktypes_test.bt`), the Huffman round-trip (`hpackhuffman_test.bt`), add and lookup (`hpacktable_test.bt`), the single-action and encode/decode round-trips and the two resize rejections (`hpacktest.bt`), and the context's three (`hpackcontext_test.bt`). Add `testTablesStayInStep` and the `HPACKContext` against `HPACK` differential property. Delete the copied helpers | M | `jamesc/beamtalk-hpack` | All eleven seeded loops and every copy of their helpers are gone. The phase 0 planted bugs are caught by the new properties. Each failure found becomes an example test before its fix |
+| 4 | **Nightly soak.** In the main repository, a `nightly.yml` job beside `models-soak`, through a `beam-suite-*` action and `just test-properties-soak` (`--property-seed random --property-cases 10000 --property-timeout-cap 300`, with a step timeout of its own), triaged by `ci-triage.yml` as a "Nightly" failure. In hpack, a scheduled workflow with the same command | S | `nightly.yml`, `.github/actions`, `Justfile`, hpack's workflows | The soak runs green for ten nights, or its failures are classified |
 | 5 | **More libraries,** one issue each. yaml: the generate/parse round-trip and any-text-answers-a-result. mint: the parse helpers, then split-invariance with `Gen splitsOf:`, which needs a scripted `MintSocket` (a library change, decided there). buccaneer: `H2Frame` and WebSocket `Frame` round-trips, and chunked decoding from `HTTP1Socket withBuffer:`. `stress_fuzz.erl` stays: it is a differential, multi-server load test that a property does not replace. Seeding it and printing its failing bytes is a buccaneer issue, not this ADR's. http: `QueryParser` and `HTTPRouter` laws | M each | the library repositories | Each library's properties run in its CI |
 | 6 | **The state-machine decision,** by amendment to this ADR, after two of phases 3 and 5 have used the command-list pattern | S (decision) | this ADR | The amendment names the features those pilots needed |
 
 **Single sources of truth.**
 - `beamtalk_property` is the only owner of the PRNG state, the choice sequence, the replay token format and the per-case seed derivation.
 - `beamtalk-cli`'s `Env` is the only reader of the two environment variables.
-- `class propertyCases` has the same shape as `class testTimeouts`, and the runner reads both through one helper (`beamtalk_test_case`'s per-selector override lookup), not two copies.
+- `class propertyCases` and `class propertyCaseLimits` have the same shape as `class testTimeouts`, and the runner reads all three through one helper (`beamtalk_test_case`'s per-selector override lookup), not three copies.
+- The runner's wait loop in `run_test_method/5` is the one place a test's deadline is enforced and extended, and the one place the timeout `fail` entry is built.
 - The pull-request-fixed, nightly-random rule is stated once, in `testing-strategy.md`, for both ADR 0162 and this ADR.
 - Nothing crosses the Rust and Erlang boundary except the CLI passing the run's options to the runner, which the existing run options already do.
 
