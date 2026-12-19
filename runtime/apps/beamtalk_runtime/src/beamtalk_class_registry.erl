@@ -1220,7 +1220,7 @@ start_restarted_class(ClassName, Module, ClassInfo, Generation) ->
 -spec start_restarted_class_1(class_name(), module(), map(), non_neg_integer()) ->
     {ok, pid()} | {error, term()}.
 start_restarted_class_1(ClassName, Module, ClassInfo, Generation) ->
-    case beamtalk_object_class:start(ClassName, ClassInfo) of
+    case beamtalk_object_class:restart(ClassName, ClassInfo) of
         {ok, NewPid} ->
             case stop_if_removed(ClassName, Module, NewPid, Generation) of
                 {error, _} = Removing ->
