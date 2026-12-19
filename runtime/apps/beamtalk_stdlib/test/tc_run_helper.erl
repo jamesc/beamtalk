@@ -91,11 +91,15 @@ dispatch(testPropertyHangAtCase, [], _Instance) ->
     hang();
 dispatch(testPropertyHangShrinking, [], _Instance) ->
     _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
-    beamtalk_test_case:property_progress({failed, prop_name(), 37, <<"tok1">>, <<"#(5, 9)">>, <<"boom">>}),
+    beamtalk_test_case:property_progress(
+        {failed, prop_name(), 37, <<"tok1">>, <<"#(5, 9)">>, <<"boom">>}
+    ),
     hang();
 dispatch(testPropertyHangAfterShrink, [], _Instance) ->
     _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
-    beamtalk_test_case:property_progress({failed, prop_name(), 37, <<"tok1">>, <<"#(5, 9)">>, <<"boom">>}),
+    beamtalk_test_case:property_progress(
+        {failed, prop_name(), 37, <<"tok1">>, <<"#(5, 9)">>, <<"boom">>}
+    ),
     beamtalk_test_case:property_progress({shrunk, prop_name(), 4, <<"tok2">>, <<"#(1)">>}),
     hang();
 dispatch(testPropertyHangBeforeCase, [], _Instance) ->

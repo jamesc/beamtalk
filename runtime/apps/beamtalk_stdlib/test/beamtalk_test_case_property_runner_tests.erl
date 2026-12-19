@@ -103,7 +103,9 @@ a_cap_below_the_timeout_never_shortens_the_test_test() ->
 the_runner_answers_the_deadline_it_set_test() ->
     register(tc_property_probe, self()),
     try
-        ?assertEqual({pass, testPropertyReportsDeadline}, run(testPropertyReportsDeadline, 5000, 60000)),
+        ?assertEqual(
+            {pass, testPropertyReportsDeadline}, run(testPropertyReportsDeadline, 5000, 60000)
+        ),
         receive
             {deadline, Deadline, SentAt} ->
                 %% 3 cases x 100 ms plus the shrink budget, from the announce
@@ -119,7 +121,9 @@ the_runner_answers_the_deadline_it_set_test() ->
 a_second_announce_never_moves_the_deadline_back_test() ->
     register(tc_property_probe, self()),
     try
-        ?assertEqual({pass, testPropertyAnnouncesTwice}, run(testPropertyAnnouncesTwice, 5000, 60000)),
+        ?assertEqual(
+            {pass, testPropertyAnnouncesTwice}, run(testPropertyAnnouncesTwice, 5000, 60000)
+        ),
         receive
             {deadlines, D1, D2} -> ?assert(D2 >= D1)
         after 1000 -> ?assert(false)

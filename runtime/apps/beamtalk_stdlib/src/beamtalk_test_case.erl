@@ -1159,7 +1159,11 @@ extended_deadline(#{deadline := Deadline, cap_at := CapAt}, Cases, CaseLimitMs) 
 %% it, phase 2), else the 30 s test timeout.
 -spec property_timeout_cap_ms() -> pos_integer().
 property_timeout_cap_ms() ->
-    case application:get_env(beamtalk_stdlib, property_timeout_cap_ms, ?DEFAULT_PROPERTY_TIMEOUT_CAP_MS) of
+    case
+        application:get_env(
+            beamtalk_stdlib, property_timeout_cap_ms, ?DEFAULT_PROPERTY_TIMEOUT_CAP_MS
+        )
+    of
         N when is_integer(N), N > 0 -> N;
         _ -> ?DEFAULT_PROPERTY_TIMEOUT_CAP_MS
     end.
