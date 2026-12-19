@@ -849,11 +849,11 @@ execute_timed([{set, {var, N}, {call, M, F, A}} = Cmd | Rest], Env, Tab) ->
     M2 = proper_symb:eval(Env, M),
     F2 = proper_symb:eval(Env, F),
     A2 = proper_symb:eval(Env, A),
-    S0 = erlang:unique_integer([monotonic]),
+    S0 = beamtalk_test_unique:sequence(),
     T0 = erlang:monotonic_time(nanosecond),
     Res = apply(M2, F2, A2),
     T1 = erlang:monotonic_time(nanosecond),
-    S1 = erlang:unique_integer([monotonic]),
+    S1 = beamtalk_test_unique:sequence(),
     ets:insert(Tab, {N, T1}),
     [{Cmd, Res, T0, T1, S0, S1} | execute_timed(Rest, [{N, Res} | Env], Tab)].
 
