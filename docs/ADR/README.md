@@ -189,6 +189,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0160](0160-generated-argument-type-checks-at-stdlib-method-entry.md) | Generated Argument Type Checks at Stdlib Method Entry | Accepted (2026-12-14) | 2026-12-14 |
 | [0161](0161-type-compatibility-on-structured-types.md) | Decide Type Compatibility on a Structured Type, Not on Type-Name Strings | Implemented (2026-12-16) | 2026-12-15 |
 | [0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) | Model-Based and Fault-Injection Tests for the Runtime's Concurrent Cores ([evidence](0162-model-tests-evidence.md)) | Accepted | 2026-12-18 |
+| [0163](0163-property-based-testing-in-bunit.md) | Property-Based Testing in BUnit | Accepted (2026-12-19) | 2026-12-19 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

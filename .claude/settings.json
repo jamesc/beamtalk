@@ -97,6 +97,8 @@
       "Bash(gh pr:*)",
       "Bash(gh issue:*)",
       "Bash(gh api:*)",
+      "Bash(gh api -X PUT repos/jamesc/beamtalk/pulls/*/merge -f merge_method=squash)",
+      "Bash(gh api -X PUT repos/jamesc/beamtalk/pulls/*/merge -f merge_method=squash:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",
@@ -128,7 +130,12 @@
       "mcp__github__pull_request_read",
       "mcp__Linear__get_issue",
       "mcp__github__get_job_logs",
-      "mcp__github__get_check_run"
+      "mcp__github__get_check_run",
+      "mcp__965e6fa2-3ec6-4ac1-9a67-2452ff2680d8__save_issue",
+      "mcp__965e6fa2-3ec6-4ac1-9a67-2452ff2680d8__save_comment",
+      "mcp__965e6fa2-3ec6-4ac1-9a67-2452ff2680d8__get_issue",
+      "mcp__965e6fa2-3ec6-4ac1-9a67-2452ff2680d8__list_issues",
+      "mcp__965e6fa2-3ec6-4ac1-9a67-2452ff2680d8__list_comments"
     ]
   }
 }
