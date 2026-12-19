@@ -930,7 +930,13 @@ held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
     C = live(S),
     {H, Held, _} = lists:keyfind(H, 1, Hs),
     N = current_name(S, Held),
-    R =:= {ok, chain_sels(C, N)} orelse
+    %% A name no class holds raises `class_not_found` (BT-6466), as `held/5` says.
+    Now =
+        case maps:is_key(N, C) of
+            true -> {ok, chain_sels(C, N)};
+            false -> class_not_found
+        end,
+    R =:= Now orelse
         (beamtalk_test_model:concurrent() andalso
             case R of
                 {ok, Got} ->
