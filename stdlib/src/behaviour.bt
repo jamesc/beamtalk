@@ -581,6 +581,12 @@ abstract Object subclass: Behaviour
   /// whether the resulting change is flushable to disk, not whether it takes
   /// effect in memory (the same rule `compile:source:` already follows).
   ///
+  /// A class object stands for its class name. If no class holds the name any more
+  /// (it crashed and was removed, or was removed on purpose) this raises a
+  /// structured `class_not_found` error naming the class; it never answers
+  /// silently. If a class holds the name again (a new one after a redefine), it
+  /// acts on that class.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: Counter defines no class-side `ofSize:` -->
   /// ```beamtalk
@@ -693,6 +699,12 @@ abstract Object subclass: Behaviour
   /// A collision with an existing local selector is refused loudly rather
   /// than silently overwritten, the same way `renameTo:` refuses an
   /// existing class name.
+  ///
+  /// A class object stands for its class name. If no class holds the name any more
+  /// (it crashed and was removed, or was removed on purpose) this raises a
+  /// structured `class_not_found` error naming the class; it never answers
+  /// silently. If a class holds the name again (a new one after a redefine), it
+  /// acts on that class.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: Counter defines no class-side `ofSize:` -->
