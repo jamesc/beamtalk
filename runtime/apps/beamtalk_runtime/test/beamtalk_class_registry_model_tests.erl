@@ -958,7 +958,8 @@ held(S = #{stale := St, handles := Hs, down := Down0}, H, Answer, R, Kind) ->
         case {form(), Kind} of
             {recovery_window, row} when not is_map_key(N, Down0) ->
                 [Answer(Sels) || Sels <- maps:get(N, St, [])];
-            _ -> []
+            _ ->
+                []
         end,
     lists:member(R, Now ++ Window).
 
@@ -1060,18 +1061,18 @@ held_all_present(R, S, C, N, Hist) ->
 
 held_all_spans(R, C, N, Hist) ->
     beamtalk_test_model:concurrent() andalso
-            case R of
-                {ok, Got} ->
-                    Ever = lists:usort(
-                        lists:append([
-                            lists:append(maps:get(K, Hist, [[]]) ++ [maps:get(K, C, [])])
-                         || K <- chain_names(N)
-                        ])
-                    ),
-                    (Got -- Ever) =:= [];
-                _ ->
-                    false
-            end.
+        case R of
+            {ok, Got} ->
+                Ever = lists:usort(
+                    lists:append([
+                        lists:append(maps:get(K, Hist, [[]]) ++ [maps:get(K, C, [])])
+                     || K <- chain_names(N)
+                    ])
+                ),
+                (Got -- Ever) =:= [];
+            _ ->
+                false
+        end.
 
 %% A message sent to the class (BT-6441): the dispatch path answers what the class holds
 %% now, looked up along the superclass edges (`?EDGES`, BT-6437) from the receiver up, as the

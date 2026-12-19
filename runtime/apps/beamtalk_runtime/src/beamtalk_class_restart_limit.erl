@@ -114,7 +114,9 @@ reason, with `describe/1` as its message. The one place that fixes the kind and 
 """.
 -spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}) -> #beamtalk_error{}.
 limit_error({restart_limit, ClassName, _, _} = Limit) ->
-    tag(beamtalk_error:with_message(beamtalk_error:new(class_not_found, ClassName), describe(Limit))).
+    tag(
+        beamtalk_error:with_message(beamtalk_error:new(class_not_found, ClassName), describe(Limit))
+    ).
 
 -doc "`limit_error/1` for a send of `Selector`.".
 -spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}, atom()) ->
@@ -134,8 +136,10 @@ tag(Error) ->
 
 -doc "Whether `Error` is a `limit_error/1,2`: the class exists but its restart limit is spent.".
 -spec is_limit_error(term()) -> boolean().
-is_limit_error(#beamtalk_error{kind = class_not_found, details = #{restart_limit := true}}) -> true;
-is_limit_error(_) -> false.
+is_limit_error(#beamtalk_error{kind = class_not_found, details = #{restart_limit := true}}) ->
+    true;
+is_limit_error(_) ->
+    false.
 
 %% The attempts of `ClassName` inside the window. Older rows are dropped here, so
 %% a crash-looping class's rows stay bounded by the limit and the window.
