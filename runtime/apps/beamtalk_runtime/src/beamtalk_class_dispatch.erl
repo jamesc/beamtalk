@@ -137,7 +137,8 @@ because that process ended:
   BT-6442). If the restarted class ends under the retried call too, it raises
   `class_not_found`: there is one retry.
 
-**At most once.** A reply is never retried, and the retry is the only one. The call is
+**One retry, not exactly-once.** A reply is never retried, and the retry is the only one. An explicit
+`Timeout` bounds each attempt, so a send that is retried can wait up to twice that plus the restart. The call is
 repeated only when the exit says the class process ended before it answered, with
 `noproc` (never reached; `class_send_with_recovery/3` restarts and retries) or the `'DOWN'`
 of the very process called. A class killed while it runs the method is told apart from a
