@@ -647,6 +647,7 @@ None. Decision 6, the last open question, was decided on 2026-12-19 (the split).
 No user code changes. In the libraries, phases 3 and 5 replace hand-rolled seeded loops with properties in the same pull request that adds them. Each replaced loop's law is kept by a property, and its seed is not kept.
 
 ## References
+- Evidence: [phase 0 throwaway engine on hpack](0163-property-tests-evidence.md) (BT-6449): planted bugs, the ten shrink targets, spans, the evaluation budget and cost
 - Related ADRs: [ADR 0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) (PropEr model tests; decisions 4, 5 and 6 reused), [ADR 0159](0159-how-tests-are-built-split-and-run.md) (budgets, timeouts), [ADR 0014](0014-beamtalk-test-framework.md) (BUnit), [ADR 0011](0011-robustness-testing-layered-fuzzing.md) (fuzzing and proptest), [ADR 0151](0151-elixir-interop-and-mix-backed-packages.md) (Elixir interop), [ADR 0153](0153-remove-class-variables.md) (class methods and their blocks run in the caller), [ADR 0111](0111-lowered-ir-verifier-for-state-threading.md) (corpus tier)
 - Related issues: BT-6417, BT-6430 to BT-6433 (races found by ADR 0162's models), BT-6056 (`Env`), BT-6080 (BUnit per-test timeout)
 - Documentation: `docs/development/testing-strategy.md` (§ Property Testing (Nightly Extended), § Fuzzing, model tests), `docs/development/architecture-principles.md` (dependency rule; PropEr exception), `docs/beamtalk-principles.md` §4
