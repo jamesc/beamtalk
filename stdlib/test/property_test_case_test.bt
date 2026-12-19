@@ -1,0 +1,109 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6452 (ADR 0163 decision 2): TestCase forAll:check:, forAll:and:check:,
+// forAll:check:ensure: and assume:. The fixture is
+// stdlib/test/fixtures/Bt6452PropertyFixture.bt; each test runs one of its
+// methods through `run:` and reads the summary.
+
+TestCase subclass: PropertyTestCaseTest
+
+  run: selector => Bt6452PropertyFixture run: selector
+
+  testPassingPropertyPasses =>
+    summary := self run: #testPasses
+    self assert: (summary includesSubstring: "1 passed")
+    self deny: (summary includesSubstring: "failed")
+
+  testAnsweringFalseFailsAndShrinks =>
+    summary := self run: #testAnswersFalse
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "property falsified at case")
+    self assert: (summary includesSubstring: "shrunk in")
+    self assert: (summary includesSubstring: "to:")
+    self assert: (summary includesSubstring: "failure: the block answered false")
+    self assert: (summary includesSubstring: "replay:")
+    self assert: (summary includesSubstring: "Bt6452PropertyFixture>>testAnswersFalse#1=p1.")
+
+  testShrunkValueIsTheSmallestFailure =>
+    summary := self run: #testAnswersFalse
+    self assert: (summary includesSubstring: "\n    10\n")
+
+  testRaisingBlockFailsWithItsMessage =>
+    summary := self run: #testRaises
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "failure: Assertion failed")
+    self assert: (summary includesSubstring: "\n    10\n")
+
+  testTwoArgumentsShrinkBoth =>
+    summary := self run: #testTwoArguments
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "\n    0, 50\n")
+
+  // A case that raises leaves no registered name behind.
+  testRegisteredNameIsReleasedAfterARaisingCase =>
+    summary := self run: #testRegisteredNameIsReleased
+    self assert: (summary includesSubstring: "boom")
+    self assert: (Erlang erlang whereis: #bt6452_leaked_name) =:= #undefined
+
+  testRegisteredNamePerCaseDoesNotLeakIntoTheNext =>
+    summary := self run: #testRegisteredNamePasses
+    self assert: (summary includesSubstring: "1 passed")
+
+  // A case that hangs fails at that case, with its replay token.
+  testHangingCaseFailsWithItsToken =>
+    summary := self run: #testHang
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "property falsified at case 1 of 100")
+    self assert: (summary includesSubstring: "exceeded the 100 ms case limit")
+    self assert: (summary includesSubstring: "Bt6452PropertyFixture>>testHang#1=p1.")
+
+  testCasesComeFromPropertyCases =>
+    self assert: ((self run: #testFewCases) includesSubstring: "1 passed")
+    self assert: ((self run: #testManyCases) includesSubstring: "1 passed")
+    self assert: ((self run: #testDefaultCases) includesSubstring: "1 passed")
+
+  testEnsureRunsAfterEveryEvaluation =>
+    self assert: ((self run: #testEnsureRunsAfterEveryCase) includesSubstring: "1 passed")
+    self assert: ((self run: #testEnsureRunsDuringShrinking) includesSubstring: "1 passed")
+
+  testEnsureFailureStopsShrinking =>
+    summary := self run: #testEnsureFailureStopsShrinking
+    self assert: (summary includesSubstring: "1 passed")
+
+  // The discard message names whether filter: or assume: caused it.
+  testFilterDiscardMessageNamesFilter =>
+    summary := self run: #testFilterDiscardsTooMany
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "`filter:` discarded")
+    self deny: (summary includesSubstring: "`assume:` discarded")
+
+  testAssumeDiscardMessageNamesAssume =>
+    summary := self run: #testAssumeDiscardsTooMany
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "`assume:` discarded")
+    self deny: (summary includesSubstring: "`filter:` discarded")
+    self assert: (summary includesSubstring: " cases")
+
+  testAssumeThatKeepsSomeCasesPasses =>
+    summary := self run: #testAssumeKeepsSome
+    self assert: (summary includesSubstring: "1 passed")
+
+  testNotAGeneratorIsATypeError =>
+    summary := self run: #testNotAGenerator
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "forAll:check:")
+    self assert: (summary includesSubstring: "Generator")
+    self assert: (summary includesSubstring: "Integer")
+
+  testWrongBlockArityRaises =>
+    summary := self run: #testWrongArity
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "forAll:check:")
+
+  // Two forAll: calls in one test get different streams and different tokens.
+  testTwoPropertiesDrawDifferentStreams =>
+    self assert: ((self run: #testTwoPropertiesDrawDifferentStreams) includesSubstring: "1 passed")
+
+  testTwoPropertiesHaveDifferentTokens =>
+    self assert: ((self run: #testTwoPropertiesHaveDifferentTokens) includesSubstring: "1 passed")
