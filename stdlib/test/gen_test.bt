@@ -278,6 +278,13 @@ TestCase subclass: GenTest
     self should: [Gen frequency: {{1, 42}}] raise: #type_error
     self should: [Gen frequency: {42}] raise: #type_error
 
+  testGeneratorNewRaises => self should: [Generator new] raise: #user_error
+
+  testBlockOfTheWrongArityNamesTheCounts =>
+    error := [(Gen byte) map: [:a :b | a]] on: Error do: [:e | e message]
+    self assert: (error includesSubstring: "1 argument") equals: true
+    self assert: (error includesSubstring: "2 arguments") equals: true
+
   testListOfNonGeneratorRaises =>
     @expect type
     self should: [Gen listOf: 42] raise: #type_error

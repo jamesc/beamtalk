@@ -174,8 +174,9 @@ is the per-case teardown, run in the calling process after the worker is gone.
     rec = [] :: choices(),
     spans = [] :: [span()],
     %% For each `one_of/1` call: {IndexPosition, End}, so the shrinker can
-    %% switch the alternative and zero the choices it drew.
-    alternatives = [] :: [span()]
+    %% switch the alternative and zero the choices it drew. A `frequency/1`
+    %% call adds the draws to try: {IndexPosition, End, Draws}.
+    alternatives = [] :: [alternative()]
 }).
 -opaque source() :: #src{}.
 
@@ -193,11 +194,12 @@ is the per-case teardown, run in the calling process after the worker is gone.
     outcome := outcome(),
     choices := choices(),
     spans := [span()],
-    alternatives => [span()],
+    alternatives => [alternative()],
     value := term(),
     %% False when no value was made (a discard or a raise during generation).
     has_value := boolean()
 }.
+-type alternative() :: span() | {non_neg_integer(), non_neg_integer(), [non_neg_integer()]}.
 -type property_name() :: {Class :: binary(), Selector :: binary(), K :: pos_integer()}.
 
 %%% ============================================================================
@@ -299,20 +301,52 @@ expect_generator(G, Selector, N, Param) ->
         false -> beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, 'Generator', G)
     end.
 
-%% A List or a Tuple (not a String, which is a tagged tuple) as a list.
+%% A List or a Tuple (not a String or another tagged tuple) as a list.
 expect_sequence(Xs, _Selector, _N, _Param) when is_list(Xs) ->
     Xs;
-expect_sequence({}, _Selector, _N, _Param) ->
-    [];
-expect_sequence(Xs, _Selector, _N, _Param) when is_tuple(Xs), element(1, Xs) =/= beamtalk_string ->
-    tuple_to_list(Xs);
+expect_sequence(Xs, Selector, N, Param) when is_tuple(Xs) ->
+    %% A tagged value (a String, an object reference, a supervisor) is a tuple
+    %% on the BEAM but not a Tuple: only what `class_of/1` calls one is.
+    case beamtalk_primitive:class_of(Xs) of
+        'Tuple' -> tuple_to_list(Xs);
+        _ -> expect_sequence_failed(Xs, Selector, N, Param)
+    end;
 expect_sequence(Xs, Selector, N, Param) ->
+    expect_sequence_failed(Xs, Selector, N, Param).
+
+expect_sequence_failed(Xs, Selector, N, Param) ->
     Expected =
         case Param of
             elements -> 'List';
             _ -> 'Tuple'
         end,
     beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, Expected, Xs).
+
+%% The argument of a block-taking message is not a one-argument Block: say
+%% how many arguments it takes when it is a Block of the wrong arity.
+-spec expect_block(atom(), atom(), term()) -> no_return().
+expect_block(Class, Selector, F) when is_function(F) ->
+    {arity, Arity} = erlang:fun_info(F, arity),
+    Error = beamtalk_error:with_message_fmt(
+        beamtalk_error:new(type_error, Class, Selector),
+        "Argument 1 of '~ts' on ~ts expects a Block taking 1 argument, got a Block taking ~B ~ts",
+        [Selector, Class, Arity, plural_arguments(Arity)]
+    ),
+    beamtalk_error:raise(
+        beamtalk_error:with_details(Error, #{
+            argument => 1,
+            parameter => block,
+            expected => 'Block',
+            actual => 'Block',
+            expected_arity => 1,
+            actual_arity => Arity
+        })
+    );
+expect_block(Class, Selector, F) ->
+    beamtalk_error:raise_arg_type(Class, Selector, 1, block, 'Block', F).
+
+plural_arguments(1) -> "argument";
+plural_arguments(_) -> "arguments".
 
 %% A rejected value of the right type.
 -spec invalid(atom(), io:format(), [term()], term()) -> no_return().
@@ -591,7 +625,7 @@ takes `Base` instead. The depth is bounded by the engine (4 levels). Simplest:
 recursive(F, Base) when is_function(F, 1) ->
     wrap({recursive, F, expect_generator(Base, 'recursive:base:', 2, base), ?RECURSION_DEPTH});
 recursive(F, _Base) ->
-    beamtalk_error:raise_arg_type('Gen class', 'recursive:base:', 1, block, 'Block', F).
+    expect_block('Gen class', 'recursive:base:', F).
 
 -doc """
 A List of non-empty Binaries (one piece for an argument of fewer than two
@@ -622,14 +656,14 @@ split_at(Bin, [Cut | Cuts], Start, Acc) ->
 map(G, F) when is_function(F, 1) ->
     wrap({map, G, F});
 map(_G, F) ->
-    beamtalk_error:raise_arg_type('Generator', 'map:', 1, block, 'Block', F).
+    expect_block('Generator', 'map:', F).
 
 -doc "A value of the generator `F` answers for a value of `G`.".
 -spec bind(generator(), fun((term()) -> generator())) -> generator().
 bind(G, F) when is_function(F, 1) ->
     wrap({bind, G, F});
 bind(_G, F) ->
-    beamtalk_error:raise_arg_type('Generator', 'bind:', 1, block, 'Block', F).
+    expect_block('Generator', 'bind:', F).
 
 -doc """
 A value of `G` that `P` answers `true` for. Up to three attempts, each drawing
@@ -639,7 +673,7 @@ afresh; then the case is discarded (reason `filter`).
 filter(G, P) when is_function(P, 1) ->
     wrap({filter, G, P});
 filter(_G, P) ->
-    beamtalk_error:raise_arg_type('Generator', 'filter:', 1, block, 'Block', P).
+    expect_block('Generator', 'filter:', P).
 
 %%% ============================================================================
 %%% Choice source and interpreter
@@ -745,11 +779,13 @@ gen1({one_of, Gs}, #src{pos = Index} = Src0) ->
     {C, Src1} = draw(length(Gs), Src0),
     {V, #src{pos = End, alternatives = Alts} = Src2} = gen(lists:nth(C + 1, Gs), Src1),
     {V, Src2#src{alternatives = [{Index, End} | Alts]}};
-gen1({frequency, Pairs, Total}, Src0) ->
-    %% Not a `pass_switch` alternative: the draw is a weighted offset, so its
-    %% value can be as large as the weights, and a switch tries every lower one.
+gen1({frequency, Pairs, Total}, #src{pos = Index} = Src0) ->
+    %% The draw is a weighted offset, as large as the weights, so a switch must
+    %% not try every lower draw: it tries only the start offset of each earlier
+    %% pair (`earlier_starts/2`), at most one per pair.
     {C, Src1} = draw(Total, Src0),
-    gen(pick_weighted(C, Pairs), Src1);
+    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(pick_weighted(C, Pairs), Src1),
+    {V, Src2#src{alternatives = [{Index, End, earlier_starts(C, Pairs)} | Alts]}};
 gen1({recursive, _F, Base, 0}, Src) ->
     gen(Base, Src);
 gen1({recursive, F, Base, Depth}, #src{pos = Index} = Src0) ->
@@ -822,6 +858,14 @@ with_sign(Abs, Sign) ->
     <<_:1, Rest:63>> = <<Abs/float>>,
     <<Float/float>> = <<Sign:1, Rest:63>>,
     Float.
+
+%% The offsets at which the pairs before the one `C` falls in start.
+earlier_starts(C, Pairs) -> earlier_starts(C, Pairs, 0).
+
+earlier_starts(C, [{W, _} | Pairs], Start) when C >= Start + W ->
+    [Start | earlier_starts(C, Pairs, Start + W)];
+earlier_starts(_C, _Pairs, _Start) ->
+    [].
 
 pick_weighted(C, [{W, G} | _]) when C < W -> G;
 pick_weighted(C, [{W, _} | Pairs]) -> pick_weighted(C - W, Pairs).
@@ -1735,21 +1779,24 @@ adjacent_run(Rest, Run) ->
 pass_switch(St) ->
     #{choices := B} = Best = St#sh.best,
     Alts = lists:sort(
-        fun({S1, E1}, {S2, E2}) -> {E1 - S1, S2} >= {E2 - S2, S1} end,
+        fun({S1, E1, _}, {S2, E2, _}) -> {E1 - S1, S2} >= {E2 - S2, S1} end,
         [
             A
-         || {I, E} = A <- maps:get(alternatives, Best, []), E =< length(B), lists:nth(I + 1, B) > 0
+         || A0 <- maps:get(alternatives, Best, []),
+            {I, E, _} = A <- [alternative(A0)],
+            E =< length(B),
+            lists:nth(I + 1, B) > 0
         ]
     ),
     switch(Alts, B, St).
 
 switch([], _B, St) ->
     St;
-switch([{I, E} | Rest], B, St) ->
+switch([{I, E, Draws} | Rest], B, St) ->
     V = lists:nth(I + 1, B),
     Cands = lists:append([
         [replace(B, I, [W | lists:duplicate(E - I - 1, 0)]), delete(set(B, I, W), I + 1, E - I - 1)]
-     || W <- lists:seq(0, V - 1)
+     || W <- draws_below(Draws, V)
     ]),
     case try_first(Cands, St) of
         {true, St1} ->
@@ -1760,6 +1807,16 @@ switch([{I, E} | Rest], B, St) ->
         {false, St1} ->
             switch(Rest, B, St1)
     end.
+
+draws_below(all, V) -> lists:seq(0, V - 1);
+draws_below(Draws, V) -> [W || W <- Draws, W < V].
+
+%% An alternative as {IndexPosition, End, DrawsToTry}: every lower index for a
+%% `one_of/1`, the listed offsets for a `frequency/1`.
+alternative({I, E}) ->
+    {I, E, all};
+alternative({_I, _E, _Draws} = A) ->
+    A.
 
 delete(L, I, K) -> lists:sublist(L, I) ++ lists:nthtail(min(length(L), I + K), L).
 replace(L, I, New) ->

@@ -511,6 +511,141 @@ frequency_with_a_huge_weight_still_shrinks_test() ->
     R = ?P:check(G, fun(V) -> V =/= b end, #{base_seed => 1}),
     ?assertMatch(#{result := failed, shrunk := #{value := b}}, R).
 
+frequency_shrinks_to_an_earlier_alternative_test() ->
+    %% The property fails for every alternative but the first, so the shrunk
+    %% case is the earliest failing alternative, not the one the seed picked.
+    G = ?P:frequency([{1, ?P:constant(a)}, {5, ?P:constant(b)}, {100, ?P:constant(c)}]),
+    R = ?P:check(G, fun(V) -> V =:= a end, #{base_seed => 3}),
+    ?assertMatch(#{result := failed, shrunk := #{value := b}}, R),
+    %% With very large weights the switch stays inside the budget: it tries each
+    %% earlier alternative's start offset, not every lower draw.
+    Huge = ?P:frequency([
+        {1, ?P:constant(a)}, {1 bsl 40, ?P:constant(b)}, {1 bsl 62, ?P:constant(c)}
+    ]),
+    R2 = ?P:check(Huge, fun(V) -> V =:= a end, #{base_seed => 5}),
+    ?assertMatch(#{result := failed, shrunk := #{value := b}}, R2),
+    #{shrink := #{evaluations := Evals, stopped := Stopped}} = R2,
+    ?assert(Evals < 20000),
+    ?assertEqual(fixpoint, Stopped).
+
+sequence_arguments_accept_only_lists_and_plain_tuples_test() ->
+    %% An object reference and a supervisor are tuples too, but not sequences.
+    Object = {beamtalk_object, 'Foo', foo, self()},
+    Supervisor = {beamtalk_supervisor, a, b, c},
+    ?assertBtError(type_error, 'Gen class', 'oneOf:', ?P:one_of(Object)),
+    ?assertBtError(type_error, 'Gen class', 'oneOf:', ?P:one_of(Supervisor)),
+    ?assertBtError(type_error, 'Gen class', 'elements:', ?P:elements(Object)),
+    ?assertBtError(type_error, 'Gen class', 'frequency:', ?P:frequency(Supervisor)),
+    %% A List, a Tuple and the empty Tuple still are.
+    ?assert(?P:is_generator(?P:one_of({?P:byte(), ?P:boolean()}))),
+    ?assert(?P:is_generator(?P:elements({a, b}))),
+    ?assertBtError(invalid_argument, 'Gen', 'oneOf:', ?P:one_of({})).
+
+block_arity_error_names_both_counts_test() ->
+    Two = fun(_, _) -> ok end,
+    lists:foreach(
+        fun({Class, Selector, Call}) ->
+            #{
+                error := #beamtalk_error{
+                    kind = type_error, class = C, selector = S, message = {_, M}
+                }
+            } =
+                catch_bt_error(Call),
+            ?assertEqual({Class, Selector}, {C, S}),
+            ?assertMatch({_, _}, binary:match(M, <<"1 argument">>)),
+            ?assertMatch({_, _}, binary:match(M, <<"2 arguments">>))
+        end,
+        [
+            {'Generator', 'map:', fun() -> ?P:map(?P:byte(), Two) end},
+            {'Generator', 'bind:', fun() -> ?P:bind(?P:byte(), Two) end},
+            {'Generator', 'filter:', fun() -> ?P:filter(?P:byte(), Two) end},
+            {'Gen class', 'recursive:base:', fun() -> ?P:recursive(Two, ?P:byte()) end}
+        ]
+    ),
+    %% Something that is not a block keeps the plain type error.
+    #{error := #beamtalk_error{message = {_, M2}}} =
+        catch_bt_error(fun() -> ?P:map(?P:byte(), 42) end),
+    ?assertEqual(nomatch, binary:match(M2, <<"argument">>)).
+
+catch_bt_error(Fun) ->
+    try
+        Fun(),
+        no_error
+    catch
+        error:Error -> Error
+    end.
+
+%%% ============================================================================
+%%% Isolated evaluation: the caller is killed; a late result (BT-6487)
+%%% ============================================================================
+
+caller_killed_leaves_no_worker_test() ->
+    Test = self(),
+    Name = beamtalk_property_tests_worker,
+    Caller = spawn(fun() ->
+        Check = fun(_) ->
+            register(Name, self()),
+            Test ! {worker, self()},
+            timer:sleep(infinity)
+        end,
+        evaluate_isolated(?P:byte(), Check, 60000)
+    end),
+    Worker =
+        receive
+            {worker, W} -> W
+        after 5000 -> error(worker_did_not_start)
+        end,
+    ?assertEqual(Worker, whereis(Name)),
+    WMon = monitor(process, Worker),
+    exit(Caller, kill),
+    receive
+        {'DOWN', WMon, process, Worker, _} -> ok
+    after 5000 -> error(worker_outlived_its_caller)
+    end,
+    ?assertEqual(undefined, whereis(Name)).
+
+late_result_is_not_the_next_cases_answer_test() ->
+    %% A check that answers a moment after its limit: the answer arrives after
+    %% the kill, and must neither be taken for the next evaluation nor stay in
+    %% the caller's mailbox.
+    Gate = make_ref(),
+    Late = fun(_) ->
+        receive
+            {Gate, go} -> ok
+        after 5000 -> ok
+        end
+    end,
+    #{outcome := {fail, #{kind := timeout, phase := check}}} =
+        evaluate_isolated(?P:byte(), Late, 50),
+    %% The next case passes in its own right and sees an empty mailbox.
+    ?assertMatch(#{outcome := pass}, evaluate_isolated(?P:byte(), fun(_) -> true end, 5000)),
+    ?assertEqual([], flush_mailbox()).
+
+%% A worker that has already answered when the limit expires beats the timeout,
+%% and the answer is not left behind either.
+result_sent_as_the_limit_expires_is_kept_test() ->
+    Check = fun(_) ->
+        timer:sleep(30),
+        true
+    end,
+    Results = [evaluate_isolated(?P:byte(), Check, 30) || _ <- lists:seq(1, 5)],
+    lists:foreach(
+        fun(#{outcome := O}) ->
+            ?assert(O =:= pass orelse element(1, O) =:= fail)
+        end,
+        Results
+    ),
+    ?assertEqual([], flush_mailbox()).
+
+evaluate_isolated(G, Check, LimitMs) ->
+    ?P:evaluate_isolated(G, Check, ?P:fresh_source(1), LimitMs).
+
+flush_mailbox() ->
+    receive
+        M -> [M | flush_mailbox()]
+    after 0 -> []
+    end.
+
 bind_block_answering_an_empty_generator_map_fails_cleanly_test() ->
     Empty = #{?BT_CLASS_TAG_KEY => 'Generator'},
     G = ?P:bind(?P:byte(), fun(_) -> Empty end),
