@@ -467,41 +467,24 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
         fun is_gone_reason/1
     ).
 
-%% How long (ms, monotonic) one `call_class/4` waits, across all its retries, for a rename in
-%% flight to register the new name.
--define(UNREGISTERED_WAIT_MS, 1000).
-
 %% The one resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494).
 %% The class can die between the look-up and the call (`noproc`), or be removed under it
 %% (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say whether the class is
 %% gone. No exit reaches the caller.
 %%
-%% BT-6492: a class that a rename is moving is alive and holds no name for a moment
-%% (`unregistered_alive`). The caller waits for the rename, so the answer is as if the call
-%% ran after it (`class_not_found` for the old name) and not `class_unavailable`.
+%% BT-6492, BT-6501: a class that a rename is moving is alive and holds no name for a moment.
+%% `recover_class/1` waits for the rename, so the answer is as if the call ran before or
+%% after it (`class_not_found` for the old name) and not `class_unavailable`.
 -spec call_class(class_name(), fun((pid()) -> Reply), non_neg_integer(), fun((term()) -> boolean())) ->
     Reply | {error, term()}
 when
     Reply :: term().
-call_class(ClassName, Request, Attempts, Retryable) ->
-    Deadline = erlang:monotonic_time(millisecond) + ?UNREGISTERED_WAIT_MS,
-    call_class(ClassName, Request, Attempts, Retryable, Deadline).
-
-call_class(ClassName, _Request, 0, _Retryable, _Deadline) ->
+call_class(ClassName, _Request, 0, _Retryable) ->
     {error, {class_unavailable, ClassName, retries_exhausted}};
-call_class(ClassName, Request, Attempts, Retryable, Deadline) ->
+call_class(ClassName, Request, Attempts, Retryable) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
-            call_pid(ClassName, Request, Pid, Attempts, Retryable, Deadline);
-        {error, unregistered_alive} ->
-            case erlang:monotonic_time(millisecond) < Deadline of
-                true ->
-                    %% A rename (or reload) in flight: yield, and resolve again.
-                    timer:sleep(1),
-                    call_class(ClassName, Request, Attempts, Retryable, Deadline);
-                false ->
-                    {error, {class_unavailable, ClassName, unregistered_alive}}
-            end;
+            call_pid(ClassName, Request, Pid, Attempts, Retryable);
         {error, not_registered} ->
             %% BT-6484: `recover_class/1` answers `not_registered` for a first start that is not
             %% acknowledged yet, as for a class that does not exist. A writer, though, may reach
@@ -512,7 +495,7 @@ call_class(ClassName, Request, Attempts, Retryable, Deadline) ->
             %% the call, and the retry finds no class (`class_not_found`), as before.
             case beamtalk_class_registry:whereis_class(ClassName) of
                 Pid when is_pid(Pid) ->
-                    call_pid(ClassName, Request, Pid, Attempts, Retryable, Deadline);
+                    call_pid(ClassName, Request, Pid, Attempts, Retryable);
                 undefined ->
                     {error, {class_not_found, ClassName}}
             end;
@@ -522,14 +505,14 @@ call_class(ClassName, Request, Attempts, Retryable, Deadline) ->
 
 %% The call itself. The class can die before or during it: re-resolve (bounded) when
 %% `Retryable` says the exit proves it is safe to.
-call_pid(ClassName, Request, Pid, Attempts, Retryable, Deadline) ->
+call_pid(ClassName, Request, Pid, Attempts, Retryable) ->
     try
         Request(Pid)
     catch
         exit:{Reason, {gen_server, call, _}} ->
             case Retryable(Reason) of
                 true ->
-                    call_class(ClassName, Request, Attempts - 1, Retryable, Deadline);
+                    call_class(ClassName, Request, Attempts - 1, Retryable);
                 false when Reason =:= timeout ->
                     %% The class is alive and the queued request may still
                     %% be applied: the outcome is unknown.
@@ -1274,6 +1257,9 @@ call_rename_class(
     %% to it) or relabel a row, and a read of the tables then would move that one with this.
     Leading = beamtalk_class_registry:renames_leading_to(OldName),
     DeadPids = beamtalk_class_registry:dead_pids_named(OldName),
+    %% BT-6501: marked before the name goes, so a reader that finds the class alive and
+    %% nameless waits for the rename (`beamtalk_class_registry:recover_class/1`).
+    ok = beamtalk_class_registry:mark_renaming(OldName, self()),
     true = erlang:unregister(OldRegName),
     %% TOCTOU guard (review feedback on PR #3523): `rename/2`'s own
     %% `erlang:whereis/1` check happens before this call is even sent, so a
@@ -1320,6 +1306,7 @@ call_rename_class(
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),
             beamtalk_class_monitor:unwatch(OldName),
             beamtalk_class_monitor:watch(NewName, self()),
+            ok = beamtalk_class_registry:clear_renaming(OldName),
             {reply, ok, State#class_state{name = NewName}};
         false ->
             %% Residual gap, not closed here (review feedback on PR #3523):
@@ -1332,6 +1319,7 @@ call_rename_class(
             %% further fallback once nesting runs out, for a race
             %% narrower than the one this function already targets.
             true = erlang:register(OldRegName, self()),
+            ok = beamtalk_class_registry:clear_renaming(OldName),
             {reply, {error, {already_registered, NewName}}, State}
     end.
 

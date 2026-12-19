@@ -652,7 +652,7 @@ so they answer `'eager'` for every field they report — ClassBuilder has no
 -spec classFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classFieldKinds(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     case meta_for_module(beamtalk_object_class_read:named_module(ClassName)) of
         {ok, Meta} ->
             maps:get(field_kinds, Meta, #{});
@@ -1229,7 +1229,7 @@ The class gen_server stores `none` internally; we return `nil` for Beamtalk.
 -spec classDoc(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classDoc(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     case beamtalk_object_class_read:named_class_doc(ClassName) of
         %% BT-4173: `doc: nil` stores the atom `nil`; unset is `none`.
         none -> nil;
@@ -1574,7 +1574,7 @@ Returns nil for stdlib/bootstrap/ClassBuilder-created classes.
 -spec classSourceFile(beamtalk_class_object:t()) -> beamtalk_string:t() | 'nil'.
 classSourceFile(Self) ->
     ClassName = beamtalk_class_object:current_name(Self),
-    _ = beamtalk_class_registry:ensure_class(ClassName),
+    _ = beamtalk_class_registry:ensure_class_for_row(ClassName),
     ModuleName = beamtalk_object_class_read:named_module(ClassName),
     %% BT-4173: the source path is text — answer a String (other
     %% `source_file_from_module/1` callers keep the raw bytes they need).
@@ -1971,7 +1971,7 @@ row_fact(fields, ClassPid) ->
 -spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact(Kind, ClassName) ->
     Gen = beamtalk_class_removal:generation(ClassName),
-    _ = beamtalk_class_registry:ensure_available(ClassName),
+    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     case beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName) of
         {ok, []} ->
             ok = require_unremoved(ClassName, Gen),
@@ -1988,7 +1988,7 @@ named_fact(Kind, ClassName) ->
 %% see `[]`. The held class-object readers raise for a missing row too.
 -spec named_fact_or_empty(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact_or_empty(Kind, ClassName) ->
-    _ = beamtalk_class_registry:ensure_available(ClassName),
+    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_selectors(Kind, ClassName).
 
 -spec require_unremoved(atom(), non_neg_integer()) -> ok.
@@ -2002,14 +2002,14 @@ require_unremoved(ClassName, Gen) ->
 %% `[]` when no class holds the name.
 -spec named_fields(atom()) -> [atom()].
 named_fields(ClassName) ->
-    _ = beamtalk_class_registry:ensure_available(ClassName),
+    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_instance_variables(ClassName).
 
 %% The superclass of the class named `ClassName`, read by name like `named_fact/2`;
 %% `none` when no class holds the name (an empty chain).
 -spec named_superclass(atom()) -> atom().
 named_superclass(ClassName) ->
-    _ = beamtalk_class_registry:ensure_available(ClassName),
+    _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_superclass(ClassName).
 
 %% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
@@ -2152,7 +2152,7 @@ walk_step(_ClassName, _Fun, Acc, 0) ->
     {found, {result, Acc}};
 walk_step(ClassName, Fun, Acc, Attempts) ->
     %% A class that is down is unavailable, not gone (BT-6490): the walk raises.
-    case beamtalk_class_registry:ensure_available(ClassName) of
+    case beamtalk_class_registry:ensure_available_for_row(ClassName) of
         undefined ->
             {found, {result, Acc}};
         ClassPid ->

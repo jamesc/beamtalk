@@ -2987,6 +2987,108 @@ bt6492_update_class_waits_for_rename_test() ->
         meck:unload(beamtalk_class_publish)
     end.
 
+%% BT-6501: a send's resolve (`ensure_available/1`) and a by-name read (`recover_class/1`,
+%% `ensure_class/1`) of the class a rename is moving. The rename `Old -> New` is parked at
+%% `publish_class`, after it released `Old` and before it holds `New`. Each reader waits for the
+%% rename and answers as if it ran after: `Old` is not a class any more (`undefined`,
+%% `not_registered`), never `unregistered_alive` and never a raise of `class_unavailable`.
+bt6501_readers_wait_for_rename_test() ->
+    Old = 'BT6501RenameOld',
+    New = 'BT6501RenameNew',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6501_parked, self()},
+                ?awaitMessage(bt6501_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        _Renamer = spawn_link(fun() ->
+            Test ! {bt6501_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        ?awaitMessage({bt6501_parked, Parked}),
+        Readers = [
+            {recover, fun() -> beamtalk_class_registry:recover_class(Old) end},
+            {ensure_class, fun() -> beamtalk_class_registry:ensure_class(Old) end},
+            {ensure_available, fun() ->
+                try
+                    beamtalk_class_registry:ensure_available(Old)
+                catch
+                    Class:Reason -> {raised, Class, Reason}
+                end
+            end}
+        ],
+        Spawned = [
+            {Tag, spawn_link(fun() -> Test ! {bt6501_read, Tag, Read()} end)}
+         || {Tag, Read} <- Readers
+        ],
+        %% Every reader has met the window and is waiting for it to close.
+        ok = beamtalk_test_wait:until(fun() ->
+            lists:all(
+                fun({_Tag, Reader}) ->
+                    erlang:process_info(Reader, current_function) =:=
+                        {current_function, {timer, sleep, 1}}
+                end,
+                Spawned
+            )
+        end),
+        Parked ! bt6501_go,
+        ?awaitMessage({bt6501_renamed, Renamed}),
+        ?assertEqual({ok, Pid}, Renamed),
+        ?awaitMessage({bt6501_read, recover, Recovered}),
+        ?assertEqual({error, not_registered}, Recovered),
+        ?awaitMessage({bt6501_read, ensure_class, Ensured}),
+        ?assertEqual(undefined, Ensured),
+        ?awaitMessage({bt6501_read, ensure_available, Available}),
+        ?assertEqual(undefined, Available),
+        ?assertEqual({ok, New}, beamtalk_class_registry:current_name(Old)),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
+%% BT-6501: a by-name read that answers from the row (`ensure_available_for_row/1`) does not
+%% wait for a rename in flight: the row is still the class's, so the answer is that of before
+%% the rename and comes at once, while the rename is parked.
+bt6501_row_reads_do_not_wait_for_rename_test() ->
+    Old = 'BT6501RowOld',
+    New = 'BT6501RowNew',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6501_row_parked, self()},
+                ?awaitMessage(bt6501_row_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        _Renamer = spawn_link(fun() ->
+            Test ! {bt6501_row_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        ?awaitMessage({bt6501_row_parked, Parked}),
+        ?assertEqual(undefined, beamtalk_class_registry:ensure_available_for_row(Old)),
+        ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Old)),
+        Parked ! bt6501_row_go,
+        ?awaitMessage({bt6501_row_renamed, Renamed}),
+        ?assertEqual({ok, Pid}, Renamed),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
 %% BT-6494: a class killed between `rename/2`'s look-up and its call. The call finds a dead
 %% pid (`noproc`); the rename resolves again and the class, which has no module to restart
 %% from, is gone (`update_class/2`'s documented answer for that case). The caller gets an

@@ -59,6 +59,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     raise_if_down/1,
     raise_if_down/2,
     recover_class/1,
+    ensure_available_for_row/1,
+    ensure_class_for_row/1,
     is_deliberate_stop/1,
     ensure_pid_table/0,
     ensure_pending_errors_table/0,
@@ -68,6 +70,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     forget_dead_incarnations/1,
     dead_pids_named/1,
     move_class_pids/3,
+    mark_renaming/2,
+    clear_renaming/1,
     record_rename/2,
     record_rename/3,
     move_renames/3,
@@ -174,13 +178,17 @@ restart-limit error (`beamtalk_class_restart_limit:limit_error/1`, the one `remo
 raises), including a walk up the superclass chain, and including inside a class process
 (BT-6495: there `recover_class/1` starts nothing and answers `in_class_process`, so the
 limit's own history is asked, as `raise_if_down/1` does). Answers `undefined` for every other
-class that has no process (not there, a removal or rename in flight, a class that is down
+class that has no process (not there, a removal in flight, a class that is down
 but still has restarts left and is read from inside a class process), as `ensure_class/1`
 does.
 """.
 -spec ensure_available(class_name()) -> pid() | undefined.
 ensure_available(ClassName) ->
-    case recover_class(ClassName) of
+    available_answer(ClassName, recover_class(ClassName)).
+
+-spec available_answer(class_name(), {ok, pid()} | {error, term()}) -> pid() | undefined.
+available_answer(ClassName, Recovered) ->
+    case Recovered of
         {ok, Pid} ->
             Pid;
         {error, {restart_limit, _, _, _} = Limit} ->
@@ -190,6 +198,27 @@ ensure_available(ClassName) ->
             undefined;
         {error, _} ->
             undefined
+    end.
+
+-doc """
+`ensure_available/1` for a by-name read that answers from the class's row (BT-6501). A rename
+in flight is not waited for: the row is the class's until the rename has registered the new
+name, so the read answers as if it ran before the rename, as it did before the registry waited
+for renames. Waiting would resolve the name before the rename and read the row after it, which
+no order of the two explains. Every other answer is `ensure_available/1`'s.
+""".
+-spec ensure_available_for_row(class_name()) -> pid() | undefined.
+ensure_available_for_row(ClassName) ->
+    {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
+    available_answer(ClassName, recover_class(ClassName, Max, row)).
+
+-doc "`ensure_class/1` for a by-name read that answers from the row: see `ensure_available_for_row/1`.".
+-spec ensure_class_for_row(class_name()) -> pid() | undefined.
+ensure_class_for_row(ClassName) ->
+    {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
+    case recover_class(ClassName, Max, row) of
+        {ok, Pid} -> Pid;
+        {error, _} -> undefined
     end.
 
 -doc """
@@ -229,9 +258,16 @@ when the caller is itself a class process and the class is down (a class process
 must not start a class: `beamtalk_class_sup:start_child/2` blocks the supervisor
 for the whole of the new class's `init/1`, which can call back); 
 `{error, unregistered_alive}` when a live process still owns the class's row but
-holds no registered name (a rename or reload in flight, not a crash); or the
+holds no registered name and no rename of the class is in flight (not a crash), or when a
+rename is still in flight after the wait below; or the
 `{error, _}` of `restart_class/1`, including `{restart_limit, ...}` for a class
 that is down (BT-6442).
+
+A rename of the class that is in flight (`mark_renaming/2`) is waited for, up to one second
+(monotonic), as `beamtalk_object_class:update_class/2` waits (BT-6492, BT-6501): the answer is
+that of a call before the rename (the class) or after it (`not_registered` for the old name),
+never `unregistered_alive`. `ensure_available_for_row/1` is the exception, for a read that
+answers from the row.
 
 A kill that overlaps the call never makes it answer an error for a class that
 still exists (BT-6467). A restart that registers while the row is checked is
@@ -244,22 +280,27 @@ the class is down. If the kills were more than the limit counts (row owners kill
 while checked spend no slot, and a short window forgets slots), the last answer is
 `{error, killed}`: a class killed as fast as it restarts, which is not yet down.
 """.
+%% How long (ms, monotonic) `recover_class/1` waits for a rename in flight to register the
+%% new name (BT-6492, BT-6501).
+-define(RENAME_WAIT_MS, 1000).
+
 -spec recover_class(class_name()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName) ->
     {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
-    recover_class(ClassName, Max).
+    recover_class(ClassName, Max, wait).
 
--spec recover_class(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
-recover_class(ClassName, KilledLeft) ->
+-spec recover_class(class_name(), non_neg_integer(), wait_mode()) -> {ok, pid()} | {error, term()}.
+recover_class(ClassName, KilledLeft, Mode) ->
     %% BT-6484: a first start not yet acknowledged is no class, whether its process is
     %% inside `init/1` or was killed there (no row is an unacknowledged row too).
     case beamtalk_class_metadata:is_acknowledged(ClassName) of
         false -> {error, not_registered};
-        true -> recover_acknowledged(ClassName, KilledLeft)
+        true -> recover_acknowledged(ClassName, KilledLeft, Mode)
     end.
 
--spec recover_acknowledged(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
-recover_acknowledged(ClassName, KilledLeft) ->
+-spec recover_acknowledged(class_name(), non_neg_integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+recover_acknowledged(ClassName, KilledLeft, Mode) ->
     case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             {ok, Pid};
@@ -273,8 +314,8 @@ recover_acknowledged(ClassName, KilledLeft) ->
                             {error, in_class_process};
                         false ->
                             case owner_alive(ClassName) of
-                                true -> registered_since(ClassName, KilledLeft);
-                                false -> restart_unless_killed(ClassName, KilledLeft)
+                                true -> registered_since(ClassName, KilledLeft, Mode);
+                                false -> restart_unless_killed(ClassName, KilledLeft, Mode)
                             end
                     end
             end
@@ -285,16 +326,69 @@ recover_acknowledged(ClassName, KilledLeft) ->
 %% that has died since `owner_alive/1` was killed, not renamed: the class still
 %% exists, so recover it from the top, counted like a killed restart. Only an owner
 %% that is still alive and still holds no name is a rename or reload in flight.
--spec registered_since(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
-registered_since(ClassName, KilledLeft) ->
+-spec registered_since(class_name(), non_neg_integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+registered_since(ClassName, KilledLeft, Mode) ->
     case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             {ok, Pid};
         undefined ->
             case owner_alive(ClassName) of
-                true -> {error, unregistered_alive};
-                false -> recover_after_kill(ClassName, KilledLeft)
+                true -> unregistered_or_renamed(ClassName, KilledLeft, Mode);
+                false -> recover_after_kill(ClassName, KilledLeft, Mode)
             end
+    end.
+
+%% `wait`: a send or a lookup that needs the class's process (the default). `row`: a by-name
+%% read that answers from the class's row, which a rename keeps until it has registered the
+%% new name (`ensure_available_for_row/1`); it takes the answer of before the rename at once.
+-type wait_mode() :: wait | row.
+
+%% BT-6501: a live owner that holds no name is a rename's window between its unregister and
+%% its register. A rename of this class that is in flight (`mark_renaming/2`) is waited for,
+%% as `beamtalk_object_class:update_class/2` waits (BT-6492), so a send or a by-name read
+%% answers as if it ran before the rename (the class) or after it (`not_registered` for the
+%% old name), never `unregistered_alive`. Any other live owner without a name is answered
+%% `unregistered_alive` at once. The wait is bounded (`?RENAME_WAIT_MS`, monotonic);
+%% the deadline is per rename: a call that resolves again after the rename finished and meets
+%% another rename of the name starts a new wait. Past a deadline the answer is `unregistered_alive`.
+-spec unregistered_or_renamed(class_name(), non_neg_integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+unregistered_or_renamed(_ClassName, _KilledLeft, row) ->
+    {error, unregistered_alive};
+unregistered_or_renamed(ClassName, KilledLeft, wait) ->
+    Deadline = erlang:monotonic_time(millisecond) + ?RENAME_WAIT_MS,
+    wait_for_rename(ClassName, KilledLeft, Deadline, wait).
+
+-spec wait_for_rename(class_name(), non_neg_integer(), integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+wait_for_rename(ClassName, KilledLeft, Deadline, Mode) ->
+    case renaming(ClassName) of
+        false ->
+            {error, unregistered_alive};
+        true ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                false ->
+                    {error, unregistered_alive};
+                true ->
+                    timer:sleep(1),
+                    case whereis_class(ClassName) of
+                        Pid when is_pid(Pid) ->
+                            {ok, Pid};
+                        undefined ->
+                            wait_for_rename_again(ClassName, KilledLeft, Deadline, Mode)
+                    end
+            end
+    end.
+
+%% The rename may have finished (the name is now another class's, or free, or the class is
+%% gone): resolve again from the top. Still in flight: keep waiting.
+-spec wait_for_rename_again(class_name(), non_neg_integer(), integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+wait_for_rename_again(ClassName, KilledLeft, Deadline, Mode) ->
+    case renaming(ClassName) of
+        true -> wait_for_rename(ClassName, KilledLeft, Deadline, Mode);
+        false -> recover_class(ClassName, KilledLeft, Mode)
     end.
 
 %% BT-6467: a kill is not a removal. A restart killed during its `init/1` leaves the
@@ -304,10 +398,11 @@ registered_since(ClassName, KilledLeft) ->
 %% killed attempt has spent a slot of the restart limit (`start_restarted_class_1/4`
 %% records it), so `restart_class/1` itself answers the limit once it is spent; the
 %% count bounds the loop when the limit's window is shorter than the attempts.
--spec restart_unless_killed(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
-restart_unless_killed(ClassName, KilledLeft) ->
+-spec restart_unless_killed(class_name(), non_neg_integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+restart_unless_killed(ClassName, KilledLeft, Mode) ->
     case restart_class(ClassName) of
-        {error, killed} -> recover_after_kill(ClassName, KilledLeft);
+        {error, killed} -> recover_after_kill(ClassName, KilledLeft, Mode);
         Answer -> Answer
     end.
 
@@ -317,10 +412,11 @@ restart_unless_killed(ClassName, KilledLeft) ->
 %% restarted and a class whose slots are spent answers the limit's error. If that
 %% restart is killed too, the limit is asked again: spent, the class is down; not
 %% spent, the answer is the kill itself.
--spec recover_after_kill(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
-recover_after_kill(ClassName, KilledLeft) when KilledLeft > 1 ->
-    recover_class(ClassName, KilledLeft - 1);
-recover_after_kill(ClassName, _KilledLeft) ->
+-spec recover_after_kill(class_name(), non_neg_integer(), wait_mode()) ->
+    {ok, pid()} | {error, term()}.
+recover_after_kill(ClassName, KilledLeft, Mode) when KilledLeft > 1 ->
+    recover_class(ClassName, KilledLeft - 1, Mode);
+recover_after_kill(ClassName, _KilledLeft, _Mode) ->
     case restart_class(ClassName) of
         {error, killed} ->
             case beamtalk_class_restart_limit:check(ClassName) of
@@ -1036,7 +1132,38 @@ ensure_pid_table() ->
     ]),
     beamtalk_ets_heir:ensure_shared_table(beamtalk_class_renames, [
         set, public, named_table, {read_concurrency, true}
+    ]),
+    beamtalk_ets_heir:ensure_shared_table(beamtalk_class_renaming, [
+        set, public, named_table, {read_concurrency, true}
     ]).
+
+-doc """
+Mark `ClassName` as being renamed by the live class process `Pid` (BT-6501): its rename has
+not registered the new name yet. `recover_class/1` waits for a marked class instead of
+answering `unregistered_alive`. Written by the rename before it unregisters the old name and
+cleared (`clear_renaming/1`) once the class holds a name again. A mark whose process is dead
+is stale and is ignored.
+""".
+-spec mark_renaming(class_name(), pid()) -> ok.
+mark_renaming(ClassName, Pid) ->
+    ensure_pid_table(),
+    ets:insert(beamtalk_class_renaming, {ClassName, Pid}),
+    ok.
+
+-doc "Clear the mark `mark_renaming/2` set (idempotent).".
+-spec clear_renaming(class_name()) -> ok.
+clear_renaming(ClassName) ->
+    ensure_pid_table(),
+    ets:delete(beamtalk_class_renaming, ClassName),
+    ok.
+
+-spec renaming(class_name()) -> boolean().
+renaming(ClassName) ->
+    ensure_pid_table(),
+    case ets:lookup(beamtalk_class_renaming, ClassName) of
+        [{ClassName, Pid}] -> is_process_alive(Pid);
+        [] -> false
+    end.
 
 -doc """
 Record a class pid→classname mapping.
