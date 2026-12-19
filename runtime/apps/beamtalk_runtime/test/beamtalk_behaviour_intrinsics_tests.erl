@@ -1213,19 +1213,21 @@ remove_from_system_windows_test_() ->
             Removed = count_class_removed(Name, fun() ->
                 ok = meck:new(beamtalk_object_class_teardown, [passthrough, no_link]),
                 Counter = counters:new(1, []),
-                ok = meck:expect(beamtalk_object_class_teardown, remove_dead_class_registration, fun(
-                    N, M, A
-                ) ->
-                    Result = meck:passthrough([N, M, A]),
-                    case counters:get(Counter, 1) of
-                        0 ->
-                            counters:add(Counter, 1, 1),
-                            _ = start_module_class(N, Mod);
-                        _ ->
-                            ok
-                    end,
-                    Result
-                end),
+                ok = meck:expect(
+                    beamtalk_object_class_teardown, remove_dead_class_registration, fun(
+                        N, M, A
+                    ) ->
+                        Result = meck:passthrough([N, M, A]),
+                        case counters:get(Counter, 1) of
+                            0 ->
+                                counters:add(Counter, 1, 1),
+                                _ = start_module_class(N, Mod);
+                            _ ->
+                                ok
+                        end,
+                        Result
+                    end
+                ),
                 try
                     ?assertEqual(
                         nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
