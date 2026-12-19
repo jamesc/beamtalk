@@ -287,8 +287,16 @@ real_time_test_() ->
             fun fresh_read_passes_both/0,
             fun real_time_search_on_hand_made_histories/0,
             fun real_time_is_opt_in/0,
+            fun concurrent_only_while_a_parallel_run_is_judged/0,
             fun soak_parallel_failure_saves_timestamps/0
         ]}.
+
+%% A sequential case is judged exactly: `concurrent/0` is true only while a parallel run is
+%% judged (BT-6437), and a finished parallel run leaves nothing behind.
+concurrent_only_while_a_parallel_run_is_judged() ->
+    ?assertEqual(false, beamtalk_test_model:concurrent()),
+    {ok, _} = beamtalk_test_model:run_parallel(?REG, stale_then_write_case(), #{real_time => true}),
+    ?assertEqual(false, beamtalk_test_model:concurrent()).
 
 %% `read` waits (`await`) until `write(1)` has returned, so it is called after the write
 %% returned and may not answer 0. Plain PropEr still has an explanation: the read first.
