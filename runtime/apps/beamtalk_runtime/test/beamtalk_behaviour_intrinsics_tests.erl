@@ -1086,49 +1086,69 @@ class_remove_from_system_lazy_recovery_in_window_test_() ->
 %%% `beamtalk_object_class_teardown:remove_dead_class_registration/2` and clears
 %%% the restart history, instead of raising the restart-limit error.
 
-%% A dead class with the limit spent. No class monitor runs here, so nothing
-%% restarts it.
-make_down_class(Name) ->
-    {_ClassObj, Pid} = register_class(Name, #{}, #{}),
-    ok = beamtalk_test_proc:kill_and_wait(Pid),
+%% A module-backed class that is dead with the limit spent. (A module-less class is removed
+%% when its process dies, so it is never down.) No class monitor runs here, so nothing
+%% restarts it; the spent slots make a lazy restart refuse too.
+start_module_class(Name, Mod) ->
+    beamtalk_test_module:meta_module(Mod, #{
+        module_abi => beamtalk_module_abi:abi(),
+        superclass => nil,
+        fields => [],
+        method_info => #{}
+    }),
+    {ok, Pid} = beamtalk_class_builder:start_or_update(Name, #{
+        superclass => none,
+        instance_methods => #{},
+        class_methods => #{},
+        module => Mod
+    }),
+    Pid.
+
+spend_limit_and_kill(Name, Pid) ->
     {Max, _Window} = beamtalk_class_restart_limit:limit(),
     lists:foreach(fun(_) -> ok = beamtalk_class_restart_limit:record(Name) end, lists:seq(1, Max)),
+    ok = beamtalk_test_proc:kill_and_wait(Pid),
     ?assertMatch({error, {restart_limit, _, _, _}}, beamtalk_class_restart_limit:check(Name)).
+
+make_down_class(Name, Mod) ->
+    spend_limit_and_kill(Name, start_module_class(Name, Mod)).
 
 remove_from_system_of_a_down_class_test_() ->
     {foreach, fun setup_workspace/0, fun teardown_workspace/1, [
         ?_test(begin
             Name = 'BT6480DownRemove',
-            make_down_class(Name),
+            make_down_class(Name, bt6480_down_remove),
             ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
             ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
-            %% The shared restart history is cleared: a define starts with a full budget.
-            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
+            %% The shared restart history is cleared.
+            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name)),
+            beamtalk_test_module:unload(bt6480_down_remove)
         end),
+        %% A define after the removal starts with a full budget.
         ?_test(begin
             Name = 'BT6480DownThenDefine',
-            make_down_class(Name),
+            make_down_class(Name, bt6480_down_define),
             ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
-            {_ClassObj, Pid} = register_class(Name, #{}, #{}),
+            Pid = start_module_class(Name, bt6480_down_define),
             beamtalk_test_class:with_class(Pid, fun() ->
                 ?assertEqual(Pid, beamtalk_class_registry:whereis_class(Name)),
                 ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
-            end)
+            end),
+            beamtalk_test_module:unload(bt6480_down_define)
         end),
         %% A down class with a subclass is refused like a live one.
         ?_test(begin
             Name = 'BT6480DownParent',
-            {_, ParentPid} = register_class(Name, #{}, #{}),
+            ParentPid = start_module_class(Name, bt6480_down_parent),
             {_, ChildPid} = register_class_with_super('BT6480DownChild', Name, #{}, #{}),
-            ok = beamtalk_test_proc:kill_and_wait(ParentPid),
-            {Max, _} = beamtalk_class_restart_limit:limit(),
-            lists:foreach(fun(_) -> ok = beamtalk_class_restart_limit:record(Name) end, lists:seq(1, Max)),
+            spend_limit_and_kill(Name, ParentPid),
             ?assertBtError(
                 runtime_error, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
             ),
             beamtalk_test_proc:stop(ChildPid),
-            _ = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+            ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
+            beamtalk_test_module:unload(bt6480_down_parent)
         end)
     ]}.
 
