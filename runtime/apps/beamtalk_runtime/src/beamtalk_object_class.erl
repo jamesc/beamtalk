@@ -154,8 +154,9 @@ before any class registers.
 An `{error, _}` answer leaves no class behind (BT-6433). The process registers
 its name before `init/1` publishes its metadata row, so a start that dies in
 between (`{error, killed}`) can leave a published row that nothing watches. A
-failed start removes the row its own process published before it answers, so an error always means the
-class does not exist, never a half-started class that the monitor does not
+failed start removes the row it (or a concurrent start) published, including the
+row of a crashed class that it overwrote, before it answers, so an error always means
+the class does not exist, never a half-started class that the monitor does not
 watch. `{error, {already_started, _}}` is the exception: the class that is
 running is not this call's and is left alone.
 """.
@@ -239,8 +240,13 @@ drop_failed_start_row(true, ClassName, RowBefore, Failed) ->
         undefined ->
             case beamtalk_class_metadata:lookup_owner(ClassName) of
                 {ok, Owner} when {ok, Owner} =/= RowBefore ->
-                    %% A row this start's process published (not a predecessor's, which
-                    %% `ensure_class/1` recovers from).
+                    %% The row changed during the start, so a start process published
+                    %% it (an `init/1` that overwrote a crashed class's dead row has
+                    %% replaced it, and that class is removed too: an error answer means
+                    %% no class). A start that died before publishing leaves the dead
+                    %% predecessor's row, which `ensure_class/1` recovers from. A
+                    %% concurrent failed restart's dead row can also be taken here; both
+                    %% ends match "an error means no class".
                     _ =
                         (not is_process_alive(Owner) andalso
                             beamtalk_class_metadata:delete_if_owner(ClassName, Owner)),
