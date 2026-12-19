@@ -61,6 +61,8 @@
     'FileHandle',
     'Float',
     'FlushCompleted',
+    'Gen',
+    'Generator',
     'Inspector',
     'InspectorField',
     'InstantiationError',
