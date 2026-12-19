@@ -325,6 +325,47 @@ kill_during_lookup_test_() ->
                 Lookup ! release_row,
                 ?assertEqual({ok, Restarted}, await_lookup({Lookup, Ref})),
                 ?assertNotEqual(Old, Restarted)
+            end},
+        {"BT-6467: a lookup whose live row owner is killed while it is checked recovers the class",
+            fun() ->
+                Name = ?NAME('OwnerKilledMidLookup'),
+                {ok, Owner} = beamtalk_object_class:start(Name, class_info()),
+                ok = beamtalk_class_monitor:unwatch(Name),
+                %% A live owner with no registered name, as between a restart's
+                %% registration and the lookup's second read of the name.
+                true = unregister(beamtalk_class_registry:registry_name(Name)),
+                Test = self(),
+                %% Hold the lookup at its second read of the row's owner: it has found
+                %% the owner alive and the name still unregistered.
+                ok = meck:new(beamtalk_class_metadata, [passthrough, no_link]),
+                ok = meck:expect(beamtalk_class_metadata, lookup_owner, fun(N) ->
+                    Reads = erlang:get(owner_reads),
+                    is_integer(Reads) andalso erlang:put(owner_reads, Reads + 1),
+                    case Reads of
+                        1 ->
+                            Test ! {owner_held, self()},
+                            receive
+                                release_owner -> ok
+                            end;
+                        _ ->
+                            ok
+                    end,
+                    meck:passthrough([N])
+                end),
+                {Lookup, Ref} = spawn_monitor(fun() ->
+                    erlang:put(owner_reads, 0),
+                    exit({looked_up, beamtalk_class_registry:recover_class(Name)})
+                end),
+                receive
+                    {owner_held, Lookup} -> ok;
+                    {'DOWN', Ref, process, Lookup, Early} -> error({lookup_answered, Early})
+                after 2000 -> error(lookup_never_reread_owner)
+                end,
+                ok = beamtalk_test_proc:kill_and_wait(Owner),
+                Lookup ! release_owner,
+                {ok, Restarted} = await_lookup({Lookup, Ref}),
+                ?assertNotEqual(Owner, Restarted),
+                ?assertEqual(Restarted, beamtalk_class_registry:whereis_class(Name))
             end}
     ]}.
 

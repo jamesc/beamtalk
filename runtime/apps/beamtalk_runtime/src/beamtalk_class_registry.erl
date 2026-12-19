@@ -149,9 +149,10 @@ that is down (BT-6442).
 
 A kill that overlaps the call never makes it answer an error for a class that
 still exists (BT-6467). A restart that registers while the row is checked is
-answered (the row's new owner is that restart, not a rename). A restart of this
-call's own that is killed during `init/1` (`{error, killed}`) is attempted again,
-at most `max` times (`beamtalk_class_restart_limit:limit/0`); each attempt spends
+answered (the row's new owner is that restart, not a rename), and a row owner
+killed while it is checked is recovered from. A restart of this call's own that is
+killed during `init/1` (`{error, killed}`) is attempted again, the kills counted
+together at most `max` times (`beamtalk_class_restart_limit:limit/0`); each attempt spends
 a slot of the limit, so the last answer is the restart-limit error: the class
 is down.
 """.
@@ -175,7 +176,7 @@ recover_class(ClassName, KilledLeft) ->
                             {error, in_class_process};
                         false ->
                             case owner_alive(ClassName) of
-                                true -> registered_since(ClassName, {error, unregistered_alive});
+                                true -> registered_since(ClassName, KilledLeft);
                                 false -> restart_unless_killed(ClassName, KilledLeft)
                             end
                     end
@@ -183,13 +184,20 @@ recover_class(ClassName, KilledLeft) ->
     end.
 
 %% BT-6467: the row's live owner may be a restart (the monitor's, or another
-%% caller's) that registered after this call read the name: answer it. Only an
-%% owner that still holds no name is a rename or reload in flight.
--spec registered_since(class_name(), {error, term()}) -> {ok, pid()} | {error, term()}.
-registered_since(ClassName, Otherwise) ->
+%% caller's) that registered after this call read the name: answer it. An owner
+%% that has died since `owner_alive/1` was killed, not renamed: the class still
+%% exists, so recover it from the top, counted like a killed restart. Only an owner
+%% that is still alive and still holds no name is a rename or reload in flight.
+-spec registered_since(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
+registered_since(ClassName, KilledLeft) ->
     case whereis_class(ClassName) of
-        Pid when is_pid(Pid) -> {ok, Pid};
-        undefined -> Otherwise
+        Pid when is_pid(Pid) ->
+            {ok, Pid};
+        undefined ->
+            case owner_alive(ClassName) of
+                true -> {error, unregistered_alive};
+                false -> recover_after_kill(ClassName, KilledLeft)
+            end
     end.
 
 %% BT-6467: a kill is not a removal. A restart killed during its `init/1` leaves the
@@ -202,13 +210,15 @@ registered_since(ClassName, Otherwise) ->
 -spec restart_unless_killed(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
 restart_unless_killed(ClassName, KilledLeft) ->
     case restart_class(ClassName) of
-        {error, killed} when KilledLeft > 1 ->
-            recover_class(ClassName, KilledLeft - 1);
-        {error, killed} ->
-            beamtalk_class_restart_limit:spent(ClassName);
-        Answer ->
-            Answer
+        {error, killed} -> recover_after_kill(ClassName, KilledLeft);
+        Answer -> Answer
     end.
+
+-spec recover_after_kill(class_name(), non_neg_integer()) -> {ok, pid()} | {error, term()}.
+recover_after_kill(ClassName, KilledLeft) when KilledLeft > 1 ->
+    recover_class(ClassName, KilledLeft - 1);
+recover_after_kill(ClassName, _KilledLeft) ->
+    beamtalk_class_restart_limit:spent(ClassName).
 
 %% A live process wrote the class's row but holds no registered name: it is on
 %% its way out, or renamed, or reloading. It is not a crashed class, and a restart
