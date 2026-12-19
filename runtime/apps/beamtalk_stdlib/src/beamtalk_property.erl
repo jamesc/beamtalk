@@ -1,0 +1,1041 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_property).
+
+%%% **DDD Context:** Runtime (BUnit property engine, ADR 0163)
+
+-moduledoc """
+The property engine of ADR 0163: a native engine with integrated shrinking
+over a recorded choice sequence (decision 1), and per-case seeds (decision 3).
+
+This module is the only owner of:
+
+- **The PRNG.** SplitMix64 on an explicit 64-bit state (`splitmix64/1`), with
+  rejection-sampled bounded draws (`bounded/2`). The engine uses neither `rand`
+  nor the process dictionary, so an OTP release cannot shift a pull request's
+  cases. `beamtalk_property_tests` pins the first values for fixed seeds.
+- **The per-case seed derivation** (`case_seed/5`): the first 8 bytes,
+  big-endian, of `sha256(<<"bt-prop-v1", Base:64, Class, 0, Selector, 0,
+  K:32, I:32>>)`.
+- **The choice sequence.** A source either draws fresh choices from the PRNG
+  and records them, or replays a recorded sequence. A replay that reads past
+  the end answers 0. A replayed choice at or above its bound makes the replay
+  invalid (it does not fail), except where a generator clamps (`integer/0`'s
+  magnitude, so a value can move to a smaller size class).
+- **The interpreter** for generator descriptions (`generate/2`). A description
+  is a plain term built by this module's constructors. User blocks (`map/2`,
+  `bind/2`, `filter/2`) receive plain values and never see the source.
+- **The shrinker** (`check/3` runs it on the first failure). It keeps an edit
+  only if the sequence the edit consumes is smaller in shortlex order and the
+  failure is the same failure: the same outcome kind, error kind and raising
+  method (`signature/1`). Passes, repeated until a round makes no progress:
+  delete then zero whole spans (largest first), delete blocks of 8/4/2/1
+  choices, zero blocks, binary-search each choice towards 0, decrement a
+  choice and delete the choices after it, sort blocks. It stops at the first
+  of 20,000 evaluations, 10 s, or the property's deadline less a 1 s margin.
+- **The replay token** (`encode_token/2`, `decode_token/1`):
+  `Class>>selector#k=p1.<base64url of LEB128 varints>`.
+
+Evaluation runs in the calling process by default (`evaluate/3`). The caller
+that owns isolation (per-evaluation workers and the per-case deadline, BT-6452)
+passes its own `evaluate` option, a function with `evaluate/3`'s contract.
+""".
+
+-export([
+    %% PRNG and seeds
+    splitmix64/1,
+    bounded/2,
+    case_seed/5,
+    %% Generator descriptions
+    integer/0,
+    integer_range/2,
+    boolean/0,
+    byte/0,
+    constant/1,
+    elements/1,
+    one_of/1,
+    list_of/3,
+    tuple/1,
+    map/2,
+    bind/2,
+    filter/2,
+    %% Choice source and interpreter
+    fresh_source/1,
+    replay_source/1,
+    generate/2,
+    source_choices/1,
+    source_spans/1,
+    %% Evaluation, properties, shrinking
+    evaluate/3,
+    assume/1,
+    signature/1,
+    check/3,
+    replay/3,
+    sample/3,
+    shortlex_lt/2,
+    %% Replay token
+    encode_token/2,
+    decode_token/1
+]).
+
+-export_type([
+    generator/0,
+    choices/0,
+    source/0,
+    evaluation/0,
+    outcome/0,
+    failure/0,
+    property_name/0
+]).
+
+-define(M64, 16#FFFFFFFFFFFFFFFF).
+-define(SEED_TAG, <<"bt-prop-v1">>).
+-define(TOKEN_VERSION, <<"p1.">>).
+%% A generation that consumes more choices than this is discarded (overrun).
+-define(MAX_CHOICES, 20000).
+%% A list draws this flag before each optional element: 0 stops, 1..4 continue.
+-define(LIST_FLAG_BOUND, 5).
+%% A filter draws afresh this many times, then discards the case.
+-define(FILTER_ATTEMPTS, 3).
+%% Shrinking stops at the first of these (decision 3, Shrinking's budget,
+%% as amended by the phase 0 evidence: 20,000 evaluations).
+-define(DEFAULT_MAX_EVALUATIONS, 20000).
+-define(DEFAULT_MAX_SHRINK_MS, 10000).
+-define(DEADLINE_MARGIN_MS, 1000).
+%% The discard limit (decision 2): more than 10 discards per accepted case,
+%% after at least 50 attempts.
+-define(DISCARD_RATIO, 10).
+-define(DISCARD_MIN_ATTEMPTS, 50).
+%% Internal throw tag. Every throw carries the source at the point it was made,
+%% so a raise or a discard during generation still knows the choices consumed.
+-define(STOP, '$beamtalk_property_stop').
+-define(ASSUME, '$beamtalk_property_assume').
+
+-type choices() :: [non_neg_integer()].
+-type span() :: {non_neg_integer(), non_neg_integer()}.
+
+-opaque generator() ::
+    {integer}
+    | {integer_range, integer(), integer()}
+    | {boolean}
+    | {constant, term()}
+    | {elements, [term(), ...]}
+    | {one_of, [generator(), ...]}
+    | {list_of, generator(), non_neg_integer(), non_neg_integer()}
+    | {tuple, [generator()]}
+    | {map, generator(), fun((term()) -> term())}
+    | {bind, generator(), fun((term()) -> generator())}
+    | {filter, generator(), fun((term()) -> term())}.
+
+-record(src, {
+    mode :: {fresh, non_neg_integer()} | {replay, tuple()},
+    pos = 0 :: non_neg_integer(),
+    %% Choices consumed, most recent first.
+    rec = [] :: choices(),
+    spans = [] :: [span()]
+}).
+-opaque source() :: #src{}.
+
+-type discard_reason() :: filter | assume | overrun | invalid_choice.
+-type failure() :: #{
+    kind := raised | false | timeout,
+    error := term(),
+    where := {module(), atom(), arity()} | undefined,
+    class => error | exit | throw,
+    reason => term(),
+    stacktrace => list()
+}.
+-type outcome() :: pass | {discard, discard_reason()} | {fail, failure()}.
+-type evaluation() :: #{
+    outcome := outcome(),
+    choices := choices(),
+    spans := [span()],
+    value := term()
+}.
+-type property_name() :: {Class :: binary(), Selector :: binary(), K :: pos_integer()}.
+
+%%% ============================================================================
+%%% PRNG and seeds
+%%% ============================================================================
+
+-doc """
+One SplitMix64 step: answers the next 64-bit output and the next state.
+The state is a plain unsigned 64-bit integer.
+""".
+-spec splitmix64(non_neg_integer()) -> {non_neg_integer(), non_neg_integer()}.
+splitmix64(State0) ->
+    State = (State0 + 16#9E3779B97F4A7C15) band ?M64,
+    Z1 = ((State bxor (State bsr 30)) * 16#BF58476D1CE4E5B9) band ?M64,
+    Z2 = ((Z1 bxor (Z1 bsr 27)) * 16#94D049BB133111EB) band ?M64,
+    {Z2 bxor (Z2 bsr 31), State}.
+
+-doc """
+A uniform draw in `[0, N)` by rejection sampling. A bound above 2^64 draws as
+many 64-bit words as it needs, big-endian; every bound up to 2^64 draws one
+word per attempt.
+""".
+-spec bounded(pos_integer(), non_neg_integer()) -> {non_neg_integer(), non_neg_integer()}.
+bounded(N, State0) when is_integer(N), N >= 1 ->
+    Words = words_for(N, 1),
+    Range = 1 bsl (64 * Words),
+    Limit = Range - (Range rem N),
+    {X, State1} = draw_words(Words, State0, 0),
+    case X < Limit of
+        true -> {X rem N, State1};
+        false -> bounded(N, State1)
+    end.
+
+words_for(N, W) when N =< (1 bsl (64 * W)) -> W;
+words_for(N, W) -> words_for(N, W + 1).
+
+draw_words(0, State, Acc) ->
+    {Acc, State};
+draw_words(W, State0, Acc) ->
+    {X, State1} = splitmix64(State0),
+    draw_words(W - 1, State1, (Acc bsl 64) bor X).
+
+-doc """
+The 64-bit seed of case `I` of property `Class>>Selector#K` under base seed
+`Base` (decision 3, Derivation).
+""".
+-spec case_seed(
+    non_neg_integer(), binary() | atom(), binary() | atom(), pos_integer(), pos_integer()
+) ->
+    non_neg_integer().
+case_seed(Base, Class, Selector, K, I) when
+    is_integer(Base),
+    Base >= 0,
+    Base =< ?M64,
+    is_integer(K),
+    K >= 1,
+    K < (1 bsl 32),
+    is_integer(I),
+    I >= 1,
+    I < (1 bsl 32)
+->
+    ClassB = name_bin(Class),
+    SelectorB = name_bin(Selector),
+    <<Seed:64, _/binary>> = crypto:hash(
+        sha256,
+        <<?SEED_TAG/binary, Base:64, ClassB/binary, 0, SelectorB/binary, 0, K:32, I:32>>
+    ),
+    Seed.
+
+name_bin(B) when is_binary(B) -> B;
+name_bin(A) when is_atom(A) -> atom_to_binary(A, utf8).
+
+%%% ============================================================================
+%%% Generator descriptions
+%%% ============================================================================
+
+-doc """
+Any integer, mostly small. Choices: a size class `draw(16)` (below 12: up to
+2^7; below 15: up to 2^16; else up to 2^64), then the magnitude, then the sign
+(0 positive) when the magnitude is not 0. On a replay the magnitude is clamped
+to its class, so lowering the class moves a value into the smaller class
+instead of invalidating it. Simplest: 0.
+""".
+-spec integer() -> generator().
+integer() -> {integer}.
+
+-doc """
+An integer in `Lo..Hi`. With `Lo >= 0` it draws the offset from `Lo`; with
+`Hi =< 0`, the offset below `Hi`; otherwise the magnitude, then the sign when
+both signs are in range. Simplest: 0 if in range, else the bound nearer 0.
+""".
+-spec integer_range(integer(), integer()) -> generator().
+integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi), Lo =< Hi -> {integer_range, Lo, Hi}.
+
+-doc "`false` or `true`. Simplest: `false`.".
+-spec boolean() -> generator().
+boolean() -> {boolean}.
+
+-doc "An integer in `0..255`. Simplest: 0.".
+-spec byte() -> generator().
+byte() -> integer_range(0, 255).
+
+-doc "Always `V`, with no choice.".
+-spec constant(term()) -> generator().
+constant(V) -> {constant, V}.
+
+-doc "One of `Xs`. Simplest: the first.".
+-spec elements([term(), ...] | tuple()) -> generator().
+elements(Xs) -> {elements, nonempty(Xs)}.
+
+-doc "A value from one of `Gs`. Simplest: the first generator's.".
+-spec one_of([generator(), ...] | tuple()) -> generator().
+one_of(Gs) -> {one_of, nonempty(Gs)}.
+
+-doc """
+A list of `Min..Max` values of `G`. Before each element past `Min` a flag is
+drawn, 0 stops; the element's span starts at its flag. Simplest: the shortest.
+""".
+-spec list_of(generator(), non_neg_integer(), non_neg_integer()) -> generator().
+list_of(G, Min, Max) when is_integer(Min), is_integer(Max), 0 =< Min, Min =< Max ->
+    {list_of, G, Min, Max}.
+
+-doc "A tuple with one value per generator, in order.".
+-spec tuple([generator()] | tuple()) -> generator().
+tuple(Gs) -> {tuple, as_list(Gs)}.
+
+-doc "`F` applied to a value of `G`.".
+-spec map(generator(), fun((term()) -> term())) -> generator().
+map(G, F) when is_function(F, 1) -> {map, G, F}.
+
+-doc "A value of the generator `F` answers for a value of `G`.".
+-spec bind(generator(), fun((term()) -> generator())) -> generator().
+bind(G, F) when is_function(F, 1) -> {bind, G, F}.
+
+-doc """
+A value of `G` that `P` answers `true` for. Up to three attempts, each drawing
+afresh; then the case is discarded (reason `filter`).
+""".
+-spec filter(generator(), fun((term()) -> term())) -> generator().
+filter(G, P) when is_function(P, 1) -> {filter, G, P}.
+
+nonempty(Xs) ->
+    case as_list(Xs) of
+        [_ | _] = L -> L;
+        [] -> erlang:error(badarg)
+    end.
+
+as_list(T) when is_tuple(T) -> tuple_to_list(T);
+as_list(L) when is_list(L) -> L.
+
+%%% ============================================================================
+%%% Choice source and interpreter
+%%% ============================================================================
+
+-doc "A source that draws from the PRNG seeded with `Seed` and records.".
+-spec fresh_source(non_neg_integer()) -> source().
+fresh_source(Seed) when is_integer(Seed), Seed >= 0 -> #src{mode = {fresh, Seed band ?M64}}.
+
+-doc "A source that replays `Choices`; past their end it answers 0.".
+-spec replay_source(choices()) -> source().
+replay_source(Choices) when is_list(Choices) -> #src{mode = {replay, list_to_tuple(Choices)}}.
+
+-doc "The choices a source has consumed, in order.".
+-spec source_choices(source()) -> choices().
+source_choices(#src{rec = Rec}) -> lists:reverse(Rec).
+
+-doc "The `{Start, End}` spans of the generator calls a source has served.".
+-spec source_spans(source()) -> [span()].
+source_spans(#src{spans = Spans}) -> Spans.
+
+-doc """
+Generate a value of `G` from `Source`. Answers `{ok, Value, Source1}`, or
+`{discard, Reason, Source1}` when the choices cannot make a value. A raise in
+a user block propagates, as an `{error, ...}`-shaped exception of its own.
+""".
+-spec generate(generator(), source()) ->
+    {ok, term(), source()} | {discard, discard_reason(), source()}.
+generate(G, Source) ->
+    try gen(G, Source) of
+        {V, Source1} -> {ok, V, Source1}
+    catch
+        throw:{?STOP, Source1, {discard, Reason}} ->
+            {discard, Reason, Source1};
+        throw:{?STOP, _Source1, {raised, Class, Reason, Stack}} ->
+            erlang:raise(Class, Reason, Stack)
+    end.
+
+draw(N, Src) -> draw(N, Src, strict).
+
+draw(_N, #src{pos = Pos} = Src, _) when Pos >= ?MAX_CHOICES ->
+    throw({?STOP, Src, {discard, overrun}});
+draw(N, #src{mode = {fresh, S0}, pos = Pos, rec = Rec} = Src, _) ->
+    {C, S1} = bounded(N, S0),
+    {C, Src#src{mode = {fresh, S1}, pos = Pos + 1, rec = [C | Rec]}};
+draw(N, #src{mode = {replay, T}, pos = Pos, rec = Rec} = Src, Policy) ->
+    C =
+        case Pos < tuple_size(T) of
+            false ->
+                0;
+            true ->
+                case {element(Pos + 1, T), Policy} of
+                    {V, _} when V < N -> V;
+                    {_, clamp} -> N - 1;
+                    {_, strict} -> throw({?STOP, Src, {discard, invalid_choice}})
+                end
+        end,
+    {C, Src#src{pos = Pos + 1, rec = [C | Rec]}}.
+
+%% Generate under a span: record {Start, End} when the call drew any choice.
+gen(G, #src{pos = Start} = Src0) ->
+    {V, #src{pos = End, spans = Spans} = Src1} = gen1(G, Src0),
+    case End > Start of
+        true -> {V, Src1#src{spans = [{Start, End} | Spans]}};
+        false -> {V, Src1}
+    end.
+
+gen1({integer}, Src0) ->
+    {Class, Src1} = draw(16, Src0),
+    Bits =
+        if
+            Class < 12 -> 7;
+            Class < 15 -> 16;
+            true -> 64
+        end,
+    {M, Src2} = draw((1 bsl Bits) + 1, Src1, clamp),
+    signed(M, true, true, Src2);
+gen1({integer_range, Lo, Hi}, Src0) when Lo >= 0 ->
+    {C, Src1} = draw(Hi - Lo + 1, Src0),
+    {Lo + C, Src1};
+gen1({integer_range, Lo, Hi}, Src0) when Hi =< 0 ->
+    {C, Src1} = draw(Hi - Lo + 1, Src0),
+    {Hi - C, Src1};
+gen1({integer_range, Lo, Hi}, Src0) ->
+    {M, Src1} = draw(max(-Lo, Hi) + 1, Src0),
+    signed(M, M =< Hi, M =< -Lo, Src1);
+gen1({boolean}, Src0) ->
+    {C, Src1} = draw(2, Src0),
+    {C =:= 1, Src1};
+gen1({constant, V}, Src) ->
+    {V, Src};
+gen1({elements, Xs}, Src0) ->
+    {C, Src1} = draw(length(Xs), Src0),
+    {lists:nth(C + 1, Xs), Src1};
+gen1({one_of, Gs}, Src0) ->
+    {C, Src1} = draw(length(Gs), Src0),
+    gen(lists:nth(C + 1, Gs), Src1);
+gen1({list_of, G, Min, Max}, Src) ->
+    gen_list(G, Min, Max, 0, [], Src);
+gen1({tuple, Gs}, Src0) ->
+    {Vs, Src1} = lists:mapfoldl(fun gen/2, Src0, Gs),
+    {list_to_tuple(Vs), Src1};
+gen1({map, G, F}, Src0) ->
+    {V, Src1} = gen(G, Src0),
+    {call_user(F, V, Src1), Src1};
+gen1({bind, G, F}, Src0) ->
+    {V, Src1} = gen(G, Src0),
+    gen(call_user(F, V, Src1), Src1);
+gen1({filter, G, P}, Src) ->
+    gen_filter(G, P, ?FILTER_ATTEMPTS, Src).
+
+%% Magnitude, then sign (0 positive) when both signs are allowed.
+signed(0, _PosOk, _NegOk, Src) ->
+    {0, Src};
+signed(M, true, true, Src0) ->
+    {Sign, Src1} = draw(2, Src0),
+    {
+        case Sign of
+            0 -> M;
+            1 -> -M
+        end,
+        Src1
+    };
+signed(M, true, false, Src) ->
+    {M, Src};
+signed(M, false, true, Src) ->
+    {-M, Src}.
+
+gen_list(_G, _Min, Max, N, Acc, Src) when N >= Max ->
+    {lists:reverse(Acc), Src};
+gen_list(G, Min, Max, N, Acc, Src0) when N < Min ->
+    {V, Src1} = gen(G, Src0),
+    gen_list(G, Min, Max, N + 1, [V | Acc], Src1);
+gen_list(G, Min, Max, N, Acc, #src{pos = Start} = Src0) ->
+    case draw(?LIST_FLAG_BOUND, Src0) of
+        {0, Src1} ->
+            {lists:reverse(Acc), Src1};
+        {_, Src1} ->
+            {V, #src{pos = End, spans = Spans} = Src2} = gen(G, Src1),
+            %% The element's span starts at its flag, so deleting the span
+            %% deletes the element.
+            Src3 = Src2#src{spans = [{Start, End} | Spans]},
+            gen_list(G, Min, Max, N + 1, [V | Acc], Src3)
+    end.
+
+gen_filter(_G, _P, 0, Src) ->
+    throw({?STOP, Src, {discard, filter}});
+gen_filter(G, P, Attempts, Src0) ->
+    {V, Src1} = gen(G, Src0),
+    case call_user(P, V, Src1) of
+        true -> {V, Src1};
+        _ -> gen_filter(G, P, Attempts - 1, Src1)
+    end.
+
+call_user(F, V, Src) ->
+    try
+        F(V)
+    catch
+        throw:{?STOP, _, _} = Stop -> throw(Stop);
+        Class:Reason:Stack -> throw({?STOP, Src, {raised, Class, Reason, Stack}})
+    end.
+
+%%% ============================================================================
+%%% Evaluation
+%%% ============================================================================
+
+-doc """
+Evaluate a property once, in the calling process: generate a value from
+`Source`, then call `Check` on it. The outcome is `pass`, `{discard, Reason}`
+(the choices make no value, or the check called `assume(false)`), or
+`{fail, Failure}`: the check (or a user block in the generator) raised, or the
+check answered `false`. Any other answer passes.
+
+A caller that isolates evaluations passes its own function with this contract
+as the `evaluate` option of `check/3`.
+""".
+-spec evaluate(generator(), fun((term()) -> term()), source()) -> evaluation().
+evaluate(G, Check, Source0) ->
+    case
+        try gen(G, Source0) of
+            {V, Source1} -> {generated, V, Source1}
+        catch
+            throw:{?STOP, Source1, Why} -> {stopped, Why, Source1}
+        end
+    of
+        {generated, Value, Source} ->
+            Outcome =
+                try Check(Value) of
+                    false -> {fail, #{kind => false, error => false, where => undefined}};
+                    _ -> pass
+                catch
+                    throw:?ASSUME -> {discard, assume};
+                    Class:Reason:Stack -> {fail, raised(Class, Reason, Stack)}
+                end,
+            evaluation(Outcome, Source, Value);
+        {stopped, {discard, Reason}, Source} ->
+            evaluation({discard, Reason}, Source, undefined);
+        {stopped, {raised, Class, Reason, Stack}, Source} ->
+            evaluation({fail, raised(Class, Reason, Stack)}, Source, undefined)
+    end.
+
+evaluation(Outcome, Source, Value) ->
+    #{
+        outcome => Outcome,
+        choices => source_choices(Source),
+        spans => source_spans(Source),
+        value => Value
+    }.
+
+-doc """
+Inside a check: discard this case, not fail it, unless `Bool` is `true`.
+Only `evaluate/3` (and a caller-supplied evaluator) catches the discard.
+""".
+-spec assume(term()) -> ok.
+assume(true) -> ok;
+assume(_) -> throw(?ASSUME).
+
+raised(Class, Reason, Stack) ->
+    #{
+        kind => raised,
+        error => error_kind(Class, Reason),
+        where => raising_method(Stack),
+        class => Class,
+        reason => Reason,
+        stacktrace => Stack
+    }.
+
+%% The `#beamtalk_error{}` kind, or the Erlang class and the reason's head.
+error_kind(_Class, #{error := Error}) when is_tuple(Error), element(1, Error) =:= beamtalk_error ->
+    element(2, Error);
+error_kind(_Class, Error) when is_tuple(Error), element(1, Error) =:= beamtalk_error ->
+    element(2, Error);
+error_kind(Class, Reason) when is_tuple(Reason), tuple_size(Reason) > 0 ->
+    {Class, element(1, Reason)};
+error_kind(Class, Reason) when is_map(Reason) ->
+    {Class, map};
+error_kind(Class, Reason) ->
+    {Class, Reason}.
+
+%% The first frame outside the raising machinery: the method that raised. The
+%% FFI proxy is machinery too: a stdlib method whose body calls its native
+%% module (`assert:equals:`, say) raises through it.
+raising_method(Stack) ->
+    Frames = [
+        {M, F, arity(A)}
+     || {M, F, A, _} <- Stack,
+        not lists:member(M, [
+            erlang, beamtalk_error, beamtalk_exception_handler, beamtalk_erlang_proxy, ?MODULE
+        ])
+    ],
+    case Frames of
+        [Frame | _] -> Frame;
+        [] -> undefined
+    end.
+
+arity(A) when is_integer(A) -> A;
+arity(Args) when is_list(Args) -> length(Args).
+
+-doc """
+A failure's identity for the same-failure rule: the outcome kind, the error
+kind and the raising method. A shrink is kept only if its signature is equal.
+""".
+-spec signature(failure()) -> {atom(), term(), term()}.
+signature(#{kind := Kind, error := Error, where := Where}) -> {Kind, Error, Where}.
+
+%%% ============================================================================
+%%% Properties
+%%% ============================================================================
+
+-doc """
+Run a property: cases `1..` until `cases` cases pass, the first failure (then
+shrunk), or the discard limit. Options (all optional):
+
+- `name`: `{Class, Selector, K}` (default `{<<"Property">>, <<"check">>, 1}`)
+- `base_seed`: the run's base seed (default 0)
+- `cases`: the number of passing cases wanted (default 100)
+- `spans`: run the span pass (default `true`)
+- `max_evaluations`: shrinking's evaluation budget (default 20,000)
+- `max_shrink_ms`: shrinking's time budget (default 10,000)
+- `deadline`: a `erlang:monotonic_time(millisecond)` the property must end by;
+  shrinking stops 1 s before it
+- `evaluate`: a function with `evaluate/3`'s contract (default `evaluate/3`)
+- `on_event`: called with `{case_start, I}`, `{failed, I, Evaluation}` and
+  `{shrunk, Steps, Evaluation}`
+
+Answers a map with `result` (`passed`, `gave_up` or `failed`), `cases`
+(passing cases), `attempts` and `discards` (per reason). A failure adds
+`failing_case`, `original` and `shrunk` (evaluations), `token`, and `shrink`
+(`evaluations`, `steps`, `stopped` (`fixpoint` or `limit`) and `ms`).
+""".
+-spec check(generator(), fun((term()) -> term()), map()) -> map().
+check(G, Check, Opts) ->
+    Name = {Class, Selector, K} = maps:get(name, Opts, {<<"Property">>, <<"check">>, 1}),
+    Ctx = #{
+        name => Name,
+        gen => G,
+        check => Check,
+        base => maps:get(base_seed, Opts, 0),
+        cases => maps:get(cases, Opts, 100),
+        evaluate => maps:get(evaluate, Opts, fun evaluate/3),
+        on_event => maps:get(on_event, Opts, fun(_) -> ok end),
+        opts => Opts
+    },
+    run_cases(Ctx, Class, Selector, K, 1, 0, #{}).
+
+run_cases(#{cases := Cases} = Ctx, _C, _S, _K, I, Passed, Discards) when Passed >= Cases ->
+    summary(passed, Ctx, I - 1, Passed, Discards);
+run_cases(Ctx, C, S, K, I, Passed, Discards) ->
+    case give_up(I - 1, Passed, Discards) of
+        true ->
+            summary(gave_up, Ctx, I - 1, Passed, Discards);
+        false ->
+            #{gen := G, check := Check, base := Base, evaluate := Eval, on_event := OnEvent} = Ctx,
+            OnEvent({case_start, I}),
+            Evaluation = Eval(G, Check, fresh_source(case_seed(Base, C, S, K, I))),
+            case maps:get(outcome, Evaluation) of
+                pass ->
+                    run_cases(Ctx, C, S, K, I + 1, Passed + 1, Discards);
+                {discard, Reason} ->
+                    run_cases(
+                        Ctx,
+                        C,
+                        S,
+                        K,
+                        I + 1,
+                        Passed,
+                        maps:update_with(Reason, fun(N) -> N + 1 end, 1, Discards)
+                    );
+                {fail, _} ->
+                    OnEvent({failed, I, Evaluation}),
+                    failed(Ctx, I, Passed, Discards, Evaluation)
+            end
+    end.
+
+give_up(Attempts, Passed, Discards) ->
+    Discarded = lists:sum(maps:values(Discards)),
+    Attempts >= ?DISCARD_MIN_ATTEMPTS andalso Discarded > ?DISCARD_RATIO * Passed.
+
+summary(Result, _Ctx, Attempts, Passed, Discards) ->
+    #{result => Result, cases => Passed, attempts => Attempts, discards => Discards}.
+
+failed(
+    #{name := Name, gen := G, check := Check, evaluate := Eval, on_event := OnEvent, opts := Opts},
+    I,
+    Passed,
+    Discards,
+    Original
+) ->
+    Start = erlang:monotonic_time(millisecond),
+    Limit0 = Start + maps:get(max_shrink_ms, Opts, ?DEFAULT_MAX_SHRINK_MS),
+    Limit =
+        case maps:get(deadline, Opts, undefined) of
+            undefined -> Limit0;
+            Deadline -> min(Limit0, Deadline - ?DEADLINE_MARGIN_MS)
+        end,
+    Sh = #{
+        run => fun(Choices) -> Eval(G, Check, replay_source(Choices)) end,
+        spans => maps:get(spans, Opts, true),
+        max_evaluations => maps:get(max_evaluations, Opts, ?DEFAULT_MAX_EVALUATIONS),
+        limit_ms => Limit,
+        on_shrunk => fun(Steps, E) -> OnEvent({shrunk, Steps, E}) end
+    },
+    {Shrunk, Stats} = shrink(Original, Sh),
+    #{
+        result => failed,
+        failing_case => I,
+        cases => Passed,
+        attempts => I,
+        discards => Discards,
+        original => Original,
+        shrunk => Shrunk,
+        token => encode_token(Name, maps:get(choices, Shrunk)),
+        shrink => Stats#{ms => erlang:monotonic_time(millisecond) - Start}
+    }.
+
+-doc "Evaluate the property once on a recorded choice sequence.".
+-spec replay(generator(), fun((term()) -> term()), choices()) -> evaluation().
+replay(G, Check, Choices) ->
+    evaluate(G, Check, replay_source(Choices)).
+
+-doc """
+`N` values of `G`, the same for the same `Seed`. Value `I` comes from the case
+seed of `Generator>>sample:seed:#1`, case `I`; a discarded draw moves on to the
+next case, at most `10 * N + 50` cases in all.
+""".
+-spec sample(generator(), non_neg_integer(), non_neg_integer()) -> [term()].
+sample(G, N, Seed) ->
+    sample(G, N, Seed, 1, (?DISCARD_RATIO * N) + ?DISCARD_MIN_ATTEMPTS, []).
+
+sample(_G, 0, _Seed, _I, _Left, Acc) ->
+    lists:reverse(Acc);
+sample(_G, _N, _Seed, _I, 0, _Acc) ->
+    erlang:error({sample_gave_up, filter});
+sample(G, N, Seed, I, Left, Acc) ->
+    case generate(G, fresh_source(case_seed(Seed, <<"Generator">>, <<"sample:seed:">>, 1, I))) of
+        {ok, V, _} -> sample(G, N - 1, Seed, I + 1, Left - 1, [V | Acc]);
+        {discard, _, _} -> sample(G, N, Seed, I + 1, Left - 1, Acc)
+    end.
+
+%%% ============================================================================
+%%% Shrinker
+%%% ============================================================================
+
+-record(sh, {
+    run :: fun((choices()) -> evaluation()),
+    signature :: term(),
+    best :: evaluation(),
+    use_spans :: boolean(),
+    max_evaluations :: non_neg_integer(),
+    limit_ms :: integer(),
+    on_shrunk :: fun((non_neg_integer(), evaluation()) -> term()),
+    evaluations = 0 :: non_neg_integer(),
+    steps = 0 :: non_neg_integer(),
+    %% Candidates already evaluated: evaluation is deterministic, so a
+    %% candidate is never run twice.
+    seen = #{} :: #{choices() => true}
+}).
+
+shrink(#{outcome := {fail, Failure}} = Original, Opts) ->
+    St0 = #sh{
+        run = maps:get(run, Opts),
+        signature = signature(Failure),
+        best = Original,
+        use_spans = maps:get(spans, Opts),
+        max_evaluations = maps:get(max_evaluations, Opts),
+        limit_ms = maps:get(limit_ms, Opts),
+        on_shrunk = maps:get(on_shrunk, Opts)
+    },
+    St = shrink_loop(St0),
+    Stopped =
+        case exhausted(St) of
+            true -> limit;
+            false -> fixpoint
+        end,
+    {St#sh.best, #{evaluations => St#sh.evaluations, steps => St#sh.steps, stopped => Stopped}}.
+
+shrink_loop(St0) ->
+    Before = best(St0),
+    Passes =
+        [fun pass_spans/1 || St0#sh.use_spans] ++
+            [
+                fun pass_delete/1,
+                fun pass_zero/1,
+                fun pass_minimise/1,
+                fun pass_decrement/1,
+                fun pass_sort/1
+            ],
+    St = lists:foldl(
+        fun(Pass, S) ->
+            case exhausted(S) of
+                true -> S;
+                false -> Pass(S)
+            end
+        end,
+        St0,
+        Passes
+    ),
+    case best(St) =:= Before orelse exhausted(St) of
+        true -> St;
+        false -> shrink_loop(St)
+    end.
+
+best(#sh{best = #{choices := C}}) -> C.
+
+exhausted(#sh{evaluations = E, max_evaluations = Max, limit_ms = Limit}) ->
+    E >= Max orelse erlang:monotonic_time(millisecond) >= Limit.
+
+-doc "Shortlex order: shorter first, then lexicographic.".
+-spec shortlex_lt(choices(), choices()) -> boolean().
+shortlex_lt(A, B) ->
+    LA = length(A),
+    LB = length(B),
+    LA < LB orelse (LA =:= LB andalso A < B).
+
+%% Try a candidate. Answers {Accepted, St1}.
+try_candidate(Cand, St) ->
+    case
+        exhausted(St) orelse
+            not shortlex_lt(Cand, best(St)) orelse
+            maps:is_key(Cand, St#sh.seen)
+    of
+        true ->
+            {false, St};
+        false ->
+            St1 = St#sh{evaluations = St#sh.evaluations + 1, seen = (St#sh.seen)#{Cand => true}},
+            Evaluation = (St#sh.run)(Cand),
+            case Evaluation of
+                #{outcome := {fail, Failure}, choices := Consumed} ->
+                    case
+                        signature(Failure) =:= St#sh.signature andalso
+                            shortlex_lt(Consumed, best(St1))
+                    of
+                        true ->
+                            Steps = St1#sh.steps + 1,
+                            (St1#sh.on_shrunk)(Steps, Evaluation),
+                            {true, St1#sh{best = Evaluation, steps = Steps}};
+                        false ->
+                            {false, St1}
+                    end;
+                _ ->
+                    {false, St1}
+            end
+    end.
+
+try_candidate_(Cand, St) ->
+    element(2, try_candidate(Cand, St)).
+
+%% Each block pass walks positions from the end towards the start, so an
+%% accepted edit leaves the positions still to visit in place.
+
+%% Pass 1: delete a block of K choices.
+pass_delete(St) ->
+    block_pass([8, 4, 2, 1], fun(B, I, K) -> {ok, delete(B, I, K)} end, St).
+
+%% Pass 2: set a block of K choices to zero.
+pass_zero(St) ->
+    block_pass(
+        [8, 4, 2, 1],
+        fun(B, I, K) ->
+            case lists:all(fun(X) -> X =:= 0 end, lists:sublist(B, I + 1, K)) of
+                true -> skip;
+                false -> {ok, replace(B, I, lists:duplicate(K, 0))}
+            end
+        end,
+        St
+    ).
+
+%% Pass 5: sort a block of K choices.
+pass_sort(St) ->
+    block_pass(
+        [8, 4, 2],
+        fun(B, I, K) ->
+            Block = lists:sublist(B, I + 1, K),
+            case lists:sort(Block) of
+                Block -> skip;
+                Sorted -> {ok, replace(B, I, Sorted)}
+            end
+        end,
+        St
+    ).
+
+block_pass(Sizes, Edit, St0) ->
+    lists:foldl(fun(K, St) -> block_at(K, length(best(St)) - K, Edit, St) end, St0, Sizes).
+
+block_at(_K, I, _Edit, St) when I < 0 ->
+    St;
+block_at(K, I, Edit, St) ->
+    B = best(St),
+    St1 =
+        case I + K =< length(B) andalso Edit(B, I, K) of
+            {ok, Cand} -> try_candidate_(Cand, St);
+            _ -> St
+        end,
+    case exhausted(St1) of
+        true -> St1;
+        false -> block_at(K, min(I - 1, length(best(St1)) - K), Edit, St1)
+    end.
+
+%% Pass 3: minimise each choice by binary search towards 0 (0 first).
+pass_minimise(St) ->
+    minimise_at(length(best(St)) - 1, St).
+
+minimise_at(I, St) when I < 0 ->
+    St;
+minimise_at(I, St) ->
+    B = best(St),
+    St1 =
+        case I < length(B) andalso lists:nth(I + 1, B) of
+            V when is_integer(V), V > 0 ->
+                case try_candidate(set(B, I, 0), St) of
+                    {true, S} -> S;
+                    {false, S} -> bisect(I, 0, V, S)
+                end;
+            _ ->
+                St
+        end,
+    case exhausted(St1) of
+        true -> St1;
+        false -> minimise_at(I - 1, St1)
+    end.
+
+%% Lo is not known to fail; Hi is the choice now at I.
+bisect(_I, Lo, Hi, St) when Lo + 1 >= Hi ->
+    St;
+bisect(I, Lo, Hi, St) ->
+    B = best(St),
+    case I < length(B) andalso lists:nth(I + 1, B) =:= Hi of
+        false ->
+            St;
+        true ->
+            Mid = (Lo + Hi) div 2,
+            case try_candidate(set(B, I, Mid), St) of
+                {true, St1} -> bisect(I, Lo, Mid, St1);
+                {false, St1} -> bisect(I, Mid, Hi, St1)
+            end
+    end.
+
+%% Pass 4: decrement a choice and delete the K choices after it (the
+%% "shorter list" move).
+pass_decrement(St0) ->
+    lists:foldl(fun(K, St) -> decrement_at(K, length(best(St)) - 1, St) end, St0, [8, 4, 2, 1]).
+
+decrement_at(_K, I, St) when I < 0 ->
+    St;
+decrement_at(K, I, St) ->
+    B = best(St),
+    St1 =
+        case I < length(B) andalso lists:nth(I + 1, B) of
+            V when is_integer(V), V > 0 ->
+                try_candidate_(delete(set(B, I, V - 1), I + 1, K), St);
+            _ ->
+                St
+        end,
+    case exhausted(St1) of
+        true -> St1;
+        false -> decrement_at(K, min(I - 1, length(best(St1)) - 1), St1)
+    end.
+
+%% The span pass: delete each whole span, largest first; then zero each.
+%% After an accepted edit the spans are those of the new best sequence.
+pass_spans(St0) ->
+    St1 = span_edits(fun(S, E, B) -> delete(B, S, E - S) end, St0),
+    span_edits(fun(S, E, B) -> replace(B, S, lists:duplicate(E - S, 0)) end, St1).
+
+span_edits(Edit, St) ->
+    #{spans := Spans, choices := B} = St#sh.best,
+    Ordered = lists:usort(fun({S1, E1}, {S2, E2}) -> {E2 - S2, S1} =< {E1 - S1, S2} end, Spans),
+    span_edits(Edit, [{S, E} || {S, E} <- Ordered, E =< length(B)], B, St).
+
+span_edits(_Edit, [], _B, St) ->
+    St;
+span_edits(Edit, [{S, E} | Rest], B, St) ->
+    case try_candidate(Edit(S, E, B), St) of
+        {_, St1} ->
+            case {exhausted(St1), best(St1) =:= B} of
+                {true, _} -> St1;
+                {false, true} -> span_edits(Edit, Rest, B, St1);
+                {false, false} -> span_edits(Edit, St1)
+            end
+    end.
+
+delete(L, I, K) -> lists:sublist(L, I) ++ lists:nthtail(min(length(L), I + K), L).
+replace(L, I, New) ->
+    lists:sublist(L, I) ++ New ++ lists:nthtail(min(length(L), I + length(New)), L).
+set(L, I, V) -> replace(L, I, [V]).
+
+%%% ============================================================================
+%%% Replay token
+%%% ============================================================================
+
+-doc """
+The replay token of a choice sequence: `Class>>selector#k=p1.` followed by the
+choices as unsigned LEB128 varints, base64url without padding.
+""".
+-spec encode_token(property_name(), choices()) -> binary().
+encode_token({Class, Selector, K}, Choices) when is_integer(K), K >= 1 ->
+    Varints = <<<<(varint(C))/binary>> || C <- Choices>>,
+    KB = integer_to_binary(K),
+    Payload = base64:encode(Varints, #{mode => urlsafe, padding => false}),
+    iolist_to_binary([
+        name_bin(Class), <<">>">>, name_bin(Selector), <<"#">>, KB, <<"=">>, ?TOKEN_VERSION, Payload
+    ]).
+
+-doc """
+Parse a replay token. Answers `{ok, {Class, Selector, K}, Choices}` or
+`{error, Reason}` with `Reason` one of `malformed`, `{unknown_version, V}` or
+`bad_payload`.
+""".
+-spec decode_token(binary()) ->
+    {ok, property_name(), choices()}
+    | {error, malformed | bad_payload | {unknown_version, binary()}}.
+decode_token(Token) when is_binary(Token) ->
+    case string:split(Token, <<"=">>, trailing) of
+        [Name, Versioned] ->
+            case parse_name(Name) of
+                {ok, PropName} -> decode_versioned(PropName, Versioned);
+                error -> {error, malformed}
+            end;
+        _ ->
+            {error, malformed}
+    end;
+decode_token(_) ->
+    {error, malformed}.
+
+decode_versioned(PropName, <<"p1.", Payload/binary>>) ->
+    try base64:decode(Payload, #{mode => urlsafe, padding => false}) of
+        Bytes ->
+            case unvarints(Bytes, []) of
+                {ok, Choices} -> {ok, PropName, Choices};
+                error -> {error, bad_payload}
+            end
+    catch
+        error:_ -> {error, bad_payload}
+    end;
+decode_versioned(_PropName, Versioned) ->
+    [Version | _] = string:split(Versioned, <<".">>),
+    {error, {unknown_version, Version}}.
+
+parse_name(Name) ->
+    case string:split(Name, <<"#">>, trailing) of
+        [ClassSelector, KB] ->
+            case {string:split(ClassSelector, <<">>">>), safe_int(KB)} of
+                {[Class, Selector], K} when
+                    Class =/= <<>>, Selector =/= <<>>, is_integer(K), K >= 1
+                ->
+                    {ok, {Class, Selector, K}};
+                _ ->
+                    error
+            end;
+        _ ->
+            error
+    end.
+
+safe_int(B) ->
+    try binary_to_integer(B) of
+        I -> I
+    catch
+        error:badarg -> error
+    end.
+
+varint(N) when N < 128 -> <<N>>;
+varint(N) -> <<(128 bor (N band 127)), (varint(N bsr 7))/binary>>.
+
+unvarints(<<>>, Acc) ->
+    {ok, lists:reverse(Acc)};
+unvarints(Bytes, Acc) ->
+    case unvarint(Bytes, 0, 0) of
+        {ok, N, Rest} -> unvarints(Rest, [N | Acc]);
+        error -> error
+    end.
+
+unvarint(<<1:1, Low:7, Rest/binary>>, Shift, Acc) ->
+    unvarint(Rest, Shift + 7, Acc bor (Low bsl Shift));
+unvarint(<<0:1, Low:7, Rest/binary>>, Shift, Acc) ->
+    {ok, Acc bor (Low bsl Shift), Rest};
+unvarint(<<>>, _Shift, _Acc) ->
+    error.
