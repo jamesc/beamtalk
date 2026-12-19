@@ -80,7 +80,71 @@ dispatch(testNoproc, [], _Instance) ->
     error(noproc);
 dispatch(testTimeout, [], _Instance) ->
     error(timeout);
+%% BT-6453: property progress, as the engine sends it (a test that announces a
+%% property to the runner, reports progress, and hangs or ends).
+dispatch(testHangPlain, [], _Instance) ->
+    hang();
+dispatch(testPropertyHangAtCase, [], _Instance) ->
+    _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
+    beamtalk_test_case:property_progress({case_no, prop_name(), 36, none}),
+    beamtalk_test_case:property_progress({case_no, prop_name(), 37, none}),
+    hang();
+dispatch(testPropertyHangShrinking, [], _Instance) ->
+    _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
+    beamtalk_test_case:property_progress(
+        {failed, prop_name(), 37, <<"tok1">>, <<"#(5, 9)">>, <<"boom">>}
+    ),
+    hang();
+dispatch(testPropertyHangAfterShrink, [], _Instance) ->
+    _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
+    beamtalk_test_case:property_progress(
+        {failed, prop_name(), 37, <<"tok1">>, <<"#(5, 9)">>, <<"boom">>}
+    ),
+    beamtalk_test_case:property_progress({shrunk, prop_name(), 4, <<"tok2">>, <<"#(1)">>}),
+    hang();
+dispatch(testPropertyHangBeforeCase, [], _Instance) ->
+    _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
+    hang();
+dispatch(testPropertyEnds, [], _Instance) ->
+    _ = beamtalk_test_case:property_announce(prop_name(), 100, 1000),
+    beamtalk_test_case:property_progress({case_no, prop_name(), 1, none}),
+    nil;
+dispatch(testPropertyReportsDeadline, [], _Instance) ->
+    Deadline = beamtalk_test_case:property_announce(prop_name(), 3, 100),
+    tc_property_probe ! {deadline, Deadline, erlang:monotonic_time(millisecond)},
+    nil;
+dispatch(testPropertyAnnouncesTwice, [], _Instance) ->
+    D1 = beamtalk_test_case:property_announce(prop_name(), 1, 100),
+    D2 = beamtalk_test_case:property_announce(prop_name(), 1, 100),
+    tc_property_probe ! {deadlines, D1, D2},
+    nil;
+dispatch(testPropertyHangsWithBigBudget, [], _Instance) ->
+    _ = beamtalk_test_case:property_announce(prop_name(), 1000, 1000),
+    hang();
+%% The real engine: the first case hangs.
+dispatch(testRealPropertyHangsAtCase, [], Self) ->
+    beamtalk_test_case:propertyCheck(
+        Self, beamtalk_property:integer(), fun(_) -> hang() end, nil
+    );
+%% The real engine: the first case fails, and every re-run (shrinking) hangs.
+dispatch(testRealPropertyHangsWhileShrinking, [], Self) ->
+    Calls = atomics:new(1, []),
+    Check = fun(_) ->
+        case atomics:add_get(Calls, 1, 1) of
+            1 -> false;
+            _ -> hang()
+        end
+    end,
+    beamtalk_test_case:propertyCheck(Self, beamtalk_property:integer(), Check, nil);
 dispatch(setUp, [], Instance) ->
     Instance;
 dispatch(tearDown, [], _Instance) ->
     nil.
+
+prop_name() -> {<<"FakeTest">>, <<"testProp">>, 1}.
+
+%% A test that never ends (a `receive` that never matches).
+hang() ->
+    receive
+        never -> ok
+    end.

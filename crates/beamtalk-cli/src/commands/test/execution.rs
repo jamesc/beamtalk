@@ -58,6 +58,10 @@ pub(super) struct TestResultDetail {
     /// The runner's structured stack frames for a failure, passed through
     /// verbatim to `--format json` (`None` when none were captured).
     pub(super) frames: Option<serde_json::Value>,
+    /// Where a property killed at its deadline had got to (`name`, `case`,
+    /// `shrunk`, `token`, `shrinkSteps`, `baseSeed`), passed through verbatim
+    /// to `--format json` (`None` for every other test; BT-6453).
+    pub(super) property: Option<serde_json::Value>,
     /// Seconds the test took, as the runner measured it (BT-6080).
     pub(super) duration: Option<f64>,
 }
@@ -291,6 +295,7 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
             let status = t["status"].as_str().unwrap_or("unknown").to_string();
             let error = t["error"].as_str().map(String::from);
             let frames = t.get("frames").filter(|f| f.is_array()).cloned();
+            let property = t.get("property").filter(|p| p.is_object()).cloned();
             let duration = t["duration"].as_f64();
             TestResultDetail {
                 name,
@@ -298,6 +303,7 @@ fn parse_bunit_result_json(stdout: &str, stderr: &str, profiled: bool) -> Result
                 status,
                 error,
                 frames,
+                property,
                 duration,
             }
         })
@@ -827,6 +833,18 @@ mod tests {
         assert_eq!(result.tests[2].class.as_deref(), Some("StringTest"));
         // Error field is parsed on failures
         assert_eq!(result.tests[1].error.as_deref(), Some("expected 1 got 2"));
+    }
+
+    #[test]
+    fn test_parse_bunit_result_json_keeps_a_timed_out_propertys_progress() {
+        // BT-6453: `property` is passed through for the one test that has it.
+        let json = r#"{"total":2,"passed":0,"failed":2,"skipped":0,"duration":30.0,"tests":[{"name":"testProp","class":"PTest","status":"fail","error":"timed out","property":{"name":"PTest>>testProp#1","case":37,"shrunk":false,"token":null,"shrinkSteps":0,"baseSeed":0}},{"name":"testPlain","class":"PTest","status":"fail","error":"slow"}]}"#;
+        let result = parse_bunit_result_json(json, "", false).unwrap();
+        let property = result.tests[0].property.as_ref().expect("property");
+        assert_eq!(property["case"], 37);
+        assert_eq!(property["name"], "PTest>>testProp#1");
+        assert_eq!(property["baseSeed"], 0);
+        assert!(result.tests[1].property.is_none());
     }
 
     #[test]
