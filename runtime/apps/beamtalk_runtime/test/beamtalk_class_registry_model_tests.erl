@@ -395,7 +395,7 @@ info(Name, Sels) ->
 %% EXCLUDED, contract undecided (BT-6436 finding): `lookup` (`ensure_class/1`) that
 %% overlaps a `kill` of the same class answers `undefined` while the class is between its
 %% death and its restart, and the model says the class exists. Found once branches start
-%% together (the real-time check's runner). Lock `read_kill`: `lookup`, `kill`. The held
+%% together (the real-time check's runner). Lock `read_kill`: `lookup`, `resolve` (the same `ensure_class/1`, BT-6467), `kill`. The held
 %% readers that exit `normal` instead of `noproc` are read as `noproc` in `held_call/1`.
 -define(LOCK_ORDER, [read_kill, read_define, define_remove]).
 
@@ -544,10 +544,12 @@ raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
 resolve(Name) ->
-    case beamtalk_class_registry:ensure_class(Name) of
-        undefined -> undefined;
-        Pid -> beamtalk_class_object:new(Name, Pid)
-    end.
+    excluding(Name, [read_kill], fun() ->
+        case beamtalk_class_registry:ensure_class(Name) of
+            undefined -> undefined;
+            Pid -> beamtalk_class_object:new(Name, Pid)
+        end
+    end).
 
 %% `allMethods` walks the hierarchy BY NAME (`ensure_class/1`), so it is a by-name reader
 %% after the first step: it recovers a killed class, and it does not answer from the
