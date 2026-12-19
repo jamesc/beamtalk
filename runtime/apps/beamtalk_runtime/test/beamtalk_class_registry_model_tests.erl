@@ -32,7 +32,6 @@ without) and three selectors. Collisions are where the bugs are.
 | `recover/1` | `beamtalk_class_registry:recover_class/1`: `ok`, `not_registered`, or `down` |
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
-
 | `send/3` | a message sent to the class by the normal dispatch path, `dynamic` (`beamtalk_message_dispatch:send/3`) or `static` (a compiled class-literal send: the static-call map, else `static_call_target/4`, else dynamic); BT-6441 |
 | `patch/2` | an ADR 0084 live patch: a runtime fun shadows a compiled class-side method of a backed class (`beamtalk_test_class_row:install_class_fun/3`) |
 
@@ -445,10 +444,10 @@ next_state_up(S = #{classes := C, stale := St, patched := P}, _R, {call, _, rede
         _ ->
             S
     end;
-next_state_up(S = #{classes := C, patched := P}, _R, {call, _, patch, [N, Sel]}) ->
+next_state_up(S = #{patched := P}, _R, {call, _, patch, [N, Sel]}) ->
     case patchable(S, N, Sel) of
         true -> S#{patched := P#{N => lists:usort([Sel | maps:get(N, P, [])])}};
-        false -> S#{classes := C}
+        false -> S
     end;
 next_state_up(
     S = #{classes := C, stale := St, handles := Hs, patched := P}, _R, {call, _, remove, [N]}
@@ -636,8 +635,6 @@ sent_answer(N, Sels, Sel, Patched) ->
         true when is_map_key(N, ?MODS) -> {ran, compiled, N, Sel};
         true -> {ran, fun_, N, Sels}
     end.
-
-%%% ===========================================================================
 
 %%% ===========================================================================
 %%% The calls the commands make
