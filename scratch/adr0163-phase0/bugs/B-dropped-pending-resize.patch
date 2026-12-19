@@ -1,0 +1,14 @@
+diff --git a/src/hpack.bt b/src/hpack.bt
+index 0a2b706..cb2fc21 100644
+--- a/src/hpack.bt
++++ b/src/hpack.bt
+@@ -245,7 +245,8 @@ sealed typed Object subclass: HPACK
+   /// ```
+   class encode: headers :: List table: t :: HPACKTable -> Tuple =>
+     {table, resizes} := t popPendingResizes
+-    prefix := resizes collect: [:r :: Integer | HPACKTypes encodeInteger: r prefix: 5 flags: 32]
++    // PLANTED BUG B: the popped pending resizes are dropped, never signalled.
++    prefix := #()
+     self encodeHeaders: headers table: table acc: prefix
+ 
+   /// Encode headers with one action for all (hpax `encode/3`).

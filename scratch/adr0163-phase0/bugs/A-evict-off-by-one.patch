@@ -1,0 +1,16 @@
+diff --git a/src/hpacktable.bt b/src/hpacktable.bt
+index 65795b4..360eb80 100644
+--- a/src/hpacktable.bt
++++ b/src/hpacktable.bt
+@@ -379,6 +379,10 @@ sealed typed Value subclass: HPACKTable
+           ifTrue: [{#(), 0}]
+           ifFalse: [
+             {name, value} := rev first
+-            self dropOldest: rev rest size: s - (name size + value size + 32) target: t
++            next := s - (name size + value size + 32)
++            // PLANTED BUG A (fencepost): stops one entry short of the target.
++            next <= t
++              ifTrue: [{rev, s}]
++              ifFalse: [self dropOldest: rev rest size: next target: t]
+           ]
+       ]

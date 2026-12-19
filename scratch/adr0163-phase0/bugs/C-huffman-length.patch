@@ -1,0 +1,14 @@
+diff --git a/src/hpacktypes.bt b/src/hpacktypes.bt
+index 3fdab4f..25b47ff 100644
+--- a/src/hpacktypes.bt
++++ b/src/hpacktypes.bt
+@@ -128,7 +128,8 @@ sealed typed Object subclass: HPACKTypes
+   /// `encodeBinary:huffman:` for bytes already canonicalized to `Binary`.
+   class encodeBytes: bin :: Binary huffman: h :: Boolean -> List =>
+     h
+-      ifTrue: [self literal: (HPACKHuffman encodeBytes: bin) flags: 128]
++      // PLANTED BUG C: the length prefix is the plain length, not the encoded one.
++      ifTrue: [#((self encodeInteger: bin size prefix: 7 flags: 128), (HPACKHuffman encodeBytes: bin))]
+       ifFalse: [self literal: bin flags: 0]
+ 
+   /// The length (7-bit prefix, `flags` its high bit) then the content.

@@ -1,0 +1,100 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// THROWAWAY (ADR 0163 phase 0, BT-6449). Each test runs one property through
+// bt_prop and records the report (BT_PROP_OUT); the test itself always passes.
+TestCase subclass: P0Test
+
+  class testTimeouts -> Dictionary => #{#testP1 => 120000, #testP2 => 120000, #testT10 => 120000}
+
+  // P1: the port of testEncodeDecodeCircularSeeded (Huffman tables).
+  testP1 =>
+    P0Gen check: P0Gen blocks block: [:blocks |
+        enc := HPACK newTable: 500 huffman: #always
+        dec := HPACK newTable: 500 huffman: #always
+        blocks do: [:hs |
+          {io, enc} := HPACK encode: hs table: enc
+          r := HPACK decode: (Binary fromIolist: io) table: dec
+          self assert: (r at: 1) equals: #ok
+          dec := r at: 3
+          self assertHeaders: (r at: 2) equals: (self plainHeaders: hs)]
+        true]
+      name: "P1" cases: 100
+
+  // P2: tables in step, with resizes and size invariants.
+  testP2 =>
+    P0Gen check: P0Gen steps block: [:steps |
+        enc := HPACK newTable: 500
+        dec := HPACK newTable: 500
+        steps do: [:s |
+          (s at: 1) =:= #resize
+            ifTrue: [
+              enc := HPACK resize: enc newMax: (s at: 2)
+              self assert: enc size <= enc maxTableSize]
+            ifFalse: [
+              {io, enc} := HPACK encode: (s at: 2) table: enc
+              r := HPACK decode: (Binary fromIolist: io) table: dec
+              self assert: (r at: 1) equals: #ok
+              dec := r at: 3
+              self assertHeaders: (r at: 2) equals: (self plainHeaders: (s at: 2))
+              self assert: dec entries equals: enc entries
+              self assert: enc size <= enc maxTableSize
+              self assert: dec size <= dec maxTableSize]]
+        true]
+      name: "P2" cases: 100
+
+  testT1 =>
+    P0Gen check: (P0Gen listOf: (P0Gen int: 0 to: 1000) maxSize: 10)
+      block: [:l | (l inject: 0 into: [:a :b | a + b]) <= 100] name: "T1" cases: 100
+
+  testT2 =>
+    P0Gen check: (P0Gen map: (P0Gen listOf: (P0Gen int: 0 to: 10) maxSize: 10) with: [:l | l sort])
+      block: [:l | l asSet size =:= l size] name: "T2" cases: 100
+
+  testT3 =>
+    P0Gen check: P0Gen integer block: [:x | x <= 100] name: "T3" cases: 100
+
+  testT4 =>
+    P0Gen check: (P0Gen listOf: P0Gen integer maxSize: 10) block: [:l | l size < 3] name: "T4" cases: 100
+
+  testT5 =>
+    g := P0Gen bind: (P0Gen int: 0 to: 10) with: [:n |
+      P0Gen map: (P0Gen listOf: (P0Gen int: 0 to: n) maxSize: 5) with: [:l | {n, l}]]
+    P0Gen check: g block: [:p | ((p at: 2) anySatisfy: [:e | e >= 5]) not] name: "T5" cases: 100
+
+  testT6 =>
+    P0Gen check: (P0Gen filter: (P0Gen int: 0 to: 1000) with: [:x | x isEven])
+      block: [:x | x < 50] name: "T6" cases: 100
+
+  testT7 =>
+    g := P0Gen oneOf: #(
+      (P0Gen int: 0 to: 100),
+      (P0Gen map: (P0Gen listOf: (P0Gen int: 0 to: 9) maxSize: 20) with: [:l | l size]))
+    P0Gen check: g block: [:x | x < 5] name: "T7" cases: 100
+
+  testT8 =>
+    P0Gen check: (P0Gen tuple: #((P0Gen int: 0 to: 100), (P0Gen int: 0 to: 100)))
+      block: [:p | (p at: 1) + (p at: 2) < 10] name: "T8" cases: 100
+
+  testT9 =>
+    P0Gen check: (P0Gen listOf: (P0Gen int: 0 to: 1000) maxSize: 10)
+      block: [:l | l asSet size <= 1] name: "T9" cases: 100
+
+  testT10 =>
+    P0Gen check: (P0Gen listOf: P0Gen actionHeader maxSize: 6)
+      block: [:hs | (hs anySatisfy: [:h | (h at: 3) toBytes includes: 255]) not]
+      name: "T10" cases: 1000
+
+  // === Helpers (copied from HPACKTest) ===
+  assertHeaders: actual equals: expected -> Nil =>
+    self
+      assert: (actual collect: [:h | self flatPair: h])
+      equals: (expected collect: [:h | self flatPair: h])
+
+  flatPair: h -> Tuple =>
+    (h at: 2) isNil
+      ifTrue: [^{(h at: 1) toBytes, nil}]
+      ifFalse: [^{(h at: 1) toBytes, (h at: 2) toBytes}]
+
+  plainHeaders: headers -> List =>
+    headers collect: [:h | {(h at: 2), (h at: 3)}]

@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// THROWAWAY (ADR 0163 phase 0, BT-6449): generators over bt_prop.
+Object subclass: P0Gen
+  class int: lo to: hi => (Erlang bt_prop) int: lo to: hi
+  class integer => (Erlang bt_prop) integer
+  class listOf: g maxSize: n => (Erlang bt_prop) list: g min: 0 max: n
+  class oneOf: gs => (Erlang bt_prop) oneOf: gs
+  class elements: xs => (Erlang bt_prop) elements: xs
+  class tuple: gs => (Erlang bt_prop) tuple: gs
+  class map: g with: f => (Erlang bt_prop) map: g with: f
+  class bind: g with: f => (Erlang bt_prop) bind: g with: f
+  class filter: g with: f => (Erlang bt_prop) filter: g with: f
+
+  // hpack's generators (ADR 0163 example 1)
+  class bytesMax: n lo: lo hi: hi =>
+    self map: (self listOf: (self int: lo to: hi) maxSize: n) with: [:bs | Binary fromBytes: bs]
+  class headerName =>
+    self oneOf: #(
+      (self elements: #(":method", ":path", "content-type", "x-a")),
+      (self bytesMax: 12 lo: 32 hi: 126))
+  class headerValue => self bytesMax: 16 lo: 0 hi: 255
+  class action => self elements: #(#store, #store_name, #no_store, #never_store)
+  class actionHeader => self tuple: #((self action), (self headerName), (self headerValue))
+  class headerBlock => self listOf: self actionHeader maxSize: 6
+  class blocks => self listOf: self headerBlock maxSize: 10
+  class step =>
+    self oneOf: #(
+      (self map: self headerBlock with: [:hs | {#block, hs}]),
+      (self map: (self int: 0 to: 500) with: [:n | {#resize, n}]))
+  class stepsAdr =>
+    self listOf: (self oneOf: #(
+      (self map: self headerBlock with: [:hs | {#block, hs}]),
+      (self map: (self int: 0 to: 512) with: [:n | {#resize, n}]))) maxSize: 20
+  class steps => self listOf: self step maxSize: 20
+
+  class check: g block: b name: sel cases: n =>
+    (Erlang bt_prop) check: g block: b name: {"Phase0", sel} opts: #{#cases => n}
