@@ -989,8 +989,8 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `show-codegen` | — | `code`, `class`, `selector` | `compiler` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-help` | `module` | `function` | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `erlang-complete` | — | `prefix`, `module` | `always` | `read` | `beamtalk_repl_ops_dev` |
-| `test` | — | `class`, `file`, `run`, `profile` | `always` | `execute` | `beamtalk_repl_ops_dev` |
-| `test-all` | — | `run`, `profile` | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test` | — | `class`, `file`, `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `execute` | `beamtalk_repl_ops_dev` |
+| `test-all` | — | `run`, `profile`, `propertySeed`, `propertyCases`, `propertyReplay` | `always` | `execute` | `beamtalk_repl_ops_dev` |
 | `list-tests` | — | — | `always` | `read` | `beamtalk_repl_ops_dev` |
 | `load-tests` | — | `run` | `compiler` | `execute` | `beamtalk_repl_ops_dev` |
 | `cancel-tests` | `run` | — | `always` | `execute` | `beamtalk_repl_ops_dev` |
