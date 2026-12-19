@@ -6459,6 +6459,17 @@ already used to pick a side for live `>>` definitions — there is no
 boolean parameter. Both forms return the receiver (`Behaviour`) on success, so
 removals chain the same way patches do: `Counter removeSelector: #a; removeSelector: #b`.
 
+**A class object stands for its class name** (BT-6443, BT-6468). Every edit
+(`removeSelector:`, `removeSelector:ifAbsent:`, `renameSelector:to:`,
+`renameSelector:to:ifAbsent:`, `compile:source:`, `tryCompile:source:`, `renameTo:`)
+acts on the class that holds the name *now*, so a class object kept across a
+removal and redefinition edits the new class. When no class holds the name, the
+edit raises a structured `class_not_found` naming it, never `noproc`, and the
+`ifAbsent:` block does not run (it is for an absent *selector*, not an absent
+class). Reads through a class object (`methods`, `includesSelector:`,
+`allSuperclasses`, `allSubclasses`, ...) answer for the class that holds the name,
+`[]` / `false` when none does; a reflection read may restart a class that crashed.
+
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes
 whatever the superclass defines, with no restart and no cache to invalidate:

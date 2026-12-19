@@ -729,8 +729,13 @@ classIncludesSelector(Self, Selector) ->
 %% in and has no source, so the answer is the row minus runtime funs. Instance
 %% side: there is no meta to narrow by, so every selector the row lists counts,
 %% ClassBuilder runtime funs included.
-%% Reads by name like `classLocalMethods/1` (BT-6468): never exits `noproc`, and answers
-%% the row even when `ensure_class/1` cannot reach the class.
+%%
+%% Reads by the class object's name, as `classIncludesSelector/2` does (BT-6443, BT-6468):
+%% a class that is gone answers `false` and the call never exits `noproc`; the row is
+%% answered even when `ensure_class/1` cannot reach the class, and the read may restart a
+%% crashed class. The refactor operations resolve the class first
+%% (`beamtalk_class_refactor:removal_target/1`), so a gone class raises `class_not_found`
+%% before this is asked.
 -spec compiled_includes_selector(beamtalk_class_object:t(), atom()) -> boolean().
 compiled_includes_selector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
     ClassName = beamtalk_class_object:name(Self),
@@ -1363,16 +1368,7 @@ remove_from_system_locked(ClassName, Author) ->
             %% The class exists but is not restarted again (BT-6254).
             beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
         {error, _} ->
-            Error0 = beamtalk_error:new(class_not_found, ClassName),
-            Error1 = beamtalk_error:with_message(
-                Error0,
-                iolist_to_binary([
-                    <<"Class not found: '">>,
-                    atom_to_binary(ClassName, utf8),
-                    <<"'">>
-                ])
-            ),
-            beamtalk_error:raise(Error1);
+            beamtalk_refactor_support:raise_class_not_found(ClassName);
         {ok, ClassPid} ->
             ok = beamtalk_refactor_support:require_class_responsive(
                 ClassPid, ClassName, removeFromSystem
