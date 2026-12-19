@@ -805,5 +805,9 @@ held_read(Read) ->
     try
         {ok, Read()}
     catch
-        error:#{error := #beamtalk_error{kind = class_not_found}} -> class_not_found
+        error:Reason:Stack ->
+            case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                #beamtalk_error{kind = class_not_found} -> class_not_found;
+                _ -> erlang:raise(error, Reason, Stack)
+            end
     end.
