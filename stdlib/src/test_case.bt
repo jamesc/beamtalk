@@ -91,10 +91,7 @@ Value subclass: TestCase
   /// (`beamtalk test --property-replay` takes the same text). Answers like
   /// `run:`; a case that no longer fails passes.
   ///
-  /// ## Examples
-  /// ```beamtalk
-  /// CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AQ"
-  /// ```
+  /// For example, `CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AQ"`.
   class run: testName :: Symbol replay: token :: String -> String =>
     // Class dispatch intercepts `run:replay:` and runs the test in a separate
     // process, as for `run:`; this body is never entered.
