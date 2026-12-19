@@ -84,6 +84,8 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 -export([check/2, check/3, soak/3, generate/2]).
 %% Parallel runs with the real-time check
 -export([run_parallel/2, run_parallel/3, await_return/1, concurrent/0, with_deadline/3]).
+%% Judging a recorded history (the tie test hands it one)
+-export([judge/4]).
 %% Seeds (the guard test pins them)
 -export([seed/1, case_size/1, seeds/0, failure_file/3]).
 %% Generator wrappers: a model module calls these, never PropEr.
@@ -782,7 +784,7 @@ run_timed(Module, {Sequential, Branches}) ->
                 Runs = pmap_timed(Branches, Env, Tab),
                 {Result, Timing} = judge(Module, State, Env, Runs),
                 {Result, #{
-                    history => {SeqHistory, [[{C, R} || {C, R, _, _} <- B] || B <- Runs]},
+                    history => {SeqHistory, [[{C, R} || {C, R, _, _, _, _} <- B] || B <- Runs]},
                     timing => Timing
                 }}
             after
@@ -835,25 +837,31 @@ await_run(Pid, Pids) ->
             erlang:error(Err)
     end.
 
-%% `{Cmd, Result, Call, Return}`, monotonic nanoseconds. Taken just outside the call, so the
-%% recorded interval contains the true one.
+%% `{Cmd, Result, Call, Return, CallSeq, ReturnSeq}`. Call and Return are monotonic
+%% nanoseconds, kept for the report only: a coarse clock (Windows) gives equal values to
+%% operations that ran one after the other. The order check uses the strictly increasing
+%% sequence numbers (BT-6504). All are taken just outside the call, so the recorded interval
+%% contains the true one, and a ReturnSeq lower than a CallSeq still means the first
+%% operation had returned before the second was called.
 execute_timed([], _Env, _Tab) ->
     [];
 execute_timed([{set, {var, N}, {call, M, F, A}} = Cmd | Rest], Env, Tab) ->
     M2 = proper_symb:eval(Env, M),
     F2 = proper_symb:eval(Env, F),
     A2 = proper_symb:eval(Env, A),
+    S0 = erlang:unique_integer([monotonic]),
     T0 = erlang:monotonic_time(nanosecond),
     Res = apply(M2, F2, A2),
     T1 = erlang:monotonic_time(nanosecond),
+    S1 = erlang:unique_integer([monotonic]),
     ets:insert(Tab, {N, T1}),
-    [{Cmd, Res, T0, T1} | execute_timed(Rest, [{N, Res} | Env], Tab)].
+    [{Cmd, Res, T0, T1, S0, S1} | execute_timed(Rest, [{N, Res} | Env], Tab)].
 
 judge(Module, State, Env, Runs) ->
     Branches = [
         [
-            #{n => N, call => Cmd, res => Res, t0 => T0, t1 => T1}
-         || {{set, {var, N}, _} = Cmd, Res, T0, T1} <- Run
+            #{n => N, call => Cmd, res => Res, t0 => T0, t1 => T1, s0 => S0, s1 => S1}
+         || {{set, {var, N}, _} = Cmd, Res, T0, T1, S0, S1} <- Run
         ]
      || Run <- Runs
     ],
@@ -936,10 +944,10 @@ try_heads(Module, State, Env, Branches, RealTime, Dead, Key, I) ->
 
 %% Another branch's next operation returned before this one was called, so it goes first.
 %% (A later operation of that branch returned later still, so the head is enough.)
-returned_before(#{t0 := T0, n := N}, Branches) ->
+returned_before(#{s0 := S0, n := N}, Branches) ->
     lists:any(
         fun
-            ([#{n := M, t1 := T1} | _]) -> M =/= N andalso T1 < T0;
+            ([#{n := M, s1 := S1} | _]) -> M =/= N andalso S1 < S0;
             ([]) -> false
         end,
         Branches
