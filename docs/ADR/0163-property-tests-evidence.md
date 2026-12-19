@@ -208,3 +208,54 @@ And two engine changes:
 5. **The evaluation budget**, as above.
 
 Whether the gate needs these five before phase 1 merges, or the misses are accepted with these passes filed as the first extensions, is the maintainer's call. The engine design itself held: integrated shrinking through `bind:`, `filter:`, `map:` and `oneOf:` worked with no per-type code, and its cost is well inside the budget.
+
+## After BT-6469: the three added passes
+
+Added later, by BT-6469. The sections above are unchanged.
+
+`beamtalk_property` (BT-6450) shipped without the three passes above. BT-6469 adds them, run after the five block passes in each round:
+
+- **Lower equal choices together.** Every copy of a repeated non-zero choice moves to the same smaller value: 0 first, then a binary search.
+- **Reorder sibling spans** (a span pass). Spans with the same parent that follow one another are put in the order that makes the sequence smallest: X before Y when X's choices followed by Y's are smaller than the reverse. If that order does not fail, each pair is swapped. Shortlex order of the siblings themselves is the wrong order: a resize's 3 choices `1, 1, 0` are shorter than a block's but must follow it, since the block starts `1, 0`.
+- **Switch a `oneOf:` alternative.** The engine records where each `oneOf:` drew its index. The pass lowers the index and zeroes, or deletes, the choices the old alternative drew.
+
+Each pass keeps the same-failure rule and the evaluation budget. The measurements below use the engine itself, `beamtalk_property` with spans on, at its default options (a 20,000-evaluation budget). The "before" column is `beamtalk_property` as BT-6450 merged it.
+
+**Setup.** A Linux container, OTP 28, `beamtalk 0.10.0-edge+d4994bf`. The shrink targets run in EUnit (`beamtalk_property_tests`). The planted bugs run in the phase 0 harness on hpack `be33f8b`, with `bt_prop` replaced by a shim over a copy of the engine.
+
+### Shrink targets
+
+| # | Expected | Seed 0, before | Seed 0, after | Hits over seeds 0 to 19, before / after | Max evaluations after |
+|---|---|---|---|---|---|
+| T1 | `#(101)` | hit | hit | 20 / 20 | 47 |
+| T2 | `#(0, 0)` | **`#(6, 6)`** | hit | 4 / 20 | 69 |
+| T3 | `101` | hit | hit | 20 / 20 | 27 |
+| T4 | `#(0, 0, 0)` | hit | hit | 20 / 20 | 137 |
+| T5 | `{5, #(5)}` | hit | hit | 20 / 20 | 59 |
+| T6 | `50` | hit | hit | 20 / 20 | 65 |
+| T7 | `5`, first alternative | hit | hit | 20 / 20 | 157 |
+| T8 | `{0, 10}` | hit | hit | 20 / 20 | 19 |
+| T9 | `#(0, 1)` | **`#(1, 0)`** | hit | 0 / 20 | 64 |
+| T10 | `#(#(#store, ":method", #[255]))` | hit | hit | 20 / 20 | 146 |
+
+All 10 reach their pre-registered value at base seed 0 and at every seed from 0 to 19. Every target's shrink takes at most 2 ms.
+
+T7 already hit at every seed before BT-6469: magnitude-then-sign integers fixed its misses. The switch pass is still tested on its own: `switch_alternative_and_zero_its_span_test` starts from a sequence that the other passes leave at `{c, 2, 3}` and that the switch pass takes to `{b, 0, 0}`. Each pass has such a test, and each test fails with its pass removed.
+
+### Planted bugs
+
+| Bug | Found (latest failing case) | Seed 0, before | Seed 0, after | Hits over seeds 0 to 19, before / after |
+|---|---|---|---|---|
+| A | 20 of 20 (case 11) | hit | hit | 14 / 20 |
+| B | 20 of 20 (case 13) | **`#(#(#block, #(h)), #(#resize, 0), #(#block, #()))`** | hit | 8 / 20 |
+| C | 20 of 20 (case 2) | hit | hit | 20 / 20 |
+
+B now reaches `#(#(#resize, 0), #(#block, #(h)))`. From the old shrunk value, swapping the first and last steps gives `#(#(#block, #()), #(#resize, 0), #(#block, #(h)))`, which fails the same way; the span pass then deletes the leading empty block. A's 6 misses before were a resize followed by a block of two stored headers, such as `#(#(#resize, 39), #(#block, #(h1, h2)))`. Replayed, the swapped order fails with the same signature; the reorder pass now finds it, and the other passes take it to `#(#(#block, #(h)), #(#resize, 0))`.
+
+### Cost
+
+The slowest shrink in any of these runs was planted bug B: 3,289 evaluations and 133 ms, inside the 20,000-evaluation and 10 s budget. Before, B's slowest was 3,294 evaluations and 169 ms.
+
+### The gate
+
+With the three passes, the phase 0 gate holds as first written: every planted bug and every shrink target reaches its pre-registered value at base seed 0. ADR 0163's gate is restored to "the pre-registered value".

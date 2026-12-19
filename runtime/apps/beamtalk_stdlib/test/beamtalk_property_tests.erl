@@ -16,9 +16,10 @@ EUnit tests for beamtalk_property, the ADR 0163 property engine (BT-6450).
 - The choice source: replay past the end answers 0, so each generator's
   simplest value is its value at choice 0; an out-of-bound choice is invalid,
   except for `integer/0`'s magnitude, which clamps.
-- The shrinker: the same-failure rule, the budget, and the ten shrink targets
-  of the phase 0 evidence (`docs/ADR/0163-property-tests-evidence.md`), which
-  must reach their pre-registered value or be within one shrink step of it.
+- The shrinker: the same-failure rule, the budget, the three passes of BT-6469
+  (each from a fixed failing sequence that needs it), and the ten shrink
+  targets of the phase 0 evidence (`docs/ADR/0163-property-tests-evidence.md`),
+  which must reach their pre-registered value.
 - The replay token: round trip, the ADR's example, and malformed tokens.
 - The engine uses no `rand` and no process dictionary.
 """.
@@ -411,11 +412,7 @@ shortlex_test() ->
 %%
 %% The ten targets of docs/ADR/0163-property-tests-evidence.md, at base seed 0
 %% with spans (the default). ADR 0163's gate: each is found, and shrinks to
-%% its pre-registered value or within one shrink step of it. "One shrink step"
-%% is one move of a pass the shrinker has, or of the three passes BT-6469 adds
-%% (reorder sibling spans, lower equal choices together, switch a `oneOf:`
-%% alternative); here the move is applied to the shrunk sequence and the
-%% result must fail with the pre-registered value.
+%% its pre-registered value.
 
 shrink_targets_test_() ->
     [{atom_to_list(Name), fun() -> shrink_target(T) end} || {Name, _, _, _, _} = T <- targets()].
@@ -423,19 +420,8 @@ shrink_targets_test_() ->
 shrink_target({Name, G, Check, Cases, Want}) ->
     R = ?P:check(G, Check, #{name => {<<"ShrinkTargets">>, atom_to_binary(Name), 1}, cases => Cases}),
     ?assertMatch(#{result := failed, shrink := #{stopped := fixpoint}}, R),
-    #{shrunk := #{value := Got, choices := Choices, spans := Spans}} = R,
-    case Got of
-        Want ->
-            ok;
-        _ ->
-            OneStep = [
-                Cand
-             || Cand <- one_step_moves(Choices, Spans),
-                #{outcome := {fail, _}, value := V} <- [?P:replay(G, Check, Cand)],
-                V =:= Want
-            ],
-            ?assertNotEqual({Name, Got, []}, {Name, Got, OneStep})
-    end.
+    #{shrunk := #{value := Got}} = R,
+    ?assertEqual({Name, Want}, {Name, Got}).
 
 targets() ->
     ActionHeader = action_header(),
@@ -485,33 +471,108 @@ adjacent_equal([A, A | _]) -> true;
 adjacent_equal([_ | T]) -> adjacent_equal(T);
 adjacent_equal(_) -> false.
 
-%% The moves of the three follow-up passes (BT-6469), as single edits.
-one_step_moves(Choices, Spans) ->
-    lower_equal_together(Choices) ++ swap_adjacent_spans(Choices, Spans).
+%%% ============================================================================
+%%% The BT-6469 passes
+%%% ============================================================================
+%%
+%% Each starts from a fixed failing sequence that the other passes leave short
+%% of the smallest value (checked by removing the pass).
 
-%% Lower every copy of a repeated non-zero choice to the same smaller value.
-lower_equal_together(Choices) ->
-    Repeated = lists:usort([C || C <- Choices, C > 0, length([D || D <- Choices, D =:= C]) >= 2]),
-    [
-        [
-            case D of
-                C -> W;
-                _ -> D
-            end
-         || D <- Choices
-        ]
-     || C <- Repeated, W <- lists:seq(0, C - 1)
-    ].
+shrink_choices_rejects_a_passing_sequence_test() ->
+    ?assertError(badarg, ?P:shrink_choices(?P:integer_range(0, 9), fun(_) -> true end, [3], #{})).
 
-%% Swap two adjacent sibling spans.
-swap_adjacent_spans(Choices, Spans) ->
-    [
-        lists:sublist(Choices, S1) ++
-            lists:sublist(Choices, S2 + 1, E2 - S2) ++
-            lists:sublist(Choices, S1 + 1, E1 - S1) ++
-            lists:nthtail(E2, Choices)
-     || {S1, E1} <- Spans, {S2, E2} <- Spans, E1 =:= S2, E2 =< length(Choices)
-    ].
+lower_equal_choices_together_test() ->
+    %% A sorted list with a duplicate, found as #(6, 6): each 6 alone cannot
+    %% move without losing the duplicate.
+    G = ?P:map(?P:list_of(?P:integer_range(0, 10), 0, 10), fun lists:sort/1),
+    {Shrunk, _} = ?P:shrink_choices(G, fun(L) -> not adjacent_equal(L) end, [1, 6, 1, 6, 0], #{}),
+    ?assertMatch(#{value := [0, 0], choices := [1, 0, 1, 0, 0]}, Shrunk).
+
+reorder_adjacent_sibling_spans_test() ->
+    %% Two different values, found as #(1, 0): each element is preceded by its
+    %% list flag, so sorting choices never swaps the elements.
+    G = ?P:list_of(?P:integer_range(0, 1000), 0, 10),
+    Check = fun(L) -> length(lists:usort(L)) < 2 end,
+    {Shrunk, _} = ?P:shrink_choices(G, Check, [1, 1, 1, 0, 0], #{}),
+    ?assertMatch(#{value := [0, 1]}, Shrunk),
+    %% The reorder is a span pass: without spans it stays.
+    {NoSpans, _} = ?P:shrink_choices(G, Check, [1, 1, 1, 0, 0], #{spans => false}),
+    ?assertMatch(#{value := [1, 0]}, NoSpans).
+
+reorder_by_the_smallest_sequence_test() ->
+    %% Planted bug A's shape: a stored block and a resize, in either order.
+    %% Found as [resize, block]: the resize's choices are fewer but start
+    %% larger, so the block goes first (the order whose concatenation is
+    %% smallest, not shortlex order of the siblings).
+    Check = fun(L) ->
+        not (lists:any(fun(S) -> element(1, S) =:= resize end, L) andalso
+            lists:any(fun(S) -> S =/= {block, []} andalso element(1, S) =:= block end, L))
+    end,
+    Start = [1, 1, 0, 1, 0, 1, 0, 0, 0],
+    ?assertMatch(#{value := [{resize, 0}, {block, [0]}]}, ?P:replay(steps(), Check, Start)),
+    {Shrunk, _} = ?P:shrink_choices(steps(), Check, Start, #{}),
+    ?assertMatch(
+        #{value := [{block, [0]}, {resize, 0}], choices := [1, 0, 1, 0, 0, 1, 1, 0, 0]}, Shrunk
+    ).
+
+reorder_swaps_non_adjacent_siblings_test() ->
+    %% Planted bug B's shape: the smallest failure is a resize, then a stored
+    %% block. Found as [block, resize, empty block]: sorting the three fails,
+    %% swapping the first and the last does not, and the span pass then deletes
+    %% the leading empty block.
+    Start = [1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0],
+    Check = fun(L) -> not dropped_resize(L, false, false) end,
+    ?assertMatch(
+        #{value := [{block, [0]}, {resize, 0}, {block, []}]}, ?P:replay(steps(), Check, Start)
+    ),
+    {Shrunk, _} = ?P:shrink_choices(steps(), Check, Start, #{}),
+    ?assertMatch(#{value := [{resize, 0}, {block, [0]}]}, Shrunk).
+
+%% A small model of phase 0's hpack steps: a block of stored values, or a resize.
+steps() ->
+    Step = ?P:one_of([
+        ?P:map(?P:list_of(?P:integer_range(0, 3), 0, 4), fun(L) -> {block, L} end),
+        ?P:map(?P:integer_range(0, 50), fun(N) -> {resize, N} end)
+    ]),
+    ?P:list_of(Step, 0, 10).
+
+%% Fails on a stored block after a resize, or on any block after a resize that
+%% followed a stored block.
+dropped_resize([], _Resized, _Stored) ->
+    false;
+dropped_resize([{resize, _} | T], _Resized, Stored) ->
+    dropped_resize(T, {true, Stored}, Stored);
+dropped_resize([{block, [_ | _]} | _], {true, _}, _Stored) ->
+    true;
+dropped_resize([{block, []} | _], {true, true}, _Stored) ->
+    true;
+dropped_resize([{block, L} | T], Resized, Stored) ->
+    dropped_resize(T, Resized, Stored orelse L =/= []).
+
+switch_alternative_and_zero_its_span_test() ->
+    %% The smallest failure is {b, 0, 0} (alternative 1); found as {c, 3, 4}
+    %% (alternative 2). Lowering the index alone reads {b, 3, 4}, which passes;
+    %% the trailing component keeps the decrement pass from deleting the span.
+    Alt = fun(Tag) ->
+        ?P:map(?P:tuple([?P:integer_range(0, 9), ?P:integer_range(0, 9)]), fun({X, Y}) ->
+            {Tag, X, Y}
+        end)
+    end,
+    Sw = ?P:one_of([?P:map(?P:integer_range(0, 9), fun(X) -> {a, X} end), Alt(b), Alt(c)]),
+    Fails = fun
+        ({b, 0, 0}) -> true;
+        ({c, X, Y}) -> X + Y >= 5;
+        (_) -> false
+    end,
+    G = ?P:tuple([Sw, ?P:integer_range(0, 9)]),
+    Check = fun({X, N}) -> N < 5 orelse not Fails(X) end,
+    {Shrunk, _} = ?P:shrink_choices(G, Check, [2, 3, 4, 7], #{}),
+    ?assertMatch(#{value := {{b, 0, 0}, 5}}, Shrunk).
+
+alternatives_recorded_for_one_of_test() ->
+    G = ?P:tuple([?P:integer_range(0, 9), ?P:one_of([?P:boolean(), ?P:integer_range(0, 9)])]),
+    #{alternatives := Alts} = ?P:replay(G, fun(_) -> true end, [4, 1, 7]),
+    ?assertEqual([{1, 3}], Alts).
 
 %%% ============================================================================
 %%% The replay token
