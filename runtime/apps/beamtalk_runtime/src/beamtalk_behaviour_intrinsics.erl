@@ -217,18 +217,28 @@ Return the local method selectors of the receiver (non-inherited).
 Returns only methods defined directly in this class, not inherited ones.
 Full chain walk for all methods is implemented in Behaviour.methods (pure Beamtalk).
 
-Reads the class row (`row_fact/2`, ADR 0158), so a method installed or removed
+Reads the class row (ADR 0158), so a method installed or removed
 on the live class is seen (BT-6234); `__beamtalk_meta/0` is not consulted.
+
+**Reads by name (BT-6432).** A class object stands for its class name, not for the
+process it holds: the name is resolved with `beamtalk_class_registry:ensure_class/1`
+(which recovers a crashed class) and the answer is for whichever class holds the name
+now, so after a removal and redefinition an old class object reads the new class. When
+no class holds the name it answers `[]`, also for a class object from another node
+whose class this node does not have (no structured `class_not_found`), and for the
+instant between a class registering its name and publishing its row at the end of
+`init/1`. It never exits `noproc`, whether the process
+crashed or was removed on purpose, and never reads by pid (`read_published/3`).
 
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
 """.
 -spec classLocalMethods(beamtalk_class_object:t()) -> [atom()].
-classLocalMethods({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
+classLocalMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% Metaclass receiver — return user-defined class methods.
-    row_fact(class_selectors, ClassPid);
+    named_fact(class_selectors, beamtalk_class_object:name(Self));
 classLocalMethods(Self) ->
-    row_fact(instance_selectors, beamtalk_class_object:pid(Self)).
+    named_fact(instance_selectors, beamtalk_class_object:name(Self)).
 
 -doc """
 Return all superclasses of the receiver in order (immediate parent to root).
@@ -285,35 +295,22 @@ classAllSuperclasses(Self) ->
 -doc """
 Return all method selectors understood by instances (full inheritance chain).
 
-Reads the class row (`row_fact/2`) at each hierarchy level (BT-6234).
+Reads the class row at each hierarchy level (BT-6234).
+
+Reads by name, as `classLocalMethods/1` does (BT-6432): the receiver's name is
+resolved with `ensure_class/1`, so a class that is gone answers `[]` and the call
+never exits `noproc`.
 
 When called on a metaclass object (Foo class allMethods), walks
 the hierarchy collecting user-defined class methods at each level instead
 of instance methods.
 """.
 -spec classMethods(beamtalk_class_object:t()) -> [atom()].
-classMethods({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}) ->
+classMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% Metaclass receiver — collect class methods up the hierarchy.
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    Acc = walk_hierarchy(
-        ClassName,
-        fun(_CN, CPid, A) ->
-            {cont, ordsets:union(A, ordsets:from_list(row_fact(class_selectors, CPid)))}
-        end,
-        ordsets:new()
-    ),
-    ordsets:to_list(Acc);
+    all_selectors(class_selectors, beamtalk_class_object:name(Self));
 classMethods(Self) ->
-    ClassPid = beamtalk_class_object:pid(Self),
-    ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
-    Acc = walk_hierarchy(
-        ClassName,
-        fun(_CN, CPid, A) ->
-            {cont, ordsets:union(A, ordsets:from_list(row_fact(instance_selectors, CPid)))}
-        end,
-        ordsets:new()
-    ),
-    ordsets:to_list(Acc).
+    all_selectors(instance_selectors, beamtalk_class_object:name(Self)).
 
 -doc """
 Test whether the class named ClassName has instances that understand Selector.
@@ -707,17 +704,20 @@ Full chain walk for `canUnderstand:` is implemented in pure Beamtalk
 When called on a metaclass object, checks class methods instead
 of instance methods.
 
-Reads the class row (`row_fact/2`): message-free, which matters for the bulk
+Reads the class row: message-free, which matters for the bulk
 iteration done by `SystemNavigation implementorsOf:`, and current after a live
 install or removal (BT-6234).
+
+Reads by name, as `classLocalMethods/1` does (BT-6432): a class that is gone
+answers `false` and the call never exits `noproc`.
 """.
 -spec classIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
-classIncludesSelector({?BT_METACLASS_OBJECT_TAG, _Name, ClassPid}, Selector) ->
+classIncludesSelector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
     %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too,
     %% and the row's class selectors list it.
-    lists:member(Selector, row_fact(class_selectors, ClassPid));
+    lists:member(Selector, named_fact(class_selectors, beamtalk_class_object:name(Self)));
 classIncludesSelector(Self, Selector) ->
-    lists:member(Selector, row_fact(instance_selectors, beamtalk_class_object:pid(Self))).
+    lists:member(Selector, named_fact(instance_selectors, beamtalk_class_object:name(Self))).
 
 %% Does the class's *compiled source* define `Selector`? The refactor operations
 %% (`removeSelector:`, `renameSelector:to:`) ask this to decide whether there is a
@@ -1898,6 +1898,34 @@ row_fact(fields, ClassPid) ->
     beamtalk_object_class_read:instance_variables_safe(ClassPid);
 row_fact(superclass, ClassPid) ->
     beamtalk_object_class_read:superclass_safe(ClassPid).
+
+%% The selectors of the class named `ClassName`, read by name (BT-6432): the name is
+%% resolved with `ensure_class/1`, which recovers a crashed class, and the row is read
+%% by that name, never by pid, so a dead pid cannot make it exit `noproc`. `[]` when no
+%% class holds the name (or its row has no such fact).
+-spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
+named_fact(Kind, ClassName) ->
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined -> [];
+        _Pid -> beamtalk_object_class_read:named_selectors(Kind, ClassName)
+    end.
+
+%% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
+%% The one hierarchy walk (`walk_hierarchy/3`) tolerates a level that dies mid-walk
+%% (`walk_step/4`, BT-6431); the visit reads the row by name, never by pid.
+-spec all_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
+all_selectors(Kind, ClassName) ->
+    Acc = walk_hierarchy(
+        ClassName,
+        fun(CN, _CPid, A) ->
+            {cont,
+                ordsets:union(
+                    A, ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
+                )}
+        end,
+        ordsets:new()
+    ),
+    ordsets:to_list(Acc).
 
 -doc """
 Try to retrieve reflection metadata from a compiled module's __beamtalk_meta/0.

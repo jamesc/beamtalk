@@ -13,6 +13,12 @@ published class metadata tables, so they need no `gen_server:call` to the class
 process and cannot queue behind a long class-side call (BT-3820). On a miss they
 ask the process only its name (`await_name/1`); a pid with no row exits `noproc`.
 
+That exit is the contract of the by-pid readers (`read_published/3` and every `*_safe`
+built on it). A class object is not read that way: `classMethods/1`,
+`classLocalMethods/1` and `classIncludesSelector/2` of `beamtalk_behaviour_intrinsics`
+resolve the object's name with `ensure_class/1` and read the row by name
+(`named_selectors/2`), so they never reach `read_published/3` (BT-6432).
+
 Callers outside the class process call this module directly.
 """.
 
@@ -30,6 +36,7 @@ Callers outside the class process call this module directly.
     instance_variables_safe/1,
     local_class_method_selectors_safe/1,
     module_safe/1,
+    named_selectors/2,
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
     read_published/3,
@@ -229,16 +236,32 @@ never queues behind the owning class. A pid with no row exits `noproc`, as for
 """.
 -spec local_class_method_selectors_safe(pid()) -> [beamtalk_object_class:selector()].
 local_class_method_selectors_safe(ClassPid) ->
-    read_published(
-        ClassPid,
-        fun(ClassName) ->
-            case beamtalk_class_metadata:lookup_methods(ClassName) of
-                {ok, _Module, Selectors} -> {ok, Selectors};
-                not_found -> not_found
-            end
-        end,
-        get_local_class_methods
-    ).
+    read_published(ClassPid, fun lookup_class_selectors/1, get_local_class_methods).
+
+-spec lookup_class_selectors(beamtalk_object_class:class_name()) ->
+    {ok, [beamtalk_object_class:selector()]} | not_found.
+lookup_class_selectors(ClassName) ->
+    case beamtalk_class_metadata:lookup_methods(ClassName) of
+        {ok, _Module, Selectors} -> {ok, Selectors};
+        not_found -> not_found
+    end.
+
+-doc """
+The own instance (`instance_selectors`) or class-side (`class_selectors`) selectors of
+the class named `ClassName`, from its row, read by name: no pid is involved, so it
+never exits `noproc`. `[]` when the row is missing or does not hold the fact. The
+reader behind `classMethods/1`, `classLocalMethods/1` and `classIncludesSelector/2`
+(BT-6432), which resolve the name with `ensure_class/1` first.
+""".
+-spec named_selectors(instance_selectors | class_selectors, beamtalk_object_class:class_name()) ->
+    [beamtalk_object_class:selector()].
+named_selectors(instance_selectors, ClassName) ->
+    unwrap_or_empty(beamtalk_class_metadata:lookup_instance_methods(ClassName));
+named_selectors(class_selectors, ClassName) ->
+    unwrap_or_empty(lookup_class_selectors(ClassName)).
+
+unwrap_or_empty({ok, Selectors}) -> Selectors;
+unwrap_or_empty(not_found) -> [].
 
 -doc """
 Local instance methods as `selector => MethodInfo`, preferring a message-free read.
@@ -342,6 +365,12 @@ field_defaults_safe(ClassPid) ->
 %% class is answered from this node's class of the same name, as a class
 %% reference from another node resolves by name (ADR 0126). Every other miss is
 %% `row_missing/2`.
+%%
+%% **Contract (BT-6432).** This is the low-level read by pid, and it may exit `noproc`
+%% for a pid with no row: a class removed on purpose, a crashed one whose entry the
+%% monitor has purged, or a pid that never published. A class object is not read this
+%% way (it stands for its name; see `named_selectors/2`), so a caller that holds a
+%% class object must resolve its name before it reaches here.
 -spec read_published(
     pid(),
     fun((beamtalk_object_class:class_name()) -> {ok, Value} | not_found),
