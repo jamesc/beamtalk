@@ -45,7 +45,7 @@ sends no `'DOWN'`, so `init/1` erases every class's static call keys
 -include_lib("kernel/include/logger.hrl").
 
 %% API
--export([start_link/0, start_link/1, watch/2, unwatch/1]).
+-export([start_link/0, start_link/1, watch/2, unwatch/1, forget_history/1]).
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
@@ -114,6 +114,21 @@ watch(ClassName, Pid) ->
             gen_server:cast(?MODULE, {watch, ClassName, Pid});
         _ ->
             gen_server:call(?MODULE, {watch, ClassName, Pid})
+    end.
+
+-doc """
+Drop only `ClassName`'s eager-restart history (BT-6471): a define of a class that
+is down starts with a fresh budget. Unlike `unwatch/1` it leaves every monitor
+reference alone, so a concurrent `watch/2` of a restarted class is never undone.
+Synchronous, except from the monitor itself (a self-cast, as for `unwatch/1`).
+A no-op when the monitor is not running.
+""".
+-spec forget_history(atom()) -> ok.
+forget_history(ClassName) ->
+    case whereis(?MODULE) of
+        undefined -> ok;
+        Monitor when Monitor =:= self() -> gen_server:cast(?MODULE, {forget_history, ClassName});
+        _ -> gen_server:call(?MODULE, {forget_history, ClassName})
     end.
 
 -doc """
@@ -187,6 +202,8 @@ init(Opts) ->
 
 handle_call({watch, ClassName, Pid}, _From, State) ->
     {reply, ok, do_watch(ClassName, Pid, State)};
+handle_call({forget_history, ClassName}, _From, #state{history = History} = State) ->
+    {reply, ok, State#state{history = maps:remove(ClassName, History)}};
 handle_call({unwatch, ClassName}, _From, State) ->
     {reply, ok, do_unwatch(ClassName, State)};
 handle_call(_Request, _From, State) ->
@@ -194,6 +211,8 @@ handle_call(_Request, _From, State) ->
 
 handle_cast({watch, ClassName, Pid}, State) ->
     {noreply, do_watch(ClassName, Pid, State)};
+handle_cast({forget_history, ClassName}, #state{history = History} = State) ->
+    {noreply, State#state{history = maps:remove(ClassName, History)}};
 handle_cast({unwatch, ClassName}, State) ->
     {noreply, do_unwatch(ClassName, State)};
 handle_cast(_Msg, State) ->
