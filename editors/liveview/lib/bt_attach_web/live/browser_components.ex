@@ -609,8 +609,7 @@ defmodule BtAttachWeb.Live.BrowserComponents do
       <div :if={@view[:requested_selector] && is_nil(@view.selected_clause)} class="muted-note">
         No direct <code class="mono">handle_call</code>
         clause for <code class="mono">{@view.requested_selector}</code>
-        — this delegate completes in <code class="mono">handle_info</code>
-        or a helper.
+        — this delegate completes in <code class="mono">handle_info</code> or a helper.
       </div>
       <pre class="native-pre"><code>{@view.content}</code></pre>
     <% else %>
