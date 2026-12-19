@@ -8,6 +8,9 @@ Actor subclass: Bt6452Tally
   state: seen = #()
 
   bump => self.n := self.n + 1
+
   count => self.n
+
   see: v => self.seen := self.seen ++ #(v)
+
   values => self.seen

@@ -7,7 +7,9 @@
 
 abstract TestCase subclass: Bt6452PropertyFixture
 
-  class propertyCases -> Dictionary => #{#testFewCases => 7, #testManyCases => 250}
+  class propertyCases -> Dictionary =>
+    #{#testFewCases => 7, #testManyCases => 250}
+
   class propertyCaseLimits -> Dictionary => #{#testHang => 100}
 
   // Passes: the block answers true.
@@ -20,37 +22,60 @@ abstract TestCase subclass: Bt6452PropertyFixture
   testRaises => self forAll: Gen integer check: [:n | self assert: n < 10]
 
   testTwoArguments =>
-    self forAll: (Gen integerFrom: 0 to: 100) and: (Gen integerFrom: 0 to: 100) check: [:a :b |
-      a + b < 50]
+    self
+      forAll: (Gen integerFrom: 0 to: 100)
+      and: (Gen integerFrom: 0 to: 100)
+      check: [:a :b | a + b < 50]
 
   // A case that never ends: it fails at that case, with its replay token.
   testHang => self forAll: Gen byte check: [:n | Timer sleep: 600000]
 
   // A case registers a name for the worker and then fails. The name must be gone.
   testRegisteredNameIsReleased =>
-    self forAll: Gen byte check: [:n |
-      Erlang erlang register: #bt6452_leaked_name pidorport: (Erlang erlang self)
-      self fail: "boom"]
+    self
+      forAll: Gen byte
+      check: [:n |
+        Erlang erlang register: #bt6452_leaked_name pidorport: (Erlang erlang self)
+        self fail: "boom"
+      ]
 
   // Every case registers the same name and passes: a leak would make case 2 raise.
   testRegisteredNamePasses =>
-    self forAll: Gen byte check: [:n |
-      Erlang erlang register: #bt6452_leaked_name pidorport: (Erlang erlang self)
-      true]
+    self
+      forAll: Gen byte
+      check: [:n |
+        Erlang erlang register: #bt6452_leaked_name pidorport: (Erlang erlang self)
+        true
+      ]
 
   testFewCases =>
     tally := Bt6452Tally spawn
-    self forAll: Gen integer check: [:n | tally bump. true]
+    self
+      forAll: Gen integer
+      check: [:n |
+        tally bump
+        true
+      ]
     self assert: tally count equals: 7
 
   testManyCases =>
     tally := Bt6452Tally spawn
-    self forAll: Gen integer check: [:n | tally bump. true]
+    self
+      forAll: Gen integer
+      check: [:n |
+        tally bump
+        true
+      ]
     self assert: tally count equals: 250
 
   testDefaultCases =>
     tally := Bt6452Tally spawn
-    self forAll: Gen integer check: [:n | tally bump. true]
+    self
+      forAll: Gen integer
+      check: [:n |
+        tally bump
+        true
+      ]
     self assert: tally count equals: 100
 
   // `ensure:` runs once per evaluation of a passing property, with the value.
@@ -63,31 +88,52 @@ abstract TestCase subclass: Bt6452PropertyFixture
   testEnsureRunsDuringShrinking =>
     tally := Bt6452Tally spawn
     [self forAll: Gen integer check: [:n | n < 10] ensure: [:n | tally bump]]
-      on: Error do: [:e | nil]
+      on: Error
+      do: [:e | nil]
     self assert: tally count > 5
 
   // `ensure:` fails on its third call after the property starts failing: the
   // test fails with that message and shrinking stops there.
   testEnsureFailureStopsShrinking =>
     tally := Bt6452Tally spawn
-    [self forAll: Gen integer check: [:n | n < 10] ensure: [:n |
-        n < 10 ifFalse: [
-          tally bump.
-          tally count >= 3 ifTrue: [self fail: "teardown broke"]]]]
-      on: Error do: [:e |
+    [
+      self
+        forAll: Gen integer
+        check: [:n | n < 10]
+        ensure: [:n |
+          n < 10 ifFalse: [
+            tally bump
+            tally count >= 3 ifTrue: [self fail: "teardown broke"]
+          ]
+        ]
+    ]
+      on: Error
+      do: [:e |
         self assert: tally count equals: 3
         self assert: (e message includesSubstring: "teardown broke")
         self deny: (e message includesSubstring: "replay")
-        ^nil]
+        ^nil
+      ]
     self fail: "expected the ensure failure"
 
-  testFilterDiscardsTooMany => self forAll: (Gen integer filter: [:n | false]) check: [:n | true]
+  testFilterDiscardsTooMany =>
+    self forAll: (Gen integer filter: [:n | false]) check: [:n | true]
 
   testAssumeDiscardsTooMany =>
-    self forAll: Gen integer check: [:n | self assume: false. true]
+    self
+      forAll: Gen integer
+      check: [:n |
+        self assume: false
+        true
+      ]
 
   testAssumeKeepsSome =>
-    self forAll: (Gen integerFrom: 0 to: 9) check: [:n | self assume: n isEven. n isEven]
+    self
+      forAll: (Gen integerFrom: 0 to: 9)
+      check: [:n |
+        self assume: n isEven
+        n isEven
+      ]
 
   testNotAGenerator =>
     @expect type
@@ -99,9 +145,19 @@ abstract TestCase subclass: Bt6452PropertyFixture
   testTwoPropertiesDrawDifferentStreams =>
     tally := Bt6452Tally spawn
     g := Gen integerFrom: 0 to: 1000000000
-    self forAll: g check: [:n | tally see: n. true]
+    self
+      forAll: g
+      check: [:n |
+        tally see: n
+        true
+      ]
     firstSeen := tally values
-    self forAll: g check: [:n | tally see: n. true]
+    self
+      forAll: g
+      check: [:n |
+        tally see: n
+        true
+      ]
     secondSeen := tally values
     self assert: firstSeen size equals: 100
     self assert: secondSeen size equals: 200
