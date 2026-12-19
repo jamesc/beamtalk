@@ -58,7 +58,7 @@ rather than by `self()`. Also runs the registry purge
 `removeFromSystem` does, and flushes the derived-fact cache.
 """.
 -spec remove_dead_class_registration(beamtalk_object_class:class_name(), module()) ->
-    ok | {alive, pid()}.
+    ok | gone | {alive, pid()}.
 remove_dead_class_registration(ClassName, Module) ->
     remove_dead_class_registration(ClassName, Module, announce).
 
@@ -70,7 +70,7 @@ runs `announce_dead_class_removed/2` itself, once the rest of its removal has su
 """.
 -spec remove_dead_class_registration(
     beamtalk_object_class:class_name(), module(), announce | silent
-) -> ok | {alive, pid()}.
+) -> ok | gone | {alive, pid()}.
 remove_dead_class_registration(ClassName, Module, Announce) ->
     %% Registration does not take the removal lock, so a class of the same name
     %% can be rebuilt while this runs (BT-4794). The metadata row is therefore
@@ -89,7 +89,8 @@ remove_dead_class_registration(ClassName, Module, Announce) ->
                     %% or announce. The history goes too (BT-6470): the class
                     %% was removed, so its crashes no longer count.
                     ok = forget_restart_budget(ClassName),
-                    beamtalk_class_registry:forget_dead_incarnations(ClassName);
+                    ok = beamtalk_class_registry:forget_dead_incarnations(ClassName),
+                    gone;
                 {ok, Owner} ->
                     %% The name is registered before `init/1` writes the row,
                     %% so a rebuild between the lookup above and this read makes
@@ -102,7 +103,7 @@ remove_dead_class_registration(ClassName, Module, Announce) ->
                             %% own rows): nothing to hand back or remove.
                             case beamtalk_class_registry:whereis_class(ClassName) of
                                 LivePid when is_pid(LivePid) -> {alive, LivePid};
-                                undefined -> ok
+                                undefined -> gone
                             end;
                         false ->
                             remove_claimed_dead_class(ClassName, Module, Owner, Announce)
@@ -113,7 +114,7 @@ remove_dead_class_registration(ClassName, Module, Announce) ->
 -spec remove_claimed_dead_class(
     beamtalk_object_class:class_name(), module(), pid(), announce | silent
 ) ->
-    ok | {alive, pid()}.
+    ok | gone | {alive, pid()}.
 remove_claimed_dead_class(ClassName, Module, Owner, Announce) ->
     case beamtalk_class_metadata:delete_if_owner(ClassName, Owner) of
         false ->
@@ -128,7 +129,7 @@ remove_claimed_dead_class(ClassName, Module, Owner, Announce) ->
             %% rows are filtered by liveness.
             case beamtalk_class_registry:whereis_class(ClassName) of
                 NewPid when is_pid(NewPid) -> {alive, NewPid};
-                undefined -> ok
+                undefined -> gone
             end;
         true ->
             %% One more look before the name-keyed purges and the announcement:

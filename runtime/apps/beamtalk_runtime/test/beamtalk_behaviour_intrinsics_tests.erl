@@ -1179,6 +1179,150 @@ remove_from_system_of_a_down_class_test_() ->
         end)
     ]}.
 
+%%% --- the three windows of a removal's teardown (BT-6493) ---
+%%% Each is forced by a meck passthrough on the step the window follows, so the other
+%%% actor runs at exactly that point: a define registering during the teardown, a row that
+%%% vanishes after `recover_class/1`, and a teardown that wins the claim first.
+
+%% Count the `ClassRemoved` announcements of `Name` while `Fun` runs.
+count_class_removed(Name, Fun) ->
+    Counter = counters:new(1, []),
+    ok = meck:new(beamtalk_announcements, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_announcements, system_announce_safe, fun
+            ('ClassRemoved', #{className := N}) when N =:= Name ->
+                counters:add(Counter, 1, 1),
+                ok;
+            (_, _) ->
+                ok
+        end),
+        Fun(),
+        counters:get(Counter, 1)
+    after
+        meck:unload(beamtalk_announcements)
+    end.
+
+remove_from_system_windows_test_() ->
+    {foreach, fun setup_workspace/0, fun teardown_workspace/1, [
+        %% 1. A define registers the class after the rows are torn down and before the
+        %% module is unloaded: the removal wins, and announces once.
+        ?_test(begin
+            Name = 'BT6493DefineDuringTeardown',
+            Mod = bt6493_define_during,
+            make_down_class(Name, Mod),
+            Removed = count_class_removed(Name, fun() ->
+                ok = meck:new(beamtalk_object_class_teardown, [passthrough, no_link]),
+                Counter = counters:new(1, []),
+                ok = meck:expect(beamtalk_object_class_teardown, remove_dead_class_registration, fun(
+                    N, M, A
+                ) ->
+                    Result = meck:passthrough([N, M, A]),
+                    case counters:get(Counter, 1) of
+                        0 ->
+                            counters:add(Counter, 1, 1),
+                            _ = start_module_class(N, Mod);
+                        _ ->
+                            ok
+                    end,
+                    Result
+                end),
+                try
+                    ?assertEqual(
+                        nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+                    )
+                after
+                    meck:unload(beamtalk_object_class_teardown)
+                end
+            end),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
+            ?assertNot(erlang:module_loaded(Mod)),
+            ?assertEqual(1, Removed)
+        end),
+        %% 2. The row vanishes after `recover_class/1` answered that the class is down: the
+        %% removal raises `class_not_found`, and the teardown that removed it announced once.
+        ?_test(begin
+            Name = 'BT6493RowVanishes',
+            Mod = bt6493_row_vanishes,
+            make_down_class(Name, Mod),
+            Removed = count_class_removed(Name, fun() ->
+                Counter = counters:new(1, []),
+                ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+                ok = meck:expect(beamtalk_class_registry, recover_class, fun(N) ->
+                    Result = meck:passthrough([N]),
+                    case counters:get(Counter, 1) of
+                        0 ->
+                            counters:add(Counter, 1, 1),
+                            ok = beamtalk_object_class_teardown:remove_dead_class_registration(
+                                N, Mod
+                            );
+                        _ ->
+                            ok
+                    end,
+                    Result
+                end),
+                try
+                    ?assertBtError(
+                        class_not_found,
+                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+                    )
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end),
+            ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name)),
+            ?assertEqual(1, Removed),
+            beamtalk_test_module:unload(Mod)
+        end),
+        %% 3. Another teardown wins the claim on the row between this removal's look-ups and
+        %% its delete: this one removed nothing, so it announces nothing.
+        ?_test(begin
+            Name = 'BT6493LostClaim',
+            Mod = bt6493_lost_claim,
+            make_down_class(Name, Mod),
+            Removed = count_class_removed(Name, fun() ->
+                ok = meck:new(beamtalk_class_metadata, [passthrough, no_link]),
+                Counter = counters:new(1, []),
+                ok = meck:expect(beamtalk_class_metadata, delete_if_owner, fun(N, Owner) ->
+                    case counters:get(Counter, 1) of
+                        0 ->
+                            counters:add(Counter, 1, 1),
+                            ok = beamtalk_object_class_teardown:remove_dead_class_registration(
+                                N, Mod
+                            );
+                        _ ->
+                            ok
+                    end,
+                    meck:passthrough([N, Owner])
+                end),
+                try
+                    ?assertBtError(
+                        class_not_found,
+                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+                    )
+                after
+                    meck:unload(beamtalk_class_metadata)
+                end
+            end),
+            ?assertEqual(1, Removed),
+            beamtalk_test_module:unload(Mod)
+        end),
+        %% The teardown says whether it removed anything.
+        ?_test(begin
+            Name = 'BT6493TeardownAnswer',
+            Mod = bt6493_teardown_answer,
+            make_down_class(Name, Mod),
+            ?assertEqual(
+                ok, beamtalk_object_class_teardown:remove_dead_class_registration(Name, Mod, silent)
+            ),
+            ?assertEqual(
+                gone,
+                beamtalk_object_class_teardown:remove_dead_class_registration(Name, Mod, silent)
+            ),
+            beamtalk_test_module:unload(Mod)
+        end)
+    ]}.
+
 %%% --- classRemoveFromSystem/1 — dynamic (ClassBuilder) class, no BEAM module ---
 %%% BT-3895: a dynamic class has no loaded module behind it, so code:delete
 %%% answers false. That is not an unload failure; removal must succeed and

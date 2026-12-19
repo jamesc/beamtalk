@@ -1357,6 +1357,7 @@ remove_module_less_class(ClassName, Module) ->
                                 )
                             of
                                 ok -> {error, {module_less_class_removed, ClassName}};
+                                gone -> {error, {module_less_class_removed, ClassName}};
                                 {alive, NewPid} -> {ok, NewPid}
                             end
                     end

@@ -1393,9 +1393,17 @@ then announce, so a failed unload announces nothing. `Target` is `{live, ClassPi
 to stop; its rows go through
 `beamtalk_object_class_teardown:remove_dead_class_registration/3` (`silent`), which also
 clears the restart history (`beamtalk_class_restart_limit`, the only budget). Never a call
-to the class monitor from that teardown (BT-6481). A define that revives the down class
-meanwhile does not win: the removal runs again on the revived class (a define does not
-take the class edit lock), so the removal wins.
+to the class monitor from that teardown (BT-6481).
+
+A define that revives the class meanwhile does not win (a define does not take the class
+edit lock): the removal runs again on the revived class (BT-6493), whether the define
+registered it before the teardown (`{alive, _}`) or after it, before the module was
+unloaded (the check after the unload). The check is the last step before the announcement,
+so the pass that announces is the one that saw no class. A define whose registration lands
+after that check, and after the announcement began, is a define after the removal and
+stays: it is not undone. A removal that finds nothing to remove because another teardown
+removed the registration after `recover_class/1` raises `class_not_found` and announces
+nothing: that teardown announced `ClassRemoved`, so it is announced once per removed class.
 """.
 -spec remove_class(atom(), atom(), {live, pid()} | down, beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
@@ -1428,6 +1436,11 @@ remove_class(ClassName, Module, Target, Author) ->
             case remove_class_process(ClassName, Module, Target) of
                 {alive, _Pid} ->
                     retry;
+                gone ->
+                    %% BT-6493: the registration vanished after `recover_class/1` (another
+                    %% teardown removed and announced it): this removal removed nothing,
+                    %% so it is the removal of a class that is not there.
+                    beamtalk_refactor_support:raise_class_not_found(ClassName);
                 _Stopped ->
                     %% Fully unload the BEAM module: soft_purge removes old-slot code of
                     %% a prior reload, delete moves current code to the old slot, and a
@@ -1441,12 +1454,23 @@ remove_class(ClassName, Module, Target, Author) ->
                     ok = ensure_code_step(
                         ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)
                     ),
-                    %% Purge every derived registry (xref, protocol registry, compiler
-                    %% cache, workspace class_sources), then notify the workspace and REPL.
-                    ok = announce_removal(Target, ClassName, Module),
-                    beamtalk_refactor_support:log_class_removal(
-                        ClassNameBin, RemovalSnapshot, Author
-                    )
+                    case beamtalk_class_registry:whereis_class(ClassName) of
+                        Defined when is_pid(Defined) ->
+                            %% BT-6493: a define registered the class after its rows were
+                            %% torn down and before (or while) the module was unloaded; a
+                            %% define does not take the class edit lock. Nothing is
+                            %% announced for this pass: the removal runs again on the
+                            %% defined class (stop, unload) and announces once, last.
+                            retry;
+                        undefined ->
+                            %% Purge every derived registry (xref, protocol registry,
+                            %% compiler cache, workspace class_sources), then notify the
+                            %% workspace and REPL.
+                            ok = announce_removal(Target, ClassName, Module),
+                            beamtalk_refactor_support:log_class_removal(
+                                ClassNameBin, RemovalSnapshot, Author
+                            )
+                    end
             end
         after
             beamtalk_class_removal:unmark(ClassName)
@@ -1460,7 +1484,7 @@ remove_class(ClassName, Module, Target, Author) ->
 %% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
 %% class was revived meanwhile.
 -spec remove_class_process(atom(), atom(), {live, pid()} | down) ->
-    ok | {alive, pid()}.
+    ok | gone | {alive, pid()}.
 remove_class_process(ClassName, _Module, {live, ClassPid}) ->
     ok = stop_class_gen_server(ClassName, ClassPid);
 remove_class_process(ClassName, Module, down) ->
