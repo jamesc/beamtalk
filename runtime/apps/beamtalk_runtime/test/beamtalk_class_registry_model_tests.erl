@@ -981,10 +981,10 @@ class_fun(Name, Sels) ->
 %%% The locks are always taken in the order of `?LOCK_ORDER`, so they cannot deadlock.
 %%% ---------------------------------------------------------------------------
 
-%% EXCLUDED, contract undecided (BT-6444): a `define` that overlaps a `remove` of the same
-%% class. A reload that meets the removal in flight (`class_being_removed`) answers
-%% `{error, update_class, ...}`; the decision is that it waits for the removal and starts
-%% the class fresh. Lock `define_remove`: `define`, `remove`.
+%% Locks `define_down` (`define`, `exhaust`) and `remove_down` (`remove`, `exhaust`): a
+%% `define` or a `remove` skips a class that is down (BT-6442), so neither may meet a class
+%% half way to down. They are two locks, not one, so a `define` and a `remove` of the same
+%% class do overlap, which BT-6444 decided (a reload waits for the removal).
 %%
 %% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
 %% removal, so a lookup during a kill's restart answers the class (BT-6467).
@@ -1002,7 +1002,7 @@ class_fun(Name, Sels) ->
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
 %% `define`, `redefine`, `kill`, `remove`.
--define(LOCK_ORDER, [send_gone, patch_write, define_remove]).
+-define(LOCK_ORDER, [send_gone, patch_write, define_down, remove_down]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1050,7 +1050,7 @@ locked(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [patch_write, define_remove], fun() -> define(Name, Sels, retry) end).
+    excluding(Name, [patch_write, define_down], fun() -> define(Name, Sels, retry) end).
 
 %% `define_killed`: a define of which every start is killed after it published its row (the
 %% hook in `setup/1`; `start_or_update/2` retries once, so two kills). On a name that is not
@@ -1060,7 +1060,7 @@ define(Name, Sels) ->
 %% nothing is started, so nothing is killed.
 define_killed(Name, Sels) ->
     exclusive(Name, fun() ->
-        locked(Name, [define_remove], fun() ->
+        locked(Name, [define_down], fun() ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
             skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
@@ -1193,7 +1193,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [send_gone, patch_write, define_remove], fun() -> remove_class(Name) end).
+    excluding(Name, [send_gone, patch_write, remove_down], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -1243,12 +1243,12 @@ kill_class(Name) ->
 %% Spend the whole restart budget of a class (BT-6442): kill it, wait for the restart, and
 %% again, until a kill is not restarted because the limit is spent. The class is then down:
 %% it has a row, no process, and `recover_class/1` answers the restart-limit error. Held
-%% under `define_remove`, so no `define` or `remove` meets a class half way to down. A
+%% under `define_down` and `remove_down`, so no `define` or `remove` meets a class half way to down. A
 %% reader may overlap it: a kill is not a removal (BT-6467), so a reader answers the class
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [send_gone, patch_write, define_remove], fun() ->
+    excluding(Name, [send_gone, patch_write, define_down, remove_down], fun() ->
         exhaust_class(Name, 10)
     end).
 
