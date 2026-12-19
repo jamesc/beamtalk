@@ -39,9 +39,10 @@ was killed) was never watched, so no `'DOWN'` would ever bring the monitor back
 to it: the monitor tries again at once. A restart that another caller won (a lazy
 recovery) answers that caller's process, which may still be starting and may
 yet fail, and that caller does not retry: the monitor watches whatever process
-the restart answers, so its death is restarted like any crash. Each failed attempt spends a slot of the
-limit, so a class whose `init/1` always crashes ends down after `max` attempts,
-as an OTP supervisor gives up at its restart intensity. So once a watched class
+the restart answers, so its death is restarted like any crash. Only a start that
+ran and failed is tried again. Each such attempt spends a slot of the limit, so a
+class whose `init/1` always crashes ends down after `max` attempts, as an OTP
+supervisor gives up at its restart intensity. So once a watched class
 dies abnormally it ends up either live again or down, never dead with restarts
 left.
 
@@ -311,6 +312,18 @@ restart(ClassName, Reason, Attempts) ->
                 "the window passes)",
                 [beamtalk_class_restart_limit:describe(Limit)],
                 #{class => ClassName, reason => Reason}
+            ),
+            done;
+        {error, {remove_lock_unavailable, _, _} = Unavailable} ->
+            %% A module-less class's removal lock was not granted in time (5 s). No
+            %% start ran and no slot was spent, so trying again would only stall
+            %% the monitor (every `watch/2` waits on it); a later send or lookup
+            %% recovers the class.
+            beamtalk_class_metadata:flush_derived(),
+            ?LOG_ERROR(
+                "Eager restart of crashed class '~p' failed: ~p",
+                [ClassName, Unavailable],
+                #{class => ClassName, reason => Unavailable}
             ),
             done;
         {error, _RestartReason} when Attempts > 1 ->

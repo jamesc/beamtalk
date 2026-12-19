@@ -568,6 +568,30 @@ restart_answer_is_watched_test_() ->
             end)}
     end}.
 
+%% Only a start that ran and failed is tried again: an unavailable removal lock (a
+%% module-less class, after a 5 s wait) started nothing and spent no slot of the limit,
+%% so a retry would only stall the monitor.
+remove_lock_unavailable_is_not_retried_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
+        {"an unavailable removal lock is not tried again",
+            timed(fun() ->
+                meck:new(beamtalk_class_registry, [passthrough]),
+                expect_restart_reports_to(self(), fun() ->
+                    {error, {remove_lock_unavailable, 'LockClass', timeout}}
+                end),
+                try
+                    Dummy = beamtalk_test_proc:spawn_idle(),
+                    ok = watch_armed('LockClass', Dummy),
+                    kill_and_wait(Dummy, kill),
+                    ok = await_restart_called('LockClass'),
+                    ok = beamtalk_test_wait:sync(MonPid),
+                    ?assertEqual(0, drain_restart_calls('LockClass'))
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)}
+    end}.
+
 %% The limit lives in `restart_class/1` (`beamtalk_class_restart_limit`), the one count
 %% every restart path shares: its restart-limit answer is final.
 restart_limit_answer_is_final_test_() ->
