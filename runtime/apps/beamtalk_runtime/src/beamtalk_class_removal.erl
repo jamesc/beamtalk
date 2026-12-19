@@ -56,7 +56,8 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
 -define(TABLE, beamtalk_class_removals).
 -define(WAITERS, beamtalk_class_removal_waiters).
 %% A removal waits this long for a restart in flight; a restart whose `init/1`
-%% hangs longer is left to stop itself (`changed_since/2` after `start/2`).
+%% hangs longer is left to stop itself (`changed_since/2` after `start/2`). The
+%% `class_restart_await` entry of `fifo_lock_timeout_ms` overrides it (tests).
 -define(AWAIT_RESTARTS_MS, 5000).
 
 -doc "Mark `ClassName` as being removed by the calling process and bump its generation.".
@@ -228,13 +229,19 @@ with_restart_lock(ClassName, Fun) ->
 Wait until no lazy restart of `ClassName` is between its check and the end of its
 `start/2`. Called by a removal after `mark/1`: every restart that checked before
 the mark has then registered its name or failed, and every later one sees the
-mark. Bounded (5 s); on timeout the removal goes on and the late restart stops
-itself when it sees the mark.
+mark. Bounded (5 s, or the `class_restart_await` entry of the `beamtalk_runtime`
+application variable `fifo_lock_timeout_ms`, `beamtalk_fifo_lock:configured_timeout/2`);
+on timeout the removal goes on and the late restart stops itself when it sees the
+mark.
 """.
 -spec await_restarts(atom()) -> ok.
 await_restarts(ClassName) ->
     case
-        beamtalk_fifo_lock:with_lock(restart_lock(ClassName), ?AWAIT_RESTARTS_MS, fun() -> ok end)
+        beamtalk_fifo_lock:with_lock(
+            restart_lock(ClassName),
+            beamtalk_fifo_lock:configured_timeout(class_restart_await, ?AWAIT_RESTARTS_MS),
+            fun() -> ok end
+        )
     of
         {ok, ok} ->
             ok;

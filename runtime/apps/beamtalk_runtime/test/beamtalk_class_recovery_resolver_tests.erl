@@ -482,8 +482,63 @@ removal_race_test_() ->
             "BT-6485: a removal does not return while a lazy restart that checked the "
             "mark before it was set is still starting; a lookup after it answers undefined",
             fun removal_waits_for_restart_in_flight/0
+        },
+        {
+            "BT-6485: a removal's wait for a restart in flight is bounded; past it, the "
+            "removal goes on with a warning",
+            fun restart_wait_times_out/0
         }
     ]}.
+
+%% The timeout branch of `await_restarts/1`: a restart holds the class's restart lock
+%% for longer than the (shrunk) bound, so the wait gives up and logs a warning.
+restart_wait_times_out() ->
+    Name = ?NAME('RestartWaitTimesOut'),
+    _ = crashed_class(Name),
+    Test = self(),
+    ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_object_class, restart, fun(N, Info) ->
+        case erlang:get(hold_start) of
+            true ->
+                Test ! {in_start, self()},
+                receive
+                    {release, in_start} -> ok
+                end;
+            _ ->
+                ok
+        end,
+        meck:passthrough([N, Info])
+    end),
+    {Recoverer, RRef} = spawn_monitor(fun() ->
+        erlang:put(hold_start, true),
+        exit({recovered, beamtalk_class_registry:recover_class(Name)})
+    end),
+    ?assertEqual(Recoverer, await_held(in_start)),
+    beamtalk_test_log:with_capture(warning, fun() ->
+        ?assertEqual(
+            ok,
+            beamtalk_test_boot:with_app_env(
+                beamtalk_runtime,
+                fifo_lock_timeout_ms,
+                #{class_restart_await => 50},
+                fun() -> beamtalk_class_removal:await_restarts(Name) end
+            )
+        ),
+        ?assertMatch(
+            {ok, _},
+            beamtalk_test_log:await(
+                fun(#{level := Level, meta := Meta}) ->
+                    Level =:= warning andalso maps:get(class, Meta, undefined) =:= Name
+                end,
+                2000
+            )
+        )
+    end),
+    Recoverer ! {release, in_start},
+    receive
+        {'DOWN', RRef, process, Recoverer, {recovered, Result}} -> ?assertMatch({ok, _}, Result)
+    after 5000 -> error(recoverer_never_finished)
+    end.
 
 %% The shrunk parallel counterexample of BT-6485 (seed `1797,687693,32464210`): `kill(B)`,
 %% `remove(B)`, `lookup(B)` answered a live pid, because `redefine(B)`'s lazy restart had

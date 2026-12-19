@@ -19,8 +19,6 @@ Used only by beamtalk_supervisor_tests.erl.
 %% BT-3759: the instance-side `initialize` hook
 %% (ADR 0135 §1) for the concurrent-supervise tests.
 -export([dispatch/4, has_method/1, has_method_local/1]).
-%% BT-3994: a long-lived owner for the `supervise` start-lock table.
--export([ensure_lock_table/0]).
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
@@ -117,11 +115,6 @@ initialize_hook() ->
 %%====================================================================
 %% Internal
 %%====================================================================
-
--doc "Make sure `beamtalk_fifo_lock`'s table outlives the test (`beamtalk_test_boot:lock_table/0`).".
--spec ensure_lock_table() -> ok.
-ensure_lock_table() ->
-    beamtalk_test_boot:lock_table().
 
 ensure_table() ->
     case ets:info(?TAB, id) of
