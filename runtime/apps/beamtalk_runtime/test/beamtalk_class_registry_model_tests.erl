@@ -176,7 +176,7 @@ setup(Form) ->
 %% Teardown order (decision 2): unwatch, deliberate stop, sync on the monitor, unload.
 teardown(#{sup := Sup, mon := Mon}) ->
     reset(),
-    catch meck:unload(beamtalk_class_publish),
+    ok = meck:unload(beamtalk_class_publish),
     maps:foreach(fun(_, Mod) -> beamtalk_test_module:unload(Mod) end, ?MODS),
     beamtalk_test_boot:stop_server(Mon),
     beamtalk_test_boot:stop_server(Sup),
@@ -290,8 +290,6 @@ precondition(_, _) ->
 %% An error answer has had no effect (BT-6438): the state stays as it was. `R` is symbolic
 %% while the case is generated, so only a real error answer matches.
 next_state(S, {error, _, _}, {call, _, F, _}) when F =:= define; F =:= define_killed ->
-    S;
-next_state(S, {error, _}, {call, _, redefine, _}) ->
     S;
 next_state(S = #{classes := C, stale := St}, _R, {call, _, define, [N, Sels]}) ->
     S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
