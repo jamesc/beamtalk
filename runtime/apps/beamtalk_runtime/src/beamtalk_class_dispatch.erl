@@ -1195,7 +1195,7 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
     %% `[ClassPid | _]` match leaves any other exit unchanged.
     %% BT-6472: the class is named, and its removals counted, before the call: once the
     %% process has gone its reverse-index row may be gone too.
-    Name = class_name_of(ClassPid),
+    Name = beamtalk_object_class_read:class_name_or_undefined(ClassPid),
     Generation = removal_generation(Name),
     {LivePid, Reply} =
         try
@@ -1209,14 +1209,6 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
                 retry_after_class_exit(ClassPid, Name, Generation, Selector, Args, Timeout)
         end,
     class_method_result(LivePid, Selector, Args, Reply).
-
-%% The name of the class the process holds, `undefined` when none (BT-6472).
--spec class_name_of(pid()) -> class_name() | undefined.
-class_name_of(ClassPid) ->
-    case beamtalk_class_registry:class_name_for_pid(ClassPid) of
-        {ok, ClassName} -> ClassName;
-        not_found -> undefined
-    end.
 
 -spec removal_generation(class_name() | undefined) -> non_neg_integer().
 removal_generation(undefined) -> 0;

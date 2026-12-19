@@ -116,11 +116,7 @@ message, so it is safe inside the class's own process, where a call to itself
 would exit `calling_self`).
 """.
 -spec own_class_name() -> beamtalk_object_class:class_name() | undefined.
-own_class_name() ->
-    case beamtalk_class_registry:class_name_for_pid(self()) of
-        {ok, ClassName} -> ClassName;
-        not_found -> undefined
-    end.
+own_class_name() -> class_name_or_undefined(self()).
 
 -doc """
 `{Name, Module, IsAbstract}` of the class whose process the caller is, read from
@@ -263,7 +259,10 @@ reader behind `classMethods/1`, `classLocalMethods/1` and `classIncludesSelector
 -spec named_selectors(instance_selectors | class_selectors, beamtalk_object_class:class_name()) ->
     [beamtalk_object_class:selector()].
 named_selectors(Kind, ClassName) ->
-    unwrap_or_empty(lookup_named_selectors(Kind, ClassName)).
+    case lookup_named_selectors(Kind, ClassName) of
+        {ok, Selectors} -> Selectors;
+        not_found -> []
+    end.
 
 -doc """
 `named_selectors/2` that tells a missing row (`not_found`) from a row with no selectors
@@ -289,8 +288,13 @@ named_row(ClassName, Lookup) ->
         false -> not_found
     end.
 
-unwrap_or_empty({ok, Selectors}) -> Selectors;
-unwrap_or_empty(not_found) -> [].
+%% `named_row/2`'s value, or `Default` for a missing row.
+-spec named_row(beamtalk_object_class:class_name(), fun((atom()) -> {ok, T} | not_found), T) -> T.
+named_row(ClassName, Lookup, Default) ->
+    case named_row(ClassName, Lookup) of
+        {ok, Value} -> Value;
+        not_found -> Default
+    end.
 
 -doc """
 The module of the class named `ClassName`, from its row, read by name (BT-6468): no pid
@@ -299,10 +303,7 @@ ClassBuilder class) and for a name with no row.
 """.
 -spec named_module(beamtalk_object_class:class_name()) -> atom().
 named_module(ClassName) ->
-    case named_row(ClassName, fun beamtalk_class_metadata:lookup_module/1) of
-        {ok, Module} -> Module;
-        not_found -> undefined
-    end.
+    named_row(ClassName, fun beamtalk_class_metadata:lookup_module/1, undefined).
 
 -doc """
 The own declared instance variables of the class named `ClassName`, from its row, read
@@ -310,10 +311,7 @@ by name (BT-6479): never exits `noproc`; `[]` for a name with no row.
 """.
 -spec named_instance_variables(beamtalk_object_class:class_name()) -> [atom()].
 named_instance_variables(ClassName) ->
-    case named_row(ClassName, fun beamtalk_class_metadata:lookup_instance_variables/1) of
-        {ok, Fields} -> Fields;
-        not_found -> []
-    end.
+    named_row(ClassName, fun beamtalk_class_metadata:lookup_instance_variables/1, []).
 
 -doc """
 The doc of the class named `ClassName`, from its row, read by name (BT-6479): never exits
@@ -321,10 +319,7 @@ The doc of the class named `ClassName`, from its row, read by name (BT-6479): ne
 """.
 -spec named_class_doc(beamtalk_object_class:class_name()) -> term().
 named_class_doc(ClassName) ->
-    case named_row(ClassName, fun beamtalk_class_metadata:lookup_class_doc/1) of
-        {ok, Doc} -> Doc;
-        not_found -> none
-    end.
+    named_row(ClassName, fun beamtalk_class_metadata:lookup_class_doc/1, none).
 
 -doc """
 The superclass of the class named `ClassName`, from its row, read by name (BT-6468):
@@ -333,10 +328,7 @@ never exits `noproc`. `none` for a root class and for a name with no row.
 -spec named_superclass(beamtalk_object_class:class_name()) ->
     beamtalk_object_class:class_name() | none.
 named_superclass(ClassName) ->
-    case named_row(ClassName, fun beamtalk_class_metadata:lookup_superclass/1) of
-        {ok, Super} -> Super;
-        not_found -> none
-    end.
+    named_row(ClassName, fun beamtalk_class_metadata:lookup_superclass/1, none).
 
 -doc """
 Local instance methods as `selector => MethodInfo`, preferring a message-free read.

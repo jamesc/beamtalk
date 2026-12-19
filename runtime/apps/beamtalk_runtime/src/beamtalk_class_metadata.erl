@@ -104,7 +104,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_owner/1,
     %% BT-6484: whether readers by name see the class (a first start acknowledged).
     is_acknowledged/1,
-    is_hidden/1,
+    visible_superclass/1,
     acknowledge/2,
     classes_backing_module/1,
     owners/0,
@@ -203,6 +203,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
 
 -type class_name() :: atom().
 -type superclass() :: class_name() | none.
+-export_type([superclass/0]).
 -type selector() :: atom().
 -type class_method_fun_info() :: #{block := fun(), arity := non_neg_integer()}.
 
@@ -850,13 +851,20 @@ is_acknowledged(Name) ->
     field(Name, #class_metadata.acknowledged) =:= true.
 
 -doc """
-Whether `Name` has a row that readers by name must not see yet: a first start whose
-`start/2` has not returned (BT-6496). `false` for a name with no row, which a chain walk
-already treats as missing in its own way, and for an acknowledged class.
+One read of the row for a chain walk (BT-6496, BT-6497): `hidden` for a row readers by
+name must not see yet, a first start whose `start/2` has not returned; else the
+superclass as `lookup_superclass/1` answers it.
 """.
--spec is_hidden(class_name()) -> boolean().
-is_hidden(Name) ->
-    field(Name, #class_metadata.acknowledged) =:= false.
+-spec visible_superclass(class_name()) -> {ok, superclass()} | not_found | hidden.
+visible_superclass(Name) ->
+    try ets:lookup(?TABLE, Name) of
+        [#class_metadata{acknowledged = false}] -> hidden;
+        [#class_metadata{superclass = undefined}] -> not_found;
+        [#class_metadata{superclass = Super}] -> {ok, Super};
+        [] -> not_found
+    catch
+        error:badarg -> not_found
+    end.
 
 -doc """
 Mark the row of `Name` acknowledged when `Owner` still owns it and it is not yet
@@ -1252,7 +1260,7 @@ original degrade for the identical case.
 Degrades to the partial merge on a hierarchy cycle (`?MAX_HIERARCHY_DEPTH`
 exceeded), logging a warning naming the cycle point.
 
-Not gated on a first start that has not returned (BT-6484, BT-6496, `is_hidden/1`): the
+Not gated on a first start that has not returned (BT-6484, BT-6496, `visible_superclass/1`): the
 walk reads published rows for tooling and reflection, not for a send or an instantiation,
 so it may include such an ancestor. It never changes what a send does.
 """.
@@ -1649,7 +1657,7 @@ module or a dynamic ancestor) or a hierarchy cycle. `Value`'s fact is `false`
 "some module in the chain exports `class_new:`", which every Value meets, is
 not this question.
 
-Not gated on a first start that has not returned (BT-6484, BT-6496, `is_hidden/1`): the
+Not gated on a first start that has not returned (BT-6484, BT-6496, `visible_superclass/1`): the
 fact only turns a compile-time shortcut off, and it fails closed (`true`), so an ancestor
 seen early at worst keeps the slower path. It changes no answer a reader sees.
 
