@@ -117,16 +117,50 @@ held_object_follows_name() ->
     ?assertNotEqual(undefined, Held),
     ?assertEqual({ok, [alpha]}, class_methods(Held)),
     ok = remove(Name),
-    %% Between the remove and the define: nothing holds the name, and the read does not exit.
-    ?assertEqual({ok, []}, class_methods(Held)),
-    ?assertEqual({ok, []}, class_local_methods(Held)),
-    ?assertEqual({ok, false}, class_includes(Held, alpha)),
+    %% Between the remove and the define: nothing holds the name: the read raises
+    %% the structured `class_not_found` (BT-6466), never a raw exit.
+    ?assertEqual(class_not_found, class_methods(Held)),
+    ?assertEqual(class_not_found, class_local_methods(Held)),
+    ?assertEqual(class_not_found, class_includes(Held, alpha)),
     ok = define(Name, [beta, gamma]),
     %% The same object now reads the new class, not the removed one.
     ?assertEqual({ok, [beta, gamma]}, class_methods(Held)),
     ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
     ?assertEqual({ok, false}, class_includes(Held, alpha)),
     ?assertEqual({ok, true}, class_includes(Held, beta)).
+
+%% A removal racing a held read (BT-6466): the read answers the class's data or
+%% `class_not_found`, never a raw `{normal, ...}` / `noproc` exit. Many readers hold the
+%% object while the class is removed; each one must land on one of the two answers.
+held_read_racing_removal_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun held_read_racing_removal/0)
+    end}.
+
+held_read_racing_removal() ->
+    Name = 'BT0162RegD',
+    ok = define(Name, [alpha]),
+    Held = resolve(Name),
+    ?assertNotEqual(undefined, Held),
+    Parent = self(),
+    Readers = [
+        spawn_link(fun() ->
+            Answers = [class_local_methods(Held) || _ <- lists:seq(1, 200)],
+            Parent ! {answers, self(), Answers}
+        end)
+     || _ <- lists:seq(1, 4)
+    ],
+    ok = remove(Name),
+    lists:foreach(
+        fun(Pid) ->
+            receive
+                {answers, Pid, Answers} ->
+                    [?assertMatch(X when X =:= {ok, [alpha]} orelse X =:= class_not_found, A) || A <- Answers]
+            after 30000 -> ?assert(false)
+            end
+        end,
+        Readers
+    ).
 
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
 soak_test_() ->
@@ -348,8 +382,8 @@ postcondition(S, {call, _, class_includes, [H, Sel]}, R) ->
     held(S, H, fun(Sels) -> {ok, lists:member(Sel, Sels)} end, R, row).
 
 %% A class object stands for its class name, not for one process (BT-6432): every read
-%% through it resolves the name and answers for whichever class holds it now, `[]` or
-%% `false` when none does, and never exits. A row reader (`row`) is the same in the
+%% through it resolves the name and answers for whichever class holds it now, or raises
+%% the structured `class_not_found` when none does (BT-6466), and never exits. A row reader (`row`) is the same in the
 %% model; in the nightly form it may also answer from the killed incarnation's row
 %% (`stale`) until the restart replaces it. A `resolve` that raced a removal in a parallel
 %% run holds no class object (`undefined`): there is nothing to read (`unresolved`).
@@ -357,7 +391,11 @@ held(_S, _H, _Answer, unresolved, _Kind) ->
     true;
 held(#{classes := C, stale := St, handles := Hs}, H, Answer, R, Kind) ->
     {H, N, _} = lists:keyfind(H, 1, Hs),
-    Now = [Answer(maps:get(N, C, []))],
+    Now =
+        case maps:find(N, C) of
+            {ok, Sels0} -> [Answer(Sels0)];
+            error -> [class_not_found]
+        end,
     Window =
         case {form(), Kind} of
             {recovery_window, row} -> [Answer(Sels) || Sels <- maps:get(N, St, [])];
@@ -556,19 +594,27 @@ resolve(Name) ->
 
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
 %% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
-%% class is recovered and a gone one answers `[]` / `false`. None exits `noproc`; an exit
+%% class is recovered and a gone one raises `class_not_found`. None exits `noproc`; an exit
 %% fails the case. `allMethods` walks the hierarchy by name too (`all_selectors/2`).
 class_methods(undefined) ->
     unresolved;
 class_methods(Obj) ->
-    {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}.
+    held_read(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj)) end).
 
 class_local_methods(undefined) ->
     unresolved;
 class_local_methods(Obj) ->
-    {ok, lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))}.
+    held_read(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj)) end).
 
 class_includes(undefined, _Sel) ->
     unresolved;
 class_includes(Obj, Sel) ->
-    {ok, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel)}.
+    held_read(fun() -> beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel) end).
+
+%% `{ok, Answer}` or `class_not_found`; any other exit or error fails the case.
+held_read(Read) ->
+    try
+        {ok, Read()}
+    catch
+        error:#{error := #beamtalk_error{kind = class_not_found}} -> class_not_found
+    end.
