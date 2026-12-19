@@ -324,7 +324,11 @@ precondition(_, _) ->
     true.
 
 next_state(S = #{classes := C, stale := St, patched := P}, _R, {call, _, define, [N, Sels]}) ->
-    S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St), patched := maps:remove(N, P)};
+    S#{
+        classes := C#{N => sels_of(N, Sels)},
+        stale := maps:remove(N, St),
+        patched := maps:remove(N, P)
+    };
 next_state(S = #{classes := C, stale := St, patched := P}, _R, {call, _, redefine, [N, Sels]}) ->
     case C of
         #{N := _} ->
@@ -341,7 +345,9 @@ next_state(S = #{classes := C, patched := P}, _R, {call, _, patch, [N, Sel]}) ->
         true -> S#{patched := P#{N => lists:usort([Sel | maps:get(N, P, [])])}};
         false -> S
     end;
-next_state(S = #{classes := C, stale := St, handles := Hs, patched := P}, _R, {call, _, remove, [N]}) ->
+next_state(
+    S = #{classes := C, stale := St, handles := Hs, patched := P}, _R, {call, _, remove, [N]}
+) ->
     S#{
         patched := maps:remove(N, P),
         classes := maps:remove(N, C),
@@ -349,7 +355,9 @@ next_state(S = #{classes := C, stale := St, handles := Hs, patched := P}, _R, {c
         handles := Hs
     };
 next_state(
-    S = #{classes := C, kills := K, stale := St, handles := Hs, patched := P0}, _R, {call, _, kill, [N]}
+    S = #{classes := C, kills := K, stale := St, handles := Hs, patched := P0},
+    _R,
+    {call, _, kill, [N]}
 ) ->
     case C of
         #{N := Before} ->
@@ -409,7 +417,11 @@ postcondition(#{classes := C}, {call, _, resolve, [N]}, R) ->
 postcondition(S, {call, _, send, [N, Sel, _Via]}, R) ->
     sent(S, N, Sel, R);
 postcondition(#{classes := C}, {call, _, patch, [N, Sel]}, R) ->
-    R =:= case patchable(C, N, Sel) of true -> ok; false -> skipped end;
+    R =:=
+        case patchable(C, N, Sel) of
+            true -> ok;
+            false -> skipped
+        end;
 postcondition(S, {call, _, class_methods, [H]}, R) ->
     held(S, H, fun(Sels) -> {ok, Sels} end, R, exact);
 postcondition(S, {call, _, class_local_methods, [H]}, R) ->
@@ -457,7 +469,8 @@ sent(#{classes := C, stale := St, patched := P}, N, Sel, R) ->
                     sent_answer(N, Sels, Sel, Patched)
                  || Sels <- maps:get(N, St, []), Patched <- [false, true]
                 ];
-            settled -> []
+            settled ->
+                []
         end,
     lists:member(R, Now ++ Window).
 
