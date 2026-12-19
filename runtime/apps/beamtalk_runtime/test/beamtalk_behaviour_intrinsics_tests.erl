@@ -1241,6 +1241,52 @@ remove_from_system_windows_test_() ->
             ?assertNot(erlang:module_loaded(Mod)),
             ?assertEqual(1, Removed)
         end),
+        %% 1b. The rerun on the class the define revived holds the removal's mark (BT-6497):
+        %% a caller waiting for the removal is not woken between the two passes. The mark is
+        %% read where each pass starts, before it marks the class itself.
+        ?_test(begin
+            Name = 'BT6497MarkAcrossRerun',
+            Mod = bt6497_mark_across_rerun,
+            make_down_class(Name, Mod),
+            Starts = counters:new(1, []),
+            ok = meck:new(beamtalk_object_class_teardown, [passthrough, no_link]),
+            ok = meck:new(beamtalk_refactor_support, [passthrough, no_link]),
+            try
+                ok = meck:expect(
+                    beamtalk_object_class_teardown, remove_dead_class_registration, fun(N, M, A) ->
+                        Result = meck:passthrough([N, M, A]),
+                        %% Only on the first pass's teardown: the define revives the class.
+                        case counters:get(Starts, 1) of
+                            1 -> _ = start_module_class(N, Mod);
+                            _ -> ok
+                        end,
+                        Result
+                    end
+                ),
+                Self = self(),
+                ok = meck:expect(
+                    beamtalk_refactor_support, capture_class_removal_snapshot, fun(Bin) ->
+                        counters:add(Starts, 1, 1),
+                        Self ! {pass_start, beamtalk_class_removal:in_progress(Name)},
+                        meck:passthrough([Bin])
+                    end
+                ),
+                ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name))
+            after
+                meck:unload([beamtalk_refactor_support, beamtalk_object_class_teardown])
+            end,
+            ?assertEqual(2, counters:get(Starts, 1)),
+            ?assertEqual([false, true], [
+                receive
+                    {pass_start, Marked} -> Marked
+                after 0 -> missing
+                end
+             || _ <- [1, 2]
+            ]),
+            ?assertNot(beamtalk_class_removal:in_progress(Name)),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            ?assertNot(erlang:module_loaded(Mod))
+        end),
         %% 2. The row vanishes after `recover_class/1` answered that the class is down: the
         %% removal raises `class_not_found`, and the teardown that removed it announced once.
         ?_test(begin

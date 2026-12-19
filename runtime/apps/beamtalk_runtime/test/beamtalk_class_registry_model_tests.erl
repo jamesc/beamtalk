@@ -450,7 +450,10 @@ send_waits_for_a_removal_in_flight() ->
     end,
     ok = remove(Name).
 
-%% The removal's teardown of a class whose process is dead, run under its mark.
+%% The removal's teardown of a class whose process is dead, run under its mark. Unlike the
+%% real removal, which tears down silently (`remove_dead_class_registration/3` with `silent`)
+%% and announces only after the module is unloaded, this announces `ClassRemoved` at once
+%% (`remove_dead_class_registration/2`); no test here reads the announcement.
 finish_removal(Name) ->
     case
         beamtalk_object_class_teardown:remove_dead_class_registration(

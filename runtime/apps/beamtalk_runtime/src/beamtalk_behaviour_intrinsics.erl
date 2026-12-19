@@ -1368,7 +1368,12 @@ remove_class_by_name_recorded(ClassName, Author) ->
 -spec remove_from_system_locked(atom(), beamtalk_refactor_support:author()) ->
     non_neg_integer() | undefined.
 remove_from_system_locked(ClassName, Author) ->
-    case beamtalk_class_registry:recover_class(ClassName) of
+    remove_recovered(ClassName, beamtalk_class_registry:recover_class(ClassName), Author).
+
+-spec remove_recovered(atom(), {ok, pid()} | {error, term()}, beamtalk_refactor_support:author()) ->
+    non_neg_integer() | undefined.
+remove_recovered(ClassName, Recovered, Author) ->
+    case Recovered of
         {error, {restart_limit, _, _, _}} ->
             %% The class exists but is not restarted again (BT-6254): it is down, and
             %% removing it is the way out (BT-6480).
@@ -1397,7 +1402,9 @@ to the class monitor from that teardown (BT-6481).
 A define that revives the class meanwhile does not win (a define does not take the class
 edit lock): the removal runs again on the revived class (BT-6493), whether the define
 registered it before the teardown (`{alive, _}`) or after it, before the module was
-unloaded (the check after the unload). The check is the last step before the announcement,
+unloaded (the check after the unload). The rerun holds the first pass's removal mark
+(BT-6497), so a caller waiting for the removal (`beamtalk_class_removal:await/1`) is woken
+once, when the last pass returns. The check is the last step before the announcement,
 so the pass that announces is the one that saw no class. A define whose registration lands
 after that check is not undone: its class process stays. Accepted (BT-6493): the purge
 and the announcement are keyed by name, so that class's derived facts (xref, workspace
@@ -1431,60 +1438,71 @@ remove_class(ClassName, Module, Target, Author) ->
     ok = refuse_if_caller_is_instance(ClassName, ActorPids),
     %% BT-6427: a lazy restart that is part-way through reads this mark and stops itself.
     ok = beamtalk_class_removal:mark(ClassName),
-    Outcome =
-        try
-            %% BT-6485: a lazy restart that checked the mark before it was set has
-            %% registered its name (or failed) before this goes on, so the stop below
-            %% finds it; a later one sees the mark.
-            ok = beamtalk_class_removal:await_restarts(ClassName),
-            %% Stop eager crash recovery for this class before killing its actors.
-            beamtalk_class_monitor:unwatch(ClassName),
-            stop_class_actors(ActorPids),
-            case remove_class_process(ClassName, Module, Target) of
-                {alive, _Pid} ->
-                    retry;
-                gone ->
-                    %% BT-6493: the registration vanished after `recover_class/1` (another
-                    %% teardown removed and announced it): this removal removed nothing,
-                    %% so it is the removal of a class that is not there.
-                    beamtalk_refactor_support:raise_class_not_found(ClassName);
-                _Stopped ->
-                    %% Fully unload the BEAM module: soft_purge removes old-slot code of
-                    %% a prior reload, delete moves current code to the old slot, and a
-                    %% second purge frees it. Actors are stopped, so no process runs old
-                    %% code. BT-3895: a ClassBuilder class has no module behind it, so
-                    %% `delete_module_code/2` accepts "no current code".
-                    ok = ensure_code_step(
-                        ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
-                    ),
-                    ok = delete_module_code(ClassName, Module),
-                    ok = ensure_code_step(
-                        ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)
-                    ),
-                    case beamtalk_class_registry:whereis_class(ClassName) of
-                        Defined when is_pid(Defined) ->
-                            %% BT-6493: a define registered the class after its rows were
-                            %% torn down and before (or while) the module was unloaded; a
-                            %% define does not take the class edit lock. Nothing is
-                            %% announced for this pass: the removal runs again on the
-                            %% defined class (stop, unload) and announces once, last.
-                            retry;
-                        undefined ->
-                            %% Purge every derived registry (xref, protocol registry,
-                            %% compiler cache, workspace class_sources), then notify the
-                            %% workspace and REPL.
-                            ok = announce_removal(Target, ClassName, Module),
-                            beamtalk_refactor_support:log_class_removal(
-                                ClassNameBin, RemovalSnapshot, Author
-                            )
-                    end
-            end
-        after
-            beamtalk_class_removal:unmark(ClassName)
-        end,
-    case Outcome of
-        retry -> remove_from_system_locked(ClassName, Author);
+    try
+        %% BT-6485: a lazy restart that checked the mark before it was set has
+        %% registered its name (or failed) before this goes on, so the stop below
+        %% finds it; a later one sees the mark.
+        ok = beamtalk_class_removal:await_restarts(ClassName),
+        %% Stop eager crash recovery for this class before killing its actors.
+        beamtalk_class_monitor:unwatch(ClassName),
+        stop_class_actors(ActorPids),
+        case remove_class_process(ClassName, Module, Target) of
+            {alive, _Pid} ->
+                retry;
+            gone ->
+                %% BT-6493: the registration vanished after `recover_class/1` (another
+                %% teardown removed and announced it): this removal removed nothing,
+                %% so it is the removal of a class that is not there.
+                beamtalk_refactor_support:raise_class_not_found(ClassName);
+            _Stopped ->
+                %% Fully unload the BEAM module: soft_purge removes old-slot code of
+                %% a prior reload, delete moves current code to the old slot, and a
+                %% second purge frees it. Actors are stopped, so no process runs old
+                %% code. BT-3895: a ClassBuilder class has no module behind it, so
+                %% `delete_module_code/2` accepts "no current code".
+                ok = ensure_code_step(
+                    ClassName, Module, soft_purge_before_delete, code:soft_purge(Module)
+                ),
+                ok = delete_module_code(ClassName, Module),
+                ok = ensure_code_step(
+                    ClassName, Module, soft_purge_after_delete, code:soft_purge(Module)
+                ),
+                case beamtalk_class_registry:whereis_class(ClassName) of
+                    Defined when is_pid(Defined) ->
+                        %% BT-6493: a define registered the class after its rows were
+                        %% torn down and before (or while) the module was unloaded; a
+                        %% define does not take the class edit lock. Nothing is
+                        %% announced for this pass: the removal runs again on the
+                        %% defined class (stop, unload) and announces once, last.
+                        retry;
+                    undefined ->
+                        %% Purge every derived registry (xref, protocol registry,
+                        %% compiler cache, workspace class_sources), then notify the
+                        %% workspace and REPL.
+                        ok = announce_removal(Target, ClassName, Module),
+                        beamtalk_refactor_support:log_class_removal(
+                            ClassNameBin, RemovalSnapshot, Author
+                        )
+                end
+        end
+    of
+        %% BT-6497: the rerun holds this removal's mark, so a waiter
+        %% (`beamtalk_class_removal:await/1`) never sees the class unmarked between passes.
+        retry -> rerun_removal(ClassName, Author);
         Seq -> Seq
+    after
+        beamtalk_class_removal:unmark(ClassName)
+    end.
+
+%% The rerun of a removal on a class a define revived (BT-6493), under the mark the removal
+%% still holds (BT-6497). The mark refuses every restart, this one's too: a revived class that
+%% died since has its dead rows removed as a down class's are. Every other answer is the
+%% first pass's.
+-spec rerun_removal(atom(), beamtalk_refactor_support:author()) -> non_neg_integer() | undefined.
+rerun_removal(ClassName, Author) ->
+    case beamtalk_class_registry:recover_class(ClassName) of
+        {error, {class_being_removed, _}} -> remove_down_class(ClassName, Author);
+        Recovered -> remove_recovered(ClassName, Recovered, Author)
     end.
 
 %% Stop the class gen_server (`terminate/2` removes the ETS entry and pg group) or, for a
