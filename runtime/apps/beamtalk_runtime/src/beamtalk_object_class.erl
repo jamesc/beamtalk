@@ -30,6 +30,9 @@ and are enumerated through the owner of their metadata row
 %% row is published unacknowledged until the starter has `{ok, Pid}` back.
 -define(FIRST_START_KEY, '$first_start').
 
+%% BT-6484: what a first start's class process does right after `init/1` returns.
+-type first_start_continue() :: acknowledge_first_start | watch_first_start.
+
 %% API
 -export([
     start/2,
@@ -242,20 +245,30 @@ do_start(ClassName, ClassInfo, Cleanup) ->
             drop_failed_start_row(Cleanup, ClassName, RowBefore, Failed)
     end.
 
+%% BT-6484: the starter and the class process (`handle_continue/2`) both acknowledge a
+%% first start; the one that flips the mark announces the class, so `ClassLoaded` goes
+%% out once, after readers by name can see the class. When the class process set the
+%% mark (or the row was born acknowledged), it also asked the monitor to watch it. The
+%% starter then waits for that continue to finish, so the class's own `watch/2` reaches
+%% the monitor before `start/2` returns and never lands after a caller's later
+%% `beamtalk_class_monitor:unwatch/1`.
 -spec acknowledge_first_start(boolean(), class_name(), pid()) -> ok.
 acknowledge_first_start(true, ClassName, Pid) ->
-    acknowledge_and_announce(ClassName, Pid);
+    case beamtalk_class_metadata:acknowledge(ClassName, Pid) of
+        acknowledged -> announce_loaded(ClassName);
+        unchanged -> await_continue(Pid)
+    end;
 acknowledge_first_start(false, _ClassName, _Pid) ->
     ok.
 
-%% BT-6484: the starter (`do_start/3`) and the class process (`handle_continue/2`) both
-%% acknowledge a first start; the one call that flips the mark announces the class, so
-%% `ClassLoaded` goes out once, after readers by name can see the class.
--spec acknowledge_and_announce(class_name(), pid()) -> ok.
-acknowledge_and_announce(ClassName, Pid) ->
-    case beamtalk_class_metadata:acknowledge(ClassName, Pid) of
-        acknowledged -> announce_loaded(ClassName);
-        unchanged -> ok
+%% Any call is answered only after `handle_continue/2` has returned. A class that died
+%% meanwhile is the monitor's to handle, as for any watched class.
+-spec await_continue(pid()) -> ok.
+await_continue(Pid) ->
+    try gen_server:call(Pid, class_name) of
+        _ -> ok
+    catch
+        exit:_ -> ok
     end.
 
 %% The row a failed start left behind: its owner is the dead process that published it.
@@ -905,17 +918,40 @@ init({ClassName, ClassInfo}) ->
 %% acknowledges itself in `handle_continue/2`, which runs right after `init/1` returns and
 %% before any message, so the class is visible even when its starter died inside the
 %% start; the starter acknowledges too (`do_start/3`), so the define's answer already
-%% sees it. A restart's row is born acknowledged and is announced here.
+%% sees it. A first start over a surviving row (a crashed or down class's) keeps that
+%% row's mark (`beamtalk_class_metadata:publish/3`): when it is already acknowledged no
+%% one flips it, so the class is announced here, as a restart is. Nothing else can flip
+%% the mark before `init/1` returns, so this check and the flip never both announce.
 -spec init_done(boolean(), #class_state{}) ->
-    {ok, #class_state{}} | {ok, #class_state{}, {continue, acknowledge_first_start}}.
-init_done(true, State) ->
-    {ok, State, {continue, acknowledge_first_start}};
+    {ok, #class_state{}} | {ok, #class_state{}, {continue, first_start_continue()}}.
+init_done(true, #class_state{name = ClassName} = State) ->
+    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+        true ->
+            announce_loaded(ClassName),
+            {ok, State, {continue, watch_first_start}};
+        false ->
+            {ok, State, {continue, acknowledge_first_start}}
+    end;
 init_done(false, #class_state{name = ClassName} = State) ->
     announce_loaded(ClassName),
     {ok, State}.
 
+%% A first start that the class process itself makes visible also asks the monitor to
+%% watch it, as `do_start/3` does once the starter has `{ok, Pid}`: a starter that died
+%% inside the start would otherwise leave a visible class with no eager crash restart.
+%% When the starter set the mark, it watches the class itself. `watch/2` is idempotent
+%% per pid, and the starter waits for this continue (`acknowledge_first_start/3`).
 handle_continue(acknowledge_first_start, #class_state{name = ClassName} = State) ->
-    ok = acknowledge_and_announce(ClassName, self()),
+    case beamtalk_class_metadata:acknowledge(ClassName, self()) of
+        acknowledged ->
+            announce_loaded(ClassName),
+            ok = beamtalk_class_monitor:watch(ClassName, self());
+        unchanged ->
+            ok
+    end,
+    {noreply, State};
+handle_continue(watch_first_start, #class_state{name = ClassName} = State) ->
+    ok = beamtalk_class_monitor:watch(ClassName, self()),
     {noreply, State}.
 
 %% Create the shared registry tables (idempotent).

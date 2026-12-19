@@ -1421,11 +1421,13 @@ start_or_update_updates_unacknowledged_first_start_test_() ->
 %% A first start whose starter dies inside the start still becomes visible (BT-6484): the
 %% class acknowledges itself once its `init/1` has returned (`handle_continue/2`), so the
 %% mark does not depend on the starter living to see `{ok, Pid}`. `ClassLoaded` goes out
-%% once, after the mark, whichever of the two set it.
+%% once, after the mark, whichever of the two set it, and the class process asks the
+%% monitor to watch it, so it keeps its eager crash restart.
 start_or_update_starter_death_still_acknowledges_test_() ->
     {setup, fun setup/0, fun teardown/1, fun() ->
         Name = 'BT6484StarterDies',
         Test = self(),
+        Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
         ok = meck:new(beamtalk_class_publish, [passthrough]),
         try
             ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
@@ -1467,11 +1469,52 @@ start_or_update_starter_death_still_acknowledges_test_() ->
                     beamtalk_class_publish, announce_class_lifecycle, ['ClassLoaded', Name]
                 )
             ),
+            ?assert(watched(First)),
+            ok = beamtalk_class_monitor:unwatch(Name),
             teardown([Name])
         after
-            meck:unload(beamtalk_class_publish)
+            meck:unload(beamtalk_class_publish),
+            beamtalk_test_boot:stop_server(Mon)
         end
     end}.
+
+%% A define over a crashed class's surviving row is a first start whose row is born
+%% acknowledged (it keeps the crashed row's mark, BT-6484): nobody flips the mark, so
+%% `init/1` announces the class itself. `ClassLoaded` goes out exactly once, and the
+%% class is watched.
+start_or_update_over_crashed_row_announces_once_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Name = 'BT6484OverCrashedRow',
+        Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
+        Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+        try
+            {ok, Old} = beamtalk_object_class:start(Name, Info),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            ok = beamtalk_test_proc:kill_and_wait(Old),
+            ?assert(beamtalk_class_metadata:is_acknowledged(Name)),
+            ok = meck:new(beamtalk_class_publish, [passthrough]),
+            {ok, New} = beamtalk_class_builder:start_or_update(Name, Info),
+            ok = beamtalk_test_wait:sync(New),
+            ?assertEqual(New, beamtalk_class_registry:ensure_class(Name)),
+            ?assertEqual(
+                1,
+                meck:num_calls(
+                    beamtalk_class_publish, announce_class_lifecycle, ['ClassLoaded', Name]
+                )
+            ),
+            ?assert(watched(New)),
+            ok = beamtalk_class_monitor:unwatch(Name),
+            teardown([Name])
+        after
+            catch meck:unload(beamtalk_class_publish),
+            beamtalk_test_boot:stop_server(Mon)
+        end
+    end}.
+
+%% Whether the class monitor watches `Pid`.
+watched(Pid) ->
+    {monitored_by, By} = erlang:process_info(Pid, monitored_by),
+    lists:member(whereis(beamtalk_class_monitor), By).
 
 %% A first start that has not returned is not on any superclass chain (BT-6484). B is
 %% defined first, with C as its superclass; C's first start then waits inside `init/1`.

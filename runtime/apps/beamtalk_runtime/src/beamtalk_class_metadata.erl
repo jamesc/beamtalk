@@ -853,9 +853,7 @@ Mark the row of `Name` acknowledged when `Owner` still owns it and it is not yet
 acknowledged (BT-6484). Two callers race to it, and exactly one wins: the starter of a
 first start, once `start/2` has had `{ok, Owner}` back, and the class process itself,
 right after its `init/1` has returned (`handle_continue/2`), so a starter that dies
-inside the start cannot leave the class invisible. A writer that reached the class
-process (`beamtalk_object_class:update_class/2`) calls it too, since the class's
-`init/1` has then returned. One atomic `ets:select_replace/2` on the row's owner, so a
+inside the start cannot leave the class invisible. One atomic `ets:select_replace/2` on the row's owner, so a
 row another process has published since is never marked. The mark is never cleared: a
 restart's row is born acknowledged (`publish/3`).
 
