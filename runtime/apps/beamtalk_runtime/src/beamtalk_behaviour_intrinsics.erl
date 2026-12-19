@@ -1402,9 +1402,13 @@ unloaded (the check after the unload). The check is the last step before the ann
 so the pass that announces is the one that saw no class. A define whose registration lands
 after that check is not undone: its class process stays. Accepted (BT-6493): the purge
 and the announcement are keyed by name, so that class's derived facts (xref, workspace
-class sources) are purged and `ClassRemoved` is announced for it; the next define restores
-the facts. A removal that finds nothing to remove because another teardown removed the
-registration after `recover_class/1` raises `class_not_found` and announces nothing: that
+class sources) are purged and `ClassRemoved` is announced for it, and if the define loaded
+its module before the unload, that module was unloaded under it, so the class answers
+`undef` to a send; the next define restores both. The rerun is not bounded: a define that
+registers the name again on every pass keeps the removal running, as only a person's
+repeated defines can. A removal that finds nothing to remove because another teardown removed the
+registration after `recover_class/1` raises `class_not_found` (though this call has
+already unwatched the class and stopped its instances) and announces nothing: that
 teardown announced `ClassRemoved`, so it is announced once per removed class. That teardown
 does not unload the BEAM module, so a class built from a module (not a module-less
 `ClassBuilder` class, the one the racing teardown serves) can leave it loaded then.
