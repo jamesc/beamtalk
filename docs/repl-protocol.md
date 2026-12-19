@@ -555,7 +555,7 @@ Run BUnit tests for a loaded TestCase subclass, or for the test classes in a fil
 | `propertyCases` | integer ≥ 1 | A case count that overrides every property's own |
 | `propertyReplay` | string | A replay token from a failing property. Runs exactly the one test it names, in it only that property, once; give no `class` or `file` |
 
-A failing property's `error` text names its base seed and ends with `replay: beamtalk test --property-replay "TOKEN"`; the token is what `propertyReplay` takes. A value of the wrong type is an `invalid_argument` error before anything runs.
+A failing property's `error` text names its base seed and ends with `replay: beamtalk test --property-replay "TOKEN"`; the token is what `propertyReplay` takes. The failing test's entry also carries a `property` object (`name`, `case`, `shrunk`, `token`, `shrinkSteps`, `baseSeed`), the same as `beamtalk test --format json` ([CLI machine-readable output](cli-json-output.md)). A value of the wrong type is an `invalid_argument` error before anything runs.
 
 ```json
 {"op": "test", "id": "msg-054", "class": "CounterTest", "propertySeed": 8412093, "propertyCases": 10000}

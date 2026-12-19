@@ -136,10 +136,9 @@ impl PropertyRun {
 
     /// Erlang for the runner node: sets the `beamtalk_stdlib` application env
     /// the runner reads (`beamtalk_test_case:property_options/0`). Ends with a
-    /// separator, so it splices into the eval command.
-    ///
-    /// The token is written as its bytes: whatever the user typed is data, never
-    /// Erlang source.
+    /// separator, so it splices into the eval command. A replay token is not
+    /// here: [`run_expression`](Self::run_expression) hands it to the runner,
+    /// which applies it to that run alone.
     pub fn erlang_fragment(&self) -> String {
         use std::fmt::Write as _;
         let mut out = format!(
@@ -150,13 +149,6 @@ impl PropertyRun {
             let _ = write!(
                 out,
                 "application:set_env(beamtalk_stdlib, property_cases, {cases}), "
-            );
-        }
-        if let Some(token) = &self.replay {
-            let _ = write!(
-                out,
-                "application:set_env(beamtalk_stdlib, property_replay, {}), ",
-                erlang_binary(token)
             );
         }
         if let Some(secs) = self.timeout_cap_secs {
@@ -170,7 +162,8 @@ impl PropertyRun {
     }
 
     /// The Erlang expression that runs the tests: every class of the run, or
-    /// the one test a replay token names.
+    /// the one test a replay token names. The token is written as its bytes:
+    /// whatever the user typed is data, never Erlang source.
     pub fn run_expression(&self, jobs: usize) -> String {
         match &self.replay {
             Some(token) => format!(
@@ -313,16 +306,15 @@ mod tests {
             replay: Some("A>>b#1=\"); halt().".into()),
             ..PropertyRun::default()
         };
-        let fragment = run.erlang_fragment();
-        assert!(!fragment.contains("halt"), "{fragment}");
+        let expression = run.run_expression(0);
+        assert!(!expression.contains("halt"), "{expression}");
         assert!(
-            fragment.contains("<<65,62,62,98,35,49,61,34,41,59,"),
-            "{fragment}"
+            expression.starts_with(
+                "beamtalk_test_runner:run_replay_for_cli(<<65,62,62,98,35,49,61,34,41,59,"
+            ),
+            "{expression}"
         );
-        assert!(
-            run.run_expression(0)
-                .starts_with("beamtalk_test_runner:run_replay_for_cli(<<65,"),
-        );
+        assert!(!run.erlang_fragment().contains("property_replay"));
     }
 
     #[test]

@@ -59,8 +59,9 @@ the_application_env_is_the_run_when_nothing_overrides_it_test() ->
     with_env(
         #{property_seed => 42, property_cases => 10000, property_replay => <<"T>>t#1=p1.AA">>},
         fun() ->
+            %% A replay is never taken from the environment: only a call gives one.
             ?assertEqual(
-                #{seed => 42, cases => 10000, replay => <<"T>>t#1=p1.AA">>},
+                #{seed => 42, cases => 10000, replay => undefined},
                 beamtalk_test_case:property_options()
             )
         end
