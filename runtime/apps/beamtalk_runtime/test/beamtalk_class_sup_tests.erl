@@ -15,22 +15,19 @@ eager crash recovery via `beamtalk_class_monitor`.
 %% Setup/Teardown
 %%====================================================================
 
-setup() ->
-    setup(#{}).
-
 %% In a shared EUnit node an earlier suite may have run
 %% `application:ensure_all_started(beamtalk_runtime)` and left the app
 %% running — then beamtalk_class_sup and beamtalk_class_monitor are already
 %% registered as beamtalk_runtime_sup children. Adopt the running sup
 %% (start_child works the same either way), and swap the app's monitor out
-%% via supervisor:terminate_child so each fixture gets a fresh monitor with
-%% its own budget opts; teardown restores it via supervisor:restart_child.
-setup(MonitorOpts) ->
+%% via supervisor:terminate_child so each fixture gets a fresh monitor;
+%% teardown restores it via supervisor:restart_child.
+setup() ->
     beamtalk_test_boot:registry(),
     {SupKind, SupPid} = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
     SupOwned = SupKind =:= started,
     RestoreMonitor = displace_registered_monitor(),
-    {ok, MonPid} = beamtalk_class_monitor:start_link(MonitorOpts),
+    {ok, MonPid} = beamtalk_class_monitor:start_link(),
     #{sup => SupPid, sup_owned => SupOwned, monitor => MonPid, restore_monitor => RestoreMonitor}.
 
 %% Clear the beamtalk_class_monitor registered name so the fixture can start
@@ -289,47 +286,108 @@ deliberate_stop_test_() ->
         ]
     end}.
 
+%% BT-6481: the name of a restarting class is registered before its `init/1` runs, so a
+%% kill can land on the new process while the monitor's own restart is still starting it.
+%% That process was never watched, so no 'DOWN' brings the monitor back to it: the monitor
+%% must try again, not leave the class dead with restarts left (neither live nor down).
+%% Here the first restart's `init/1` is killed at the same point the registry model kills
+%% it (`register_xref/2`), every time.
+restart_killed_in_init_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(_) ->
+        [
+            {"a restart killed in init/1 is tried again, and the class comes back",
+                fun restart_killed_in_init/0}
+        ]
+    end}.
+
+restart_killed_in_init() ->
+    Name = 'SupTest3236K',
+    {ok, Pid} = beamtalk_object_class:start(Name, minimal_class_info()),
+    Kills = counters:new(1, []),
+    ok = meck:new(beamtalk_class_publish, [passthrough]),
+    try
+        ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+            case N =:= Name andalso counters:get(Kills, 1) =:= 0 of
+                true ->
+                    counters:add(Kills, 1, 1),
+                    exit(self(), kill);
+                false ->
+                    meck:passthrough([N, X])
+            end
+        end),
+        arm_monitor(Pid),
+        beamtalk_test_proc:kill_and_wait(Pid),
+        %% The monitor handles the 'DOWN' in one step, retries included.
+        ?assertEqual(
+            ok,
+            beamtalk_test_wait:until(fun() -> counters:get(Kills, 1) =:= 1 end, 3000)
+        ),
+        ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
+        NewPid = beamtalk_class_registry:whereis_class(Name),
+        ?assert(is_pid(NewPid)),
+        ?assertNotEqual(Pid, NewPid),
+        ?assert(is_process_alive(NewPid)),
+        %% Watched: a crash of the new process is recovered too.
+        ok = beamtalk_test_wait:monitored_by(NewPid, beamtalk_class_monitor)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
+%% The restart limit is `beamtalk_class_restart_limit`'s, the one count every restart
+%% path shares; the monitor keeps none of its own (BT-6481).
 restart_budget_test_() ->
-    {setup, fun() -> setup(#{max_restarts => 1, window_ms => 60000}) end, fun teardown/1, fun(
-        _
-    ) ->
+    {setup, fun setup/0, fun teardown/1, fun(_) ->
         [
             {"crash-looping class is dropped after the budget, others unaffected",
                 {timeout, 30, fun() ->
-                    {ok, PidA} = beamtalk_object_class:start('SupTest3236E', minimal_class_info()),
-                    {ok, PidB} = beamtalk_object_class:start('SupTest3236F', minimal_class_info()),
-                    %% First crash: within budget → eagerly restarted.
-                    arm_monitor(PidA),
-                    beamtalk_test_proc:kill_and_wait(PidA),
-                    ?assertEqual(
-                        ok,
-                        beamtalk_test_wait:until(fun() ->
-                            case beamtalk_class_registry:whereis_class('SupTest3236E') of
-                                undefined -> false;
-                                P -> P =/= PidA
-                            end
-                        end)
-                    ),
-                    Pid2 = beamtalk_class_registry:whereis_class('SupTest3236E'),
-                    %% Second crash inside the window: budget exhausted → stays down.
-                    arm_monitor(Pid2),
-                    beamtalk_test_proc:kill_and_wait(Pid2),
-                    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('SupTest3236E')),
-                    %% The budget is per class: an unrelated class still restarts.
-                    arm_monitor(PidB),
-                    beamtalk_test_proc:kill_and_wait(PidB),
-                    ?assertEqual(
-                        ok,
-                        beamtalk_test_wait:until(fun() ->
-                            case beamtalk_class_registry:whereis_class('SupTest3236F') of
-                                undefined -> false;
-                                P -> P =/= PidB
-                            end
-                        end)
+                    beamtalk_test_boot:with_app_env(
+                        beamtalk_runtime,
+                        class_restart_limit,
+                        #{max => 1, window_ms => 60000},
+                        fun restart_budget/0
                     )
                 end}}
         ]
     end}.
+
+restart_budget() ->
+    {ok, PidA} = beamtalk_object_class:start('SupTest3236E', minimal_class_info()),
+    {ok, PidB} = beamtalk_object_class:start('SupTest3236F', minimal_class_info()),
+    %% First crash: within budget → eagerly restarted.
+    arm_monitor(PidA),
+    beamtalk_test_proc:kill_and_wait(PidA),
+    ?assertEqual(
+        ok,
+        beamtalk_test_wait:until(fun() ->
+            case beamtalk_class_registry:whereis_class('SupTest3236E') of
+                undefined -> false;
+                P -> P =/= PidA
+            end
+        end)
+    ),
+    Pid2 = beamtalk_class_registry:whereis_class('SupTest3236E'),
+    %% Second crash inside the window: budget exhausted → stays down.
+    arm_monitor(Pid2),
+    beamtalk_test_proc:kill_and_wait(Pid2),
+    ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class('SupTest3236E')),
+    %% Down: the monitor gave up exactly where the shared limit says so.
+    ?assertMatch(
+        {error, {restart_limit, 'SupTest3236E', 1, 60000}},
+        beamtalk_class_restart_limit:check('SupTest3236E')
+    ),
+    %% The budget is per class: an unrelated class still restarts.
+    arm_monitor(PidB),
+    beamtalk_test_proc:kill_and_wait(PidB),
+    ?assertEqual(
+        ok,
+        beamtalk_test_wait:until(fun() ->
+            case beamtalk_class_registry:whereis_class('SupTest3236F') of
+                undefined -> false;
+                P -> P =/= PidB
+            end
+        end)
+    ).
 
 fallback_without_sup_test_() ->
     {setup,

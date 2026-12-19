@@ -135,8 +135,8 @@ remove_claimed_dead_class(ClassName, Module, Owner) ->
 %% The shared restart history `check/1` reads (BT-6470). Never a call to the class monitor
 %% from here: the monitor reaches this teardown from its own restart of a module-less class,
 %% and another caller can reach it while the monitor is part-way through that restart, so a
-%% call would wait on the monitor while it waits on the caller. The monitor's own history is
-%% dropped by `beamtalk_class_monitor:unwatch/1`, which every removal runs first.
+%% call would wait on the monitor while it waits on the caller. The monitor keeps no restart
+%% history of its own (BT-6481), so this one is the whole budget.
 -spec forget_restart_budget(beamtalk_object_class:class_name()) -> ok.
 forget_restart_budget(ClassName) ->
     beamtalk_class_restart_limit:forget(ClassName).
