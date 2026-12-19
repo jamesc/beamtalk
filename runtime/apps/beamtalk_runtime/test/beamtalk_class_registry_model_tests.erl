@@ -1100,7 +1100,14 @@ class_fun(Name, Sels) ->
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
 %% `define`, `redefine`, `kill`, `remove`.
--define(LOCK_ORDER, [send_gone, patch_write, define_down, remove_down]).
+%%
+%% EXCLUDED, a runtime bug (BT-6492): an `update_class/2` (`define` of a class that is there,
+%% `redefine`, `define_killed`) of a class that a `rename` is moving, on either name. In the
+%% window between the rename's unregister and register the update answers
+%% `class_unavailable ... unregistered_alive`. Lock `rename_update`, taken on both names of a
+%% `rename` (in name order) and on the name of those three: `rename`, `define`, `redefine`,
+%% `define_killed`.
+-define(LOCK_ORDER, [send_gone, patch_write, define_down, remove_down, rename_update]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1148,7 +1155,9 @@ locked(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [patch_write, define_down], fun() -> define(Name, Sels, retry) end).
+    excluding(Name, [patch_write, define_down, rename_update], fun() ->
+        define(Name, Sels, retry)
+    end).
 
 %% `define_killed`: a define of which every start is killed after it published its row (the
 %% hook in `setup/1`; `start_or_update/2` retries once, so two kills). On a name that is not
@@ -1158,7 +1167,7 @@ define(Name, Sels) ->
 %% nothing is started, so nothing is killed.
 define_killed(Name, Sels) ->
     exclusive(Name, fun() ->
-        locked(Name, [define_down], fun() ->
+        locked(Name, [define_down, rename_update], fun() ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
             skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
@@ -1258,7 +1267,7 @@ define(Name, Sels, Again) ->
     end.
 
 redefine(Name, Sels) ->
-    excluding(Name, [patch_write], fun() -> redefine_class(Name, Sels) end).
+    excluding(Name, [patch_write, rename_update], fun() -> redefine_class(Name, Sels) end).
 
 redefine_class(Name, Sels) ->
     case update(Name, info(Name, Sels)) of
@@ -1294,20 +1303,26 @@ update(Name, Info) ->
 %% names are shared for the command, so an armed `define_killed` waits for it. An answer that
 %% says the rename found no class, or no free target, has had no effect.
 rename(Old, New) ->
+    [Low, High] = lists:sort([Old, New]),
     shared(Old, fun() ->
         shared(New, fun() ->
-            try beamtalk_object_class:rename(Old, New) of
-                {ok, _Pid} -> ok;
-                {error, {class_not_found, Old}} -> not_renamed;
-                {error, {already_registered, New}} -> not_renamed;
-                Other -> {rename, Other}
-            catch
-                %% The class died between the look-up and the call: a kill came first.
-                exit:{noproc, _} -> not_renamed;
-                exit:{{shutdown, _}, _} -> not_renamed
-            end
+            locked(Low, [rename_update], fun() ->
+                locked(High, [rename_update], fun() -> rename_class(Old, New) end)
+            end)
         end)
     end).
+
+rename_class(Old, New) ->
+    try beamtalk_object_class:rename(Old, New) of
+        {ok, _Pid} -> ok;
+        {error, {class_not_found, Old}} -> not_renamed;
+        {error, {already_registered, New}} -> not_renamed;
+        Other -> {rename, Other}
+    catch
+        %% The class died between the look-up and the call: a kill came first.
+        exit:{noproc, _} -> not_renamed;
+        exit:{{shutdown, _}, _} -> not_renamed
+    end.
 
 remove(Name) ->
     excluding(Name, [send_gone, patch_write, remove_down], fun() -> remove_class(Name) end).
