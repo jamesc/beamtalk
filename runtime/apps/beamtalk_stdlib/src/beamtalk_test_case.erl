@@ -33,6 +33,14 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% The property context the runner gives a test process (ADR 0163 decision 3):
 %% `{RunnerPid, Ref}`, the same pair the runner uses for the result.
 -define(PD_PROPERTY_CTX, beamtalk_property_ctx).
+%% The property options of the run this process belongs to (ADR 0163 decision
+%% 3, BT-6454): `#{seed, cases, replay}`. The runner copies its own into each
+%% test process it starts; with none, the application env of `beamtalk_stdlib`
+%% (`property_seed`, `property_cases`, `property_replay`) is the run's.
+-define(PD_PROPERTY_OPTIONS, beamtalk_property_options).
+%% What a property that failed on its own (not at the runner's deadline) leaves
+%% for the runner: the `property` object of the test's `fail` entry (BT-6454).
+-define(PD_PROPERTY_FAILURE, beamtalk_property_failure).
 %% When the last `property_shrunk` message went out (monotonic ms): at most one
 %% per `?SHRUNK_MESSAGE_INTERVAL_MS`.
 -define(PD_SHRUNK_SENT_AT, beamtalk_property_shrunk_sent_at).
@@ -99,7 +107,9 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     resolve_class_setting/4,
     timeout_message/3,
     property_announce/3,
-    property_progress/1
+    property_progress/1,
+    property_options/0,
+    with_property_options/2
 ]).
 
 %% FFI shims for (Erlang beamtalk_test_case) dispatch
@@ -115,6 +125,7 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 -ifdef(TEST).
 %% Exported for testing stack trace formatting
 -export([
+    replay_token_target/3,
     format_stacktrace/1,
     stack_frames/1,
     failure_stacktrace/3,
@@ -251,7 +262,7 @@ skip(Reason) ->
 Execute tests from class-side dispatch.
 
 Called from beamtalk_object_class handle_call via spawned process.
-Receives Selector (runAll | 'run:'), Args, ClassName, Module, and
+Receives Selector (runAll | 'run:' | 'run:replay:'), Args, ClassName, Module, and
 FlatMethods directly from gen_server state — no gen_server calls needed.
 This is the only `TestCase runAll` / `run:` implementation: class dispatch
 intercepts both selectors (`test_spawn`) and never enters their `.bt` bodies.
@@ -274,6 +285,41 @@ execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
             );
         true ->
             format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+    end;
+execute_tests('run:replay:', [TestMethodName, Token0], ClassName, Module, FlatMethods) ->
+    Token = beamtalk_text:to_binary(Token0),
+    case maps:is_key(TestMethodName, FlatMethods) of
+        false ->
+            beamtalk_error:chars_to_binary(
+                io_lib:format("Method '~ts' not found in ~ts", [TestMethodName, ClassName])
+            );
+        true ->
+            case replay_token_target(Token, ClassName, TestMethodName) of
+                ok ->
+                    with_property_options(#{replay => Token}, fun() ->
+                        format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+                    end);
+                {error, Message} ->
+                    Message
+            end
+    end.
+
+%% A token names the test it was made in; `run:replay:` runs that test only.
+-spec replay_token_target(binary(), atom(), atom()) -> ok | {error, binary()}.
+replay_token_target(Token, ClassName, TestMethodName) ->
+    Want = {atom_to_binary(ClassName, utf8), atom_to_binary(TestMethodName, utf8)},
+    case beamtalk_property:decode_token(Token) of
+        {ok, {Class, Selector, _K}, _Choices} when {Class, Selector} =:= Want ->
+            ok;
+        {ok, {Class, Selector, _K}, _Choices} ->
+            {error,
+                iolist_to_binary(
+                    io_lib:format("The replay token is for ~ts>>~ts, not ~ts>>~ts", [
+                        Class, Selector, element(1, Want), element(2, Want)
+                    ])
+                )};
+        {error, Reason} ->
+            {error, iolist_to_binary(io_lib:format("Invalid property replay token: ~tp", [Reason]))}
     end.
 
 -spec format_run({[timed_result()], float()}) -> binary().
@@ -998,11 +1044,7 @@ Creates fresh instance, runs lifecycle, returns pass/fail.
 tearDown always runs, even if the test fails, except when the test is
 stopped by its timeout (the process is killed).
 """.
--spec run_test_method(atom(), atom(), atom(), map()) ->
-    {pass, atom()}
-    | {fail, atom(), binary()}
-    | {fail, atom(), binary(), [map()]}
-    | {skip, atom(), binary()}.
+-spec run_test_method(atom(), atom(), atom(), map()) -> test_outcome().
 run_test_method(ClassName, Module, MethodName, FlatMethods) ->
     run_test_method(ClassName, Module, MethodName, FlatMethods, nil).
 
@@ -1065,6 +1107,7 @@ run_test_method_limited(
 ) ->
     Parent = self(),
     ResultRef = make_ref(),
+    PropertyOptions = property_options(),
     Start = erlang:monotonic_time(millisecond),
     %% The test process starts its own watcher before any user code, so there
     %% is no gap in which a killed caller leaves the test running (BT-5189).
@@ -1075,6 +1118,7 @@ run_test_method_limited(
         %% The property context (ADR 0163 decision 3): where a property sends
         %% its progress, and the reference that names this run.
         put(?PD_PROPERTY_CTX, {Parent, ResultRef}),
+        put(?PD_PROPERTY_OPTIONS, PropertyOptions),
         Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
     end),
     Wait = #{
@@ -1245,7 +1289,7 @@ property_name_text({Class, Selector, K}) ->
 property_info(#{property := undefined}) ->
     #{};
 property_info(#{property := #{name := Name} = Property, last := Last}) ->
-    Seed = application:get_env(beamtalk_stdlib, property_seed, 0),
+    #{seed := Seed} = property_options(),
     Base = #{
         name => iolist_to_binary(property_name_text(Name)),
         baseSeed => Seed,
@@ -1411,11 +1455,7 @@ timeout_message(ClassName, MethodName, LimitMs) ->
     #beamtalk_error{message = Message} = beamtalk_error:with_message(Err0, Msg),
     beamtalk_text:to_binary(Message).
 
--spec run_test_method_body(atom(), atom(), map(), term()) ->
-    {pass, atom()}
-    | {fail, atom(), binary()}
-    | {fail, atom(), binary(), [map()]}
-    | {skip, atom(), binary()}.
+-spec run_test_method_body(atom(), atom(), map(), term()) -> test_outcome().
 run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
     try
         Instance = Module:new(),
@@ -1495,7 +1535,7 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
                         ok
                 end
             end,
-        TestResult
+        attach_property_failure(TestResult)
     catch
         %% skip: called from setUp — propagate as skip, not failure
         throw:{bunit_skip, SetupSkipReason} ->
@@ -1519,6 +1559,18 @@ run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture) ->
             SetupMsg = <<"setUp failed: ", Inner/binary>>,
             {fail, MethodName, SetupMsg}
     end.
+
+%% A property that failed left its `property` object for the test's `fail`
+%% entry; any other outcome drops it.
+-spec attach_property_failure(test_outcome()) -> test_outcome().
+attach_property_failure({fail, Name, Message, Frames}) ->
+    case erase(?PD_PROPERTY_FAILURE) of
+        Info when is_map(Info) -> {fail, Name, Message, Frames, Info};
+        undefined -> {fail, Name, Message, Frames}
+    end;
+attach_property_failure(Outcome) ->
+    erase(?PD_PROPERTY_FAILURE),
+    Outcome.
 
 -doc "Check the FlatMethods map for setUp/tearDown methods.".
 -spec check_lifecycle_methods(atom(), map()) -> {boolean(), boolean()}.
@@ -1798,12 +1850,40 @@ run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
     Ensure =:= nil orelse is_function(Ensure, 1) orelse arity_error(Selector, 1, Ensure),
     TestSelector = test_selector(Selector),
     K = next_property_ordinal(),
-    Cases = class_setting(ClassName, propertyCases, TestSelector, ?DEFAULT_PROPERTY_CASES),
     LimitMs = class_setting(
         ClassName, propertyCaseLimits, TestSelector, ?DEFAULT_PROPERTY_CASE_LIMIT_MS
     ),
-    BaseSeed = application:get_env(beamtalk_stdlib, property_seed, 0),
+    PropertyOptions = property_options(),
     Name = {atom_to_binary(ClassName, utf8), atom_to_binary(TestSelector, utf8), K},
+    %% A new property starts its shrunk-message throttle afresh.
+    erase(?PD_SHRUNK_SENT_AT),
+    case maps:get(replay, PropertyOptions) of
+        undefined ->
+            %% `--property-cases` overrides every property's own count.
+            Cases =
+                case maps:get(cases, PropertyOptions) of
+                    undefined ->
+                        class_setting(
+                            ClassName, propertyCases, TestSelector, ?DEFAULT_PROPERTY_CASES
+                        );
+                    Override ->
+                        Override
+                end,
+            run_property_cases(
+                Generator,
+                Check,
+                Arity,
+                Ensure,
+                Name,
+                maps:get(seed, PropertyOptions),
+                Cases,
+                LimitMs
+            );
+        Token ->
+            replay_property(Token, Name, Generator, Check, Arity, Ensure, LimitMs)
+    end.
+
+run_property_cases(Generator, Check, Arity, Ensure, Name, BaseSeed, Cases, LimitMs) ->
     Opts0 = #{
         name => Name,
         base_seed => BaseSeed,
@@ -1826,6 +1906,101 @@ run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
     property_result(
         beamtalk_property:check(Generator, Check, Opts), Name, Cases, BaseSeed, LimitMs, Arity
     ).
+
+-doc """
+The property options of the run this process belongs to: `seed` (the base
+seed, default 0), `cases` (a count that overrides every property's own, or
+`undefined`) and `replay` (a replay token, or `undefined`). A runner or test
+process answers the options it was given (`with_property_options/2`); with
+none, the application env of `beamtalk_stdlib` is the run's, which is how
+`beamtalk test` passes `--property-seed`, `--property-cases` and
+`--property-replay` (ADR 0163 decision 3).
+""".
+-spec property_options() -> #{seed := non_neg_integer(), cases := term(), replay := term()}.
+property_options() ->
+    case get(?PD_PROPERTY_OPTIONS) of
+        Options when is_map(Options) ->
+            Options;
+        _ ->
+            #{
+                seed => application:get_env(beamtalk_stdlib, property_seed, 0),
+                cases => application:get_env(beamtalk_stdlib, property_cases, undefined),
+                replay => application:get_env(beamtalk_stdlib, property_replay, undefined)
+            }
+    end.
+
+-doc """
+Run `Fun` with `Overrides` (any of `seed`, `cases`, `replay`) laid over the
+property options of this process, and restore them afterwards. The tests it
+starts inherit them. This is how the `test` op and `run:replay:` pass options
+per call, without touching the application env that other runs share.
+""".
+-spec with_property_options(map(), fun(() -> Result)) -> Result.
+with_property_options(Overrides, Fun) ->
+    Previous = get(?PD_PROPERTY_OPTIONS),
+    put(?PD_PROPERTY_OPTIONS, maps:merge(property_options(), Overrides)),
+    try
+        Fun()
+    after
+        case Previous of
+            undefined -> erase(?PD_PROPERTY_OPTIONS);
+            _ -> put(?PD_PROPERTY_OPTIONS, Previous)
+        end
+    end.
+
+%% Replay mode (`--property-replay`, `run:replay:`): the one property the token
+%% names runs once, on the token's recorded choices; every other `forAll:` of
+%% the test is skipped. A case that no longer fails passes.
+replay_property(Token, Name, Generator, Check, Arity, Ensure, LimitMs) ->
+    case beamtalk_property:decode_token(Token) of
+        {ok, Name, Choices} ->
+            replay_case(Token, Name, Choices, Generator, Check, Arity, Ensure, LimitMs);
+        {ok, _OtherProperty, _} ->
+            nil;
+        {error, Reason} ->
+            fail(
+                iolist_to_binary(
+                    io_lib:format("invalid property replay token ~ts: ~tp", [Token, Reason])
+                )
+            )
+    end.
+
+replay_case(Token, Name, Choices, Generator, Check, Arity, Ensure, LimitMs) ->
+    Source = beamtalk_property:replay_source(Choices),
+    Evaluation = beamtalk_property:evaluate_isolated(Generator, Check, Source, LimitMs),
+    case {Ensure, maps:get(has_value, Evaluation, true)} of
+        {nil, _} -> ok;
+        {_, false} -> ok;
+        {_, true} -> Ensure(maps:get(value, Evaluation))
+    end,
+    case Evaluation of
+        #{outcome := {fail, Failure}} ->
+            %% The same `property` object a failing run reports: the case is the
+            %% token's, which carries no case number.
+            put(?PD_PROPERTY_FAILURE, #{
+                property => #{
+                    name => iolist_to_binary(property_name_text(Name)),
+                    baseSeed => maps:get(seed, property_options()),
+                    'case' => null,
+                    shrunk => false,
+                    shrinkSteps => 0,
+                    token => Token
+                }
+            }),
+            fail(
+                iolist_to_binary([
+                    "property replayed: the case fails again\n    ",
+                    shrunk_value_text(Evaluation, Arity),
+                    "\n  failure: ",
+                    failure_text(Failure, LimitMs),
+                    "\n  replay: beamtalk test --property-replay \"",
+                    Token,
+                    "\""
+                ])
+            );
+        _ ->
+            nil
+    end.
 
 %% The engine's events as the runner's progress messages (decision 3). A case
 %% that is still unfinished has no replay token: its choices are not known
@@ -1882,7 +2057,7 @@ property_result(
             )
         )
     );
-property_result(#{result := failed} = Result, _Name, Cases, Seed, LimitMs, Arity) ->
+property_result(#{result := failed} = Result, Name, Cases, Seed, LimitMs, Arity) ->
     #{failing_case := Case, shrunk := Shrunk, shrink := Shrink, token := Token} = Result,
     Steps = maps:get(steps, Shrink),
     Header =
@@ -1901,6 +2076,20 @@ property_result(#{result := failed} = Result, _Name, Cases, Seed, LimitMs, Arity
         end,
     #{outcome := {fail, Failure}} = Shrunk,
     Value = shrunk_value_text(Shrunk, Arity),
+    put(?PD_PROPERTY_FAILURE, #{
+        property => #{
+            name => iolist_to_binary(property_name_text(Name)),
+            baseSeed => Seed,
+            'case' => Case,
+            shrunk => Steps > 0,
+            shrinkSteps => Steps,
+            token =>
+                case Failure of
+                    #{phase := generate} -> null;
+                    _ -> Token
+                end
+        }
+    }),
     Replay =
         case Failure of
             #{phase := generate} ->

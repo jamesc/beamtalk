@@ -85,6 +85,22 @@ Value subclass: TestCase
     // never entered.
     self error: "TestCase run: " ++ testName printString ++ " is answered by class dispatch"
 
+  /// Replay one property failure and print a summary: run the named test method,
+  /// and in it only the property the replay token names, once, on the token's
+  /// recorded case. A token is printed by a failing property
+  /// (`beamtalk test --property-replay` takes the same text). Answers like
+  /// `run:`; a case that no longer fails passes.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AQ"
+  /// ```
+  class run: testName :: Symbol replay: token :: String -> String =>
+    // Class dispatch intercepts `run:replay:` and runs the test in a separate
+    // process, as for `run:`; this body is never entered.
+    self error: "TestCase run: " ++ testName printString ++ " replay: " ++ token printString
+      ++ " is answered by class dispatch"
+
   /// Whether this test class must run serially (not concurrently).
   ///
   /// Override to return `true` in test classes that touch global state

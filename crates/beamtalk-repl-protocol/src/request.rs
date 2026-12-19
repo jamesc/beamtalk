@@ -165,6 +165,19 @@ pub struct Author<'a> {
     pub kind: AuthorKind,
 }
 
+/// The property options of a test run (ADR 0163 decision 3): `beamtalk test`'s
+/// `--property-seed`, `--property-cases` and `--property-replay`, and the
+/// `test` op's `propertySeed`, `propertyCases` and `propertyReplay`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PropertyOptions {
+    /// The base seed (default 0 when unset).
+    pub seed: Option<u64>,
+    /// A case count that overrides every property's own.
+    pub cases: Option<u64>,
+    /// A replay token: run the one case it names, and no other test.
+    pub replay: Option<String>,
+}
+
 impl RequestBuilder {
     // --- Core operations ---
 
@@ -658,6 +671,27 @@ impl RequestBuilder {
     #[must_use]
     pub fn profiled(mut request: serde_json::Value) -> serde_json::Value {
         request["profile"] = serde_json::Value::Bool(true);
+        request
+    }
+
+    /// Add the property options (ADR 0163 decision 3) to a `test` / `test-all`
+    /// request: `propertySeed`, `propertyCases` and `propertyReplay`, each only
+    /// when set. A request without them runs the defaults (base seed 0, each
+    /// property's own case count).
+    #[must_use]
+    pub fn with_property_options(
+        mut request: serde_json::Value,
+        options: &PropertyOptions,
+    ) -> serde_json::Value {
+        if let Some(seed) = options.seed {
+            request["propertySeed"] = serde_json::json!(seed);
+        }
+        if let Some(cases) = options.cases {
+            request["propertyCases"] = serde_json::json!(cases);
+        }
+        if let Some(token) = &options.replay {
+            request["propertyReplay"] = serde_json::Value::String(token.clone());
+        }
         request
     }
 
@@ -1450,6 +1484,31 @@ mod tests {
         assert_eq!(req["top"], 3);
     }
 
+    /// ADR 0163 decision 3: the property options ride on a `test` request under
+    /// the names the op table lists, and only when set.
+    #[test]
+    fn property_options_are_added_to_a_test_request_only_when_set() {
+        let plain = RequestBuilder::with_property_options(
+            RequestBuilder::test_class("CounterTest"),
+            &PropertyOptions::default(),
+        );
+        for key in ["propertySeed", "propertyCases", "propertyReplay"] {
+            assert!(plain.get(key).is_none(), "{key} must be absent: {plain}");
+        }
+        let all = RequestBuilder::with_property_options(
+            RequestBuilder::test_all(),
+            &PropertyOptions {
+                seed: Some(8_412_093),
+                cases: Some(10_000),
+                replay: Some("T>>t#1=p1.AQ".to_string()),
+            },
+        );
+        assert_eq!(all["op"], "test-all");
+        assert_eq!(all["propertySeed"], 8_412_093);
+        assert_eq!(all["propertyCases"], 10_000);
+        assert_eq!(all["propertyReplay"], "T>>t#1=p1.AQ");
+    }
+
     #[test]
     fn profiled_marks_a_test_request() {
         let req = RequestBuilder::profiled(RequestBuilder::test_all());
@@ -1630,6 +1689,14 @@ mod tests {
             RequestBuilder::test_all(),
             RequestBuilder::profiled(RequestBuilder::test_all()),
             RequestBuilder::profiled(RequestBuilder::test_class("C")),
+            RequestBuilder::with_property_options(
+                RequestBuilder::test_all(),
+                &PropertyOptions {
+                    seed: Some(7),
+                    cases: Some(50),
+                    replay: None,
+                },
+            ),
             RequestBuilder::profile("c", Some(1)),
             RequestBuilder::erlang_help("m", Some("f")),
             RequestBuilder::describe(),

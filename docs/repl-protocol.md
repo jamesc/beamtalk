@@ -547,6 +547,21 @@ Run BUnit tests for a loaded TestCase subclass, or for the test classes in a fil
 {"op": "test", "id": "msg-051", "file": "test/counter_test.bt"}
 ```
 
+**Property options (ADR 0163).** `test` and `test-all` take three optional parameters, the `--property-seed`, `--property-cases` and `--property-replay` of `beamtalk test`. They apply to that request alone:
+
+| Parameter | Type | Meaning |
+|---|---|---|
+| `propertySeed` | integer ≥ 0 | The base seed of the run's property tests. Default 0 |
+| `propertyCases` | integer ≥ 1 | A case count that overrides every property's own |
+| `propertyReplay` | string | A replay token from a failing property. Runs exactly the one test it names, in it only that property, once; give no `class` or `file` |
+
+A failing property's `error` text names its base seed and ends with `replay: beamtalk test --property-replay "TOKEN"`; the token is what `propertyReplay` takes. A value of the wrong type is an `invalid_argument` error before anything runs.
+
+```json
+{"op": "test", "id": "msg-054", "class": "CounterTest", "propertySeed": 8412093, "propertyCases": 10000}
+{"op": "test", "id": "msg-055", "propertyReplay": "CounterTest>>testRoundTrip#1=p1.AAoA"}
+```
+
 **Response (all pass):**
 ```json
 {

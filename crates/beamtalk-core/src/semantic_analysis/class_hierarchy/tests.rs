@@ -2694,7 +2694,7 @@ fn process_bound_selectors_are_never_direct_call_eligible() {
     // keeps its routing, so none is direct-call eligible even when the class
     // defines it.
     let bound = ClassInfo::process_bound_class_selectors();
-    assert_eq!(bound.len(), 13);
+    assert_eq!(bound.len(), 14);
     let methods: String = bound
         .iter()
         .map(|sel| {

@@ -107,3 +107,52 @@ TestCase subclass: PropertyTestCaseTest
 
   testTwoPropertiesHaveDifferentTokens =>
     self assert: ((self run: #testTwoPropertiesHaveDifferentTokens) includesSubstring: "1 passed")
+
+  // BT-6454 (ADR 0163 decision 3): `run:replay:` replays a failure from its token.
+
+  // The replay token a failing property prints: `--property-replay "TOKEN"`.
+  tokenOf: summary =>
+    ((summary splitOn: "--property-replay """) last splitOn: """") first
+
+  testReplayReproducesTheFailureFromItsToken =>
+    token := self tokenOf: (self run: #testAnswersFalse)
+    summary := Bt6452PropertyFixture run: #testAnswersFalse replay: token
+    self assert: (summary includesSubstring: "1 failed")
+    self assert: (summary includesSubstring: "property replayed: the case fails again")
+    self assert: (summary includesSubstring: "failure: the block answered false")
+    self assert: (summary includesSubstring: "\n    10\n")
+    self assert: (summary includesSubstring: token)
+
+  testReplayOfAPassingCasePasses =>
+    summary := Bt6452PropertyFixture
+      run: #testAnswersFalse
+      replay: "Bt6452PropertyFixture>>testAnswersFalse#1=p1.AA"
+    self assert: (summary includesSubstring: "1 passed")
+    self deny: (summary includesSubstring: "failed")
+
+  testReplayRunsOnlyThePropertyTheTokenNames =>
+    // `testTwoArguments` has one property; a token for another test's
+    // property number 2 leaves its property 1 skipped, so the test passes.
+    summary := Bt6452PropertyFixture
+      run: #testTwoArguments
+      replay: "Bt6452PropertyFixture>>testTwoArguments#2=p1.AA"
+    self assert: (summary includesSubstring: "1 passed")
+
+  testReplayTokenForAnotherTestIsRefused =>
+    token := self tokenOf: (self run: #testAnswersFalse)
+    summary := Bt6452PropertyFixture run: #testRaises replay: token
+    self assert: (summary
+      includesSubstring: "The replay token is for Bt6452PropertyFixture>>testAnswersFalse"
+    )
+    self assert: (summary includesSubstring: "not Bt6452PropertyFixture>>testRaises")
+
+  testReplayWithAMalformedTokenIsRefused =>
+    summary := Bt6452PropertyFixture run: #testAnswersFalse replay: "not a token"
+    self assert: (summary includesSubstring: "Invalid property replay token")
+
+  // A replay needs the test to exist, as `run:` does.
+  testReplayOfAMissingTestIsRefused =>
+    summary := Bt6452PropertyFixture
+      run: #testNoSuchTest
+      replay: "Bt6452PropertyFixture>>testNoSuchTest#1=p1.AA"
+    self assert: (summary includesSubstring: "not found")

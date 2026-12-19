@@ -150,6 +150,24 @@ pub struct TestParams {
     )]
     #[serde(default)]
     pub profile: bool,
+    /// The base seed of the run's properties (ADR 0163).
+    #[schemars(
+        description = "Optional base seed (a non-negative integer) for property tests (forAll:check:). Default 0, which is what a pull request runs. The seed a failing property reports is its 'baseSeed'."
+    )]
+    #[serde(rename = "propertySeed", alias = "property_seed")]
+    pub property_seed: Option<u64>,
+    /// A case count that overrides every property's own.
+    #[schemars(
+        description = "Optional number of cases to run for every property test, overriding each property's own count. Use it for a soak."
+    )]
+    #[serde(rename = "propertyCases", alias = "property_cases")]
+    pub property_cases: Option<u64>,
+    /// A replay token from a failing property.
+    #[schemars(
+        description = "Optional replay token from a failing property (its 'token'). Runs exactly the one case it names, once, and no other test; give no class or file."
+    )]
+    #[serde(rename = "propertyReplay", alias = "property_replay")]
+    pub property_replay: Option<String>,
 }
 
 /// Parameters for the `unload` MCP tool.

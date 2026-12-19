@@ -14,6 +14,14 @@ new() ->
 
 dispatch(testPass, [], _Instance) ->
     nil;
+%% BT-6454: fails with the property options the test process was given.
+dispatch(testReportsPropertyOptions, [], _Instance) ->
+    #{seed := Seed, cases := Cases, replay := Replay} = beamtalk_test_case:property_options(),
+    error(#beamtalk_error{
+        kind = assertion_failed,
+        class = 'TestCase',
+        message = iolist_to_binary(io_lib:format("~p ~p ~p", [Seed, Cases, Replay]))
+    });
 dispatch(testError, [], _Instance) ->
     error(raw_error_reason);
 dispatch(testThrow, [], _Instance) ->

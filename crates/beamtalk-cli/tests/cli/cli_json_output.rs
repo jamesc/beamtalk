@@ -290,6 +290,186 @@ fn test_json_failure_exits_1_with_message() {
     assert!(class["tests"][0]["frames"].is_array());
 }
 
+/// A project with one property test that fails from 10 upward, and one that
+/// always fails (to read the case count out of its message).
+fn add_property_tests(dir: &std::path::Path) {
+    std::fs::write(
+        dir.join("test/PropTest.bt"),
+        "TestCase subclass: PropTest\n\n  \
+         testBelowTen => self forAll: Gen integer check: [:n | n < 10]\n",
+    )
+    .unwrap();
+}
+
+/// The `property` object of the one failing test of `PropTest`.
+fn property_of_failure(json: &Value) -> Value {
+    let class = json["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "PropTest")
+        .unwrap_or_else(|| panic!("no PropTest in {json}"));
+    let test = &class["tests"][0];
+    assert_eq!(test["status"], "failed", "{json}");
+    test["property"].clone()
+}
+
+/// The document with the only run-to-run difference taken out.
+fn without_durations(mut json: Value) -> Value {
+    json["summary"]["duration_secs"] = Value::Null;
+    json
+}
+
+/// ADR 0163 decision 3 (BT-6454): a failing property has a `property` object
+/// (not only one that timed out), and its token reproduces the failure from
+/// `--property-replay`, which runs that one test and no other.
+#[test]
+fn test_json_property_replay_reproduces_a_failure() {
+    let project = cli_common::fixture_project();
+    add_property_tests(project.path());
+    let (code, json, _) = run_json(project.path(), &["test", "--format", "json"]);
+    assert_eq!(code, 1, "{json}");
+    let property = property_of_failure(&json);
+    has_keys(
+        &property,
+        &["name", "case", "shrunk", "token", "shrinkSteps", "baseSeed"],
+    );
+    assert_eq!(property["name"], "PropTest>>testBelowTen#1");
+    assert_eq!(property["baseSeed"], 0);
+    assert_eq!(property["shrunk"], true);
+    assert_eq!(json["property_seed"], 0);
+    let token = property["token"].as_str().expect("a token").to_string();
+
+    let (code, replayed, _) = run_json(
+        project.path(),
+        &["test", "--format", "json", "--property-replay", &token],
+    );
+    assert_eq!(code, 1, "{replayed}");
+    assert_eq!(
+        replayed["summary"]["total"], 1,
+        "only the one test: {replayed}"
+    );
+    let replayed_class = replayed["classes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "PropTest")
+        .unwrap_or_else(|| panic!("no PropTest in {replayed}"));
+    let replayed_test = &replayed_class["tests"][0];
+    assert_eq!(replayed_test["property"]["token"], token.as_str());
+    let message = replayed_test["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no message in {replayed}"));
+    assert!(
+        message.contains("property replayed: the case fails again"),
+        "{message}"
+    );
+    assert!(
+        message.contains("\n    10\n"),
+        "the shrunk value: {message}"
+    );
+}
+
+/// The same flags give the same JSON, durations aside.
+#[test]
+fn test_json_property_flags_are_deterministic() {
+    let project = cli_common::fixture_project();
+    add_property_tests(project.path());
+    let flags = [
+        "test",
+        "--format",
+        "json",
+        "--property-seed",
+        "5",
+        "--property-cases",
+        "40",
+    ];
+    let (code_a, a, _) = run_json(project.path(), &flags);
+    let (code_b, b, _) = run_json(project.path(), &flags);
+    assert_eq!((code_a, code_b), (1, 1));
+    assert_eq!(a["property_seed"], 5);
+    assert_eq!(property_of_failure(&a)["baseSeed"], 5);
+    assert_eq!(without_durations(a), without_durations(b));
+}
+
+/// `--property-cases` and `BEAMTALK_PROPERTY_CASES` override every property's
+/// count; the flag beats the variable.
+#[test]
+fn test_property_cases_flag_and_variable_override_the_count() {
+    let project = cli_common::fixture_project();
+    std::fs::write(
+        project.path().join("test/PropTest.bt"),
+        "TestCase subclass: PropTest\n\n  \
+         testAlwaysFalse => self forAll: Gen integer check: [:n | false]\n",
+    )
+    .unwrap();
+    let run = |args: &[&str], cases_var: Option<&str>| -> String {
+        let mut cmd = cli_common::beamtalk();
+        cmd.current_dir(project.path())
+            .args(["test", "--format", "json"])
+            .args(args);
+        if let Some(v) = cases_var {
+            cmd.env("BEAMTALK_PROPERTY_CASES", v);
+        }
+        let out = cmd.output().expect("run beamtalk");
+        let json: Value = serde_json::from_slice(&out.stdout).expect("one JSON value");
+        let property_test = json["classes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "PropTest")
+            .unwrap();
+        property_test["tests"][0]["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(run(&["--property-cases", "7"], None).contains("at case 1 of 7"));
+    assert!(run(&[], Some("9")).contains("at case 1 of 9"));
+    assert!(run(&["--property-cases", "7"], Some("9")).contains("at case 1 of 7"));
+    assert!(run(&[], None).contains("at case 1 of 100"));
+}
+
+/// `--property-seed random` draws a seed, prints it first (stderr under
+/// `--format json`) and reports it in the document.
+#[test]
+fn test_property_seed_random_is_printed_and_reported() {
+    let project = cli_common::fixture_project();
+    add_property_tests(project.path());
+    let (code, json, stderr) = run_json(
+        project.path(),
+        &["test", "--format", "json", "--property-seed", "random"],
+    );
+    assert_eq!(code, 1, "{json}");
+    let first = stderr.lines().next().unwrap_or_default();
+    let seed = first
+        .strip_prefix("property base seed: ")
+        .unwrap_or_else(|| panic!("the seed is printed first, got: {stderr}"));
+    let seed: u64 = seed.trim().parse().expect("a number");
+    assert_eq!(json["property_seed"], seed);
+    assert_eq!(property_of_failure(&json)["baseSeed"], seed);
+}
+
+#[test]
+fn test_property_flags_reject_bad_values() {
+    let project = cli_common::fixture_project();
+    for args in [
+        &["--property-seed", "soon"][..],
+        &["--property-cases", "0"][..],
+        &["--property-timeout-cap", "0"][..],
+        &["--property-replay", "T>>t#1=p1.AA", "--property-seed", "3"][..],
+    ] {
+        let out = cli_common::beamtalk()
+            .current_dir(project.path())
+            .args(["test", "--format", "json"])
+            .args(args)
+            .output()
+            .expect("run beamtalk");
+        assert!(!out.status.success(), "{args:?} must fail");
+        assert!(out.stdout.is_empty(), "{args:?}: nothing on stdout");
+    }
+}
+
 #[test]
 fn check_json_success_has_summary_and_clean_stdout() {
     let project = cli_common::fixture_project();

@@ -16,7 +16,7 @@ pub use beamtalk_repl_protocol::ReplResponse;
 use beamtalk_repl_protocol::frame_limit;
 use beamtalk_repl_protocol::handshake;
 use beamtalk_repl_protocol::ws_client;
-use beamtalk_repl_protocol::{Author, AuthorKind, RequestBuilder};
+use beamtalk_repl_protocol::{Author, AuthorKind, PropertyOptions, RequestBuilder};
 use futures_util::SinkExt;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
@@ -863,34 +863,31 @@ impl ReplClient {
             .await
     }
 
-    /// Send a test operation to run `BUnit` tests for a specific class.
-    ///
-    /// Uses [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op) — tests may have side effects;
-    /// a retry could run the same test suite twice and produce misleading results.
-    /// Uses the extended test timeout (default 120 s, configurable via
-    /// `BEAMTALK_MCP_TEST_TIMEOUT`) since test suites can take much longer than
-    /// the default 30 s I/O timeout.
+    /// Send a test operation: run `BUnit` tests for a class, a source file, or
+    /// everything. Uses [`send_with_timeout`](Self::send_with_timeout) (never
+    /// resent: not a read-only op) — tests may have side effects, and a retry
+    /// could run the same suite twice. Uses the extended test timeout (default
+    /// 120 s, configurable via `BEAMTALK_MCP_TEST_TIMEOUT`).
     ///
     /// With `profile` the reply's results also carry a `profile` report of the
-    /// methods the run spent its time in (BT-6061).
-    pub async fn test_class(&self, class: &str, profile: bool) -> Result<ReplResponse, String> {
-        self.send_test(RequestBuilder::test_class(class), profile)
-            .await
-    }
-
-    /// Send a test operation scoped to a specific source file path.
-    ///
-    /// Uses [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op) — see [`test_class`] for rationale.
-    pub async fn test_file(&self, file: &str, profile: bool) -> Result<ReplResponse, String> {
-        self.send_test(RequestBuilder::test_file(file), profile)
-            .await
-    }
-
-    /// Send a test-all operation to run all `BUnit` tests.
-    ///
-    /// Uses [`send_with_timeout`](Self::send_with_timeout) (never resent: not a read-only op) — see [`test_class`] for rationale.
-    pub async fn test_all(&self, profile: bool) -> Result<ReplResponse, String> {
-        self.send_test(RequestBuilder::test_all(), profile).await
+    /// methods the run spent its time in (BT-6061). Runs with the property options of ADR 0163 decision 3
+    /// (`propertySeed`, `propertyCases`, `propertyReplay`): `class` or `file`
+    /// scope the run, neither runs everything. With a replay token the run is
+    /// the one test the token names, so no scope is given.
+    pub async fn test_run(
+        &self,
+        class: Option<&str>,
+        file: Option<&str>,
+        profile: bool,
+        property: &PropertyOptions,
+    ) -> Result<ReplResponse, String> {
+        let request = match (class, file) {
+            (Some(class), _) => RequestBuilder::test_class(class),
+            (_, Some(file)) => RequestBuilder::test_file(file),
+            _ => RequestBuilder::test_all(),
+        };
+        let request = RequestBuilder::with_property_options(request, property);
+        self.send_test(request, profile).await
     }
 
     /// Send a `test` / `test-all` request once, marked profiled when asked.
@@ -2361,7 +2358,11 @@ mod tests {
 
         let tests = {
             let client = Arc::clone(&client);
-            tokio::spawn(async move { client.test_all(false).await })
+            tokio::spawn(async move {
+                client
+                    .test_run(None, None, false, &PropertyOptions::default())
+                    .await
+            })
         };
         node.wait_for_op("test-all").await;
         client.interrupt().await.expect("interrupt");
@@ -2392,7 +2393,11 @@ mod tests {
 
         let tests = {
             let client = Arc::clone(&client);
-            tokio::spawn(async move { client.test_all(false).await })
+            tokio::spawn(async move {
+                client
+                    .test_run(None, None, false, &PropertyOptions::default())
+                    .await
+            })
         };
         node.wait_for_op("test-all").await;
         tests.abort();
@@ -2521,7 +2526,10 @@ mod tests {
             load_resp.error
         );
 
-        let resp = client.test_all(false).await.unwrap();
+        let resp = client
+            .test_run(None, None, false, &PropertyOptions::default())
+            .await
+            .unwrap();
         assert!(
             !resp.is_error(),
             "test-all should succeed: {:?}",
@@ -2553,7 +2561,15 @@ mod tests {
             .unwrap();
         assert!(!load_resp.is_error(), "load: {:?}", load_resp.error);
 
-        let resp = client.test_class("ArithmeticTest", true).await.unwrap();
+        let resp = client
+            .test_run(
+                Some("ArithmeticTest"),
+                None,
+                true,
+                &PropertyOptions::default(),
+            )
+            .await
+            .unwrap();
         assert!(!resp.is_error(), "test should succeed: {:?}", resp.error);
         let results = resp.results.expect("results");
         let profile = &results["profile"];
@@ -2561,9 +2577,110 @@ mod tests {
         assert!(profile["methods"].is_array(), "{results}");
 
         // Not asked for: no profile.
-        let plain = client.test_class("ArithmeticTest", false).await.unwrap();
+        let plain = client
+            .test_run(
+                Some("ArithmeticTest"),
+                None,
+                false,
+                &PropertyOptions::default(),
+            )
+            .await
+            .unwrap();
         assert!(plain.results.expect("results").get("profile").is_none());
         client.close().await;
+        Ok(())
+    }
+
+    /// ADR 0163 decision 3 (BT-6454): a replay token reproduces its failure
+    /// through the `test` op, which runs that one test and no other; the seed
+    /// and case count are the request's alone.
+    #[tokio::test]
+    #[ignore = "integration test"]
+    async fn test_property_replay_reproduces_a_failure() -> Result<(), Box<dyn std::error::Error>> {
+        let (port, cookie) = test_port_and_cookie()?;
+        let client = ReplClient::connect(port, &cookie, None).await?;
+        let defined = client
+            .evaluate_with_options(
+                "TestCase subclass: McpPropertyReplayTest\n  \
+                 testBelowTen => self forAll: Gen integer check: [:n | n < 10]",
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(!defined.is_error(), "define: {:?}", defined.error);
+
+        // The class fails on purpose and the workspace is shared with other
+        // tests (`test_test_all` runs every loaded test), so every request is
+        // made first, the class is unloaded, and only then is anything asserted.
+        let seeded = client
+            .test_run(
+                Some("McpPropertyReplayTest"),
+                None,
+                false,
+                &PropertyOptions {
+                    seed: Some(3),
+                    cases: Some(50),
+                    replay: None,
+                },
+            )
+            .await
+            .unwrap();
+        let token = seeded
+            .results
+            .as_ref()
+            .and_then(|r| r["tests"][0]["error"].as_str())
+            .and_then(|e| e.split("--property-replay \"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .map(str::to_string);
+        let replayed = client
+            .test_run(
+                None,
+                None,
+                false,
+                &PropertyOptions {
+                    replay: token.clone(),
+                    ..PropertyOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        let refused = client
+            .test_run(
+                Some("McpPropertyReplayTest"),
+                None,
+                false,
+                &PropertyOptions {
+                    replay: Some("McpPropertyReplayTest>>testBelowTen#1=p1.AA".to_string()),
+                    ..PropertyOptions::default()
+                },
+            )
+            .await
+            .unwrap();
+        let _ = client.unload("McpPropertyReplayTest").await;
+        client.close().await;
+
+        let results = seeded.results.expect("results");
+        assert_eq!(results["failed"], 1, "{results}");
+        let error = results["tests"][0]["error"].as_str().expect("an error");
+        assert!(
+            error.contains("(base seed 3)"),
+            "the request's seed: {error}"
+        );
+        assert!(error.contains("of 50"), "the request's case count: {error}");
+        assert!(token.is_some(), "a replay token in {error}");
+
+        let results = replayed.results.expect("results");
+        assert_eq!(results["total"], 1, "{results}");
+        assert_eq!(results["failed"], 1, "{results}");
+        let error = results["tests"][0]["error"].as_str().expect("an error");
+        assert!(
+            error.contains("property replayed: the case fails again"),
+            "{error}"
+        );
+        assert!(error.contains("\n    10\n"), "{error}");
+
+        // A token with a scope is refused.
+        assert!(refused.is_error(), "{refused:?}");
         Ok(())
     }
 
@@ -2637,7 +2754,15 @@ mod tests {
         );
 
         // Run tests for the loaded class — must succeed and return structured results
-        let resp = client.test_class("ArithmeticTest", false).await.unwrap();
+        let resp = client
+            .test_run(
+                Some("ArithmeticTest"),
+                None,
+                false,
+                &PropertyOptions::default(),
+            )
+            .await
+            .unwrap();
         assert!(!resp.is_error(), "test should succeed: {:?}", resp.error);
         assert!(resp.results.is_some(), "should return test results");
         assert!(

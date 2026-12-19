@@ -1355,7 +1355,20 @@ beamtalk test -j 1         # Sequential (backward-compatible)
 beamtalk test --raw-mfa    # Every stack frame per failure (hidden ones too), raw module:function/arity beside each name
 beamtalk test --profile    # After the results, the methods the run spent its time in (BT-6061)
 beamtalk test --junit PATH # Also write the BUnit run as JUnit XML, one case per test with its time (BT-6080; CI's slowest-test summary)
+beamtalk test --property-seed random --property-cases 10000 --property-timeout-cap 300   # A property soak
+beamtalk test --property-replay "Class>>testSelector#1=p1.AAoA"                          # Replay one failing property case
 ```
+
+**Property options** (ADR 0163). A property test (`forAll:check:`) runs the same cases every time by default: base seed 0, each property's own case count (100 unless its class sets `propertyCases`). Four flags change that for one run:
+
+| Flag | Variable | Effect |
+|---|---|---|
+| `--property-seed N\|random` | `BEAMTALK_PROPERTY_SEED` | The base seed. `random` draws one and prints `property base seed: N` first, so a failure can be run again with `--property-seed N` |
+| `--property-cases N` | `BEAMTALK_PROPERTY_CASES` | Overrides every property's case count. Use it for a soak |
+| `--property-replay TOKEN` | | Runs exactly the one case a failure's replay token names, once, and no other test. A failing property prints its token on its `replay:` line |
+| `--property-timeout-cap S` | | The most a property test's deadline may be extended to, in seconds. Default 30, the ordinary test timeout |
+
+A flag beats its variable. The same options are the `test` operation's `propertySeed`, `propertyCases` and `propertyReplay` parameters (the REPL protocol and MCP's `test` tool), and `TestCase class run:replay:` replays a token from Beamtalk: `CounterTest run: #testRoundTrip replay: "CounterTest>>testRoundTrip#1=p1.AAoA"`. `--format json` carries the base seed as `property_seed` and each failing property's `property` object, with its `token` and `baseSeed` ([CLI machine-readable output](cli-json-output.md)). The LiveView Tests pane has no control for them and runs the defaults.
 
 `--profile` answers "why are my tests slow?": it prints the wall time and the top 10 actor methods by total time (calls, total and mean microseconds, errors), the same table `Tracing profile:` prints at the REPL. With `--format json` the report is the document's `profile` ([CLI machine-readable output](cli-json-output.md)). Native `EUnit` modules are not profiled.
 

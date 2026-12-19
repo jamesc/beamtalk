@@ -132,19 +132,33 @@ ops() ->
             <<"test">>,
             beamtalk_repl_ops_dev,
             [],
-            [<<"class">>, <<"file">>, <<"run">>, <<"profile">>],
+            [
+                <<"class">>,
+                <<"file">>,
+                <<"run">>,
+                <<"profile">>,
+                <<"propertySeed">>,
+                <<"propertyCases">>,
+                <<"propertyReplay">>
+            ],
             always,
             execute,
-            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061).">>
+            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay` are `beamtalk test`'s `--property-seed`, `--property-cases` and `--property-replay` (ADR 0163): the base seed, a count that overrides every property's own, and a replay token. `propertyReplay` runs the one test its token names and takes no `class` or `file`.">>
         ),
         e(
             <<"test-all">>,
             beamtalk_repl_ops_dev,
             [],
-            [<<"run">>, <<"profile">>],
+            [
+                <<"run">>,
+                <<"profile">>,
+                <<"propertySeed">>,
+                <<"propertyCases">>,
+                <<"propertyReplay">>
+            ],
             always,
             execute,
-            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061).">>
+            <<"`run`: an id that `cancel-tests` can stop the run by. `profile`: true adds a `profile` report (the slowest methods of the run) to the results (BT-6061). `propertySeed`, `propertyCases` and `propertyReplay`: as for `test`.">>
         ),
         e(<<"list-tests">>, beamtalk_repl_ops_dev, [], [], always, read),
         e(

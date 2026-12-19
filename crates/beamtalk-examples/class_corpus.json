@@ -8741,6 +8741,7 @@
       "assertError:equals:",
       "runAll",
       "run:",
+      "run:replay:",
       "serial",
       "testTimeouts",
       "propertyCases",
@@ -8847,6 +8848,12 @@
         "selector": "run:",
         "signature": "run: testName",
         "doc": "Run the named test method in this class and print a summary.\n\n## Examples\n```beamtalk\nCounterTest run: #testIncrement\n```",
+        "class_side": true
+      },
+      {
+        "selector": "run:replay:",
+        "signature": "run: testName replay: token",
+        "doc": "Replay one property failure and print a summary: run the named test method,\nand in it only the property the replay token names, once, on the token's\nrecorded case. A token is printed by a failing property\n(`beamtalk test --property-replay` takes the same text). Answers like\n`run:`; a case that no longer fails passes.\n\n## Examples\n```beamtalk\nCounterTest run: #testRoundTrip replay: \"CounterTest>>testRoundTrip#1=p1.AQ\"\n```",
         "class_side": true
       },
       {

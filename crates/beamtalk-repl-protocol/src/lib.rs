@@ -41,8 +41,8 @@ pub mod test_versions;
 pub mod ws_client;
 
 pub use request::{
-    Author, AuthorKind, FLUSH_KINDS, FlushScope, READ_ONLY_OPS, RequestBuilder, is_resend_safe,
-    next_msg_id,
+    Author, AuthorKind, FLUSH_KINDS, FlushScope, PropertyOptions, READ_ONLY_OPS, RequestBuilder,
+    is_resend_safe, next_msg_id,
 };
 pub use response::{
     ActorInfo, ClassInfo, ReplResponse, SessionInfo, StackFrameInfo, Warning, changelog_warnings,
