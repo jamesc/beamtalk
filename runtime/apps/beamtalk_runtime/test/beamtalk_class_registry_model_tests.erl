@@ -144,10 +144,11 @@ held_object_follows_name() ->
     ?assertNotEqual(undefined, Held),
     ?assertEqual({ok, [alpha]}, class_methods(Held)),
     ok = remove(Name),
-    %% Between the remove and the define: nothing holds the name, and the read does not exit.
-    ?assertEqual({ok, []}, class_methods(Held)),
-    ?assertEqual({ok, []}, class_local_methods(Held)),
-    ?assertEqual({ok, false}, class_includes(Held, alpha)),
+    %% Between the remove and the define: nothing holds the name: the read raises
+    %% the structured `class_not_found` (BT-6466), never a raw exit.
+    ?assertEqual(class_not_found, class_methods(Held)),
+    ?assertEqual(class_not_found, class_local_methods(Held)),
+    ?assertEqual(class_not_found, class_includes(Held, alpha)),
     ok = define(Name, [beta, gamma]),
     %% The same object now reads the new class, not the removed one.
     ?assertEqual({ok, [beta, gamma]}, class_methods(Held)),
@@ -183,6 +184,60 @@ down_ends_when_the_window_passes() ->
     %% The restarts leave the window: the next caller restarts the class.
     beamtalk_test_wait:until(fun() -> recover(Name) =:= ok end),
     ?assertEqual({ok, true}, method_at(Name, alpha)).
+
+%% A removal racing a held read (BT-6466): the read answers the class's data or
+%% `class_not_found`, never a raw `{normal, ...}` / `noproc` exit. Many readers hold the
+%% object while the class is removed; each one must land on one of the two answers.
+held_read_racing_removal_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun held_read_racing_removal/0)
+    end}.
+
+held_read_racing_removal() ->
+    Name = 'BT0162RegC',
+    ok = define(Name, [alpha]),
+    Held = resolve(Name),
+    ?assertNotEqual(undefined, Held),
+    Parent = self(),
+    Reads = [
+        fun() -> class_local_methods(Held) end,
+        fun() -> class_methods(Held) end,
+        fun() -> class_includes(Held, alpha) end
+    ],
+    Expected = [{ok, [alpha]}, {ok, [alpha]}, {ok, true}],
+    %% Each reader reads until it has seen the class gone, and starts only when told, so
+    %% its reads overlap the removal.
+    Readers = [
+        spawn_link(fun() ->
+            receive
+                go -> ok
+            end,
+            Parent ! {answers, self(), read_until_gone(Read, 0)}
+        end)
+     || Read <- Reads
+    ],
+    [R ! go || R <- Readers],
+    ok = remove(Name),
+    lists:foreach(
+        fun({Pid, Data}) ->
+            receive
+                {answers, Pid, Answers} ->
+                    [
+                        ?assertMatch(X when X =:= Data orelse X =:= class_not_found, A)
+                     || A <- Answers
+                    ],
+                    ?assertEqual(class_not_found, lists:last(Answers))
+            after 30000 -> ?assert(false)
+            end
+        end,
+        lists:zip(Readers, Expected)
+    ).
+
+read_until_gone(Read, N) when N < 100000 ->
+    case Read() of
+        class_not_found -> [class_not_found];
+        Answer -> [Answer | read_until_gone(Read, N + 1)]
+    end.
 
 %% A define of a class that is down revives it with a fresh restart budget (BT-6471), and a
 %% removal clears the history of a class that is down (BT-6470): either way the next kill is
@@ -544,9 +599,9 @@ live(#{classes := C, down := Down}) ->
     maps:without(maps:keys(Down), C).
 
 %% A class object stands for its class name, not for one process (BT-6432): every read
-%% through it resolves the name and answers for whichever class holds it now, `[]` or
-%% `false` when none does, and never exits. A row reader (`row`) is the same in the
-%% model; in the nightly form it may also answer from the killed incarnation's row
+%% through it resolves the name and answers for whichever class holds it now, or raises
+%% the structured `class_not_found` when none does (BT-6466), and never
+%% exits. A row reader (`row`) is the same in the model; in the nightly form it may also answer from the killed incarnation's row
 %% (`stale`) until the restart replaces it. A `resolve` that raced a removal in a parallel
 %% run holds no class object (`undefined`): there is nothing to read (`unresolved`).
 held(_S, _H, _Answer, unresolved, _Kind) ->
@@ -554,7 +609,11 @@ held(_S, _H, _Answer, unresolved, _Kind) ->
 held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
-    Now = [Answer(maps:get(N, C, []))],
+    Now =
+        case maps:find(N, C) of
+            {ok, Sels0} -> [Answer(Sels0)];
+            error -> [class_not_found]
+        end,
     Window =
         case {form(), Kind} of
             {recovery_window, row} -> [Answer(Sels) || Sels <- maps:get(N, St, [])];
@@ -938,25 +997,37 @@ resolve(Name) ->
 
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
 %% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
-%% class is recovered and a gone one answers `[]` / `false`. None exits `noproc`; an exit
+%% class is recovered and a gone one raises `class_not_found`. None exits `noproc`; an exit
 %% fails the case. `allMethods` walks the hierarchy by name too (`all_selectors/2`).
 class_methods(undefined) ->
     unresolved;
 class_methods(Obj) ->
     shared(element(2, Obj), fun() ->
-        {ok, lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))}
+        held_read(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj)) end)
     end).
 
 class_local_methods(undefined) ->
     unresolved;
 class_local_methods(Obj) ->
     shared(element(2, Obj), fun() ->
-        {ok, lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj))}
+        held_read(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj)) end)
     end).
 
 class_includes(undefined, _Sel) ->
     unresolved;
 class_includes(Obj, Sel) ->
     shared(element(2, Obj), fun() ->
-        {ok, beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel)}
+        held_read(fun() -> beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel) end)
     end).
+
+%% `{ok, Answer}` or `class_not_found`; any other exit or error fails the case.
+held_read(Read) ->
+    try
+        {ok, Read()}
+    catch
+        error:Reason:Stack ->
+            case beamtalk_error:extract_beamtalk_error(Reason, 3) of
+                #beamtalk_error{kind = class_not_found} -> class_not_found;
+                _ -> erlang:raise(error, Reason, Stack)
+            end
+    end.
