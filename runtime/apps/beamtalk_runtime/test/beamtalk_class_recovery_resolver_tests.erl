@@ -45,7 +45,7 @@ teardown(#{monitor := Monitor}) ->
                 error:{not_mocked, _} -> ok
             end
         end,
-        [beamtalk_object_class, beamtalk_class_lifecycle]
+        [beamtalk_object_class, beamtalk_class_lifecycle, beamtalk_class_metadata]
     ),
     application:unset_env(beamtalk_runtime, class_restart_limit),
     beamtalk_test_class_teardown:stop_class_processes(),
@@ -233,6 +233,191 @@ spent_limit_class(Suffix) ->
 
 start_calls() ->
     meck:num_calls(beamtalk_object_class, restart, '_').
+
+%%====================================================================
+%% BT-6467: a kill is not a removal; a lookup during a kill answers the class
+%%====================================================================
+
+kill_during_lookup_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {"BT-6467: a lookup whose own restart is killed in init/1 answers the next restart",
+            fun() ->
+                Name = ?NAME('KilledInInit'),
+                Old = crashed_class(Name),
+                hold_every_init(),
+                Lookup = async_lookup(Name),
+                %% The lookup's restart registers the name, then is killed in `init/1`.
+                Killed = kill_held_init(),
+                %% The class still exists: the lookup restarts it again.
+                Restarted = release_held_init(),
+                ?assertEqual({ok, Restarted}, await_lookup(Lookup)),
+                ?assertNotEqual(Old, Restarted),
+                ?assertNotEqual(Killed, Restarted),
+                ?assertEqual(Restarted, beamtalk_class_registry:whereis_class(Name))
+            end},
+        {"BT-6467: a lookup whose every restart is killed stops at the restart limit (down)",
+            fun() ->
+                ok = application:set_env(
+                    beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+                ),
+                Name = ?NAME('KilledEveryInit'),
+                _ = crashed_class(Name),
+                %% The restart history is a shared table that its first writer creates.
+                %% This fixture runs no `beamtalk_ets_heir`, so create it from the test
+                %% process, which outlives the lookup that records the attempts.
+                ok = beamtalk_class_restart_limit:check(Name),
+                hold_every_init(),
+                Lookup = async_lookup(Name),
+                _ = kill_held_init(),
+                _ = kill_held_init(),
+                ?assertEqual({error, {restart_limit, Name, 2, 600000}}, await_lookup(Lookup)),
+                ?assertEqual(2, start_calls()),
+                ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name)),
+                ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name))
+            end},
+        {"BT-6467: kills the limit does not count end in the kill, not a made-up down", fun() ->
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 2, window_ms => 600000}
+            ),
+            Name = ?NAME('KilledUncounted'),
+            _ = crashed_class(Name),
+            ok = beamtalk_class_restart_limit:check(Name),
+            hold_every_init(),
+            Lookup = async_lookup(Name),
+            %% Each start is killed in `init/1`, and the history is forgotten just
+            %% before, as a short window would: three kills, never two slots. The
+            %% lookup retries `max` kills, then makes its last real restart.
+            Kill = fun() ->
+                Pid = await_init(),
+                ok = beamtalk_class_restart_limit:forget(Name),
+                ok = beamtalk_test_proc:kill_and_wait(Pid)
+            end,
+            ok = Kill(),
+            ok = Kill(),
+            ok = Kill(),
+            ?assertEqual({error, killed}, await_lookup(Lookup)),
+            ?assertEqual(3, start_calls()),
+            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
+        end},
+        {"BT-6467: a lookup that meets a restart registering while it reads the row answers it",
+            fun() ->
+                Name = ?NAME('RegisteredMidLookup'),
+                Old = crashed_class(Name),
+                Test = self(),
+                %% Hold the lookup after it has found no registered name and before it
+                %% reads the row's owner.
+                ok = meck:new(beamtalk_class_metadata, [passthrough, no_link]),
+                ok = meck:expect(beamtalk_class_metadata, lookup_module, fun(N) ->
+                    case erlang:erase(hold_row) of
+                        true ->
+                            Test ! {row_held, self()},
+                            receive
+                                release_row -> ok
+                            end;
+                        undefined ->
+                            ok
+                    end,
+                    meck:passthrough([N])
+                end),
+                {Lookup, Ref} = spawn_monitor(fun() ->
+                    erlang:put(hold_row, true),
+                    exit({looked_up, beamtalk_class_registry:recover_class(Name)})
+                end),
+                receive
+                    {row_held, Lookup} -> ok
+                after 5000 -> error(lookup_never_reached_row)
+                end,
+                %% A restart (the monitor's, or another caller's) registers meanwhile.
+                {ok, Restarted} = beamtalk_class_registry:restart_class(Name),
+                Lookup ! release_row,
+                ?assertEqual({ok, Restarted}, await_lookup({Lookup, Ref})),
+                ?assertNotEqual(Old, Restarted)
+            end},
+        {"BT-6467: a lookup whose live row owner is killed while it is checked recovers the class",
+            fun() -> owner_killed_mid_lookup(?NAME('OwnerKilledMidLookup')) end},
+        {"BT-6467: an owner killed mid-lookup is recovered under a restart limit of one", fun() ->
+            %% The lookup itself spent no slot, so the class is not down.
+            ok = application:set_env(
+                beamtalk_runtime, class_restart_limit, #{max => 1, window_ms => 600000}
+            ),
+            owner_killed_mid_lookup(?NAME('OwnerKilledLimitOne'))
+        end}
+    ]}.
+
+owner_killed_mid_lookup(Name) ->
+    {ok, Owner} = beamtalk_object_class:start(Name, class_info()),
+    ok = beamtalk_class_monitor:unwatch(Name),
+    %% A live owner with no registered name, as between a restart's
+    %% registration and the lookup's second read of the name.
+    true = unregister(beamtalk_class_registry:registry_name(Name)),
+    Test = self(),
+    %% Hold the lookup at its second read of the row's owner: it has found
+    %% the owner alive and the name still unregistered.
+    ok = meck:new(beamtalk_class_metadata, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_metadata, lookup_owner, fun(N) ->
+        Reads = erlang:get(owner_reads),
+        is_integer(Reads) andalso erlang:put(owner_reads, Reads + 1),
+        case Reads of
+            1 ->
+                Test ! {owner_held, self()},
+                receive
+                    release_owner -> ok
+                end;
+            _ ->
+                ok
+        end,
+        meck:passthrough([N])
+    end),
+    {Lookup, Ref} = spawn_monitor(fun() ->
+        erlang:put(owner_reads, 0),
+        exit({looked_up, beamtalk_class_registry:recover_class(Name)})
+    end),
+    receive
+        {owner_held, Lookup} -> ok;
+        {'DOWN', Ref, process, Lookup, Early} -> error({lookup_answered, Early})
+    after 2000 -> error(lookup_never_reread_owner)
+    end,
+    ok = beamtalk_test_proc:kill_and_wait(Owner),
+    Lookup ! release_owner,
+    {ok, Restarted} = await_lookup({Lookup, Ref}),
+    ?assertNotEqual(Owner, Restarted),
+    ?assertEqual(Restarted, beamtalk_class_registry:whereis_class(Name)).
+
+%% Every class `init/1` reports itself and waits: the test kills it or lets it run.
+hold_every_init() ->
+    Test = self(),
+    ok = meck:new(beamtalk_object_class, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_object_class, init, fun(Args) ->
+        Test ! {in_init, self()},
+        receive
+            release_init -> meck:passthrough([Args])
+        end
+    end).
+
+kill_held_init() ->
+    Pid = await_init(),
+    ok = beamtalk_test_proc:kill_and_wait(Pid),
+    Pid.
+
+release_held_init() ->
+    Pid = await_init(),
+    Pid ! release_init,
+    Pid.
+
+await_init() ->
+    receive
+        {in_init, Pid} -> Pid
+    after 2000 -> error(no_class_init)
+    end.
+
+async_lookup(Name) ->
+    spawn_monitor(fun() -> exit({looked_up, beamtalk_class_registry:recover_class(Name)}) end).
+
+await_lookup({Pid, Ref}) ->
+    receive
+        {'DOWN', Ref, process, Pid, {looked_up, Result}} -> Result
+    after 2000 -> error(lookup_never_finished)
+    end.
 
 %%====================================================================
 %% BT-6427: a lazy restart part-way through must not revive a removed class

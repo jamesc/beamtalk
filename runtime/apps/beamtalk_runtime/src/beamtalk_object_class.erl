@@ -404,15 +404,7 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
         {error, not_registered} ->
             {error, {class_not_found, ClassName}};
         {error, Reason} ->
-            case is_gone_reason(Reason) of
-                true ->
-                    %% BT-6481: the restart's own process died before it finished
-                    %% starting (killed in `init/1`, say): the class went away during
-                    %% the lookup, as it can during the call. Resolve again.
-                    update_class_resolved(ClassName, ClassInfo, Attempts - 1);
-                false ->
-                    {error, {class_unavailable, ClassName, Reason}}
-            end
+            {error, {class_unavailable, ClassName, Reason}}
     end.
 
 %% `noproc` and `killed` leave the row, so the retry restarts the class; a

@@ -72,7 +72,9 @@ remove_dead_class_registration(ClassName, Module) ->
             case beamtalk_class_metadata:lookup_owner(ClassName) of
                 not_found ->
                     %% Already removed by someone else: nothing left to claim
-                    %% or announce.
+                    %% or announce. The history goes too (BT-6470): the class
+                    %% was removed, so its crashes no longer count.
+                    ok = forget_restart_budget(ClassName),
                     beamtalk_class_registry:forget_dead_incarnations(ClassName);
                 {ok, Owner} ->
                     %% The name is registered before `init/1` writes the row,
@@ -121,10 +123,23 @@ remove_claimed_dead_class(ClassName, Module, Owner) ->
                 RebuiltPid when is_pid(RebuiltPid) ->
                     {alive, RebuiltPid};
                 undefined ->
+                    %% BT-6470: a removed class is not a crash loop, however it
+                    %% died: a class that is down (restart limit spent) starts
+                    %% again with a full restart allowance once redefined.
+                    ok = forget_restart_budget(ClassName),
                     beamtalk_class_registry:forget_dead_incarnations(ClassName),
                     announce_dead_class_removed(ClassName, Module)
             end
     end.
+
+%% The shared restart history `check/1` reads (BT-6470). Never a call to the class monitor
+%% from here: the monitor reaches this teardown from its own restart of a module-less class,
+%% and another caller can reach it while the monitor is part-way through that restart, so a
+%% call would wait on the monitor while it waits on the caller. The monitor keeps no restart
+%% history of its own (BT-6481), so this one is the whole budget.
+-spec forget_restart_budget(beamtalk_object_class:class_name()) -> ok.
+forget_restart_budget(ClassName) ->
+    beamtalk_class_restart_limit:forget(ClassName).
 
 -spec announce_dead_class_removed(beamtalk_object_class:class_name(), module()) -> ok.
 announce_dead_class_removed(ClassName, Module) ->

@@ -268,6 +268,13 @@ the calls would have answered, so the define wins (BT-6430, BT-6433):
 * `start/2` answers `{error, killed}` because the class was killed during its
   `init/1`: `start/2` is retried once, so the kill behaves as kill-then-define.
 
+A class that is down (its restart limit is spent and it has no process) is
+revived by a define, with a fresh restart budget (BT-6471): a define is a
+deliberate act, like a fresh start, so its restart history is cleared and the
+next kill is restarted as for any new class. `update_class/2` of a down class
+is not a define: it keeps its `class_unavailable` answer with the restart-limit
+reason. Removing a class clears its history the same way (BT-6470).
+
 The retry is not repeated. Its own answer is returned, as `{error, start, _}`
 or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
 (`beamtalk_object_class:start/2` removes what it published).
@@ -276,6 +283,25 @@ or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
     {ok, pid()} | {error, start | update_class, term()}.
 start_or_update(ClassName, ClassInfo) ->
     start_or_update(ClassName, ClassInfo, retry).
+
+%% Whether a define finds the class down: no process, and the restart limit spent (BT-6471).
+%% A class that is live, or only between a kill and its restart, is not down.
+-spec is_down(atom()) -> boolean().
+is_down(ClassName) ->
+    beamtalk_class_registry:whereis_class(ClassName) =:= undefined andalso
+        beamtalk_class_restart_limit:check(ClassName) =/= ok.
+
+%% A define that succeeded on a class that was down gives it a fresh restart budget
+%% (BT-6471). Only once the define has answered `ok`: an error answer has had no effect
+%% (BT-6438), so a refused define leaves the class down. The budget is held once, in the
+%% shared history `check/1` reads: the class monitor keeps none of its own (BT-6481). Only
+%% that history is cleared, never the monitor's references (`unwatch/1`), so a restart that
+%% registers meanwhile stays watched.
+-spec grant_fresh_budget(boolean()) -> fun((atom()) -> ok).
+grant_fresh_budget(true) ->
+    fun(ClassName) -> beamtalk_class_restart_limit:forget(ClassName) end;
+grant_fresh_budget(false) ->
+    fun(_ClassName) -> ok end.
 
 %% `update_class/2` answers that the class it was told exists is gone.
 -spec class_gone(term()) -> boolean().
@@ -287,8 +313,10 @@ class_gone(_) -> false.
 -spec start_or_update(atom(), map(), retry | no_retry) ->
     {ok, pid()} | {error, start | update_class, term()}.
 start_or_update(ClassName, ClassInfo, Retry) ->
+    Grant = grant_fresh_budget(is_down(ClassName)),
     case beamtalk_object_class:start(ClassName, ClassInfo) of
         {ok, Pid} ->
+            ok = Grant(ClassName),
             ?LOG_DEBUG("Registered class via ClassBuilder", #{
                 class => ClassName, module => ?MODULE, domain => [beamtalk, runtime]
             }),
@@ -296,6 +324,7 @@ start_or_update(ClassName, ClassInfo, Retry) ->
         {error, {already_started, _}} ->
             case beamtalk_object_class:update_class(ClassName, ClassInfo) of
                 {ok, _IVars} ->
+                    ok = Grant(ClassName),
                     {ok, beamtalk_class_registry:ensure_class(ClassName)};
                 {error, Reason} ->
                     case Retry =:= retry andalso class_gone(Reason) of

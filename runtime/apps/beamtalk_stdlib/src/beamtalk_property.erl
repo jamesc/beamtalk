@@ -53,16 +53,33 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
     %% Generator descriptions
     integer/0,
     integer_range/2,
+    integerFrom/2,
     boolean/0,
     byte/0,
+    float/0,
     constant/1,
     elements/1,
     one_of/1,
+    oneOf/1,
+    frequency/1,
     list_of/3,
+    listOf/1,
+    listOf/2,
+    listOf/3,
     tuple/1,
+    dictionaryOf/3,
+    binary/0,
+    binaryMaxSize/1,
+    string/0,
+    stringMaxSize/1,
+    asciiString/0,
+    asciiStringMaxSize/1,
+    recursive/2,
+    splitsOf/1,
     map/2,
     bind/2,
     filter/2,
+    is_generator/1,
     %% Choice source and interpreter
     fresh_source/1,
     replay_source/1,
@@ -93,11 +110,19 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
     property_name/0
 ]).
 
+-include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+
 -define(M64, 16#FFFFFFFFFFFFFFFF).
 -define(SEED_TAG, <<"bt-prop-v1">>).
 -define(TOKEN_VERSION, <<"p1.">>).
 %% A generation that consumes more choices than this is discarded (overrun).
 -define(MAX_CHOICES, 20000).
+%% The default `maxSize` of a collection, binary or string generator.
+-define(DEFAULT_MAX_SIZE, 32).
+%% `Gen recursive:base:` expands at most this many levels.
+-define(RECURSION_DEPTH, 4).
+%% `Gen splitsOf:` cuts a binary in at most this many places.
+-define(MAX_SPLITS, 256).
 %% A list draws this flag before each optional element: 0 stops, 1..4 continue.
 -define(LIST_FLAG_BOUND, 5).
 %% A filter draws afresh this many times, then discards the case.
@@ -119,18 +144,23 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
 -type choices() :: [non_neg_integer()].
 -type span() :: {non_neg_integer(), non_neg_integer()}.
 
--opaque generator() ::
+-opaque generator() :: #{?BT_CLASS_TAG_KEY := 'Generator', description := description()}.
+
+-type description() ::
     {integer}
     | {integer_range, integer(), integer()}
     | {boolean}
+    | {float}
     | {constant, term()}
     | {elements, [term(), ...]}
     | {one_of, [generator(), ...]}
+    | {frequency, [{pos_integer(), generator()}, ...], pos_integer()}
     | {list_of, generator(), non_neg_integer(), non_neg_integer()}
     | {tuple, [generator()]}
     | {map, generator(), fun((term()) -> term())}
     | {bind, generator(), fun((term()) -> generator())}
-    | {filter, generator(), fun((term()) -> term())}.
+    | {filter, generator(), fun((term()) -> term())}
+    | {recursive, fun((generator()) -> generator()), generator(), non_neg_integer()}.
 
 -record(src, {
     mode :: {fresh, non_neg_integer()} | {replay, tuple()},
@@ -238,6 +268,81 @@ name_bin(A) when is_atom(A) -> atom_to_binary(A, utf8).
 %%% ============================================================================
 
 -doc """
+Wrap a generator description as the `Generator` Value the stdlib sees: a
+tagged map. The interpreter unwraps it (`gen1/2`); nothing else reads the
+description, so a combinator holds its arguments as the `Generator`s it was
+given.
+""".
+-spec wrap(tuple()) -> generator().
+wrap(Description) ->
+    #{?BT_CLASS_TAG_KEY => 'Generator', description => Description}.
+
+-doc "True for a `Generator` value.".
+-spec is_generator(term()) -> boolean().
+is_generator(#{?BT_CLASS_TAG_KEY := 'Generator', description := _}) -> true;
+is_generator(_) -> false.
+
+%% --- Construction errors (`#beamtalk_error{}`, raised when the generator is
+%% built, not at the first case; ADR 0163 decision 2, Misuse) ----------------
+
+%% A wrong-typed argument of a class-side `Gen` message.
+expect_generator(G, Selector, N, Param) ->
+    case is_generator(G) of
+        true -> G;
+        false -> beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, 'Generator', G)
+    end.
+
+%% A List or a Tuple (not a String, which is a tagged tuple) as a list.
+expect_sequence(Xs, _Selector, _N, _Param) when is_list(Xs) ->
+    Xs;
+expect_sequence({}, _Selector, _N, _Param) ->
+    [];
+expect_sequence(Xs, _Selector, _N, _Param) when is_tuple(Xs), element(1, Xs) =/= beamtalk_string ->
+    tuple_to_list(Xs);
+expect_sequence(Xs, Selector, N, Param) ->
+    Expected =
+        case Param of
+            elements -> 'List';
+            _ -> 'Tuple'
+        end,
+    beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, Expected, Xs).
+
+%% A rejected value of the right type.
+-spec invalid(atom(), io:format(), [term()], term()) -> no_return().
+invalid(Selector, Fmt, Args, Value) ->
+    Error = beamtalk_error:new_fmt(invalid_argument, 'Gen', Selector, Fmt, Args),
+    beamtalk_error:raise(beamtalk_error:with_details(Error, #{value => Value})).
+
+%% A collection argument holding something of the wrong type.
+-spec wrong_element(atom(), binary(), term()) -> no_return().
+wrong_element(Selector, Expected, Value) ->
+    beamtalk_error:raise(
+        beamtalk_error:bad_value(
+            'Gen',
+            Selector,
+            "Expected ~ts, got ~ts",
+            [Expected, beamtalk_primitive:class_of(Value)],
+            Value
+        )
+    ).
+
+expect_generators(Gs, Selector, Param) ->
+    lists:foreach(
+        fun(G) ->
+            is_generator(G) orelse wrong_element(Selector, <<"a Generator in ", Param/binary>>, G)
+        end,
+        Gs
+    ).
+
+expect_max_size(Max, _Selector) when is_integer(Max), Max >= 0 -> Max;
+expect_max_size(Max, Selector) when is_integer(Max) ->
+    invalid(Selector, "The maximum size must not be negative, got ~B", [Max], Max);
+expect_max_size(Max, Selector) ->
+    beamtalk_error:raise_arg_type('Gen class', Selector, 1, maxSize, 'Integer', Max).
+
+%% --- Numbers and booleans ---------------------------------------------------
+
+-doc """
 Any integer, mostly small. Choices: a size class `draw(16)` (below 12: up to
 2^7; below 15: up to 2^16; else up to 2^64), then the magnitude, then the sign
 (0 positive) when the magnitude is not 0. On a replay the magnitude is clamped
@@ -245,71 +350,289 @@ to its class, so lowering the class moves a value into the smaller class
 instead of invalidating it. Simplest: 0.
 """.
 -spec integer() -> generator().
-integer() -> {integer}.
+integer() -> wrap({integer}).
 
 -doc """
 An integer in `Lo..Hi`. With `Lo >= 0` it draws the offset from `Lo`; with
 `Hi =< 0`, the offset below `Hi`; otherwise the magnitude, then the sign when
 both signs are in range. Simplest: 0 if in range, else the bound nearer 0.
+An inverted range raises `invalid_argument`.
 """.
 -spec integer_range(integer(), integer()) -> generator().
-integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi), Lo =< Hi -> {integer_range, Lo, Hi}.
+integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi), Lo =< Hi ->
+    wrap({integer_range, Lo, Hi});
+integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi) ->
+    invalid('integerFrom:to:', "The range is empty: ~B is above ~B", [Lo, Hi], {Lo, Hi});
+integer_range(Lo, _Hi) when not is_integer(Lo) ->
+    beamtalk_error:raise_arg_type('Gen class', 'integerFrom:to:', 1, lo, 'Integer', Lo);
+integer_range(_Lo, Hi) ->
+    beamtalk_error:raise_arg_type('Gen class', 'integerFrom:to:', 2, hi, 'Integer', Hi).
+
+-doc "`integer_range/2`, under the name of `Gen integerFrom:to:`.".
+-spec integerFrom(integer(), integer()) -> generator().
+integerFrom(Lo, Hi) -> integer_range(Lo, Hi).
 
 -doc "`false` or `true`. Simplest: `false`.".
 -spec boolean() -> generator().
-boolean() -> {boolean}.
+boolean() -> wrap({boolean}).
 
 -doc "An integer in `0..255`. Simplest: 0.".
 -spec byte() -> generator().
-byte() -> integer_range(0, 255).
+byte() -> wrap({integer_range, 0, 255}).
+
+-doc """
+A finite float, plus `0.0` and `-0.0`. Choices: a kind `draw(2)`; then, for 0,
+a whole number's magnitude (drawn as `integer/0` draws it, so it shrinks to
+small whole numbers), or, for 1, a general float: an exponent class, the
+exponent's magnitude (clamped to its class) and its sign (0 positive, only
+when the magnitude is not 0), the mantissa's bit count `draw(53)` and the
+mantissa's bits (clamped). The sign is the last choice, 0 positive. Small
+exponents and short mantissas come first. Simplest: `0.0`.
+""".
+-spec float() -> generator().
+float() -> wrap({float}).
+
+%% --- Choices ----------------------------------------------------------------
 
 -doc "Always `V`, with no choice.".
 -spec constant(term()) -> generator().
-constant(V) -> {constant, V}.
+constant(V) -> wrap({constant, V}).
 
--doc "One of `Xs`. Simplest: the first.".
--spec elements([term(), ...] | tuple()) -> generator().
-elements(Xs) -> {elements, nonempty(Xs)}.
+-doc """
+One of `Xs`, a List or a Tuple. Simplest: the first. An empty `Xs` raises
+`invalid_argument`.
+""".
+-spec elements([term()] | tuple()) -> generator().
+elements(Xs0) ->
+    case expect_sequence(Xs0, 'elements:', 1, elements) of
+        [_ | _] = Xs -> wrap({elements, Xs});
+        [] -> invalid('elements:', "There are no elements to choose from", [], Xs0)
+    end.
 
--doc "A value from one of `Gs`. Simplest: the first generator's.".
--spec one_of([generator(), ...] | tuple()) -> generator().
-one_of(Gs) -> {one_of, nonempty(Gs)}.
+-doc "`one_of/1`, under the name of `Gen oneOf:`.".
+-spec oneOf([generator()] | tuple()) -> generator().
+oneOf(Gs) -> one_of(Gs).
+
+-doc """
+A value from one of `Gs`, a Tuple or List of `Generator`s. Simplest: the first
+generator's. An empty `Gs` raises `invalid_argument`.
+""".
+-spec one_of([generator()] | tuple()) -> generator().
+one_of(Gs0) ->
+    case expect_sequence(Gs0, 'oneOf:', 1, generators) of
+        [_ | _] = Gs ->
+            expect_generators(Gs, 'oneOf:', <<"the generators">>),
+            wrap({one_of, Gs});
+        [] ->
+            invalid('oneOf:', "There are no generators to choose from", [], Gs0)
+    end.
+
+-doc """
+`{Weight, Generator}` pairs, as a Tuple or List: a value from one generator,
+chosen in proportion to its weight (a positive Integer). Simplest: the first
+pair's generator's. An empty `Pairs` or a weight below 1 raises
+`invalid_argument`; a pair that is not `{weight, Generator}` raises `type_error`.
+""".
+-spec frequency([{pos_integer(), generator()}] | tuple()) -> generator().
+frequency(Pairs0) ->
+    case expect_sequence(Pairs0, 'frequency:', 1, pairs) of
+        [] ->
+            invalid('frequency:', "There are no generators to choose from", [], Pairs0);
+        Pairs ->
+            lists:foreach(fun check_pair/1, Pairs),
+            wrap({frequency, Pairs, lists:sum([W || {W, _} <- Pairs])})
+    end.
+
+check_pair({W, G}) when is_integer(W), W > 0 ->
+    is_generator(G) orelse wrong_element('frequency:', <<"a Generator in the pair">>, G),
+    ok;
+check_pair({W, _}) when is_integer(W) ->
+    invalid('frequency:', "A weight must be positive, got ~B", [W], W);
+check_pair(Pair) ->
+    wrong_element('frequency:', <<"a {weight, generator} pair">>, Pair).
+
+%% --- Collections ------------------------------------------------------------
 
 -doc """
 A list of `Min..Max` values of `G`. Before each element past `Min` a flag is
 drawn, 0 stops; the element's span starts at its flag. Simplest: the shortest.
+A negative size or `Min` above `Max` raises `invalid_argument`.
 """.
 -spec list_of(generator(), non_neg_integer(), non_neg_integer()) -> generator().
-list_of(G, Min, Max) when is_integer(Min), is_integer(Max), 0 =< Min, Min =< Max ->
-    {list_of, G, Min, Max}.
+list_of(G, Min, Max) -> list_of(G, Min, Max, 'listOf:minSize:maxSize:').
 
--doc "A tuple with one value per generator, in order.".
+%% The selector the user sent, for the error.
+list_of(G, Min, Max, Selector) when is_integer(Min), is_integer(Max), 0 =< Min, Min =< Max ->
+    wrap({list_of, expect_generator(G, Selector, 1, element), Min, Max});
+list_of(G, Min, Max, Selector) when is_integer(Min), is_integer(Max) ->
+    _ = expect_generator(G, Selector, 1, element),
+    invalid(
+        Selector,
+        "The size range is empty or negative: minSize ~B, maxSize ~B",
+        [Min, Max],
+        {Min, Max}
+    );
+list_of(G, Min, _Max, Selector) when not is_integer(Min) ->
+    _ = expect_generator(G, Selector, 1, element),
+    beamtalk_error:raise_arg_type('Gen class', Selector, 2, minSize, 'Integer', Min);
+list_of(G, _Min, Max, Selector) ->
+    _ = expect_generator(G, Selector, 1, element),
+    beamtalk_error:raise_arg_type(
+        'Gen class',
+        Selector,
+        case Selector of
+            'listOf:minSize:maxSize:' -> 3;
+            _ -> 2
+        end,
+        maxSize,
+        'Integer',
+        Max
+    ).
+
+-doc "Up to 32 values of `G`.".
+-spec listOf(generator()) -> generator().
+listOf(G) -> list_of(G, 0, ?DEFAULT_MAX_SIZE, 'listOf:').
+
+-doc "Up to `Max` values of `G`.".
+-spec listOf(generator(), non_neg_integer()) -> generator().
+listOf(G, Max) -> list_of(G, 0, Max, 'listOf:maxSize:').
+
+-doc "`Min..Max` values of `G` (`list_of/3`).".
+-spec listOf(generator(), non_neg_integer(), non_neg_integer()) -> generator().
+listOf(G, Min, Max) -> list_of(G, Min, Max).
+
+-doc "A tuple with one value per generator (a Tuple or List of `Generator`s), in order.".
 -spec tuple([generator()] | tuple()) -> generator().
-tuple(Gs) -> {tuple, as_list(Gs)}.
+tuple(Gs0) ->
+    Gs = expect_sequence(Gs0, 'tuple:', 1, generators),
+    expect_generators(Gs, 'tuple:', <<"the generators">>),
+    wrap({tuple, Gs}).
+
+-doc """
+A map of up to `Max` entries, keys from `K` and values from `V`. A repeated key
+keeps its last value, so the map can be smaller than the list drawn. Simplest:
+empty.
+""".
+-spec dictionaryOf(generator(), generator(), non_neg_integer()) -> generator().
+dictionaryOf(K, V, Max) ->
+    _ = expect_generator(K, 'dictionaryOf:to:maxSize:', 1, keys),
+    _ = expect_generator(V, 'dictionaryOf:to:maxSize:', 2, values),
+    _ = expect_max_size(Max, 'dictionaryOf:to:maxSize:'),
+    map(list_of(tuple([K, V]), 0, Max), fun maps:from_list/1).
+
+%% --- Binary and text --------------------------------------------------------
+
+-doc "A binary of up to 32 bytes. Simplest: empty.".
+-spec binary() -> generator().
+binary() -> binaryMaxSize(?DEFAULT_MAX_SIZE).
+
+-doc "A binary of up to `Max` bytes. Simplest: empty.".
+-spec binaryMaxSize(non_neg_integer()) -> generator().
+binaryMaxSize(Max) ->
+    map(list_of(byte(), 0, expect_max_size(Max, 'binaryMaxSize:')), fun erlang:list_to_binary/1).
+
+-doc "A printable-ASCII String of up to 32 characters. Simplest: the empty String.".
+-spec asciiString() -> generator().
+asciiString() -> asciiStringMaxSize(?DEFAULT_MAX_SIZE).
+
+-doc "A printable-ASCII String of up to `Max` characters. Simplest: the empty String.".
+-spec asciiStringMaxSize(non_neg_integer()) -> generator().
+asciiStringMaxSize(Max) ->
+    map(
+        list_of(elements(ascii_order()), 0, expect_max_size(Max, 'asciiStringMaxSize:')),
+        fun to_string/1
+    ).
+
+-doc """
+A valid UTF-8 String of up to 32 characters (code points), weighted to
+printable ASCII with some multi-byte ones. Simplest: the empty String.
+""".
+-spec string() -> generator().
+string() -> stringMaxSize(?DEFAULT_MAX_SIZE).
+
+-doc "Like `string/0`, with up to `Max` characters.".
+-spec stringMaxSize(non_neg_integer()) -> generator().
+stringMaxSize(Max) ->
+    map(list_of(text_char(), 0, expect_max_size(Max, 'stringMaxSize:')), fun to_string/1).
+
+%% Printable ASCII, simplest first: letters, digits, space, punctuation.
+ascii_order() ->
+    lists:seq($a, $z) ++ lists:seq($A, $Z) ++ lists:seq($0, $9) ++ [$\s] ++
+        "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".
+
+text_char() ->
+    frequency([
+        {8, elements(ascii_order())},
+        {1, integer_range(16#A0, 16#7FF)},
+        {1, integer_range(16#800, 16#D7FF)},
+        {1, integer_range(16#E000, 16#FFFD)},
+        {1, integer_range(16#10000, 16#10FFFF)}
+    ]).
+
+to_string(CodePoints) ->
+    {beamtalk_string, unicode:characters_to_binary(CodePoints)}.
+
+%% --- Structure --------------------------------------------------------------
+
+-doc """
+A recursive structure. `F` is called with a generator for the structure one
+level down and answers the generator for one level; at each level a draw of 0
+takes `Base` instead. The depth is bounded by the engine (4 levels). Simplest:
+`Base`'s.
+""".
+-spec recursive(fun((generator()) -> generator()), generator()) -> generator().
+recursive(F, Base) when is_function(F, 1) ->
+    wrap({recursive, F, expect_generator(Base, 'recursive:base:', 2, base), ?RECURSION_DEPTH});
+recursive(F, _Base) ->
+    beamtalk_error:raise_arg_type('Gen class', 'recursive:base:', 1, block, 'Block', F).
+
+-doc """
+A List of non-empty Binaries (one piece for an argument of fewer than two
+bytes) whose concatenation is `Bin`: cut points chosen from `1..size - 1`, at
+most 256 of them. Simplest: one piece.
+""".
+-spec splitsOf(binary()) -> generator().
+splitsOf(Bin) when is_binary(Bin), byte_size(Bin) < 2 ->
+    constant([Bin]);
+splitsOf(Bin) when is_binary(Bin) ->
+    Last = byte_size(Bin) - 1,
+    map(
+        list_of(integer_range(1, Last), 0, min(Last, ?MAX_SPLITS)),
+        fun(Cuts) -> split_at(Bin, lists:usort(Cuts), 0, []) end
+    );
+splitsOf(Other) ->
+    beamtalk_error:raise_arg_type('Gen class', 'splitsOf:', 1, binary, 'Binary', Other).
+
+split_at(Bin, [], Start, Acc) ->
+    lists:reverse([binary:part(Bin, Start, byte_size(Bin) - Start) | Acc]);
+split_at(Bin, [Cut | Cuts], Start, Acc) ->
+    split_at(Bin, Cuts, Cut, [binary:part(Bin, Start, Cut - Start) | Acc]).
+
+%% --- Combinators on a Generator ---------------------------------------------
 
 -doc "`F` applied to a value of `G`.".
 -spec map(generator(), fun((term()) -> term())) -> generator().
-map(G, F) when is_function(F, 1) -> {map, G, F}.
+map(G, F) when is_function(F, 1) ->
+    wrap({map, G, F});
+map(_G, F) ->
+    beamtalk_error:raise_arg_type('Generator', 'map:', 1, block, 'Block', F).
 
 -doc "A value of the generator `F` answers for a value of `G`.".
 -spec bind(generator(), fun((term()) -> generator())) -> generator().
-bind(G, F) when is_function(F, 1) -> {bind, G, F}.
+bind(G, F) when is_function(F, 1) ->
+    wrap({bind, G, F});
+bind(_G, F) ->
+    beamtalk_error:raise_arg_type('Generator', 'bind:', 1, block, 'Block', F).
 
 -doc """
 A value of `G` that `P` answers `true` for. Up to three attempts, each drawing
 afresh; then the case is discarded (reason `filter`).
 """.
 -spec filter(generator(), fun((term()) -> term())) -> generator().
-filter(G, P) when is_function(P, 1) -> {filter, G, P}.
-
-nonempty(Xs) ->
-    case as_list(Xs) of
-        [_ | _] = L -> L;
-        [] -> erlang:error(badarg)
-    end.
-
-as_list(T) when is_tuple(T) -> tuple_to_list(T);
-as_list(L) when is_list(L) -> L.
+filter(G, P) when is_function(P, 1) ->
+    wrap({filter, G, P});
+filter(_G, P) ->
+    beamtalk_error:raise_arg_type('Generator', 'filter:', 1, block, 'Block', P).
 
 %%% ============================================================================
 %%% Choice source and interpreter
@@ -377,16 +700,11 @@ gen(G, #src{pos = Start} = Src0) ->
         false -> {V, Src1}
     end.
 
+gen1(#{?BT_CLASS_TAG_KEY := 'Generator', description := Description}, Src) ->
+    gen1(Description, Src);
 gen1({integer}, Src0) ->
-    {Class, Src1} = draw(16, Src0),
-    Bits =
-        if
-            Class < 12 -> 7;
-            Class < 15 -> 16;
-            true -> 64
-        end,
-    {M, Src2} = draw((1 bsl Bits) + 1, Src1, clamp),
-    signed(M, true, true, Src2);
+    {M, Src1} = magnitude(Src0),
+    signed(M, true, true, Src1);
 gen1({integer_range, Lo, Hi}, Src0) when Lo >= 0 ->
     {C, Src1} = draw(Hi - Lo + 1, Src0),
     {Lo + C, Src1};
@@ -396,6 +714,18 @@ gen1({integer_range, Lo, Hi}, Src0) when Hi =< 0 ->
 gen1({integer_range, Lo, Hi}, Src0) ->
     {M, Src1} = draw(max(-Lo, Hi) + 1, Src0),
     signed(M, M =< Hi, M =< -Lo, Src1);
+gen1({float}, Src0) ->
+    {Kind, Src1} = draw(2, Src0),
+    {Abs, Src2} =
+        case Kind of
+            0 ->
+                {M, SrcM} = magnitude(Src1),
+                {float(M), SrcM};
+            1 ->
+                general_float(Src1)
+        end,
+    {Sign, Src3} = draw(2, Src2),
+    {with_sign(Abs, Sign), Src3};
 gen1({boolean}, Src0) ->
     {C, Src1} = draw(2, Src0),
     {C =:= 1, Src1};
@@ -408,6 +738,24 @@ gen1({one_of, Gs}, #src{pos = Index} = Src0) ->
     {C, Src1} = draw(length(Gs), Src0),
     {V, #src{pos = End, alternatives = Alts} = Src2} = gen(lists:nth(C + 1, Gs), Src1),
     {V, Src2#src{alternatives = [{Index, End} | Alts]}};
+gen1({frequency, Pairs, Total}, Src0) ->
+    %% Not a `pass_switch` alternative: the draw is a weighted offset, so its
+    %% value can be as large as the weights, and a switch tries every lower one.
+    {C, Src1} = draw(Total, Src0),
+    gen(pick_weighted(C, Pairs), Src1);
+gen1({recursive, _F, Base, 0}, Src) ->
+    gen(Base, Src);
+gen1({recursive, F, Base, Depth}, #src{pos = Index} = Src0) ->
+    {C, Src1} = draw(3, Src0),
+    {V, #src{pos = End, alternatives = Alts} = Src2} =
+        case C of
+            0 ->
+                gen(Base, Src1);
+            _ ->
+                Inner = wrap({recursive, F, Base, Depth - 1}),
+                gen(call_generator(F, Inner, 'recursive:base:', Src1), Src1)
+        end,
+    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
 gen1({list_of, G, Min, Max}, Src) ->
     gen_list(G, Min, Max, 0, [], Src);
 gen1({tuple, Gs}, Src0) ->
@@ -418,9 +766,58 @@ gen1({map, G, F}, Src0) ->
     {call_user(F, V, Src1), Src1};
 gen1({bind, G, F}, Src0) ->
     {V, Src1} = gen(G, Src0),
-    gen(call_user(F, V, Src1), Src1);
+    gen(call_generator(F, V, 'bind:', Src1), Src1);
 gen1({filter, G, P}, Src) ->
     gen_filter(G, P, ?FILTER_ATTEMPTS, Src).
+
+%% A size class, then a magnitude within it (clamped on a replay).
+magnitude(Src0) ->
+    {Class, Src1} = draw(16, Src0),
+    Bits =
+        if
+            Class < 12 -> 7;
+            Class < 15 -> 16;
+            true -> 64
+        end,
+    draw((1 bsl Bits) + 1, Src1, clamp).
+
+%% An exponent class, the exponent's magnitude (clamped to its class) and sign
+%% (0 positive, only when not 0), the mantissa's bit count and its bits
+%% (clamped): small exponents and short mantissas first. The value is built
+%% from its bits, so it is exact: (1 + Fraction / 2^Bits) * 2^Exp, with Exp in
+%% -1022..1022 (always a normal, finite float).
+general_float(Src0) ->
+    {Class, Src1} = draw(16, Src0),
+    ExpMax =
+        if
+            Class < 12 -> 8;
+            Class < 15 -> 64;
+            true -> 1022
+        end,
+    {ExpMagnitude, Src2} = draw(ExpMax + 1, Src1, clamp),
+    {ExpSign, Src3} =
+        case ExpMagnitude of
+            0 -> {0, Src2};
+            _ -> draw(2, Src2)
+        end,
+    {Bits, Src4} = draw(53, Src3),
+    {Fraction, Src5} = draw(1 bsl Bits, Src4, clamp),
+    Exp =
+        case ExpSign of
+            0 -> ExpMagnitude;
+            1 -> -ExpMagnitude
+        end,
+    <<Float/float>> = <<0:1, (Exp + 1023):11, (Fraction bsl (52 - Bits)):52>>,
+    {Float, Src5}.
+
+%% The float with the sign bit of `Abs` set when `Sign` is 1 (so -0.0 exists).
+with_sign(Abs, Sign) ->
+    <<_:1, Rest:63>> = <<Abs/float>>,
+    <<Float/float>> = <<Sign:1, Rest:63>>,
+    Float.
+
+pick_weighted(C, [{W, G} | _]) when C < W -> G;
+pick_weighted(C, [{W, _} | Pairs]) -> pick_weighted(C - W, Pairs).
 
 %% Magnitude, then sign (0 positive) when both signs are allowed.
 signed(0, _PosOk, _NegOk, Src) ->
@@ -463,6 +860,32 @@ gen_filter(G, P, Attempts, Src0) ->
     case call_user(P, V, Src1) of
         true -> {V, Src1};
         _ -> gen_filter(G, P, Attempts - 1, Src1)
+    end.
+
+%% Call a block that must answer a Generator (`bind:`, `recursive:base:`).
+call_generator(F, V, Selector, Src) ->
+    case call_user(F, V, Src) of
+        Result ->
+            case is_generator(Result) of
+                true -> Result;
+                false -> not_a_generator(Result, Selector, Src)
+            end
+    end.
+
+-spec not_a_generator(term(), atom(), term()) -> no_return().
+not_a_generator(Other, Selector, Src) ->
+    try
+        beamtalk_error:raise(
+            beamtalk_error:bad_value(
+                'Generator',
+                Selector,
+                "The block must answer a Generator, got ~ts",
+                [beamtalk_primitive:class_of(Other)],
+                Other
+            )
+        )
+    catch
+        Class:Reason:Stack -> throw({?STOP, Src, {raised, Class, Reason, Stack}})
     end.
 
 call_user(F, V, Src) ->
@@ -700,13 +1123,34 @@ seed of `Generator>>sample:seed:#1`, case `I`; a discarded draw moves on to the
 next case, at most `10 * N + 50` cases in all.
 """.
 -spec sample(generator(), non_neg_integer(), non_neg_integer()) -> [term()].
-sample(G, N, Seed) ->
-    sample(G, N, Seed, 1, (?DISCARD_RATIO * N) + ?DISCARD_MIN_ATTEMPTS, []).
+sample(G, N, Seed) when is_integer(N), N >= 0, is_integer(Seed), Seed >= 0, Seed =< ?M64 ->
+    sample(G, N, Seed, 1, (?DISCARD_RATIO * N) + ?DISCARD_MIN_ATTEMPTS, []);
+sample(_G, N, Seed) when is_integer(N), is_integer(Seed) ->
+    Error = beamtalk_error:new_fmt(
+        invalid_argument,
+        'Generator',
+        'sample:seed:',
+        "The count must not be negative and the seed must be in 0..2^64-1, got ~B and ~B",
+        [N, Seed]
+    ),
+    beamtalk_error:raise(Error);
+sample(_G, N, Seed) when is_integer(N) ->
+    beamtalk_error:raise_arg_type('Generator', 'sample:seed:', 2, seed, 'Integer', Seed);
+sample(_G, N, _Seed) ->
+    beamtalk_error:raise_arg_type('Generator', 'sample:seed:', 1, count, 'Integer', N).
 
 sample(_G, 0, _Seed, _I, _Left, Acc) ->
     lists:reverse(Acc);
 sample(_G, _N, _Seed, _I, 0, _Acc) ->
-    erlang:error({sample_gave_up, filter});
+    beamtalk_error:raise(
+        beamtalk_error:new_fmt(
+            invalid_argument,
+            'Generator',
+            'sample:seed:',
+            "The generator discarded too many draws: a filter: rejects too often",
+            []
+        )
+    );
 sample(G, N, Seed, I, Left, Acc) ->
     case generate(G, fresh_source(case_seed(Seed, <<"Generator">>, <<"sample:seed:">>, 1, I))) of
         {ok, V, _} -> sample(G, N - 1, Seed, I + 1, Left - 1, [V | Acc]);
