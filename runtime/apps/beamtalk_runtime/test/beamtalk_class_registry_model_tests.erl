@@ -382,7 +382,12 @@ info(Name, Sels) ->
 %% overlaps a `define` of the same class. A define that re-creates a removed class
 %% changes what the old pid's read answers (`noproc`, or the new class's row through the
 %% reverse index). Lock `read_define`: the held-object readers, `define`.
--define(LOCK_ORDER, [read_define]).
+%%
+%% EXCLUDED, contract undecided (BT-6444): a `define` that overlaps a `remove` of the same
+%% class. A reload that meets the removal in flight (`class_being_removed`) answers
+%% `{error, update_class, ...}`; the decision is that it waits for the removal and starts
+%% the class fresh. Lock `define_remove`: `define`, `remove`.
+-define(LOCK_ORDER, [read_define, define_remove]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -398,7 +403,7 @@ excluding(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [read_define], fun() -> define(Name, Sels, retry) end).
+    excluding(Name, [read_define, define_remove], fun() -> define(Name, Sels, retry) end).
 
 %% `start_or_update/2` retries a start that was killed once (BT-6433). A kill command that
 %% follows another kill of the same class can kill the retry too; the contract is then
@@ -449,7 +454,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [], fun() -> remove_class(Name) end).
+    excluding(Name, [define_remove], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
