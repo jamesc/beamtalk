@@ -38,6 +38,8 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% test process it starts; with none, the application env of `beamtalk_stdlib`
 %% (`property_seed`, `property_cases`, `property_replay`) is the run's.
 -define(PD_PROPERTY_OPTIONS, beamtalk_property_options).
+%% The options of a plain `run:`: base seed 0, no case override, no replay (ADR 0163 decision 3).
+-define(DEFAULT_PROPERTY_OPTIONS, #{seed => 0, cases => undefined, replay => undefined}).
 %% What a property that failed on its own (not at the runner's deadline) leaves
 %% for the runner: the `property` object of the test's `fail` entry (BT-6454).
 -define(PD_PROPERTY_FAILURE, beamtalk_property_failure).
@@ -284,7 +286,12 @@ execute_tests('run:', [TestMethodName], ClassName, Module, FlatMethods) ->
                 io_lib:format("Method '~ts' not found in ~ts", [TestMethodName, ClassName])
             );
         true ->
-            format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+            %% ADR 0163 decision 3: a plain `run:` uses the defaults (base seed 0, each
+            %% property's own count), whatever the enclosing run was given. A soak
+            %% (`--property-cases N`) must not change what a test of the engine asserts.
+            with_property_options(?DEFAULT_PROPERTY_OPTIONS, fun() ->
+                format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+            end)
     end;
 execute_tests('run:replay:', [TestMethodName, Token0], ClassName, Module, FlatMethods) ->
     Token = beamtalk_text:to_binary(Token0),
@@ -296,9 +303,11 @@ execute_tests('run:replay:', [TestMethodName, Token0], ClassName, Module, FlatMe
         true ->
             case replay_token_target(Token, ClassName, TestMethodName) of
                 ok ->
-                    with_property_options(#{replay => Token}, fun() ->
-                        format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
-                    end);
+                    with_property_options(
+                        maps:merge(?DEFAULT_PROPERTY_OPTIONS, #{replay => Token}), fun() ->
+                            format_run(run_timed(ClassName, Module, FlatMethods, [TestMethodName]))
+                        end
+                    );
                 {error, Message} ->
                     Message
             end
