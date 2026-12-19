@@ -1707,7 +1707,9 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [patch_write], fun() ->
+    %% `rename_update`: a kill that lands while a rename is in flight makes the rename call
+    %% exit `killed` with the outcome undefined (BT-6492); the pair is excluded.
+    excluding(Name, [patch_write, rename_update], fun() ->
         shared(define_kill, Name, fun() -> kill_class(Name) end)
     end).
 
@@ -1731,7 +1733,7 @@ kill_class(Name) ->
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [patch_write, define_down, remove_down], fun() ->
+    excluding(Name, [patch_write, define_down, remove_down, rename_update], fun() ->
         exhaust_class(Name, 10)
     end).
 
