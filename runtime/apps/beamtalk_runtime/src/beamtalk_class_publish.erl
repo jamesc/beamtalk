@@ -70,7 +70,10 @@ plain map of the class fields they read that `beamtalk_object_class` builds with
     method_docs := #{selector() => binary()},
     class_method_source := #{selector() => binary()},
     class_method_signatures := #{selector() => binary()},
-    class_method_docs := #{selector() => binary()}
+    class_method_docs := #{selector() => binary()},
+    %% BT-6484: `init/1` of a first start (`beamtalk_object_class:start/2`) sets it, so
+    %% the row is published unacknowledged (`beamtalk_class_metadata:is_acknowledged/1`).
+    first_start => boolean()
 }.
 -type xref_inputs() :: {MethodXref :: [map()], StateVarXref :: [map()]}.
 -export_type([reflection_view/0, xref_inputs/0]).
@@ -282,6 +285,8 @@ reverse index, ADR 0056), field defaults, reflection,
 flags, doc, plus the per-method records and runtime class-method funs that sit
 in their own tables (`beamtalk_class_metadata:publish/3` orders those around the
 row). `Mode` is `create` for `init/1` and `reload` for `apply_class_info/2`.
+A `View` with `first_start => true` (a first start's `init/1`) publishes the row
+unacknowledged (BT-6484, `beamtalk_class_metadata:is_acknowledged/1`).
 
 `ExplicitConstructible` is the `ClassBuilder isConstructible:` value, `undefined`
 when none was set; it rides in the same insert, so a reader never sees the new
@@ -329,6 +334,7 @@ publish_class(
         doc => maps:get(doc, View),
         field_defaults => maps:get(field_defaults, View),
         is_constructible => ExplicitConstructible,
+        first_start => maps:get(first_start, View, false),
         method_xref => MethodXref,
         state_var_xref => StateVarXref,
         backing_module => beamtalk_class_registry:meta_backing_module(Meta),

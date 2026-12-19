@@ -278,6 +278,17 @@ the calls would have answered, so the define wins (BT-6430, BT-6433):
 * `start/2` answers `{error, killed}` because the class was killed during its
   `init/1`: `start/2` is retried once, so the kill behaves as kill-then-define.
 
+Kill-then-define holds for readers too (BT-6484). A first start registers the
+class's name before its `init/1` runs, but readers by name
+(`beamtalk_class_registry:ensure_class/1`, `classCanUnderstandFromName/2`, `>>`, the
+held class-object readers) treat the class as missing until `start/2` has returned
+`{ok, Pid}` and acknowledged it (`beamtalk_class_metadata:is_acknowledged/1`). So no
+reader sees the start that the kill hit: the retry is the define's only visible
+effect, and a reader that overlaps the define answers as if it ran before it. A
+restart of a class that exists stays visible while its `init/1` runs (BT-6467). A
+define that finds another define's first start (`already_started`) updates that
+class once its `init/1` returns, and acknowledges it.
+
 A class that is down (its restart limit is spent and it has no process) is
 revived by a define, with a fresh restart budget (BT-6471): a define is a
 deliberate act, like a fresh start, so its restart history is cleared and the

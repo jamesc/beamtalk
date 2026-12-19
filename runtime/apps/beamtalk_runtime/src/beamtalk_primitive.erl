@@ -424,11 +424,11 @@ new class`), a `gen_server:call` back to `ClassName`'s pid here deadlocks:
 call it back. This is a different shape from the guarded direct-self-call
 case (`ClassPid =:= self()`) — here the two pids differ,
 so no existing check catches it. The metadata-table read sidesteps the
-problem entirely: no message send, so no cycle to deadlock on. Falls back
-to the gen_server call only for the practically-unreachable case where a
-class object exists in the registry but hasn't (yet) written its metadata
-row — accepting the old deadlock exposure there rather than raising, since
-that miss should not happen for a class that can already be instantiated.
+problem entirely: no message send, so no cycle to deadlock on. A class whose
+process is registered but has no metadata row (a first start before `init/1`
+publishes it) is no class yet (BT-6484): `ensure_class/1` answers `undefined`.
+A row removed between `ensure_class/1` and the read answers the class object,
+uncached.
 
 Only answers for a registered class (one with a metadata row) are cached,
 so probing arbitrary names cannot grow the table.
