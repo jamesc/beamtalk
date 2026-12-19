@@ -197,6 +197,20 @@ held_object_follows_name() ->
     ?assertEqual({ok, false}, class_includes(Held, alpha)),
     ?assertEqual({ok, true}, class_includes(Held, beta)).
 
+%% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
+%% as through `held/5`: define, resolve, remove, then `class_methods` of the held object.
+held_all_removed_class_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun() ->
+            Name = 'BT0162RegC',
+            ok = define(Name, [alpha, beta]),
+            Held = resolve(Name),
+            ?assertNotEqual(undefined, Held),
+            ok = remove(Name),
+            ?assertEqual(class_not_found, class_methods(Held))
+        end)
+    end}.
+
 %% The window of the restart limit ends: a class that is down comes back once its
 %% restarts fall out of the window (BT-6442). The window is shrunk through the application
 %% variable the limit reads, as the executor's restart gap is, with no hook in the runtime.
@@ -848,9 +862,17 @@ chain_names(N) ->
 %% step. Exact against the state, or (parallel) a subset of everything the chain held.
 held_all(_S, _H, unresolved) ->
     true;
-held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
+held_all(S = #{handles := Hs, hist := Hist, classes := All}, H, R) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
+    %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491). A class
+    %% that is only down still holds it, and the chain walk answers `{ok, []}` for it.
+    case maps:is_key(N, All) of
+        false -> R =:= class_not_found;
+        true -> held_all_present(R, C, N, Hist)
+    end.
+
+held_all_present(R, C, N, Hist) ->
     R =:= {ok, chain_sels(C, N)} orelse
         (beamtalk_test_model:concurrent() andalso
             case R of
