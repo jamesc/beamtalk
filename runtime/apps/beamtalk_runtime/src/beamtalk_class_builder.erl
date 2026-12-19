@@ -303,17 +303,13 @@ is_down(ClassName) ->
 
 %% A define that succeeded on a class that was down gives it a fresh restart budget
 %% (BT-6471). Only once the define has answered `ok`: an error answer has had no effect
-%% (BT-6438), so a refused define leaves the class down. The budget is held twice: the shared
-%% history `check/1` reads, and the monitor's own eager-restart history. Only histories are
-%% cleared, never the monitor's references (`unwatch/1`), so a restart that registers
-%% meanwhile stays watched. Down is read from the shared history: a budget spent only in the
-%% monitor (an eager restart that raised) is not revived.
+%% (BT-6438), so a refused define leaves the class down. The budget is held once, in the
+%% shared history `check/1` reads: the class monitor keeps none of its own (BT-6481). Only
+%% that history is cleared, never the monitor's references (`unwatch/1`), so a restart that
+%% registers meanwhile stays watched.
 -spec grant_fresh_budget(boolean()) -> fun((atom()) -> ok).
 grant_fresh_budget(true) ->
-    fun(ClassName) ->
-        ok = beamtalk_class_monitor:forget_history(ClassName),
-        beamtalk_class_restart_limit:forget(ClassName)
-    end;
+    fun(ClassName) -> beamtalk_class_restart_limit:forget(ClassName) end;
 grant_fresh_budget(false) ->
     fun(_ClassName) -> ok end.
 

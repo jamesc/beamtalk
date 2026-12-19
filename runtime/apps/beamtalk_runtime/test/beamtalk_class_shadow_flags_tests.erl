@@ -1082,7 +1082,7 @@ static_call_target_test_() ->
             %% fresh monitor's init/1 can erase its dead-pid keys.
             with_static_class('Bt4316MonitorInit', fun(Pid) ->
                 _ = warm('Bt4316MonitorInit', Pid),
-                {ok, _State} = beamtalk_class_monitor:init(#{}),
+                {ok, _State} = beamtalk_class_monitor:init([]),
                 ?assert(key_gone('Bt4316MonitorInit')),
                 %% The next send re-installs from the live class.
                 _ = warm('Bt4316MonitorInit', Pid)

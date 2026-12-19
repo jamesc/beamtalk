@@ -20,6 +20,16 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
 %% Per-test timeout, ms (BT-6080). Far above the slowest BUnit test; see
 %% docs/development/testing-strategy.md § Test timeouts.
 -define(DEFAULT_TEST_TIMEOUT_MS, 30000).
+%% Property defaults (ADR 0163 decision 2): cases per property, and the
+%% per-case deadline in ms.
+-define(DEFAULT_PROPERTY_CASES, 100).
+%% `receive ... after` takes at most 16#FFFFFFFF ms; clamp rather than crash.
+-define(MAX_RECEIVE_AFTER_MS, 16#FFFFFFFF).
+-define(DEFAULT_PROPERTY_CASE_LIMIT_MS, 1000).
+%% The process dictionary of a test process: the selector under test, and the
+%% number of `forAll:` calls the test has made (the `k` of a property's name).
+-define(PD_TEST_SELECTOR, beamtalk_test_selector).
+-define(PD_PROPERTY_ORDINAL, beamtalk_property_ordinal).
 
 -type test_outcome() ::
     {pass, atom()}
@@ -71,11 +81,19 @@ Part of ADR 0014: BUnit — Beamtalk Test Framework (Phase 2).
     %% Exported for testing
     is_valid_setUp_result/2,
     resolve_timeout/2,
+    resolve_class_setting/4,
     timeout_message/3
 ]).
 
 %% FFI shims for (Erlang beamtalk_test_case) dispatch
--export([should/2, skipTest/1, suiteFixture/1]).
+-export([
+    should/2,
+    skipTest/1,
+    suiteFixture/1,
+    propertyCheck/4,
+    propertyCheck2/4,
+    propertyAssume/1
+]).
 
 -ifdef(TEST).
 %% Exported for testing stack trace formatting
@@ -1007,6 +1025,7 @@ run_test_method(ClassName, Module, MethodName, FlatMethods, SuiteFixture) ->
     {Pid, MonRef} = spawn_monitor(fun() ->
         Self = self(),
         _ = spawn(fun() -> kill_with_runner(Parent, Self) end),
+        put(?PD_TEST_SELECTOR, MethodName),
         Parent ! {ResultRef, run_test_method_body(Module, MethodName, FlatMethods, SuiteFixture)}
     end),
     receive
@@ -1061,36 +1080,54 @@ maps this selector to a positive integer.
 """.
 -spec test_timeout_ms(atom(), atom()) -> pos_integer().
 test_timeout_ms(ClassName, MethodName) ->
+    class_setting(ClassName, testTimeouts, MethodName, ?DEFAULT_TEST_TIMEOUT_MS).
+
+-doc """
+One per-selector class-side setting (`testTimeouts`, `propertyCases`,
+`propertyCaseLimits`): the positive integer the class's `Setting` class method
+maps `MethodName` to, else `Default`. A class method that raises gives the
+default, with a warning.
+""".
+-spec class_setting(atom(), atom(), atom(), pos_integer()) -> pos_integer().
+class_setting(ClassName, Setting, MethodName, Default) ->
     case beamtalk_class_registry:whereis_class(ClassName) of
         undefined ->
-            ?DEFAULT_TEST_TIMEOUT_MS;
+            Default;
         ClassPid ->
-            try beamtalk_object_class:class_send(ClassPid, testTimeouts, []) of
-                Raised -> resolve_timeout(Raised, MethodName)
+            try beamtalk_object_class:class_send(ClassPid, Setting, []) of
+                Raised -> resolve_class_setting(Raised, MethodName, Default, ?MAX_RECEIVE_AFTER_MS)
             catch
                 Class:Reason ->
                     ?LOG_WARNING(
-                        "~p testTimeouts raised ~p:~p; using the default test timeout",
-                        [ClassName, Class, Reason],
+                        "~p ~p raised ~p:~p; using the default",
+                        [ClassName, Setting, Class, Reason],
                         #{domain => [beamtalk, stdlib]}
                     ),
-                    ?DEFAULT_TEST_TIMEOUT_MS
+                    Default
             end
     end.
+
+-doc """
+Resolve one selector against a class's per-selector setting value: the raised
+value when it is a positive integer (clamped to `Max`), the default for anything
+else.
+""".
+-spec resolve_class_setting(term(), atom(), pos_integer(), pos_integer()) -> pos_integer().
+resolve_class_setting(#{} = Raised, MethodName, Default, Max) ->
+    case maps:get(MethodName, Raised, undefined) of
+        N when is_integer(N), N > 0 -> min(N, Max);
+        _ -> Default
+    end;
+resolve_class_setting(_, _MethodName, Default, _Max) ->
+    Default.
 
 -doc """
 Resolve one selector against a class's `testTimeouts` value: the raised limit
 when it is a positive integer, the default for anything else.
 """.
 -spec resolve_timeout(term(), atom()) -> pos_integer().
-resolve_timeout(#{} = Raised, MethodName) ->
-    case maps:get(MethodName, Raised, undefined) of
-        %% `receive ... after` takes at most 16#FFFFFFFF ms; clamp rather than crash.
-        N when is_integer(N), N > 0 -> min(N, 16#FFFFFFFF);
-        _ -> ?DEFAULT_TEST_TIMEOUT_MS
-    end;
-resolve_timeout(_, _MethodName) ->
-    ?DEFAULT_TEST_TIMEOUT_MS.
+resolve_timeout(Raised, MethodName) ->
+    resolve_class_setting(Raised, MethodName, ?DEFAULT_TEST_TIMEOUT_MS, ?MAX_RECEIVE_AFTER_MS).
 
 -doc "The failure message for a test past its timeout: class, selector, limit.".
 -spec timeout_message(atom(), atom(), pos_integer()) -> binary().
@@ -1454,6 +1491,200 @@ spawn_test_execution(Selector, Args, ClassName, TestModule, FlatMethods, From) -
     end).
 
 %%====================================================================
+%% Properties (ADR 0163 decision 2): forAll:check: and friends
+%%====================================================================
+
+-doc """
+Run a property on behalf of `Self` (a test instance): `Generator` is the
+`Generator`, `Check` the one-argument check on the generated value, `Arity`
+the number of arguments the user's block takes (to show a failing value),
+`Ensure` the per-case teardown block or `nil`, `Selector` the message the test sent, for error text.
+
+The property is named `Class>>selector#k`: `k` counts the `forAll:` calls the
+test has made, so two properties in one test get different streams and tokens.
+A failure raises `assertion_failed` with the text of decision 2.
+""".
+-spec run_property(term(), term(), fun(), pos_integer(), term(), atom()) -> nil.
+run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
+    ClassName = beamtalk_primitive:class_of(Self),
+    case beamtalk_property:is_generator(Generator) of
+        true ->
+            ok;
+        false ->
+            beamtalk_error:raise_arg_type(
+                'TestCase', Selector, 1, aGenerator, 'Generator', Generator
+            )
+    end,
+    Ensure =:= nil orelse is_function(Ensure, 1) orelse arity_error(Selector, 1, Ensure),
+    TestSelector = test_selector(Selector),
+    K = next_property_ordinal(),
+    Cases = class_setting(ClassName, propertyCases, TestSelector, ?DEFAULT_PROPERTY_CASES),
+    LimitMs = class_setting(
+        ClassName, propertyCaseLimits, TestSelector, ?DEFAULT_PROPERTY_CASE_LIMIT_MS
+    ),
+    BaseSeed = application:get_env(beamtalk_stdlib, property_seed, 0),
+    Name = {atom_to_binary(ClassName, utf8), atom_to_binary(TestSelector, utf8), K},
+    Opts0 = #{
+        name => Name,
+        base_seed => BaseSeed,
+        cases => Cases,
+        case_limit_ms => LimitMs
+    },
+    Opts =
+        case Ensure of
+            nil -> Opts0;
+            _ -> Opts0#{ensure => Ensure}
+        end,
+    property_result(
+        beamtalk_property:check(Generator, Check, Opts), Name, Cases, BaseSeed, LimitMs, Arity
+    ).
+
+property_result(#{result := passed}, _Name, _Cases, _Seed, _LimitMs, _Arity) ->
+    nil;
+property_result(#{result := gave_up, discards := Discards, attempts := N}, _, _, _, _, _) ->
+    {Reason, Count} = most_discarded(Discards),
+    fail(
+        iolist_to_binary(
+            io_lib:format(
+                "property gave up: ~ts discarded ~b of ~b cases (more than 10 per accepted case)",
+                [discard_cause(Reason), Count, N]
+            )
+        )
+    );
+property_result(
+    #{result := ensure_failed, ensure := Ensure}, _Name, _Cases, _Seed, _LimitMs, Arity
+) ->
+    #{class := Class, reason := Reason, value := Value0} = Ensure,
+    Value = value_text(Value0, Arity),
+    fail(
+        iolist_to_binary(
+            io_lib:format(
+                "property ensure: block failed, and shrinking stopped (it ran on ~ts): ~ts",
+                [Value, error_head(Class, Reason)]
+            )
+        )
+    );
+property_result(#{result := failed} = Result, _Name, Cases, Seed, LimitMs, Arity) ->
+    #{failing_case := Case, shrunk := Shrunk, shrink := Shrink, token := Token} = Result,
+    Steps = maps:get(steps, Shrink),
+    Header =
+        case maps:get(stopped, Shrink) of
+            limit ->
+                io_lib:format(
+                    "property falsified at case ~b of ~b (base seed ~b); shrinking stopped at its limit"
+                    " after ~b steps; the smallest value found so far:",
+                    [Case, Cases, Seed, Steps]
+                );
+            _ ->
+                io_lib:format(
+                    "property falsified at case ~b of ~b (base seed ~b); shrunk in ~b steps to:",
+                    [Case, Cases, Seed, Steps]
+                )
+        end,
+    #{outcome := {fail, Failure}} = Shrunk,
+    Value = shrunk_value_text(Shrunk, Arity),
+    Replay =
+        case Failure of
+            #{phase := generate} ->
+                <<"(the Generator hung before it made a value: there is no replay token)">>;
+            _ ->
+                [<<"beamtalk test --property-replay \"">>, Token, <<"\"">>]
+        end,
+    fail(
+        iolist_to_binary([
+            Header,
+            "\n    ",
+            Value,
+            "\n  failure: ",
+            failure_text(Failure, LimitMs),
+            "\n  replay: ",
+            Replay
+        ])
+    ).
+
+%% The discard that happened most, and how often.
+most_discarded(Discards) ->
+    hd(lists:reverse(lists:keysort(2, maps:to_list(Discards)))).
+
+discard_cause(filter) -> <<"`filter:`">>;
+discard_cause(assume) -> <<"`assume:`">>;
+discard_cause(overrun) -> <<"generation (a case that made too many choices)">>;
+discard_cause(invalid_choice) -> <<"generation (an invalid choice)">>.
+
+%% The value a failing case was made with. `forAll:and:check:` draws a Tuple of
+%% its two values; both are shown as the block's two arguments.
+shrunk_value_text(#{has_value := false}, _Arity) ->
+    <<"(no value: the Generator did not make one)">>;
+shrunk_value_text(#{value := Value}, Arity) ->
+    value_text(Value, Arity).
+
+value_text(Value, 2) when is_tuple(Value) ->
+    lists:join(<<", ">>, [beamtalk_primitive:print_string(V) || V <- tuple_to_list(Value)]);
+value_text(Value, _Arity) ->
+    beamtalk_primitive:print_string(Value).
+
+failure_text(#{kind := false}, _LimitMs) ->
+    <<"the block answered false">>;
+failure_text(#{kind := timeout, phase := generate}, LimitMs) ->
+    iolist_to_binary(
+        io_lib:format("the Generator exceeded the ~b ms case limit and was stopped", [LimitMs])
+    );
+failure_text(#{kind := timeout}, LimitMs) ->
+    iolist_to_binary(
+        io_lib:format("the case exceeded the ~b ms case limit and was stopped", [LimitMs])
+    );
+failure_text(#{kind := raised, class := Class, reason := Reason}, _LimitMs) ->
+    error_head(Class, Reason).
+
+%% The block's arity is the user's contract; a wrong one is not a failing case.
+-spec arity_error(atom(), pos_integer(), term()) -> no_return().
+arity_error(Selector, Arity, Block) ->
+    Error0 = beamtalk_error:new(arity_mismatch, 'TestCase', Selector),
+    Error1 = beamtalk_error:with_message(
+        Error0,
+        iolist_to_binary(
+            io_lib:format("~ts expects a block of ~b argument(s), got ~ts", [
+                Selector, Arity, beamtalk_primitive:print_string(Block)
+            ])
+        )
+    ),
+    beamtalk_error:raise(Error1).
+
+%% The selector of the test that is running: set by `run_test_method/5` in the
+%% test process. A `forAll:` anywhere else (a worker, a bare instance) has no
+%% test to name its property after.
+test_selector(Selector) ->
+    case get(?PD_TEST_SELECTOR) of
+        undefined ->
+            Error0 = beamtalk_error:new(invalid_state, 'TestCase', Selector),
+            beamtalk_error:raise(
+                beamtalk_error:with_message(
+                    Error0,
+                    iolist_to_binary(
+                        io_lib:format(
+                            "~ts can only be sent from a running test method "
+                            "(and not from inside a property's block)",
+                            [Selector]
+                        )
+                    )
+                )
+            );
+        TestSelector ->
+            TestSelector
+    end.
+
+ordinal_so_far() ->
+    case get(?PD_PROPERTY_ORDINAL) of
+        undefined -> 0;
+        N -> N
+    end.
+
+next_property_ordinal() ->
+    K = ordinal_so_far() + 1,
+    put(?PD_PROPERTY_ORDINAL, K),
+    K.
+
+%%====================================================================
 %% FFI shims — (Erlang beamtalk_test_case) dispatch
 %%====================================================================
 
@@ -1482,4 +1713,36 @@ skipTest(Reason) ->
 suiteFixture(Self) when is_map(Self) ->
     maps:get(suiteFixture, Self, nil);
 suiteFixture(_Self) ->
+    nil.
+
+%% forAll:check: / forAll:check:ensure: -> propertyCheck/4. The Beamtalk side
+%% sends `nil` when there is no `ensure:` block.
+-spec propertyCheck(term(), term(), term(), term()) -> nil.
+propertyCheck(Self, Generator, Check, Ensure) ->
+    Selector =
+        case Ensure of
+            nil -> 'forAll:check:';
+            _ -> 'forAll:check:ensure:'
+        end,
+    is_function(Check, 1) orelse arity_error(Selector, 1, Check),
+    run_property(Self, Generator, Check, 1, Ensure, Selector).
+
+%% forAll:and:check: -> propertyCheck2/4: one Generator of both values.
+-spec propertyCheck2(term(), term(), term(), term()) -> nil.
+propertyCheck2(Self, G1, G2, Check) ->
+    Selector = 'forAll:and:check:',
+    beamtalk_property:is_generator(G1) orelse
+        beamtalk_error:raise_arg_type('TestCase', Selector, 1, aGenerator, 'Generator', G1),
+    beamtalk_property:is_generator(G2) orelse
+        beamtalk_error:raise_arg_type('TestCase', Selector, 2, anotherGenerator, 'Generator', G2),
+    is_function(Check, 2) orelse arity_error(Selector, 2, Check),
+    Pair = beamtalk_property:tuple([G1, G2]),
+    run_property(
+        Self, Pair, fun({A, B}) -> Check(A, B) end, 2, nil, Selector
+    ).
+
+%% assume: -> propertyAssume/1
+-spec propertyAssume(term()) -> nil.
+propertyAssume(Condition) ->
+    beamtalk_property:assume(Condition),
     nil.

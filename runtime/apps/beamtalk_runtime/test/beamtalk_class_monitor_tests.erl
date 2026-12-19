@@ -10,7 +10,7 @@ dummy processes — no class gen_server involved.
 
 `beamtalk_class_sup_tests` already exercises this module's happy-path
 restart behaviour end-to-end through real class processes (eager restart,
-deliberate stop via `gen_server:stop/1`, restart-budget exhaustion,
+deliberate stop via `gen_server:stop/1`, the restart limit,
 `unwatch/1`, and monitor-restart re-adoption from `pg`); these tests fill in
 the branches that suite's real-class setup never reaches:
 
@@ -29,8 +29,8 @@ the branches that suite's real-class setup never reaches:
   `normal`, `noproc`, and abnormal reasons are exercised elsewhere).
 - What happens when the eager restart itself fails: `restart_class/1`
   returning `{error, _}` or raising, both of which must be logged and
-  swallowed rather than taking the monitor itself down — and the restart
-  budget actually stopping further attempts once exhausted.
+  swallowed rather than taking the monitor itself down; a failed restart
+  tried again (BT-6481); and a restart-limit answer ending the attempts.
 
 Fault injection uses `meck` on `beamtalk_class_registry:restart_class/1`
 (scoped to one function per test, unloaded immediately after, following the
@@ -68,11 +68,8 @@ would rebuild from ETS metadata.
 %%====================================================================
 
 setup() ->
-    setup(#{}).
-
-setup(Opts) ->
     Restore = displace_registered_monitor(),
-    {ok, Pid} = beamtalk_class_monitor:start_link(Opts),
+    {ok, Pid} = beamtalk_class_monitor:start_link(),
     ok = sys:log(Pid, {true, 50}),
     #{monitor => Pid, restore => Restore}.
 
@@ -224,21 +221,20 @@ drain_restart_calls(Name) ->
     after 0 -> 0
     end.
 
-%% White-box: the monitor exposes only watch/unwatch, so what it watches, the
-%% refs it holds per class and the crash history it keeps are read from its
-%% `#state{}` record.
+%% White-box: the monitor exposes only watch/unwatch, so what it watches and the
+%% refs it holds per class are read from its `#state{}` record.
 %%
 %% Whether the registered monitor currently watches Pid. Matches the
 %% `#state{}` tuple positionally, so a change to the record's shape fails
 %% this match loudly instead of reading the wrong field.
 is_watched(Pid) ->
-    {state, _Max, _Window, Watched, _Refs, _History} = sys:get_state(beamtalk_class_monitor),
+    {state, Watched, _Refs} = sys:get_state(beamtalk_class_monitor),
     maps:is_key(Pid, Watched).
 
 %% How many monitor refs the registered monitor holds for ClassName.
 %% White-box: reads the monitor's gen_server state (monitor refs); the monitor exports just `watch/2` / `unwatch/1`.
 watch_count(ClassName) ->
-    {state, _Max, _Window, _Watched, Refs, _History} = sys:get_state(beamtalk_class_monitor),
+    {state, _Watched, Refs} = sys:get_state(beamtalk_class_monitor),
     length([R || R := N <- Refs, N =:= ClassName]).
 
 %%====================================================================
@@ -255,29 +251,6 @@ watch_and_unwatch_when_monitor_not_running_test_() ->
             {"unwatch/1 is a no-op ok when no monitor is registered", fun() ->
                 ?assertEqual(undefined, whereis(beamtalk_class_monitor)),
                 ?assertEqual(ok, beamtalk_class_monitor:unwatch('NoMonitorClass'))
-            end}
-        ]
-    end}.
-
-%% BT-6471: forget_history/1 drops only the eager-restart history; every monitor ref stays,
-%% so a define that races a restart never leaves a live class unmonitored.
-forget_history_keeps_the_watch_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(_Ctx) ->
-        [
-            {"forget_history/1 keeps the watch of a live class", fun() ->
-                Pid = spawn(fun() ->
-                    receive
-                        stop -> ok
-                    end
-                end),
-                ok = beamtalk_class_monitor:watch('ForgetHistoryClass', Pid),
-                ?assertEqual(ok, beamtalk_class_monitor:forget_history('ForgetHistoryClass')),
-                ?assert(is_watched(Pid)),
-                ?assertEqual(1, watch_count('ForgetHistoryClass')),
-                Pid ! stop
-            end},
-            {"forget_history/1 is a no-op ok when no monitor is registered", fun() ->
-                ?assertEqual(ok, beamtalk_class_monitor:forget_history('NoMonitorClass2'))
             end}
         ]
     end}.
@@ -348,7 +321,9 @@ watch_dedup_test_() ->
                     %% (and a second restart message) at the same exit; sys:get_state
                     %% is served after the monitor has handled everything already in
                     %% its mailbox, so by here a duplicate would have been counted.
-                    ?assertEqual(0, watch_count('DedupClass')),
+                    %% The one ref left is the restarted process's (BT-6481).
+                    ?assertNot(is_watched(Dummy)),
+                    ?assertEqual(1, watch_count('DedupClass')),
                     ?assertEqual(0, drain_restart_calls('DedupClass'))
                 after
                     meck:unload(beamtalk_class_registry)
@@ -434,36 +409,6 @@ early_death(ClassName, MetadataLookup, ExpectRestart, LivePid) ->
         meck:unload(beamtalk_class_metadata),
         meck:unload(beamtalk_class_registry)
     end.
-
-%%====================================================================
-%% BT-5046: crash history is dropped when the class is removed
-%%====================================================================
-
-%% White-box: reads the monitor's gen_server state (crash history); the monitor exports just `watch/2` / `unwatch/1`.
-unwatch_prunes_crash_history_test_() ->
-    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
-        [
-            {"unwatch/1 drops the class's crash history",
-                timed(fun() ->
-                    meck:new(beamtalk_class_registry, [passthrough]),
-                    expect_restart_reports_to(self(), fun() -> {error, injected_failure} end),
-                    try
-                        Dummy = beamtalk_test_proc:spawn_idle(),
-                        ok = watch_armed('HistoryPruneClass', Dummy),
-                        kill_and_wait(Dummy, kill),
-                        ok = await_restart_called('HistoryPruneClass'),
-                        ok = beamtalk_test_wait:sync(MonPid),
-                        {state, _, _, _, _, History1} = sys:get_state(MonPid),
-                        ?assert(maps:is_key('HistoryPruneClass', History1)),
-                        ok = beamtalk_class_monitor:unwatch('HistoryPruneClass'),
-                        {state, _, _, _, _, History2} = sys:get_state(MonPid),
-                        ?assertNot(maps:is_key('HistoryPruneClass', History2))
-                    after
-                        meck:unload(beamtalk_class_registry)
-                    end
-                end)}
-        ]
-    end}.
 
 %%====================================================================
 %% restart_class/1 itself failing — the monitor must log and carry on
@@ -557,40 +502,114 @@ removed_restart_test_() ->
     end}.
 
 %%====================================================================
-%% Restart budget exhaustion — deterministic, without a real class registry
+%% BT-6481: a failed restart is tried again; the restart limit ends the attempts
 %%====================================================================
 
-restart_budget_exhausted_test_() ->
-    {setup, fun() -> setup(#{max_restarts => 1, window_ms => 60000}) end, fun teardown/1, fun(_Ctx) ->
-        {"a second crash inside the window is not retried once the budget is spent",
+%% A restart whose new process died before it was watched sends no 'DOWN', so the
+%% monitor tries again at once instead of leaving the class dead with restarts left.
+failed_restart_is_retried_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
+        {"a failed restart is tried again until one succeeds",
             timed(fun() ->
                 meck:new(beamtalk_class_registry, [passthrough]),
-                expect_restart_reports_to(self(), fun fresh_idle_pid/0),
+                Answers = counters:new(1, []),
+                expect_restart_reports_to(self(), fun() ->
+                    counters:add(Answers, 1, 1),
+                    case counters:get(Answers, 1) of
+                        1 -> {error, killed};
+                        _ -> fresh_idle_pid()
+                    end
+                end),
                 try
-                    Dummy1 = beamtalk_test_proc:spawn_idle(),
-                    ok = watch_armed('BudgetClass', Dummy1),
-                    kill_and_wait(Dummy1, kill),
-                    %% Wait for the event, not a meck call counter: the monitor
-                    %% reports from inside restart_class/1 itself (BT-4915).
-                    ok = await_restart_called('BudgetClass'),
-                    %% Let the 'DOWN' handler finish so the restart is counted in
-                    %% the budget history before the second crash is delivered.
-                    ok = beamtalk_test_wait:sync(beamtalk_class_monitor),
-                    %% The mock's {ok, NewPid} return doesn't itself re-invoke watch/2
-                    %% the way the real restart_class/1 -> beamtalk_object_class:start
-                    %% chain would — re-watch a fresh dummy to stand in for "the
-                    %% restarted instance", so the second crash lands inside the same
-                    %% budget window as the first.
-                    Dummy2 = beamtalk_test_proc:spawn_idle(),
-                    ok = watch_armed('BudgetClass', Dummy2),
-                    %% watch_armed/2 returned, so Dummy2 is already watched.
-                    ?assert(is_watched(Dummy2)),
-                    kill_and_wait(Dummy2, kill),
-                    %% The 'DOWN' handler drops Dummy2 from `watched` in the same
-                    %% step that decides (here: refuses) the restart, so once it
-                    %% is gone the restart count is final (BT-4382).
-                    ?assertEqual(ok, beamtalk_test_wait:until(fun() -> not is_watched(Dummy2) end)),
-                    ?assertEqual(0, drain_restart_calls('BudgetClass'))
+                    Dummy = beamtalk_test_proc:spawn_idle(),
+                    ok = watch_armed('RetryClass', Dummy),
+                    kill_and_wait(Dummy, kill),
+                    ok = await_restart_called('RetryClass'),
+                    ok = await_restart_called('RetryClass'),
+                    ok = beamtalk_test_wait:sync(MonPid),
+                    ?assertEqual(0, drain_restart_calls('RetryClass'))
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)}
+    end}.
+
+%% A restart can answer a process another caller started (a lazy recovery that won the
+%% race), which may still die in `init/1`; that caller does not retry. The monitor
+%% watches the answered process, so its death is restarted like any crash.
+restart_answer_is_watched_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
+        {"the process a restart answers is watched, and its death restarted",
+            timed(fun() ->
+                meck:new(beamtalk_class_registry, [passthrough]),
+                Answered = beamtalk_test_proc:spawn_idle(),
+                Answers = counters:new(1, []),
+                expect_restart_reports_to(self(), fun() ->
+                    counters:add(Answers, 1, 1),
+                    case counters:get(Answers, 1) of
+                        %% Another caller's process: nothing here calls watch/2 for it.
+                        1 -> {ok, Answered};
+                        _ -> fresh_idle_pid()
+                    end
+                end),
+                try
+                    Dummy = beamtalk_test_proc:spawn_idle(),
+                    ok = watch_armed('AnsweredClass', Dummy),
+                    kill_and_wait(Dummy, kill),
+                    ok = await_restart_called('AnsweredClass'),
+                    ok = beamtalk_test_wait:monitored_by(Answered, beamtalk_class_monitor),
+                    kill_and_wait(Answered, kill),
+                    ok = await_restart_called('AnsweredClass'),
+                    ok = beamtalk_test_wait:sync(MonPid),
+                    ?assertEqual(0, drain_restart_calls('AnsweredClass'))
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)}
+    end}.
+
+%% Only a start that ran and failed is tried again: an unavailable removal lock (a
+%% module-less class, after a 5 s wait) started nothing and spent no slot of the limit,
+%% so a retry would only stall the monitor.
+remove_lock_unavailable_is_not_retried_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
+        {"an unavailable removal lock is not tried again",
+            timed(fun() ->
+                meck:new(beamtalk_class_registry, [passthrough]),
+                expect_restart_reports_to(self(), fun() ->
+                    {error, {remove_lock_unavailable, 'LockClass', timeout}}
+                end),
+                try
+                    Dummy = beamtalk_test_proc:spawn_idle(),
+                    ok = watch_armed('LockClass', Dummy),
+                    kill_and_wait(Dummy, kill),
+                    ok = await_restart_called('LockClass'),
+                    ok = beamtalk_test_wait:sync(MonPid),
+                    ?assertEqual(0, drain_restart_calls('LockClass'))
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)}
+    end}.
+
+%% The limit lives in `restart_class/1` (`beamtalk_class_restart_limit`), the one count
+%% every restart path shares: its restart-limit answer is final.
+restart_limit_answer_is_final_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun(#{monitor := MonPid}) ->
+        {"a restart-limit answer is not tried again",
+            timed(fun() ->
+                meck:new(beamtalk_class_registry, [passthrough]),
+                expect_restart_reports_to(self(), fun() ->
+                    {error, {restart_limit, 'LimitClass', 3, 30000}}
+                end),
+                try
+                    Dummy = beamtalk_test_proc:spawn_idle(),
+                    ok = watch_armed('LimitClass', Dummy),
+                    kill_and_wait(Dummy, kill),
+                    ok = await_restart_called('LimitClass'),
+                    ok = beamtalk_test_wait:sync(MonPid),
+                    ?assertEqual(0, drain_restart_calls('LimitClass')),
+                    ?assert(is_process_alive(MonPid))
                 after
                     meck:unload(beamtalk_class_registry)
                 end
