@@ -32,8 +32,11 @@ This module is the only owner of:
   method (`signature/1`). Passes, repeated until a round makes no progress:
   delete then zero whole spans (largest first), delete blocks of 8/4/2/1
   choices, zero blocks, binary-search each choice towards 0, decrement a
-  choice and delete the choices after it, sort blocks. It stops at the first
-  of 20,000 evaluations, 10 s, or the property's deadline less a 1 s margin.
+  choice and delete the choices after it, sort blocks, lower equal choices
+  together, reorder sibling spans into the smallest order, and switch a
+  `one_of/1` to an earlier alternative while zeroing the choices it drew
+  (BT-6469). It stops at the first of 20,000 evaluations, 10 s, or the
+  property's deadline less a 1 s margin.
 - **The replay token** (`encode_token/2`, `decode_token/1`):
   `Class>>selector#k=p1.<base64url of LEB128 varints>`.
 
@@ -89,6 +92,7 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
     signature/1,
     check/3,
     replay/3,
+    shrink_choices/4,
     sample/3,
     shortlex_lt/2,
     %% Replay token
@@ -163,7 +167,10 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
     pos = 0 :: non_neg_integer(),
     %% Choices consumed, most recent first.
     rec = [] :: choices(),
-    spans = [] :: [span()]
+    spans = [] :: [span()],
+    %% For each `one_of/1` call: {IndexPosition, End}, so the shrinker can
+    %% switch the alternative and zero the choices it drew.
+    alternatives = [] :: [span()]
 }).
 -opaque source() :: #src{}.
 
@@ -181,6 +188,7 @@ passes its own `evaluate` option, a function with `evaluate/3`'s contract.
     outcome := outcome(),
     choices := choices(),
     spans := [span()],
+    alternatives => [span()],
     value := term()
 }.
 -type property_name() :: {Class :: binary(), Selector :: binary(), K :: pos_integer()}.
@@ -726,23 +734,28 @@ gen1({constant, V}, Src) ->
 gen1({elements, Xs}, Src0) ->
     {C, Src1} = draw(length(Xs), Src0),
     {lists:nth(C + 1, Xs), Src1};
-gen1({one_of, Gs}, Src0) ->
+gen1({one_of, Gs}, #src{pos = Index} = Src0) ->
     {C, Src1} = draw(length(Gs), Src0),
-    gen(lists:nth(C + 1, Gs), Src1);
-gen1({frequency, Pairs, Total}, Src0) ->
+    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(lists:nth(C + 1, Gs), Src1),
+    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
+gen1({frequency, Pairs, Total}, #src{pos = Index} = Src0) ->
     {C, Src1} = draw(Total, Src0),
-    gen(pick_weighted(C, Pairs), Src1);
+    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(pick_weighted(C, Pairs), Src1),
+    %% Lowering the draw moves to an earlier pair, so this is an alternative.
+    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
 gen1({recursive, _F, Base, 0}, Src) ->
     gen(Base, Src);
-gen1({recursive, F, Base, Depth}, Src0) ->
+gen1({recursive, F, Base, Depth}, #src{pos = Index} = Src0) ->
     {C, Src1} = draw(3, Src0),
-    case C of
-        0 ->
-            gen(Base, Src1);
-        _ ->
-            Inner = wrap({recursive, F, Base, Depth - 1}),
-            gen(call_generator(F, Inner, 'recursive:base:', Src1), Src1)
-    end;
+    {V, #src{pos = End, alternatives = Alts} = Src2} =
+        case C of
+            0 ->
+                gen(Base, Src1);
+            _ ->
+                Inner = wrap({recursive, F, Base, Depth - 1}),
+                gen(call_generator(F, Inner, 'recursive:base:', Src1), Src1)
+        end,
+    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
 gen1({list_of, G, Min, Max}, Src) ->
     gen_list(G, Min, Max, 0, [], Src);
 gen1({tuple, Gs}, Src0) ->
@@ -922,6 +935,7 @@ evaluation(Outcome, Source, Value) ->
         outcome => Outcome,
         choices => source_choices(Source),
         spans => source_spans(Source),
+        alternatives => Source#src.alternatives,
         value => Value
     }.
 
@@ -1065,20 +1079,7 @@ failed(
     Original
 ) ->
     Start = erlang:monotonic_time(millisecond),
-    Limit0 = Start + maps:get(max_shrink_ms, Opts, ?DEFAULT_MAX_SHRINK_MS),
-    Limit =
-        case maps:get(deadline, Opts, undefined) of
-            undefined -> Limit0;
-            Deadline -> min(Limit0, Deadline - ?DEADLINE_MARGIN_MS)
-        end,
-    Sh = #{
-        run => fun(Choices) -> Eval(G, Check, replay_source(Choices)) end,
-        spans => maps:get(spans, Opts, true),
-        max_evaluations => maps:get(max_evaluations, Opts, ?DEFAULT_MAX_EVALUATIONS),
-        limit_ms => Limit,
-        on_shrunk => fun(Steps, E) -> OnEvent({shrunk, Steps, E}) end
-    },
-    {Shrunk, Stats} = shrink(Original, Sh),
+    {Shrunk, Stats} = shrink(Original, shrinker_opts(G, Check, Eval, OnEvent, Opts, Start)),
     #{
         result => failed,
         failing_case => I,
@@ -1089,6 +1090,21 @@ failed(
         shrunk => Shrunk,
         token => encode_token(Name, maps:get(choices, Shrunk)),
         shrink => Stats#{ms => erlang:monotonic_time(millisecond) - Start}
+    }.
+
+shrinker_opts(G, Check, Eval, OnEvent, Opts, Start) ->
+    Limit0 = Start + maps:get(max_shrink_ms, Opts, ?DEFAULT_MAX_SHRINK_MS),
+    Limit =
+        case maps:get(deadline, Opts, undefined) of
+            undefined -> Limit0;
+            Deadline -> min(Limit0, Deadline - ?DEADLINE_MARGIN_MS)
+        end,
+    #{
+        run => fun(Choices) -> Eval(G, Check, replay_source(Choices)) end,
+        spans => maps:get(spans, Opts, true),
+        max_evaluations => maps:get(max_evaluations, Opts, ?DEFAULT_MAX_EVALUATIONS),
+        limit_ms => Limit,
+        on_shrunk => fun(Steps, E) -> OnEvent({shrunk, Steps, E}) end
     }.
 
 -doc "Evaluate the property once on a recorded choice sequence.".
@@ -1140,6 +1156,23 @@ sample(G, N, Seed, I, Left, Acc) ->
 %%% Shrinker
 %%% ============================================================================
 
+-doc """
+Shrink from a recorded choice sequence that fails, as `check/3` does after its
+first failure, with the same shrinking options. Answers `{Shrunk, Stats}`.
+Raises `badarg` if the sequence does not fail.
+""".
+-spec shrink_choices(generator(), fun((term()) -> term()), choices(), map()) ->
+    {evaluation(), map()}.
+shrink_choices(G, Check, Choices, Opts) ->
+    case replay(G, Check, Choices) of
+        #{outcome := {fail, _}} = Original ->
+            Start = erlang:monotonic_time(millisecond),
+            Sh = shrinker_opts(G, Check, fun evaluate/3, fun(_) -> ok end, Opts, Start),
+            shrink(Original, Sh);
+        _ ->
+            erlang:error(badarg)
+    end.
+
 -record(sh, {
     run :: fun((choices()) -> evaluation()),
     signature :: term(),
@@ -1182,8 +1215,11 @@ shrink_loop(St0) ->
                 fun pass_zero/1,
                 fun pass_minimise/1,
                 fun pass_decrement/1,
-                fun pass_sort/1
-            ],
+                fun pass_sort/1,
+                fun pass_lower_equal/1
+            ] ++
+            [fun pass_reorder/1 || St0#sh.use_spans] ++
+            [fun pass_switch/1],
     St = lists:foldl(
         fun(Pass, S) ->
             case exhausted(S) of
@@ -1376,6 +1412,160 @@ span_edits(Edit, [{S, E} | Rest], B, St) ->
                 {false, true} -> span_edits(Edit, Rest, B, St1);
                 {false, false} -> span_edits(Edit, St1)
             end
+    end.
+
+%% Lower equal choices together: for each non-zero value that occurs more than
+%% once, move every occurrence to the same smaller value (0 first, then a
+%% binary search), so a property that needs two equal values can still shrink.
+pass_lower_equal(St) ->
+    lower_equal(lists:reverse(repeated_values(best(St))), St).
+
+repeated_values(B) ->
+    Counts = lists:foldl(fun(V, M) -> maps:update_with(V, fun(N) -> N + 1 end, 1, M) end, #{}, B),
+    lists:sort([V || V := N <- Counts, V > 0, N >= 2]).
+
+lower_equal([], St) ->
+    St;
+lower_equal([V | Rest], St) ->
+    St1 =
+        case try_candidate(set_equal(best(St), V, 0), St) of
+            {true, S} -> S;
+            {false, S} -> bisect_equal(V, 0, V, S)
+        end,
+    case exhausted(St1) of
+        true -> St1;
+        false -> lower_equal(Rest, St1)
+    end.
+
+%% Lo is not known to fail; Hi is the value the group has now.
+bisect_equal(_V, Lo, Hi, St) when Lo + 1 >= Hi ->
+    St;
+bisect_equal(V, Lo, Hi, St) ->
+    B = best(St),
+    case length([X || X <- B, X =:= Hi]) >= 2 of
+        false ->
+            St;
+        true ->
+            Mid = (Lo + Hi) div 2,
+            case try_candidate(set_equal(B, Hi, Mid), St) of
+                {true, St1} -> bisect_equal(V, Lo, Mid, St1);
+                {false, St1} -> bisect_equal(V, Mid, Hi, St1)
+            end
+    end.
+
+set_equal(B, From, To) ->
+    [
+        case X of
+            From -> To;
+            _ -> X
+        end
+     || X <- B
+    ].
+
+%% Reorder sibling spans: spans with the same parent span that follow one
+%% another (a list's elements, a tuple's components) are put in the order that
+%% makes the sequence smallest; failing that, each pair is swapped. The edit
+%% keeps the sequence's length, so only lexicographically smaller orders are
+%% tried.
+pass_reorder(St) ->
+    reorder_groups(sibling_groups(St#sh.best), St).
+
+reorder_groups([], St) ->
+    St;
+reorder_groups([Group | Rest], St) ->
+    B = best(St),
+    Segments = [lists:sublist(B, S + 1, E - S) || {S, E} <- Group],
+    {S0, _} = hd(Group),
+    {_, EN} = lists:last(Group),
+    Splice = fun(Segs) -> lists:sublist(B, S0) ++ lists:append(Segs) ++ lists:nthtail(EN, B) end,
+    %% The order whose concatenation is smallest: X before Y when X ++ Y is.
+    Sorted = lists:sort(fun(X, Y) -> X ++ Y =< Y ++ X end, Segments),
+    N = length(Segments),
+    Swaps = [swap(Segments, I, J) || I <- lists:seq(1, N - 1), J <- lists:seq(I + 1, N)],
+    Cands = [Cand || Segs <- [Sorted | Swaps], Cand <- [Splice(Segs)], Cand < B],
+    case try_first(Cands, St) of
+        {true, St1} ->
+            %% The spans are those of the new best sequence: start again.
+            case exhausted(St1) of
+                true -> St1;
+                false -> pass_reorder(St1)
+            end;
+        {false, St1} ->
+            reorder_groups(Rest, St1)
+    end.
+
+try_first([], St) ->
+    {false, St};
+try_first([Cand | Rest], St) ->
+    case try_candidate(Cand, St) of
+        {true, St1} -> {true, St1};
+        {false, St1} -> try_first(Rest, St1)
+    end.
+
+swap(L, I, J) ->
+    {A, [X | Mid]} = lists:split(I - 1, L),
+    {Mid1, [Y | Tail]} = lists:split(J - I - 1, Mid),
+    A ++ [Y | Mid1] ++ [X | Tail].
+
+%% Runs of two or more adjacent spans with the same parent (the smallest span
+%% strictly containing them), largest run first.
+sibling_groups(#{spans := Spans0, choices := B}) ->
+    Spans = lists:usort([{S, E} || {S, E} <- Spans0, E =< length(B)]),
+    ByParent = maps:groups_from_list(fun(Sp) -> parent(Sp, Spans) end, Spans),
+    Runs = lists:append([
+        adjacent_runs(lists:sort(Kids))
+     || _ := Kids <- maps:iterator(ByParent, ordered)
+    ]),
+    lists:sort(fun(X, Y) -> length(X) >= length(Y) end, [R || R <- Runs, length(R) >= 2]).
+
+parent({S, E} = Sp, Spans) ->
+    Containing = [{E2 - S2, P} || {S2, E2} = P <- Spans, P =/= Sp, S2 =< S, E =< E2],
+    case Containing of
+        [] -> top;
+        _ -> element(2, lists:min(Containing))
+    end.
+
+adjacent_runs([]) ->
+    [];
+adjacent_runs([First | Rest]) ->
+    {Run, Left} = adjacent_run(Rest, [First]),
+    [lists:reverse(Run) | adjacent_runs(Left)].
+
+adjacent_run([{S, _} = Next | Rest], [{_, E} | _] = Run) when S =:= E ->
+    adjacent_run(Rest, [Next | Run]);
+adjacent_run(Rest, Run) ->
+    {Run, Rest}.
+
+%% Switch a `one_of/1` to an earlier alternative: lower its index and zero (or
+%% delete) the choices the alternative drew. Lowering the index alone makes
+%% the earlier alternative read the later one's choices.
+pass_switch(St) ->
+    #{choices := B} = Best = St#sh.best,
+    Alts = lists:sort(
+        fun({S1, E1}, {S2, E2}) -> {E1 - S1, S2} >= {E2 - S2, S1} end,
+        [
+            A
+         || {I, E} = A <- maps:get(alternatives, Best, []), E =< length(B), lists:nth(I + 1, B) > 0
+        ]
+    ),
+    switch(Alts, B, St).
+
+switch([], _B, St) ->
+    St;
+switch([{I, E} | Rest], B, St) ->
+    V = lists:nth(I + 1, B),
+    Cands = lists:append([
+        [replace(B, I, [W | lists:duplicate(E - I - 1, 0)]), delete(set(B, I, W), I + 1, E - I - 1)]
+     || W <- lists:seq(0, V - 1)
+    ]),
+    case try_first(Cands, St) of
+        {true, St1} ->
+            case exhausted(St1) of
+                true -> St1;
+                false -> pass_switch(St1)
+            end;
+        {false, St1} ->
+            switch(Rest, B, St1)
     end.
 
 delete(L, I, K) -> lists:sublist(L, I) ++ lists:nthtail(min(length(L), I + K), L).
