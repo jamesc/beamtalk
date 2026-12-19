@@ -1927,25 +1927,17 @@ named_fact(Kind, ClassName) ->
 -spec require_unremoved(atom(), non_neg_integer()) -> ok.
 require_unremoved(ClassName, Gen) ->
     case beamtalk_class_removal:changed_since(ClassName, Gen) of
-        true -> raise_class_not_found(ClassName);
+        true -> beamtalk_refactor_support:raise_class_not_found(ClassName);
         false -> ok
     end.
 
 -spec require_class(atom()) -> ok.
 require_class(ClassName) ->
     case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined -> raise_class_not_found(ClassName);
+        undefined -> beamtalk_refactor_support:raise_class_not_found(ClassName);
         _Pid -> ok
     end.
 
--spec raise_class_not_found(atom()) -> no_return().
-raise_class_not_found(ClassName) ->
-    beamtalk_error:raise(
-        beamtalk_error:with_message(
-            beamtalk_error:new(class_not_found, ClassName),
-            iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
-        )
-    ).
 
 %% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
 %% The one hierarchy walk (`walk_hierarchy/3`) tolerates a level that dies mid-walk
