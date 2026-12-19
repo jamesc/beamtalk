@@ -2884,9 +2884,7 @@ bt6486_two_renames_move_only_their_own_records_test() ->
         ok = gen_server:stop(OtherPid),
         ok = gen_server:stop(Pid)
     after
-        meck:unload(beamtalk_class_publish),
-        ets:delete(beamtalk_class_renames, Earlier),
-        ets:delete(beamtalk_class_renames, Other)
+        meck:unload(beamtalk_class_publish)
     end.
 
 bt4808_builder_class(Name, Super) ->

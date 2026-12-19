@@ -31,6 +31,7 @@ without) and three selectors. Collisions are where the bugs are.
 | `exhaust/1` | kills a backed class, waiting for each restart, until a kill is not restarted: the restart limit is spent and the class is **down** (BT-6442) |
 | `recover/1` | `beamtalk_class_registry:recover_class/1`: `ok`, `not_registered`, or `down` |
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
+| `rename/2` | `beamtalk_object_class:rename/2`: the class at one name takes another; the old name then answers `undefined`, and a held class object follows the move (BT-6486) |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
 
 ## Superclass edges (BT-6437)
@@ -43,6 +44,17 @@ step, not a snapshot (ADR 0162, BT-6426): while a parallel run is judged
 (`beamtalk_test_model:concurrent/0`) a `true` also passes when some class on the chain held
 the selector at any point of the case, and a `false` when every class on the chain lacked it
 at some point (`hist` in the state). A walk that skips an ancestor fails the exact check.
+
+## Rename (BT-6486)
+
+`rename/2` moves a class between two names of the **free** pool, `BT0162RegD` and `BT0162RegE`:
+no module, no superclass edge, so a rename changes nothing but the name. It needs a class that
+has used none of its restart budget and a target that holds no class. A held class object keeps
+the name it was resolved under and follows the rename record (`renames` in the state, the model
+of `beamtalk_class_renames`): its held name first, when a class holds it, else the record, hop
+by hop, and nothing when the chain ends at no class. A `define` of a name drops the record
+that leaves it; a `remove` drops the records that lead to it (`forget_renames_to/1`). The
+old name answers `undefined`, `false` and `[]` until another class takes it.
 
 ## Forms
 
@@ -106,6 +118,7 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     define/2,
     define_killed/2,
     redefine/2,
+    rename/2,
     remove/1,
     kill/1,
     lookup/1,
@@ -118,7 +131,9 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 ]).
 
 -define(M, beamtalk_test_model).
--define(NAMES, ['BT0162RegA', 'BT0162RegB', 'BT0162RegC']).
+-define(NAMES, ['BT0162RegA', 'BT0162RegB', 'BT0162RegC', 'BT0162RegD', 'BT0162RegE']).
+%% The free pool (BT-6486): no module and no superclass edge, so a rename changes only the name.
+-define(FREE, ['BT0162RegD', 'BT0162RegE']).
 -define(SELS, [alpha, beta, gamma]).
 %% The two backed classes and the selectors their module compiles in.
 -define(MODS, #{'BT0162RegA' => bt0162_reg_a, 'BT0162RegB' => bt0162_reg_b}).
@@ -358,12 +373,26 @@ backed(Name) -> maps:is_key(Name, ?MODS).
 sels_of(Name, Sels) ->
     maps:get(Name, ?COMPILED, Sels).
 
-name() -> ?M:elements(?NAMES).
+%% The free names are two of five: the chain and its backed classes keep most of the draws.
+name() ->
+    ?M:frequency([
+        {6, ?M:elements(?NAMES -- ?FREE)},
+        {4, free_name()}
+    ]).
+free_name() -> ?M:elements(?FREE).
 sel() -> ?M:elements(?SELS).
 sels() -> ?M:bind(?M:list(sel()), fun lists:usort/1).
 
 initial_state() ->
-    #{classes => #{}, kills => #{}, stale => #{}, handles => [], down => #{}, hist => #{}}.
+    #{
+        classes => #{},
+        kills => #{},
+        stale => #{},
+        handles => [],
+        down => #{},
+        hist => #{},
+        renames => #{}
+    }.
 
 command(#{handles := Handles}) ->
     Readers = [
@@ -390,6 +419,7 @@ command(#{handles := Handles}) ->
             {4, ?M:call(?MODULE, define, [name(), sels()])},
             {2, ?M:call(?MODULE, define_killed, [name(), sels()])},
             {2, ?M:call(?MODULE, redefine, [name(), sels()])},
+            {2, ?M:call(?MODULE, rename, [free_name(), free_name()])},
             {2, ?M:call(?MODULE, remove, [name()])},
             {2, ?M:call(?MODULE, kill, [name()])},
             {1, ?M:call(?MODULE, exhaust, [name()])}
@@ -403,6 +433,11 @@ precondition(#{kills := Kills}, {call, _, kill, [N]}) ->
 precondition(#{classes := C, kills := Kills, down := Down}, {call, _, exhaust, [N]}) ->
     maps:is_key(N, C) andalso backed(N) andalso maps:get(N, Kills, 0) =:= 0 andalso
         not maps:is_key(N, Down);
+%% A rename of a class that has been killed would meet its restart: only a class and a target
+%% that have used no budget, and are not the same name.
+precondition(#{classes := C, kills := Kills}, {call, _, rename, [O, N]}) ->
+    O =/= N andalso maps:is_key(O, C) andalso not maps:is_key(N, C) andalso
+        maps:get(O, Kills, 0) =:= 0 andalso maps:get(N, Kills, 0) =:= 0;
 precondition(#{handles := Handles}, {call, _, F, [H | _]}) when
     F =:= class_methods; F =:= class_local_methods; F =:= class_includes
 ->
@@ -455,8 +490,33 @@ next_state_live(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}
 next_state_live(S, R, Call) ->
     next_state_up(S, R, Call).
 
-next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define, [N, Sels]}) ->
-    S#{classes := C#{N => sels_of(N, Sels)}, stale := maps:remove(N, St)};
+next_state_up(
+    S = #{classes := C, stale := St, renames := Rn}, _R, {call, _, define, [N, Sels]}
+) ->
+    %% A class registering the name ends the record that leaves it (`record_class_pid/2`).
+    S#{
+        classes := C#{N => sels_of(N, Sels)},
+        stale := maps:remove(N, St),
+        renames := maps:remove(N, Rn)
+    };
+next_state_up(S = #{classes := C, down := Down, renames := Rn}, _R, {call, _, rename, [O, N]}) ->
+    %% Not in a parallel run where the class or the target is not as it was generated.
+    case maps:is_key(O, C) andalso not maps:is_key(N, C) andalso not maps:is_key(O, Down) of
+        true ->
+            %% `call_rename_class/2`: the new name registers (dropping the record that
+            %% leaves it), then the records that lead to the old name move on, and the
+            %% old name leads to the new one.
+            Moved = maps:map(
+                fun
+                    (_, T) when T =:= O -> N;
+                    (_, T) -> T
+                end,
+                maps:remove(N, Rn)
+            ),
+            S#{classes := maps:remove(O, C#{N => maps:get(O, C)}), renames := Moved#{O => N}};
+        false ->
+            S
+    end;
 next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define_killed, [N, Sels]}) ->
     %% A class that is there is only updated (no start, so no kill to meet).
     case C of
@@ -469,10 +529,14 @@ next_state_up(S = #{classes := C, stale := St}, _R, {call, _, redefine, [N, Sels
         _ -> S
     end;
 next_state_up(
-    S = #{classes := C, stale := St, handles := Hs, kills := K}, _R, {call, _, remove, [N]}
+    S = #{classes := C, stale := St, handles := Hs, kills := K, renames := Rn},
+    _R,
+    {call, _, remove, [N]}
 ) ->
-    %% A removal forgets the restart history, whether the class was up or down.
+    %% A removal forgets the restart history, whether the class was up or down, and the
+    %% records that lead to the name (`forget_renames_to/1`).
     S#{
+        renames := maps:filter(fun(_, T) -> T =/= N end, Rn),
         kills := maps:remove(N, K),
         classes := maps:remove(N, C),
         stale := maps:remove(N, St),
@@ -537,6 +601,11 @@ postcondition(#{classes := C}, {call, _, redefine, [N, _]}, R) ->
         #{N := _} -> R =:= ok;
         _ -> R =:= not_found
     end;
+postcondition(#{classes := C, down := Down}, {call, _, rename, [O, N]}, R) ->
+    case maps:is_key(O, C) andalso not maps:is_key(N, C) andalso not maps:is_key(O, Down) of
+        true -> R =:= ok;
+        false -> R =:= not_renamed
+    end;
 postcondition(_S, {call, _, remove, _}, R) ->
     R =:= ok;
 postcondition(_S, {call, _, exhaust, _}, R) ->
@@ -592,7 +661,8 @@ held(_S, _H, _Answer, unresolved, _Kind) ->
     true;
 held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
     C = live(S),
-    {H, N, _} = lists:keyfind(H, 1, Hs),
+    {H, Held, _} = lists:keyfind(H, 1, Hs),
+    N = current_name(S, Held),
     Now = [Answer(maps:get(N, C, []))],
     Window =
         case {form(), Kind} of
@@ -600,6 +670,26 @@ held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
             _ -> []
         end,
     lists:member(R, Now ++ Window).
+
+%% The name a class object that holds `Held` stands for (`beamtalk_class_registry:current_name/1`):
+%% the held name when a class holds it (a class that is down holds its row), else the rename
+%% record, followed hop by hop. A chain that ends at no class leaves a name nothing holds,
+%% which reads empty.
+current_name(#{classes := C, renames := Rn}, Held) ->
+    current_name(C, Rn, Held, Held, length(?NAMES) + 1).
+
+current_name(_C, _Rn, Name, _Held, 0) ->
+    Name;
+current_name(C, Rn, Name, Held, Left) ->
+    case maps:is_key(Name, C) of
+        true ->
+            Name;
+        false ->
+            case Rn of
+                #{Name := Next} when Next =/= Held -> current_name(C, Rn, Next, Held, Left - 1);
+                _ -> Name
+            end
+    end.
 
 %% The selectors a read of `N` and its ancestors can see, as `Sel`'s answer (BT-6437): the
 %% walk goes from `N` up the superclass edges and stops at the first class that is not
@@ -660,7 +750,8 @@ held_all(_S, _H, unresolved) ->
     true;
 held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
     C = live(S),
-    {H, N, _} = lists:keyfind(H, 1, Hs),
+    {H, Held, _} = lists:keyfind(H, 1, Hs),
+    N = current_name(S, Held),
     R =:= {ok, chain_sels(C, N)} orelse
         (beamtalk_test_model:concurrent() andalso
             case R of
@@ -896,6 +987,25 @@ update(Name, Info) ->
         {error, {class_unavailable, Name, {restart_limit, Name, _, _}}} -> down;
         Other -> Other
     end.
+
+%% `renameTo:` on a dynamic class (ADR 0114): the class process takes the new name in place. Both
+%% names are shared for the command, so an armed `define_killed` waits for it. An answer that
+%% says the rename found no class, or no free target, has had no effect.
+rename(Old, New) ->
+    shared(Old, fun() ->
+        shared(New, fun() ->
+            try beamtalk_object_class:rename(Old, New) of
+                {ok, _Pid} -> ok;
+                {error, {class_not_found, Old}} -> not_renamed;
+                {error, {already_registered, New}} -> not_renamed;
+                Other -> {rename, Other}
+            catch
+                %% The class died between the look-up and the call: a kill came first.
+                exit:{noproc, _} -> not_renamed;
+                exit:{{shutdown, _}, _} -> not_renamed
+            end
+        end)
+    end).
 
 remove(Name) ->
     excluding(Name, [define_remove], fun() -> remove_class(Name) end).
