@@ -79,6 +79,12 @@ for f, pat, why in [
     if re.search(pat, read(f)):
         problems.append(f"{f}: floating download ({why})")
 
+# A step of a composite action cannot take `timeout-minutes`: GitHub rejects the
+# action file and the job never starts (BT-6477). Bound the command with timeout(1).
+for f in sorted(Path(".github/actions").glob("*/action.y*ml")):
+    if re.search(r"^\s*timeout-minutes:", f.read_text(), re.M):
+        problems.append(f"{f}: `timeout-minutes` is invalid in a composite action; wrap the command in `timeout`")
+
 if problems:
     print("pin check failed:\n  " + "\n  ".join(problems))
     sys.exit(1)
