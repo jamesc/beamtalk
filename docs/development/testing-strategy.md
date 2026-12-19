@@ -521,20 +521,20 @@ The decision and its alternatives are in [ADR 0163](../ADR/0163-property-based-t
 the language-level reference with runnable examples is
 [TestCase: property tests](../beamtalk-language-features.md#property-tests--generated-cases).
 
-**Writing one.** Build a `Generator` from the `Gen` facade, then check a law over its values:
+**Writing one.** Build an `Arbitrary` with one of its class-side constructors, then check a law over its values:
 
 ```beamtalk
 TestCase subclass: ReverseTest
   class propertyCases -> Dictionary => #{#testReverseTwice => 200}
 
   testReverseTwice =>
-    self forAll: (Gen listOf: Gen integer) check: [:xs | xs reversed reversed =:= xs]
+    self forAll: (Arbitrary listOf: Arbitrary integer) check: [:xs | xs reversed reversed =:= xs]
 ```
 
 A case fails when the block raises (a failed `assert:`, a `does_not_understand`, any error) or answers
 `false`; any other answer passes. `self assume: cond` discards a case instead of failing it (a
 filter or `assume:` that discards more than 10 cases per accepted case fails the test, naming
-which). `forAll:and:check:` takes two generators; use `Gen tuple:` for more. The case count is 100,
+which). `forAll:and:check:` takes two Arbitraries; use `Arbitrary tuple:` for more. The case count is 100,
 or the selector's entry in `class propertyCases`; `class propertyCaseLimits` (default 1,000 ms) is
 the per-case deadline, so a hang fails at its case with a token instead of at the test timeout.
 
@@ -600,7 +600,7 @@ dictionary. `forAll:check:ensure:` handles what a kill does not reach: an unlink
 evaluation (pass, fail, timeout, discard, and each shrink), in the test process, with the generated
 value. A failure in `ensure:` fails the test and stops shrinking.
 
-**Where domain generators live.** `Gen` and the engine are in the stdlib and cover the stdlib's own
+**Where domain generators live.** `Arbitrary` and the engine are in the stdlib and cover the stdlib's own
 value classes. Generators for a library's types (HPACK headers, YAML documents, HTTP requests) are
 built from them in that library's `test/` folder (for example a sealed `HPACKGen` class), not in the
 stdlib; several libraries that need the same ones can later share a package.
@@ -1747,10 +1747,10 @@ TestCase subclass: ReindexTest
   class testTimeouts -> Dictionary => #{#testFullReindex => 60000}
 ```
 
-**Property cases (ADR 0163, BT-6452).** `self forAll: aGenerator check: [...]` runs each evaluation of its
+**Property cases (ADR 0163, BT-6452).** `self forAll: anArbitrary check: [...]` runs each evaluation of its
 block in a fresh worker killed after it, with a per-case deadline. Both settings are per selector and read
 the way `testTimeouts` is (`beamtalk_test_case:class_setting/4`): `class propertyCases` (default 100) and
-`class propertyCaseLimits` (default 1,000 ms). A case past its limit fails that case, with its replay token (a hang in the Generator has none).
+`class propertyCaseLimits` (default 1,000 ms). A case past its limit fails that case, with its replay token (a hang in the Arbitrary has none).
 
 A value that is not a positive integer is ignored. A timed-out test is killed, so its `tearDown` does
 not run; the processes it linked to die with it. Each test (`setUp`, the test, `tearDown`) runs in its

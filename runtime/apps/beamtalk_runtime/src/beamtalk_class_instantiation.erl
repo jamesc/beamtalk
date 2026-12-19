@@ -582,25 +582,11 @@ collect_ancestor_defaults(none) ->
     #{};
 collect_ancestor_defaults(Start) ->
     StepFun = fun({Name, Acc}, _Depth) ->
-        Module =
-            case beamtalk_class_metadata:lookup_module(Name) of
-                {ok, M} -> M;
-                _ -> Name
-            end,
-        AncestorDefaults =
-            case is_module_loaded_with_new(Name, Module) of
-                true ->
-                    ancestor_compiled_defaults(Module);
-                false ->
-                    ancestor_builder_defaults(Name)
-            end,
-        %% Closer ancestors shadow farther ones: keep what we already have (Acc),
-        %% only filling in fields the ancestor introduces.
-        NextAcc = maps:merge(AncestorDefaults, Acc),
-        case beamtalk_class_metadata:lookup_superclass(Name) of
-            {ok, none} -> {found, NextAcc};
-            {ok, Super} -> {next, {Super, NextAcc}};
-            _ -> {found, NextAcc}
+        case beamtalk_class_metadata:is_hidden(Name) of
+            %% BT-6496: an ancestor whose first start has not returned is not on the
+            %% chain yet: it contributes nothing and ends the walk, as a missing one.
+            true -> {found, Acc};
+            false -> collect_ancestor_level(Name, Acc)
         end
     end,
     Ctx = #{node_name => fun({Name, _Acc}) -> Name end},
@@ -608,6 +594,30 @@ collect_ancestor_defaults(Start) ->
         {found, Defaults} -> Defaults;
         {cycle, {_CycleName, Partial}} -> Partial;
         not_found -> #{}
+    end.
+
+-spec collect_ancestor_level(class_name(), map()) ->
+    {found, map()} | {next, {class_name(), map()}}.
+collect_ancestor_level(Name, Acc) ->
+    Module =
+        case beamtalk_class_metadata:lookup_module(Name) of
+            {ok, M} -> M;
+            _ -> Name
+        end,
+    AncestorDefaults =
+        case is_module_loaded_with_new(Name, Module) of
+            true ->
+                ancestor_compiled_defaults(Module);
+            false ->
+                ancestor_builder_defaults(Name)
+        end,
+    %% Closer ancestors shadow farther ones: keep what we already have (Acc),
+    %% only filling in fields the ancestor introduces.
+    NextAcc = maps:merge(AncestorDefaults, Acc),
+    case beamtalk_class_metadata:lookup_superclass(Name) of
+        {ok, none} -> {found, NextAcc};
+        {ok, Super} -> {next, {Super, NextAcc}};
+        _ -> {found, NextAcc}
     end.
 
 -doc "Read a compiled ancestor's default field values from its `new/0` map.".

@@ -67,12 +67,10 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     class_name_for_pid/1,
     forget_class_pids/2,
     forget_dead_incarnations/1,
-    rename_class_pids/2,
     dead_pids_named/1,
     move_class_pids/3,
     record_rename/2,
     record_rename/3,
-    repoint_renames/2,
     move_renames/3,
     renames_leading_to/1,
     current_name/1,
@@ -88,6 +86,9 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 -export([
     class_identity/1,
     prune_dead_class_pids/1,
+    %% No production caller (BT-6486: an in-place rename moves the rows it snapshotted).
+    rename_class_pids/2,
+    repoint_renames/2,
     %% No production caller; definitions are test-only too (BT-4903).
     loaded_class_names/0,
     drain_class_warnings_by_qualified_names/1
@@ -900,17 +901,26 @@ Walked with `beamtalk_hierarchy:walk_or_warn/4`, bounded by
 `?MAX_HIERARCHY_DEPTH` like every other ancestor walk: a superclass cycle in
 the metadata answers `false` (with a warning) rather than looping forever on
 a hot dispatch path.
+
+A class whose first start has not returned (BT-6484, BT-6496,
+`beamtalk_class_metadata:is_hidden/1`) ends the walk as a missing class does, so
+`inherits_from/2` answers `false` through it, even when it is `Ancestor`.
 """.
 -spec inherits_from(class_name() | none, class_name()) -> boolean().
 inherits_from(ClassName, Ancestor) ->
-    Step = fun
-        (Name, _Depth) when Name =:= Ancestor ->
-            {found, true};
-        (Name, _Depth) ->
-            case beamtalk_class_metadata:lookup_superclass(Name) of
-                {ok, Super} -> {next, Super};
-                not_found -> not_found
-            end
+    Step = fun(Name, _Depth) ->
+        case beamtalk_class_metadata:is_hidden(Name) of
+            %% BT-6496: a class whose first start has not returned is not on the chain
+            %% yet, so the walk ends there as at a class that is not there.
+            true ->
+                not_found;
+            false when Name =:= Ancestor -> {found, true};
+            false ->
+                case beamtalk_class_metadata:lookup_superclass(Name) of
+                    {ok, Super} -> {next, Super};
+                    not_found -> not_found
+                end
+        end
     end,
     case beamtalk_hierarchy:walk_or_warn(ClassName, Step, inherits_from, #{ancestor => Ancestor}) of
         {found, true} -> true;
@@ -1202,6 +1212,7 @@ forget_renames_to(ClassName) ->
             end
     end.
 
+-ifdef(TEST).
 -doc """
 Move the dead local reverse-index rows naming `OldName` to `NewName`, for a
 class renamed in place (`beamtalk_object_class` rename; the renaming process
@@ -1215,6 +1226,7 @@ later, unrelated class that reuses `OldName`.
 -spec rename_class_pids(class_name(), class_name()) -> ok.
 rename_class_pids(OldName, NewName) ->
     move_class_pids(dead_pids_named(OldName), OldName, NewName).
+-endif.
 
 -doc """
 The dead local pids whose reverse-index row names `Name` (BT-6486). A rename takes this
@@ -1248,14 +1260,16 @@ move_class_pids(Pids, OldName, NewName) ->
         error:badarg -> ok
     end.
 
+-ifdef(TEST).
 -doc """
 Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
-removal (`forget_renames_to/1`). Part of `record_rename/2`. An in-place rename does not call it:
+removal (`forget_renames_to/1`). Test-only. An in-place rename does not call it:
 it moves the records it snapshotted before it released its old name (`move_renames/3`, BT-6486).
 """.
 -spec repoint_renames(class_name(), class_name()) -> ok.
 repoint_renames(OldName, NewName) ->
     move_renames(renames_leading_to(OldName), OldName, NewName).
+-endif.
 
 %% The records are the caller's snapshot (`renames_leading_to/1`), not read here.
 -spec move_renames([rename_ref()], class_name(), class_name()) -> ok.

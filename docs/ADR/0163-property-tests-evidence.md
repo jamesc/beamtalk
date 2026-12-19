@@ -1,5 +1,7 @@
 # ADR 0163 Evidence: A Throwaway Property Engine on hpack
 
+> **Amendment 2026-12-19 (BT-6500):** the stdlib classes `Gen` and `Generator` that [ADR 0163](0163-property-based-testing-in-bunit.md) names were merged into one class, `Arbitrary`, because both names were too generic for a shared package namespace. This file is a snapshot, so the throwaway engine's own terms are unchanged, but the stdlib API in it is written with the new name.
+
 This file holds the phase 0 measurements behind [ADR 0163](0163-property-based-testing-in-bunit.md) (BT-6449). It is a snapshot. It is not kept up to date. Decision numbers below are the ADR's.
 
 The file was written in two commits. The first holds only the design of the experiment and the expected results (the [Pre-registration](#pre-registration) section), committed before the engine was built or any property was run. The second adds the [Results](#results). The pre-registration section is not edited after the first commit; where a result differs from it, the Results section says so.
@@ -110,7 +112,7 @@ The pre-registration above was committed as `30a1300` (2026-12-19 10:26 UTC) bef
 
 **Setup.** A 4-core Linux container, OTP 28, `beamtalk 0.10.0-edge+5de81a6`, hpack at `be33f8b`. Each run is `beamtalk test -j 1` on the one property file.
 
-**Changes after the pre-registration.** One engine defect showed in the first smoke run and was fixed before the measured runs. `Gen integer`'s 64-bit class asks for `draw(2^65 + 1)`; rejection sampling over one 64-bit word then never accepts, and T4 hit the 1 s case limit. The fix draws as many 64-bit words as the bound needs. It leaves every bound up to 2^64 drawing exactly as before. Every other smoke result equals the measured one. After the main runs, two switches were added that do not change generation: `BT_PROP_REPLAY` (evaluate one given choice sequence) and `BT_PROP_BUDGET` (the evaluation budget). Nothing in the pre-registration was changed.
+**Changes after the pre-registration.** One engine defect showed in the first smoke run and was fixed before the measured runs. `Arbitrary integer`'s 64-bit class asks for `draw(2^65 + 1)`; rejection sampling over one 64-bit word then never accepts, and T4 hit the 1 s case limit. The fix draws as many 64-bit words as the bound needs. It leaves every bound up to 2^64 drawing exactly as before. Every other smoke result equals the measured one. After the main runs, two switches were added that do not change generation: `BT_PROP_REPLAY` (evaluate one given choice sequence) and `BT_PROP_BUDGET` (the evaluation budget). Nothing in the pre-registration was changed.
 
 ### Gate summary
 
@@ -204,7 +206,7 @@ The misses are of three kinds. Each is a pass in Hypothesis's reducer, and each 
 
 And two engine changes:
 
-4. **The integer encoding.** With `Gen integer`'s size class and zigzag, a value in a large class cannot move to a smaller class (the old choice is out of the new bound, so the replay is invalid), and bisection over zigzag choices is not monotone. T3 needed up to 1,000 accepted one-step shrinks. Drawing the magnitude and then the sign, and clamping rather than invalidating when the class shrinks, fixes both.
+4. **The integer encoding.** With `Arbitrary integer`'s size class and zigzag, a value in a large class cannot move to a smaller class (the old choice is out of the new bound, so the replay is invalid), and bisection over zigzag choices is not monotone. T3 needed up to 1,000 accepted one-step shrinks. Drawing the magnitude and then the sign, and clamping rather than invalidating when the class shrinks, fixes both.
 5. **The evaluation budget**, as above.
 
 Whether the gate needs these five before phase 1 merges, or the misses are accepted with these passes filed as the first extensions, is the maintainer's call. The engine design itself held: integrated shrinking through `bind:`, `filter:`, `map:` and `oneOf:` worked with no per-type code, and its cost is well inside the budget.

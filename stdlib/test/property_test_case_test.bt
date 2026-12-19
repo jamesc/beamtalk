@@ -89,11 +89,11 @@ TestCase subclass: PropertyTestCaseTest
     summary := self run: #testAssumeKeepsSome
     self assert: (summary includesSubstring: "1 passed")
 
-  testNotAGeneratorIsATypeError =>
-    summary := self run: #testNotAGenerator
+  testNotAnArbitraryIsATypeError =>
+    summary := self run: #testNotAnArbitrary
     self assert: (summary includesSubstring: "1 failed")
     self assert: (summary includesSubstring: "forAll:check:")
-    self assert: (summary includesSubstring: "Generator")
+    self assert: (summary includesSubstring: "Arbitrary")
     self assert: (summary includesSubstring: "Integer")
 
   testWrongBlockArityRaises =>

@@ -363,36 +363,45 @@ backing is not indexed under `NewName` (it is published with no backing
 module, and `OldName`'s rows are dropped with its row): an accepted gap, not a
 silent correctness claim.
 
+The class is resolved and the call retried as `update_class/2` does (BT-6494): a class
+killed or removed between the look-up and the call is restarted or answered `class_not_found`/
+`class_unavailable`, never an exit. A rename that overlaps a kill still has an undefined
+effect (the kill can land inside the move); only the answer is typed.
+
 Fails with `{error, {already_registered, NewName}}` if `NewName` is already
 a live registered class — `classRenameTo/2` already checks this before
 calling; this is a defensive double-check, not the primary guard.
 """.
 -spec rename(class_name(), class_name()) -> {ok, pid()} | {error, term()}.
 rename(OldName, NewName) ->
-    case beamtalk_class_registry:ensure_class(OldName) of
-        undefined ->
-            {error, {class_not_found, OldName}};
-        Pid ->
-            NewRegName = beamtalk_class_registry:registry_name(NewName),
-            case erlang:whereis(NewRegName) of
-                undefined ->
-                    %% The handler can still lose a registration race that
-                    %% opens between this `whereis/1` check and its own
-                    %% `erlang:register/2` (review feedback on PR #3523) — it
-                    %% replies `{error, {already_registered, NewName}}`
-                    %% cleanly rather than crashing when that happens, so
-                    %% this call must actually handle that reply instead of
-                    %% pattern-matching only the `ok` case (a `badmatch` here
-                    %% would just move the crash from the class gen_server to
-                    %% THIS caller, defeating the handler's own fix).
-                    case gen_server:call(Pid, {rename_class, NewName}) of
-                        ok -> {ok, Pid};
-                        {error, _} = Err -> Err
-                    end;
-                _ ->
-                    {error, {already_registered, NewName}}
-            end
-    end.
+    %% BT-6494: resolved and retried like `update_class/2`, so a class killed between the
+    %% look-up and the call is restarted or answered `class_not_found`, never an exit.
+    Request = fun(Pid) ->
+        NewRegName = beamtalk_class_registry:registry_name(NewName),
+        case erlang:whereis(NewRegName) of
+            undefined ->
+                %% The handler can still lose a registration race that
+                %% opens between this `whereis/1` check and its own
+                %% `erlang:register/2` (review feedback on PR #3523) — it
+                %% replies `{error, {already_registered, NewName}}`
+                %% cleanly rather than crashing when that happens.
+                case gen_server:call(Pid, {rename_class, NewName}) of
+                    ok -> {ok, Pid};
+                    {error, _} = Err -> Err
+                end;
+            _ ->
+                {error, {already_registered, NewName}}
+        end
+    end,
+    %% A rename is not idempotent: only `noproc` and `normal` prove the call never reached the
+    %% handler (`gen_server:stop` is handled between callbacks). A `killed` or `shutdown` can land
+    %% mid-handler and move the class half way, so those are answered, not retried.
+    call_class(
+        OldName,
+        Request,
+        update_class_attempts(),
+        fun(Reason) -> Reason =:= noproc orelse Reason =:= normal end
+    ).
 
 -define(UPDATE_CLASS_ATTEMPTS, 3).
 
@@ -414,12 +423,17 @@ A class whose process crashed but whose row survives is restarted first
 exits. It answers `{error, {class_not_found, Name}}` only when there is no row
 (including a removal racing the call); `{error, {class_unavailable, Name,
 Reason}}` when the class cannot be recovered (restart limit, a caller that is
-itself a class process while the class is down, a rename or reload in flight)
+itself a class process while the class is down, a rename or reload still in flight after
+the wait)
 or the call lost its race `retries_exhausted`; `{error, {class_timeout, Name}}`
 when the class did not answer in time (the update may still be applied); and
 `{error, {class_crashed, Name, Reason}}` when it died handling the update.
 A retry after a lost race applies this caller's `ClassInfo` again; concurrent
 reloads of one class are not ordered.
+
+A class that a `rename/2` is moving has no registered name for a moment (BT-6492): the
+caller waits for the rename, so the answer is as if the update ran after it
+(`class_not_found` for the old name), never `class_unavailable ... unregistered_alive`.
 
 A first start that is not acknowledged yet (BT-6484) is updated too: the call waits
 for its `init/1` to return, and by then the class has acknowledged itself.
@@ -443,59 +457,86 @@ update_class_attempts() ->
 
 %% BT-6419: resolve through `recover_class/1` (as the read paths do since
 %% BT-6250), so a crashed class that still has its row is restarted and updated.
-%% The class can die between that lookup and the call (`noproc`), or be removed
-%% under it (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say
-%% whether the class is gone. No exit reaches the caller.
 -spec update_class_resolved(class_name(), map(), non_neg_integer()) ->
     {ok, [atom()]} | {error, term()}.
-update_class_resolved(ClassName, _ClassInfo, 0) ->
-    {error, {class_unavailable, ClassName, retries_exhausted}};
 update_class_resolved(ClassName, ClassInfo, Attempts) ->
+    call_class(
+        ClassName,
+        fun(Pid) -> gen_server:call(Pid, {update_class, ClassInfo}) end,
+        Attempts,
+        fun is_gone_reason/1
+    ).
+
+%% How long (ms, monotonic) one `call_class/4` waits, across all its retries, for a rename in
+%% flight to register the new name.
+-define(UNREGISTERED_WAIT_MS, 1000).
+
+%% The one resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494).
+%% The class can die between the look-up and the call (`noproc`), or be removed under it
+%% (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say whether the class is
+%% gone. No exit reaches the caller.
+%%
+%% BT-6492: a class that a rename is moving is alive and holds no name for a moment
+%% (`unregistered_alive`). The caller waits for the rename, so the answer is as if the call
+%% ran after it (`class_not_found` for the old name) and not `class_unavailable`.
+-spec call_class(class_name(), fun((pid()) -> Reply), non_neg_integer(), fun((term()) -> boolean())) ->
+    Reply | {error, term()}
+when
+    Reply :: term().
+call_class(ClassName, Request, Attempts, Retryable) ->
+    Deadline = erlang:monotonic_time(millisecond) + ?UNREGISTERED_WAIT_MS,
+    call_class(ClassName, Request, Attempts, Retryable, Deadline).
+
+call_class(ClassName, _Request, 0, _Retryable, _Deadline) ->
+    {error, {class_unavailable, ClassName, retries_exhausted}};
+call_class(ClassName, Request, Attempts, Retryable, Deadline) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
-            send_update_class(ClassName, ClassInfo, Pid, Attempts);
+            call_pid(ClassName, Request, Pid, Attempts, Retryable, Deadline);
+        {error, unregistered_alive} ->
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    %% A rename (or reload) in flight: yield, and resolve again.
+                    timer:sleep(1),
+                    call_class(ClassName, Request, Attempts, Retryable, Deadline);
+                false ->
+                    {error, {class_unavailable, ClassName, unregistered_alive}}
+            end;
         {error, not_registered} ->
-            update_unacknowledged(ClassName, ClassInfo, Attempts);
+            %% BT-6484: `recover_class/1` answers `not_registered` for a first start that is not
+            %% acknowledged yet, as for a class that does not exist. A writer, though, may reach
+            %% that class: the call waits for its `init/1` to return, so a define that overlaps
+            %% another define's first start updates the class it finds instead of failing. By
+            %% the time the request is handled the class has acknowledged itself
+            %% (`handle_continue/2` runs before any message). A start killed in `init/1` exits
+            %% the call, and the retry finds no class (`class_not_found`), as before.
+            case beamtalk_class_registry:whereis_class(ClassName) of
+                Pid when is_pid(Pid) ->
+                    call_pid(ClassName, Request, Pid, Attempts, Retryable, Deadline);
+                undefined ->
+                    {error, {class_not_found, ClassName}}
+            end;
         {error, Reason} ->
             {error, {class_unavailable, ClassName, Reason}}
     end.
 
-%% BT-6484: `recover_class/1` answers `not_registered` for a first start that is not
-%% acknowledged yet, as for a class that does not exist. A writer, though, may reach that
-%% class: the call waits for its `init/1` to return, so a define that overlaps another
-%% define's first start updates the class it finds instead of failing. By the time the
-%% update is handled the class has acknowledged itself (`handle_continue/2` runs before
-%% any message), so the class exists from this call on. A start killed in `init/1` exits the call, and the
-%% retry finds no class (`class_not_found`), as before.
--spec update_unacknowledged(class_name(), map(), non_neg_integer()) ->
-    {ok, [atom()]} | {error, term()}.
-update_unacknowledged(ClassName, ClassInfo, Attempts) ->
-    case beamtalk_class_registry:whereis_class(ClassName) of
-        Pid when is_pid(Pid) ->
-            send_update_class(ClassName, ClassInfo, Pid, Attempts);
-        undefined ->
-            {error, {class_not_found, ClassName}}
-    end.
-
-%% The update call itself. The class can die before or during the call (`noproc`), or be
-%% removed under it (`normal`/`shutdown`): re-resolve, bounded.
--spec send_update_class(class_name(), map(), pid(), non_neg_integer()) ->
-    {ok, [atom()]} | {error, term()}.
-send_update_class(ClassName, ClassInfo, Pid, Attempts) ->
+%% The call itself. The class can die before or during it: re-resolve (bounded) when
+%% `Retryable` says the exit proves it is safe to.
+call_pid(ClassName, Request, Pid, Attempts, Retryable, Deadline) ->
     try
-        gen_server:call(Pid, {update_class, ClassInfo})
+        Request(Pid)
     catch
         exit:{Reason, {gen_server, call, _}} ->
-            case is_gone_reason(Reason) of
+            case Retryable(Reason) of
                 true ->
-                    update_class_resolved(ClassName, ClassInfo, Attempts - 1);
+                    call_class(ClassName, Request, Attempts - 1, Retryable, Deadline);
                 false when Reason =:= timeout ->
-                    %% The class is alive and the queued update may still
+                    %% The class is alive and the queued request may still
                     %% be applied: the outcome is unknown.
                     {error, {class_timeout, ClassName}};
                 false ->
                     %% Any other exit (the class crashed handling the
-                    %% update, or a linked process took it down).
+                    %% request, or a linked process took it down).
                     {error, {class_crashed, ClassName, Reason}}
             end
     end.
