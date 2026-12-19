@@ -282,6 +282,100 @@ read_until_gone(Read, N) ->
         Answer -> [Answer | read_until_gone(Read, N + 1)]
     end.
 
+%% A kill that lands while a send waits on the class process (BT-6472): the send answers
+%% what the restarted class answers, never a raw `{killed, {gen_server, call, ...}}` exit. The
+%% selector is process-bound, so the send goes to the class process; the class is suspended so
+%% that the call is in flight, with no reply, when it is killed.
+send_racing_kill_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun send_racing_kill/0)
+    end}.
+
+send_racing_kill() ->
+    Name = 'BT0162RegB',
+    ok = define(Name, [beta, gamma]),
+    Expected = send(Name, beta, dynamic),
+    ?assertMatch({ran, _, Name, beta}, Expected),
+    process_bound(Name, beta),
+    Old = beamtalk_class_registry:whereis_class(Name),
+    ok = sys:suspend(Old),
+    Sender = send_async(Name, beta),
+    ok = beamtalk_test_wait:until(fun() -> blocked_in_call(Sender, Old) end),
+    ok = kill(Name),
+    ?assertEqual(Expected, await_send(Sender)),
+    ?assertNotEqual(Old, beamtalk_class_registry:whereis_class(Name)).
+
+%% A removal that lands while sends wait on the class process (BT-6472): each send answers the
+%% class's method or the structured `class_not_found`, never a raw `{normal, ...}` exit, and
+%% the sends end on `class_not_found` once the class is gone.
+send_racing_removal_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun send_racing_removal/0)
+    end}.
+
+send_racing_removal() ->
+    Name = 'BT0162RegB',
+    ok = define(Name, [beta, gamma]),
+    Expected = send(Name, beta, dynamic),
+    process_bound(Name, beta),
+    Parent = self(),
+    Senders = [
+        spawn_link(fun() ->
+            receive
+                go -> ok
+            end,
+            Parent ! {answers, self(), read_until_gone(fun() -> send(Name, beta, dynamic) end, 0)}
+        end)
+     || _ <- [1, 2, 3]
+    ],
+    [S ! go || S <- Senders],
+    ok = remove(Name),
+    lists:foreach(
+        fun(Pid) ->
+            receive
+                {answers, Pid, Answers} ->
+                    [
+                        ?assertMatch(X when X =:= Expected orelse X =:= class_not_found, A)
+                     || A <- Answers
+                    ],
+                    ?assertEqual(class_not_found, lists:last(Answers))
+            after 4000 -> ?assert(false)
+            end
+        end,
+        Senders
+    ).
+
+%% The selector goes to the class process, not the caller (ADR 0142 §1 rule 3).
+process_bound(Name, Sel) ->
+    ok = beamtalk_test_class_row:put_facts(Name, #{process_bound_selectors => [Sel]}).
+
+send_async(Name, Sel) ->
+    Parent = self(),
+    Ref = make_ref(),
+    Pid = spawn_link(fun() ->
+        Parent ! {Ref, self(), try_send(Name, Sel)}
+    end),
+    {Pid, Ref}.
+
+try_send(Name, Sel) ->
+    try
+        send(Name, Sel, dynamic)
+    catch
+        Class:Reason -> {raw, Class, Reason}
+    end.
+
+await_send({Pid, Ref}) ->
+    receive
+        {Ref, Pid, Answer} -> Answer
+    after 4000 -> {error, no_answer}
+    end.
+
+%% Is `Sender` waiting in a `gen_server:call` to `ClassPid`?
+blocked_in_call({Sender, _Ref}, ClassPid) ->
+    %% White-box: a call in flight is the sender's monitor of the class process.
+    {monitors, Monitors} = process_info(Sender, monitors),
+    lists:member({process, ClassPid}, Monitors).
+
 %% A define of a class that is down revives it with a fresh restart budget (BT-6471), and a
 %% removal clears the history of a class that is down (BT-6470): either way the next kill is
 %% restarted, not down.
@@ -851,7 +945,9 @@ held_all(_S, _H, unresolved) ->
 held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
-    R =:= {ok, chain_sels(C, N)} orelse
+    %% No class holds the receiver's name: `class_not_found` (BT-6466), as for the other
+    %% held readers (`held/5`); the walk's own level raises, whatever the chain above held.
+    R =:= held_all_now(C, N) orelse
         (beamtalk_test_model:concurrent() andalso
             case R of
                 {ok, Got} ->
@@ -862,9 +958,16 @@ held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
                         ])
                     ),
                     (Got -- Ever) =:= [];
+                %% A removal racing the walk (BT-6466).
                 _ ->
-                    false
+                    R =:= class_not_found
             end).
+
+held_all_now(C, N) ->
+    case C of
+        #{N := _} -> {ok, chain_sels(C, N)};
+        _ -> class_not_found
+    end.
 
 %% A message sent to the class (BT-6441): the dispatch path answers what the class holds
 %% now, looked up along the superclass edges (`?EDGES`, BT-6437) from the receiver up, as the
@@ -989,11 +1092,10 @@ class_fun(Name, Sels) ->
 %% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
 %% removal, so a lookup during a kill's restart answers the class (BT-6467).
 %%
-%% EXCLUDED, contract undecided (BT-6472, same shape as BT-6466): a `send` of a class-side
-%% method that runs in the class process (a runtime fun), overlapping a `kill` or a
-%% `remove` of that class. The caller exits `{killed, {gen_server, call, ...}}` (kill) or
-%% `{normal, {gen_server, call, [Pid, {class_method_call, ...}, 60000]}}` (remove), which is
-%% neither a method answer nor a structured error. Lock `send_gone`: `send`, `kill`, `remove`.
+%% `send` overlaps `kill` and `remove` freely (BT-6472): a send that meets a kill of the class
+%% answers what the restarted class answers, and one that meets a removal raises
+%% `class_not_found`, never a raw `{killed|normal, {gen_server, call, ...}}` exit
+%% (`beamtalk_class_dispatch:class_send/3`).
 %%
 %% NOT A FINDING, a test-only writer (BT-6441): `patch` installs its fun through
 %% `beamtalk_test_class_row:install_class_fun/3`, which writes the class-method funs table and
@@ -1002,7 +1104,7 @@ class_fun(Name, Sels) ->
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
 %% `define`, `redefine`, `kill`, `remove`.
--define(LOCK_ORDER, [send_gone, patch_write, define_remove]).
+-define(LOCK_ORDER, [patch_write, define_remove]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1193,7 +1295,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [send_gone, patch_write, define_remove], fun() -> remove_class(Name) end).
+    excluding(Name, [patch_write, define_remove], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -1226,7 +1328,7 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [send_gone, patch_write], fun() -> kill_class(Name) end).
+    excluding(Name, [patch_write], fun() -> kill_class(Name) end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -1248,7 +1350,7 @@ kill_class(Name) ->
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [send_gone, patch_write, define_remove], fun() ->
+    excluding(Name, [patch_write, define_remove], fun() ->
         exhaust_class(Name, 10)
     end).
 
@@ -1324,7 +1426,7 @@ lookup(Name) ->
 %% (`static_call_target/4`), else the dynamic send. A hit calls the compiled function
 %% itself, so a stale map shows as an answer the class does not give.
 send(Name, Sel, Via) ->
-    excluding(Name, [send_gone], fun() -> send_class(Name, Sel, Via) end).
+    shared(Name, fun() -> send_class(Name, Sel, Via) end).
 
 send_class(Name, Sel, Via) ->
     case beamtalk_class_registry:ensure_class(Name) of
@@ -1372,7 +1474,7 @@ send_static(Name, Obj, Sel) ->
 %% drops it. Skipped (`skipped`) when no backed class holds the name or the module does not
 %% compile the selector.
 patch(Name, Sel) ->
-    excluding(Name, [send_gone, patch_write], fun() -> patch_class(Name, Sel) end).
+    excluding(Name, [patch_write], fun() -> patch_class(Name, Sel) end).
 
 patch_class(Name, Sel) ->
     case backed(Name) andalso lists:member(Sel, maps:get(Name, ?COMPILED)) of
