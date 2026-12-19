@@ -24,6 +24,10 @@
 /// ```
 sealed typed Value subclass: Generator(T) native: beamtalk_property
 
+  /// A Generator is built with the class-side facade `Gen`, never with `new`.
+  class new -> Nil =>
+    self error: "Use 'Gen' (for example 'Gen integer') to create a Generator"
+
   /// A Generator of `block` applied to each value of the receiver.
   ///
   /// The simplest value is `block` applied to the receiver's simplest.
