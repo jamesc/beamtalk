@@ -107,6 +107,25 @@ update_class_crash_test_() ->
             _ = first_resolution({ok, Victim}),
             ?assertMatch({ok, _}, beamtalk_object_class:update_class(Name, class_info()))
         end},
+        %% BT-6481: a class killed again each time it is restarted dies at most `Max + 1`
+        %% times (its restart limit, then it is down), so the re-resolve bound covers that
+        %% many deaths during the call and still answers the update.
+        {"a class killed during the call as often as its restart limit allows is updated", fun() ->
+            Name = ?NAME('KilledEachTime'),
+            _ = crashed_class(Name),
+            {Max, _} = beamtalk_class_restart_limit:limit(),
+            Counter = counters:new(1, []),
+            ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+            ok = meck:expect(beamtalk_class_registry, recover_class, fun(N) ->
+                counters:add(Counter, 1, 1),
+                case counters:get(Counter, 1) =< Max + 1 of
+                    true -> {ok, dying_on_call(killed)};
+                    false -> meck:passthrough([N])
+                end
+            end),
+            ?assertMatch({ok, _}, beamtalk_object_class:update_class(Name, class_info())),
+            ?assertEqual(Max + 2, counters:get(Counter, 1))
+        end},
         {"a race with a removal answers class_not_found", fun() ->
             Name = ?NAME('Removed'),
             _ = first_resolution({ok, dying_on_call(normal)}),
