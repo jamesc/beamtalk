@@ -1672,7 +1672,8 @@ update(Name, Info) ->
 %% The answer of a by-name write (`update_class/2`, `rename/2`) for a class that is not there.
 unavailable(Name, Answer) ->
     case Answer of
-        {error, {class_not_found, Name}} -> not_found;
+        {error, {class_not_found, Name}} ->
+            not_found;
         {error, {class_unavailable, Name, Why}} when
             Why =:= {no_module_for_class, Name};
             Why =:= {module_less_class_removed, Name};
@@ -1682,8 +1683,10 @@ unavailable(Name, Answer) ->
         ->
             not_found;
         %% Documented on `update_class/2`: the class exists and its restart limit is spent.
-        {error, {class_unavailable, Name, {restart_limit, Name, _, _}}} -> down;
-        Other -> Other
+        {error, {class_unavailable, Name, {restart_limit, Name, _, _}}} ->
+            down;
+        Other ->
+            Other
     end.
 
 %% `renameTo:` on a dynamic class (ADR 0114): the class process takes the new name in place. Both
