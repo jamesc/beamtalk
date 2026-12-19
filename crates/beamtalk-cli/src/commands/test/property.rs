@@ -173,7 +173,10 @@ impl PropertyRun {
     /// the one test a replay token names.
     pub fn run_expression(&self, jobs: usize) -> String {
         match &self.replay {
-            Some(token) => format!("beamtalk_test_runner:run_replay({})", erlang_binary(token)),
+            Some(token) => format!(
+                "beamtalk_test_runner:run_replay_for_cli({})",
+                erlang_binary(token)
+            ),
             None => format!("beamtalk_test_runner:run_classes(TestClasses, {jobs})"),
         }
     }
@@ -318,7 +321,7 @@ mod tests {
         );
         assert!(
             run.run_expression(0)
-                .starts_with("beamtalk_test_runner:run_replay(<<65,"),
+                .starts_with("beamtalk_test_runner:run_replay_for_cli(<<65,"),
         );
     }
 

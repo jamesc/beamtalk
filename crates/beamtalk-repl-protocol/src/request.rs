@@ -660,6 +660,14 @@ impl RequestBuilder {
         })
     }
 
+    /// Build a `test` request with no scope: with a `propertyReplay` token
+    /// (see [`with_property_options`](Self::with_property_options)) the one
+    /// test the token names runs. Without one it runs everything, as `test-all`.
+    #[must_use]
+    pub fn test_replay() -> serde_json::Value {
+        Self::no_param("test")
+    }
+
     /// Build a `test-all` request.
     #[must_use]
     pub fn test_all() -> serde_json::Value {
@@ -1509,6 +1517,22 @@ mod tests {
         assert_eq!(all["propertyReplay"], "T>>t#1=p1.AQ");
     }
 
+    /// A replay token has no scope, so it must go out as `test` (which replays),
+    /// never as `test-all` (which runs every class).
+    #[test]
+    fn test_replay_is_the_test_op_without_a_scope() {
+        let req = RequestBuilder::with_property_options(
+            RequestBuilder::test_replay(),
+            &PropertyOptions {
+                replay: Some("T>>t#1=p1.AA".to_string()),
+                ..PropertyOptions::default()
+            },
+        );
+        assert_eq!(req["op"], "test");
+        assert!(req.get("class").is_none() && req.get("file").is_none());
+        assert_eq!(req["propertyReplay"], "T>>t#1=p1.AA");
+    }
+
     #[test]
     fn profiled_marks_a_test_request() {
         let req = RequestBuilder::profiled(RequestBuilder::test_all());
@@ -1688,6 +1712,7 @@ mod tests {
             RequestBuilder::test_file("f"),
             RequestBuilder::test_all(),
             RequestBuilder::profiled(RequestBuilder::test_all()),
+            RequestBuilder::test_replay(),
             RequestBuilder::profiled(RequestBuilder::test_class("C")),
             RequestBuilder::with_property_options(
                 RequestBuilder::test_all(),

@@ -884,6 +884,7 @@ impl ReplClient {
         let request = match (class, file) {
             (Some(class), _) => RequestBuilder::test_class(class),
             (_, Some(file)) => RequestBuilder::test_file(file),
+            _ if property.replay.is_some() => RequestBuilder::test_replay(),
             _ => RequestBuilder::test_all(),
         };
         let request = RequestBuilder::with_property_options(request, property);

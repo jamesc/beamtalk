@@ -450,6 +450,26 @@ fn test_property_seed_random_is_printed_and_reported() {
     assert_eq!(property_of_failure(&json)["baseSeed"], seed);
 }
 
+/// A replay token for a class that is not loaded says so on stderr.
+#[test]
+fn test_property_replay_of_an_unknown_class_names_the_problem() {
+    let project = cli_common::fixture_project();
+    let out = cli_common::beamtalk()
+        .current_dir(project.path())
+        .args([
+            "test",
+            "--format",
+            "json",
+            "--property-replay",
+            "NoSuchTestBt6454>>testX#1=p1.AA",
+        ])
+        .output()
+        .expect("run beamtalk");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("not a loaded test class"), "{stderr}");
+}
+
 #[test]
 fn test_property_flags_reject_bad_values() {
     let project = cli_common::fixture_project();

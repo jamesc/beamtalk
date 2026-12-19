@@ -97,7 +97,12 @@ handle_term(<<"test">>, Params, _Msg, _SessionPid) ->
 handle_term(<<"test-all">>, Params, _Msg, _SessionPid) ->
     beamtalk_repl_test_runs:run(run_param(Params), fun() ->
         property_options(Params, fun() ->
-            profiled(Params, fun() -> run_test_op(undefined) end)
+            profiled(Params, fun() ->
+                case maps:get(replay, beamtalk_test_case:property_options()) of
+                    undefined -> run_test_op(undefined);
+                    Token -> run_replay_op(Token)
+                end
+            end)
         end)
     end);
 handle_term(<<"cancel-tests">>, Params, _Msg, SessionPid) ->

@@ -35,6 +35,7 @@ TestResult is a tagged map:
     %% Called by the CLI, the REPL ops and the EUnit wrappers
     run_classes/2,
     run_replay/1,
+    run_replay_for_cli/1,
     run_file/1,
     file_test_classes/1,
     run_classes/1,
@@ -689,6 +690,21 @@ run_replay(Token) when is_binary(Token) ->
             end;
         {error, Reason} ->
             raise_bad_replay_token(io_lib:format("Invalid property replay token: ~tp", [Reason]))
+    end.
+
+-doc """
+`run_replay/1` for `beamtalk test --property-replay`: a token that cannot be
+replayed (malformed, or naming a class that is not loaded) prints its message
+on stderr and stops the node with status 2, instead of crashing the eval.
+""".
+-spec run_replay_for_cli(binary()) -> test_result().
+run_replay_for_cli(Token) ->
+    try
+        run_replay(Token)
+    catch
+        error:#{error := #beamtalk_error{message = Message}} ->
+            io:format(standard_error, "error: ~ts~n", [beamtalk_text:to_binary(Message)]),
+            erlang:halt(2)
     end.
 
 replay_method(ClassName, SelectorBin, Token) ->

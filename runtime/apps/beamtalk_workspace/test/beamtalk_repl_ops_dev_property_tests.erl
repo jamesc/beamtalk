@@ -79,6 +79,21 @@ a_replay_token_is_checked_by_the_runner_test_() ->
         end}
     ].
 
+test_all_with_a_token_is_a_replay_not_a_full_run_test_() ->
+    [
+        {"a token for a class that is not loaded is the replay's error, not a full run", fun() ->
+            Text = error_text(
+                beamtalk_repl_ops_dev:handle_term(
+                    <<"test-all">>,
+                    #{<<"propertyReplay">> => <<"NoSuchTestClassBt6454>>testX#1=p1.AA">>},
+                    undefined,
+                    self()
+                )
+            ),
+            ?assert(mentions(Text, <<"not a loaded test class">>))
+        end}
+    ].
+
 the_options_apply_to_the_request_alone_test() ->
     Before = beamtalk_test_case:property_options(),
     _ = test_op(#{<<"propertySeed">> => 99, <<"propertyReplay">> => <<"nonsense">>}),

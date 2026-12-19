@@ -1855,8 +1855,10 @@ run_property(Self, Generator, Check, Arity, Ensure, Selector) ->
     ),
     PropertyOptions = property_options(),
     Name = {atom_to_binary(ClassName, utf8), atom_to_binary(TestSelector, utf8), K},
-    %% A new property starts its shrunk-message throttle afresh.
+    %% A new property starts its shrunk-message throttle afresh, and the
+    %% `property` object of an earlier (caught) failure is not this one's.
     erase(?PD_SHRUNK_SENT_AT),
+    erase(?PD_PROPERTY_FAILURE),
     case maps:get(replay, PropertyOptions) of
         undefined ->
             %% `--property-cases` overrides every property's own count.
