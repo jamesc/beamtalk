@@ -32,7 +32,7 @@ class_object_read_test_() ->
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
         {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
-        {"a row is answered while ensure_class cannot reach the class", fun marked_for_removal/0},
+        {"a row is answered while ensure_class cannot reach the class", fun unregistered_alive/0},
         {"compiled_includes_selector survives a crash", fun compiled_includes_after_crash/0},
         {"classAllSuperclasses survives a crash", fun supers_after_crash/0},
         {"classAllSubclasses survives a crash", fun subs_after_crash/0},
@@ -109,7 +109,7 @@ ancestor_removed() ->
 %% BT-6468: `ensure_class/1` answers `undefined` for a live class that holds no registered
 %% name (a rename or reload in flight, `unregistered_alive`), yet its row is there: the
 %% read answers the row, not `[]` / `false`.
-marked_for_removal() ->
+unregistered_alive() ->
     Obj = fresh([alpha, beta]),
     Pid = beamtalk_class_object:pid(Obj),
     RegName = beamtalk_class_registry:registry_name(?NAME),
@@ -149,7 +149,12 @@ supers_after_crash() ->
     ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
     crash_until_gone(Obj),
     ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
-    ?assertEqual([], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta))),
+    %% The metaclass chain is grounded in the `Class` tower when that is loaded, so it
+    %% need not be empty: it holds no class of the gone chain and does not exit.
+    ?assertEqual([], [
+        N
+     || N <- Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta)), N =:= ?PARENT
+    ]),
     ok = define(?NAME, ?PARENT, [beta]),
     ?assertMatch([?PARENT | _], Names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Obj))),
     clear().
