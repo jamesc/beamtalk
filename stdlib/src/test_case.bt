@@ -119,6 +119,34 @@ Value subclass: TestCase
   /// ```
   class testTimeouts -> Dictionary => #{}
 
+  /// Per-property case counts, keyed by test selector (ADR 0163).
+  ///
+  /// `forAll:check:` draws this many passing cases from its generator. A
+  /// selector that is not listed gets 100, the default of QuickCheck,
+  /// Hypothesis and StreamData. Read the way `testTimeouts` is.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// TestCase subclass: HpackPropertyTest
+  ///   class propertyCases -> Dictionary => #{#testTablesStayInStep => 300}
+  /// ```
+  class propertyCases -> Dictionary => #{}
+
+  /// Per-case deadlines of a property, in milliseconds, keyed by test selector
+  /// (ADR 0163).
+  ///
+  /// Every evaluation of a property's block, while generating and while shrinking, runs in a worker
+  /// that is killed at its deadline; the property then fails at that case, with its replay token (a
+  /// hang in the Generator has none). A selector that is not listed gets 1,000 ms. Read the way
+  /// `testTimeouts` is.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// TestCase subclass: ParserPropertyTest
+  ///   class propertyCaseLimits -> Dictionary => #{#testParseAnyText => 5000}
+  /// ```
+  class propertyCaseLimits -> Dictionary => #{}
+
   // === Fixture lifecycle ===
 
   /// Prepare the test fixture. Called before each test method.
@@ -264,6 +292,73 @@ Value subclass: TestCase
   /// Equivalent to `self skip: ""`. The test is counted as skipped, not
   /// failed. Like `skip:`, it ends the test immediately; nothing after it runs.
   skip -> Nil => self skip: ""
+
+  // === Properties (ADR 0163) ===
+
+  /// State a property: `check` must hold for every value `generator` makes.
+  ///
+  /// A case fails when `check` raises (a failed `assert:`, a
+  /// `does_not_understand`, any error) or answers `false`; any other answer
+  /// passes. The first failing case is shrunk to a smaller value that fails the
+  /// same way, and the test fails with that value and a replay token.
+  ///
+  /// Each evaluation of `check` runs in a fresh worker process that is killed
+  /// when the evaluation ends, with a deadline (`propertyCaseLimits`). The case
+  /// count is `propertyCases` (default 100). `setUp` and `tearDown` run once per
+  /// test, not once per case.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// self forAll: Gen integer check: [:n | n + 0 =:= n]
+  /// ```
+  forAll: generator :: Generator(T) check: check :: Block(T, Object) -> Nil =>
+    (Erlang beamtalk_test_case) propertyCheck: self generator: generator check: check ensure: nil
+
+  /// Like `forAll:check:`, for two generators: `check` takes both values.
+  /// A failure shows both. For more values, draw them with `Gen tuple:`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// self forAll: Gen integer and: Gen integer check: [:a :b | a + b =:= b + a]
+  /// ```
+  forAll: first :: Generator(A)
+      and: second :: Generator(B)
+      check: check :: Block(A, B, Object) -> Nil =>
+    (Erlang beamtalk_test_case) propertyCheck2: self first: first second: second check: check
+
+  /// Like `forAll:check:`, with a teardown for one case.
+  ///
+  /// `ensure` receives the generated value and runs after every evaluation, in
+  /// the test process, once the worker is gone: after a case that passed, failed,
+  /// timed out or was discarded, and during shrinking too. Use it for what a kill
+  /// does not reach: an unlinked actor, a registered name, a file, a row in a
+  /// shared table. A failure in `ensure` fails the test with its own message and
+  /// stops shrinking, because the cases after it are no longer independent.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// self forAll: Gen string
+  ///   check: [:text | File writeAll: path contents: text]
+  ///   ensure: [:text | File delete: path]
+  /// ```
+  forAll: generator :: Generator(T)
+      check: check :: Block(T, Object)
+      ensure: ensure :: Block(T, Object) -> Nil =>
+    (Erlang beamtalk_test_case) propertyCheck: self generator: generator check: check ensure: ensure
+
+  /// Inside a `forAll:check:` block: discard this case, not fail it, unless
+  /// `condition` is true.
+  ///
+  /// Discards from `assume:` and from `Generator>>filter:` count together. A
+  /// property that discards more than 10 cases per accepted case, after 50
+  /// attempts, fails and names the cause.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// self forAll: Gen integer check: [:n | self assume: n isEven. n isEven]
+  /// ```
+  assume: condition :: Boolean -> Nil =>
+    (Erlang beamtalk_test_case) propertyAssume: condition
 
   // === Result assertions ===
 

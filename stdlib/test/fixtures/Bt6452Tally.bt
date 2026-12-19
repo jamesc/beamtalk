@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6452: counter and collector for Bt6452PropertyFixture.
+
+Actor subclass: Bt6452Tally
+  state: n :: Integer = 0
+  state: seen = #()
+
+  bump => self.n := self.n + 1
+
+  count => self.n
+
+  see: v => self.seen := self.seen ++ #(v)
+
+  values => self.seen
