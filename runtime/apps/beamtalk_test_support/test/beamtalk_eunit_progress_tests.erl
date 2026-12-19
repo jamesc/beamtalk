@@ -147,8 +147,11 @@ cancel_closes_the_entry_and_returns_the_state_test() ->
     ?assertEqual(St, beamtalk_eunit_progress:handle_cancel(group, Data, St)),
     ?assertMatch({close, [4], T} when is_integer(T), next_msg()).
 
+%% Only the watchdog protocol messages: the shared EUnit process may hold
+%% unrelated mailbox entries (e.g. `{'EXIT', _, normal}` from earlier tests).
 next_msg() ->
     receive
-        M -> M
+        {open, _, _, _, _} = M -> M;
+        {close, _, _} = M -> M
     after 0 -> no_message
     end.
