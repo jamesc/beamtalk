@@ -462,10 +462,18 @@ remove_class(Name) ->
             Pid when is_pid(Pid) ->
                 beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Pid);
             undefined ->
-                _ = beamtalk_object_class_teardown:remove_dead_class_registration(
-                    Name, maps:get(Name, ?MODS, undefined)
-                ),
-                ok
+                %% A restart can register the name between the look-up and the teardown:
+                %% stop the replacement, as the runtime's own removal does.
+                case
+                    beamtalk_object_class_teardown:remove_dead_class_registration(
+                        Name, maps:get(Name, ?MODS, undefined)
+                    )
+                of
+                    {alive, Revived} ->
+                        beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Revived);
+                    _ ->
+                        ok
+                end
         end
     after
         beamtalk_class_removal:unmark(Name)
