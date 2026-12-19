@@ -1337,7 +1337,8 @@ Safety checks (raises errors for):
 
 Cleanup sequence:
   1. Stop all live actors of this class (found by the process scan)
-  2. Stop the class gen_server (terminate/2 removes ETS entry and pg group)
+  2. Stop the class gen_server (terminate/2 removes ETS entry and pg group); for a
+     class that is down (BT-6480), remove its dead registration instead
   3. Purge the BEAM module (code:soft_purge + code:delete)
   4. Purge derived registries — xref, protocol registry,
      compiler cache, workspace class_sources (via

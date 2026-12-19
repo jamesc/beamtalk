@@ -1083,8 +1083,9 @@ class_remove_from_system_lazy_recovery_in_window_test_() ->
 %%% --- removeFromSystem of a down class (BT-6480) ---
 %%% A class whose process is dead and whose restart limit is spent is down.
 %%% `removeFromSystem` removes it through
-%%% `beamtalk_object_class_teardown:remove_dead_class_registration/2` and clears
-%%% the restart history, instead of raising the restart-limit error.
+%%% `beamtalk_object_class_teardown:remove_dead_class_registration/3` (`silent`, the
+%%% announcement runs after the module is unloaded) and clears the restart history,
+%%% instead of raising the restart-limit error.
 
 %% A module-backed class that is dead with the limit spent. (A module-less class is removed
 %% when its process dies, so it is never down.) No class monitor runs here, so nothing
