@@ -190,6 +190,32 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 %%% EUnit
 %%% ===========================================================================
 
+%% BT-6508 (seed `101,102,103`, case 787; ADR 0162 decision 6, a fixture bug): nothing in
+%% a test node created the removal marks (`beamtalk_class_removal`) the way
+%% `beamtalk_runtime_app` does, so the first process that marked a class owned them. In a
+%% parallel case that was a branch running `remove`, and when it exited every removal
+%% generation went back to 0. A restart of a backed class that had read the old generation
+%% then saw a removal (`changed_since/2`) and stopped the class it had started: a class
+%% defined and then killed was gone. `beamtalk_test_boot:registry/0` now gives the marks an
+%% owner that outlives the test. First in the module, so that in a fresh node no other test
+%% has made the marks yet.
+removal_marks_outlive_the_first_remover_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    try
+        Name = 'BT0162RegMarks',
+        Before = beamtalk_class_removal:generation(Name),
+        {Remover, Ref} = spawn_monitor(fun() ->
+            ok = beamtalk_class_removal:mark(Name),
+            ok = beamtalk_class_removal:unmark(Name)
+        end),
+        receive
+            {'DOWN', Ref, process, Remover, normal} -> ok
+        end,
+        ?assertEqual(Before + 1, beamtalk_class_removal:generation(Name))
+    after
+        Stop()
+    end.
+
 %% 100 sequential cases, each from its own seed (decision 4). `check/2` skips it, and
 %% says so, until `pull_request_enabled/0` is exported (stage 1, phase 3).
 sequential_test_() ->
