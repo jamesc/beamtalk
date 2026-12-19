@@ -37,7 +37,7 @@ that the Behaviour/Class libraries can rely on.
 | classFieldKinds/1            | Field name -> eager/late kind, local only (ADR 0124 §9/B5b) |
 | classAllFieldKinds/1         | Combined field name -> eager/late kind via superclass chain (ADR 0124 §9/B5b) |
 | classAllFieldKindsByName/1   | Same as classAllFieldKinds/1, by ClassName (ADR 0124 §9/B5b)  |
-| className/1                 | Class name from class gen_server state                    |
+| className/1                 | Class name of the receiver (its held name, BT-6468)        |
 | classClass/1                | Real metaclass object (ADR 0036)                          |
 | classDoc/1                  | Class doc string from published metadata (ADR 0033)       |
 | classSetDoc/2               | Set class doc string (ADR 0033)                           |
@@ -1654,9 +1654,9 @@ SystemNavigation native wrappers D8).
 
 Never sends a message to the class process: it reads the pid's reverse-index
 row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
-`terminate/2` deletes on a deliberate removal. Unlike `className/1` (which
-falls back to a `gen_server:call` and exits `noproc` on a removed class) it
-cannot exit. A crashed class keeps its row until it is removed, so it still
+`terminate/2` deletes on a deliberate removal. Like `className/1` (which
+reads the object's held name, BT-6468) it cannot exit; unlike it, it answers `nil`
+for a removed class. A crashed class keeps its row until it is removed, so it still
 answers its name (BT-4552). Called directly, a class object whose pid is on
 another node answers `nil` (the row table is node-local; BT-5192). A message
 send never gets there: dispatch resolves a foreign class object by name on
@@ -1770,8 +1770,9 @@ in that case, preserving the pre-grounding behaviour.
 """.
 -spec metaclassSuperclass(beamtalk_class_object:t()) -> beamtalk_class_object:t() | 'nil'.
 metaclassSuperclass(Self) ->
-    Pid = beamtalk_class_object:pid(Self),
-    case beamtalk_object_class_read:superclass_safe(Pid) of
+    %% By name (BT-6468): a class that is gone has no row, so its metaclass answers the
+    %% grounding `Class`, as for a root class, and never exits `noproc`.
+    case named_superclass(beamtalk_class_object:name(Self)) of
         none ->
             atom_to_class_object('Class');
         SuperName ->

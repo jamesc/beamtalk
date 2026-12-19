@@ -37,6 +37,7 @@ class_object_read_test_() ->
         {"compiled_includes_selector survives a crash", fun compiled_includes_after_crash/0},
         {"classAllSuperclasses survives a crash", fun supers_after_crash/0},
         {"classAllSubclasses survives a crash", fun subs_after_crash/0},
+        {"name and superclass read by name", fun name_and_superclass/0},
         {"a metaclass object answers by name too", fun metaclass_removed/0},
         {"edits on a crashed-and-removed class raise class_not_found",
             fun edit_crashed_and_removed/0},
@@ -252,6 +253,32 @@ assert_edits_raise_class_not_found(Obj) ->
         ?NAME,
         beamtalk_class_refactor:classRenameTo(Obj, 'BT6468Renamed')
     ).
+
+%% BT-6468: `className/1`, `classSuperclass/1` and `metaclassSuperclass/1` read by name: a
+%% held object of a removed class keeps its name and has no superclass, and after a
+%% redefinition under another superclass it answers the new one.
+name_and_superclass() ->
+    clear(),
+    ok = define(?PARENT, none, [alpha]),
+    ok = define(?NAME, ?PARENT, [beta]),
+    Obj = beamtalk_class_object:new(?NAME, beamtalk_class_registry:whereis_class(?NAME)),
+    Meta = beamtalk_class_object:to_meta(Obj),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual(
+        ?PARENT, beamtalk_class_object:name(beamtalk_behaviour_intrinsics:classSuperclass(Obj))
+    ),
+    remove(),
+    ?assertEqual(?NAME, beamtalk_behaviour_intrinsics:className(Obj)),
+    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classSuperclass(Obj)),
+    MetaSuper = beamtalk_behaviour_intrinsics:metaclassSuperclass(Meta),
+    %% The grounding `Class` when loaded, else `nil`; never the removed parent.
+    case MetaSuper of
+        nil -> ok;
+        _ -> ?assertEqual('Class', beamtalk_class_object:name(MetaSuper))
+    end,
+    ok = define(?NAME, none, [gamma]),
+    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classSuperclass(Obj)),
+    clear().
 
 assert_empty(Obj) ->
     ?assertEqual([], beamtalk_behaviour_intrinsics:classMethods(Obj)),

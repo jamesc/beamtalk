@@ -6469,7 +6469,7 @@ edit raises a structured `class_not_found` naming it, never `noproc`, and the
 class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `subclasses`, `allSubclasses`, `methods`, `allMethods`, `localMethods`,
 `includesSelector:`) answer for the class that holds the name, `[]` / `false` /
-`nil` when none does; a reflection read may restart a class that crashed. Other
+`nil` when none does (`Counter class superclass` answers `Class`, as for a root class); a reflection read may restart a class that crashed. Other
 reads (e.g. `instVarNames`) still go through the pid the object holds.
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
