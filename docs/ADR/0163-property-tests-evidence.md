@@ -106,4 +106,105 @@ P1 and P2 are each run at 100 cases on a correct hpack, with no failure. The tim
 
 ## Results
 
-Not yet run.
+The pre-registration above was committed as `30a1300` (2026-12-19 10:26 UTC) before the engine was written. The engine, the harness, the bug patches and every raw report are on the branch `claude/bt-6449-phase0-throwaway-engine` (`scratch/adr0163-phase0/`), which is not merged.
+
+**Setup.** A 4-core Linux container, OTP 28, `beamtalk 0.10.0-edge+5de81a6`, hpack at `be33f8b`. Each run is `beamtalk test -j 1` on the one property file.
+
+**Changes after the pre-registration.** One engine defect showed in the first smoke run and was fixed before the measured runs. `Gen integer`'s 64-bit class asks for `draw(2^65 + 1)`; rejection sampling over one 64-bit word then never accepts, and T4 hit the 1 s case limit. The fix draws as many 64-bit words as the bound needs. It leaves every bound up to 2^64 drawing exactly as before. Every other smoke result equals the measured one. After the main runs, two switches were added that do not change generation: `BT_PROP_REPLAY` (evaluate one given choice sequence) and `BT_PROP_BUDGET` (the evaluation budget). Nothing in the pre-registration was changed.
+
+### Gate summary
+
+| Gate (ADR phase 0) | Without spans | With spans |
+|---|---|---|
+| Each planted bug found within 100 cases at base seed 0 | Met: A and B by P2 at case 11, C by P1 at case 1 | Met (same cases) |
+| Each planted bug shrinks to its pre-registered value | **1 of 3** (C) | **2 of 3** (A, C) |
+| The 10 shrink targets reach their values at base seed 0 | **8 of 10** (misses T9, T10) | **8 of 10** (misses T2, T9) |
+| 100 hpack round-trip cases under 0.5 s | Met: 0.09 to 0.14 s | Met |
+
+The shrink-quality gate is not met as written, with or without spans. Every pre-registered value that was missed was replayed and does fail (below). So the misses are the shrinker's, not the predictions'. They fall into three kinds, each a known Hypothesis reducer pass that the five passes lack (see [What BT-6450 should add](#what-bt-6450-should-add)).
+
+### Planted bugs, base seed 0, 100 cases
+
+| Bug | Found by, at case | Not found by | Shrunk without spans | Shrunk with spans |
+|---|---|---|---|---|
+| A | P2, case 11 | P1 (as predicted) | `#(#(#block, #(h, h)), #(#resize, 0))`: **miss**, two headers where one suffices (17 choices against 12). 418 evaluations, 0.014 s | `#(#(#block, #(h)), #(#resize, 0))`: **hit**. 598 evaluations, 0.016 s |
+| B | P2, case 11 | P1 (as predicted) | `#(#(#block, #(h)), #(#resize, 0), #(#block, #()))`: **miss** (15 choices against 12). 393 evaluations, 0.013 s | the same: **miss**. 818 evaluations, 0.022 s |
+| C | P1, case 1 | P2 (as predicted) | `#(#(#(#store, ":method", #[0])))`: **hit**. 210 evaluations, 0.012 s | **hit**. 239 evaluations, 0.010 s |
+
+Here `h` is `#(#store, ":method", #[])`. Every failure of P1 and P2 had the signature `{error, assertion_failed}`, so the same-failure rule never rejected a shrink here.
+
+**Replays of the pre-registered values.** Each expected sequence was replayed with `BT_PROP_REPLAY`. On its bug, each fails P1 or P2 as predicted, with the signature `{error, assertion_failed}`. On a correct hpack, each passes. So B's expected value, a resize to 0 before one stored header, is a real counterexample, smaller than the one found. Reaching it needs the resize moved before the block. No pass reorders.
+
+**Over base seeds 0 to 19** (with the 2,000-evaluation budget):
+
+| Bug | Found (latest failing case) | Hits without spans | Hits with spans |
+|---|---|---|---|
+| A | 20 of 20 (case 11) | 2 of 20 | 12 of 20; 14 of 20 with a 20,000 budget |
+| B | 20 of 20 (case 13) | 3 of 20 | 8 of 20; unchanged with a 20,000 budget |
+| C | 20 of 20 (case 2) | 19 of 20 (one run stops at a literal name `"["` with an empty value, the same length and a larger choice) | 20 of 20 |
+
+A's misses without spans keep extra stored headers or an extra empty block. Its misses with spans are a different counterexample, `#(#(#resize, 39), #(#block, #(two headers)))`, the same reordering problem as B.
+
+### The ten shrink targets
+
+Base seed 0, then the hit count over base seeds 0 to 19. "Max evaluations" is the most any of the 40 runs used.
+
+| # | Expected | Seed 0, no spans | Seed 0, spans | Hits over 20 seeds (no spans / spans) | Max evaluations | Notes |
+|---|---|---|---|---|---|---|
+| T1 | `#(101)` | hit | hit | 20 / 20 | 90 | |
+| T2 | `#(0, 0)` | hit | **`#(4, 4)`** | 8 / 3 | 154 | misses are `#(n, n)`: no pass lowers two equal choices together |
+| T3 | `101` | hit | hit | 17 / 17; 20 / 20 with a 20,000 budget | 2,000 | the 3 misses hit the budget; with 20,000 they reach `101` after 693 to 1,027 accepted shrinks |
+| T4 | `#(0, 0, 0)` | hit | hit | 20 / 20 | 209 | |
+| T5 | `{5, #(5)}` | hit | hit | 20 / 20 | 116 | `bind:` shrank cleanly |
+| T6 | `50` | hit | hit | 20 / 20 | 149 | the risk written down did not happen |
+| T7 | `5`, first alternative | hit | hit | 16 / 16 | 326 | misses are `5` from the second alternative (a 5-element list): lowering the `oneOf:` index reinterprets the alternative's choices |
+| T8 | `{0, 10}` | hit | hit | 20 / 20 | 43 | |
+| T9 | `#(0, 1)` | **`#(1, 0)`** | **`#(1, 0)`** | 0 / 0 | 126 | the sort pass sorts adjacent choices, but each element is preceded by its list flag, so it never sorts the elements |
+| T10 | `#(#(#store, ":method", #[255]))` | **three headers** | hit | 10 / 20 | 794 | without spans, the stored empty headers before the 255 stay |
+
+T10 was found at case 31 of 1,000 at seed 0.
+
+### The spans decision
+
+**BT-6450 (phase 1) should include the span pass.** At base seed 0, T10 misses without spans (it keeps two extra headers) and hits with them. That is the ADR's own rule. Over 20 seeds, T10 goes from 10 to 20 hits, and planted bug A from 2 to 12 (14 with a larger budget). The pass is cheap to build: the engine already interprets the generator tree, and the throwaway records spans with a few lines in its generator walk.
+
+Spans are not free, and they do not fix everything:
+
+- They spend more evaluations (up to 794 against 490 for T10), and they ran into the 2,000 budget in 5 of the 60 bug runs with spans, against 2 of the 60 without.
+- They made T2 worse (8 to 3 hits of 20): an early span deletion leads to a different local minimum `#(n, n)`. That needs the duplicate-lowering pass below, not fewer spans.
+- They do not help with reordering (B, T9) or with switching a `oneOf:` alternative (T7).
+
+### The evaluation budget
+
+The ADR's 2,000-evaluation limit was hit in 7 runs (A with spans at 3 seeds, B at 4) and 6 T3 runs, always in under 0.3 s of wall time. Rerun with a 20,000 budget, every one reached a fixpoint in 2,000 to 4,100 evaluations and under 0.3 s, and all of A's and T3's reached their expected values. At these costs the 10 s time limit is the one that should bind. **BT-6450 should raise the evaluation limit to at least 20,000** (or drop it and keep the time limit and the test's remaining time).
+
+### Cost
+
+| Run | 100 cases (correct hpack, no failure) |
+|---|---|
+| P1, the hpack round-trip, base seed 0, three runs | 0.092, 0.096 and 0.142 s |
+| P1 over all 42 passing runs (seeds 0 to 19, both span modes, three repeats) | 0.077 to 0.142 s, median 0.097 s |
+| P2 over the same runs | 0.010 to 0.023 s |
+
+So **100 round-trip cases cost about 0.1 s**, about 1 ms per case including a fresh process per evaluation, under the 0.5 s target. Shrinking took at most 0.26 s in any run.
+
+### Findings for later phases
+
+- **A round-trip alone misses table bugs** (phase 3, BT-6457). The encoder and the decoder share `HPACKTable`, so a table bug that both sides run the same way (A) or a resize the decoder is never told about (B) round-trips fine. P1 did not find either in 100 cases at any of 20 seeds. hpack's phase 3 properties need P2's checks: `dec entries = enc entries` after each block, and `size <= maxTableSize` on both tables after each step.
+- **The ADR's example 2 fails on a correct hpack** (phase 3). With 256-byte tables and resizes up to 512, it shrinks to `#(#(#resize, 257), #(#block, #()))` with "Expected ok, got error": a size update above the decoder's protocol maximum is a protocol error. Resizes must be bounded by the decoder's protocol maximum. The ADR's text should get the same fix when phase 3 lands.
+- **The same-failure rule was never exercised:** every hpack failure was `assertion_failed`. A test of the rule needs a planted bug that fails two different ways.
+
+### What BT-6450 should add
+
+The misses are of three kinds. Each is a pass in Hypothesis's reducer, and each acts on the choice sequence and spans, so none changes the API or the "simplest at choice 0" rule.
+
+1. **Reorder sibling spans**: swap or sort adjacent spans of one list by their choice subsequences. This is the missing move in B (the resize before the block), A with spans and T9.
+2. **Lower equal choices together**: find choices with the same value and binary-search them down as one. This is T2's `#(n, n)`.
+3. **Switch an alternative and zero its span**: when lowering a `oneOf:` index, also zero (or delete) the span of the alternative it selected. This is T7.
+
+And two engine changes:
+
+4. **The integer encoding.** With `Gen integer`'s size class and zigzag, a value in a large class cannot move to a smaller class (the old choice is out of the new bound, so the replay is invalid), and bisection over zigzag choices is not monotone. T3 needed up to 1,000 accepted one-step shrinks. Drawing the magnitude and then the sign, and clamping rather than invalidating when the class shrinks, fixes both.
+5. **The evaluation budget**, as above.
+
+Whether the gate needs these five before phase 1 merges, or the misses are accepted with these passes filed as the first extensions, is the maintainer's call. The engine design itself held: integrated shrinking through `bind:`, `filter:`, `map:` and `oneOf:` worked with no per-type code, and its cost is well inside the budget.
