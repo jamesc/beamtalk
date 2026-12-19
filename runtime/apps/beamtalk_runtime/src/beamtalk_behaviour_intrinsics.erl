@@ -37,7 +37,7 @@ that the Behaviour/Class libraries can rely on.
 | classFieldKinds/1            | Field name -> eager/late kind, local only (ADR 0124 §9/B5b) |
 | classAllFieldKinds/1         | Combined field name -> eager/late kind via superclass chain (ADR 0124 §9/B5b) |
 | classAllFieldKindsByName/1   | Same as classAllFieldKinds/1, by ClassName (ADR 0124 §9/B5b)  |
-| className/1                 | Class name of the receiver (its held name, BT-6468)        |
+| className/1                 | Class name of the receiver (its current name, BT-6479)     |
 | classClass/1                | Real metaclass object (ADR 0036)                          |
 | classDoc/1                  | Class doc string from published metadata (ADR 0033)       |
 | classSetDoc/2               | Set class doc string (ADR 0033)                           |
@@ -1660,7 +1660,7 @@ SystemNavigation native wrappers D8).
 Never sends a message to the class process: it reads the pid's reverse-index
 row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
 `terminate/2` deletes on a deliberate removal. Like `className/1` (which
-reads the object's held name, BT-6468) it cannot exit; unlike it, it answers `nil`
+reads the object's current name, BT-6479) it cannot exit; unlike it, it answers `nil`
 for a removed class. A crashed class keeps its row until it is removed, so it still
 answers its name (BT-4552). Called directly, a class object whose pid is on
 another node answers `nil` (the row table is node-local; BT-5192). A message

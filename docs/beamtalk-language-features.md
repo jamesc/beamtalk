@@ -6471,7 +6471,7 @@ class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `includesSelector:`, `instVarNames`, `doc`, `sourceFile`, ...) answer for the class that
 holds the name, `[]` / `false` / `nil` when none does (`Counter class superclass`
 answers `Class`, as for a root class); a reflection read may restart a class that crashed.
-No read or edit goes through the pid the object holds. The exceptions are `liveName`,
+`shapeVersion` needs the class itself and raises `class_not_found` when none holds the name. No read or edit goes through the pid the object holds. The exceptions are `liveName`,
 which answers `nil` once the class behind the object's process is removed (BT-6291),
 and the `isKindOf:` cache, which only checks that the pids it was computed from are alive.
 

@@ -52,7 +52,10 @@ class_object_read_test_() ->
         {"a class removed after the rename is gone", fun renamed_then_removed/0},
         {"a rename back lands on the held name", fun renamed_back/0},
         {"a metaclass object follows a rename", fun renamed_metaclass/0},
-        {"a rename that installs a new process is followed too", fun renamed_by_new_process/0}
+        {"the rename record resolves across processes", fun rename_record_across_processes/0},
+        {"a removed rename target is not resurrected by a later class",
+            fun renamed_removed_reused/0},
+        {"a chain survives the removal of its middle", fun renamed_chain_middle_removed/0}
     ]}.
 
 setup() ->
@@ -361,6 +364,27 @@ renamed_then_removed() ->
     assert_edits_raise_class_not_found(Obj),
     clear().
 
+%% `A renameTo: #B`, `B` removed, then an unrelated `B` defined: the old object stays gone.
+renamed_removed_reused() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    remove(?RENAMED),
+    ok = define(?RENAMED, none, [gamma]),
+    assert_empty(Obj),
+    assert_edits_raise_class_not_found(Obj),
+    clear().
+
+%% `A -> B -> C` with `B` removed: `A` still reaches `C`.
+renamed_chain_middle_removed() ->
+    Obj = fresh([alpha]),
+    rename(?NAME, ?RENAMED),
+    rename(?RENAMED, ?RENAMED2),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    ok = define(?RENAMED, none, [gamma]),
+    remove(?RENAMED),
+    ?assertEqual(?RENAMED2, beamtalk_behaviour_intrinsics:className(Obj)),
+    clear().
+
 renamed_back() ->
     Obj = fresh([alpha]),
     rename(?NAME, ?RENAMED),
@@ -381,8 +405,9 @@ renamed_metaclass() ->
     clear().
 
 %% `renameTo:` of an ordinary class installs the class under the new name with a new process
-%% and stops the old one (`install_class_rename/3`), then records the rename.
-renamed_by_new_process() ->
+%% and stops the old one. This covers the resolution over such a pair, with the record written
+%% by hand; the write in `install_class_rename/3` is covered by the workspace rename tests.
+rename_record_across_processes() ->
     Obj = fresh([alpha]),
     ok = define(?RENAMED, none, [alpha]),
     remove(),

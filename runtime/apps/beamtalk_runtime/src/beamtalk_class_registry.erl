@@ -955,6 +955,7 @@ replacement process already recorded under the same name is not clobbered
 forget_class_pids(Pid, ClassName) ->
     try
         ets:delete(beamtalk_class_pids, Pid),
+        forget_renames_to(ClassName),
         forget_dead_class_pids(ClassName)
     catch
         error:badarg -> ok
@@ -989,8 +990,22 @@ replacement process are never touched.
 """.
 -spec forget_dead_incarnations(class_name()) -> ok.
 forget_dead_incarnations(ClassName) ->
+    forget_renames_to(ClassName),
     forget_dead_class_pids(ClassName),
     ok.
+
+%% A class removed on purpose is gone (BT-6479): the rename records that lead to its name go
+%% with it, so a later, unrelated class under that name is not what an old class object
+%% resolves to. A rename repoints earlier records first (`record_rename/2`), so removing the
+%% old process of an ordinary rename drops nothing a chain still needs.
+-spec forget_renames_to(class_name()) -> ok.
+forget_renames_to(ClassName) ->
+    try
+        true = ets:match_delete(beamtalk_class_renames, {'_', ClassName}),
+        ok
+    catch
+        error:badarg -> ok
+    end.
 
 -doc """
 Move the dead local reverse-index rows naming `OldName` to `NewName`, for a
@@ -1026,6 +1041,12 @@ again (`record_class_pid/2`).
 -spec record_rename(class_name(), class_name()) -> ok.
 record_rename(OldName, NewName) when OldName =/= NewName ->
     ensure_pid_table(),
+    %% Records that led to `OldName` now lead to `NewName`, so a chain survives the old
+    %% name's removal (`forget_renames_to/1`).
+    _ = [
+        ets:insert(beamtalk_class_renames, {Earlier, NewName})
+     || [Earlier] <- ets:match(beamtalk_class_renames, {'$1', OldName})
+    ],
     ets:insert(beamtalk_class_renames, {OldName, NewName}),
     ok;
 record_rename(Name, Name) ->
