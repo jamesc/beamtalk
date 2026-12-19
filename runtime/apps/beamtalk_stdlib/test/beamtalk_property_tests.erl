@@ -284,7 +284,17 @@ constructors_reject_bad_arguments_test() ->
     ?assertBtError(invalid_argument, 'Gen', 'stringMaxSize:', ?P:stringMaxSize(-1)),
     ?assertBtError(invalid_argument, 'Gen', 'asciiStringMaxSize:', ?P:asciiStringMaxSize(-1)),
     ?assertBtError(invalid_argument, 'Gen', 'dictionaryOf:to:maxSize:', dictionary_neg()),
-    ?assertError(function_clause, ?P:map(?P:boolean(), not_a_fun)).
+    ?assertBtError(type_error, 'Generator', 'map:', ?P:map(?P:boolean(), not_a_fun)),
+    ?assertBtError(type_error, 'Generator', 'map:', ?P:map(?P:boolean(), fun() -> ok end)),
+    ?assertBtError(type_error, 'Generator', 'bind:', ?P:bind(?P:boolean(), 3)),
+    ?assertBtError(type_error, 'Generator', 'filter:', ?P:filter(?P:boolean(), 3)),
+    ?assertBtError(type_error, 'Gen class', 'recursive:base:', ?P:recursive(3, ?P:byte())),
+    ?assertBtError(type_error, 'Gen class', 'integerFrom:to:', ?P:integer_range(1, nil)),
+    ?assertBtError(type_error, 'Gen class', 'integerFrom:to:', ?P:integer_range(nil, 1)),
+    ?assertBtError(type_error, 'Gen class', 'listOf:maxSize:', ?P:listOf(?P:byte(), nil)),
+    ?assertBtError(
+        type_error, 'Gen class', 'listOf:minSize:maxSize:', ?P:listOf(?P:byte(), a, 3)
+    ).
 
 dictionary_neg() ->
     ?P:dictionaryOf(?P:byte(), ?P:boolean(), -1).

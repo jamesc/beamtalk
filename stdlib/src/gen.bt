@@ -162,7 +162,7 @@ sealed typed Object subclass: Gen native: beamtalk_property
   /// ```
   class elements: aList :: List(T) -> Generator(T) => self delegate
 
-  /// A value from one of the Generators in `generators`, a Tuple or List.
+  /// A value from one of the Generators in `generators`, a Tuple.
   /// Simplest: the first Generator's simplest. Raises `invalid_argument` when
   /// it is empty, and `type_error` for something that is not a Generator.
   ///
@@ -173,7 +173,7 @@ sealed typed Object subclass: Gen native: beamtalk_property
   /// ```
   class oneOf: generators :: Tuple -> Generator(Object) => self delegate
 
-  /// A value from one of the Generators in `pairs`, a Tuple or List of
+  /// A value from one of the Generators in `pairs`, a Tuple of
   /// `{weight, generator}`, chosen in proportion to its positive Integer
   /// weight. Simplest: the first pair's Generator's simplest.
   ///

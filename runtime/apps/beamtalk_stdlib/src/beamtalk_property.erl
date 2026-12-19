@@ -292,7 +292,12 @@ expect_sequence({}, _Selector, _N, _Param) ->
 expect_sequence(Xs, _Selector, _N, _Param) when is_tuple(Xs), element(1, Xs) =/= beamtalk_string ->
     tuple_to_list(Xs);
 expect_sequence(Xs, Selector, N, Param) ->
-    beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, 'List', Xs).
+    Expected =
+        case Param of
+            elements -> 'List';
+            _ -> 'Tuple'
+        end,
+    beamtalk_error:raise_arg_type('Gen class', Selector, N, Param, Expected, Xs).
 
 %% A rejected value of the right type.
 -spec invalid(atom(), io:format(), [term()], term()) -> no_return().
@@ -349,7 +354,11 @@ An inverted range raises `invalid_argument`.
 integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi), Lo =< Hi ->
     wrap({integer_range, Lo, Hi});
 integer_range(Lo, Hi) when is_integer(Lo), is_integer(Hi) ->
-    invalid('integerFrom:to:', "The range is empty: ~B is above ~B", [Lo, Hi], {Lo, Hi}).
+    invalid('integerFrom:to:', "The range is empty: ~B is above ~B", [Lo, Hi], {Lo, Hi});
+integer_range(Lo, _Hi) when not is_integer(Lo) ->
+    beamtalk_error:raise_arg_type('Gen class', 'integerFrom:to:', 1, lo, 'Integer', Lo);
+integer_range(_Lo, Hi) ->
+    beamtalk_error:raise_arg_type('Gen class', 'integerFrom:to:', 2, hi, 'Integer', Hi).
 
 -doc "`integer_range/2`, under the name of `Gen integerFrom:to:`.".
 -spec integerFrom(integer(), integer()) -> generator().
@@ -454,6 +463,22 @@ list_of(G, Min, Max, Selector) when is_integer(Min), is_integer(Max) ->
         "The size range is empty or negative: minSize ~B, maxSize ~B",
         [Min, Max],
         {Min, Max}
+    );
+list_of(G, Min, _Max, Selector) when not is_integer(Min) ->
+    _ = expect_generator(G, Selector, 1, element),
+    beamtalk_error:raise_arg_type('Gen class', Selector, 2, minSize, 'Integer', Min);
+list_of(G, _Min, Max, Selector) ->
+    _ = expect_generator(G, Selector, 1, element),
+    beamtalk_error:raise_arg_type(
+        'Gen class',
+        Selector,
+        case Selector of
+            'listOf:minSize:maxSize:' -> 3;
+            _ -> 2
+        end,
+        maxSize,
+        'Integer',
+        Max
     ).
 
 -doc "Up to 32 values of `G`.".
@@ -549,7 +574,9 @@ takes `Base` instead. The depth is bounded by the engine (4 levels). Simplest:
 """.
 -spec recursive(fun((generator()) -> generator()), generator()) -> generator().
 recursive(F, Base) when is_function(F, 1) ->
-    wrap({recursive, F, expect_generator(Base, 'recursive:base:', 2, base), ?RECURSION_DEPTH}).
+    wrap({recursive, F, expect_generator(Base, 'recursive:base:', 2, base), ?RECURSION_DEPTH});
+recursive(F, _Base) ->
+    beamtalk_error:raise_arg_type('Gen class', 'recursive:base:', 1, block, 'Block', F).
 
 -doc """
 A List of non-empty Binaries (one piece for an argument of fewer than two
@@ -578,12 +605,16 @@ split_at(Bin, [Cut | Cuts], Start, Acc) ->
 -doc "`F` applied to a value of `G`.".
 -spec map(generator(), fun((term()) -> term())) -> generator().
 map(G, F) when is_function(F, 1) ->
-    wrap({map, G, F}).
+    wrap({map, G, F});
+map(_G, F) ->
+    beamtalk_error:raise_arg_type('Generator', 'map:', 1, block, 'Block', F).
 
 -doc "A value of the generator `F` answers for a value of `G`.".
 -spec bind(generator(), fun((term()) -> generator())) -> generator().
 bind(G, F) when is_function(F, 1) ->
-    wrap({bind, G, F}).
+    wrap({bind, G, F});
+bind(_G, F) ->
+    beamtalk_error:raise_arg_type('Generator', 'bind:', 1, block, 'Block', F).
 
 -doc """
 A value of `G` that `P` answers `true` for. Up to three attempts, each drawing
@@ -591,7 +622,9 @@ afresh; then the case is discarded (reason `filter`).
 """.
 -spec filter(generator(), fun((term()) -> term())) -> generator().
 filter(G, P) when is_function(P, 1) ->
-    wrap({filter, G, P}).
+    wrap({filter, G, P});
+filter(_G, P) ->
+    beamtalk_error:raise_arg_type('Generator', 'filter:', 1, block, 'Block', P).
 
 %%% ============================================================================
 %%% Choice source and interpreter
