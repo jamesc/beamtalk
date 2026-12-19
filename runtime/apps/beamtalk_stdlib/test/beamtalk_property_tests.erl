@@ -964,7 +964,7 @@ switch_alternative_and_zero_its_span_test() ->
 alternatives_recorded_for_one_of_test() ->
     G = ?P:tuple([?P:integer_range(0, 9), ?P:one_of([?P:boolean(), ?P:integer_range(0, 9)])]),
     #{alternatives := Alts} = ?P:replay(G, fun(_) -> true end, [4, 1, 7]),
-    ?assertEqual([{1, 3}], Alts).
+    ?assertEqual([{1, 3, all}], Alts).
 
 %%% ============================================================================
 %%% The replay token

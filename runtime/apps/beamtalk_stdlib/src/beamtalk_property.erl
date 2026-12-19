@@ -179,9 +179,10 @@ is the per-case teardown, run in the calling process after the worker is gone.
     %% Choices consumed, most recent first.
     rec = [] :: choices(),
     spans = [] :: [span()],
-    %% For each `one_of/1` call: {IndexPosition, End}, so the shrinker can
-    %% switch the alternative and zero the choices it drew. A `frequency/1`
-    %% call adds the draws to try: {IndexPosition, End, Draws}.
+    %% For each `one_of/1`, `frequency/1` and recursive level:
+    %% {IndexPosition, End, Draws}, so the shrinker can switch the alternative
+    %% and zero the choices it drew. `Draws` are the lower draws to try: `all`,
+    %% or a `frequency/1`'s earlier pair offsets.
     alternatives = [] :: [alternative()]
 }).
 -opaque source() :: #src{}.
@@ -205,7 +206,7 @@ is the per-case teardown, run in the calling process after the worker is gone.
     %% False when no value was made (a discard or a raise during generation).
     has_value := boolean()
 }.
--type alternative() :: span() | {non_neg_integer(), non_neg_integer(), [non_neg_integer()]}.
+-type alternative() :: {non_neg_integer(), non_neg_integer(), all | [non_neg_integer()]}.
 -type property_name() :: {Class :: binary(), Selector :: binary(), K :: pos_integer()}.
 
 %%% ============================================================================
@@ -712,13 +713,18 @@ a user block propagates, as an `{error, ...}`-shaped exception of its own.
 -spec generate(arbitrary(), source()) ->
     {ok, term(), source()} | {discard, discard_reason(), source()}.
 generate(G, Source) ->
+    case try_gen(G, Source) of
+        {generated, V, Source1} -> {ok, V, Source1};
+        {stopped, {discard, Reason}, Source1} -> {discard, Reason, Source1};
+        {stopped, {raised, Class, Reason, Stack}, _Source1} -> erlang:raise(Class, Reason, Stack)
+    end.
+
+%% Generate, answering how generation stopped instead of throwing it.
+try_gen(G, Source) ->
     try gen(G, Source) of
-        {V, Source1} -> {ok, V, Source1}
+        {V, Source1} -> {generated, V, Source1}
     catch
-        throw:{?STOP, Source1, {discard, Reason}} ->
-            {discard, Reason, Source1};
-        throw:{?STOP, _Source1, {raised, Class, Reason, Stack}} ->
-            erlang:raise(Class, Reason, Stack)
+        throw:{?STOP, Source1, Why} -> {stopped, Why, Source1}
     end.
 
 draw(N, Src) -> draw(N, Src, strict).
@@ -784,30 +790,25 @@ gen1({constant, V}, Src) ->
 gen1({elements, Xs}, Src0) ->
     {C, Src1} = draw(length(Xs), Src0),
     {lists:nth(C + 1, Xs), Src1};
-gen1({one_of, Gs}, #src{pos = Index} = Src0) ->
+gen1({one_of, Gs}, Src0) ->
     {C, Src1} = draw(length(Gs), Src0),
-    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(lists:nth(C + 1, Gs), Src1),
-    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
-gen1({frequency, Pairs, Total}, #src{pos = Index} = Src0) ->
+    gen_alternative(lists:nth(C + 1, Gs), all, Src0, Src1);
+gen1({frequency, Pairs, Total}, Src0) ->
     %% The draw is a weighted offset, as large as the weights, so a switch must
     %% not try every lower draw: it tries only the start offset of each earlier
     %% pair (`earlier_starts/2`), at most one per pair.
     {C, Src1} = draw(Total, Src0),
-    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(pick_weighted(C, Pairs), Src1),
-    {V, Src2#src{alternatives = [{Index, End, earlier_starts(C, Pairs)} | Alts]}};
+    gen_alternative(pick_weighted(C, Pairs), earlier_starts(C, Pairs), Src0, Src1);
 gen1({recursive, _F, Base, 0}, Src) ->
     gen(Base, Src);
-gen1({recursive, F, Base, Depth}, #src{pos = Index} = Src0) ->
+gen1({recursive, F, Base, Depth}, Src0) ->
     {C, Src1} = draw(3, Src0),
-    {V, #src{pos = End, alternatives = Alts} = Src2} =
+    Chosen =
         case C of
-            0 ->
-                gen(Base, Src1);
-            _ ->
-                Inner = wrap({recursive, F, Base, Depth - 1}),
-                gen(call_generator(F, Inner, 'recursive:base:', Src1), Src1)
+            0 -> Base;
+            _ -> call_generator(F, wrap({recursive, F, Base, Depth - 1}), 'recursive:base:', Src1)
         end,
-    {V, Src2#src{alternatives = [{Index, End} | Alts]}};
+    gen_alternative(Chosen, all, Src0, Src1);
 gen1({list_of, G, Min, Max}, Src) ->
     gen_list(G, Min, Max, 0, [], Src);
 gen1({tuple, Gs}, Src0) ->
@@ -821,6 +822,13 @@ gen1({bind, G, F}, Src0) ->
     gen(call_generator(F, V, 'bind:', Src1), Src1);
 gen1({filter, G, P}, Src) ->
     gen_filter(G, P, ?FILTER_ATTEMPTS, Src).
+
+%% Generate the alternative `G` that the choice drawn at `Src0`'s position picked,
+%% and record it for the switch pass as `{Index, End, Draws}`: the lower draws
+%% worth trying are `all` of them, or only those listed.
+gen_alternative(G, Draws, #src{pos = Index}, Src1) ->
+    {V, #src{pos = End, alternatives = Alts} = Src2} = gen(G, Src1),
+    {V, Src2#src{alternatives = [{Index, End, Draws} | Alts]}}.
 
 %% A size class, then a magnitude within it (clamped on a replay).
 magnitude(Src0) ->
@@ -924,12 +932,10 @@ gen_filter(G, P, Attempts, Src0) ->
 
 %% Call a block that must answer an Arbitrary (`bind:`, `recursive:base:`).
 call_generator(F, V, Selector, Src) ->
-    case call_user(F, V, Src) of
-        Result ->
-            case is_arbitrary(Result) of
-                true -> Result;
-                false -> not_a_generator(Result, Selector, Src)
-            end
+    Result = call_user(F, V, Src),
+    case is_arbitrary(Result) of
+        true -> Result;
+        false -> not_a_generator(Result, Selector, Src)
     end.
 
 -spec not_a_generator(term(), atom(), term()) -> no_return().
@@ -982,13 +988,7 @@ choices, spans and value, outcome `pass`) after the value is made and before
 -spec evaluate(arbitrary(), fun((term()) -> term()), source(), fun((evaluation()) -> term())) ->
     evaluation().
 evaluate(G, Check, Source0, Generated) ->
-    case
-        try gen(G, Source0) of
-            {V, Source1} -> {generated, V, Source1}
-        catch
-            throw:{?STOP, Source1, Why} -> {stopped, Why, Source1}
-        end
-    of
+    case try_gen(G, Source0) of
         {generated, Value, Source} ->
             Generated(evaluation(pass, Source, Value)),
             Outcome =
@@ -1083,14 +1083,7 @@ await_worker(Ref, Worker, Mon, Deadline, LimitMs, Partial) ->
 %% An evaluation the worker did not finish: the choices it generated, if it got
 %% that far, else none.
 interrupted(Outcome, undefined) ->
-    #{
-        outcome => Outcome,
-        choices => [],
-        spans => [],
-        alternatives => [],
-        value => undefined,
-        has_value => false
-    };
+    no_value(evaluation(Outcome, #src{mode = {replay, {}}}, undefined));
 interrupted(Outcome, Partial) ->
     Partial#{outcome => Outcome}.
 
@@ -1214,12 +1207,12 @@ shrunk), or the discard limit. Options (all optional):
 - `max_evaluations`: shrinking's evaluation budget (default 20,000)
 - `max_shrink_ms`: shrinking's time budget (default 10,000)
 - `deadline`: a `erlang:monotonic_time(millisecond)` the property must end by;
-  shrinking stops 1 s before it
+  shrinking stops 1 s before it (`undefined`: no deadline)
 - `evaluate`: a function with `evaluate/3`'s contract (default `evaluate/3`, or
   `evaluate_isolated/4` with `case_limit_ms`). Its evaluations carry
   `has_value` (default `true`): `false` when the case made no value
 - `case_limit_ms`: run every evaluation in its own worker with this deadline
-- `ensure`: a function called with the generated value after every evaluation
+- `ensure`: a function (or `undefined`) called with the generated value after every evaluation
   (the original, every shrink evaluation; a case that was discarded or failed
   too), in the calling process, once the worker is gone. An evaluation that made
   no value is not torn down. If it raises, shrinking stops and the answer is
@@ -1234,9 +1227,8 @@ Answers a map with `result` (`passed`, `gave_up` or `failed`), `cases`
 """.
 -spec check(arbitrary(), fun((term()) -> term()), map()) -> map().
 check(G, Check, Opts) ->
-    Name = {Class, Selector, K} = maps:get(name, Opts, {<<"Property">>, <<"check">>, 1}),
     Ctx = #{
-        name => Name,
+        name => maps:get(name, Opts, {<<"Property">>, <<"check">>, 1}),
         gen => G,
         check => Check,
         base => maps:get(base_seed, Opts, 0),
@@ -1246,7 +1238,7 @@ check(G, Check, Opts) ->
         opts => Opts
     },
     try
-        run_cases(Ctx, Class, Selector, K, 1, 0, #{})
+        run_cases(Ctx, 1, 0, #{})
     catch
         throw:{?ENSURE_FAILED, Ensure} -> #{result => ensure_failed, ensure => Ensure}
     end.
@@ -1285,29 +1277,23 @@ with_ensure(Eval, Ensure) when is_function(Ensure, 1) ->
         Evaluation
     end.
 
-run_cases(#{cases := Cases} = Ctx, _C, _S, _K, I, Passed, Discards) when Passed >= Cases ->
-    summary(passed, Ctx, I - 1, Passed, Discards);
-run_cases(Ctx, C, S, K, I, Passed, Discards) ->
+run_cases(#{cases := Cases}, I, Passed, Discards) when Passed >= Cases ->
+    summary(passed, I - 1, Passed, Discards);
+run_cases(Ctx, I, Passed, Discards) ->
     case give_up(I - 1, Passed, Discards) of
         true ->
-            summary(gave_up, Ctx, I - 1, Passed, Discards);
+            summary(gave_up, I - 1, Passed, Discards);
         false ->
             #{gen := G, check := Check, base := Base, evaluate := Eval, on_event := OnEvent} = Ctx,
+            {C, S, K} = maps:get(name, Ctx),
             OnEvent({case_start, I}),
             Evaluation = Eval(G, Check, fresh_source(case_seed(Base, C, S, K, I))),
             case maps:get(outcome, Evaluation) of
                 pass ->
-                    run_cases(Ctx, C, S, K, I + 1, Passed + 1, Discards);
+                    run_cases(Ctx, I + 1, Passed + 1, Discards);
                 {discard, Reason} ->
-                    run_cases(
-                        Ctx,
-                        C,
-                        S,
-                        K,
-                        I + 1,
-                        Passed,
-                        maps:update_with(Reason, fun(N) -> N + 1 end, 1, Discards)
-                    );
+                    Discards1 = maps:update_with(Reason, fun(N) -> N + 1 end, 1, Discards),
+                    run_cases(Ctx, I + 1, Passed, Discards1);
                 {fail, _} ->
                     OnEvent({failed, I, Evaluation}),
                     failed(Ctx, I, Passed, Discards, Evaluation)
@@ -1318,7 +1304,7 @@ give_up(Attempts, Passed, Discards) ->
     Discarded = lists:sum(maps:values(Discards)),
     Attempts >= ?DISCARD_MIN_ATTEMPTS andalso Discarded > ?DISCARD_RATIO * Passed.
 
-summary(Result, _Ctx, Attempts, Passed, Discards) ->
+summary(Result, Attempts, Passed, Discards) ->
     #{result => Result, cases => Passed, attempts => Attempts, discards => Discards}.
 
 failed(
@@ -1564,82 +1550,106 @@ pass_sort(St) ->
         St
     ).
 
-block_pass(Sizes, Edit, St0) ->
-    lists:foldl(fun(K, St) -> block_at(K, length(best(St)) - K, Edit, St) end, St0, Sizes).
+block_pass(Sizes, Edit, St) ->
+    block_pass(Sizes, fun(K) -> K end, Edit, St).
 
-block_at(_K, I, _Edit, St) when I < 0 ->
-    St;
-block_at(K, I, Edit, St) ->
-    B = best(St),
-    St1 =
-        case I + K =< length(B) andalso Edit(B, I, K) of
-            {ok, Cand} -> try_candidate_(Cand, St);
-            _ -> St
+%% For each size K, walk a window of `Width(K)` choices down the sequence and
+%% try `Edit(B, I, K)` at each position.
+block_pass(Sizes, Width, Edit, St0) ->
+    lists:foldl(
+        fun(K, St) ->
+            W = Width(K),
+            walk_down(
+                W,
+                fun(I, S) ->
+                    B = best(S),
+                    case I + W =< length(B) andalso Edit(B, I, K) of
+                        {ok, Cand} -> try_candidate_(Cand, S);
+                        _ -> S
+                    end
+                end,
+                St
+            )
         end,
+        St0,
+        Sizes
+    ).
+
+%% Visit the positions of a `Width`-choice window from the last towards 0, until
+%% the budget is spent. An accepted edit may shorten the best sequence, so the
+%% next position is never past its new end.
+walk_down(Width, Visit, St) ->
+    walk_down(length(best(St)) - Width, Width, Visit, St).
+
+walk_down(I, _Width, _Visit, St) when I < 0 ->
+    St;
+walk_down(I, Width, Visit, St) ->
+    St1 = Visit(I, St),
     case exhausted(St1) of
         true -> St1;
-        false -> block_at(K, min(I - 1, length(best(St1)) - K), Edit, St1)
+        false -> walk_down(min(I - 1, length(best(St1)) - Width), Width, Visit, St1)
     end.
 
 %% Pass 3: minimise each choice by binary search towards 0 (0 first).
 pass_minimise(St) ->
-    minimise_at(length(best(St)) - 1, St).
-
-minimise_at(I, St) when I < 0 ->
-    St;
-minimise_at(I, St) ->
-    B = best(St),
-    St1 =
-        case I < length(B) andalso lists:nth(I + 1, B) of
-            V when is_integer(V), V > 0 ->
-                case try_candidate(set(B, I, 0), St) of
-                    {true, S} -> S;
-                    {false, S} -> bisect(I, 0, V, S)
-                end;
-            _ ->
-                St
+    walk_down(
+        1,
+        fun(I, S) ->
+            B = best(S),
+            case I < length(B) andalso lists:nth(I + 1, B) of
+                V when is_integer(V), V > 0 ->
+                    lower(
+                        fun(B1, _Hi, To) -> set(B1, I, To) end,
+                        fun(B1, Hi) -> I < length(B1) andalso lists:nth(I + 1, B1) =:= Hi end,
+                        V,
+                        S
+                    );
+                _ ->
+                    S
+            end
         end,
-    case exhausted(St1) of
-        true -> St1;
-        false -> minimise_at(I - 1, St1)
+        St
+    ).
+
+%% Lower a value V of the best sequence towards 0: try 0, then a binary search.
+%% `Cand(B, Hi, To)` moves the value, now `Hi` in `B`, to `To`; `Holds(B, Hi)`
+%% says whether `B` still has it (an accepted edit elsewhere may have moved it).
+lower(Cand, Holds, V, St) ->
+    case try_candidate(Cand(best(St), V, 0), St) of
+        {true, S} -> S;
+        {false, S} -> bisect(Cand, Holds, 0, V, S)
     end.
 
-%% Lo is not known to fail; Hi is the choice now at I.
-bisect(_I, Lo, Hi, St) when Lo + 1 >= Hi ->
+%% Lo is not known to fail; Hi is the value now.
+bisect(_Cand, _Holds, Lo, Hi, St) when Lo + 1 >= Hi ->
     St;
-bisect(I, Lo, Hi, St) ->
+bisect(Cand, Holds, Lo, Hi, St) ->
     B = best(St),
-    case I < length(B) andalso lists:nth(I + 1, B) =:= Hi of
+    case Holds(B, Hi) of
         false ->
             St;
         true ->
             Mid = (Lo + Hi) div 2,
-            case try_candidate(set(B, I, Mid), St) of
-                {true, St1} -> bisect(I, Lo, Mid, St1);
-                {false, St1} -> bisect(I, Mid, Hi, St1)
+            case try_candidate(Cand(B, Hi, Mid), St) of
+                {true, St1} -> bisect(Cand, Holds, Lo, Mid, St1);
+                {false, St1} -> bisect(Cand, Holds, Mid, Hi, St1)
             end
     end.
 
 %% Pass 4: decrement a choice and delete the K choices after it (the
 %% "shorter list" move).
-pass_decrement(St0) ->
-    lists:foldl(fun(K, St) -> decrement_at(K, length(best(St)) - 1, St) end, St0, [8, 4, 2, 1]).
-
-decrement_at(_K, I, St) when I < 0 ->
-    St;
-decrement_at(K, I, St) ->
-    B = best(St),
-    St1 =
-        case I < length(B) andalso lists:nth(I + 1, B) of
-            V when is_integer(V), V > 0 ->
-                try_candidate_(delete(set(B, I, V - 1), I + 1, K), St);
-            _ ->
-                St
+pass_decrement(St) ->
+    block_pass(
+        [8, 4, 2, 1],
+        fun(_K) -> 1 end,
+        fun(B, I, K) ->
+            case lists:nth(I + 1, B) of
+                V when V > 0 -> {ok, delete(set(B, I, V - 1), I + 1, K)};
+                _ -> skip
+            end
         end,
-    case exhausted(St1) of
-        true -> St1;
-        false -> decrement_at(K, min(I - 1, length(best(St1)) - 1), St1)
-    end.
+        St
+    ).
 
 %% The span pass: delete each whole span, largest first; then zero each.
 %% After an accepted edit the spans are those of the new best sequence.
@@ -1677,30 +1687,12 @@ repeated_values(B) ->
 lower_equal([], St) ->
     St;
 lower_equal([V | Rest], St) ->
-    St1 =
-        case try_candidate(set_equal(best(St), V, 0), St) of
-            {true, S} -> S;
-            {false, S} -> bisect_equal(V, 0, V, S)
-        end,
+    St1 = lower(
+        fun set_equal/3, fun(B, Hi) -> length([X || X <- B, X =:= Hi]) >= 2 end, V, St
+    ),
     case exhausted(St1) of
         true -> St1;
         false -> lower_equal(Rest, St1)
-    end.
-
-%% Lo is not known to fail; Hi is the value the group has now.
-bisect_equal(_V, Lo, Hi, St) when Lo + 1 >= Hi ->
-    St;
-bisect_equal(V, Lo, Hi, St) ->
-    B = best(St),
-    case length([X || X <- B, X =:= Hi]) >= 2 of
-        false ->
-            St;
-        true ->
-            Mid = (Lo + Hi) div 2,
-            case try_candidate(set_equal(B, Hi, Mid), St) of
-                {true, St1} -> bisect_equal(V, Lo, Mid, St1);
-                {false, St1} -> bisect_equal(V, Mid, Hi, St1)
-            end
     end.
 
 set_equal(B, From, To) ->
@@ -1795,8 +1787,7 @@ pass_switch(St) ->
         fun({S1, E1, _}, {S2, E2, _}) -> {E1 - S1, S2} >= {E2 - S2, S1} end,
         [
             A
-         || A0 <- maps:get(alternatives, Best, []),
-            {I, E, _} = A <- [alternative(A0)],
+         || {I, E, _} = A <- maps:get(alternatives, Best, []),
             E =< length(B),
             lists:nth(I + 1, B) > 0
         ]
@@ -1823,13 +1814,6 @@ switch([{I, E, Draws} | Rest], B, St) ->
 
 draws_below(all, V) -> lists:seq(0, V - 1);
 draws_below(Draws, V) -> [W || W <- Draws, W < V].
-
-%% An alternative as {IndexPosition, End, DrawsToTry}: every lower index for a
-%% `one_of/1`, the listed offsets for a `frequency/1`.
-alternative({I, E}) ->
-    {I, E, all};
-alternative({_I, _E, _Draws} = A) ->
-    A.
 
 delete(L, I, K) -> lists:sublist(L, I) ++ lists:nthtail(min(length(L), I + K), L).
 replace(L, I, New) ->
