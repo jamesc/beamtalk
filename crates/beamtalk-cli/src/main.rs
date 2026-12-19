@@ -428,6 +428,9 @@ enum Command {
         /// and a summary) on stdout; the human report moves to stderr
         #[arg(long, default_value = "text")]
         format: commands::OutputFormat,
+
+        #[command(flatten)]
+        property: commands::test::PropertyFlags,
     },
 
     /// Check environment setup (Erlang, runtime, stdlib)
@@ -919,8 +922,9 @@ fn dispatch_command(
             profile,
             junit,
             format,
+            property,
         } => commands::test::run_tests(
-            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, junit, format,
+            env, &path, warnings, optimize, jobs, quiet, raw_mfa, profile, junit, format, &property,
         ),
         Command::Generate { action } => commands::generate::cli::run(env, action),
         Command::Deps { action } => commands::deps::cli::run(env, action),

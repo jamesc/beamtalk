@@ -414,22 +414,17 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
     // BT-6061: `--profile` runs the same call under a profile window. The
     // runtime renders the table text; this prints it after a marker line.
     let jobs = pipeline.jobs;
+    let run_classes_expr = pipeline.property.run_expression(jobs);
     let (run_expr, profile_text_cmd) = if pipeline.profile {
         (
-            format!(
-                "beamtalk_test_runner:profile_run(fun() -> \
-                 beamtalk_test_runner:run_classes(TestClasses, {jobs}) end)"
-            ),
+            format!("beamtalk_test_runner:profile_run(fun() -> {run_classes_expr} end)"),
             format!(
                 "io:format(\"{PROFILE_TEXT_MARKER}~n~ts~n{PROFILE_TEXT_END}~n\", \
                  [beamtalk_tracing:profile_text(maps:get(profile, Result))]), "
             ),
         )
     } else {
-        (
-            format!("beamtalk_test_runner:run_classes(TestClasses, {jobs})"),
-            String::new(),
-        )
+        (run_classes_expr, String::new())
     };
     // `beamtalk test` runs no workspace supervisor, so nothing registers the
     // workspace callback. Register `beamtalk_workspace_callback_impl` when its code is loadable so
@@ -441,6 +436,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
         "{cover_preamble}\
          {{ok, _}} = application:ensure_all_started(beamtalk_stdlib), \
          application:set_env(beamtalk_stdlib, raw_mfa, {raw_mfa}), \
+         {property_options}\
          ok = beamtalk_workspace_callback:register_if_loaded(beamtalk_workspace_callback_impl), \
          {root_package_start}\
          {hex_deps_start_cmd}\
@@ -453,6 +449,7 @@ fn run_bunit_tests(env: &Env, pipeline: &TestPipeline) -> Result<BunitResult> {
          {cover_epilogue}\
          init:stop(case beamtalk_test_runner:hasPassed(Result) of true -> 0; _ -> 1 end).",
         raw_mfa = pipeline.raw_mfa,
+        property_options = pipeline.property.erlang_fragment(),
     );
 
     let mut cmd = build_beam_test_command(env, pipeline, &pa_args, &eval_cmd);

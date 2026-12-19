@@ -52,6 +52,7 @@ empty and the error is on stderr.
       "total": 3, "passed": 3, "failed": 0, "skipped": 0, "tests": [] }
   ],
   "native_output": null,
+  "property_seed": 0,
   "summary": {
     "files": 2, "total": 5, "passed": 4, "failed": 1, "skipped": 0,
     "duration_secs": 1.25
@@ -67,7 +68,8 @@ empty and the error is on stderr.
 | `classes[].tests[].status` | `"passed"` \| `"failed"` \| `"skipped"` | |
 | `classes[].tests[].message` | string \| null | Failure text. `null` unless failed |
 | `classes[].tests[].frames` | array | The runner's structured stack frames for a failure, innermost first, in the shape documented in [surface-parity](development/surface-parity.md) (`class`, `selector`, `kind`, `block` (a boolean), `file`, `line`, `hidden`, `display`, `module`, `function`, `arity`, ...). `[]` when none were captured |
-| `classes[].tests[].property` | object | Only on a failed test that was a property when the runner stopped it at its deadline (ADR 0163, BT-6453); absent otherwise. `{ "name": string, "case": int \| null, "shrunk": bool, "token": string \| null, "shrinkSteps": int, "baseSeed": int }`. `name` is `Class>>selector#k`; `case` is the last case the property had reached (the failing case once one failed), `null` before its first; `shrunk` is true once an accepted shrink was reported, and `shrinkSteps` counts them; `token` is the replay token of the failing case or best shrink so far, `null` while no case has failed (a case still running has none: its choices are known only when it ends); `baseSeed` is the run's base seed. `message` carries the same facts as text, and so does the JUnit failure body |
+| `classes[].tests[].property` | object | On a failed test that was a property (ADR 0163, BT-6453, BT-6454); absent otherwise. `{ "name": string, "case": int \| null, "shrunk": bool, "token": string \| null, "shrinkSteps": int, "baseSeed": int }`. `name` is `Class>>selector#k`; `case` is the case the property failed at (or, for a property the runner killed at its deadline, the last case it had reached; `null` before its first, and in a replay, which has no case number); `shrunk` is true once an accepted shrink was reported (a failure that shrank) and `shrinkSteps` counts them; `token` is the replay token of the failing case or best shrink so far, `null` while no case has failed (a case still running has none: its choices are known only when it ends) and for a Generator that hung before it made a value; `baseSeed` is the run's base seed. **Every failing property has one, not only one that timed out:** the seed and the token are what a failure needs to be reproduced (`--property-replay TOKEN`), so a consumer should not have to parse them out of `message`. A property that gave up (too many discards), or whose `ensure:` block failed, has none: it has no case to replay. `message` carries the same facts as text, and so does the JUnit failure body |
+| `property_seed` | int | The run's base seed: `--property-seed`, `BEAMTALK_PROPERTY_SEED`, or 0 (ADR 0163). With `--property-seed random` it is the seed that was drawn, which is also printed first on stderr, so the document names it. The same flags give the same document once `summary.duration_secs` is taken out |
 | `native_output` | string \| null | Captured `EUnit` output when a native module failed. Native modules report counts only (`tests` is `[]`) |
 | `summary.files` | int | Test files plus native test modules |
 | `summary.duration_secs` | number | Wall-clock seconds for the whole command |

@@ -37,7 +37,9 @@ use beamtalk_package::manifest;
 
 mod execution;
 mod junit;
+mod property;
 use execution::{TestResults, execute_tests};
+pub use property::{PropertyFlags, PropertyRun};
 
 /// Per-package class module indexes: package root → (`class_module_index`, `class_superclass_index`).
 type PkgClassIndexes = HashMap<Utf8PathBuf, (HashMap<String, String>, HashMap<String, String>)>;
@@ -739,6 +741,10 @@ struct TestPipeline {
     /// BT-6080: `beamtalk test --junit PATH`: the `BUnit` run is also written
     /// there as `JUnit` XML, for the CI slowest-test summary.
     junit: Option<Utf8PathBuf>,
+    /// ADR 0163 decision 3: `--property-seed`, `--property-cases`,
+    /// `--property-replay` and `--property-timeout-cap`, resolved with their
+    /// variables.
+    property: PropertyRun,
     /// `beamtalk test --format json`: stdout carries one JSON document, so the
     /// human report moves to stderr.
     format: super::OutputFormat,
@@ -828,9 +834,17 @@ pub fn run_tests(
     profile: bool,
     junit: Option<Utf8PathBuf>,
     format: super::OutputFormat,
+    property: &PropertyFlags,
 ) -> Result<()> {
     info!("Starting BUnit test run");
     let start_time = Instant::now();
+
+    // ADR 0163 decision 3: resolve the property options once, and say first
+    // which seed `random` drew, so a failure in the run can be reproduced.
+    let property = property.resolve(env)?;
+    if property.seed_drawn {
+        super::human_line(format, &property.seed_line());
+    }
 
     let test_path = Utf8PathBuf::from(path);
 
@@ -863,6 +877,7 @@ pub fn run_tests(
     pipeline.raw_mfa = raw_mfa;
     pipeline.profile = profile;
     pipeline.junit = junit;
+    pipeline.property = property;
     pipeline.format = format;
 
     // BT-4809: build the packages (rebar3 hex deps, `native/*.erl`) *before*
@@ -1107,6 +1122,7 @@ fn initialize_pipeline(
         raw_mfa: false,
         profile: false,
         junit: None,
+        property: PropertyRun::default(),
         format: super::OutputFormat::Text,
         hex_dep_names: Vec::new(),
         native_test_modules: Vec::new(),
@@ -1806,7 +1822,7 @@ fn test_report_json(
                         "message": t.error,
                         "frames": t.frames.clone().unwrap_or_else(|| serde_json::json!([])),
                     });
-                    // BT-6453: only a property killed at its deadline has one.
+                    // ADR 0163, BT-6453/6454: every failing property has one.
                     if let Some(property) = &t.property {
                         entry["property"] = property.clone();
                     }
@@ -1856,6 +1872,9 @@ fn test_report_json(
         "success": failed == 0,
         "classes": classes,
         "native_output": native_output,
+        // ADR 0163: the run's base seed (what `random` drew, when it did), the
+        // `baseSeed` of each failing property's `property` object.
+        "property_seed": pipeline.property.seed,
         "summary": {
             "files": pipeline.test_files.len() + pipeline.native_test_modules.len(),
             "total": total,

@@ -48,6 +48,13 @@ nothing), and the shrunk case overwrites the file.
 prints the seed first, and runs the sequential and the parallel property for
 that many cases each.
 
+A hang fails as a counterexample, never as a run the step's timeout kills (BT-6489).
+Each case runs in a process of its own; one still running after 60 s is killed and
+fails with `{case_timeout, Ms, Stacks}`, the stacks of the case and of its parallel
+branches. The first failing run is saved to the counterexample file and printed
+before shrinking starts, and shrinking stops after 5 minutes with the smallest
+failing case found by then (every re-run of a hanging case costs the whole deadline).
+
 ## Real-time order (opt-in, BT-6436)
 
 PropEr's parallel check (`proper_statem:run_parallel_commands/3`) records only
@@ -76,7 +83,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 %% Runs
 -export([check/2, check/3, soak/3, generate/2]).
 %% Parallel runs with the real-time check
--export([run_parallel/2, run_parallel/3, await_return/1, concurrent/0]).
+-export([run_parallel/2, run_parallel/3, await_return/1, concurrent/0, with_deadline/3]).
 %% Seeds (the guard test pins them)
 -export([seed/1, case_size/1, seeds/0, failure_file/3]).
 %% Generator wrappers: a model module calls these, never PropEr.
@@ -127,6 +134,18 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 %% The soak step has its own, shorter timeout in the workflow; this only stops EUnit's 5 s.
 -define(SOAK_TIMEOUT_S, 3600).
 -define(FIRST_FAILURE, {?MODULE, first_failure}).
+%% A soak case that runs longer than this fails as `{case_timeout, Ms, Stacks}` (BT-6489): a
+%% command that never returns is a counterexample, not a run the step's timeout kills. A
+%% case's own waits are bounded (`beamtalk_test_wait`, 6 s each), so this is far above any
+%% case that ends. The self-tests lower it through the `beamtalk_test_support` application
+%% variable `model_case_deadline_ms`.
+-define(SOAK_CASE_DEADLINE_MS, 60000).
+%% Shrinking stops after this much time (BT-6489): every re-run of a hanging case costs the
+%% whole deadline, so `?SOAK_MAX_SHRINKS` re-runs could outlast the step. Past it the
+%% property passes each further shrink candidate without running it, so PropEr ends with the
+%% smallest failing case found so far. Application variable `model_shrink_budget_ms`.
+-define(SOAK_SHRINK_BUDGET_MS, 300000).
+-define(SHRINK_DEADLINE, {?MODULE, shrink_deadline}).
 -define(RETURNS, beamtalk_test_model_returns).
 -define(CASES_ENV, "BT_MODEL_CASES").
 -define(SEED_ENV, "BT_MODEL_SEED").
@@ -483,8 +502,19 @@ seed_from_env() ->
 
 soak_property(Kind, Module, Cases, Seed) ->
     erlang:erase(?FIRST_FAILURE),
+    erlang:erase(?SHRINK_DEADLINE),
     Counter = counters:new(2, []),
-    Prop = soak_prop(Kind, Module, Counter),
+    Base = #{
+        module => Module,
+        kind => Kind,
+        seed => Seed,
+        size => undefined,
+        cases => Cases,
+        tag => integer_to_list(element(1, Seed)),
+        deadline_ms => app_env(model_case_deadline_ms, ?SOAK_CASE_DEADLINE_MS),
+        shrink_budget_ms => app_env(model_shrink_budget_ms, ?SOAK_SHRINK_BUDGET_MS)
+    },
+    Prop = soak_prop(Kind, Module, Counter, Base),
     _ = rand:seed(exsplus, Seed),
     Options = [quiet, {numtests, Cases}, {max_shrinks, ?SOAK_MAX_SHRINKS}],
     case proper:quickcheck(Prop, Options) of
@@ -514,38 +544,150 @@ soak_property(Kind, Module, Cases, Seed) ->
     end.
 
 %% `Counter` slot 1 counts every run, slot 2 holds the run number of the first failure.
-soak_prop(sequential, Module, Counter) ->
+%% Every case runs under the case deadline (`with_deadline/3`).
+soak_prop(sequential, Module, Counter, Base) ->
     proper:forall(
         proper_statem:commands(Module),
         fun(Cmds) ->
-            {History, _State, Result} = run_sequential_full(Module, Cmds),
-            remember_failure(Result, History),
-            note(Counter, Result =:= ok),
-            Result =:= ok
+            shrink_budget_left() orelse
+                begin
+                    {History, _State, Result} =
+                        with_deadline(
+                            fun() -> run_sequential_full(Module, Cmds) end,
+                            fun(T) -> {[], undefined, T} end,
+                            maps:get(deadline_ms, Base)
+                        ),
+                    first_failure(Result, History, Cmds, Counter, Base),
+                    note(Counter, Result =:= ok),
+                    Result =:= ok
+                end
         end
     );
-soak_prop(parallel, Module, Counter) ->
+soak_prop(parallel, Module, Counter, Base) ->
     proper:forall(
         proper_statem:parallel_commands(Module),
         fun(Testcase) ->
-            {Result, #{history := History, timing := Timing}} = run_parallel(Module, Testcase),
-            _ = [remember_timing(Testcase, Timing) || Result =/= ok],
-            remember_failure(Result, {History, Timing}),
-            note(Counter, Result =:= ok),
-            Result =:= ok
+            shrink_budget_left() orelse
+                begin
+                    {Result, #{history := History, timing := Timing}} =
+                        with_deadline(
+                            fun() -> run_parallel(Module, Testcase) end,
+                            fun(T) -> {T, #{history => {[], []}, timing => []}} end,
+                            maps:get(deadline_ms, Base)
+                        ),
+                    _ = [remember_timing(Testcase, Timing) || Result =/= ok],
+                    first_failure(Result, {History, Timing}, Testcase, Counter, Base),
+                    note(Counter, Result =:= ok),
+                    Result =:= ok
+                end
         end
     ).
 
-%% A model failure that does not replay is only diagnosable from the run that saw it, so
-%% the first failing run's result and the end of its history are kept and printed (the
-%% shrunk counterexample may pass when it is run again).
-remember_failure(ok, _History) ->
+%% The first failing run of a soak, before shrinking (BT-6489): kept for the final report,
+%% saved to the counterexample file and printed now, so a run that is killed while it
+%% shrinks still leaves its counterexample. It also starts the shrink budget.
+first_failure(ok, _History, _Case, _Counter, _Base) ->
     ok;
-remember_failure(Result, History) ->
+first_failure(Result, History, Case, Counter, Base) ->
     case erlang:get(?FIRST_FAILURE) of
-        undefined -> erlang:put(?FIRST_FAILURE, {Result, tail(History)});
-        _ -> ok
+        undefined ->
+            erlang:put(?FIRST_FAILURE, {Result, tail(History)}),
+            Budget = maps:get(shrink_budget_ms, Base),
+            erlang:put(?SHRINK_DEADLINE, now_ms() + Budget),
+            Info = (maps:without([deadline_ms, shrink_budget_ms], Base))#{
+                case_index => counters:get(Counter, 1) + 1,
+                shrunk => false,
+                result => Result
+            },
+            Saved = save(#{}, Info, Case),
+            io:format(
+                "~p: ~p model property FAILED at case ~b of ~b (seed ~w): ~tp~n"
+                "  unshrunk case saved: ~s~n  shrinking (at most ~b ms)~n",
+                [
+                    maps:get(module, Info),
+                    maps:get(kind, Info),
+                    maps:get(case_index, Info),
+                    maps:get(cases, Info),
+                    maps:get(seed, Info),
+                    Result,
+                    Saved,
+                    Budget
+                ]
+            );
+        _ ->
+            ok
     end.
+
+%% True once the shrink budget is spent: the candidate passes without running.
+shrink_budget_left() ->
+    case erlang:get(?SHRINK_DEADLINE) of
+        undefined -> false;
+        Deadline -> now_ms() > Deadline
+    end.
+
+now_ms() -> erlang:monotonic_time(millisecond).
+
+app_env(Key, Default) -> application:get_env(beamtalk_test_support, Key, Default).
+
+-doc """
+Run one case in a process of its own under a deadline of `Ms` (BT-6489). Answers
+`Run()`'s value, or, when the case is still running at the deadline, `OnTimeout(Timeout)`
+where `Timeout` is `{case_timeout, Ms, Stacks}`: the stack of the case process and of each
+process it linked (a parallel case's branches), taken before they are killed. A failing
+run is only diagnosable from the run that saw it (the shrunk counterexample may pass when
+it is run again), so the stacks are the evidence of where it hung. The case process starts
+with the caller's process dictionary, so PropEr's `$`-keys reach it as they reach a
+parallel branch (`spawn_branch/4`).
+""".
+-spec with_deadline(fun(() -> T), fun((term()) -> T), pos_integer()) -> T.
+with_deadline(Run, OnTimeout, Ms) ->
+    Dict = [KV || {K, _} = KV <- erlang:get(), K =/= '$ancestors', K =/= '$initial_call'],
+    Caller = self(),
+    {Pid, Ref} = spawn_monitor(fun() ->
+        lists:foreach(fun({K, V}) -> erlang:put(K, V) end, Dict),
+        Caller !
+            try Run() of
+                Value -> {self(), done, Value}
+            catch
+                Class:Reason:Stack -> {self(), raised, Class, Reason, Stack}
+            end
+    end),
+    receive
+        {Pid, done, Value} ->
+            erlang:demonitor(Ref, [flush]),
+            Value;
+        {Pid, raised, Class, Reason, Stack} ->
+            %% The case raised: raise it here, where PropEr reports it.
+            erlang:demonitor(Ref, [flush]),
+            erlang:raise(Class, Reason, Stack);
+        {'DOWN', Ref, process, Pid, Reason} ->
+            %% Killed from outside (a branch it linked took it down).
+            erlang:exit(Reason)
+    after Ms ->
+        Stacks = case_stacks(Pid),
+        exit(Pid, kill),
+        receive
+            {'DOWN', Ref, process, Pid, _} -> ok
+        end,
+        %% A case that ended just before the kill answers as it ended.
+        receive
+            {Pid, done, Value} -> Value
+        after 0 -> OnTimeout({case_timeout, Ms, Stacks})
+        end
+    end.
+
+%% `[{Pid, Stack}]` of the case process and each process it links: where the case hangs.
+case_stacks(Pid) ->
+    Linked =
+        case erlang:process_info(Pid, links) of
+            {links, Links} -> [P || P <- Links, is_pid(P), P =/= self()];
+            undefined -> []
+        end,
+    [
+        {P, Stack}
+     || P <- [Pid | Linked],
+        {current_stacktrace, Stack} <- [erlang:process_info(P, current_stacktrace)]
+    ].
 
 %% Timing of every failing parallel run, by case: the shrunk counterexample is one of them,
 %% and its timestamps go in the saved file.

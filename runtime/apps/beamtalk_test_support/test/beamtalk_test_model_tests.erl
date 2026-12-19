@@ -271,6 +271,77 @@ soak_saves_a_counterexample_and_prints_it_test() ->
         end
     end).
 
+%% A command that never returns fails the soak with a counterexample (BT-6489): the case is
+%% killed at its deadline, the unshrunk case is saved and printed before shrinking, and
+%% shrinking stops at its budget. Without the deadline this run would hang until EUnit
+%% killed it, with nothing saved.
+soak_hang_fails_with_a_counterexample_test() ->
+    with_env([{"BT_MODEL_CASES", "200"}, {"BT_MODEL_SEED", "12,13,14"}], fun() ->
+        {setup, Setup, Teardown, [{_, {timeout, _, Sequential}} | _]} =
+            beamtalk_test_model:soak(?FIXTURE, fun ?FIXTURE:setup/0, fun ?FIXTURE:teardown/1),
+        Setup(),
+        File = beamtalk_test_model:failure_file(?FIXTURE, sequential, "12"),
+        try
+            ?FIXTURE:set_bug(hang),
+            {error, {model_failure, ?FIXTURE, sequential, Info}, Text} =
+                beamtalk_test_boot:with_app_env(
+                    beamtalk_test_support, model_case_deadline_ms, 100, fun() ->
+                        beamtalk_test_boot:with_app_env(
+                            beamtalk_test_support, model_shrink_budget_ms, 1000, fun() ->
+                                capture_error(Sequential)
+                            end
+                        )
+                    end
+                ),
+            ?assertEqual(File, maps:get(file, Info)),
+            {ok, Terms} = file:consult(File),
+            ?assertMatch([_ | _], proplists:get_value(commands, Terms)),
+            ?assertNotEqual(nomatch, string:find(Text, "{case_timeout,100,")),
+            ?assertNotEqual(nomatch, string:find(Text, "unshrunk case saved")),
+            ?assertNotEqual(nomatch, string:find(Text, "counterexample:"))
+        after
+            _ = file:delete(File),
+            Teardown(ok)
+        end
+    end).
+
+%% The deadline itself: a case that ends answers its value, one that raises raises here,
+%% and one still running is killed, with the linked processes it started, and answers
+%% `OnTimeout({case_timeout, Ms, Stacks})` with the stack of each.
+with_deadline_answers_the_value_test() ->
+    ?assertEqual(42, beamtalk_test_model:with_deadline(fun() -> 42 end, fun(T) -> T end, 1000)).
+
+with_deadline_raises_what_the_case_raises_test() ->
+    ?assertError(
+        boom,
+        beamtalk_test_model:with_deadline(fun() -> error(boom) end, fun(T) -> T end, 1000)
+    ).
+
+with_deadline_kills_a_hung_case_and_its_branches_test() ->
+    Parent = self(),
+    Hang = fun Hang() ->
+        receive
+            never_sent -> Hang()
+        end
+    end,
+    {case_timeout, 50, Stacks} = beamtalk_test_model:with_deadline(
+        fun() ->
+            Branch = spawn_link(Hang),
+            Parent ! {procs, self(), Branch},
+            Hang()
+        end,
+        fun(T) -> T end,
+        50
+    ),
+    {Case, Branch} =
+        receive
+            {procs, C, B} -> {C, B}
+        after 1000 -> error(no_procs)
+        end,
+    ?assertEqual([Case, Branch], [P || {P, _Stack} <- Stacks]),
+    ?assertNot(is_process_alive(Case)),
+    beamtalk_test_wait:until(fun() -> not is_process_alive(Branch) end).
+
 %%% ---------------------------------------------------------------------
 %%% Real-time check (BT-6436)
 %%% ---------------------------------------------------------------------
@@ -353,8 +424,6 @@ soak_parallel_failure_saves_timestamps() ->
             beamtalk_test_model:soak(?REG, fun() -> ok end, fun(_) -> ok end),
         File = beamtalk_test_model:failure_file(?REG, parallel, "8"),
         try
-            %% The prefix runs in this process, the branches in others: set up here so that
-            %% "this process" is the one the fixture treats as the prefix.
             ?REG:setup(),
             ?REG:set_stale(branches_only),
             {error, {model_failure, ?REG, parallel, _}, Text} = capture_error(Parallel),

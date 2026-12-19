@@ -26,6 +26,8 @@
 //! | `BEAMTALK_REPL_PORT` | REPL port | `--port` flag, then this, then `0` |
 //! | `BEAMTALK_NODE_NAME` | REPL node name | `--node` flag, then this |
 //! | `NO_COLOR`, `TERM=dumb` | disable colour | `--no-color` flag, then these, then tty detection |
+//! | `BEAMTALK_PROPERTY_SEED` | base seed of the property tests, `N` or `random` (ADR 0163) | `--property-seed` flag, then this, then `0` |
+//! | `BEAMTALK_PROPERTY_CASES` | case count that overrides every property's own (ADR 0163) | `--property-cases` flag, then this |
 //! | `RUST_LOG` | enable tracing | over `-v` |
 //! | `ERL_EPMD_ADDRESS`, `ERL_EPMD_PORT` | epmd bind address / port | read by `beamtalk_process::erl` |
 //! | `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`/`TEMP`/`TMP` | forwarded to a detached node | `beamtalk_process::erl` |

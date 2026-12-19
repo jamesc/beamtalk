@@ -774,6 +774,13 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   through `eunit-isolation.escript alone`, with `BT_MODEL_CASES` (default 20000). The `nightly.yml`
   job `models-soak` calls it through `.github/actions/beam-suite-models-soak` on the newest OTP of
   the window, with a timeout on the soak step of its own. It has no `ci-table.toml` row.
+- **A hang fails as a counterexample** (BT-6489), never as a soak the step's timeout kills. Each soak
+  case runs in a process of its own, and one still running after 60 s is killed and fails as
+  `{case_timeout, Ms, Stacks}`, with the stacks of the case and its parallel branches. The first
+  failing run is saved and printed before shrinking starts, and shrinking stops after 5 minutes with
+  the smallest failing case found by then. The class registry model's waits on a restart raise
+  `{class_wait_timeout, Where, Name, State}` with the class's pid, row, restart-limit answer and
+  monitor entry.
 - **The parallel property checks real-time order** for a model that exports `real_time_order/0`
   returning `true` (the class registry model does; BT-6436). PropEr's own parallel check accepts any
   interleaving that satisfies the postconditions, ignoring that an operation which had returned
