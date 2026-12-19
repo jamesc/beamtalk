@@ -220,6 +220,18 @@ fn branch_value_is_character_typed(branch: &Expression) -> bool {
     }
 }
 
+/// An operand whose evaluation runs nothing and cannot raise: a literal, a
+/// name, a class reference, or a field of `self`.
+pub(super) fn is_atomic_operand(expr: &Expression) -> bool {
+    match expr {
+        Expression::Literal(..)
+        | Expression::Identifier(..)
+        | Expression::ClassReference { .. } => true,
+        Expression::FieldAccess { receiver, .. } => receiver.is_self(),
+        _ => false,
+    }
+}
+
 /// This is used to detect state mutations that require threading through
 /// control flow constructs.
 pub(super) fn is_field_assignment(expr: &Expression) -> bool {
