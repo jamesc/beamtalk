@@ -52,6 +52,7 @@ verbatim.
     site_classes/2,
     refuse_in_own_class_process/2,
     raise_class_not_found/1,
+    current_class_pid/1,
     require_class_responsive/3,
     require_class_capability/3,
     require_method_capability/3,
@@ -107,6 +108,18 @@ raise_class_not_found(ClassName) ->
         iolist_to_binary([<<"Class not found: '">>, atom_to_binary(ClassName, utf8), <<"'">>])
     ),
     beamtalk_error:raise(Error1).
+
+%% The pid of the class a class object stands for now (BT-6443, BT-6479): its name resolved
+%% through a rename (`beamtalk_class_object:current_name/1`), then `ensure_class/1`.
+%% `class_not_found` when none holds it: an edit to a class that is not there fails
+%% loudly. The held pid of the object is never used.
+-spec current_class_pid(beamtalk_class_object:t()) -> pid().
+current_class_pid(Self) ->
+    ClassName = beamtalk_class_object:current_name(Self),
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined -> raise_class_not_found(ClassName);
+        ClassPid -> ClassPid
+    end.
 
 %% BT-4290: `removeFromSystem` and `renameTo:` end in `gen_server:stop/1`,
 %% whose timeout is `infinity`. When the class process is itself blocked

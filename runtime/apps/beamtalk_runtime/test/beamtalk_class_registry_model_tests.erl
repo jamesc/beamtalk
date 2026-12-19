@@ -33,6 +33,17 @@ without) and three selectors. Collisions are where the bugs are.
 | `lookup/1`, `responds/2`, `method_at/2` | readers that take the class **name** and resolve it themselves (`ensure_class/1`, `classCanUnderstandFromName/2`, `>>`): one command each |
 | `resolve/1`, then `class_methods/1`, `class_local_methods/1`, `class_includes/2` | readers that take a class **object**, which stands for its name: resolve, then use, with a kill or removal allowed between the two (BT-6432) |
 
+## Superclass edges (BT-6437)
+
+The classes form one chain, `BT0162RegB -> BT0162RegC -> BT0162RegA` (`?EDGES`), so
+`responds/2` (`classCanUnderstandFromName/2`), `method_at/2` (`>>`) and `class_methods/1`
+(`allMethods`) each read across up to three classes, one step per class. The sequential
+form checks them against the state exactly. A read that spans classes is linearizable per
+step, not a snapshot (ADR 0162, BT-6426): while a parallel run is judged
+(`beamtalk_test_model:concurrent/0`) a `true` also passes when some class on the chain held
+the selector at any point of the case, and a `false` when every class on the chain lacked it
+at some point (`hist` in the state). A walk that skips an ancestor fails the exact check.
+
 ## Forms
 
 `kill/1` has two forms (decision 4). The pull-request form (the fixture of the
@@ -112,6 +123,11 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 %% The two backed classes and the selectors their module compiles in.
 -define(MODS, #{'BT0162RegA' => bt0162_reg_a, 'BT0162RegB' => bt0162_reg_b}).
 -define(COMPILED, #{'BT0162RegA' => [alpha], 'BT0162RegB' => [beta, gamma]}).
+%% The superclass edges (BT-6437), fixed for the whole run: B inherits from C and C from A,
+%% a three-level chain B -> C -> A. C has no module, so `define`/`redefine` change what the
+%% middle of the chain holds; A and B are backed, so a kill leaves them with their compiled
+%% selectors and a removal takes them out.
+-define(EDGES, #{'BT0162RegB' => 'BT0162RegC', 'BT0162RegC' => 'BT0162RegA'}).
 -define(FORM_KEY, {?MODULE, form}).
 %% Decision 2: at most two kills of one class per case, under the restart limit of three.
 -define(MAX_KILLS, 2).
@@ -253,7 +269,7 @@ setup(Form) ->
         fun(Name, Mod) ->
             beamtalk_test_module:meta_module(Mod, #{
                 module_abi => beamtalk_module_abi:abi(),
-                superclass => nil,
+                superclass => maps:get(Name, ?EDGES, nil),
                 fields => [],
                 method_info => maps:from_list([
                     {S, #{arity => 0}}
@@ -347,7 +363,7 @@ sel() -> ?M:elements(?SELS).
 sels() -> ?M:bind(?M:list(sel()), fun lists:usort/1).
 
 initial_state() ->
-    #{classes => #{}, kills => #{}, stale => #{}, handles => [], down => #{}}.
+    #{classes => #{}, kills => #{}, stale => #{}, handles => [], down => #{}, hist => #{}}.
 
 command(#{handles := Handles}) ->
     Readers = [
@@ -398,11 +414,34 @@ precondition(_, _) ->
 %% while the case is generated, so only a real error answer matches.
 next_state(S, {error, _, _}, {call, _, F, _}) when F =:= define; F =:= define_killed ->
     S;
+next_state(S, R, Call) ->
+    note_history(S, next_state_live(S, R, Call)).
+
+%% What each class has held so far in the case (`hist`), absent as `[]`: a read that
+%% spans several classes may answer from different instants, so the parallel form checks
+%% it against everything a class held (BT-6437), the sequential form against `classes`.
+note_history(Old0, S = #{hist := Hist}) ->
+    Old = live(Old0),
+    New = live(S),
+    S#{
+        hist := lists:foldl(
+            fun(N, H) ->
+                Now = maps:get(N, New, []),
+                case maps:get(N, Old, []) =:= Now of
+                    true -> H;
+                    false -> H#{N => lists:usort([Now | maps:get(N, H, [[]])])}
+                end
+            end,
+            Hist,
+            ?NAMES
+        )
+    }.
+
 %% A class that is down (BT-6442) stays down until the case ends, or until it is defined
 %% (BT-6471: revived, with a fresh restart budget) or removed (BT-6470: the history is
 %% cleared). A `kill` finds no process. `redefine` answers the restart-limit error and
 %% changes nothing. `define_killed` skips a down class (`skip_if_down/2`): it changes nothing.
-next_state(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}) when
+next_state_live(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}) when
     F =:= define; F =:= define_killed; F =:= remove; F =:= kill; F =:= redefine
 ->
     case Down of
@@ -413,7 +452,7 @@ next_state(S = #{down := Down, kills := K}, R, Call = {call, _, F, [N | _]}) whe
         _ ->
             next_state_up(S, R, Call)
     end;
-next_state(S, R, Call) ->
+next_state_live(S, R, Call) ->
     next_state_up(S, R, Call).
 
 next_state_up(S = #{classes := C, stale := St}, _R, {call, _, define, [N, Sels]}) ->
@@ -517,22 +556,22 @@ postcondition(S, {call, _, lookup, [N]}, R) ->
     C = live(S),
     is_pid(R) =:= maps:is_key(N, C);
 postcondition(S, {call, _, responds, [N, Sel]}, R) ->
-    C = live(S),
-    case C of
-        #{N := Sels} -> R =:= lists:member(Sel, Sels);
-        _ -> R =:= false
-    end;
+    R =:= understands(live(S), N, Sel) orelse spans_instants(S, N, Sel, R);
 postcondition(S, {call, _, method_at, [N, Sel]}, R) ->
     C = live(S),
     case C of
-        #{N := Sels} -> R =:= {ok, lists:member(Sel, Sels)};
-        _ -> R =:= not_found
+        #{N := _} ->
+            R =:= {ok, understands(C, N, Sel)} orelse
+                (is_tuple(R) andalso element(1, R) =:= ok andalso
+                    spans_instants(S, N, Sel, element(2, R)));
+        _ ->
+            R =:= not_found
     end;
 postcondition(S, {call, _, resolve, [N]}, R) ->
     C = live(S),
     (R =/= undefined) =:= maps:is_key(N, C);
 postcondition(S, {call, _, class_methods, [H]}, R) ->
-    held(S, H, fun(Sels) -> {ok, Sels} end, R, exact);
+    held_all(S, H, R);
 postcondition(S, {call, _, class_local_methods, [H]}, R) ->
     held(S, H, fun(Sels) -> {ok, Sels} end, R, row);
 postcondition(S, {call, _, class_includes, [H, Sel]}, R) ->
@@ -562,6 +601,81 @@ held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
         end,
     lists:member(R, Now ++ Window).
 
+%% The selectors a read of `N` and its ancestors can see, as `Sel`'s answer (BT-6437): the
+%% walk goes from `N` up the superclass edges and stops at the first class that is not
+%% there (`walk_step/4` ends the walk with what it has).
+understands(C, N, Sel) ->
+    lists:member(Sel, chain_sels(C, N)).
+
+chain_sels(C, N) ->
+    case C of
+        #{N := Sels} ->
+            case ?EDGES of
+                #{N := Up} -> lists:usort(Sels ++ chain_sels(C, Up));
+                _ -> Sels
+            end;
+        _ ->
+            []
+    end.
+
+%% The contract (ADR 0162): a read that spans several classes is linearizable per step,
+%% not a snapshot of the hierarchy. A step may see a class before a concurrent change and
+%% the next step an ancestor after another, so the answer can match no single instant.
+%% Per step: `true` needs a class on the chain that held `Sel` at some point of the case,
+%% and `false` needs every class on the chain to have lacked it at some point. The check
+%% applies only while a parallel run is judged (`beamtalk_test_model:concurrent/0`); a
+%% sequential case, where no command overlaps another, has to match the state exactly.
+spans_instants(S = #{hist := Hist}, N, Sel, R) ->
+    C = live(S),
+    beamtalk_test_model:concurrent() andalso
+        begin
+            Chain = chain_names(N),
+            Held = fun(K) ->
+                [Sels || Sels <- [maps:get(K, C, []) | maps:get(K, Hist, [[]])]]
+            end,
+            case R of
+                true ->
+                    lists:any(
+                        fun(K) -> lists:any(fun(L) -> lists:member(Sel, L) end, Held(K)) end, Chain
+                    );
+                false ->
+                    lists:all(
+                        fun(K) -> lists:any(fun(L) -> not lists:member(Sel, L) end, Held(K)) end,
+                        Chain
+                    );
+                _ ->
+                    false
+            end
+        end.
+
+chain_names(N) ->
+    case ?EDGES of
+        #{N := Up} -> [N | chain_names(Up)];
+        _ -> [N]
+    end.
+
+%% `allMethods` through a class object: the union over the chain, read by name at each
+%% step. Exact against the state, or (parallel) a subset of everything the chain held.
+held_all(_S, _H, unresolved) ->
+    true;
+held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
+    C = live(S),
+    {H, N, _} = lists:keyfind(H, 1, Hs),
+    R =:= {ok, chain_sels(C, N)} orelse
+        (beamtalk_test_model:concurrent() andalso
+            case R of
+                {ok, Got} ->
+                    Ever = lists:usort(
+                        lists:append([
+                            lists:append(maps:get(K, Hist, [[]]) ++ [maps:get(K, C, [])])
+                         || K <- chain_names(N)
+                        ])
+                    ),
+                    (Got -- Ever) =:= [];
+                _ ->
+                    false
+            end).
+
 %%% ===========================================================================
 %%% The calls the commands make
 %%% ===========================================================================
@@ -569,7 +683,7 @@ held(S = #{stale := St, handles := Hs}, H, Answer, R, Kind) ->
 %% `ClassInfo` of a pool class. A backed class names its module, as the compiler does.
 info(Name, Sels) ->
     Base = #{
-        superclass => none,
+        superclass => maps:get(Name, ?EDGES, none),
         instance_methods => maps:from_list([{S, #{arity => 0}} || S <- Sels]),
         class_methods => #{}
     },

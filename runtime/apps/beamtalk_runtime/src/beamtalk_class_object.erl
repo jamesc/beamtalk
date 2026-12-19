@@ -27,6 +27,7 @@ goes (ADR 0158 D3).
     is_metaclass/1,
     is_class_or_meta/1,
     name/1,
+    current_name/1,
     pid/1,
     with_pid/2,
     module/1,
@@ -66,6 +67,21 @@ is_class_or_meta(Term) -> ?IS_CLASS_OBJECT(Term) orelse ?IS_METACLASS_OBJECT(Ter
 -spec name(class_object() | metaclass_object()) -> atom().
 name({Tag, Name, _Pid}) when Tag =:= ?BT_CLASS_OBJECT_TAG; Tag =:= ?BT_METACLASS_OBJECT_TAG ->
     Name.
+
+-doc """
+The name the object stands for now (BT-6479): its held name, else the name the class
+was renamed to (`beamtalk_class_registry:current_name/1`), else the held name again
+when no class is there (a read answers empty for it, an edit raises `class_not_found`).
+Every read and edit of a class object resolves its name through this, never through
+`pid/1`.
+""".
+-spec current_name(class_object() | metaclass_object()) -> atom().
+current_name(Self) ->
+    Held = name(Self),
+    case beamtalk_class_registry:current_name(Held) of
+        {ok, Current} -> Current;
+        not_found -> Held
+    end.
 
 -doc "The class process of a class or metaclass object.".
 -spec pid(class_object() | metaclass_object()) -> pid().
