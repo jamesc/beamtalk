@@ -2964,3 +2964,102 @@ rename_partial_failure_error_uses_structured_message_test() ->
         beamtalk_class_refactor:rename_partial_failure_error('Foo', 'Bar', Busy),
     ?assertNotEqual(nomatch, binary:match(Msg, <<"Class Foo is being changed by another edit">>)),
     ?assertEqual(nomatch, binary:match(Msg, <<"beamtalk_error">>)).
+
+%%% --- by-name readers: class dies between ensure_class/1 and the row read (BT-6431) ---
+%%% `walk_hierarchy/3` resolves the class with `ensure_class/1` and then reads its row
+%%% by pid. A class killed in that window must not make the reader exit `noproc`
+%%% into the caller: the walk re-resolves, and a class that is gone answers as an
+%%% unknown class does. meck (passthrough) on `ensure_class/1` kills the class (a
+%%% module-less one, so its recovery removes it) right after the real lookup returned its pid, the first time only.
+
+from_name_reader_class_dies_after_lookup_test_() ->
+    Readers = [
+        {"classCanUnderstandFromName", false, fun(N) ->
+            beamtalk_behaviour_intrinsics:classCanUnderstandFromName(N, 'bt6431Sel')
+        end},
+        {"selectorProviderFromName", none, fun(N) ->
+            beamtalk_behaviour_intrinsics:selectorProviderFromName(N, 'bt6431Sel')
+        end},
+        {"overridesDoesNotUnderstandFromName", false, fun(N) ->
+            beamtalk_behaviour_intrinsics:overridesDoesNotUnderstandFromName(N)
+        end},
+        {"overridesCollectionSelectorFromName", false, fun(N) ->
+            beamtalk_behaviour_intrinsics:overridesCollectionSelectorFromName(N)
+        end},
+        {"speciesConstructionOverriddenFromName", false, fun(N) ->
+            beamtalk_behaviour_intrinsics:speciesConstructionOverriddenFromName(N, 'collect:')
+        end},
+        {"speciesDependentThroughCollectionFromName", false, fun(N) ->
+            beamtalk_behaviour_intrinsics:speciesDependentThroughCollectionFromName(N, 'collect:')
+        end},
+        {"foldsOverDoFromName", false, fun(N) ->
+            beamtalk_behaviour_intrinsics:foldsOverDoFromName(N, 'select:')
+        end}
+    ],
+    {foreach, fun setup/0, fun teardown/1, [
+        {Label,
+            ?_test(begin
+                Name = beamtalk_test_unique:atom("BT6431Dies"),
+                {_ClassObj, Pid} = register_class(Name, #{}, #{}),
+                beamtalk_test_class:with_class(Pid, fun() ->
+                    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+                    try
+                        meck:expect(beamtalk_class_registry, ensure_class, fun(N) ->
+                            Real = meck:passthrough([N]),
+                            case N =:= Name andalso Real =:= Pid of
+                                true ->
+                                    %% Killed, then removed: its row and reverse index
+                                    %% are gone when the reader asks for them.
+                                    exit(Pid, kill),
+                                    ok = beamtalk_test_wait:dead(Pid, 1000),
+                                    %% A module-less class is removed by its recovery.
+                                    {error, _} = beamtalk_class_registry:recover_class(N),
+                                    ok;
+                                false ->
+                                    ok
+                            end,
+                            Real
+                        end),
+                        ?assertEqual(Expected, Reader(Name))
+                    after
+                        meck:unload(beamtalk_class_registry)
+                    end
+                end)
+            end)}
+     || {Label, Expected, Reader} <- Readers
+    ]}.
+
+%%% `Foo >> #sel` resolves a name through `beamtalk_method_resolver:resolve/2`, which reads
+%%% the class and each ancestor by pid after `ensure_class/1` (BT-6431). A class killed in
+%%% that window is not found, as an unregistered one is; no exit reaches the caller.
+method_resolver_class_dies_after_lookup_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        ?_test(begin
+            Name = beamtalk_test_unique:atom("BT6431Resolve"),
+            {_ClassObj, Pid} = register_class(Name, #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+                try
+                    meck:expect(beamtalk_class_registry, ensure_class, fun(N) ->
+                        Real = meck:passthrough([N]),
+                        case N =:= Name andalso Real =:= Pid of
+                            true ->
+                                exit(Pid, kill),
+                                ok = beamtalk_test_wait:dead(Pid, 1000),
+                                {error, _} = beamtalk_class_registry:recover_class(N),
+                                ok;
+                            false ->
+                                ok
+                        end,
+                        Real
+                    end),
+                    ?assertBtError(
+                        does_not_understand,
+                        beamtalk_method_resolver:resolve(Name, 'bt6431Sel')
+                    )
+                after
+                    meck:unload(beamtalk_class_registry)
+                end
+            end)
+        end)
+    ]}.

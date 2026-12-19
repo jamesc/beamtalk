@@ -32,6 +32,9 @@ See also: beamtalk_compiled_method_ops for CompiledMethod field access
 
 -type selector() :: atom().
 
+%% Re-resolve attempts for a by-name `resolve/2` (BT-6431).
+-define(RESOLVE_ATTEMPTS, 3).
+
 -doc """
 Resolve a compiled method from a class reference.
 
@@ -70,14 +73,7 @@ resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) whe
     ),
     beamtalk_error:raise(Error2);
 resolve(ClassName, Selector) when is_atom(ClassName) ->
-    case beamtalk_class_registry:ensure_class(ClassName) of
-        undefined ->
-            Error1 = beamtalk_error:new(does_not_understand, ClassName, '>>'),
-            Error2 = beamtalk_error:with_hint(Error1, <<"Class not found. Is it loaded?">>),
-            beamtalk_error:raise(Error2);
-        Pid ->
-            resolve_with_hierarchy(Pid, Selector)
-    end;
+    resolve_by_name(ClassName, Selector, ?RESOLVE_ATTEMPTS);
 resolve(Other, _Selector) ->
     Class = beamtalk_primitive:class_of(Other),
     Error1 = beamtalk_error:new(type_error, Class, '>>'),
@@ -195,6 +191,36 @@ resolve_with_hierarchy(ClassPid, Selector) ->
         Method ->
             Method
     end.
+
+%% BT-6431: a name is resolved with `ensure_class/1` and then read by pid, for the
+%% class and for each ancestor. A class killed or removed in between exits `noproc`
+%% (or the deliberate-stop reason) from a read by pid. Re-resolve the whole name,
+%% bounded: the lookup restarts a killed class and answers `undefined` for a removed
+%% one. A class still gone after the last attempt is not found, as `undefined` is.
+-spec resolve_by_name(atom(), selector(), non_neg_integer()) -> compiled_method() | 'nil'.
+resolve_by_name(ClassName, _Selector, 0) ->
+    class_not_found(ClassName);
+resolve_by_name(ClassName, Selector, Attempts) ->
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        undefined ->
+            class_not_found(ClassName);
+        Pid ->
+            try
+                resolve_with_hierarchy(Pid, Selector)
+            catch
+                exit:{Reason, {gen_server, call, _}} = Exit:Stack ->
+                    case beamtalk_object_class:is_gone_reason(Reason) of
+                        true -> resolve_by_name(ClassName, Selector, Attempts - 1);
+                        false -> erlang:raise(exit, Exit, Stack)
+                    end
+            end
+    end.
+
+-spec class_not_found(atom()) -> no_return().
+class_not_found(ClassName) ->
+    Error1 = beamtalk_error:new(does_not_understand, ClassName, '>>'),
+    Error2 = beamtalk_error:with_hint(Error1, <<"Class not found. Is it loaded?">>),
+    beamtalk_error:raise(Error2).
 
 -doc """
 Resolve a class-side method on the class identified by `ClassPid`.
