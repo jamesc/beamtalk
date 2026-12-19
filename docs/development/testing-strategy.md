@@ -774,8 +774,16 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   through `eunit-isolation.escript alone`, with `BT_MODEL_CASES` (default 20000). The `nightly.yml`
   job `models-soak` calls it through `.github/actions/beam-suite-models-soak` on the newest OTP of
   the window, with a timeout on the soak step of its own. It has no `ci-table.toml` row.
+- **The parallel property checks real-time order** for a model that exports `real_time_order/0`
+  returning `true` (the class registry model does; BT-6436). PropEr's own parallel check accepts any
+  interleaving that satisfies the postconditions, ignoring that an operation which had returned
+  before another was called must come first. `beamtalk_test_model:run_parallel/2,3` records a
+  monotonic call time and return time per command and passes only if an interleaving explains the
+  results and respects that order. A failure is `no_real_time_order` or `no_possible_interleaving`,
+  and the saved counterexample holds the timestamps (`real_time`). The helper's self-test uses a
+  register with a deliberately stale read that passes PropEr's plain check and fails this one.
 - **A failure** prints the counterexample term in the log and saves it, in `file:consult/1` form
-  (the commands, the seed, the case count), to `runtime/_build/test/model-failures/`; the nightly job
+  (the commands, the seed, the case count, the real-time timestamps of a parallel failure), to `runtime/_build/test/model-failures/`; the nightly job
   uploads that directory. The counterexample is the unit of reproduction, not the seed.
 - **The guard test** in `beamtalk_test_model_tests` checks that the same seeds generate the same command
   lists, and pins one generation, so a PropEr release that changes `pick/3` fails there and not in a model.
