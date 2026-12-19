@@ -1487,12 +1487,14 @@ start_or_update_over_crashed_row_announces_once_test_() ->
         Name = 'BT6484OverCrashedRow',
         Mon = beamtalk_test_boot:ensure_server(beamtalk_class_monitor),
         Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
         try
             {ok, Old} = beamtalk_object_class:start(Name, Info),
             ok = beamtalk_class_monitor:unwatch(Name),
             ok = beamtalk_test_proc:kill_and_wait(Old),
             ?assert(beamtalk_class_metadata:is_acknowledged(Name)),
-            ok = meck:new(beamtalk_class_publish, [passthrough]),
+            %% Count only the define's announcements, not the first incarnation's.
+            meck:reset(beamtalk_class_publish),
             {ok, New} = beamtalk_class_builder:start_or_update(Name, Info),
             ok = beamtalk_test_wait:sync(New),
             ?assertEqual(New, beamtalk_class_registry:ensure_class(Name)),
@@ -1506,7 +1508,7 @@ start_or_update_over_crashed_row_announces_once_test_() ->
             ok = beamtalk_class_monitor:unwatch(Name),
             teardown([Name])
         after
-            catch meck:unload(beamtalk_class_publish),
+            meck:unload(beamtalk_class_publish),
             beamtalk_test_boot:stop_server(Mon)
         end
     end}.
