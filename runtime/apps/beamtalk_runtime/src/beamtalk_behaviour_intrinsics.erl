@@ -1646,7 +1646,7 @@ class process seeds it at registration from meta-then-ClassInfo (see
 `beamtalk_object_class:init/1`/`apply_class_info/2`) and publishes it, so this
 answers correctly for a compiled class *and* a `ClassBuilder`-registered dynamic one
 with no `__beamtalk_meta/0` at all. The class is the one the object's name holds now
-(`beamtalk_refactor_support:current_class/1`), so a stale object reads the class that
+(`beamtalk_refactor_support:current_class_pid/1`), so a stale object reads the class that
 took over its name and `class_not_found` is raised when none holds it.
 """.
 -spec classShapeVersion(beamtalk_class_object:t()) -> pos_integer().

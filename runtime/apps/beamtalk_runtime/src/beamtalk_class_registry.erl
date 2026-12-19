@@ -96,6 +96,9 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 ]).
 
 -type class_name() :: atom().
+%% A rename record a rename has seen: its key and its token, the identity of the record
+%% (`{Earlier, Target, Token}` in `beamtalk_class_renames`; BT-6486).
+-type rename_ref() :: {class_name(), integer()}.
 
 %%====================================================================
 %% Class Lookup
@@ -1093,7 +1096,7 @@ forget_renames_to(ClassName) ->
             ok;
         _ ->
             try
-                true = ets:match_delete(beamtalk_class_renames, {'_', ClassName}),
+                true = ets:match_delete(beamtalk_class_renames, {'_', ClassName, '_'}),
                 ok
             catch
                 error:badarg -> ok
@@ -1148,22 +1151,25 @@ move_class_pids(Pids, OldName, NewName) ->
 
 -doc """
 Records that lead to `OldName` now lead to `NewName`, so a chain survives the old name's
-removal (`forget_renames_to/1`). Part of `record_rename/2`; an in-place rename whose old
-name another class has taken since calls only this (BT-6479).
+removal (`forget_renames_to/1`). Part of `record_rename/2`. An in-place rename does not call it:
+it moves the records it snapshotted before it released its old name (`move_renames/3`, BT-6486).
 """.
 -spec repoint_renames(class_name(), class_name()) -> ok.
 repoint_renames(OldName, NewName) ->
     move_renames(renames_leading_to(OldName), OldName, NewName).
 
-%% The keys are the caller's snapshot (`renames_leading_to/1`), not read here.
--spec move_renames([class_name()], class_name(), class_name()) -> ok.
-move_renames(Keys, OldName, NewName) ->
+%% The records are the caller's snapshot (`renames_leading_to/1`), not read here.
+-spec move_renames([rename_ref()], class_name(), class_name()) -> ok.
+move_renames(Refs, OldName, NewName) ->
     ensure_pid_table(),
-    %% Compare-and-swap: a record dropped since the snapshot (a class registered the earlier
-    %% name, `record_class_pid/2`) stays dropped.
+    %% Compare-and-swap on the record's token, not only on its target: a record dropped since
+    %% the snapshot (a class registered the earlier name, `record_class_pid/2`) stays dropped,
+    %% and a record written again for the same name since is another record, and stays.
     _ = [
-        ets:select_replace(beamtalk_class_renames, [{{K, OldName}, [], [{{K, NewName}}]}])
-     || K <- Keys
+        ets:select_replace(beamtalk_class_renames, [
+            {{K, OldName, Token}, [], [{{K, NewName, Token}}]}
+        ])
+     || {K, Token} <- Refs
     ],
     ok.
 
@@ -1172,10 +1178,10 @@ The names whose rename record leads to `Name` (BT-6486). A rename in place takes
 before it releases its old name and repoints exactly these, so a record another rename writes
 in between (a class renamed to `Name` once it is free) is not moved with it.
 """.
--spec renames_leading_to(class_name()) -> [class_name()].
+-spec renames_leading_to(class_name()) -> [rename_ref()].
 renames_leading_to(Name) ->
     ensure_pid_table(),
-    [Earlier || [Earlier] <- ets:match(beamtalk_class_renames, {'$1', Name})].
+    [{Earlier, Token} || [Earlier, Token] <- ets:match(beamtalk_class_renames, {'$1', Name, '$2'})].
 
 -doc """
 Record that the class named `OldName` is now named `NewName` (BT-6479), keyed by the
@@ -1192,10 +1198,10 @@ record_rename(OldName, NewName) ->
 `record_rename/2` for the records `Leading` (`renames_leading_to/1`, taken by the caller
 before it released `OldName`).
 """.
--spec record_rename(class_name(), class_name(), [class_name()]) -> ok.
+-spec record_rename(class_name(), class_name(), [rename_ref()]) -> ok.
 record_rename(OldName, NewName, Leading) when OldName =/= NewName ->
     ok = move_renames(Leading, OldName, NewName),
-    ets:insert(beamtalk_class_renames, {OldName, NewName}),
+    ets:insert(beamtalk_class_renames, {OldName, NewName, erlang:unique_integer([monotonic])}),
     ok;
 record_rename(Name, Name, _Leading) ->
     ok.
@@ -1249,7 +1255,7 @@ holds_name(Name) ->
 -spec rename_target(class_name()) -> {ok, class_name()} | not_found.
 rename_target(Name) ->
     try ets:lookup(beamtalk_class_renames, Name) of
-        [{_, Next}] -> {ok, Next};
+        [{_, Next, _Token}] -> {ok, Next};
         [] -> not_found
     catch
         error:badarg -> not_found

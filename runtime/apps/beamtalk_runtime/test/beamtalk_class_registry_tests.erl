@@ -2895,6 +2895,54 @@ bt6486_two_renames_move_only_their_own_records_test() ->
         meck:unload(beamtalk_class_publish)
     end.
 
+%% BT-6486: a rename moves the record it saw, not one written again for the same name. The
+%% rename `Old -> New` is parked after it released `Old` and took the record `Earlier -> Old`.
+%% A class registers `Earlier` (which ends that record), then is renamed to the free `Old`
+%% (which writes `Earlier -> Old` again). The parked rename must leave the new record alone.
+bt6486_a_rewritten_record_is_not_moved_test() ->
+    Old = 'BT6486AbaOld',
+    New = 'BT6486AbaNew',
+    Earlier = 'BT6486AbaEarlier',
+    Pid = bt4808_builder_class(Old, 'Object'),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    ok = beamtalk_class_registry:record_rename(Earlier, Old),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6486_aba_parked, self()},
+                ?awaitMessage(bt6486_aba_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        Renamer = spawn_link(fun() ->
+            Test ! {bt6486_aba_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        Parked =
+            begin
+                ?awaitMessage({bt6486_aba_parked, P}),
+                P
+            end,
+        EarlierPid = bt4808_builder_class(Earlier, 'Object'),
+        ok = beamtalk_class_monitor:unwatch(Earlier),
+        ?assertEqual({ok, EarlierPid}, beamtalk_object_class:rename(Earlier, Old)),
+        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Earlier)),
+        Parked ! bt6486_aba_go,
+        ?awaitMessage({bt6486_aba_renamed, Result}),
+        ?assertEqual({ok, Pid}, Result),
+        %% `Earlier` still leads to the class that holds `Old`, not to the one moved to `New`.
+        ?assertEqual({ok, Old}, beamtalk_class_registry:current_name(Earlier)),
+        _ = Renamer,
+        ok = gen_server:stop(EarlierPid),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
 bt4808_builder_class(Name, Super) ->
     beamtalk_class_registry:ensure_pg_started(),
     beamtalk_class_metadata:new(),
