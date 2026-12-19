@@ -22,6 +22,10 @@ includes no PropEr header. Two optional callbacks:
 
 - `reset/0` runs before every case, and before every re-run while shrinking
   (the per-case fixture reset of ADR 0162, decision 2).
+- `around_case/1` takes the fun that runs one case's commands and runs it
+  (`beamtalk_test_log:quietly/1` per case, decision 2). It wraps the commands
+  only, after `reset/0`, so it covers every command of a parallel case and never
+  overlaps another case.
 - `pull_request_enabled/0` returns `true` once the model's sequential property
   may run on a pull request (stage 1, phase 3 adds it). Without it, `check/2`
   skips and says so.
@@ -98,6 +102,7 @@ the first nightly counterexample needs it (ADR 0162, decision 5).
 -define(SOAK_MAX_SHRINKS, 500).
 %% The soak step has its own, shorter timeout in the workflow; this only stops EUnit's 5 s.
 -define(SOAK_TIMEOUT_S, 3600).
+-define(FIRST_FAILURE, {?MODULE, first_failure}).
 -define(CASES_ENV, "BT_MODEL_CASES").
 -define(SEED_ENV, "BT_MODEL_SEED").
 
@@ -321,9 +326,18 @@ run_cases(Module, I, Cases, Opts) ->
     end.
 
 run_sequential(Module, Cmds) ->
-    reset(Module),
-    {_History, _State, Result} = proper_statem:run_commands(Module, Cmds),
+    {_History, _State, Result} = run_sequential_full(Module, Cmds),
     Result.
+
+run_sequential_full(Module, Cmds) ->
+    reset(Module),
+    around_case(Module, fun() -> proper_statem:run_commands(Module, Cmds) end).
+
+around_case(Module, Fun) ->
+    case erlang:function_exported(Module, around_case, 1) of
+        true -> Module:around_case(Fun);
+        false -> Fun()
+    end.
 
 reset(Module) ->
     case erlang:function_exported(Module, reset, 0) of
@@ -402,14 +416,17 @@ soak(Module, Setup, Teardown) ->
                 "~p: model soak, ~b cases per property, seed ~w; rerun with ~s=~b,~b,~b ~s=~b~n",
                 [Module, Cases, Seed, ?SEED_ENV] ++ tuple_to_list(Seed) ++ [?CASES_ENV, Cases]
             ),
-            {setup, Setup, Teardown,
-                {timeout, ?SOAK_TIMEOUT_S, [
-                    {"sequential property", fun() ->
-                        soak_property(sequential, Module, Cases, Seed)
-                    end},
-                    {"parallel property", fun() -> soak_property(parallel, Module, Cases, Seed) end}
-                ]}}
+            {setup, Setup, Teardown, [
+                {"sequential property",
+                    slow(fun() -> soak_property(sequential, Module, Cases, Seed) end)},
+                {"parallel property",
+                    slow(fun() -> soak_property(parallel, Module, Cases, Seed) end)}
+            ]}
     end.
+
+%% EUnit applies a group's timeout to the group and gives each test inside its own
+%% default of 5 s, so the raise has to be on each test.
+slow(Fun) -> {timeout, ?SOAK_TIMEOUT_S, Fun}.
 
 cases_from_env() ->
     case os:getenv(?CASES_ENV) of
@@ -440,6 +457,7 @@ seed_from_env() ->
     end.
 
 soak_property(Kind, Module, Cases, Seed) ->
+    erlang:erase(?FIRST_FAILURE),
     Counter = counters:new(2, []),
     Prop = soak_prop(Kind, Module, Counter),
     _ = rand:seed(exsplus, Seed),
@@ -462,6 +480,7 @@ soak_property(Kind, Module, Cases, Seed) ->
             },
             Saved = save(#{}, Info, Counterexample),
             report(Info#{file => Saved}, Counterexample),
+            report_first_failure(erlang:get(?FIRST_FAILURE)),
             erlang:error({model_failure, Module, Kind, Info#{file => Saved}});
         Other ->
             erlang:error({model_property_error, Module, Kind, Other})
@@ -472,7 +491,8 @@ soak_prop(sequential, Module, Counter) ->
     proper:forall(
         proper_statem:commands(Module),
         fun(Cmds) ->
-            Result = run_sequential(Module, Cmds),
+            {History, _State, Result} = run_sequential_full(Module, Cmds),
+            remember_failure(Result, History),
             note(Counter, Result =:= ok),
             Result =:= ok
         end
@@ -482,11 +502,31 @@ soak_prop(parallel, Module, Counter) ->
         proper_statem:parallel_commands(Module),
         fun(Testcase) ->
             reset(Module),
-            {_Seq, _Par, Result} = proper_statem:run_parallel_commands(Module, Testcase),
+            {Seq, Par, Result} =
+                around_case(Module, fun() ->
+                    proper_statem:run_parallel_commands(Module, Testcase)
+                end),
+            remember_failure(Result, {Seq, Par}),
             note(Counter, Result =:= ok),
             Result =:= ok
         end
     ).
+
+%% A model failure that does not replay is only diagnosable from the run that saw it, so
+%% the first failing run's result and the end of its history are kept and printed (the
+%% shrunk counterexample may pass when it is run again).
+remember_failure(ok, _History) ->
+    ok;
+remember_failure(Result, History) ->
+    case erlang:get(?FIRST_FAILURE) of
+        undefined -> erlang:put(?FIRST_FAILURE, {Result, tail(History)});
+        _ -> ok
+    end.
+
+tail(History) when is_list(History) ->
+    lists:nthtail(max(0, length(History) - 3), History);
+tail(History) ->
+    History.
 
 note(Counter, Passed) ->
     counters:add(Counter, 1, 1),
@@ -534,6 +574,14 @@ failure_dir() ->
         {error, _} -> filename:join(["_build", "test", "model-failures"]);
         LibDir -> filename:join([filename:dirname(filename:dirname(LibDir)), "model-failures"])
     end.
+
+report_first_failure(undefined) ->
+    ok;
+report_first_failure({Result, History}) ->
+    io:format(
+        "  first failing run (before shrinking): ~tp~n  end of its history: ~tp~n",
+        [Result, History]
+    ).
 
 %% The counterexample term in the log: ci-triage.yml reads logs and cannot download artifacts.
 report(Info, Commands) ->

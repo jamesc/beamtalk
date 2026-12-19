@@ -84,6 +84,7 @@ check_test_() ->
         fun check_skips_when_not_enabled/1,
         fun check_reads_the_enabled_flag/1,
         fun check_fails_with_a_saved_counterexample/1,
+        fun check_wraps_every_case_in_around_case/1,
         fun check_rejects_a_non_sequential_kind/1
     ]}.
 
@@ -157,6 +158,15 @@ check_fails_with_a_saved_counterexample(Dir) ->
         ?assertNotEqual(nomatch, string:find(Text, File))
     end.
 
+check_wraps_every_case_in_around_case(Dir) ->
+    fun() ->
+        ?assertEqual(
+            ok,
+            beamtalk_test_model:check(sequential, ?FIXTURE, opts(Dir, #{enabled => true, cases => 7}))
+        ),
+        ?assertEqual(7, ?FIXTURE:cases_run())
+    end.
+
 check_rejects_a_non_sequential_kind(Dir) ->
     fun() ->
         ?assertError(
@@ -192,6 +202,17 @@ soak_is_empty_without_the_env_test() ->
         ?assertEqual([], beamtalk_test_model:soak(?FIXTURE, fun() -> ok end, fun(_) -> ok end))
     end).
 
+%% EUnit gives each test in a group its own 5 s default: the raise is on each property.
+soak_gives_each_property_its_own_timeout_test() ->
+    with_env([{"BT_MODEL_CASES", "1"}, {"BT_MODEL_SEED", "1,2,3"}], fun() ->
+        {setup, _, _, Tests} =
+            beamtalk_test_model:soak(?FIXTURE, fun() -> ok end, fun(_) -> ok end),
+        ?assertMatch(
+            [{"sequential property", {timeout, _, _}}, {"parallel property", {timeout, _, _}}],
+            Tests
+        )
+    end).
+
 soak_rejects_a_bad_case_count_test() ->
     with_env([{"BT_MODEL_CASES", "many"}], fun() ->
         ?assertError(
@@ -215,11 +236,11 @@ soak_prints_the_seed_first_and_runs_both_properties_test() ->
         end),
         ?assertNotEqual(nomatch, string:find(Text, "seed {11,22,33}")),
         ?assertNotEqual(nomatch, string:find(Text, "BT_MODEL_SEED=11,22,33")),
-        {setup, Setup, Teardown, {timeout, _, Tests}} = Spec,
+        {setup, Setup, Teardown, Tests} = Spec,
         ?assertMatch([{"sequential property", _}, {"parallel property", _}], Tests),
         Setup(),
         try
-            [Run() || {_Name, Run} <- Tests]
+            [Run() || {_Name, {timeout, _, Run}} <- Tests]
         after
             Teardown(ok)
         end
@@ -227,7 +248,7 @@ soak_prints_the_seed_first_and_runs_both_properties_test() ->
 
 soak_saves_a_counterexample_and_prints_it_test() ->
     with_env([{"BT_MODEL_CASES", "200"}, {"BT_MODEL_SEED", "5,6,7"}], fun() ->
-        {setup, Setup, Teardown, {timeout, _, [{_, Sequential} | _]}} =
+        {setup, Setup, Teardown, [{_, {timeout, _, Sequential}} | _]} =
             beamtalk_test_model:soak(?FIXTURE, fun ?FIXTURE:setup/0, fun ?FIXTURE:teardown/1),
         Setup(),
         %% The soak saves to the real failure directory; the file goes whatever fails below.

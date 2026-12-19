@@ -140,7 +140,7 @@ that the Behaviour/Class libraries can rely on.
 ]).
 
 -ifdef(TEST).
--export([plain_value/1, kind_of_builtin/4, kind_of_named/4]).
+-export([plain_value/1, kind_of_builtin/4, kind_of_named/4, stop_class_gen_server/2]).
 -endif.
 
 %%% ============================================================================
