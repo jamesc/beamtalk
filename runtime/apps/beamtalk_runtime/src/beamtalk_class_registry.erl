@@ -57,6 +57,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     ensure_class/1,
     ensure_available/1,
     raise_if_down/1,
+    raise_if_down/2,
     recover_class/1,
     is_deliberate_stop/1,
     ensure_pid_table/0,
@@ -153,9 +154,12 @@ ensure_class(ClassName) ->
 (BT-6490). A class whose restart limit is spent has its row and no process: it exists but
 is unavailable (ADR 0162, the registry model). Every read or send that reaches it raises the
 restart-limit error (`beamtalk_class_restart_limit:limit_error/1`, the one `removeFromSystem`
-raises), including a walk up the superclass chain. Answers `undefined` for every other class
-that has no process (not there, a removal or rename in flight, the caller's own class
-process), as `ensure_class/1` does.
+raises), including a walk up the superclass chain, and including inside a class process
+(BT-6495: there `recover_class/1` starts nothing and answers `in_class_process`, so the
+limit's own history is asked, as `raise_if_down/1` does). Answers `undefined` for every other
+class that has no process (not there, a removal or rename in flight, a class that is down
+but still has restarts left and is read from inside a class process), as `ensure_class/1`
+does.
 """.
 -spec ensure_available(class_name()) -> pid() | undefined.
 ensure_available(ClassName) ->
@@ -164,6 +168,9 @@ ensure_available(ClassName) ->
             Pid;
         {error, {restart_limit, _, _, _} = Limit} ->
             beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
+        {error, in_class_process} ->
+            ok = raise_if_down(ClassName),
+            undefined;
         {error, _} ->
             undefined
     end.
@@ -176,6 +183,11 @@ walk up the superclass chain calls it at every level.
 """.
 -spec raise_if_down(class_name()) -> ok.
 raise_if_down(ClassName) ->
+    raise_if_down(ClassName, undefined).
+
+-doc "`raise_if_down/1` for a send of `Selector` (`undefined`: no send).".
+-spec raise_if_down(class_name(), atom() | undefined) -> ok.
+raise_if_down(ClassName, Selector) ->
     case whereis_class(ClassName) of
         Pid when is_pid(Pid) ->
             ok;
@@ -183,8 +195,10 @@ raise_if_down(ClassName) ->
             case beamtalk_class_restart_limit:check(ClassName) of
                 ok ->
                     ok;
+                {error, Limit} when Selector =:= undefined ->
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
                 {error, Limit} ->
-                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit))
+                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector))
             end
     end.
 

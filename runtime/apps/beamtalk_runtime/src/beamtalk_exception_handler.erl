@@ -109,6 +109,7 @@ kind_to_class(empty_queue) -> 'RuntimeError';
 %% and from `key_error`, which names a *key* the receiver was asked for.
 kind_to_class(not_found) -> 'RuntimeError';
 kind_to_class(class_not_found) -> 'RuntimeError';
+kind_to_class(class_unavailable) -> 'RuntimeError';
 kind_to_class(no_superclass) -> 'RuntimeError';
 kind_to_class(class_already_exists) -> 'RuntimeError';
 %% ADR 0112: `Behaviour removeSelector:` on an absent selector —

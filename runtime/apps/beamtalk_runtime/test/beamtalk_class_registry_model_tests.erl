@@ -389,6 +389,33 @@ send_racing_removal() ->
         Senders
     ).
 
+%% The deterministic form of `send_racing_removal/0` (BT-6495): the class is suspended so that
+%% the send is in flight with no reply, and a removal is begun (marked, unwatched) before the
+%% class is killed. The send meets the kill after the mark, so its retry sees the removal and
+%% answers `class_not_found`: no restart is attempted and no raw exit reaches the sender.
+send_removal_during_call_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun send_removal_during_call/0)
+    end}.
+
+send_removal_during_call() ->
+    Name = 'BT0162RegB',
+    ok = define(Name, [beta, gamma]),
+    process_bound(Name, beta),
+    Old = beamtalk_class_registry:whereis_class(Name),
+    ok = sys:suspend(Old),
+    Sender = send_async(Name, beta),
+    ok = beamtalk_test_wait:until(fun() -> blocked_in_call(Sender, Old) end),
+    ok = beamtalk_class_removal:mark(Name),
+    try
+        ok = beamtalk_class_monitor:unwatch(Name),
+        ok = beamtalk_test_proc:kill_and_wait(Old),
+        ?assertEqual(class_not_found, await_send(Sender))
+    after
+        beamtalk_class_removal:unmark(Name)
+    end,
+    ok = remove(Name).
+
 %% The selector goes to the class process, not the caller (ADR 0142 §1 rule 3).
 process_bound(Name, Sel) ->
     ok = beamtalk_test_class_row:put_facts(Name, #{process_bound_selectors => [Sel]}).

@@ -26,7 +26,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 
 %% White-box test of the session context a class-method call carries (BT-5842).
 -ifdef(TEST).
--export([local_session_context/0]).
+-export([local_session_context/0, class_method_call/4]).
 -endif.
 
 -export([
@@ -448,7 +448,12 @@ class_send_via_process(ClassPid, Selector, Args, Timeout, Verdict) ->
     class_send_with_recovery(ClassPid, Selector, fun(P) ->
         %% The restarted pid of a crash-recovery retry is a different process:
         %% ask the memo about it afresh. The first attempt reuses the send's
-        %% verdict.
+        %% verdict. (BT-6495: `retry_after_class_exit/6`, the retry of a send that
+        %% is already in `class_method_call/4`, takes no verdict at all: it is the
+        %% via-process route, and the process runs any class method correctly, so
+        %% the memo could only choose a faster in-caller run, never a different
+        %% answer. A class method bound to the class process may therefore run twice
+        %% when its class is killed mid-send: see ADR 0162.)
         PVerdict =
             case P =:= ClassPid of
                 true -> Verdict;
@@ -1238,9 +1243,39 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
             end;
         {error, {restart_limit, _, _, _} = Limit} ->
             beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
+        {error, in_class_process} ->
+            %% A class process starts nothing, so `recover_class/1` never asked the limit:
+            %% ask it, so a down class answers as it does to any other caller.
+            ok = beamtalk_class_registry:raise_if_down(ClassName, Selector),
+            raise_class_unavailable(ClassName, Selector, in_class_process);
+        {error, Reason} when Reason =:= unregistered_alive; Reason =:= killed ->
+            %% BT-6495: the class still exists, so `class_not_found` would be wrong.
+            raise_class_unavailable(ClassName, Selector, Reason);
         _NotRestarted ->
             raise_class_gone(ClassName, Selector)
     end.
+
+%% BT-6495: the class exists but this send cannot reach a process for it now. Not
+%% `class_not_found` (that is kept for a class that is gone); `Reason` is the registry's
+%% answer, in the details.
+-spec raise_class_unavailable(
+    class_name(), selector(), in_class_process | unregistered_alive | killed
+) ->
+    no_return().
+raise_class_unavailable(ClassName, Selector, Reason) ->
+    Message =
+        case Reason of
+            in_class_process ->
+                <<"Class has no process and cannot be restarted from inside a class process">>;
+            unregistered_alive ->
+                <<"Class is being renamed or reloaded and has no registered process yet">>;
+            killed ->
+                <<"Class was killed again as fast as it restarted">>
+        end,
+    Error0 = beamtalk_error:with_message(
+        beamtalk_error:new(class_unavailable, ClassName, Selector), Message
+    ),
+    beamtalk_error:raise(beamtalk_error:with_details(Error0, #{reason => Reason})).
 
 -spec require_not_removed(class_name(), non_neg_integer(), selector()) -> ok.
 require_not_removed(ClassName, Generation, Selector) ->

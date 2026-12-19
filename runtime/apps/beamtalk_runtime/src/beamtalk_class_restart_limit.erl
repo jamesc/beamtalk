@@ -41,7 +41,8 @@ window_ms => Ms}`) overrides it; tests shrink the window with it.
     limit_error/1,
     limit_error/2,
     is_limit_error/1,
-    catch_down/1
+    catch_down/1,
+    tag/1
 ]).
 
 -define(TABLE, beamtalk_class_restart_history).
@@ -132,8 +133,9 @@ limit_error({restart_limit, ClassName, _, _} = Limit, Selector) ->
 %% The detail that tells this error from a class that is not there (BT-6490): both are
 %% `class_not_found`, so a caller that must tell them apart reads it with `is_limit_error/1`.
 -spec tag(#beamtalk_error{}) -> #beamtalk_error{}.
-tag(Error) ->
-    beamtalk_error:with_details(Error, #{restart_limit => true}).
+tag(#beamtalk_error{details = Details} = Error) ->
+    %% Merge, so the details the error already carries are kept (BT-6495).
+    beamtalk_error:with_details(Error, maps:merge(Details, #{restart_limit => true})).
 
 -doc """
 Run `Fun`; `{down, Error}` when it raises the restart-limit error of a class that is down
