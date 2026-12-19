@@ -35,7 +35,7 @@ So each library either has no randomised tests or builds its own, and none of th
   - The nightly run uses a random seed and prints it first.
   - A failure is saved as the counterexample, not as the seed (decision 5).
   - A counterexample becomes an example test before its fix merges (decision 5).
-  - A failure is replayed and classified, never re-run until it goes green (decision 6).
+  - A failure is replayed and classified, never re-run until it goes green (ADR 0162 decision 6).
 - **ADR 0159's budgets.** A BUnit test has a 0.5 s budget, which is reported but does not fail the run, and the framework's timeout is the only limit that fails a test. A pull request targets 14 minutes and 78 runner-minutes.
 
 ### Constraints
@@ -304,7 +304,7 @@ A property whose cases took 25 s of a 30 s timeout therefore shrinks for at most
 
 The soak is not coverage-guided and does not replace `cargo-fuzz`. A failure prints its token in the log. In the main repository, `ci-triage.yml` reads it as it reads `fuzz.yml`'s output. In a library, the failing run is the report until that repository has a triage workflow.
 
-**From counterexample to test.** This is ADR 0162 decision 5, applied to BUnit. Before a fix merges, the shrunk value becomes an example test in the same class. The example test is the shrunk argument written out as a literal, not the token, because a token depends on the generator's code and a literal does not. The fix's pull request shows the example failing before the fix. The pull-request seed is never changed to make room for a fix. A soak failure is replayed with its token and classified with decision 6's four kinds: runtime bug, contract gap, contract undecided, or model bug, where the model here is the property.
+**From counterexample to test.** This is ADR 0162 decision 5, applied to BUnit. Before a fix merges, the shrunk value becomes an example test in the same class. The example test is the shrunk argument written out as a literal, not the token, because a token depends on the generator's code and a literal does not. The fix's pull request shows the example failing before the fix. The pull-request seed is never changed to make room for a fix. A soak failure is replayed with its token and classified with ADR 0162 decision 6's four kinds: runtime bug, contract gap, contract undecided, or model bug, where the model here is the property.
 
 **Against the repository's other property and fuzz tools:**
 
