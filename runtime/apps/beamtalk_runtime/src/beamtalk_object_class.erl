@@ -1306,7 +1306,7 @@ call_rename_class(
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),
             beamtalk_class_monitor:unwatch(OldName),
             beamtalk_class_monitor:watch(NewName, self()),
-            ok = beamtalk_class_registry:clear_renaming(OldName),
+            ok = beamtalk_class_registry:clear_renaming(OldName, self()),
             {reply, ok, State#class_state{name = NewName}};
         false ->
             %% Residual gap, not closed here (review feedback on PR #3523):
@@ -1319,7 +1319,7 @@ call_rename_class(
             %% further fallback once nesting runs out, for a race
             %% narrower than the one this function already targets.
             true = erlang:register(OldRegName, self()),
-            ok = beamtalk_class_registry:clear_renaming(OldName),
+            ok = beamtalk_class_registry:clear_renaming(OldName, self()),
             {reply, {error, {already_registered, NewName}}, State}
     end.
 

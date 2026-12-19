@@ -3089,6 +3089,92 @@ bt6501_row_reads_do_not_wait_for_rename_test() ->
         meck:unload(beamtalk_class_publish)
     end.
 
+%% BT-6501: a rename clears only its own mark. A class that took the old name while the rename
+%% was finishing, and began a rename of its own, keeps the mark it wrote.
+bt6501_clear_renaming_keeps_another_marks_test() ->
+    Name = 'BT6501MarkOwner',
+    beamtalk_class_registry:ensure_pid_table(),
+    First = spawn_link(fun() -> ?awaitMessage(bt6501_stop) end),
+    Second = spawn_link(fun() -> ?awaitMessage(bt6501_stop) end),
+    try
+        ok = beamtalk_class_registry:mark_renaming(Name, First),
+        ok = beamtalk_class_registry:mark_renaming(Name, Second),
+        ok = beamtalk_class_registry:clear_renaming(Name, First),
+        %% White-box: the mark is the registry's own table row; there is no reader of its owner.
+        ?assertEqual([{Name, Second}], ets:lookup(beamtalk_class_renaming, Name)),
+        ok = beamtalk_class_registry:clear_renaming(Name, Second),
+        %% White-box: as above.
+        ?assertEqual([], ets:lookup(beamtalk_class_renaming, Name))
+    after
+        First ! bt6501_stop,
+        Second ! bt6501_stop
+    end.
+
+%% BT-6501: the reflection readers that answer from the row (`classDoc`, `classFieldKinds`,
+%% `classSourceFile`) do not wait for a rename in flight. With the rename parked at
+%% `publish_class` they answer at once, as before the rename: the doc the class had, not the
+%% `nil` of a row the finished rename has dropped.
+bt6501_reflection_readers_do_not_wait_for_rename_test() ->
+    Old = 'BT6501ReflectOld',
+    New = 'BT6501ReflectNew',
+    beamtalk_class_registry:ensure_pg_started(),
+    beamtalk_class_metadata:new(),
+    beamtalk_class_registry:ensure_pid_table(),
+    {ok, Pid} = beamtalk_class_builder:register(#{
+        className => Old,
+        superclassRef => 'Object',
+        fieldSpecs => #{},
+        methodSpecs => #{},
+        classMethods => #{},
+        classDoc => <<"Reflect doc">>
+    }),
+    ok = beamtalk_class_monitor:unwatch(Old),
+    Self = beamtalk_class_object:new(Old, Pid),
+    Before = {
+        beamtalk_behaviour_intrinsics:classDoc(Self),
+        beamtalk_behaviour_intrinsics:classFieldKinds(Self),
+        beamtalk_behaviour_intrinsics:classSourceFile(Self)
+    },
+    ?assertNotEqual(nil, element(1, Before)),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6501_reflect_parked, self()},
+                ?awaitMessage(bt6501_reflect_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    try
+        _Renamer = spawn_link(fun() ->
+            Test ! {bt6501_reflect_renamed, beamtalk_object_class:rename(Old, New)}
+        end),
+        ?awaitMessage({bt6501_reflect_parked, Parked}),
+        _Reader = spawn_link(fun() ->
+            Test !
+                {
+                    bt6501_reflect_read,
+                    {
+                        beamtalk_behaviour_intrinsics:classDoc(Self),
+                        beamtalk_behaviour_intrinsics:classFieldKinds(Self),
+                        beamtalk_behaviour_intrinsics:classSourceFile(Self)
+                    }
+                }
+        end),
+        %% Well under the registry's one-second rename wait: the readers did not wait.
+        ?awaitMessage({bt6501_reflect_read, During}, 500),
+        ?assertEqual(Before, During),
+        Parked ! bt6501_reflect_go,
+        ?awaitMessage({bt6501_reflect_renamed, Renamed}),
+        ?assertEqual({ok, Pid}, Renamed),
+        ok = gen_server:stop(Pid)
+    after
+        meck:unload(beamtalk_class_publish)
+    end.
+
 %% BT-6494: a class killed between `rename/2`'s look-up and its call. The call finds a dead
 %% pid (`noproc`); the rename resolves again and the class, which has no module to restart
 %% from, is gone (`update_class/2`'s documented answer for that case). The caller gets an
