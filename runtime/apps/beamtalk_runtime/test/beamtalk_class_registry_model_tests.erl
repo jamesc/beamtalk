@@ -54,8 +54,7 @@ runs longer than the window, so the model does not expire it. The window is exer
 
 `exhaust/1` is the only way into `down`, and a class that is down stays down until the case
 ends. A `define` of it is undecided (BT-6471) and a `remove` of it leaves the restart
-history behind (BT-6470, a bug), so both skip a down class (a check, not a lock: BT-6444 dropped the lock that
-made a `define` and a `remove` of one class exclude each other; `skip_if_down/2`). `exhaust/1` needs a class that has used none of its budget, so the model
+history behind (BT-6470, a bug), so both skip a down class, under the locks `exhaust` holds (`skip_if_down/2`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)
@@ -333,7 +332,7 @@ precondition(_, _) ->
 
 %% A class that is down (BT-6442) stays down until the case ends. `define` and `remove` of
 %% it do nothing, because the runtime's answer is undecided (BT-6471, `define`) or a bug
-%% (BT-6470, `remove`); the commands skip it. A `kill`
+%% (BT-6470, `remove`); the commands skip it, under the locks that `exhaust` holds. A `kill`
 %% finds no process. `redefine` answers the restart-limit error and changes nothing.
 next_state(S = #{down := Down}, R, Call = {call, _, F, [N | _]}) when
     F =:= define; F =:= remove; F =:= kill; F =:= redefine
@@ -502,7 +501,12 @@ info(Name, Sels) ->
 %% death and its restart, and the model says the class exists. Found once branches start
 %% together (the real-time check's runner). Lock `read_kill`: `lookup`, `resolve` (the same
 %% `ensure_class/1`, BT-6467), `kill`. The held readers read by name (BT-6432) and never exit.
--define(LOCK_ORDER, [read_kill]).
+%%
+%% Locks `define_down` (`define`, `exhaust`) and `remove_down` (`remove`, `exhaust`): a
+%% `define` or a `remove` skips a class that is down (BT-6442), so neither may meet a class
+%% half way to down. They are two locks, not one, so a `define` and a `remove` of the same
+%% class do overlap, which BT-6444 decided (a reload waits for the removal).
+-define(LOCK_ORDER, [read_kill, define_down, remove_down]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -518,11 +522,14 @@ excluding(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    skip_if_down(Name, fun() -> define(Name, Sels, retry) end).
+    excluding(Name, [define_down], fun() ->
+        skip_if_down(Name, fun() -> define(Name, Sels, retry) end)
+    end).
 
 %% EXCLUDED (BT-6442): `define` and `remove` of a class that is down. What a define answers
 %% is undecided (BT-6471), and a remove leaves the restart history behind (BT-6470, a
-%% bug). Both skip a down class. The model says they change nothing (`next_state/3`).
+%% bug). Both skip a down class, under the locks `exhaust` holds, so the down check and the
+%% command are one step. The model says they change nothing (`next_state/3`).
 skip_if_down(Name, Fun) ->
     case is_down(Name) of
         true -> ok;
@@ -581,7 +588,9 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    skip_if_down(Name, fun() -> remove_class(Name) end).
+    excluding(Name, [remove_down], fun() ->
+        skip_if_down(Name, fun() -> remove_class(Name) end)
+    end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -631,10 +640,11 @@ kill_class(Name) ->
 %% Spend the whole restart budget of a class (BT-6442): kill it, wait for the restart, and
 %% again, until a kill is not restarted because the limit is spent. The class is then down:
 %% it has a row, no process, and `recover_class/1` answers the restart-limit error. Held
-%% under `read_kill`, so no reader sees the class between a death and its restart. Both
+%% under `read_kill`, so no reader sees the class between a death and its restart, and
+%% under `define_down` and `remove_down`, so no `define` or `remove` meets it half way to down. Both
 %% forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [read_kill], fun() -> exhaust_class(Name, 10) end).
+    excluding(Name, [read_kill, define_down, remove_down], fun() -> exhaust_class(Name, 10) end).
 
 exhaust_class(Name, 0) ->
     {exhaust, not_down, Name};
