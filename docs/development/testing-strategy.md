@@ -2643,6 +2643,15 @@ Property tests use [proptest](https://proptest-rs.github.io/proptest/) to verify
 The cases per property come from `test_support::proptest_config_default()` (at least 512, or
 `PROPTEST_CASES` when it is higher).
 
+**Fixed seed (BT-6464).** `proptest_config_default()` also pins `rng_seed` to
+`PROPTEST_FIXED_SEED`, so a given commit generates the same cases on every run. A pull request
+therefore cannot go red from a rare case that the last run on the same code never drew;
+a red proptest on a PR reproduces locally with no seed to copy. Exploration is the nightly run's
+job: `fuzz.yml` sets `BEAMTALK_PROPTEST_RANDOM=1`, which gives each run a fresh random seed.
+`PROPTEST_RNG_SEED=<u64>` picks a seed explicitly and wins over the fixed one. A new generator or
+property changes what the fixed seed draws, so a PR that adds one can still find a case once;
+that failure is then stable, and it is a real bug.
+
 ### Running Locally
 
 ```bash
@@ -2650,13 +2659,17 @@ The cases per property come from `test_support::proptest_config_default()` (at l
 cargo test -p beamtalk-core property_tests
 
 # Run with extended cases (matches nightly)
-PROPTEST_CASES=10000 cargo test -p beamtalk-core property_tests
+BEAMTALK_PROPTEST_RANDOM=1 PROPTEST_CASES=10000 cargo test -p beamtalk-core property_tests
 ```
+
+Without `BEAMTALK_PROPTEST_RANDOM=1` the extended run draws 10,000 cases from the fixed seed,
+which is deterministic but does not explore new inputs.
 
 ### CI Integration
 
 The extended proptest runs nightly alongside cargo-fuzz in the GitHub Actions workflow `.github/workflows/fuzz.yml`:
 - Cases per property: 10,000 (vs 512 in standard CI)
+- Random seed each run (`BEAMTALK_PROPTEST_RANDOM=1`); standard CI uses the fixed seed
 - Schedule: 2 AM UTC daily (same as fuzzing)
 - Can be triggered manually via `workflow_dispatch`
 - Proptest automatically shrinks failures to minimal reproducing cases
@@ -2685,10 +2698,11 @@ Proptest also persists failures in `proptest-regressions/` files, so they are au
 | | Standard CI | Nightly |
 |---|---|---|
 | Cases per property | 512 | 10,000 |
+| RNG seed | Fixed (`PROPTEST_FIXED_SEED`) | Random |
 | Duration | ~0.4s | ~10s |
 | Runs on | Every PR | Daily at 2 AM UTC |
 | Trigger | Automatic | Schedule + manual |
-| Configured via | `ProptestConfig` in source | `PROPTEST_CASES` env var |
+| Configured via | `ProptestConfig` in source | `PROPTEST_CASES`, `BEAMTALK_PROPTEST_RANDOM` env vars |
 
 ### References
 

@@ -1356,9 +1356,36 @@ pub mod test_support {
         }
     }
 
+    /// Fixed RNG seed for proptest runs that are not asked to explore (BT-6464).
+    pub const PROPTEST_FIXED_SEED: u64 = 0x00B7_A30C_6464;
+
+    /// Environment variable that opts out of [`PROPTEST_FIXED_SEED`] and makes
+    /// proptest draw a fresh random seed each run. The nightly extended run
+    /// (`fuzz.yml`, `PROPTEST_CASES=10000`) sets it so it keeps exploring.
+    pub const PROPTEST_RANDOM_ENV: &str = "BEAMTALK_PROPTEST_RANDOM";
+
+    /// Pins `config.rng_seed` to [`PROPTEST_FIXED_SEED`] unless the caller opted
+    /// out (`random`) or already chose a seed (`PROPTEST_RNG_SEED`, which
+    /// `ProptestConfig::default()` has read into `config`).
+    fn with_fixed_seed(
+        mut config: proptest::prelude::ProptestConfig,
+        random: bool,
+    ) -> proptest::prelude::ProptestConfig {
+        if !random && matches!(config.rng_seed, proptest::test_runner::RngSeed::Random) {
+            config.rng_seed = proptest::test_runner::RngSeed::Fixed(PROPTEST_FIXED_SEED);
+        }
+        config
+    }
+
     /// Returns the standard proptest configuration used across beamtalk-core property tests.
     ///
     /// Sets `cases` to at least 512 (overridable via `PROPTEST_CASES` env var).
+    ///
+    /// The RNG seed is fixed ([`PROPTEST_FIXED_SEED`]) so a given commit generates
+    /// the same cases on every run: a pull request cannot go red from a case the
+    /// last run on the same code never drew (BT-6464). Exploration is the nightly
+    /// run's job: set `BEAMTALK_PROPTEST_RANDOM=1` for a random seed, or
+    /// `PROPTEST_RNG_SEED=<u64>` to pick one.
     ///
     /// Available to dependent crates the same way as [`arb_declared_type`] and
     /// [`near_valid_beamtalk`]: enable this crate's `test` feature (which pulls
@@ -1368,15 +1395,59 @@ pub mod test_support {
     #[must_use]
     pub fn proptest_config_default() -> proptest::prelude::ProptestConfig {
         let default = proptest::prelude::ProptestConfig::default();
-        proptest::prelude::ProptestConfig {
+        let config = proptest::prelude::ProptestConfig {
             cases: default.cases.max(512),
             ..default
-        }
+        };
+        with_fixed_seed(config, std::env::var_os(PROPTEST_RANDOM_ENV).is_some())
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// First `n` values a fresh runner built from `config` draws.
+        fn draw(config: proptest::prelude::ProptestConfig, n: usize) -> Vec<u64> {
+            use proptest::strategy::{Strategy, ValueTree};
+            let mut runner = proptest::test_runner::TestRunner::new(config);
+            (0..n)
+                .map(|_| {
+                    proptest::prelude::any::<u64>()
+                        .new_tree(&mut runner)
+                        .expect("tree")
+                        .current()
+                })
+                .collect()
+        }
+
+        #[test]
+        fn fixed_seed_draws_identical_cases_across_runs() {
+            let cfg = || with_fixed_seed(proptest::prelude::ProptestConfig::default(), false);
+            assert_eq!(draw(cfg(), 64), draw(cfg(), 64));
+        }
+
+        #[test]
+        fn random_opt_out_keeps_exploring() {
+            let cfg = || with_fixed_seed(proptest::prelude::ProptestConfig::default(), true);
+            assert!(matches!(
+                cfg().rng_seed,
+                proptest::test_runner::RngSeed::Random
+            ));
+            assert_ne!(draw(cfg(), 64), draw(cfg(), 64));
+        }
+
+        #[test]
+        fn explicit_seed_is_not_overridden() {
+            let config = proptest::prelude::ProptestConfig {
+                rng_seed: proptest::test_runner::RngSeed::Fixed(7),
+                ..proptest::prelude::ProptestConfig::default()
+            };
+            let config = with_fixed_seed(config, false);
+            assert!(matches!(
+                config.rng_seed,
+                proptest::test_runner::RngSeed::Fixed(7)
+            ));
+        }
 
         #[test]
         fn parse_bt_parses_class() {

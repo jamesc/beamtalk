@@ -233,6 +233,9 @@ jobs:
           cargo test -p beamtalk-compiler-port property_tests -- --nocapture
         env:
           PROPTEST_CASES: 10000
+          # Opt out of the fixed seed `proptest_config_default()` uses on PRs (BT-6464):
+          # the nightly run exists to explore new cases.
+          BEAMTALK_PROPTEST_RANDOM: '1'
 
       - name: Add to job summary
         if: always()
