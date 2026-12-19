@@ -607,7 +607,7 @@ skip_if_down(Name, Fun) ->
 %% nothing is started, so nothing is killed.
 define_killed(Name, Sels) ->
     exclusive(Name, fun() ->
-        locked(Name, [read_kill, define_remove], fun() ->
+        locked(Name, [define_remove], fun() ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
             skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
@@ -765,6 +765,9 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
+    shared(Name, fun() -> kill_class(Name) end).
+
+kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
         Pid when is_pid(Pid) ->
             ok = beamtalk_test_proc:kill_and_wait(Pid),
@@ -814,15 +817,17 @@ exhaust_class(Name, Left) ->
 %% error, which is not the answer for a class that is not there (BT-6442). The other
 %% reasons are the ones `update/2` folds into "not found".
 recover(Name) ->
-    case beamtalk_class_registry:recover_class(Name) of
-        {ok, _Pid} -> ok;
-        {error, not_registered} -> not_registered;
-        {error, {restart_limit, Name, _, _}} -> down;
-        {error, {no_module_for_class, Name}} -> not_registered;
-        {error, {module_less_class_removed, Name}} -> not_registered;
-        {error, {class_being_removed, Name}} -> not_registered;
-        Other -> {recover, Other}
-    end.
+    shared(Name, fun() ->
+        case beamtalk_class_registry:recover_class(Name) of
+            {ok, _Pid} -> ok;
+            {error, not_registered} -> not_registered;
+            {error, {restart_limit, Name, _, _}} -> down;
+            {error, {no_module_for_class, Name}} -> not_registered;
+            {error, {module_less_class_removed, Name}} -> not_registered;
+            {error, {class_being_removed, Name}} -> not_registered;
+            Other -> {recover, Other}
+        end
+    end).
 
 %% The pull-request form: return once the class is a live (new) process again, or its
 %% row is gone. Nothing here resolves the class, so only the monitor restarts it.
@@ -848,7 +853,7 @@ is_down(Name) ->
         beamtalk_class_restart_limit:check(Name) =/= ok.
 
 lookup(Name) ->
-    beamtalk_class_registry:ensure_class(Name).
+    shared(Name, fun() -> beamtalk_class_registry:ensure_class(Name) end).
 
 %% `Foo respondsTo:`: the runtime resolves the name itself.
 responds(Name, Sel) ->
@@ -872,10 +877,12 @@ raised_not_found(Other) -> erlang:error(Other).
 
 %% Resolve: the class object (a pid in a tuple) a caller would hold.
 resolve(Name) ->
-    case beamtalk_class_registry:ensure_class(Name) of
-        undefined -> undefined;
-        Pid -> beamtalk_class_object:new(Name, Pid)
-    end.
+    shared(Name, fun() ->
+        case beamtalk_class_registry:ensure_class(Name) of
+            undefined -> undefined;
+            Pid -> beamtalk_class_object:new(Name, Pid)
+        end
+    end).
 
 %% Every reader of a class object reads BY NAME (BT-6432): it resolves the object's name
 %% with `ensure_class/1` and answers for whichever class holds the name now, so a killed
