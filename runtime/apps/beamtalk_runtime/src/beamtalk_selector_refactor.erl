@@ -110,6 +110,11 @@ Raises a structured `#beamtalk_error{}` for the absent-selector (bare form
 only)/invalid-new-selector/collision/shape-mismatch refusals and for a `rewrite_class_sites/4`
 failure; returns the receiver unchanged on success (unlike `classRenameTo/2`,
 a method rename never changes the class's own identity/pid).
+
+A class object stands for its class name (BT-6443). When no class holds the name
+(removed after a crash, or on purpose) this raises a structured `class_not_found`
+naming the class, never `noproc`, `absent` or a silent no-op. When a class holds the
+name now (a new one after a redefine) it acts on that class.
 """.
 -spec classRenameSelector(beamtalk_class_object:t(), atom(), atom()) -> beamtalk_class_object:t().
 classRenameSelector(Self, OldSelector, NewSelector) when
@@ -180,12 +185,11 @@ classRenameSelectorIfAbsent(Self, OldSelector, NewSelector, AbsentBlock) when
     beamtalk_class_object:t(), atom(), atom(), atom(), beamtalk_refactor_support:author()
 ) -> renamed | absent.
 rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
-    ok = beamtalk_refactor_support:refuse_in_own_class_process(
-        beamtalk_class_object:pid(Self), Sent
-    ),
+    {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
+    ok = beamtalk_refactor_support:refuse_in_own_class_process(ClassPid, Sent),
     ok = beamtalk_refactor_support:require_method_capability(
         'renameSelector:to:',
-        beamtalk_object_class_read:class_name_safe(beamtalk_class_object:pid(Self)),
+        beamtalk_object_class_read:class_name_safe(ClassPid),
         OldSelector
     ),
     %% A runtime class-method fun has no source to rewrite, so rename sees
@@ -194,7 +198,6 @@ rename_selector(Self, OldSelector, NewSelector, Sent, Author) ->
         false ->
             absent;
         true ->
-            {Side, ClassPid} = beamtalk_class_refactor:removal_target(Self),
             ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
             ok = ensure_valid_new_selector(ClassName, NewSelector, Sent),
             %% The LSP's order (`plan_selector_rename`): an ancestor defining
@@ -317,8 +320,7 @@ ensure_rename_selector_collision_free(Self, NewSelector) ->
     beamtalk_refactor_support:raise_if_colliding(
         beamtalk_behaviour_intrinsics:classIncludesSelector(Self, NewSelector),
         fun() ->
-            ClassPid = beamtalk_class_object:pid(Self),
-            ClassName = beamtalk_object_class_read:class_name_safe(ClassPid),
+            ClassName = beamtalk_class_object:name(Self),
             beamtalk_refactor_support:rename_collision_error(selector, ClassName, NewSelector)
         end
     ).

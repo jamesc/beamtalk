@@ -1,0 +1,590 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_property_tests).
+
+%%% **DDD Context:** Runtime (BUnit property engine, ADR 0163)
+
+-moduledoc """
+EUnit tests for beamtalk_property, the ADR 0163 property engine (BT-6450).
+
+- The guard test (`guard_*`): the first values for fixed seeds, pinned. A change
+  to the PRNG, the seed derivation or a generator's choices fails here first. It
+  runs on every OTP of the support window (`otp-window.yml`).
+- Determinism: the same seed and options give the same result; a replay of a
+  recorded sequence gives the same value.
+- The choice source: replay past the end answers 0, so each generator's
+  simplest value is its value at choice 0; an out-of-bound choice is invalid,
+  except for `integer/0`'s magnitude, which clamps.
+- The shrinker: the same-failure rule, the budget, and the ten shrink targets
+  of the phase 0 evidence (`docs/ADR/0163-property-tests-evidence.md`), which
+  must reach their pre-registered value or be within one shrink step of it.
+- The replay token: round trip, the ADR's example, and malformed tokens.
+- The engine uses no `rand` and no process dictionary.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
+
+-define(P, beamtalk_property).
+
+%%% ============================================================================
+%%% Guard test: pinned values for fixed seeds
+%%% ============================================================================
+
+%% SplitMix64 from state 0: the published reference outputs.
+guard_splitmix64_reference_test() ->
+    ?assertEqual(
+        [16#E220A8397B1DCDAF, 16#6E789E6AA1B965F4, 16#06C45D188009454F],
+        splitmix(0, 3)
+    ),
+    ?assertEqual(
+        [13679457532755275413, 2949826092126892291, 5139283748462763858],
+        splitmix(42, 3)
+    ).
+
+guard_case_seed_test() ->
+    ?assertEqual(
+        401854467179553487,
+        ?P:case_seed(0, <<"HPACKPropertyTest">>, <<"testTablesStayInStep">>, 1, 1)
+    ),
+    ?assertEqual(
+        8087287805149190876,
+        ?P:case_seed(0, <<"HPACKPropertyTest">>, <<"testTablesStayInStep">>, 1, 2)
+    ),
+    ?assertEqual(2655469522526245118, ?P:case_seed(7, <<"T">>, <<"t">>, 2, 3)),
+    %% Atoms name the same property as their UTF-8 binaries.
+    ?assertEqual(
+        ?P:case_seed(0, <<"HPACKPropertyTest">>, <<"testTablesStayInStep">>, 1, 1),
+        ?P:case_seed(0, 'HPACKPropertyTest', testTablesStayInStep, 1, 1)
+    ).
+
+guard_bounded_test() ->
+    ?assertEqual([5, 1, 0, 5, 3, 2, 3, 3], bounded(6, 1, 8)),
+    %% A bound above 2^64 draws two words per attempt.
+    ?assertEqual(
+        [3306028831865606054, 8731885537248441262, 5877680365737561287],
+        bounded((1 bsl 64) + 1, 1, 3)
+    ).
+
+guard_generated_values_test() ->
+    ?assertEqual(
+        [76, 95, 1772, -57, 64862, 13683797636170401885, -106, -25645, 40, -8],
+        ?P:sample(?P:integer(), 10, 0)
+    ),
+    ?assertEqual(
+        [[0, -4, 0, 2], [-1, -3], [5, -3, 2], [0, -1, -4, 0], [], [4, 0]],
+        ?P:sample(?P:list_of(?P:integer_range(-5, 5), 0, 4), 6, 1)
+    ),
+    ?assertEqual(
+        [{false, c, x}, {false, c, x}, {true, c, x}, {true, a, 224}, {false, b, x}],
+        ?P:sample(
+            ?P:tuple([?P:boolean(), ?P:elements([a, b, c]), ?P:one_of([?P:byte(), ?P:constant(x)])]),
+            5,
+            2
+        )
+    ).
+
+splitmix(S, N) ->
+    {Xs, _} = lists:mapfoldl(fun(_, S0) -> ?P:splitmix64(S0) end, S, lists:seq(1, N)),
+    Xs.
+
+bounded(Bound, S, N) ->
+    {Xs, _} = lists:mapfoldl(fun(_, S0) -> ?P:bounded(Bound, S0) end, S, lists:seq(1, N)),
+    Xs.
+
+%%% ============================================================================
+%%% The PRNG and seeds
+%%% ============================================================================
+
+bounded_in_range_test() ->
+    Xs = bounded(7, 99, 2000),
+    ?assert(lists:all(fun(X) -> X >= 0 andalso X < 7 end, Xs)),
+    ?assertEqual(lists:seq(0, 6), lists:usort(Xs)),
+    ?assertEqual([0, 0, 0], bounded(1, 5, 3)).
+
+case_seed_depends_on_every_part_test() ->
+    Base = ?P:case_seed(0, <<"C">>, <<"s">>, 1, 1),
+    Variants = [
+        ?P:case_seed(1, <<"C">>, <<"s">>, 1, 1),
+        ?P:case_seed(0, <<"D">>, <<"s">>, 1, 1),
+        ?P:case_seed(0, <<"C">>, <<"t">>, 1, 1),
+        ?P:case_seed(0, <<"C">>, <<"s">>, 2, 1),
+        ?P:case_seed(0, <<"C">>, <<"s">>, 1, 2),
+        %% The zero byte after each name keeps "Cs"/"" apart from "C"/"s".
+        ?P:case_seed(0, <<"Cs">>, <<>>, 1, 1)
+    ],
+    ?assertEqual(length(Variants) + 1, length(lists:usort([Base | Variants]))).
+
+%%% ============================================================================
+%%% Determinism
+%%% ============================================================================
+
+check_is_deterministic_test() ->
+    G = ?P:list_of(?P:integer(), 0, 10),
+    Check = fun(L) -> lists:sum(L) < 1000 end,
+    Opts = #{name => {<<"Det">>, <<"testSum">>, 1}},
+    R1 = without_ms(?P:check(G, Check, Opts)),
+    R2 = without_ms(?P:check(G, Check, Opts)),
+    ?assertMatch(#{result := failed}, R1),
+    ?assertEqual(R1, R2).
+
+passing_check_is_deterministic_test() ->
+    G = ?P:integer_range(0, 9),
+    Seen = fun() ->
+        Self = self(),
+        Ref = make_ref(),
+        Check = fun(X) ->
+            Self ! {Ref, X},
+            true
+        end,
+        #{result := passed, cases := 100} = ?P:check(G, Check, #{}),
+        collect(Ref, [])
+    end,
+    ?assertEqual(Seen(), Seen()).
+
+base_seed_changes_cases_test() ->
+    G = ?P:integer(),
+    Values = fun(Base) ->
+        [V || I <- lists:seq(1, 20), {ok, V, _} <- [gen_case(G, Base, I)]]
+    end,
+    ?assertEqual(Values(0), Values(0)),
+    ?assertNotEqual(Values(0), Values(1)).
+
+replay_reproduces_value_test() ->
+    G = ?P:tuple([
+        ?P:list_of(?P:integer(), 0, 5), ?P:one_of([?P:boolean(), ?P:integer_range(-3, 3)])
+    ]),
+    lists:foreach(
+        fun(I) ->
+            {ok, V, Src} = gen_case(G, 0, I),
+            Choices = ?P:source_choices(Src),
+            {ok, V2, Src2} = ?P:generate(G, ?P:replay_source(Choices)),
+            ?assertEqual(V, V2),
+            ?assertEqual(Choices, ?P:source_choices(Src2))
+        end,
+        lists:seq(1, 50)
+    ).
+
+gen_case(G, Base, I) ->
+    ?P:generate(G, ?P:fresh_source(?P:case_seed(Base, <<"C">>, <<"s">>, 1, I))).
+
+collect(Ref, Acc) ->
+    receive
+        {Ref, X} -> collect(Ref, [X | Acc])
+    after 0 -> lists:reverse(Acc)
+    end.
+
+without_ms(#{shrink := S} = R) -> R#{shrink := maps:remove(ms, S)};
+without_ms(R) -> R.
+
+%%% ============================================================================
+%%% The choice source and the interpreter
+%%% ============================================================================
+
+simplest_at_choice_zero_test_() ->
+    Cases = [
+        {?P:integer(), 0},
+        {?P:integer_range(3, 9), 3},
+        {?P:integer_range(-9, -3), -3},
+        {?P:integer_range(-5, 5), 0},
+        {?P:boolean(), false},
+        {?P:byte(), 0},
+        {?P:constant(k), k},
+        {?P:elements([a, b]), a},
+        {?P:elements({a, b}), a},
+        {?P:one_of([?P:integer_range(4, 5), ?P:boolean()]), 4},
+        {?P:list_of(?P:integer(), 0, 5), []},
+        {?P:list_of(?P:integer_range(1, 2), 2, 5), [1, 1]},
+        {?P:tuple([?P:boolean(), ?P:integer()]), {false, 0}},
+        {?P:map(?P:integer_range(1, 3), fun(X) -> X * 10 end), 10},
+        {?P:bind(?P:integer_range(2, 3), fun(N) -> ?P:list_of(?P:constant(N), N, N) end), [2, 2]},
+        {?P:filter(?P:integer_range(0, 9), fun(X) -> X < 5 end), 0}
+    ],
+    [?_assertMatch({ok, Want, _}, ?P:generate(G, ?P:replay_source([]))) || {G, Want} <- Cases].
+
+replay_past_end_answers_zero_test() ->
+    {ok, V, Src} = ?P:generate(?P:list_of(?P:integer_range(0, 9), 0, 5), ?P:replay_source([1, 7])),
+    ?assertEqual([7], V),
+    ?assertEqual([1, 7, 0], ?P:source_choices(Src)).
+
+integer_magnitude_then_sign_test() ->
+    %% Size class 0 (up to 2^7), magnitude 5, sign 1 (negative).
+    ?assertMatch({ok, -5, _}, ?P:generate(?P:integer(), ?P:replay_source([0, 5, 1]))),
+    ?assertMatch({ok, 5, _}, ?P:generate(?P:integer(), ?P:replay_source([0, 5, 0]))),
+    %% Magnitude 0 draws no sign.
+    {ok, 0, Src} = ?P:generate(?P:integer(), ?P:replay_source([0, 0, 1])),
+    ?assertEqual([0, 0], ?P:source_choices(Src)).
+
+integer_magnitude_clamps_to_smaller_class_test() ->
+    %% Magnitude 1000 was drawn in a larger class; in class 0 it clamps to 128.
+    {ok, V, Src} = ?P:generate(?P:integer(), ?P:replay_source([0, 1000, 0])),
+    ?assertEqual(128, V),
+    ?assertEqual([0, 128, 0], ?P:source_choices(Src)).
+
+integer_range_signs_stay_in_range_test() ->
+    G = ?P:integer_range(-3, 10),
+    %% Magnitude 7 cannot be negative here, so no sign is drawn.
+    {ok, 7, Src} = ?P:generate(G, ?P:replay_source([7, 1])),
+    ?assertEqual([7], ?P:source_choices(Src)),
+    ?assertMatch({ok, -2, _}, ?P:generate(G, ?P:replay_source([2, 1]))),
+    Values = [V || I <- lists:seq(1, 300), {ok, V, _} <- [gen_case(G, 0, I)]],
+    ?assert(lists:all(fun(V) -> V >= -3 andalso V =< 10 end, Values)),
+    ?assertEqual(lists:seq(-3, 10), lists:usort(Values)).
+
+out_of_bound_choice_is_invalid_test() ->
+    ?assertMatch(
+        {discard, invalid_choice, _}, ?P:generate(?P:integer_range(0, 3), ?P:replay_source([4]))
+    ),
+    ?assertMatch(
+        {discard, invalid_choice, _}, ?P:generate(?P:elements([a, b]), ?P:replay_source([2]))
+    ).
+
+overrun_is_discarded_test() ->
+    G = ?P:list_of(?P:boolean(), 25000, 25000),
+    ?assertMatch({discard, overrun, _}, ?P:generate(G, ?P:fresh_source(1))).
+
+filter_discards_after_three_attempts_test() ->
+    G = ?P:filter(?P:integer_range(1, 9), fun(_) -> false end),
+    {discard, filter, Src} = ?P:generate(G, ?P:replay_source([])),
+    ?assertEqual([0, 0, 0], ?P:source_choices(Src)),
+    %% The second attempt draws afresh and is accepted.
+    ?assertMatch(
+        {ok, 4, _},
+        ?P:generate(
+            ?P:filter(?P:integer_range(1, 9), fun(X) -> X > 3 end), ?P:replay_source([0, 3])
+        )
+    ).
+
+spans_recorded_for_list_elements_test() ->
+    G = ?P:list_of(?P:integer_range(0, 9), 0, 5),
+    {ok, [3, 4], Src} = ?P:generate(G, ?P:replay_source([1, 3, 1, 4, 0])),
+    Spans = lists:sort(?P:source_spans(Src)),
+    %% Each element's span starts at its flag; each value has its own span;
+    %% the whole list has one.
+    ?assert(lists:member({0, 2}, Spans)),
+    ?assert(lists:member({2, 4}, Spans)),
+    ?assert(lists:member({1, 2}, Spans)),
+    ?assert(lists:member({0, 5}, Spans)).
+
+constructors_reject_bad_arguments_test() ->
+    ?assertError(function_clause, ?P:integer_range(5, 1)),
+    ?assertError(badarg, ?P:elements([])),
+    ?assertError(badarg, ?P:one_of({})),
+    ?assertError(function_clause, ?P:list_of(?P:boolean(), 3, 2)),
+    ?assertError(function_clause, ?P:map(?P:boolean(), not_a_fun)).
+
+%%% ============================================================================
+%%% Evaluation and the same-failure rule
+%%% ============================================================================
+
+evaluate_outcomes_test() ->
+    G = ?P:integer_range(0, 9),
+    Src = ?P:replay_source([4]),
+    ?assertMatch(
+        #{outcome := pass, value := 4, choices := [4]}, ?P:evaluate(G, fun(_) -> true end, Src)
+    ),
+    %% Any answer but false passes.
+    ?assertMatch(#{outcome := pass}, ?P:evaluate(G, fun(_) -> nil end, Src)),
+    ?assertMatch(
+        #{outcome := {fail, #{kind := false}}, value := 4}, ?P:evaluate(G, fun(_) -> false end, Src)
+    ),
+    ?assertMatch(
+        #{outcome := {discard, assume}}, ?P:evaluate(G, fun(X) -> ?P:assume(X > 5) end, Src)
+    ),
+    ?assertMatch(
+        #{outcome := {fail, #{kind := raised, error := {error, badarith}}}},
+        ?P:evaluate(G, fun(X) -> X / 0 end, Src)
+    ).
+
+evaluate_beamtalk_error_kind_test() ->
+    Raise = fun(_) -> beamtalk_error:raise(beamtalk_error:new(does_not_understand, 'Integer')) end,
+    #{outcome := {fail, F}} = ?P:evaluate(?P:boolean(), Raise, ?P:replay_source([])),
+    ?assertMatch(#{kind := raised, error := does_not_understand}, F),
+    %% The raising method is the caller of the raise, not the raise helper.
+    {Kind, Error, {M, _, _}} = ?P:signature(F),
+    ?assertEqual({raised, does_not_understand, ?MODULE}, {Kind, Error, M}).
+
+raise_in_generator_block_fails_with_choices_test() ->
+    G = ?P:map(?P:integer_range(0, 9), fun(X) -> 10 div (X - 3) end),
+    E = ?P:evaluate(G, fun(_) -> true end, ?P:replay_source([3])),
+    ?assertMatch(
+        #{outcome := {fail, #{kind := raised, error := {error, badarith}}}, choices := [3]}, E
+    ),
+    ?assertError(badarith, ?P:generate(G, ?P:replay_source([3]))).
+
+signature_distinguishes_raising_method_test() ->
+    F1 = #{kind => raised, error => x, where => {m, f, 1}},
+    F2 = #{kind => raised, error => x, where => {m, g, 1}},
+    F3 = #{kind => raised, error => y, where => {m, f, 1}},
+    F4 = #{kind => false, error => false, where => undefined},
+    ?assertEqual(4, length(lists:usort([?P:signature(F) || F <- [F1, F2, F3, F4]]))).
+
+same_failure_rule_test() ->
+    %% Below 50 the property fails a different way, so shrinking stops at 50
+    %% instead of following the other failure down to 10.
+    Check = fun
+        (X) when X >= 50 -> error(big);
+        (X) when X >= 10 -> error(small);
+        (_) -> true
+    end,
+    R = ?P:check(?P:integer_range(0, 1000), Check, #{name => {<<"Same">>, <<"testRule">>, 1}}),
+    #{result := failed, original := #{value := V0}, shrunk := #{value := V, outcome := {fail, F}}} =
+        R,
+    ?assert(V0 >= 50),
+    ?assertEqual(50, V),
+    ?assertMatch(#{error := {error, big}}, F).
+
+%%% ============================================================================
+%%% check/3: options, events, budget, discards
+%%% ============================================================================
+
+check_passes_test() ->
+    R = ?P:check(?P:integer(), fun is_integer/1, #{cases => 30}),
+    ?assertMatch(#{result := passed, cases := 30, attempts := 30, discards := #{}}, R).
+
+discard_limit_gives_up_test() ->
+    R = ?P:check(?P:filter(?P:integer(), fun(_) -> false end), fun(_) -> true end, #{}),
+    ?assertMatch(#{result := gave_up, cases := 0, attempts := 50, discards := #{filter := 50}}, R),
+    R2 = ?P:check(?P:integer(), fun(_) -> ?P:assume(false) end, #{}),
+    ?assertMatch(#{result := gave_up, discards := #{assume := 50}}, R2).
+
+discards_do_not_count_as_cases_test() ->
+    G = ?P:integer_range(0, 9),
+    R = ?P:check(G, fun(X) -> ?P:assume(X =/= 0) end, #{cases => 40}),
+    #{result := passed, cases := 40, attempts := Attempts, discards := #{assume := D}} = R,
+    ?assertEqual(40 + D, Attempts).
+
+events_test() ->
+    Self = self(),
+    Ref = make_ref(),
+    OnEvent = fun(E) -> Self ! {Ref, element(1, E)} end,
+    #{result := failed, failing_case := I, shrink := #{steps := Steps}} =
+        ?P:check(?P:integer_range(0, 100), fun(X) -> X < 5 end, #{on_event => OnEvent}),
+    Events = collect(Ref, []),
+    ?assertEqual(I, length([e || case_start <- Events])),
+    ?assertEqual(1, length([e || failed <- Events])),
+    ?assertEqual(Steps, length([e || shrunk <- Events])),
+    ?assert(Steps > 0).
+
+custom_evaluator_test() ->
+    Self = self(),
+    Ref = make_ref(),
+    Eval = fun(G, C, Src) ->
+        Self ! {Ref, eval},
+        ?P:evaluate(G, C, Src)
+    end,
+    #{result := failed, failing_case := I, shrink := #{evaluations := N}} =
+        ?P:check(?P:integer_range(0, 100), fun(X) -> X < 5 end, #{evaluate => Eval}),
+    ?assertEqual(I + N, length(collect(Ref, []))).
+
+evaluation_budget_test() ->
+    G = ?P:list_of(?P:integer_range(0, 1000), 0, 10),
+    R = ?P:check(G, fun(L) -> lists:sum(L) =< 100 end, #{max_evaluations => 3}),
+    ?assertMatch(#{result := failed, shrink := #{evaluations := 3, stopped := limit}}, R),
+    %% The smallest value found so far still fails.
+    #{shrunk := #{outcome := {fail, _}, value := V}} = R,
+    ?assert(lists:sum(V) > 100).
+
+deadline_stops_shrinking_test() ->
+    Past = erlang:monotonic_time(millisecond),
+    R = ?P:check(?P:integer_range(0, 1000), fun(X) -> X < 5 end, #{deadline => Past}),
+    ?assertMatch(
+        #{result := failed, shrink := #{evaluations := 0, steps := 0, stopped := limit}}, R
+    ),
+    #{original := O, shrunk := S} = R,
+    ?assertEqual(O, S).
+
+shrinking_reaches_fixpoint_test() ->
+    R = ?P:check(?P:integer_range(0, 1000), fun(X) -> X < 5 end, #{}),
+    ?assertMatch(#{shrunk := #{value := 5}, shrink := #{stopped := fixpoint}}, R).
+
+shortlex_test() ->
+    ?assert(?P:shortlex_lt([9], [0, 0])),
+    ?assert(?P:shortlex_lt([0, 1], [1, 0])),
+    ?assertNot(?P:shortlex_lt([1, 0], [1, 0])),
+    ?assertNot(?P:shortlex_lt([0, 0, 0], [5, 5])).
+
+%%% ============================================================================
+%%% The phase 0 shrink targets
+%%% ============================================================================
+%%
+%% The ten targets of docs/ADR/0163-property-tests-evidence.md, at base seed 0
+%% with spans (the default). ADR 0163's gate: each is found, and shrinks to
+%% its pre-registered value or within one shrink step of it. "One shrink step"
+%% is one move of a pass the shrinker has, or of the three passes BT-6469 adds
+%% (reorder sibling spans, lower equal choices together, switch a `oneOf:`
+%% alternative); here the move is applied to the shrunk sequence and the
+%% result must fail with the pre-registered value.
+
+shrink_targets_test_() ->
+    [{atom_to_list(Name), fun() -> shrink_target(T) end} || {Name, _, _, _, _} = T <- targets()].
+
+shrink_target({Name, G, Check, Cases, Want}) ->
+    R = ?P:check(G, Check, #{name => {<<"ShrinkTargets">>, atom_to_binary(Name), 1}, cases => Cases}),
+    ?assertMatch(#{result := failed, shrink := #{stopped := fixpoint}}, R),
+    #{shrunk := #{value := Got, choices := Choices, spans := Spans}} = R,
+    case Got of
+        Want ->
+            ok;
+        _ ->
+            OneStep = [
+                Cand
+             || Cand <- one_step_moves(Choices, Spans),
+                #{outcome := {fail, _}, value := V} <- [?P:replay(G, Check, Cand)],
+                V =:= Want
+            ],
+            ?assertNotEqual({Name, Got, []}, {Name, Got, OneStep})
+    end.
+
+targets() ->
+    ActionHeader = action_header(),
+    [
+        {t1, ?P:list_of(?P:integer_range(0, 1000), 0, 10), fun(L) -> lists:sum(L) =< 100 end, 100, [
+                101
+            ]},
+        {t2, ?P:map(?P:list_of(?P:integer_range(0, 10), 0, 10), fun lists:sort/1),
+            fun(L) -> not adjacent_equal(L) end, 100, [0, 0]},
+        {t3, ?P:integer(), fun(X) -> X =< 100 end, 100, 101},
+        {t4, ?P:list_of(?P:integer(), 0, 10), fun(L) -> length(L) < 3 end, 100, [0, 0, 0]},
+        {t5,
+            ?P:bind(?P:integer_range(0, 10), fun(N) ->
+                ?P:map(?P:list_of(?P:integer_range(0, N), 0, 5), fun(L) -> {N, L} end)
+            end), fun({_, L}) -> lists:all(fun(X) -> X < 5 end, L) end, 100, {5, [5]}},
+        {t6, ?P:filter(?P:integer_range(0, 1000), fun(X) -> X rem 2 =:= 0 end),
+            fun(X) -> X < 50 end, 100, 50},
+        {t7,
+            ?P:one_of([
+                ?P:integer_range(0, 100),
+                ?P:map(?P:list_of(?P:integer_range(0, 9), 0, 20), fun length/1)
+            ]), fun(X) -> X < 5 end, 100, 5},
+        {t8, ?P:tuple([?P:integer_range(0, 100), ?P:integer_range(0, 100)]),
+            fun({X, Y}) -> X + Y < 10 end, 100, {0, 10}},
+        {t9, ?P:list_of(?P:integer_range(0, 1000), 0, 10), fun(L) -> length(lists:usort(L)) < 2 end,
+            100, [0, 1]},
+        {t10, ?P:list_of(ActionHeader, 0, 6),
+            fun(L) ->
+                not lists:any(fun({_, _, V}) -> binary:match(V, <<255>>) =/= nomatch end, L)
+            end,
+            1000, [
+                {store, <<":method">>, <<255>>}
+            ]}
+    ].
+
+%% hpack's `actionHeader` from the phase 0 evidence.
+action_header() ->
+    Bytes = fun(Lo, Hi, Max) ->
+        ?P:map(?P:list_of(?P:integer_range(Lo, Hi), 0, Max), fun list_to_binary/1)
+    end,
+    Name = ?P:one_of([
+        ?P:elements([<<":method">>, <<":path">>, <<"content-type">>, <<"x-a">>]), Bytes(32, 126, 12)
+    ]),
+    ?P:tuple([?P:elements([store, store_name, no_store, never_store]), Name, Bytes(0, 255, 16)]).
+
+adjacent_equal([A, A | _]) -> true;
+adjacent_equal([_ | T]) -> adjacent_equal(T);
+adjacent_equal(_) -> false.
+
+%% The moves of the three follow-up passes (BT-6469), as single edits.
+one_step_moves(Choices, Spans) ->
+    lower_equal_together(Choices) ++ swap_adjacent_spans(Choices, Spans).
+
+%% Lower every copy of a repeated non-zero choice to the same smaller value.
+lower_equal_together(Choices) ->
+    Repeated = lists:usort([C || C <- Choices, C > 0, length([D || D <- Choices, D =:= C]) >= 2]),
+    [
+        [
+            case D of
+                C -> W;
+                _ -> D
+            end
+         || D <- Choices
+        ]
+     || C <- Repeated, W <- lists:seq(0, C - 1)
+    ].
+
+%% Swap two adjacent sibling spans.
+swap_adjacent_spans(Choices, Spans) ->
+    [
+        lists:sublist(Choices, S1) ++
+            lists:sublist(Choices, S2 + 1, E2 - S2) ++
+            lists:sublist(Choices, S1 + 1, E1 - S1) ++
+            lists:nthtail(E2, Choices)
+     || {S1, E1} <- Spans, {S2, E2} <- Spans, E1 =:= S2, E2 =< length(Choices)
+    ].
+
+%%% ============================================================================
+%%% The replay token
+%%% ============================================================================
+
+token_round_trip_test() ->
+    Name = {<<"HPACKPropertyTest">>, <<"testTablesStayInStep">>, 1},
+    lists:foreach(
+        fun(Choices) ->
+            Token = ?P:encode_token(Name, Choices),
+            ?assertEqual({ok, Name, Choices}, ?P:decode_token(Token))
+        end,
+        [
+            [],
+            [0],
+            [127],
+            [128],
+            [300, 0, 5],
+            [1 bsl 64, (1 bsl 64) + 1, 16#FFFFFFFFFFFFFFFF],
+            lists:seq(0, 600)
+        ]
+    ).
+
+token_format_test() ->
+    Name = {<<"HPACKPropertyTest">>, <<"testTablesStayInStep">>, 1},
+    %% The ADR's example token.
+    Token = <<"HPACKPropertyTest>>testTablesStayInStep#1=p1.AwEAAgEC">>,
+    ?assertEqual(Token, ?P:encode_token(Name, [3, 1, 0, 2, 1, 2])),
+    ?assertEqual({ok, Name, [3, 1, 0, 2, 1, 2]}, ?P:decode_token(Token)),
+    ?assertEqual(<<"C>>s#2=p1.">>, ?P:encode_token({'C', s, 2}, [])),
+    %% Keyword selectors carry colons.
+    ?assertEqual({ok, {<<"C">>, <<"at:put:">>, 3}, [1]}, ?P:decode_token(<<"C>>at:put:#3=p1.AQ">>)).
+
+token_rejects_malformed_test() ->
+    ?assertEqual({error, malformed}, ?P:decode_token(<<"no separator">>)),
+    ?assertEqual({error, malformed}, ?P:decode_token(<<"C>>s=p1.AQ">>)),
+    ?assertEqual({error, malformed}, ?P:decode_token(<<"Cs#1=p1.AQ">>)),
+    ?assertEqual({error, malformed}, ?P:decode_token(<<"C>>s#0=p1.AQ">>)),
+    ?assertEqual({error, malformed}, ?P:decode_token(<<"C>>s#x=p1.AQ">>)),
+    ?assertEqual({error, malformed}, ?P:decode_token(not_a_binary)),
+    ?assertEqual({error, {unknown_version, <<"p2">>}}, ?P:decode_token(<<"C>>s#1=p2.AQ">>)),
+    %% A varint whose continuation bit runs off the end.
+    ?assertEqual({error, bad_payload}, ?P:decode_token(<<"C>>s#1=p1.gA">>)),
+    ?assertEqual({error, bad_payload}, ?P:decode_token(<<"C>>s#1=p1.!!">>)).
+
+failure_token_replays_shrunk_case_test() ->
+    G = ?P:list_of(?P:integer_range(0, 1000), 0, 10),
+    Check = fun(L) -> lists:sum(L) =< 100 end,
+    Name = {<<"Tok">>, <<"testSum">>, 2},
+    #{result := failed, token := Token, shrunk := #{value := V}} = ?P:check(G, Check, #{
+        name => Name
+    }),
+    {ok, Name, Choices} = ?P:decode_token(Token),
+    ?assertMatch(#{outcome := {fail, _}, value := V}, ?P:replay(G, Check, Choices)).
+
+%%% ============================================================================
+%%% No rand, no process dictionary
+%%% ============================================================================
+
+no_rand_and_no_process_dictionary_test() ->
+    {ok, {_, [{imports, Imports}]}} = beam_lib:chunks(beam_file(), [imports]),
+    Forbidden = [
+        MFA
+     || {M, F, _} = MFA <- Imports,
+        M =:= rand orelse M =:= random orelse
+            (M =:= erlang andalso lists:member(F, [put, get, erase, get_keys]))
+    ],
+    ?assertEqual([], Forbidden).
+
+%% The module's .beam on the code path (`code:which/1` answers
+%% `cover_compiled` under cover).
+beam_file() ->
+    case code:which(?P) of
+        Path when is_list(Path) -> Path;
+        _ -> code:where_is_file(atom_to_list(?P) ++ ".beam")
+    end.

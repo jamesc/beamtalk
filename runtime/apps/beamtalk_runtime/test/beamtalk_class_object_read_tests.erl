@@ -20,6 +20,7 @@ index, the state that used to exit `noproc`.
 
 -include("beamtalk.hrl").
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -define(NAME, 'BT6432ReadClass').
 -define(PARENT, 'BT6432ReadParent').
@@ -32,7 +33,11 @@ class_object_read_test_() ->
         {"removed and redefined answers the new class", fun removed_and_redefined/0},
         {"a removed ancestor ends the walk", fun ancestor_removed/0},
         {"a live class answers its own selectors", fun live/0},
-        {"a metaclass object answers by name too", fun metaclass_removed/0}
+        {"a metaclass object answers by name too", fun metaclass_removed/0},
+        {"edits on a crashed-and-removed class raise class_not_found",
+            fun edit_crashed_and_removed/0},
+        {"edits on a deliberately removed class raise class_not_found", fun edit_removed/0},
+        {"edits on a removed-and-redefined class act on the new class", fun edit_redefined/0}
     ]}.
 
 setup() ->
@@ -101,6 +106,51 @@ ancestor_removed() ->
     remove(?PARENT),
     ?assertEqual([beta], lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj))),
     clear().
+
+%% BT-6443: `removeSelector:` and `renameSelector:to:` are edits. With no class holding the
+%% name they raise a structured `class_not_found` naming it, not `noproc`.
+edit_crashed_and_removed() ->
+    Obj = fresh([alpha]),
+    crash_until_gone(Obj),
+    assert_edits_raise_class_not_found(Obj),
+    assert_edits_raise_class_not_found(beamtalk_class_object:to_meta(Obj)),
+    clear().
+
+edit_removed() ->
+    Obj = fresh([alpha]),
+    remove(),
+    assert_edits_raise_class_not_found(Obj),
+    assert_edits_raise_class_not_found(beamtalk_class_object:to_meta(Obj)),
+    clear().
+
+%% The new class has `gamma` only: an edit looks in its table (`alpha` is
+%% `selector_not_found` on it), and `renameSelector:` of its own selector gets past the
+%% class lookup to the method checks (the new name is refused as already defined).
+edit_redefined() ->
+    Obj = fresh([alpha]),
+    remove(),
+    define([gamma, delta]),
+    ?assertBtError(
+        selector_not_found,
+        beamtalk_class_refactor:classRemoveSelector(Obj, alpha, {<<"t">>, human})
+    ),
+    ?assertBtError(
+        selector_already_exists,
+        beamtalk_selector_refactor:classRenameSelector(Obj, gamma, delta, {<<"t">>, human})
+    ),
+    clear().
+
+assert_edits_raise_class_not_found(Obj) ->
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_class_refactor:classRemoveSelector(Obj, alpha, {<<"t">>, human})
+    ),
+    ?assertBtError(
+        class_not_found,
+        ?NAME,
+        beamtalk_selector_refactor:classRenameSelector(Obj, alpha, beta, {<<"t">>, human})
+    ).
 
 assert_empty(Obj) ->
     ?assertEqual([], beamtalk_behaviour_intrinsics:classMethods(Obj)),
