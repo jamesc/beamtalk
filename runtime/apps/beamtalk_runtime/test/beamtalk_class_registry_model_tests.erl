@@ -227,6 +227,35 @@ remove_clears_the_history_of_a_down_class_test_() ->
         ?assertEqual(ok, recover(Name))
     end).
 
+%% BT-6481: a class killed and redefined around a killed define still spends its whole
+%% restart budget and ends down. The shrunk sequence the BT-6437 soak found: `exhaust` timed
+%% out because a restart killed in `init/1` left the class neither restarted nor down.
+exhaust_after_kill_remove_and_killed_defines_test_() ->
+    recovery_window_case(fun() ->
+        ok = kill('BT0162RegB'),
+        ok = remove('BT0162RegB'),
+        ?assertEqual({error, start, killed}, define_killed('BT0162RegA', [alpha])),
+        ok = define('BT0162RegB', [alpha, beta, gamma]),
+        ?assertEqual({error, start, killed}, define_killed('BT0162RegC', [alpha])),
+        ?assertEqual(ok, exhaust('BT0162RegB')),
+        ?assertEqual(down, recover('BT0162RegB'))
+    end).
+
+%% BT-6481: a killed define of a class that two kills have restarted only updates it. The
+%% shrunk sequence of seed `1797,689626,130531264` (the BT-6441 soak), which failed on main
+%% before the monitor kept one restart budget and retried restarts killed in `init/1`.
+killed_define_after_two_kills_test_() ->
+    recovery_window_case(fun() ->
+        ok = define('BT0162RegB', [alpha, beta, gamma]),
+        ok = kill('BT0162RegB'),
+        ok = kill('BT0162RegB'),
+        ?assertEqual(ok, define_killed('BT0162RegB', [alpha, beta, gamma])),
+        ?assertEqual(ok, recover('BT0162RegB'))
+    end).
+
+recovery_window_case(Fun) ->
+    {setup, fun() -> setup(recovery_window) end, fun teardown/1, fun() -> around_case(Fun) end}.
+
 down_case(Fun) ->
     {setup, fun() -> setup(settled) end, fun teardown/1, fun() -> around_case(Fun) end}.
 
