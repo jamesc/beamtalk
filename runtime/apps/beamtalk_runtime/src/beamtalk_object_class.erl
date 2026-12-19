@@ -29,6 +29,7 @@ and are enumerated through the owner of their metadata row
 %% API
 -export([
     start/2,
+    restart/2,
     start_link/1,
     start_link/2,
     new/1,
@@ -153,7 +154,7 @@ before any class registers.
 An `{error, _}` answer leaves no class behind (BT-6433). The process registers
 its name before `init/1` publishes its metadata row, so a start that dies in
 between (`{error, killed}`) can leave a published row that nothing watches. A
-failed start removes that row before it answers, so an error always means the
+failed start removes the row its own process published before it answers, so an error always means the
 class does not exist, never a half-started class that the monitor does not
 watch. `{error, {already_started, _}}` is the exception: the class that is
 running is not this call's and is left alone.
@@ -164,12 +165,24 @@ start(ClassName, ClassInfo) ->
     %% `module_abi` before any process is started (see
     %% `beamtalk_module_abi:check_class_info_abi/2`).
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok -> do_start(ClassName, ClassInfo);
+        ok -> do_start(ClassName, ClassInfo, true);
         {error, _} = Refused -> Refused
     end.
 
--spec do_start(class_name(), map()) -> {ok, pid()} | {error, term()}.
-do_start(ClassName, ClassInfo) ->
+-doc """
+`start/2` for a crash restart (`beamtalk_class_registry:restart_class/1`): a failed
+start leaves the dead incarnation's row where it is, so `ensure_class/1` recovers the
+class later (the monitor's "failed restart leaves the class dead"). `start/2` removes it.
+""".
+-spec restart(class_name(), map()) -> {ok, pid()} | {error, term()}.
+restart(ClassName, ClassInfo) ->
+    case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
+        ok -> do_start(ClassName, ClassInfo, false);
+        {error, _} = Refused -> Refused
+    end.
+
+-spec do_start(class_name(), map(), boolean()) -> {ok, pid()} | {error, term()}.
+do_start(ClassName, ClassInfo, Cleanup) ->
     Result =
         case whereis(beamtalk_class_sup) of
             undefined ->
@@ -200,17 +213,18 @@ do_start(ClassName, ClassInfo) ->
         {error, {already_started, _}} = Started ->
             Started;
         {error, _} = Failed ->
-            %% BT-6433: the start died after publishing its row (or before): drop
-            %% the dead owner's row so the error answer means "no class". A class
-            %% that was restarted from its module in the meantime is a live class,
-            %% so the define wins and answers it.
+            %% BT-6433: the start died after publishing its row (or before): drop the
+            %% row, so the error answer means "no class". A class that registered under
+            %% the name meanwhile (a restart from its module) is live, and the caller
+            %% sees `already_started`, so a reload applies its ClassInfo with `update_class/2`.
             case
-                beamtalk_object_class_teardown:remove_dead_class_registration(
-                    ClassName, maps:get(module, ClassInfo, ClassName)
-                )
+                Cleanup andalso
+                    beamtalk_object_class_teardown:remove_dead_class_registration(
+                        ClassName, maps:get(module, ClassInfo, ClassName)
+                    )
             of
-                {alive, LivePid} -> {ok, LivePid};
-                ok -> Failed
+                {alive, LivePid} -> {error, {already_started, LivePid}};
+                _ -> Failed
             end;
         Other ->
             Other

@@ -1252,6 +1252,19 @@ start_or_update_killed_start_test_() ->
                     ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
                     ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name))
                 end}},
+        {"a killed crash restart keeps the row for lazy recovery",
+            {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
+                fun() ->
+                    Name = 'BT6433CrashedRestart',
+                    Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+                    {ok, Old} = beamtalk_object_class:start(Name, Info),
+                    ok = beamtalk_class_monitor:unwatch(Name),
+                    ok = beamtalk_test_proc:kill_and_wait(Old),
+                    kill_after_row(1),
+                    ?assertEqual({error, killed}, beamtalk_object_class:restart(Name, Info)),
+                    %% The restart's failure leaves a row (a dead owner), for `ensure_class/1`.
+                    ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_owner(Name))
+                end}},
         {"start/2 alone: the killed start removes the row it published",
             {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
                 fun() ->
@@ -1273,10 +1286,7 @@ kill_after_row(Kills) ->
         case counters:get(Counter, 1) < Kills of
             true ->
                 counters:add(Counter, 1, 1),
-                exit(self(), kill),
-                receive
-                after infinity -> ok
-                end;
+                exit(self(), kill);
             false ->
                 meck:passthrough([N, X])
         end
