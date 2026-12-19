@@ -1418,6 +1418,61 @@ start_or_update_updates_unacknowledged_first_start_test_() ->
         end
     end}.
 
+%% A first start whose starter dies inside the start still becomes visible (BT-6484): the
+%% class acknowledges itself once its `init/1` has returned (`handle_continue/2`), so the
+%% mark does not depend on the starter living to see `{ok, Pid}`. `ClassLoaded` goes out
+%% once, after the mark, whichever of the two set it.
+start_or_update_starter_death_still_acknowledges_test_() ->
+    {setup, fun setup/0, fun teardown/1, fun() ->
+        Name = 'BT6484StarterDies',
+        Test = self(),
+        ok = meck:new(beamtalk_class_publish, [passthrough]),
+        try
+            ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+                case N of
+                    Name ->
+                        Test ! {in_init, self()},
+                        receive
+                            release -> ok
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([N, X])
+            end),
+            Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+            {Starter, Ref} = spawn_monitor(fun() ->
+                beamtalk_class_builder:start_or_update(Name, Info)
+            end),
+            First =
+                receive
+                    {in_init, P} -> P
+                after 5000 -> erlang:error(no_first_start)
+                end,
+            exit(Starter, kill),
+            receive
+                {'DOWN', Ref, process, Starter, killed} -> ok
+            after 5000 -> erlang:error(starter_not_dead)
+            end,
+            ?assertEqual(undefined, beamtalk_class_registry:ensure_class(Name)),
+            First ! release,
+            ok = beamtalk_test_wait:until(fun() ->
+                beamtalk_class_registry:ensure_class(Name) =:= First
+            end),
+            %% The announcement follows the mark in `handle_continue/2`.
+            ok = beamtalk_test_wait:sync(First),
+            ?assertEqual(
+                1,
+                meck:num_calls(
+                    beamtalk_class_publish, announce_class_lifecycle, ['ClassLoaded', Name]
+                )
+            ),
+            teardown([Name])
+        after
+            meck:unload(beamtalk_class_publish)
+        end
+    end}.
+
 %% A first start that has not returned is not on any superclass chain (BT-6484). B is
 %% defined first, with C as its superclass; C's first start then waits inside `init/1`.
 %% Every walk up B's chain stops at C as at a missing class: the class-side send

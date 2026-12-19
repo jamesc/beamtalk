@@ -849,40 +849,45 @@ is_acknowledged(Name) ->
     field(Name, #class_metadata.acknowledged) =:= true.
 
 -doc """
-Mark the row of `Name` acknowledged when `Owner` still owns it (BT-6484). The starter
-of a first start calls this once `start/2` has had `{ok, Owner}` back; a writer that
-reached the class process (`beamtalk_object_class:update_class/2`) calls it too, since
-the class's `init/1` has then returned. One atomic `ets:select_replace/2` on the row's
-owner, so a row another process has published since is never marked. The mark is never
-cleared: a restart's row is born acknowledged (`publish/3`). Setting it invalidates the
-class's derived facts, as a row write does: the chain walks of dispatch skip an
-unacknowledged class, and their memoised verdicts must not outlive the flip.
+Mark the row of `Name` acknowledged when `Owner` still owns it and it is not yet
+acknowledged (BT-6484). Two callers race to it, and exactly one wins: the starter of a
+first start, once `start/2` has had `{ok, Owner}` back, and the class process itself,
+right after its `init/1` has returned (`handle_continue/2`), so a starter that dies
+inside the start cannot leave the class invisible. A writer that reached the class
+process (`beamtalk_object_class:update_class/2`) calls it too, since the class's
+`init/1` has then returned. One atomic `ets:select_replace/2` on the row's owner, so a
+row another process has published since is never marked. The mark is never cleared: a
+restart's row is born acknowledged (`publish/3`).
+
+Answers `acknowledged` to the one call that flipped the mark, and `unchanged` when the
+row was already acknowledged, has another owner or is gone; the winner announces the
+class (`beamtalk_object_class`). The flip invalidates the class's derived facts, as a
+row write does: the chain walks of dispatch skip an unacknowledged class, and their
+memoised verdicts must not outlive the flip.
 """.
--spec acknowledge(class_name(), pid()) -> ok.
+-spec acknowledge(class_name(), pid()) -> acknowledged | unchanged.
 acknowledge(Name, Owner) when is_pid(Owner) ->
     Size = record_info(size, class_metadata),
     Vars = [list_to_atom([$$ | integer_to_list(I)]) || I <- lists:seq(2, Size)],
     Fields = [class_metadata | Vars],
-    Head = setelement(
+    Bound = setelement(
         #class_metadata.owner,
         setelement(#class_metadata.name, list_to_tuple(Fields), Name),
         Owner
     ),
-    Body = setelement(
-        #class_metadata.acknowledged,
-        setelement(#class_metadata.owner, setelement(#class_metadata.name, Head, Name), Owner),
-        true
-    ),
+    Head = setelement(#class_metadata.acknowledged, Bound, false),
+    Body = setelement(#class_metadata.acknowledged, Bound, true),
     try ets:select_replace(?TABLE, [{Head, [], [{Body}]}]) of
         0 ->
-            ok;
+            unchanged;
         _ ->
             %% Visibility is a fact the derived cache and the static call keys are
             %% built from (the chain walks skip an unacknowledged class), so the flip
             %% invalidates like any row write.
-            invalidate_derived({class, Name})
+            invalidate_derived({class, Name}),
+            acknowledged
     catch
-        error:badarg -> ok
+        error:badarg -> unchanged
     end.
 
 -doc """
@@ -902,14 +907,16 @@ are loaded and who runs them": `beamtalk_class_registry:all_classes/0` and
 `loaded_class_entries/0` read it, so there is no separate membership list to
 keep in step with the row. A row whose owner crashed (its row is kept for
 recovery) is skipped by liveness, a cheap local `is_process_alive/1`, never a
-message.
+message. A first start not yet acknowledged (`acknowledge/2`) is skipped too: it is
+no class yet for any reader (BT-6484).
 """.
 -spec owners() -> [{class_name(), pid()}].
 owners() ->
     Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
         {1, class_metadata},
         {#class_metadata.name, '$1'},
-        {#class_metadata.owner, '$2'}
+        {#class_metadata.owner, '$2'},
+        {#class_metadata.acknowledged, true}
     ]),
     try ets:select(?TABLE, [{Head, [{is_pid, '$2'}], [{{'$1', '$2'}}]}]) of
         Rows -> [{Name, Pid} || {Name, Pid} <- Rows, node(Pid) =:= node(), is_process_alive(Pid)]

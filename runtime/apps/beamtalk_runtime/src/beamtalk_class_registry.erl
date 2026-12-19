@@ -107,7 +107,11 @@ Extracted from `beamtalk_object_class` for single-responsibility.
 %% Class Lookup
 %%====================================================================
 
--doc "Look up a class by name.".
+-doc """
+Look up a class's process by its registered name. This is the raw process lookup: it
+sees a first start from before `init/1` runs, which readers by name treat as no class
+until the start is acknowledged (BT-6484). Ask `ensure_class/1` whether a class exists.
+""".
 -spec whereis_class(class_name()) -> pid() | undefined.
 whereis_class(ClassName) ->
     RegName = registry_name(ClassName),
@@ -144,7 +148,8 @@ and spends a slot of the restart limit the first time it does; a class whose
 
 A class whose first start has not returned does not exist yet (BT-6484). A define
 (`beamtalk_object_class:start/2`) registers the name before `init/1` runs, but the
-class is acknowledged only once `start/2` has had `{ok, Pid}` back
+class is acknowledged only once its `init/1` has returned, by `start/2` when it has
+`{ok, Pid}` back or by the class process itself
 (`beamtalk_class_metadata:is_acknowledged/1`). Until then this answers `undefined`
 at once, without waiting: the define is not linearized yet, and the answer is that
 of a read before the define. A kill inside that `init/1`, which makes
