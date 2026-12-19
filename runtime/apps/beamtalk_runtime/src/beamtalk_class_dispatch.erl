@@ -118,6 +118,36 @@ Send a message to a class object synchronously (ADR 0013 Phase 1).
 Dispatches messages to the class gen_server, translating the Beamtalk
 message protocol ({Selector, Args}) to the class process message format.
 Unwraps {ok, Value} / {error, Error} results for seamless integration.
+
+## A class that is killed or removed during the send (BT-6472)
+
+A send that waits on the class process (`class_method_call/4`) answers the method's
+result or a structured `#beamtalk_error{}`, never the raw `gen_server:call` exit
+(`{killed | normal | shutdown, {gen_server, call, ...}}`) of a class that goes away
+under it. The class is named by the pid before the call, and when the call exits
+because that process ended:
+
+- **Removed** (a removal began or ended since the call started, or no class holds the
+  name any more): raises `class_not_found`. A removal is a removal even when the old
+  process is still being stopped.
+- **Killed** (the class still exists): a kill is not a removal (BT-6467), so the name is
+  resolved again with `beamtalk_class_registry:recover_class/1`, which waits for the
+  restart as `lookup` does, and the call is made once more on the new process. At the
+  restart limit it raises the class's down error (`beamtalk_class_restart_limit:limit_error/2`,
+  BT-6442). If the restarted class ends under the retried call too, it raises
+  `class_not_found`: there is one retry.
+
+**One retry, not exactly-once.** A reply is never retried, and the retry is the only one. An explicit
+`Timeout` bounds each attempt, so a send that is retried can wait up to twice that plus the restart. The call is
+repeated only when the exit says the class process ended before it answered, with
+`noproc` (never reached; `class_send_with_recovery/3` restarts and retries) or the `'DOWN'`
+of the very process called. A class killed while it runs the method is told apart from a
+class killed before it took the message by no signal the caller sees, so the method of a
+class killed mid-run may run again on the restarted class. The same holds for a method whose
+own exit is `normal`, `shutdown` or `killed` (the class process does not catch it, so it ends the
+process with that reason): the caller cannot tell it from an external one. A method that ended
+in any other error is never retried, and neither is an instantiation
+(`new`, `spawn`, ...: `instantiation_call/4`), which keeps its own route.
 """.
 -spec class_send(pid() | atom(), atom(), list()) -> term().
 class_send(ClassPid, Selector, Args) ->
@@ -128,7 +158,8 @@ class_send(ClassPid, Selector, Args) ->
 (BT-4556): when the send of a class method goes through the class gen_server
 (ADR 0142 declined to run it in the caller), `Timeout` replaces the default
 `class_method_call` timeout (`class_method_call_timeout/1`: 60 s, 5 min for
-test execution); `default` keeps it. A send that runs in the caller has no
+test execution); `default` keeps it. The bound is per attempt: a send that meets a kill or a removal and is
+retried (`class_send/3`) can wait up to twice `Timeout` plus the restart. A send that runs in the caller has no
 wait to bound, so `Timeout` does not apply to it; neither does it apply to the
 instantiation and supervisor-start selectors (`new`, `new:`, `spawn`,
 `spawnWith:`, `supervise`, ...), which keep their own routes.
@@ -1143,14 +1174,87 @@ class_method_call(ClassPid, Selector, Args, Timeout) ->
     %% the structured `timeout` error an actor send raises, not the raw
     %% `gen_server:call` exit. Only this call's own timeout is translated: the
     %% `[ClassPid | _]` match leaves any other exit unchanged.
-    Reply =
+    %% BT-6472: the class is named, and its removals counted, before the call: once the
+    %% process has gone its reverse-index row may be gone too.
+    Name = class_name_of(ClassPid),
+    Generation = removal_generation(Name),
+    {LivePid, Reply} =
         try
-            class_process_call(ClassPid, class_method_call, Selector, Args, Timeout)
+            {ClassPid, class_process_call(ClassPid, class_method_call, Selector, Args, Timeout)}
         catch
             exit:{timeout, {gen_server, call, [ClassPid | _]}} ->
-                raise_class_timeout(ClassPid, Selector, Timeout)
+                raise_class_timeout(ClassPid, Selector, Timeout);
+            exit:{Gone, {gen_server, call, [ClassPid | _]}} when
+                Gone =:= killed; Gone =:= normal; Gone =:= shutdown
+            ->
+                retry_after_class_exit(ClassPid, Name, Generation, Selector, Args, Timeout)
         end,
-    class_method_result(ClassPid, Selector, Args, Reply).
+    class_method_result(LivePid, Selector, Args, Reply).
+
+%% The name of the class the process holds, `undefined` when none (BT-6472).
+-spec class_name_of(pid()) -> class_name() | undefined.
+class_name_of(ClassPid) ->
+    case beamtalk_class_registry:class_name_for_pid(ClassPid) of
+        {ok, ClassName} -> ClassName;
+        not_found -> undefined
+    end.
+
+-spec removal_generation(class_name() | undefined) -> non_neg_integer().
+removal_generation(undefined) -> 0;
+removal_generation(ClassName) -> beamtalk_class_removal:generation(ClassName).
+
+-doc """
+The class process ended under a `class_method_call` (BT-6472; the rule is on
+`class_send/3`): raise `class_not_found` when the class was removed, else resolve the
+name again, which waits for a restart, and call the restarted process once. Answers the
+pid that replied with its reply.
+""".
+-spec retry_after_class_exit(
+    pid(), class_name() | undefined, non_neg_integer(), selector(), list(), timeout()
+) -> {pid(), term()}.
+retry_after_class_exit(_ClassPid, undefined, _Generation, Selector, _Args, _Timeout) ->
+    raise_class_gone(unknown, Selector);
+retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout) ->
+    ok = require_not_removed(ClassName, Generation, Selector),
+    case beamtalk_class_registry:recover_class(ClassName) of
+        {ok, NewPid} when NewPid =/= ClassPid ->
+            %% A removal can begin between the check and the resolve, and the resolve then
+            %% answers the process being stopped: check again.
+            ok = require_not_removed(ClassName, Generation, Selector),
+            try
+                {NewPid, class_process_call(NewPid, class_method_call, Selector, Args, Timeout)}
+            catch
+                exit:{timeout, {gen_server, call, [NewPid | _]}} ->
+                    raise_class_timeout(NewPid, Selector, Timeout);
+                exit:{Gone, {gen_server, call, [NewPid | _]}} when
+                    Gone =:= killed; Gone =:= normal; Gone =:= shutdown; Gone =:= noproc
+                ->
+                    ok = require_not_removed(ClassName, Generation, Selector),
+                    raise_class_gone(ClassName, Selector)
+            end;
+        {error, {restart_limit, _, _, _} = Limit} ->
+            beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector));
+        _NotRestarted ->
+            raise_class_gone(ClassName, Selector)
+    end.
+
+-spec require_not_removed(class_name(), non_neg_integer(), selector()) -> ok.
+require_not_removed(ClassName, Generation, Selector) ->
+    case beamtalk_class_removal:changed_since(ClassName, Generation) of
+        true -> raise_class_gone(ClassName, Selector);
+        false -> ok
+    end.
+
+-spec raise_class_gone(class_name() | unknown, selector()) -> no_return().
+raise_class_gone(ClassName, Selector) ->
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            class_not_found,
+            ClassName,
+            Selector,
+            <<"Class was removed or its process ended while the message was sent">>
+        )
+    ).
 
 -doc """
 The one `gen_server:call` that asks a class process to run a class method:
