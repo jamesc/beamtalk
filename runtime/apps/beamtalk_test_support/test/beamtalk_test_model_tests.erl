@@ -386,10 +386,11 @@ stale_read_passes_plain_proper_and_fails_real_time() ->
     {Timed, #{timing := Timing}} =
         beamtalk_test_model:run_parallel(?REG, Case, #{real_time => true}),
     ?assertEqual(no_real_time_order, Timed),
-    %% The write returned before the read was called: that order is in the record.
+    %% The write returned before the read was called: the stamps may tie on a coarse clock
+    %% (Windows), so they can only be ordered `=<`; the strict order is the sequence number.
     {1, 1, _, WriteReturn} = lists:keyfind(1, 1, Timing),
     {3, 2, ReadCall, _} = lists:keyfind(3, 1, Timing),
-    ?assert(WriteReturn < ReadCall).
+    ?assert(WriteReturn =< ReadCall).
 
 %% A coarse clock (Windows) gives the write's return and the read's call the same
 %% nanosecond stamp. The order is in the sequence numbers, so the stale read is still
