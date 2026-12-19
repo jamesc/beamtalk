@@ -625,16 +625,11 @@ restart_limit_test_() ->
             ),
             ?assert(is_process_alive(OldPid))
         end},
-        {"BT-6254: removeFromSystem reports the restart limit", fun() ->
+        {"BT-6480: removeFromSystem of a down class removes it and clears its history", fun() ->
             Name = spent_limit_class('Remove'),
-            ?assertBtErrorMessageContains(
-                class_not_found,
-                Name,
-                undefined,
-                <<"restart limit">>,
-                beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
-            ),
-            ?assertMatch({ok, _}, beamtalk_class_metadata:lookup_module(Name))
+            ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
+            ?assertEqual(not_found, beamtalk_class_metadata:lookup_module(Name)),
+            ?assertEqual(ok, beamtalk_class_restart_limit:check(Name))
         end},
         {"the window slides: an attempt is allowed again once it has passed", fun() ->
             ok = application:set_env(

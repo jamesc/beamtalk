@@ -265,6 +265,16 @@ the calls would have answered, so the define wins (BT-6430, BT-6433):
 * `update_class/2` answers that a module-less class is gone
   (`{class_unavailable, Name, {no_module_for_class | module_less_class_removed, Name}}`)
   because the class was killed or removed in between: the same retry.
+* `update_class/2` answers `{class_unavailable, Name, {class_being_removed, Name}}`
+  because a removal of the class is in flight (BT-6444): the call waits for that
+  removal to finish (`beamtalk_class_removal:await/2`, woken by the removal, no polling,
+  at most `class_removal_wait_ms` of the `beamtalk_runtime` application, 5000 by
+  default), then retries `start/2` once, so the race looks like remove-then-define.
+  If the removal is still running at the deadline, the answer is
+  `{error, update_class, {class_unavailable, Name, {removal_stuck, Name}}}` and
+  nothing was changed.
+* `update_class/2` restarts a crashed class and that restart is killed
+  (`{class_unavailable, Name, killed}`): the same retry.
 * `start/2` answers `{error, killed}` because the class was killed during its
   `init/1`: `start/2` is retried once, so the kill behaves as kill-then-define.
 
@@ -273,7 +283,9 @@ revived by a define, with a fresh restart budget (BT-6471): a define is a
 deliberate act, like a fresh start, so its restart history is cleared and the
 next kill is restarted as for any new class. `update_class/2` of a down class
 is not a define: it keeps its `class_unavailable` answer with the restart-limit
-reason. Removing a class clears its history the same way (BT-6470).
+reason. Removing a class clears its history the same way (BT-6470), and so does
+`removeFromSystem` of a down class (BT-6480). The fresh budget is granted only
+after `start/2` has succeeded, so a refused define leaves the class down.
 
 The retry is not repeated. Its own answer is returned, as `{error, start, _}`
 or `{error, update_class, _}`. An `{error, start, _}` leaves no class behind
@@ -308,7 +320,29 @@ grant_fresh_budget(false) ->
 class_gone({class_not_found, _}) -> true;
 class_gone({class_unavailable, _, {no_module_for_class, _}}) -> true;
 class_gone({class_unavailable, _, {module_less_class_removed, _}}) -> true;
+%% `update_class/2` restarted the crashed class itself and that restart was killed.
+class_gone({class_unavailable, _, killed}) -> true;
 class_gone(_) -> false.
+
+%% Whether the one retry is worth making: the class is gone, or a removal in flight
+%% finished (waited for, BT-6444). A removal that outlasts the deadline is not retried.
+-spec retry_after(atom(), term()) -> boolean().
+retry_after(ClassName, {class_unavailable, ClassName, {class_being_removed, ClassName}}) ->
+    beamtalk_class_removal:await(ClassName, removal_wait_ms()) =:= ok;
+retry_after(_ClassName, Reason) ->
+    class_gone(Reason).
+
+%% The answer when the retry is not made: a removal still running at the deadline is
+%% named, anything else is `update_class/2`'s own answer.
+-spec retry_refused(atom(), retry | no_retry, term()) -> term().
+retry_refused(ClassName, retry, {class_unavailable, ClassName, {class_being_removed, ClassName}}) ->
+    {class_unavailable, ClassName, {removal_stuck, ClassName}};
+retry_refused(_ClassName, _Retry, Reason) ->
+    Reason.
+
+-spec removal_wait_ms() -> pos_integer().
+removal_wait_ms() ->
+    application:get_env(beamtalk_runtime, class_removal_wait_ms, 5000).
 
 -spec start_or_update(atom(), map(), retry | no_retry) ->
     {ok, pid()} | {error, start | update_class, term()}.
@@ -327,9 +361,9 @@ start_or_update(ClassName, ClassInfo, Retry) ->
                     ok = Grant(ClassName),
                     {ok, beamtalk_class_registry:ensure_class(ClassName)};
                 {error, Reason} ->
-                    case Retry =:= retry andalso class_gone(Reason) of
+                    case Retry =:= retry andalso retry_after(ClassName, Reason) of
                         true -> start_or_update(ClassName, ClassInfo, no_retry);
-                        false -> {error, update_class, Reason}
+                        false -> {error, update_class, retry_refused(ClassName, Retry, Reason)}
                     end
             end;
         {error, killed} when Retry =:= retry ->

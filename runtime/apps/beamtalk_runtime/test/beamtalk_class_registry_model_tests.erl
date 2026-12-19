@@ -56,7 +56,9 @@ answer now: the method the class currently holds (a backed class's compiled `cla
 unbacked class's runtime fun, or a `patch/2` fun that shadows the compiled one), else
 `does_not_understand`, else `class_not_found`. A removed, replaced or shadowed method must not
 run once the call that removed it has returned. The same linearizability rule as the other readers
-applies, and the nightly form also accepts the killed incarnation's answer (`stale`).
+applies, and the nightly form also accepts the killed incarnation's answer (`stale`), of the
+receiver or of any class on its chain: `kill/1` returns at the `'DOWN'`, before the monitor has
+removed a module-less class's row and funs (BT-6488).
 
 The model catches these mutations of `beamtalk_class_shadow_flags` (each run to a failing sequential
 and parallel property): the static-call map is never erased (`erase_static_calls/1`); the derived
@@ -89,9 +91,7 @@ runs longer than the window, so the model does not expire it. The window is exer
 ends, or until it is defined or removed. A `define` of it revives it with a fresh restart
 budget (BT-6471), and a `remove` of it clears the restart history (BT-6470), so both are
 generated for a down class; the model clears `down` and the kill count. `update_class/2` of
-it keeps answering `class_unavailable` (`redefine`). `remove` is the internal teardown
-(`remove_class/1`); `removeFromSystem` of a down class still raises the restart-limit error
-first (BT-6254), so a user cannot reach it that way (BT-6480). `exhaust/1` needs a class that has used none of its budget, so the model
+it keeps answering `class_unavailable` (`redefine`). `exhaust/1` needs a class that has used none of its budget, so the model
 knows exactly where the limit is.
 
 ## A held class object follows its name (BT-6439)
@@ -196,6 +196,20 @@ held_object_follows_name() ->
     ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
     ?assertEqual({ok, false}, class_includes(Held, alpha)),
     ?assertEqual({ok, true}, class_includes(Held, beta)).
+
+%% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
+%% as through `held/5`: define, resolve, remove, then `class_methods` of the held object.
+held_all_removed_class_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun() ->
+            Name = 'BT0162RegC',
+            ok = define(Name, [alpha, beta]),
+            Held = resolve(Name),
+            ?assertNotEqual(undefined, Held),
+            ok = remove(Name),
+            ?assertEqual(class_not_found, class_methods(Held))
+        end)
+    end}.
 
 %% The window of the restart limit ends: a class that is down comes back once its
 %% restarts fall out of the window (BT-6442). The window is shrunk through the application
@@ -339,6 +353,75 @@ exhaust_after_kill_remove_and_killed_defines_test_() ->
         ?assertEqual(down, recover('BT0162RegB'))
     end).
 
+%% BT-6488 (ADR 0162 decision 6: a model bug, not a runtime one). In the nightly form
+%% `kill/1` returns at the `'DOWN'`, before the monitor has seen it, so the killed class's
+%% row and runtime funs are still there. A send to B of a selector only its ancestor C held
+%% may still run the killed C's fun, as a row reader may still read C's killed incarnation;
+%% once the monitor has handled the death (C is module-less, so it is removed, BT-4646),
+%% neither the static-call map nor a shadow flag serves it: both paths answer
+%% `does_not_understand`. The model must accept the window answer for an ancestor too: the
+%% shrunk counterexample of seed `7,8,9` (case 1482, and the parallel property's prefix),
+%% judged by the model in both forms.
+send_to_subclass_after_kill_of_ancestor_test_() ->
+    recovery_window_case(fun() ->
+        ok = define('BT0162RegB', [alpha, beta, gamma]),
+        ok = define('BT0162RegC', [alpha, beta, gamma]),
+        ok = kill('BT0162RegC'),
+        Window = send('BT0162RegB', alpha, static),
+        ?assert(
+            lists:member(Window, [
+                {ran, fun_, 'BT0162RegC', [alpha, beta, gamma]}, does_not_understand
+            ])
+        ),
+        beamtalk_test_wait:sync(beamtalk_class_monitor),
+        ?assertEqual(undefined, beamtalk_class_registry:whereis_class('BT0162RegC')),
+        ?assertEqual(does_not_understand, send('BT0162RegB', alpha, static)),
+        ?assertEqual(does_not_understand, send('BT0162RegB', alpha, dynamic)),
+        %% A backed ancestor's static-call map after its restart serves the new
+        %% incarnation, never the killed one's patch (ADR 0084). The walk from B stops
+        %% at a class that is not there, so C is defined again, without `alpha`.
+        ok = define('BT0162RegA', [alpha]),
+        ok = define('BT0162RegC', [beta]),
+        ok = patch('BT0162RegA', alpha),
+        ?assertEqual({ran, patched, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, static)),
+        ok = kill('BT0162RegA'),
+        beamtalk_test_wait:until(fun() ->
+            is_pid(beamtalk_class_registry:whereis_class('BT0162RegA'))
+        end),
+        beamtalk_test_wait:sync(beamtalk_class_monitor),
+        ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, static)),
+        ?assertEqual({ran, compiled, 'BT0162RegA', alpha}, send('BT0162RegB', alpha, dynamic))
+    end).
+
+send_after_kill_of_ancestor_cases_test_() ->
+    Cases = [
+        [
+            {set, {var, 1}, {call, ?MODULE, define, ['BT0162RegB', [alpha, beta, gamma]]}},
+            {set, {var, 2}, {call, ?MODULE, define, ['BT0162RegC', [alpha, beta, gamma]]}},
+            {set, {var, 3}, {call, ?MODULE, kill, ['BT0162RegC']}},
+            {set, {var, 4}, {call, ?MODULE, send, ['BT0162RegB', alpha, Via]}}
+        ]
+     || Via <- [static, dynamic]
+    ],
+    [
+        {setup, fun() -> setup(Form) end, fun teardown/1, fun() ->
+            lists:foreach(
+                fun(Cmds) ->
+                    reset(),
+                    {_, _, Result} = around_case(fun() ->
+                        proper_statem:run_commands(?MODULE, Cmds)
+                    end),
+                    ?assertEqual(ok, Result),
+                    ?assertMatch(
+                        {ok, _}, beamtalk_test_model:run_parallel(?MODULE, {Cmds, [[], []]})
+                    )
+                end,
+                Cases
+            )
+        end}
+     || Form <- [settled, recovery_window]
+    ].
+
 %% BT-6481: a killed define of a class that two kills have restarted only updates it. The
 %% shrunk sequence of seed `1797,689626,130531264` (the BT-6441 soak), which failed on main
 %% before the monitor kept one restart budget and retried restarts killed in `init/1`.
@@ -371,7 +454,13 @@ real_time_order() -> true.
 setup(Form) ->
     ok = persistent_term:put(?FORM_KEY, Form),
     lists:foreach(
-        fun(N) -> persistent_term:put({?MODULE, gate_count, N}, counters:new(1, [])) end, ?NAMES
+        fun(N) ->
+            [
+                persistent_term:put({?MODULE, gate_count, G, N}, counters:new(1, []))
+             || G <- [gate, define_kill]
+            ]
+        end,
+        ?NAMES
     ),
     beamtalk_test_boot:registry(),
     Sup = beamtalk_test_boot:ensure_server(beamtalk_class_sup),
@@ -848,9 +937,17 @@ chain_names(N) ->
 %% step. Exact against the state, or (parallel) a subset of everything the chain held.
 held_all(_S, _H, unresolved) ->
     true;
-held_all(S = #{handles := Hs, hist := Hist}, H, R) ->
+held_all(S = #{handles := Hs, hist := Hist, classes := All}, H, R) ->
     C = live(S),
     {H, N, _} = lists:keyfind(H, 1, Hs),
+    %% No class holds the name: the structured `class_not_found` (BT-6466, BT-6491). A class
+    %% that is only down still holds it, and the chain walk answers `{ok, []}` for it.
+    case maps:is_key(N, All) of
+        false -> R =:= class_not_found;
+        true -> held_all_present(R, C, N, Hist)
+    end.
+
+held_all_present(R, C, N, Hist) ->
     R =:= {ok, chain_sels(C, N)} orelse
         (beamtalk_test_model:concurrent() andalso
             case R of
@@ -884,17 +981,33 @@ sent(S = #{stale := St, patched := P}, N, Sel, R) ->
             #{N := _} -> [sent_answer(C, P, N, Sel)];
             _ -> [class_not_found]
         end,
+    %% The window is the whole chain's (BT-6488): an ancestor killed by the command before
+    %% may still answer from its killed incarnation, as the receiver may.
     Window =
         case form() of
             recovery_window ->
                 [
-                    sent_answer(C#{N => Sels}, P#{N => Pn}, N, Sel)
-                 || Sels <- maps:get(N, St, []), Pn <- [[], [Sel]]
+                    sent_answer(C1, P1, N, Sel)
+                 || {C1, P1} <- incarnations(C, P, St, Sel, chain_names(N)), is_map_key(N, C1)
                 ];
             settled ->
                 []
         end,
     lists:member(R, Now ++ Window) orelse sent_spans(S, N, Sel, R).
+
+%% Every mix of the chain's classes as they are now and as a killed incarnation of each
+%% was (with or without a patch of `Sel`, which the restart dropped).
+incarnations(C, P, _St, _Sel, []) ->
+    [{C, P}];
+incarnations(C, P, St, Sel, [K | Ks]) ->
+    [
+        Mix
+     || {C1, P1} <- incarnations(C, P, St, Sel, Ks),
+        Mix <- [
+            {C1, P1}
+            | [{C1#{K => Sels}, P1#{K => Pn}} || Sels <- maps:get(K, St, []), Pn <- [[], [Sel]]]
+        ]
+    ].
 
 sent_answer(C, P, K, Sel) ->
     case C of
@@ -981,10 +1094,10 @@ class_fun(Name, Sels) ->
 %%% The locks are always taken in the order of `?LOCK_ORDER`, so they cannot deadlock.
 %%% ---------------------------------------------------------------------------
 
-%% EXCLUDED, contract undecided (BT-6444): a `define` that overlaps a `remove` of the same
-%% class. A reload that meets the removal in flight (`class_being_removed`) answers
-%% `{error, update_class, ...}`; the decision is that it waits for the removal and starts
-%% the class fresh. Lock `define_remove`: `define`, `remove`.
+%% Locks `define_down` (`define`, `exhaust`) and `remove_down` (`remove`, `exhaust`): a
+%% `define` or a `remove` skips a class that is down (BT-6442), so neither may meet a class
+%% half way to down. They are two locks, not one, so a `define` and a `remove` of the same
+%% class do overlap, which BT-6444 decided (a reload waits for the removal).
 %%
 %% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
 %% removal, so a lookup during a kill's restart answers the class (BT-6467).
@@ -1002,7 +1115,18 @@ class_fun(Name, Sels) ->
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
 %% `define`, `redefine`, `kill`, `remove`.
--define(LOCK_ORDER, [send_gone, patch_write, define_remove]).
+%%
+%% EXCLUDED, contract undecided (BT-6484, found by BT-6483): a `define` that overlaps a
+%% `kill` of the same class. The kill can hit the define's first start inside `init/1`,
+%% after the start registered the name, so a reader has already seen the class;
+%% `start_or_update/2` then retries (BT-6433), and to a reader the one define is define,
+%% kill, define, which no order of single steps explains. Gate `define_kill`: `kill` is
+%% shared, so it orders no two kills; `define` is exclusive, so it waits for the kills in
+%% flight and holds new ones back. `patch_write` also keeps `define` and `kill` apart today
+%% (BT-6441), for its own reason; this gate keeps them apart if that lock narrows.
+%% `redefine` and `define_killed` overlap a kill as far as `patch_write` allows. `exhaust`
+%% kills without the gate; `define_down` already keeps it apart from `define`.
+-define(LOCK_ORDER, [send_gone, patch_write, define_down, remove_down]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1012,8 +1136,12 @@ excluding(Name, Locks, Fun) ->
 %% another command is reading or updating, which only the hook does: the runtime never
 %% kills a class in `init/1`. A name that no command holds is entered at once.
 shared(Name, Fun) ->
-    Count = gate_count(Name),
-    ok = global:trans({{?MODULE, gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
+    shared(gate, Name, Fun).
+
+%% `Gate` is `gate`, or `define_kill` (BT-6484): the same shape, for one pair of commands.
+shared(Gate, Name, Fun) ->
+    Count = gate_count(Gate, Name),
+    ok = global:trans({{?MODULE, Gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
         node()
     ]),
     try
@@ -1023,9 +1151,12 @@ shared(Name, Fun) ->
     end.
 
 exclusive(Name, Fun) ->
-    Count = gate_count(Name),
+    exclusive(gate, Name, Fun).
+
+exclusive(Gate, Name, Fun) ->
+    Count = gate_count(Gate, Name),
     global:trans(
-        {{?MODULE, gate, Name}, self()},
+        {{?MODULE, Gate, Name}, self()},
         fun() ->
             ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
             Fun()
@@ -1033,8 +1164,8 @@ exclusive(Name, Fun) ->
         [node()]
     ).
 
-gate_count(Name) ->
-    persistent_term:get({?MODULE, gate_count, Name}).
+gate_count(Gate, Name) ->
+    persistent_term:get({?MODULE, gate_count, Gate, Name}).
 
 locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -1050,7 +1181,9 @@ locked(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [patch_write, define_remove], fun() -> define(Name, Sels, retry) end).
+    excluding(Name, [patch_write, define_down], fun() ->
+        exclusive(define_kill, Name, fun() -> define(Name, Sels, retry) end)
+    end).
 
 %% `define_killed`: a define of which every start is killed after it published its row (the
 %% hook in `setup/1`; `start_or_update/2` retries once, so two kills). On a name that is not
@@ -1060,7 +1193,7 @@ define(Name, Sels) ->
 %% nothing is started, so nothing is killed.
 define_killed(Name, Sels) ->
     exclusive(Name, fun() ->
-        locked(Name, [define_remove], fun() ->
+        locked(Name, [define_down], fun() ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
             skip_if_down(Name, fun() -> define_killed_armed(Name, Sels) end)
@@ -1193,7 +1326,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [send_gone, patch_write, define_remove], fun() -> remove_class(Name) end).
+    excluding(Name, [send_gone, patch_write, remove_down], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -1226,7 +1359,9 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [send_gone, patch_write], fun() -> kill_class(Name) end).
+    excluding(Name, [send_gone, patch_write], fun() ->
+        shared(define_kill, Name, fun() -> kill_class(Name) end)
+    end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -1243,12 +1378,12 @@ kill_class(Name) ->
 %% Spend the whole restart budget of a class (BT-6442): kill it, wait for the restart, and
 %% again, until a kill is not restarted because the limit is spent. The class is then down:
 %% it has a row, no process, and `recover_class/1` answers the restart-limit error. Held
-%% under `define_remove`, so no `define` or `remove` meets a class half way to down. A
+%% under `define_down` and `remove_down`, so no `define` or `remove` meets a class half way to down. A
 %% reader may overlap it: a kill is not a removal (BT-6467), so a reader answers the class
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [send_gone, patch_write, define_remove], fun() ->
+    excluding(Name, [send_gone, patch_write, define_down, remove_down], fun() ->
         exhaust_class(Name, 10)
     end).
 
