@@ -378,16 +378,11 @@ info(Name, Sels) ->
 %%% The locks are always taken in the order of `?LOCK_ORDER`, so they cannot deadlock.
 %%% ---------------------------------------------------------------------------
 
-%% EXCLUDED, contract undecided (BT-6430): a `define` that overlaps a `remove` of the
-%% same class. `start_or_update/2` answers `{error, update_class, {class_not_found, Name}}`
-%% when the removal finishes between its `start/2` and its `update_class/2`, and no order
-%% of the two calls answers that. Lock `define_remove`: `define`, `remove`.
-%%
-%% EXCLUDED, contract undecided (BT-6433): a `define` of a class that is not there,
-%% overlapping a `kill` of it. A kill inside `init/1` makes `start/2` answer
-%% `{error, killed}`, and whether the class (with a module) exists afterwards differs
-%% between runs. Lock `define_kill`: `define`, `kill`. `redefine` and `kill` still overlap.
--define(LOCK_ORDER, [define_kill, define_remove]).
+%% EXCLUDED, contract undecided (BT-6432): a read through a held class object that
+%% overlaps a `define` of the same class. A define that re-creates a removed class
+%% changes what the old pid's read answers (`noproc`, or the new class's row through the
+%% reverse index). Lock `read_define`: the held-object readers, `define`.
+-define(LOCK_ORDER, [read_define]).
 
 excluding(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
@@ -403,14 +398,28 @@ excluding(Name, Locks, Fun) ->
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
 define(Name, Sels) ->
-    excluding(Name, [define_kill, define_remove], fun() ->
-        case beamtalk_class_builder:start_or_update(Name, info(Name, Sels)) of
-            {ok, _Pid} ->
-                ok;
-            Other ->
-                {start_or_update, Other}
-        end
-    end).
+    excluding(Name, [read_define], fun() -> define(Name, Sels, retry) end).
+
+%% `start_or_update/2` retries a start that was killed once (BT-6433). A kill command that
+%% follows another kill of the same class can kill the retry too; the contract is then
+%% `{error, start, killed}` with no class left behind (no row, no process). The command
+%% checks that, and defines again, so a define overlapping kills still answers `ok` once
+%% the kills are over, which is what the model says.
+define(Name, Sels, Again) ->
+    case beamtalk_class_builder:start_or_update(Name, info(Name, Sels)) of
+        {ok, _Pid} ->
+            ok;
+        {error, start, killed} when Again =:= retry ->
+            case
+                beamtalk_class_registry:whereis_class(Name) =:= undefined andalso
+                    beamtalk_class_metadata:lookup_owner(Name) =:= not_found
+            of
+                true -> define(Name, Sels, no_retry);
+                false -> {start_or_update, {error, start, killed, class_left_behind}}
+            end;
+        Other ->
+            {start_or_update, Other}
+    end.
 
 redefine(Name, Sels) ->
     case update(Name, info(Name, Sels)) of
@@ -440,7 +449,7 @@ update(Name, Info) ->
     end.
 
 remove(Name) ->
-    excluding(Name, [define_remove], fun() -> remove_class(Name) end).
+    excluding(Name, [], fun() -> remove_class(Name) end).
 
 %% The runtime's removal order: unwatch, then the class removal's own stop
 %% (`stop_class_gen_server/2`, which tolerates a class that dies first, BT-6420). A class
@@ -473,7 +482,7 @@ remove_class(Name) ->
     end.
 
 kill(Name) ->
-    excluding(Name, [define_kill], fun() -> kill_class(Name) end).
+    excluding(Name, [], fun() -> kill_class(Name) end).
 
 kill_class(Name) ->
     case beamtalk_class_registry:whereis_class(Name) of
@@ -531,13 +540,22 @@ resolve(Name) ->
 %% depending on whether the monitor has purged the pid's reverse index yet, which the
 %% runtime does not decide (BT-6432): the command needs a class that exists.
 class_methods(Obj) ->
-    held_call(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj)) end).
+    {?BT_CLASS_OBJECT_TAG, Name, _Pid} = Obj,
+    excluding(Name, [read_define], fun() ->
+        held_call(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(Obj)) end)
+    end).
 
 class_local_methods(Obj) ->
-    held_call(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj)) end).
+    {?BT_CLASS_OBJECT_TAG, Name, _Pid} = Obj,
+    excluding(Name, [read_define], fun() ->
+        held_call(fun() -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(Obj)) end)
+    end).
 
 class_includes(Obj, Sel) ->
-    held_call(fun() -> beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel) end).
+    {?BT_CLASS_OBJECT_TAG, Name, _Pid} = Obj,
+    excluding(Name, [read_define], fun() ->
+        held_call(fun() -> beamtalk_behaviour_intrinsics:classIncludesSelector(Obj, Sel) end)
+    end).
 
 %% The documented exit of a read by a pid that has no row (`read_published/3`).
 held_call(Fun) ->

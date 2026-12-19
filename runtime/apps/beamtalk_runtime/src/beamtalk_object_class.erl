@@ -149,6 +149,14 @@ start class processes without the runtime supervision tree), falls back to
 an unlinked `gen_server:start/4` — that fallback never fires
 in a running release, where `beamtalk_runtime_sup` starts the supervisor
 before any class registers.
+
+An `{error, _}` answer leaves no class behind (BT-6433). The process registers
+its name before `init/1` publishes its metadata row, so a start that dies in
+between (`{error, killed}`) can leave a published row that nothing watches. A
+failed start removes that row before it answers, so an error always means the
+class does not exist, never a half-started class that the monitor does not
+watch. `{error, {already_started, _}}` is the exception: the class that is
+running is not this call's and is left alone.
 """.
 -spec start(class_name(), map()) -> {ok, pid()} | {error, term()}.
 start(ClassName, ClassInfo) ->
@@ -189,6 +197,21 @@ do_start(ClassName, ClassInfo) ->
         {ok, Pid} ->
             beamtalk_class_monitor:watch(ClassName, Pid),
             {ok, Pid};
+        {error, {already_started, _}} = Started ->
+            Started;
+        {error, _} = Failed ->
+            %% BT-6433: the start died after publishing its row (or before): drop
+            %% the dead owner's row so the error answer means "no class". A class
+            %% that was restarted from its module in the meantime is a live class,
+            %% so the define wins and answers it.
+            case
+                beamtalk_object_class_teardown:remove_dead_class_registration(
+                    ClassName, maps:get(module, ClassInfo, ClassName)
+                )
+            of
+                {alive, LivePid} -> {ok, LivePid};
+                ok -> Failed
+            end;
         Other ->
             Other
     end.

@@ -1183,3 +1183,101 @@ eunit_wrapper_(Tests) -> beamtalk_test_class_teardown:leak_free(Tests).
 self_instantiate({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Args) ->
     Module = beamtalk_class_instantiation:resolve_module_or_raise(ClassName, 'new'),
     beamtalk_class_instantiation:class_self_new(ClassName, Module, Args).
+
+%%====================================================================
+%% start_or_update/2 races (BT-6430, BT-6433)
+%%====================================================================
+
+%% A reload whose class is removed between `start/2` (`already_started`) and
+%% `update_class/2` answers what remove-then-define answers: the class is started
+%% again (BT-6430, define wins).
+start_or_update_removal_race_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {"a removal between start and update_class: the define wins",
+            {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_object_class) end,
+                fun() ->
+                    Name = 'BT6430RaceClass',
+                    Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+                    {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
+                    Counter = counters:new(1, []),
+                    ok = meck:new(beamtalk_object_class, [passthrough]),
+                    ok = meck:expect(beamtalk_object_class, update_class, fun(N, I) ->
+                        case counters:get(Counter, 1) of
+                            0 ->
+                                counters:add(Counter, 1, 1),
+                                %% The removal finishes between the two calls.
+                                ok = beamtalk_class_monitor:unwatch(N),
+                                Pid = beamtalk_class_registry:whereis_class(N),
+                                ok = beamtalk_behaviour_intrinsics:stop_class_gen_server(N, Pid);
+                            _ ->
+                                ok
+                        end,
+                        meck:passthrough([N, I])
+                    end),
+                    ?assertMatch(
+                        {ok, P} when is_pid(P), beamtalk_class_builder:start_or_update(Name, Info)
+                    ),
+                    ?assert(is_pid(beamtalk_class_registry:whereis_class(Name))),
+                    ?assertEqual(1, counters:get(Counter, 1)),
+                    teardown([Name])
+                end}}
+    ]}.
+
+%% A class killed in `init/1` after its row is published: `start_or_update/2`
+%% retries `start/2` once (BT-6433). A second kill answers `{error, start, killed}`
+%% and `start/2` leaves no row behind.
+start_or_update_killed_start_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {"killed once: the retry starts the class",
+            {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
+                fun() ->
+                    Name = 'BT6433KilledOnce',
+                    kill_after_row(1),
+                    Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+                    ?assertMatch(
+                        {ok, P} when is_pid(P), beamtalk_class_builder:start_or_update(Name, Info)
+                    ),
+                    ?assert(is_pid(beamtalk_class_registry:whereis_class(Name))),
+                    teardown([Name])
+                end}},
+        {"killed twice: an error answer leaves no class behind",
+            {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
+                fun() ->
+                    Name = 'BT6433KilledTwice',
+                    kill_after_row(2),
+                    Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+                    ?assertEqual(
+                        {error, start, killed}, beamtalk_class_builder:start_or_update(Name, Info)
+                    ),
+                    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+                    ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name))
+                end}},
+        {"start/2 alone: the killed start removes the row it published",
+            {setup, fun() -> ok end, fun(_) -> catch meck:unload(beamtalk_class_publish) end,
+                fun() ->
+                    Name = 'BT6433StartAlone',
+                    kill_after_row(1),
+                    Info = #{superclass => none, instance_methods => #{}, class_methods => #{}},
+                    ?assertEqual({error, killed}, beamtalk_object_class:start(Name, Info)),
+                    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+                    ?assertEqual(not_found, beamtalk_class_metadata:lookup_owner(Name))
+                end}}
+    ]}.
+
+%% The first `Kills` class processes to reach `register_xref/2` (which `init/1` calls
+%% after the metadata row is published) are killed there.
+kill_after_row(Kills) ->
+    Counter = counters:new(1, []),
+    ok = meck:new(beamtalk_class_publish, [passthrough]),
+    ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
+        case counters:get(Counter, 1) < Kills of
+            true ->
+                counters:add(Counter, 1, 1),
+                exit(self(), kill),
+                receive
+                after infinity -> ok
+                end;
+            false ->
+                meck:passthrough([N, X])
+        end
+    end).
