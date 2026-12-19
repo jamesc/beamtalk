@@ -410,11 +410,64 @@ send_removal_during_call() ->
     try
         ok = beamtalk_class_monitor:unwatch(Name),
         ok = beamtalk_test_proc:kill_and_wait(Old),
-        ?assertEqual(class_not_found, await_send(Sender))
+        %% BT-6499: the class is not gone until the removal returns, so the send waits for it.
+        ok = beamtalk_test_wait:until(fun() -> waiting_for_removal(Sender) end),
+        finish_removal(Name)
+    after
+        beamtalk_class_removal:unmark(Name)
+    end,
+    ?assertEqual(class_not_found, await_send(Sender)),
+    ok = remove(Name).
+
+%% BT-6499 (the shrunk counterexample of seed `7,8,9`, case 1860): a send to a class that
+%% was killed, while a removal of it is in flight, answered `class_not_found` at the removal's
+%% mark, though the row was still there and a read after the answer found the class. The
+%% send now waits for the removal to return (`ensure_available/1` is the model's own path),
+%% so the class is not gone before the removal is done, and is gone after.
+send_waits_for_a_removal_in_flight_test_() ->
+    {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
+        around_case(fun send_waits_for_a_removal_in_flight/0)
+    end}.
+
+send_waits_for_a_removal_in_flight() ->
+    Name = 'BT0162RegB',
+    ok = define(Name, [beta, gamma]),
+    Held = resolve(Name),
+    ok = beamtalk_class_removal:mark(Name),
+    try
+        ok = beamtalk_class_monitor:unwatch(Name),
+        ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
+        Sender = send_async(Name, alpha),
+        ok = beamtalk_test_wait:until(fun() -> waiting_for_removal(Sender) end),
+        %% The removal is not done: the class is still read, and the send has not answered.
+        ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
+        finish_removal(Name),
+        beamtalk_class_removal:unmark(Name),
+        ?assertEqual(class_not_found, await_send(Sender)),
+        ?assertEqual(class_not_found, class_local_methods(Held))
     after
         beamtalk_class_removal:unmark(Name)
     end,
     ok = remove(Name).
+
+%% The removal's teardown of a class whose process is dead, run under its mark.
+finish_removal(Name) ->
+    case
+        beamtalk_object_class_teardown:remove_dead_class_registration(
+            Name, maps:get(Name, ?MODS, undefined)
+        )
+    of
+        {alive, Revived} -> beamtalk_behaviour_intrinsics:stop_class_gen_server(Name, Revived);
+        _ -> ok
+    end.
+
+%% Is `Sender` parked in `beamtalk_class_removal:await/2`?
+waiting_for_removal({Sender, _Ref}) ->
+    %% White-box: the wait is a `receive` in `wait_for_removal/3`.
+    case process_info(Sender, current_function) of
+        {current_function, {beamtalk_class_removal, wait_for_removal, 3}} -> true;
+        _ -> false
+    end.
 
 %% The selector goes to the class process, not the caller (ADR 0142 §1 rule 3).
 process_bound(Name, Sel) ->

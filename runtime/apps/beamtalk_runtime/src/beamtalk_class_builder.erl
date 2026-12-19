@@ -354,7 +354,7 @@ retry_refused(_ClassName, _Retry, Reason) ->
 
 -spec removal_wait_ms() -> pos_integer().
 removal_wait_ms() ->
-    application:get_env(beamtalk_runtime, class_removal_wait_ms, 5000).
+    beamtalk_class_removal:wait_ms().
 
 -spec start_or_update(atom(), map(), retry | no_retry) ->
     {ok, pid()} | {error, start | update_class, term()}.

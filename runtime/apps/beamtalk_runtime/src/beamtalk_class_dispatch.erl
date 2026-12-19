@@ -1262,6 +1262,9 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
             %% BT-6495: the class still exists, so `class_not_found` would be wrong.
             raise_class_unavailable(ClassName, Selector, Reason);
         _NotRestarted ->
+            %% A removal can mark the class between the first check and the resolve
+            %% (BT-6499): the class is gone once the removal returns.
+            ok = require_not_removed(ClassName, Generation, Selector),
             raise_class_gone(ClassName, Selector)
     end.
 
@@ -1290,8 +1293,25 @@ raise_class_unavailable(ClassName, Selector, Reason) ->
 -spec require_not_removed(class_name(), non_neg_integer(), selector()) -> ok.
 require_not_removed(ClassName, Generation, Selector) ->
     case beamtalk_class_removal:changed_since(ClassName, Generation) of
-        true -> raise_class_gone(ClassName, Selector);
-        false -> ok
+        true ->
+            ok = await_removal(ClassName),
+            raise_class_gone(ClassName, Selector);
+        false ->
+            ok
+    end.
+
+%% BT-6499: a class whose removal is in flight still has its row, so `class_not_found` is
+%% answered once the removal returns, never at its mark (a read after the answer would
+%% otherwise still find the class). A class process does not wait: the removal may be
+%% stopping it, and the wait would last to the deadline.
+-spec await_removal(class_name()) -> ok.
+await_removal(ClassName) ->
+    case beamtalk_class_registry:in_class_process() of
+        false ->
+            _ = beamtalk_class_removal:await(ClassName),
+            ok;
+        true ->
+            ok
     end.
 
 -spec raise_class_gone(class_name() | unknown, selector()) -> no_return().

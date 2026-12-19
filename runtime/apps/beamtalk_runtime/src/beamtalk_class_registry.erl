@@ -59,6 +59,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     raise_if_down/1,
     raise_if_down/2,
     recover_class/1,
+    in_class_process/0,
     ensure_available_for_row/1,
     ensure_class_for_row/1,
     is_deliberate_stop/1,
@@ -177,17 +178,33 @@ is unavailable (ADR 0162, the registry model). Every read or send that reaches i
 restart-limit error (`beamtalk_class_restart_limit:limit_error/1`, the one `removeFromSystem`
 raises), including a walk up the superclass chain, and including inside a class process
 (BT-6495: there `recover_class/1` starts nothing and answers `in_class_process`, so the
-limit's own history is asked, as `raise_if_down/1` does). Answers `undefined` for every other
-class that has no process (not there, a removal in flight, a class that is down
-but still has restarts left and is read from inside a class process), as `ensure_class/1`
-does.
+limit's own history is asked, as `raise_if_down/1` does). A removal in flight is waited for
+(BT-6499): the class is not gone until the removal returns, so this blocks the caller for at
+most `class_removal_wait_ms` (5 s by default; an accepted cost, and never inside a class
+process) and then answers as the class stands, `undefined` once it is removed. Answers
+`undefined` for every other class that has no process (not there, a removal still running at
+that deadline, a class that is down but still has restarts left and is read from inside a
+class process), as `ensure_class/1` does.
 """.
 -spec ensure_available(class_name()) -> pid() | undefined.
 ensure_available(ClassName) ->
-    available_answer(ClassName, recover_class(ClassName)).
+    available_answer(ClassName, recover_class(ClassName), wait, fun() ->
+        recover_class(ClassName)
+    end).
 
--spec available_answer(class_name(), {ok, pid()} | {error, term()}) -> pid() | undefined.
-available_answer(ClassName, Recovered) ->
+%% BT-6499: a class whose removal is in flight is not gone until the removal returns: its
+%% row is still read as the class. A caller that answered `undefined` at the mark would be
+%% followed by a read that still finds the class. So the first answer of the restart that
+%% the mark refused waits for the removal (`beamtalk_class_removal:await/1`, woken by the
+%% removal, bounded by `class_removal_wait_ms`) and asks again (`Ask`), once; a removal
+%% still running at the deadline answers `undefined`. The removal's own process never
+%% waits for itself, and nor does a class process (it never restarts a class).
+-spec available_answer(
+    class_name(), {ok, pid()} | {error, term()}, wait | no_wait, fun(
+        () -> {ok, pid()} | {error, term()}
+    )
+) -> pid() | undefined.
+available_answer(ClassName, Recovered, Wait, Ask) ->
     case Recovered of
         {ok, Pid} ->
             Pid;
@@ -196,6 +213,11 @@ available_answer(ClassName, Recovered) ->
         {error, in_class_process} ->
             ok = raise_if_down(ClassName),
             undefined;
+        {error, {class_being_removed, _}} when Wait =:= wait ->
+            case beamtalk_class_removal:await(ClassName) of
+                ok -> available_answer(ClassName, Ask(), no_wait, Ask);
+                {error, timeout} -> undefined
+            end;
         {error, _} ->
             undefined
     end.
@@ -210,7 +232,8 @@ no order of the two explains. Every other answer is `ensure_available/1`'s.
 -spec ensure_available_for_row(class_name()) -> pid() | undefined.
 ensure_available_for_row(ClassName) ->
     {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
-    available_answer(ClassName, recover_class(ClassName, Max, row)).
+    Ask = fun() -> recover_class(ClassName, Max, row) end,
+    available_answer(ClassName, Ask(), wait, Ask).
 
 -doc "`ensure_class/1` for a by-name read that answers from the row: see `ensure_available_for_row/1`.".
 -spec ensure_class_for_row(class_name()) -> pid() | undefined.
