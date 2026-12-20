@@ -582,11 +582,11 @@ collect_ancestor_defaults(none) ->
     #{};
 collect_ancestor_defaults(Start) ->
     StepFun = fun({Name, Acc}, _Depth) ->
-        case beamtalk_class_metadata:is_hidden(Name) of
+        case beamtalk_class_metadata:visible_superclass(Name) of
             %% BT-6496: an ancestor whose first start has not returned is not on the
             %% chain yet: it contributes nothing and ends the walk, as a missing one.
-            true -> {found, Acc};
-            false -> collect_ancestor_level(Name, Acc)
+            hidden -> {found, Acc};
+            Super -> collect_ancestor_level(Name, Super, Acc)
         end
     end,
     Ctx = #{node_name => fun({Name, _Acc}) -> Name end},
@@ -596,9 +596,11 @@ collect_ancestor_defaults(Start) ->
         not_found -> #{}
     end.
 
--spec collect_ancestor_level(class_name(), map()) ->
+-spec collect_ancestor_level(
+    class_name(), {ok, beamtalk_class_metadata:superclass()} | not_found, map()
+) ->
     {found, map()} | {next, {class_name(), map()}}.
-collect_ancestor_level(Name, Acc) ->
+collect_ancestor_level(Name, Super, Acc) ->
     Module =
         case beamtalk_class_metadata:lookup_module(Name) of
             {ok, M} -> M;
@@ -614,10 +616,10 @@ collect_ancestor_level(Name, Acc) ->
     %% Closer ancestors shadow farther ones: keep what we already have (Acc),
     %% only filling in fields the ancestor introduces.
     NextAcc = maps:merge(AncestorDefaults, Acc),
-    case beamtalk_class_metadata:lookup_superclass(Name) of
+    case Super of
         {ok, none} -> {found, NextAcc};
-        {ok, Super} -> {next, {Super, NextAcc}};
-        _ -> {found, NextAcc}
+        {ok, Next} -> {next, {Next, NextAcc}};
+        not_found -> {found, NextAcc}
     end.
 
 -doc "Read a compiled ancestor's default field values from its `new/0` map.".

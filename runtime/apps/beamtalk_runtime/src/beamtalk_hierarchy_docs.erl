@@ -40,7 +40,7 @@ was diagnosable via `:help` in the REPL but invisible via the programmatic
 matching `beamtalk_hierarchy`'s own convention.
 
 These walks start from a class pid the caller already holds, and are not gated on a first
-start that has not returned (BT-6484, BT-6496, `beamtalk_class_metadata:is_hidden/1`):
+start that has not returned (BT-6484, BT-6496, `beamtalk_class_metadata:visible_superclass/1`):
 they feed `help:` text only and never change what a send or an instantiation does.
 """.
 

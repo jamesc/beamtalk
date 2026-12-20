@@ -192,28 +192,24 @@ resolve_with_hierarchy(ClassPid, Selector) ->
             Method
     end.
 
-%% BT-6431: a name is resolved with `ensure_class/1` and then read by pid, for the
-%% class and for each ancestor. A class killed or removed in between exits `noproc`
-%% (or the deliberate-stop reason) from a read by pid. Re-resolve the whole name,
-%% bounded: the lookup restarts a killed class and answers `undefined` for a removed
-%% one. A class still gone after the last attempt is not found, as `undefined` is.
+%% BT-6431: a name is resolved with `ensure_available/1` and then read by pid, for the
+%% class and for each ancestor. A class killed or removed in between exits `noproc` (or
+%% the deliberate-stop reason) from a read by pid: the whole name is resolved again,
+%% bounded (`beamtalk_class_registry:call_resolved/4`). A class still gone after the last
+%% attempt is not found, as `undefined` is.
 -spec resolve_by_name(atom(), selector(), non_neg_integer()) -> compiled_method() | 'nil'.
-resolve_by_name(ClassName, _Selector, 0) ->
-    class_not_found(ClassName);
 resolve_by_name(ClassName, Selector, Attempts) ->
-    case beamtalk_class_registry:ensure_available(ClassName) of
-        undefined ->
-            class_not_found(ClassName);
-        Pid ->
-            try
-                resolve_with_hierarchy(Pid, Selector)
-            catch
-                exit:{Reason, {gen_server, call, _}} = Exit:Stack ->
-                    case beamtalk_object_class:is_gone_reason(Reason) of
-                        true -> resolve_by_name(ClassName, Selector, Attempts - 1);
-                        false -> erlang:raise(exit, Exit, Stack)
-                    end
-            end
+    case
+        beamtalk_class_registry:call_resolved(
+            fun() -> beamtalk_class_registry:ensure_available(ClassName) end,
+            fun(Pid) -> resolve_with_hierarchy(Pid, Selector) end,
+            fun(Reason, _Own) -> beamtalk_class_registry:is_gone_reason(Reason) end,
+            Attempts
+        )
+    of
+        {ok, Method} -> Method;
+        {exit, _Reason, Exit, Stack} -> erlang:raise(exit, Exit, Stack);
+        _UndefinedOrExhausted -> class_not_found(ClassName)
     end.
 
 -spec class_not_found(atom()) -> no_return().
