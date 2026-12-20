@@ -87,6 +87,22 @@ typed Value subclass: SchemeEnv
     self put: #output value: #()
     chunks reversed inject: "" into: [:acc :: String :chunk :: String | acc ++ chunk]
 
+  /// Add `text` to the input that `read` takes expressions from.
+  provideInput: text :: String -> SchemeEnv =>
+    self put: #input value: self input ++ text asList
+    self
+
+  /// `(read)`: the next expression from the input, or `SchemeReader eof`
+  /// when there is none left.
+  readInput -> SchemeExpr =>
+    {expr, rest} := SchemeReader readFrom: self input
+    self put: #input value: rest
+    expr
+
+  input -> List(String) =>
+    stored :: List(String) := self at: #input ifAbsent: [#()]
+    stored
+
   bindings -> Dictionary(String, SchemeValue) =>
     stored :: Dictionary(String, SchemeValue) := self at: #bindings ifAbsent: [#{}]
     stored

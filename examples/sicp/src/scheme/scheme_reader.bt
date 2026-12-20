@@ -5,7 +5,7 @@
 ///
 /// A `List` holds nested expressions. Its elements stay untyped because a
 /// recursive alias (`List(SchemeExpr)`) is not supported yet.
-type SchemeExpr = SchemeSymbol | List | Integer | Float | Boolean | String | Nil
+type SchemeExpr = SchemeSymbol | List | SchemePair | Integer | Float | Boolean | String | Nil
 
 /// SchemeReader — tokenises and parses s-expression strings into Beamtalk values.
 ///
@@ -16,7 +16,8 @@ type SchemeExpr = SchemeSymbol | List | Integer | Float | Boolean | String | Nil
 ///
 /// Supported syntax:
 /// - **atoms** — symbols, integers, floats, booleans (`#t` / `#f`), strings (`"..."`)
-/// - **lists** — `(elem ...)` including nested lists
+/// - **lists** — `(elem ...)` including nested lists, and dotted lists
+///   `(a b . c)`, which read as a `SchemePair`
 /// - **quote shorthand** — `'expr` reads as `(quote expr)`
 /// - **comments** — `;` to the end of the line
 ///
@@ -52,6 +53,18 @@ typed Object subclass: SchemeReader
   /// ```
   class readAll: str :: String -> List(SchemeExpr) =>
     self readAllFrom: (self dropWs: str asList)
+
+  /// Parse the first expression in `chars` and answer it with the
+  /// characters after it, or `eof` and no characters if there is none
+  /// (what Scheme's `read` does with its input).
+  class readFrom: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    trimmed := self dropWs: chars
+    trimmed isEmpty ifTrue: [^{self eof, #()}]
+    self parseExpr: trimmed
+
+  /// The value `read` answers at the end of its input; `eof-object?` tests
+  /// for it. No source text reads as this symbol, since `#` starts a boolean.
+  class eof -> SchemeSymbol => SchemeSymbol withName: "#<eof>"
 
   class readAllFrom: chars :: List(String) -> List(SchemeExpr) =>
     chars isEmpty ifTrue: [^#()]
@@ -91,7 +104,7 @@ typed Object subclass: SchemeReader
   class parseExpr: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
     chars match: [
       #() -> self error: "Unexpected end of input";
-      #("(" | rest) -> self parseListElems: rest;
+      #("(" | rest) -> self parseListStart: rest;
       #("#" | rest) -> self parseBool: rest;
       #("""" | rest) -> self parseString: rest acc: "";
       #("'" | rest) -> self parseQuoted: (self dropWs: rest);
@@ -99,21 +112,49 @@ typed Object subclass: SchemeReader
       _ -> self parseAtom: chars
     ]
 
-  /// Parse list elements after the opening `(` has been consumed.
-  /// Recursively parses elements until `)` is reached.
-  class parseListElems: chars :: List(String) -> Tuple(List, List(String)) =>
+  /// Parse a list after its opening `(`: a `.` cannot come first.
+  class parseListStart: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    (self isDot: (self dropWs: chars)) ifTrue: [^self error: "Bad dotted list"]
+    self parseListElems: chars
+
+  /// Parse the rest of a list, up to and including its `)`: a list, or a
+  /// `SchemePair` if it ends in `. tail`.
+  class parseListElems: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
     trimmed := self dropWs: chars
     trimmed match: [
       #() -> self error: "Missing ')'";
       #(")" | rest) -> {#(), rest};
+      #("." | rest) ->
+        (self isDot: trimmed)
+          ifTrue: [self parseDottedTail: rest]
+          ifFalse: [self parseListElem: trimmed];
       _ -> self parseListElem: trimmed
     ]
 
+  /// True if `chars` starts with a `.` that stands alone, the dot of a
+  /// dotted list (`.5` and `...` are atoms).
+  class isDot: chars :: List(String) -> Boolean =>
+    chars match: [
+      #(".") -> true;
+      #(".", next | _) -> self isDelim: next;
+      _ -> false
+    ]
+
+  /// After the `.` of a dotted list: exactly one expression, then `)`.
+  class parseDottedTail: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    {tail, afterTail} := self parseExpr: (self dropWs: chars)
+    (self dropWs: afterTail) match: [
+      #(")" | rest) -> {tail, rest};
+      _ -> self error: "Bad dotted list"
+    ]
+
   /// Parse one list element from `chars` and then the rest of the list.
-  class parseListElem: chars :: List(String) -> Tuple(List, List(String)) =>
+  class parseListElem: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
     {head, afterHead} := self parseExpr: chars
     {tail, afterTail} := self parseListElems: afterHead
-    {#(head | tail), afterTail}
+    // A pair the reader builds holds only expressions.
+    list :: SchemeExpr := SchemePair cons: head onto: tail
+    {list, afterTail}
 
   /// Parse `#t` or `#f`; `chars` is positioned after the `#`.
   ///

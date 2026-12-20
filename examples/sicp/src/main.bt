@@ -45,6 +45,18 @@ typed Actor subclass: Main
       Result error: e -> self error: "Cannot load {path}: {e message}"
     ]
 
+  /// Add `text` to the input `(read)` takes expressions from.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// scheme := Main start
+  /// scheme input: "(1 2) foo"
+  /// scheme eval: "(list (read) (read) (eof-object? (read)))"   // => "((1 2) foo #t)"
+  /// ```
+  input: text :: String -> Nil =>
+    self.env provideInput: text
+    nil
+
   /// What `display` and `newline` have written since the last call.
   ///
   /// ## Examples

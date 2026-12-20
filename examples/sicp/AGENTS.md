@@ -36,23 +36,25 @@ sicp/
 ## Scheme Interpreter
 
 The interpreter supports:
-- **Data types**: integers, floats, booleans (`#t`/`#f`), strings, symbols, lists, pairs (`(1 . 2)`), procedures, promises
-- **Reader**: `'x` for `(quote x)`, `;` comments, several expressions per source (`evalAll:`, `load:`)
+- **Data types**: integers, floats, booleans (`#t`/`#f`), strings, symbols, lists, pairs (`(1 . 2)`, also read as written), procedures, promises
+- **Reader**: `'x` for `(quote x)`, `;` comments, dotted lists, several expressions per source (`evalAll:`, `load:`)
 - **Special forms**: `quote`, `define` (including `(define (f x) ...)` and internal defines), `set!`, `lambda`, `if`, `cond` (with `else` and multi-expression clauses), `begin`, `let`, `let*`, `and`, `or`, `delay`, `cons-stream`
-- **Procedures**: bodies of several expressions; proper tail calls (a loop runs in constant space)
+- **Procedures**: bodies of several expressions; rest parameters (`(lambda (a . more) …)`, `(lambda args …)`, `(define (f . xs) …)`); proper tail calls (a loop runs in constant space)
 - **Primitives**:
   - numbers: `+ - *` (any number of arguments), `/` (exact when it divides evenly, else a float), `quotient`, `remainder`, `abs`, `min`, `max`, `= < > <= >=`, `even?`, `odd?`, `zero?`, `random`, `runtime`
-  - lists: `cons`, `car`, `cdr`, `caar`…`cadddr`, `list`, `length`, `append`, `reverse`, `list-ref`, `map`, `for-each`, `apply`
+  - lists: `cons`, `car`, `cdr`, every `c[ad]r` of two to four letters (`caar`…`cddddr`), `list`, `length`, `append`, `reverse`, `list-ref`, `map`, `for-each`, `apply`
   - predicates: `not`, `null?`, `pair?`, `list?`, `eq?`, `eqv?`, `equal?`, `symbol?`, `number?`, `integer?`, `string?`, `boolean?`, `procedure?`
   - strings: `string-append`, `number->string`, `symbol->string`, `string->symbol`
   - streams: `force`, `stream-car`, `stream-cdr`, `stream-null?`, `the-empty-stream`
-  - output and errors: `display`, `newline`, `error`
+  - input, output and errors: `read` (from the session's `input:`), `eof-object?`, `display`, `newline`, `error`
   - SICP's names `true`, `false` and `nil`
 - **Error handling**: clear errors ("Not a procedure: 1", "Bad syntax: (if)", "Arity mismatch: expected 1, got 2", "Unbound variable: x") instead of raw BEAM crashes
 
 Lists are BEAM lists, so they are immutable: there is no `set-car!` or
-`set-cdr!`. `metacircular.scm` shows the SICP 3.1 alternative, objects that
-change their own variables with `set!`.
+`set-cdr!`, and SICP 4.1's evaluator, whose frames use them, does not load
+as the book writes it. `metacircular.scm` is that evaluator with frames as
+SICP 3.1 message-passing objects that change their own variables with
+`set!`; everything else it needs is here.
 
 ### Usage
 
@@ -68,6 +70,9 @@ scheme eval: "(begin (display (square 3)) (newline))"   // => "()"
 scheme output                                // => "9\n"
 scheme load: "scheme/metacircular.scm"       // => "()"
 scheme eval: "(run '((lambda (x) (* x x)) 12))"   // => "144"
+scheme input: "(define (sq x) (* x x)) (sq 5)"
+scheme eval: "(driver-loop)"                 // => "done"
+scheme output                                // => "ok\n25\n"
 ```
 
 A session is an actor whose process holds its environment, so an

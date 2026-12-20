@@ -1,12 +1,20 @@
 ; A metacircular evaluator after SICP 4.1, run by this interpreter.
 ;
-; Pairs here are immutable, so a frame is a message-passing object
-; (SICP 3.1) that changes its variable lists with set! instead of
-; set-car!. Try it:
+; It follows the book's structure, with one difference. The book keeps a
+; frame as a pair of lists and adds or changes a binding with set-car! and
+; set-cdr!. Lists here are BEAM lists, which cannot change, so a frame is a
+; message-passing object (SICP 3.1) that changes its own variable lists
+; with set!. Try it:
 ;
 ;   scheme := Main start
 ;   scheme load: "scheme/metacircular.scm"
 ;   scheme eval: "(run '(begin (define (sq x) (* x x)) (sq 12)))"
+;
+; or give it a program to read and run with the driver loop:
+;
+;   scheme input: "(define (sq x) (* x x)) (sq 12)"
+;   scheme eval: "(driver-loop)"
+;   scheme output
 
 (define (make-frame vars vals)
   (define (scan vs xs name)
@@ -91,3 +99,13 @@
    '()))
 
 (define (run exp) (m-eval exp the-global-environment))
+
+; Read expressions from the session's input and print the value of each,
+; until the input runs out.
+(define (driver-loop)
+  (let ((input (read)))
+    (if (eof-object? input)
+        'done
+        (begin (display (run input))
+               (newline)
+               (driver-loop)))))

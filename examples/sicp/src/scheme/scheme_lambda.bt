@@ -3,11 +3,12 @@
 
 /// SchemeLambda — a user-defined Scheme procedure (closure).
 ///
-/// Captures the parameter names, the body (one or more unevaluated
-/// expressions, evaluated in order) and the scope it was made in.
-/// `cells` names the variables of a call frame that need a `SchemeCell`:
-/// the parameters some `set!` in the body assigns, and the names the body
-/// `define`s. `SchemeEval` works them out once, when the lambda is made.
+/// Captures the parameter names, the body (one or more unevaluated expressions, evaluated in order)
+/// and the scope it was made in. `rest` names the parameter that collects any further arguments as
+/// a list, for `(lambda (a . more) …)` and `(lambda args …)`; it is nil when the procedure takes a
+/// fixed number. `cells` names the variables of a call frame that need a `SchemeCell`: the
+/// parameters some `set!` in the body assigns, and the names the body `define`s. `SchemeEval` works
+/// them out once, when the lambda is made.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -17,6 +18,7 @@
 /// ```
 typed Value subclass: SchemeLambda
   field: params :: List(String)
+  field: rest :: String | Nil
   field: body :: List
   field: closureEnv :: SchemeScope
   field: cells :: List(String)

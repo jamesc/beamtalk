@@ -45,3 +45,15 @@ TestCase subclass: MainTest
     self
       assert: (scheme eval: "(run '((lambda (x y) (cons x y)) 1 '(2)))")
       equals: "(1 2)"
+
+  testReadInput =>
+    scheme := Main start
+    scheme input: "(1 2) foo"
+    self assert: (scheme eval: "(list (read) (read) (eof-object? (read)))") equals: "((1 2) foo #t)"
+
+  testMetacircularDriverLoop =>
+    scheme := Main start
+    scheme load: "scheme/metacircular.scm"
+    scheme input: "(define (sq x) (* x x)) (sq 12) (car '(a b))"
+    self assert: (scheme eval: "(driver-loop)") equals: "done"
+    self assert: scheme output equals: "ok\n144\na\n"

@@ -355,6 +355,48 @@ TestCase subclass: SchemeTest
   testSchemeError =>
     self assert: (self errorFrom: "(error ""Bad value:"" 42 'x)") equals: "Bad value: 42 x"
 
+  // --- Dotted lists and rest parameters ---
+  testReadDottedList =>
+    self assert: (SchemeReader read: "(1 . 2)") equals: (SchemePair car: 1 cdr: 2)
+    self assert: (self evalStr: "'(1 2 . 3)") equals: "(1 2 . 3)"
+    self assert: (self eval: "(cdr '(1 . 2))") equals: 2
+    self assert: (self evalStr: "'(1 . (2 3))") equals: "(1 2 3)"
+
+  testBadDottedList =>
+    self assert: (self errorFrom: "'(. 1)") equals: "Bad dotted list"
+    self assert: (self errorFrom: "'(1 . 2 3)") equals: "Bad dotted list"
+
+  testRestParameters =>
+    self assert: (self evalStr: "((lambda args args) 1 2 3)") equals: "(1 2 3)"
+    self assert: (self evalStr: "((lambda (a . more) (list a more)) 1 2 3)") equals: "(1 (2 3))"
+    self assert: (self evalStr: "((lambda (a . more) more) 1)") equals: "()"
+    self assert: (self evalAll: #("(define (count . xs) (length xs))", "(count 1 2 3)")) equals: 3
+
+  testRestParameterArity =>
+    self
+      assert: (self errorFrom: "((lambda (a b . more) a) 1)")
+      equals: "Arity mismatch: expected at least 2, got 1"
+
+  testBadParameters =>
+    self assert: (self errorFrom: "(lambda (1) 1)") equals: "Bad syntax: (lambda (1) 1)"
+
+  testAllCxrs =>
+    self assert: (self eval: "(caadr '(1 (2 3)))") equals: 2
+    self assert: (self evalStr: "(cdadr '(1 (2 3)))") equals: "(3)"
+    self assert: (self eval: "(cadddr '(1 2 3 4))") equals: 4
+    self assert: (self evalStr: "(cddddr '(1 2 3 4 5))") equals: "(5)"
+
+  // --- read ---
+  testReadFromInput =>
+    env := SchemeEval defaultEnv
+    env provideInput: "(+ 1 2) foo"
+    run := [:src :: String |
+      SchemePrinter print: (SchemeEval eval: (SchemeReader read: src) in: env)
+    ]
+    self assert: (run value: "(read)") equals: "(+ 1 2)"
+    self assert: (run value: "(read)") equals: "foo"
+    self assert: (run value: "(eof-object? (read))") equals: "#t"
+
   // --- Streams ---
   testDelayForceMemoizes =>
     result := self evalAll: #(
