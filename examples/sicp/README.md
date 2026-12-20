@@ -74,8 +74,10 @@ class eval: expr :: SchemeExpr in: env :: SchemeScope -> SchemeValue =>
   ]
 ```
 
-The reader and the printer are built the same way: `#("(" | rest)`,
-`#("'" | rest)` and `#(first | rest)` patterns over the input.
+The reader works the same way. One regular expression splits the source into
+tokens (`allMatches:`), and the parser matches list patterns over them:
+`#("(" | rest)` starts a list, `#("'" | rest)` is a quote,
+`#("(", "." | _)` is a malformed dotted list.
 
 ### Proper tail calls
 
@@ -131,6 +133,7 @@ For a long one, use `scheme withTimeout: 60000`.
 - `Value`, `Actor` and `Object` classes, each where its contract fits, and a
   `Protocol` (`SchemeScope`) that two classes answer.
 - Blocks as Scheme's built-in procedures, held in a dictionary.
+- `String allMatches:` with a regular expression as the reader's tokenizer.
 - Non-local return (`^`) from blocks for early exits.
 - `ProcessDictionary`, `Set`, `Random`, `Time` and `File` from the standard
   library.
@@ -147,8 +150,9 @@ What it ran into, all filed:
   stores strings inside lists to avoid it.
 - [BT-6523](https://linear.app/beamtalk/issue/BT-6523): a misspelled class name
   in a type annotation is not reported.
-- [BT-6524](https://linear.app/beamtalk/issue/BT-6524): a file holding only
-  `type` declarations builds, but will not load in the REPL.
+
+Also filed, [BT-6524](https://linear.app/beamtalk/issue/BT-6524) (a file holding
+only `type` declarations would not load in the REPL), is fixed.
 
 ## Running it
 
