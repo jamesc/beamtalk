@@ -22,6 +22,9 @@ beamtalk-lint.workspace = true
 beamtalk-project.workspace = true
 # why: `ffi_type_registry` locates the installation sysroot for FFI stubs.
 beamtalk-env.workspace = true
+# why: `git_url` shares the option-like ssh host check with `ssh://`
+# workspace addresses (BT-6551, BT-5425), one rule in `beamtalk_process::ssh`.
+beamtalk-process.workspace = true
 # why: `content_hash` reuses the workspace hex encoder.
 beamtalk-workspace.workspace = true
 camino.workspace = true

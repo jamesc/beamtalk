@@ -11,6 +11,7 @@
 //! drift apart.
 
 use beamtalk_core::compilation::GitReference;
+use beamtalk_process::ssh::{authority_is_option_like, authority_of};
 use miette::Result;
 
 /// Transports a dependency URL may legitimately use.
@@ -135,26 +136,6 @@ pub fn validate_git_url(name: &str, url: &str) -> Result<()> {
     }
 
     Ok(())
-}
-
-/// The `[userinfo@]host[:port]` part of a URL after its `scheme://`.
-fn authority_of(rest: &str) -> &str {
-    &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())]
-}
-
-/// Whether the user or host of an authority (`[user@]host[:port]`, or a
-/// bracketed `[host]`) begins with '-', so that `ssh` would read it as an option.
-/// git percent-decodes a `scheme://` URL before taking its host, so an encoded
-/// `%2D` counts as a '-' too.
-fn authority_is_option_like(authority: &str) -> bool {
-    let option_like = |part: &str| {
-        let part = part.trim_start_matches('[');
-        part.starts_with('-') || part.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("%2d"))
-    };
-    match authority.rsplit_once('@') {
-        Some((user, host)) => option_like(user) || option_like(host),
-        None => option_like(authority),
-    }
 }
 
 /// Refuse a git reference (tag, branch or rev) that git would read as an

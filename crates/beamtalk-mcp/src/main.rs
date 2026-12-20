@@ -49,6 +49,12 @@ struct Args {
     #[arg(short, long, action = ArgAction::Count)]
     verbose: u8,
 
+    /// Run as if started in this directory (like `git -C`); a leading `~` is
+    /// expanded. Applied before the project-marker check, path confinement
+    /// and `--start`.
+    #[arg(short = 'C', value_name = "DIR")]
+    change_dir: Option<String>,
+
     /// REPL server port (overrides workspace discovery).
     #[arg(short, long)]
     port: Option<u16>,
@@ -103,6 +109,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .with_ansi(false),
         )
         .init();
+
+    // `-C <dir>` (ADR 0165): before the project-marker check below, path
+    // confinement and `--start`, so the home-directory refusal and the
+    // confinement apply to the new directory.
+    if let Some(Err(e)) = args.change_dir.as_deref().map(beamtalk_env::change_dir) {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
+    }
 
     // BT-5893: decide what the file tools are confined to *before* anything
     // else touches the machine. A directory with no project marker (the home
@@ -820,6 +834,7 @@ mod tests {
     async fn resolve_port_and_cookie_with_explicit_port_reflects_ambient_cookie() {
         let args = Args {
             verbose: 0,
+            change_dir: None,
             port: Some(9999),
             workspace_id: None,
             start: false,
