@@ -554,10 +554,15 @@ soak_prop(sequential, Module, Counter, Base) ->
             shrink_budget_left() orelse
                 begin
                     {History, _State, Result} =
-                        with_deadline(
-                            fun() -> run_sequential_full(Module, Cmds) end,
-                            fun(T) -> {[], undefined, T} end,
-                            maps:get(deadline_ms, Base)
+                        raised_as_result(
+                            fun() ->
+                                with_deadline(
+                                    fun() -> run_sequential_full(Module, Cmds) end,
+                                    fun(T) -> {[], undefined, T} end,
+                                    maps:get(deadline_ms, Base)
+                                )
+                            end,
+                            fun(Raised) -> {[], undefined, Raised} end
                         ),
                     first_failure(Result, History, Cmds, Counter, Base),
                     note(Counter, Result =:= ok),
@@ -572,10 +577,15 @@ soak_prop(parallel, Module, Counter, Base) ->
             shrink_budget_left() orelse
                 begin
                     {Result, #{history := History, timing := Timing}} =
-                        with_deadline(
-                            fun() -> run_parallel(Module, Testcase) end,
-                            fun(T) -> {T, #{history => {[], []}, timing => []}} end,
-                            maps:get(deadline_ms, Base)
+                        raised_as_result(
+                            fun() ->
+                                with_deadline(
+                                    fun() -> run_parallel(Module, Testcase) end,
+                                    fun(T) -> {T, #{history => {[], []}, timing => []}} end,
+                                    maps:get(deadline_ms, Base)
+                                )
+                            end,
+                            fun(Raised) -> {Raised, #{history => {[], []}, timing => []}} end
                         ),
                     _ = [remember_timing(Testcase, Timing) || Result =/= ok],
                     first_failure(Result, {History, Timing}, Testcase, Counter, Base),
@@ -584,6 +594,16 @@ soak_prop(parallel, Module, Counter, Base) ->
                 end
         end
     ).
+
+%% A case that raises (from `reset/0`, `around_case/1`, a prefix or the judge) is a failing
+%% case like any other, with its class, reason and stack as the result (BT-6511). Left to
+%% propagate, PropEr reports it without the case number, the history or a saved file.
+raised_as_result(Run, OnRaise) ->
+    try
+        Run()
+    catch
+        Class:Reason:Stack -> OnRaise({raised, Class, Reason, Stack})
+    end.
 
 %% The first failing run of a soak, before shrinking (BT-6489): kept for the final report,
 %% saved to the counterexample file and printed now, so a run that is killed while it
@@ -639,7 +659,7 @@ process it linked (a parallel case's branches), taken before they are killed. A 
 run is only diagnosable from the run that saw it (the shrunk counterexample may pass when
 it is run again), so the stacks are the evidence of where it hung. The case process starts
 with the caller's process dictionary, so PropEr's `$`-keys reach it as they reach a
-parallel branch (`spawn_branch/4`).
+parallel branch (`spawn_branch/5`).
 """.
 -spec with_deadline(fun(() -> T), fun((term()) -> T), pos_integer()) -> T.
 with_deadline(Run, OnTimeout, Ms) ->
@@ -781,12 +801,23 @@ run_timed(Module, {Sequential, Branches}) ->
             %% One parallel run at a time per node (the soak runs its cases in turn).
             Tab = ets:new(?RETURNS, [public, set, named_table]),
             try
-                Runs = pmap_timed(Branches, Env, Tab),
-                {Result, Timing} = judge(Module, State, Env, Runs),
-                {Result, #{
-                    history => {SeqHistory, [[{C, R} || {C, R, _, _, _, _} <- B] || B <- Runs]},
-                    timing => Timing
-                }}
+                try pmap_timed(Branches, Env, Tab) of
+                    Runs ->
+                        {Result, Timing} = judge(Module, State, Env, Runs),
+                        {Result, #{
+                            history =>
+                                {SeqHistory, [[{C, R} || {C, R, _, _, _, _} <- B] || B <- Runs]},
+                            timing => Timing
+                        }}
+                catch
+                    error:{'EXIT', {{Class, Reason}, Stack}} ->
+                        %% A branch raised (BT-6511): the run's result, with what each
+                        %% branch had done by then, not an exception that loses the case.
+                        {{raised, Class, Reason, Stack}, #{
+                            history => {SeqHistory, branch_progress(Tab, length(Branches))},
+                            timing => []
+                        }}
+                end
             after
                 ets:delete(Tab)
             end;
@@ -801,14 +832,29 @@ seq_env(Commands, History) ->
 
 pmap_timed(Branches, Env, Tab) ->
     Parent = self(),
-    Pids = [spawn_branch(Parent, Cmds, Env, Tab) || Cmds <- Branches],
+    Pids = [
+        spawn_branch(Parent, Cmds, Env, Tab, I)
+     || {I, Cmds} <- lists:zip(lists:seq(1, length(Branches)), Branches)
+    ],
     [await_run(Pid, Pids) || Pid <- Pids].
+
+%% `[[{Cmd, Result}]]`: what each branch had finished, in order, when a branch raised.
+branch_progress(Tab, Count) ->
+    [
+        [
+            {C, R}
+         || {{done, _, _}, {C, R, _, _, _, _}} <- lists:sort(
+                ets:match_object(Tab, {{done, I, '_'}, '_'})
+            )
+        ]
+     || I <- lists:seq(1, Count)
+    ].
 
 %% As PropEr's `spawn_link_cp` does, scan done per branch in the parent before the spawn
 %% and all: a branch starts with the parent's `$`-keys in its process dictionary (the runtime
 %% reads some) and its own random state. Same start-up gap between branches as PropEr's own
 %% runner, so the schedule the model sees does not change, only what is recorded and checked.
-spawn_branch(Parent, Cmds, Env, Tab) ->
+spawn_branch(Parent, Cmds, Env, Tab, Branch) ->
     Inherited = [
         KV
      || {K, _} = KV <- erlang:get(),
@@ -820,7 +866,7 @@ spawn_branch(Parent, Cmds, Env, Tab) ->
         proper_arith:rand_reseed(),
         Outcome =
             try
-                {ok, execute_timed(Cmds, Env, Tab)}
+                {ok, execute_timed(Cmds, Env, Tab, Branch)}
             catch
                 Class:Reason:Stack -> {'EXIT', {{Class, Reason}, Stack}}
             end,
@@ -843,9 +889,9 @@ await_run(Pid, Pids) ->
 %% sequence numbers (BT-6504). All are taken just outside the call, so the recorded interval
 %% contains the true one, and a ReturnSeq lower than a CallSeq still means the first
 %% operation had returned before the second was called.
-execute_timed([], _Env, _Tab) ->
+execute_timed([], _Env, _Tab, _Branch) ->
     [];
-execute_timed([{set, {var, N}, {call, M, F, A}} = Cmd | Rest], Env, Tab) ->
+execute_timed([{set, {var, N}, {call, M, F, A}} = Cmd | Rest], Env, Tab, Branch) ->
     M2 = proper_symb:eval(Env, M),
     F2 = proper_symb:eval(Env, F),
     A2 = proper_symb:eval(Env, A),
@@ -854,8 +900,9 @@ execute_timed([{set, {var, N}, {call, M, F, A}} = Cmd | Rest], Env, Tab) ->
     Res = apply(M2, F2, A2),
     T1 = erlang:monotonic_time(nanosecond),
     S1 = beamtalk_test_unique:sequence(),
-    ets:insert(Tab, {N, T1}),
-    [{Cmd, Res, T0, T1, S0, S1} | execute_timed(Rest, [{N, Res} | Env], Tab)].
+    Entry = {Cmd, Res, T0, T1, S0, S1},
+    ets:insert(Tab, [{N, T1}, {{done, Branch, N}, Entry}]),
+    [Entry | execute_timed(Rest, [{N, Res} | Env], Tab, Branch)].
 
 judge(Module, State, Env, Runs) ->
     Branches = [
