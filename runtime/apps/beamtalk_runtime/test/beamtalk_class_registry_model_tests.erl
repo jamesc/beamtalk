@@ -751,7 +751,7 @@ held_read_during_a_first_start_after_a_rename_test_() ->
         ?assertNotEqual(undefined, Held),
         ok = rename('BT0162RegE', 'BT0162RegD'),
         Parent = self(),
-        ok = park('BT0162RegE'),
+        ok = park(register_xref, 'BT0162RegE'),
         Definer = spawn_link(fun() ->
             Parent ! {defined, self(), define('BT0162RegE', [alpha])}
         end),
@@ -777,6 +777,56 @@ held_read_during_a_first_start_after_a_rename_test_() ->
         ?assertEqual({ok, true}, class_includes(Held, alpha)),
         ?assertEqual({ok, false}, class_includes(Held, beta))
     end).
+
+%% BT-6512: a define's first start that registers the name while a rename of the name's class
+%% is between releasing the old name and recording the rename, and publishes its row only
+%% after the rename has finished. The rename must still record that the old name leads to the
+%% new one: the start is not acknowledged, so it holds the name for no reader, and a class
+%% object held under the name follows the record. The rename used to skip the record when any
+%% process had registered the old name, so the read answered `class_not_found`.
+held_read_when_a_first_start_takes_the_name_inside_a_rename_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegE', [alpha, beta]),
+        Held = resolve('BT0162RegE'),
+        ?assertNotEqual(undefined, Held),
+        Parent = self(),
+        ok = park(publish_class, 'BT0162RegD'),
+        Renamer = spawn_link(fun() ->
+            Parent ! {renamed, self(), rename('BT0162RegE', 'BT0162RegD')}
+        end),
+        Rename = await_parked('BT0162RegD'),
+        ok = park(xref_inputs, 'BT0162RegE'),
+        Definer = spawn_link(fun() ->
+            Parent ! {defined, self(), define('BT0162RegE', [alpha])}
+        end),
+        Start = await_parked('BT0162RegE'),
+        Read =
+            try
+                Rename ! {release, 'BT0162RegD'},
+                ?assertEqual(ok, await_answer(renamed, Renamer)),
+                %% Before the define: the renamed class, `[alpha, beta]`.
+                [class_includes(Held, alpha), class_includes(Held, beta)]
+            after
+                Start ! {release, 'BT0162RegE'}
+            end,
+        ?assertEqual([{ok, true}, {ok, true}], Read),
+        ?assertEqual(ok, await_answer(defined, Definer)),
+        %% After it: the held name holds the new class, `[alpha]`.
+        ?assertEqual({ok, true}, class_includes(Held, alpha)),
+        ?assertEqual({ok, false}, class_includes(Held, beta))
+    end).
+
+await_parked(Name) ->
+    receive
+        {parked, Name, Pid} -> Pid
+    after 4000 -> error({not_parked, Name})
+    end.
+
+await_answer(Tag, From) ->
+    receive
+        {Tag, From, Answer} -> Answer
+    after 4000 -> error({no_answer, Tag})
+    end.
 
 %% A first start killed before its acknowledgement has had no effect (BT-6438), on the rename
 %% records too: a class object held under the name still follows the rename. Its `init/1`
@@ -828,9 +878,17 @@ setup(Form) ->
             true ->
                 exit(self(), kill);
             false ->
-                ok = take_park(N),
+                ok = take_park(register_xref, N),
                 meck:passthrough([N, X])
         end
+    end),
+    ok = meck:expect(beamtalk_class_publish, xref_inputs, fun(Info) ->
+        ok = take_start_park(),
+        meck:passthrough([Info])
+    end),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, C, X) ->
+        ok = take_park(publish_class, maps:get(name, View)),
+        meck:passthrough([Mode, View, Meta, C, X])
     end),
     %% A static send installs a call target only once the runtime is ready (BT-3676); a node
     %% that has not started the runtime is not, so the fixture marks it and puts it back.
@@ -1762,31 +1820,55 @@ no_effect(Name, Error) ->
         _ -> {left_behind, Left}
     end.
 
-%% The next class process of `Name` that reaches `register_xref/2` (a start's `init/1`, after
-%% it has published its row and recorded its pid, before it is acknowledged) tells the caller
-%% `{parked, Name, Pid}` and waits for `{release, Name}`.
-park(Name) ->
-    persistent_term:put({?MODULE, park, Name}, self()),
+%% Park points (BT-6512): the next process that reaches `Point` for `Name` tells the caller
+%% `{parked, Name, Pid}` and waits for `{release, Name}`. The points are calls into
+%% `beamtalk_class_publish` (the hooks in `setup/1`): `register_xref` (a start's `init/1`,
+%% after it published its row and recorded its pid, before it is acknowledged),
+%% `xref_inputs` (a start's `init/1`, after it registered the name, before it published its
+%% row) and `publish_class` (a rename, after it released the old name and took the new one,
+%% before it published the new name's row).
+park(Point, Name) ->
+    persistent_term:put({?MODULE, park, Point, Name}, self()),
     ok.
 
-take_park(Name) ->
-    case persistent_term:get({?MODULE, park, Name}, none) of
+take_park(Point, Name) ->
+    case persistent_term:get({?MODULE, park, Point, Name}, none) of
         none ->
             ok;
         Waiter ->
-            persistent_term:erase({?MODULE, park, Name}),
+            persistent_term:erase({?MODULE, park, Point, Name}),
             Waiter ! {parked, Name, self()},
             receive
                 {release, Name} -> ok
             end
     end.
 
+%% `xref_inputs` is parked only in the class process that holds the name: the define's own
+%% process asks it too, before the start.
+take_start_park() ->
+    lists:foreach(
+        fun(Name) ->
+            case beamtalk_class_registry:whereis_class(Name) =:= self() of
+                true -> ok = take_park(xref_inputs, Name);
+                false -> ok
+            end
+        end,
+        ?NAMES
+    ).
+
+disarm_parks(Name) ->
+    [
+        persistent_term:erase({?MODULE, park, P, Name})
+     || P <- [register_xref, xref_inputs, publish_class]
+    ],
+    ok.
+
 arm_kills(Name, Limit) ->
     persistent_term:put({?MODULE, kills, Name}, {counters:new(1, []), Limit}).
 
 disarm_kills(Name) ->
     persistent_term:erase({?MODULE, kills, Name}),
-    persistent_term:erase({?MODULE, park, Name}),
+    ok = disarm_parks(Name),
     ok.
 
 %% The class process that reaches `register_xref/2` while its name is armed is killed.

@@ -79,6 +79,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     renames_leading_to/1,
     current_name/1,
     forget_rename_from/1,
+    record_rename_from/4,
     loaded_class_entries/0,
     meta_backing_module/1,
     ensure_static_call_keys_table/0,
@@ -1469,6 +1470,42 @@ record_rename(OldName, NewName, Leading) when OldName =/= NewName ->
     ok;
 record_rename(Name, Name, _Leading) ->
     ok.
+
+-doc """
+Record, for a rename in place by the class process `Renamer`, that `OldName` now leads to
+`NewName` (BT-6479), with the records `Leading` that led to `OldName` (`record_rename/3`).
+
+Not when another class holds `OldName` for readers since the rename released it: a record
+from `OldName` would then outlive that class and lead its old objects here. Only those
+records move on to `NewName` (`move_renames/3`). A class holds the name when it owns an
+acknowledged row (BT-6512), not when it has only registered the name: a define's first
+start that took the name inside the rename holds it for no reader until it is
+acknowledged, so the record is written, and the acknowledgement drops it
+(`beamtalk_class_metadata:acknowledge/2`). An acknowledgement that lands between the check
+and the insert has already run its drop, so the check is made again after the insert.
+""".
+-spec record_rename_from(class_name(), class_name(), [rename_ref()], pid()) -> ok.
+record_rename_from(OldName, NewName, Leading, Renamer) ->
+    case held_by_another(OldName, Renamer) of
+        true ->
+            move_renames(Leading, OldName, NewName);
+        false ->
+            ok = record_rename(OldName, NewName, Leading),
+            case held_by_another(OldName, Renamer) of
+                true -> forget_rename_from(OldName);
+                false -> ok
+            end
+    end.
+
+%% Whether a class other than `Renamer` holds `Name` for readers: it owns the row, and the
+%% row is acknowledged (`holds_name/1`).
+-spec held_by_another(class_name(), pid()) -> boolean().
+held_by_another(Name, Renamer) ->
+    case beamtalk_class_metadata:lookup_owner(Name) of
+        {ok, Renamer} -> false;
+        {ok, _Other} -> holds_name(Name);
+        not_found -> false
+    end.
 
 -doc """
 The name a class object that holds `HeldName` stands for now (BT-6479), or `not_found`.
