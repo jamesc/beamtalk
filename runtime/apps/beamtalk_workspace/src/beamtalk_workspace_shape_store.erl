@@ -78,9 +78,9 @@ ancestor's, so a superclass-only field change shows up in a concrete
 subclass's diff too, even on a reload that never touches the superclass's own
 module. The ancestor walk reads `beamtalk_class_metadata` only (module +
 superclass, both ETS-resident) — deliberately **not**
-`beamtalk_behaviour_intrinsics:classAllFieldTypesByName/1`, which needs a
-*live* class-registry process (`beamtalk_class_registry:whereis_class/1`) per
-ancestor; this store's own contract (mirrored from `prime/1`'s "seed once"
+`beamtalk_behaviour_intrinsics:classAllFieldTypesByName/1`, which walks the
+*live* chain (`walk_hierarchy/3`: each ancestor is resolved to a class process,
+restarted if killed, and followed through a rename, BT-6533); this store's own contract (mirrored from `prime/1`'s "seed once"
 degrade) only ever required a class to be *registered* in
 `beamtalk_class_metadata`, never a live process, and this module's tests
 build fixtures that way. Both walks share `beamtalk_hierarchy:walk_ancestors/3`
@@ -91,9 +91,10 @@ reimplementations of *how to walk and merge*. The walk-and-merge itself now
 lives one level further down, as `beamtalk_class_metadata:
 flatten_ancestor_map/2` (ADR 0125 §2.2/§3.4) — this module's
 `ancestor_field_map/2` is a thin wrapper over it, and the build-time
-`beamtalk_release_shapes` extractor is the other caller, so there is exactly
-one "merge ancestor field maps, closer wins" implementation for both the live
-and the disk-derived flatten.
+`beamtalk_release_shapes` extractor is the other caller, so this store and
+the disk-derived flatten share one "merge ancestor field maps, closer wins"
+implementation. The live reflection readers merge the same way, one level at a
+time, inside the live walk (`beamtalk_behaviour_intrinsics:collect_meta_map/2`).
 
 `prime/1`/`capture/1` now store and return a `generation()` — the flattened
 `shape()` plus the two `'shape_version'`/`'shape_migrations'` keys BT-3537's
