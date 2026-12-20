@@ -9,12 +9,13 @@ use super::{
     ClassDefinition, Document, ExpectCategory, Identifier, KeywordPart, Literal,
     LiteralCommentScope, MethodDefinition, Module, NativeDeclaration, PipelineScope,
     ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, SlotKind, StandaloneMethodDefinition,
-    StateDeclaration, TypeAliasDefinition, TypeAnnotation, break_, concat, docvec, fill,
-    fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf, line,
-    nest, nil, statement_expression_docs, unparse_comment, unparse_comment_attachment_leading,
-    unparse_doc_comment, unparse_expression, unparse_expression_statement, unparse_literal,
-    unparse_literal_at, unparse_method_signature_doc_with, unparse_selector_and_params_with,
-    unparse_type_annotation, unparse_type_annotation_wrapping, value_with_separator,
+    StateDeclaration, TypeAliasDefinition, TypeAnnotation, TypeParamDecl, break_, concat, docvec,
+    fill, fits_within, group, if_broken, join_docs, leading_ends_with_orphaned_doc_comment, leaf,
+    line, nest, nil, statement_expression_docs, unparse_comment,
+    unparse_comment_attachment_leading, unparse_doc_comment, unparse_expression,
+    unparse_expression_statement, unparse_literal, unparse_literal_at,
+    unparse_method_signature_doc_with, unparse_selector_and_params_with, unparse_type_annotation,
+    unparse_type_annotation_wrapping, value_with_separator,
 };
 
 /// One of the four top-level declaration kinds that can appear in a
@@ -197,24 +198,10 @@ pub(crate) fn unparse_class_definition(class: &ClassDefinition) -> Document<'sta
         modifiers.push(Document::Str("typed "));
     }
 
-    let class_name_doc = if class.type_params.is_empty() {
-        leaf::ident(&class.name.name)
-    } else {
-        let params: Vec<Document<'static>> = class
-            .type_params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let param_doc = leaf::ident(&p.name.name);
-                if i == 0 {
-                    param_doc
-                } else {
-                    docvec![", ", param_doc]
-                }
-            })
-            .collect();
-        docvec![leaf::ident(&class.name.name), "(", concat(params), ")"]
-    };
+    let class_name_doc = docvec![
+        leaf::ident(&class.name.name),
+        unparse_type_params(&class.type_params)
+    ];
 
     // Emit superclass type args: `Collection(E)` or `Collection(Integer)`
     // A package-qualified superclass (ADR 0070) keeps its `package@` prefix, so
@@ -403,7 +390,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         docs.extend(unparse_doc_comment(doc, 0));
     }
 
-    // `(internal )?type Name = <TypeAnnotation>`
+    // `(internal )?type Name(Params)? = <TypeAnnotation>`
     let internal_prefix = if type_alias.is_internal {
         Document::Str("internal ")
     } else {
@@ -413,6 +400,7 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
         internal_prefix,
         "type ",
         leaf::ident(&type_alias.name.name),
+        unparse_type_params(&type_alias.params),
         " =",
         unparse_alias_target(&type_alias.annotation),
     ];
@@ -428,6 +416,16 @@ fn unparse_type_alias_definition(type_alias: &TypeAliasDefinition) -> Document<'
     docs.push(header);
 
     concat(docs)
+}
+
+/// A declaration's type parameter list, `(K, V)`, shared by classes,
+/// protocols and type aliases (ADR 0164 §1); nothing when there are none.
+fn unparse_type_params(params: &[TypeParamDecl]) -> Document<'static> {
+    if params.is_empty() {
+        return Document::Nil;
+    }
+    let names: Vec<Document<'static>> = params.iter().map(|p| leaf::ident(&p.name.name)).collect();
+    docvec!["(", join_docs(names, ", "), ")"]
 }
 
 /// What follows `type Name =` (BT-6375 rule 5): ` target` for most
@@ -493,16 +491,7 @@ fn unparse_protocol_definition(protocol: &ProtocolDefinition) -> Document<'stati
     ];
 
     // Type parameters: `(E)`, `(K, V)`
-    if !protocol.type_params.is_empty() {
-        header.push(Document::Str("("));
-        for (i, tp) in protocol.type_params.iter().enumerate() {
-            if i > 0 {
-                header.push(Document::Str(", "));
-            }
-            header.push(leaf::ident(&tp.name.name));
-        }
-        header.push(Document::Str(")"));
-    }
+    header.push(unparse_type_params(&protocol.type_params));
 
     docs.push(Document::Vec(header));
 

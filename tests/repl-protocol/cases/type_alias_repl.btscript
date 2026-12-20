@@ -171,3 +171,22 @@ _hrPollCount := 0. [((Erlang beamtalk_workspace_findings_store) for_owner: "HotR
 // exhaustiveness gap — proof the proof re-fired as newly non-exhaustive.
 ((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadColorSwitch") anySatisfy: [:f | ((Erlang maps) get: #message with: f) includesSubstring: "exhaustive"]
 // => true
+
+// ===========================================================================
+// ADR 0164 phase 1: a parametric alias declared at the prompt echoes its
+// name without parameters (decided question 1), is replayed to later turns
+// with its parameter list, and its declaration checks report from the REPL.
+// Instantiation (`Maybe(Integer)` substituting `Integer` for `T`) is phase 2.
+// ===========================================================================
+
+type Maybe(T) = T | Nil
+// => "Maybe"
+
+m :: Maybe := 3
+// => 3
+
+type Couple(T, T) = Tuple(T, T)
+// => ERROR: duplicate type parameter `T` in type alias `Couple`
+
+type Unbound = Integer | T
+// => ERROR: declare it: `type Unbound(T) = ...`

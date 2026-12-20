@@ -1348,9 +1348,9 @@ alias_source_list(AliasesMap) ->
     maps:values(AliasesMap).
 
 -doc """
-Parse a `type Name = Expansion` source line (the exact shape
-`beamtalk_repl_state:known_type_alias_sources/1` produces) into its alias
-name, for use as `aliases`' merge key. `{ok, Name}` on the expected shape;
+Parse a `type Name = Expansion` or `type Name(T, ...) = Expansion` source
+line (the exact shapes `beamtalk_repl_state:known_type_alias_sources/1`
+produces) into its alias name, for use as `aliases`' merge key. `{ok, Name}` on the expected shape;
 `error` for anything else (should be unreachable in production — see this
 function's one call site's doc — but degrading to "skip this entry" rather
 than crashing the whole `register_aliases/1` call keeps one malformed entry
@@ -1359,8 +1359,16 @@ from taking the rest of a session's alias table down with it).
 -spec alias_name_from_source(binary()) -> {ok, binary()} | error.
 alias_name_from_source(<<"type ", Rest/binary>>) ->
     case binary:split(Rest, <<" = ">>) of
-        [Name, _Expansion] when byte_size(Name) > 0 -> {ok, Name};
-        _ -> error
+        [Head, _Expansion] when byte_size(Head) > 0 ->
+            %% A parametric alias's line is `type Name(T, ...) = ...` (ADR
+            %% 0164); its name stops at the parameter list.
+            [Name | _] = binary:split(Head, <<"(">>),
+            case Name of
+                <<>> -> error;
+                _ -> {ok, Name}
+            end;
+        _ ->
+            error
     end;
 alias_name_from_source(_) ->
     error.

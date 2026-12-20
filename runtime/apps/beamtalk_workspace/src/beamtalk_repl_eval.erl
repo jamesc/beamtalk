@@ -341,7 +341,12 @@ format_alias_help(Name, #{
     eval_result().
 handle_type_alias_definition(AliasInfo, Warnings, State) ->
     #{alias_name := Name, expansion := Expansion, doc_comment := DocComment} = AliasInfo,
-    Entry = #{expansion => Expansion, doc_comment => DocComment, declared_in => <<"REPL">>},
+    Entry = #{
+        params => maps:get(params, AliasInfo, []),
+        expansion => Expansion,
+        doc_comment => DocComment,
+        declared_in => <<"REPL">>
+    },
     NewState = beamtalk_repl_state:put_alias(Name, Entry, State),
     %% ADR 0108 hot-reload re-check trigger: keep the compiler
     %% server's ambient alias cache in sync with session state so a later

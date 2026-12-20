@@ -13,6 +13,7 @@ fn referenced_by(source: &str) -> Vec<String> {
     let mut alias_registry = AliasRegistry::new();
     alias_registry.register_test_alias(AliasInfo {
         name: "Small".into(),
+        params: vec![],
         annotation: TypeAnnotation::simple("Integer", span()),
         is_internal: false,
         package: None,

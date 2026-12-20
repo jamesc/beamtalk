@@ -2599,10 +2599,14 @@ impl Parser {
     /// Type alias definitions follow the pattern:
     /// - `type <Name> = <TypeAnnotation>`
     /// - `internal type <Name> = <TypeAnnotation>` (ADR 0071, ADR 0108 Phase 5)
+    /// - `type <Name>(<Param>, ...) = <TypeAnnotation>` (ADR 0164 §1)
     ///
     /// `type` is a *contextual* keyword: it only introduces a type alias when
-    /// followed by an uppercase-leading identifier and a bare `=` (a
-    /// `BinarySelector("=")` token, not `TokenKind::Assign` which is `:=`).
+    /// followed by an uppercase-leading identifier and then either a bare `=`
+    /// (a `BinarySelector("=")` token, not `TokenKind::Assign` which is `:=`)
+    /// or the `(` that opens a parameter list. `type Foo(...)` is no valid
+    /// expression (an uppercase unary send followed by a parenthesised
+    /// expression), so the `(` alone is enough to commit.
     /// Anywhere else — `type := 5`, `foo type`, `type printString` — this
     /// predicate returns `false` and `type` parses as an ordinary identifier,
     /// exactly as it does today. An optional leading `internal` modifier
@@ -2618,7 +2622,11 @@ impl Parser {
                 self.peek_at(offset + 1),
                 Some(TokenKind::Identifier(name)) if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
             )
-            && matches!(self.peek_at(offset + 2), Some(TokenKind::BinarySelector(op)) if op == "=")
+            && match self.peek_at(offset + 2) {
+                Some(TokenKind::BinarySelector(op)) => op == "=",
+                Some(TokenKind::LeftParen) => true,
+                _ => false,
+            }
     }
 
     /// Checks if the current position looks like a standalone method definition.

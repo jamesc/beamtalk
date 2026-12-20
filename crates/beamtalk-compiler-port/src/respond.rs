@@ -339,10 +339,13 @@ pub(crate) fn protocol_definition_ok_response(
 /// (e.g. `#north | #south | #east | #west`) — both what `:help` shows and
 /// what the REPL session resends verbatim as a `type Name = <expansion>`
 /// line in `known_type_aliases` on later turns (see
-/// `extract_known_type_aliases`). `doc_comment` is `None` when the
+/// `extract_known_type_aliases`). `params` are the declared type parameter
+/// names (ADR 0164 §1), empty for a non-parametric alias; the session resends
+/// them in that line's parameter list. `doc_comment` is `None` when the
 /// declaration had no `///` doc comment.
 pub(crate) fn type_alias_definition_ok_response(
     alias_name: &str,
+    params: &[&str],
     expansion: &str,
     doc_comment: Option<&str>,
     warnings: &[Warning],
@@ -351,6 +354,12 @@ pub(crate) fn type_alias_definition_ok_response(
         (atom("status"), atom("ok")),
         (atom("kind"), atom("type_alias_definition")),
         (atom("alias_name"), binary(alias_name)),
+        (
+            atom("params"),
+            Term::from(List::from(
+                params.iter().map(|p| binary(p)).collect::<Vec<_>>(),
+            )),
+        ),
         (atom("expansion"), binary(expansion)),
         (
             atom("doc_comment"),

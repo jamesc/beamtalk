@@ -322,6 +322,7 @@ mod tests {
     fn alias(name: &str, rhs: &str, is_internal: bool) -> AliasInfo {
         AliasInfo {
             name: name.into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(Identifier::new(rhs, Span::new(0, 0))),
             is_internal,
             package: Some("dep".into()),

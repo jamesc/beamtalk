@@ -1,7 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Tests for `type Name = ...` type alias declarations (ADR 0108, Phase 1).
+//! Tests for `type Name = ...` type alias declarations (ADR 0108, Phase 1),
+//! and parametric `type Name(T) = ...` ones (ADR 0164 §1).
 use super::*;
 
 // ==========================================================================
@@ -285,29 +286,110 @@ fn type_alias_invalid_rhs_is_reported() {
     );
 }
 
-#[test]
-fn parametric_type_alias_is_not_recognized_yet() {
-    // ADR 0108 Consequences: `type Name(...) = ...` (parametric aliases) is
-    // deliberately deferred and reserved as a parse error, v1. The `(` right
-    // after the name means `is_at_type_alias_definition`'s lookahead (which
-    // requires a bare `=` immediately after the name) does not match, so this
-    // falls through to ordinary expression parsing rather than being treated
-    // as a type alias. This test only pins that the fallback is graceful
-    // (parses to *something*, does not panic) — not that the resulting
-    // diagnostic is polished, which is out of scope until parametric aliases
-    // are implemented.
-    let module = parse_ok_or_err_but_not_panic("type Foo(T) = Integer");
-    assert!(module.type_aliases.is_empty());
+// ==========================================================================
+// Parametric aliases (ADR 0164 §1)
+// ==========================================================================
+
+fn param_names(alias: &crate::ast::TypeAliasDefinition) -> Vec<&str> {
+    alias.params.iter().map(|p| p.name.name.as_str()).collect()
 }
 
-/// Parses `source` without asserting success or failure — used only to pin
-/// that malformed input the parser doesn't yet have a dedicated diagnostic
-/// for (e.g. parametric type aliases) is handled gracefully rather than
-/// panicking.
-fn parse_ok_or_err_but_not_panic(source: &str) -> Module {
-    let tokens = lex_with_eof(source);
-    let (module, _diagnostics) = parse(tokens);
-    module
+#[test]
+fn non_parametric_alias_has_no_params() {
+    let module = parse_ok("type Port = Integer");
+    assert!(module.type_aliases[0].params.is_empty());
+}
+
+#[test]
+fn parse_parametric_type_alias() {
+    let module = parse_ok("type Option(T) = T | Nil");
+    assert_eq!(module.type_aliases.len(), 1);
+    let alias = &module.type_aliases[0];
+    assert_eq!(alias.name.name, "Option");
+    assert_eq!(param_names(alias), vec!["T"]);
+    assert!(matches!(&alias.annotation, TypeAnnotation::Union { types, .. } if types.len() == 2));
+}
+
+#[test]
+fn parse_parametric_type_alias_with_several_params() {
+    let module = parse_ok("type Reducer(A, X) = Block(A, X, A)");
+    assert_eq!(param_names(&module.type_aliases[0]), vec!["A", "X"]);
+}
+
+#[test]
+fn parse_internal_parametric_type_alias() {
+    let module = parse_ok("internal type Table(Value) = Dictionary(String, Value)");
+    let alias = &module.type_aliases[0];
+    assert!(alias.is_internal);
+    assert_eq!(param_names(alias), vec!["Value"]);
+}
+
+#[test]
+fn parse_parametric_type_alias_with_leading_bar_union() {
+    let module = parse_ok("type Wide(T) =\n  | T\n  | List(T)\n");
+    assert_eq!(param_names(&module.type_aliases[0]), vec!["T"]);
+}
+
+#[test]
+fn parametric_type_alias_span_covers_the_declaration() {
+    let source = "type Option(T) = T | Nil";
+    let module = parse_ok(source);
+    let span = module.type_aliases[0].span;
+    assert_eq!(&source[span.start() as usize..span.end() as usize], source);
+}
+
+#[test]
+fn parametric_type_alias_followed_by_a_class_parses_both() {
+    let module = parse_ok(
+        "type Option(T) = T | Nil\n\nObject subclass: Holder\n  get -> Option(Integer) => nil\n",
+    );
+    assert_eq!(module.type_aliases.len(), 1);
+    assert_eq!(module.classes.len(), 1);
+}
+
+#[test]
+fn parametric_type_alias_missing_close_paren_is_reported() {
+    let diagnostics = parse_err("type Option(T = T | Nil");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("Expected ')' after type parameters")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn parametric_type_alias_missing_equals_is_reported() {
+    let diagnostics = parse_err("type Option(T) T | Nil");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("Expected '=' after type alias name")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn bounded_alias_parameter_is_reported() {
+    // No bounds, as for class parameters since BT-5347 (ADR 0164 §5).
+    let diagnostics = parse_err("type Shown(T :: Printable) = List(T)");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("bounded type parameters were removed")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn single_letter_parametric_alias_name_is_still_reserved() {
+    let diagnostics = parse_err("type O(T) = T | Nil");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("single-letter type names are reserved")),
+        "{diagnostics:?}"
+    );
 }
 
 // ==========================================================================

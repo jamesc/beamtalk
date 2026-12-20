@@ -407,6 +407,7 @@ fn test_native_facade_class_method_alias_param_emits_user_type_and_named_type() 
     let mut module = make_native_actor_with_class_methods();
     module.type_aliases.push(TypeAliasDefinition {
         name: Identifier::new("RestartStrategy", Span::new(0, 0)),
+        params: vec![],
         annotation: TypeAnnotation::union(
             vec![
                 TypeAnnotation::singleton("temporary", Span::new(0, 0)),
@@ -446,6 +447,7 @@ fn test_native_facade_cross_module_alias_reference_emits_user_type() {
     // this module's own `type_aliases`.
     let strategy_alias = TypeAliasDefinition {
         name: Identifier::new("RestartStrategy", Span::new(0, 0)),
+        params: vec![],
         annotation: TypeAnnotation::union(
             vec![
                 TypeAnnotation::singleton("temporary", Span::new(0, 0)),

@@ -103,6 +103,7 @@ fn alias_named_like_a_type_variable_is_not_expanded() {
     let mut registry = AliasRegistry::new();
     registry.register_test_alias(AliasInfo {
         name: "E".into(),
+        params: vec![],
         annotation: crate::ast::TypeAnnotation::simple(
             "String",
             crate::source_analysis::Span::default(),

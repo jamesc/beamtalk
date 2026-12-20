@@ -295,6 +295,7 @@ fn dictionary_at_put_alias_element_type_expands_and_warns() {
     let mut alias_registry = AliasRegistry::new();
     alias_registry.register_test_alias(AliasInfo {
         name: "RestartStrategy".into(),
+        params: vec![],
         annotation: crate::ast::TypeAnnotation::Union {
             types: vec![
                 crate::ast::TypeAnnotation::Singleton {

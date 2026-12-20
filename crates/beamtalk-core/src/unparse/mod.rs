@@ -55,7 +55,7 @@ use crate::ast::{
     MessageSelector, MethodDefinition, Module, NativeDeclaration, ParameterDefinition, Pattern,
     PipelineSends, ProtocolDefinition, ProtocolMethodSignature, ProtocolUse, ShapeField, SlotKind,
     StandaloneMethodDefinition, StateDeclaration, StringSegment, TypeAliasDefinition,
-    TypeAnnotation,
+    TypeAnnotation, TypeParamDecl,
 };
 use crate::source_analysis::{
     BYTE_ORDER_MARK, Severity, TokenKind, binary_binding_power, lex_with_eof, line_ending, parse,

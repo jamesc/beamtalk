@@ -332,6 +332,7 @@ fn resolve_type_string_expands_alias_from_registry() {
     let module = Module {
         type_aliases: vec![TypeAliasDefinition {
             name: ident("RestartStrategy"),
+            params: vec![],
             annotation: ann,
             is_internal: false,
             comments: crate::ast::CommentAttachment::default(),

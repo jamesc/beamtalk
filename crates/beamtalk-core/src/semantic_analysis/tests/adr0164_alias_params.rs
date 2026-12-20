@@ -1,0 +1,232 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! ADR 0164 phase 1: the declaration checks on a type alias's parameters
+//! (§5 and § Error examples), the unbound-parameter message pointing at the
+//! new syntax, `AliasInfo.params`, and recursive aliases staying rejected.
+
+use super::*;
+use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
+use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::source_analysis::Severity;
+
+fn parse_module(src: &str) -> crate::ast::Module {
+    let tokens = crate::source_analysis::lex_with_eof(src);
+    let (module, diagnostics) = crate::source_analysis::parse(tokens);
+    assert!(diagnostics.is_empty(), "parse diagnostics: {diagnostics:?}");
+    module
+}
+
+/// The diagnostics analysis reports for `src`, as `(severity, message)`.
+fn diagnostics(src: &str) -> Vec<(Severity, String)> {
+    analyse(&parse_module(src))
+        .diagnostics
+        .iter()
+        .map(|d| (d.severity, d.message.to_string()))
+        .collect()
+}
+
+fn errors(src: &str) -> Vec<String> {
+    diagnostics(src)
+        .into_iter()
+        .filter(|(s, _)| *s == Severity::Error)
+        .map(|(_, m)| m)
+        .collect()
+}
+
+fn warnings(src: &str) -> Vec<String> {
+    diagnostics(src)
+        .into_iter()
+        .filter(|(s, _)| *s == Severity::Warning)
+        .map(|(_, m)| m)
+        .collect()
+}
+
+#[test]
+fn used_parameters_are_clean() {
+    let src = "type Option(T) = T | Nil\n\
+               type Table(V) = Dictionary(String, V)\n\
+               type Reducer(A, X) = Block(A, X, A)\n\
+               type Keyed(Key) = Dictionary(Key, Integer)\n";
+    assert_eq!(diagnostics(src), vec![]);
+}
+
+#[test]
+fn duplicate_parameter_is_an_error() {
+    assert_eq!(
+        errors("type Pair(T, T) = Tuple(T, T)\n"),
+        vec!["duplicate type parameter `T` in type alias `Pair`"]
+    );
+}
+
+#[test]
+fn parameter_with_the_name_of_a_class_is_an_error() {
+    assert_eq!(
+        errors("type Box(String) = List(String)\n"),
+        vec![
+            "type parameter `String` of `Box` has the name of a class; \
+             use a type parameter name such as `T`"
+        ]
+    );
+}
+
+#[test]
+fn parameter_with_the_name_of_a_protocol_is_an_error() {
+    let errs = errors(
+        "Protocol define: Greeter\n  greet -> String\n\n\
+         type Box(Greeter) = List(Greeter)\n",
+    );
+    assert_eq!(
+        errs,
+        vec![
+            "type parameter `Greeter` of `Box` has the name of a protocol; \
+             use a type parameter name such as `T`"
+        ]
+    );
+}
+
+#[test]
+fn parameter_with_the_name_of_an_alias_is_an_error() {
+    // The alias is declared after the one whose parameter shadows it.
+    let errs = errors("type Box(Millis) = List(Millis)\ntype Millis = Integer\n");
+    assert_eq!(
+        errs,
+        vec![
+            "type parameter `Millis` of `Box` has the name of a type alias; \
+             use a type parameter name such as `T`"
+        ]
+    );
+}
+
+#[test]
+fn parameter_given_type_arguments_is_an_error() {
+    assert_eq!(
+        errors("type Apply(F, T) = F(T)\n"),
+        vec!["type parameter `F` cannot take type arguments"]
+    );
+}
+
+#[test]
+fn unused_parameter_is_a_warning() {
+    let src = "type Tagged(T) = Integer\n";
+    assert_eq!(errors(src), Vec::<String>::new());
+    assert_eq!(
+        warnings(src),
+        vec![
+            "type parameter `T` is not used in `Tagged`; aliases are transparent, \
+             so it has no effect"
+        ]
+    );
+}
+
+#[test]
+fn parameter_used_only_in_a_nested_position_counts_as_used() {
+    let src = "type Nested(T) = List(Dictionary(String, T | Nil)) | #{#x => T}\n";
+    assert_eq!(diagnostics(src), vec![]);
+}
+
+#[test]
+fn unbound_parameter_message_points_at_the_declaration_syntax() {
+    assert_eq!(
+        errors("type Timeout = Integer | T\n"),
+        vec![
+            "unbound type parameter `T` in type alias `Timeout`; \
+             declare it: `type Timeout(T) = ...`"
+        ]
+    );
+}
+
+#[test]
+fn unbound_parameter_message_keeps_the_declared_parameters() {
+    assert_eq!(
+        errors("type Pick(A) = A | B\n"),
+        vec![
+            "unbound type parameter `B` in type alias `Pick`; \
+             declare it: `type Pick(A, B) = ...`"
+        ]
+    );
+}
+
+#[test]
+fn recursive_aliases_stay_rejected() {
+    let errs = errors("type Tree(T) = T | List(Tree(T))\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].starts_with("type alias cycle"), "{errs:?}");
+
+    let errs = errors("type JsonTree = Nil | Integer | List(JsonTree)\n");
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].starts_with("type alias cycle"), "{errs:?}");
+}
+
+#[test]
+fn alias_info_carries_the_declared_parameters() {
+    let module = parse_module("type Table(K, V) = Dictionary(K, V)\ntype Port = Integer\n");
+    let infos = AliasRegistry::extract_alias_infos(&module);
+    let params: Vec<(String, Vec<String>)> = infos
+        .iter()
+        .map(|i| {
+            (
+                i.name.to_string(),
+                i.params.iter().map(ToString::to_string).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        params,
+        vec![
+            ("Table".to_string(), vec!["K".to_string(), "V".to_string()]),
+            ("Port".to_string(), vec![]),
+        ]
+    );
+}
+
+#[test]
+fn compiled_alias_metadata_round_trips_parameters() {
+    // Compiled alias metadata (the stdlib's generated alias sources, a
+    // dependency's or an earlier REPL turn's declaration) is the declaration
+    // text, re-parsed with `from_source_text`.
+    let info = AliasRegistry::from_source_text("type Option(T) = T | Nil").expect("an alias");
+    assert_eq!(info.params, vec![EcoString::from("T")]);
+}
+
+#[test]
+fn compiled_alias_metadata_without_parameters_reads_as_none() {
+    // Metadata written before parameters existed has no parameter list.
+    let info: AliasInfo =
+        AliasRegistry::from_source_text("type RestartStrategy = #permanent | #transient")
+            .expect("an alias");
+    assert!(info.params.is_empty());
+}
+
+fn redefine(registry: &mut AliasRegistry, src: &str) -> Vec<crate::source_analysis::Diagnostic> {
+    let module = parse_module(src);
+    let hierarchy = ClassHierarchy::with_builtins();
+    registry.redefine_alias(
+        &module.type_aliases[0],
+        &hierarchy,
+        &ProtocolRegistry::new(),
+    )
+}
+
+#[test]
+fn live_redefinition_with_an_unused_parameter_commits_with_the_warning() {
+    let mut registry = AliasRegistry::new();
+    let diags = redefine(&mut registry, "type Tagged(T) = Integer");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].severity, Severity::Warning);
+    let info = registry.get("Tagged").expect("committed");
+    assert_eq!(info.params, vec![EcoString::from("T")]);
+}
+
+#[test]
+fn live_redefinition_with_a_bad_parameter_is_rejected() {
+    let mut registry = AliasRegistry::new();
+    assert!(redefine(&mut registry, "type Pair(T) = Tuple(T, T)").is_empty());
+    let diags = redefine(&mut registry, "type Pair(T, T) = Tuple(T, T)");
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].severity, Severity::Error);
+    // The table keeps the earlier declaration.
+    let info = registry.get("Pair").expect("still registered");
+    assert_eq!(info.params, vec![EcoString::from("T")]);
+}

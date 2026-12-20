@@ -372,6 +372,7 @@ fn test_static_supervisor_class_method_alias_param_emits_user_type_and_named_typ
     // same attribute list (an `erlc` compile error otherwise).
     let strategy_alias = TypeAliasDefinition {
         name: Identifier::new("RestartStrategy", Span::new(0, 0)),
+        params: vec![],
         annotation: TypeAnnotation::union(
             vec![
                 TypeAnnotation::singleton("temporary", Span::new(0, 0)),
@@ -438,6 +439,7 @@ fn test_static_supervisor_cross_module_alias_reference_emits_user_type() {
     // it only ever built `AliasRegistry::from_module_declarations(module)`.
     let strategy_alias = TypeAliasDefinition {
         name: Identifier::new("RestartStrategy", Span::new(0, 0)),
+        params: vec![],
         annotation: TypeAnnotation::union(
             vec![
                 TypeAnnotation::singleton("temporary", Span::new(0, 0)),
@@ -511,6 +513,7 @@ fn test_dynamic_supervisor_cross_module_alias_reference_emits_user_type() {
     // `AliasRegistry`-consuming code, so both need coverage.
     let strategy_alias = TypeAliasDefinition {
         name: Identifier::new("RestartStrategy", Span::new(0, 0)),
+        params: vec![],
         annotation: TypeAnnotation::union(
             vec![
                 TypeAnnotation::singleton("temporary", Span::new(0, 0)),

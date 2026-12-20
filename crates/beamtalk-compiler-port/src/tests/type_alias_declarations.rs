@@ -178,6 +178,53 @@ fn known_type_aliases_round_trips_a_difference_rhs() {
     );
 }
 
+/// ADR 0164 §1: a parametric declaration answers its parameter names, which
+/// the session resends as the replayed line's parameter list; a
+/// non-parametric one answers none.
+#[test]
+fn type_alias_declaration_answers_its_parameters() {
+    let response = handle_compile_expression(&compile_expression_request(
+        "type Table(K, V) = Dictionary(K, V)",
+    ));
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "resp: {response:?}"
+    );
+    assert_eq!(
+        response_field_str(&response, "alias_name").as_deref(),
+        Some("Table")
+    );
+    assert_eq!(
+        response_field_str_list(&response, "params"),
+        Some(vec!["K".to_string(), "V".to_string()])
+    );
+
+    let plain = handle_compile_expression(&compile_expression_request("type Port2 = Integer"));
+    assert_eq!(response_field_str_list(&plain, "params"), Some(vec![]));
+}
+
+/// A parametric alias replayed from an earlier turn keeps its parameters: the
+/// line `type Option(T) = T | Nil` resolves without an unbound-parameter error.
+#[test]
+fn known_type_aliases_carries_alias_parameters() {
+    let request = Map::from([
+        (atom("command"), atom("compile_expression")),
+        (atom("source"), binary("type Other(T) = Option(T) | Integer")),
+        (atom("module"), binary("bt@test_module")),
+        (
+            atom("known_type_aliases"),
+            Term::from(List::from(vec![binary("type Option(T) = T | Nil")])),
+        ),
+    ]);
+    let response = handle_compile_expression(&request);
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "resp: {response:?}"
+    );
+}
+
 /// BT-6524: a file that declares only `type` aliases compiles like it does in
 /// `beamtalk build`: a module, no classes, the same result a class file gets.
 #[test]

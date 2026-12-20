@@ -26,6 +26,8 @@
 //!   injection and singleton-union type annotations
 //! - [`adr0103_handle_scope_and_sendability`] — `handleScope:` validity
 //!   and block-capture sendability
+//! - [`adr0164_alias_params`] — ADR 0164 phase 1 checks on type alias
+//!   parameters
 //! - [`workspace_bindings_protocols_and_aliases`] — workspace-binding
 //!   shadowing, protocol name resolution, and ADR 0108 alias seeding
 //! - [`typed_params_knowledge_scope_and_cross_file`] — typed block
@@ -55,6 +57,7 @@ fn declared_by(package: &str, src: &str) -> Vec<class_hierarchy::ClassInfo> {
 mod abstract_and_native_instantiation;
 mod adr0103_handle_scope_and_sendability;
 mod adr0123_shape_version_and_migrations;
+mod adr0164_alias_params;
 mod alias_collision_reporting;
 mod alias_seeding_replay;
 mod analyser_core_and_block_context;

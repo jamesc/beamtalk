@@ -89,6 +89,14 @@ pub struct SeededDiagnostic {
 pub struct AliasInfo {
     /// The alias name (e.g., `RestartStrategy`).
     pub name: EcoString,
+    /// The declared type parameter names, in order (`["T"]` for `type
+    /// Option(T) = T | Nil`; ADR 0164 §1, §7). Empty for a non-parametric
+    /// alias. Every alias source this is built from (a parsed file, the
+    /// stdlib's generated alias sources, a REPL turn's carried-over
+    /// declaration, a dependency's re-parsed source) is the declaration's
+    /// text, so text written before parameters existed has no parameter
+    /// list and reads as none.
+    pub params: Vec<EcoString>,
     /// The declared right-hand-side annotation — stored unresolved (ADR
     /// 0108: eager expansion happens at *reference* resolution time, not at
     /// registration time, so a chain of aliases referencing each other
@@ -146,6 +154,7 @@ impl AliasInfo {
     pub fn from_definition(def: &TypeAliasDefinition) -> Self {
         Self {
             name: def.name.name.clone(),
+            params: def.params.iter().map(|p| p.name.name.clone()).collect(),
             annotation: def.annotation.clone(),
             is_internal: def.is_internal,
             package: None,
@@ -209,7 +218,11 @@ impl AliasRegistry {
     ///   unbound single letter on an alias RHS, e.g. `type Timeout = Integer
     ///   | T`, is a declaration error rather than a phantom class named `T`
     ///   — checked via its own pass, since a top-level `type` declaration
-    ///   has no enclosing method and `subst` is always empty there)
+    ///   has no enclosing method and `subst` is always empty there). A
+    ///   declared parameter (`type Timeout(T) = ...`, ADR 0164) is bound.
+    /// - The alias's own parameters (ADR 0164 §5): a duplicate, a parameter
+    ///   with the name of a class, protocol or alias, and a parameter given
+    ///   type arguments are errors; an unused parameter is a warning.
     ///
     /// A colliding or duplicate name is skipped entirely (not inserted), so
     /// later resolution cannot pick it up — mirroring
@@ -260,11 +273,27 @@ impl AliasRegistry {
             // ADR 0108 Semantics / Implementation: unbound single-letter
             // type-variable check on the RHS, its own validation pass run
             // alongside (not as a byproduct of) `resolve_type_annotation`.
-            check_unbound_type_vars(&alias_def.annotation, hierarchy, name, &mut diagnostics);
+            check_unbound_type_vars(alias_def, hierarchy, &mut diagnostics);
 
             self.aliases.insert(
                 name.clone(),
                 Arc::new(AliasInfo::from_definition(alias_def)),
+            );
+        }
+
+        // ADR 0164 §5: the checks on each alias's own parameters. Run after
+        // every alias of the module is in the table, so a parameter named like
+        // an alias declared further down the file is still caught.
+        for alias_def in &module.type_aliases {
+            check_alias_params(
+                alias_def,
+                hierarchy,
+                protocol_registry,
+                |n| {
+                    crate::semantic_analysis::consulted::record_name(n);
+                    self.aliases.contains_key(n)
+                },
+                &mut diagnostics,
             );
         }
 
@@ -325,13 +354,14 @@ impl AliasRegistry {
     /// Unlike [`register_module`](Self::register_module), redefining an
     /// existing name is the whole point here (no "duplicate" check), but
     /// every declaration-time check — namespace collision, unbound
-    /// type-variable, and (package-wide) cycle detection — re-runs against a
-    /// *trial* copy of the alias table that includes the candidate
-    /// redefinition. If that trial is clean, the redefinition commits, i.e.
-    /// replaces the existing entry (or inserts a brand-new one, for a name
-    /// not previously registered). If any diagnostic fires — a cycle the
-    /// redefinition would introduce, or any other declaration-time error —
-    /// nothing commits: `self.aliases` is left exactly as it was, so the
+    /// type-variable, the parameter checks (ADR 0164 §5), and (package-wide)
+    /// cycle detection — re-runs against a *trial* copy of the alias table
+    /// that includes the candidate redefinition. If that trial has no error,
+    /// the redefinition commits, i.e. replaces the existing entry (or inserts
+    /// a brand-new one, for a name not previously registered); a warning (an
+    /// unused parameter) is returned but does not block it. If any error
+    /// fires — a cycle the redefinition would introduce, or any other
+    /// declaration-time error — nothing commits: `self.aliases` is left exactly as it was, so the
     /// previous binding (if any) stays in effect and no dependent annotation
     /// is ever left resolving against a missing or broken alias.
     ///
@@ -354,12 +384,22 @@ impl AliasRegistry {
             diagnostics.push(diag);
         }
 
-        check_unbound_type_vars(&alias_def.annotation, hierarchy, name, &mut diagnostics);
+        check_unbound_type_vars(alias_def, hierarchy, &mut diagnostics);
 
         let mut candidate = self.aliases.clone();
         candidate.insert(
             name.clone(),
             Arc::new(AliasInfo::from_definition(alias_def)),
+        );
+        check_alias_params(
+            alias_def,
+            hierarchy,
+            protocol_registry,
+            |n| {
+                crate::semantic_analysis::consulted::record_name(n);
+                candidate.contains_key(n)
+            },
+            &mut diagnostics,
         );
         // Always a fresh judgement of this one trial — never deduplicated
         // against `self.reported_cycles` (see its doc): a live redefinition
@@ -372,9 +412,13 @@ impl AliasRegistry {
         }
 
         // All-or-nothing: any declaration-time error (namespace collision,
-        // unbound type variable, or an introduced cycle) rejects the whole
-        // redefinition — the alias table stays exactly as it was.
-        if diagnostics.is_empty() {
+        // unbound type variable, a bad parameter, or an introduced cycle)
+        // rejects the whole redefinition — the alias table stays exactly as
+        // it was. A warning (an unused parameter, ADR 0164 §5) does not.
+        if !diagnostics
+            .iter()
+            .any(|d| d.severity == crate::source_analysis::Severity::Error)
+        {
             self.aliases = candidate;
             // A successful commit means `find_cycles(&candidate)` just
             // returned zero cycles above — i.e. the new table is cycle-free
@@ -932,9 +976,10 @@ impl AliasRegistry {
     }
 }
 
-/// Walks a type annotation's structure, reporting "unbound type parameter"
-/// diagnostics for bare single-letter identifiers not covered by a class in
-/// `hierarchy` (ADR 0068's reserved-for-type-parameters convention).
+/// Reports "unbound type parameter" for every bare single-letter identifier
+/// on `def`'s right-hand side that is neither one of its declared parameters
+/// (ADR 0164 §1) nor a class in `hierarchy` (ADR 0068's
+/// reserved-for-type-parameters convention).
 ///
 /// Checks the class hierarchy *first* — a class literally named `T` is
 /// legal and resolves as a nominal class exactly as
@@ -950,35 +995,169 @@ impl AliasRegistry {
 /// constructor, never a bare parameter reference, so it is not checked; its
 /// `parameters` are walked recursively like every other nested position.
 fn check_unbound_type_vars(
-    ann: &TypeAnnotation,
+    def: &TypeAliasDefinition,
     hierarchy: &ClassHierarchy,
-    alias_name: &EcoString,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    match ann {
-        TypeAnnotation::Simple(type_id) => {
-            let name = &type_id.name;
-            if matches!(
-                resolve_bare_declared_name(name, hierarchy),
-                InferredType::TypeVar { .. }
-            ) {
+    walk_simple_names(&def.annotation, &mut |type_id| {
+        let name = &type_id.name;
+        if def.params.iter().any(|p| &p.name.name == name) {
+            return;
+        }
+        if matches!(
+            resolve_bare_declared_name(name, hierarchy),
+            InferredType::TypeVar { .. }
+        ) {
+            let declared = def
+                .params
+                .iter()
+                .map(|p| p.name.name.as_str())
+                .chain(std::iter::once(name.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let alias_name = &def.name.name;
+            diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "unbound type parameter `{name}` in type alias `{alias_name}`; \
+                         declare it: `type {alias_name}({declared}) = ...`"
+                    ),
+                    type_id.span,
+                )
+                .with_category(DiagnosticCategory::Type),
+            );
+        }
+    });
+}
+
+/// Calls `f` on every [`TypeAnnotation::Simple`] name in `ann`, at any depth.
+fn walk_simple_names(ann: &TypeAnnotation, f: &mut dyn FnMut(&Identifier)) {
+    if let TypeAnnotation::Simple(type_id) = ann {
+        f(type_id);
+    }
+    for_each_type_child(ann, &mut |child| walk_simple_names(child, f));
+}
+
+/// The declaration checks on a type alias's own parameters (ADR 0164 §5 and
+/// § Error examples), shared by [`AliasRegistry::register_module`] and
+/// [`AliasRegistry::redefine_alias`]:
+///
+/// - a parameter declared twice is an error;
+/// - a parameter with the name of a class, protocol or type alias is an
+///   error (`is_alias` answers for the alias table the declaration is
+///   checked against);
+/// - a parameter given type arguments on the right-hand side (`F(T)`) is an
+///   error: there are no higher kinds;
+/// - a parameter the right-hand side never names is a warning: aliases are
+///   transparent, so it could never make two instantiations differ.
+fn check_alias_params(
+    def: &TypeAliasDefinition,
+    hierarchy: &ClassHierarchy,
+    protocol_registry: &ProtocolRegistry,
+    is_alias: impl Fn(&str) -> bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if def.params.is_empty() {
+        return;
+    }
+    let alias_name = &def.name.name;
+
+    let mut seen: Vec<&EcoString> = Vec::new();
+    for param in &def.params {
+        let name = &param.name.name;
+        if seen.contains(&name) {
+            diagnostics.push(
+                Diagnostic::error(
+                    format!("duplicate type parameter `{name}` in type alias `{alias_name}`"),
+                    param.span,
+                )
+                .with_category(DiagnosticCategory::Type),
+            );
+            continue;
+        }
+        seen.push(name);
+        let kind = if hierarchy.has_class(name) {
+            Some("a class")
+        } else if protocol_registry.has_protocol(name) {
+            Some("a protocol")
+        } else if is_alias(name) {
+            Some("a type alias")
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            diagnostics.push(
+                Diagnostic::error(
+                    format!(
+                        "type parameter `{name}` of `{alias_name}` has the name of {kind}; \
+                         use a type parameter name such as `T`"
+                    ),
+                    param.span,
+                )
+                .with_category(DiagnosticCategory::Type),
+            );
+        }
+    }
+
+    let mut used: Vec<&EcoString> = Vec::new();
+    collect_param_uses(&def.annotation, &seen, &mut used, diagnostics);
+
+    for param in seen {
+        if !used.contains(&param) {
+            let span = def
+                .params
+                .iter()
+                .find(|p| &p.name.name == param)
+                .map_or(def.name.span, |p| p.span);
+            diagnostics.push(
+                Diagnostic::warning(
+                    format!(
+                        "type parameter `{param}` is not used in `{alias_name}`; \
+                         aliases are transparent, so it has no effect"
+                    ),
+                    span,
+                )
+                .with_category(DiagnosticCategory::Type),
+            );
+        }
+    }
+}
+
+/// Collects into `used` each of `params` that `ann` names, and reports a
+/// parameter given type arguments (`F(T)`). A parameter written as a generic
+/// base or as `F class` still counts as used, so it gets one diagnostic, not
+/// two.
+fn collect_param_uses<'p>(
+    ann: &TypeAnnotation,
+    params: &[&'p EcoString],
+    used: &mut Vec<&'p EcoString>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let named = match ann {
+        TypeAnnotation::Simple(id) | TypeAnnotation::ClassOf { class_name: id, .. } => Some(id),
+        TypeAnnotation::Generic { base, .. } => {
+            if params.contains(&&base.name) {
                 diagnostics.push(
                     Diagnostic::error(
-                        format!(
-                            "unbound type parameter `{name}` in type alias `{alias_name}`; \
-                             parametric aliases (`type Name(T) = ...`) are not yet supported"
-                        ),
-                        type_id.span,
+                        format!("type parameter `{}` cannot take type arguments", base.name),
+                        base.span,
                     )
                     .with_category(DiagnosticCategory::Type),
                 );
             }
+            Some(base)
         }
-        // Every other form only nests further annotations (or has none).
-        _ => for_each_type_child(ann, &mut |child| {
-            check_unbound_type_vars(child, hierarchy, alias_name, diagnostics);
-        }),
+        _ => None,
+    };
+    if let Some(id) = named
+        && let Some(param) = params.iter().find(|p| ***p == id.name)
+        && !used.contains(param)
+    {
+        used.push(param);
     }
+    for_each_type_child(ann, &mut |child| {
+        collect_param_uses(child, params, used, diagnostics);
+    });
 }
 
 /// Namespace collision check shared by [`AliasRegistry::register_module`]
@@ -1325,6 +1504,7 @@ mod tests {
     ) -> TypeAliasDefinition {
         TypeAliasDefinition {
             name: ident(name),
+            params: vec![],
             annotation,
             is_internal,
             comments: crate::ast::CommentAttachment::default(),
@@ -1792,6 +1972,7 @@ mod tests {
             EcoString::from("Pa"),
             AliasInfo {
                 name: "Pa".into(),
+                params: vec![],
                 annotation: TypeAnnotation::Simple(ident("Integer")),
                 is_internal: false,
                 package: None,
@@ -1804,6 +1985,7 @@ mod tests {
             EcoString::from("Qb"),
             AliasInfo {
                 name: "Qb".into(),
+                params: vec![],
                 annotation: TypeAnnotation::Simple(ident("Pa")),
                 is_internal: false,
                 package: None,
@@ -1816,6 +1998,7 @@ mod tests {
             EcoString::from("Rc"),
             AliasInfo {
                 name: "Rc".into(),
+                params: vec![],
                 annotation: TypeAnnotation::Simple(ident("Qb")),
                 is_internal: false,
                 package: None,
@@ -1969,6 +2152,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "Timeout".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("Integer")),
             is_internal: false,
             package: None,
@@ -2087,6 +2271,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "Timeout".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("Integer")),
             is_internal: false,
             package: None,
@@ -2332,6 +2517,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "Timeout".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("Integer")),
             is_internal: false,
             package: None,
@@ -2536,6 +2722,7 @@ mod tests {
     ) -> AliasInfo {
         AliasInfo {
             name: name.into(),
+            params: vec![],
             annotation,
             is_internal,
             package: package.map(EcoString::from),

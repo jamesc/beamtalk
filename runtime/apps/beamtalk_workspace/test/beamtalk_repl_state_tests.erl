@@ -240,6 +240,28 @@ stdlib_alias_seeded_reaches_known_type_alias_sources_test() ->
         end
     ).
 
+%% ADR 0164: a parametric alias is resent with its parameter list, so a
+%% later turn sees `T` as declared, not as an unbound type parameter.
+parametric_alias_reaches_known_type_alias_sources_with_params_test() ->
+    with_stdlib_aliases(
+        [],
+        fun() ->
+            Entry = #{
+                params => [<<"K">>, <<"V">>],
+                expansion => <<"Dictionary(K, V)">>,
+                doc_comment => undefined,
+                declared_in => <<"REPL">>
+            },
+            State = beamtalk_repl_state:put_alias(
+                <<"Table">>, Entry, beamtalk_repl_state:new()
+            ),
+            ?assertEqual(
+                [<<"type Table(K, V) = Dictionary(K, V)">>],
+                beamtalk_repl_state:known_type_alias_sources(State)
+            )
+        end
+    ).
+
 stdlib_alias_without_doc_comment_test() ->
     with_stdlib_aliases(
         [
