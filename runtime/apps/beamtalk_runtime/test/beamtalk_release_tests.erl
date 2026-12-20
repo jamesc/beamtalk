@@ -29,6 +29,22 @@ requires (ADR 0125 §2.2/§3.4).
 fixtures_dir() ->
     filename:dirname(code:which(?MODULE)).
 
+%% The compiled shape fixtures are `-on_load` modules: they register their class
+%% only when the code server loads them. A module that loaded one earlier in the
+%% same VM (`beamtalk_module_abi_tests:abi_single_source_test/0` does) with no
+%% class registry up leaves it loaded and unregistered, and `extract_shapes/2`
+%% then skips the load, so the class never reaches the live registry (BT-6478).
+%% Boot the runtime and drop the fixture modules so `extract_shapes/2` loads, and
+%% so registers, them itself.
+register_fixture_classes() ->
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+    lists:foreach(
+        fun beamtalk_test_module:unload/1,
+        ['bt@release_shapes_root', 'bt@release_shapes_leaf']
+    ),
+    {ok, Shapes} = beamtalk_release_shapes:extract_shapes([], [fixtures_dir()]),
+    Shapes.
+
 %%====================================================================
 %% info/0 — not a release (the ordinary eunit-node case)
 %%====================================================================
@@ -107,12 +123,11 @@ atomize_json_map_converts_binary_keys_recursively_test() ->
 %%====================================================================
 
 shape_manifest_matches_the_shared_projection_for_registered_fixture_classes_test() ->
-    Dir = fixtures_dir(),
     %% A side effect of extract_shapes/2: starts beamtalk_stdlib and
     %% registers ReleaseShapesRoot/ReleaseShapesLeaf in the live class
     %% registry (see beamtalk_release_shapes_tests, which asserts these
     %% same fixtures' shapes directly).
-    {ok, _BuildTimeShapes} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    _BuildTimeShapes = register_fixture_classes(),
     Manifest = beamtalk_release:shape_manifest(),
     ?assertEqual(
         beamtalk_release_shapes:class_shape_entry('ReleaseShapesRoot'),
@@ -125,9 +140,7 @@ shape_manifest_matches_the_shared_projection_for_registered_fixture_classes_test
 
 shape_manifest_excludes_stdlib_classes_test() ->
     %% The assertion below needs live stdlib classes to compare against (BT-4934).
-    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-    Dir = fixtures_dir(),
-    {ok, _} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    _ = register_fixture_classes(),
     Manifest = beamtalk_release:shape_manifest(),
     StdlibClassNames = [
         Name
@@ -141,8 +154,7 @@ shape_manifest_excludes_stdlib_classes_test() ->
     ).
 
 shapeManifest_is_an_alias_for_shape_manifest_test() ->
-    Dir = fixtures_dir(),
-    {ok, _} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    _ = register_fixture_classes(),
     ?assertEqual(beamtalk_release:shape_manifest(), beamtalk_release:shapeManifest()).
 
 %% BT-5232: `project_class_shape_entry/1` answers exactly the class's
@@ -150,9 +162,7 @@ shapeManifest_is_an_alias_for_shape_manifest_test() ->
 %% class, project and stdlib alike, so the reload-time skew check and the
 %% connect-time manifest can never disagree about a class's scope.
 project_class_shape_entry_agrees_with_shape_manifest_test() ->
-    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
-    Dir = fixtures_dir(),
-    {ok, _} = beamtalk_release_shapes:extract_shapes([], [Dir]),
+    _ = register_fixture_classes(),
     Live = [Name || {Name, _Module, _Pid} <- beamtalk_class_registry:live_class_entries()],
     Manifest = beamtalk_release:shape_manifest(),
     ?assert(maps:is_key('ReleaseShapesRoot', Manifest)),
