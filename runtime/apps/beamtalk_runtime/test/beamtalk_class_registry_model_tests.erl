@@ -1526,9 +1526,12 @@ class_fact_reads() ->
             }},
         {"classConformsTo", ByName,
             fun(H) -> beamtalk_behaviour_intrinsics:classConformsTo(H, ?FACTS_PROTOCOL) end, true},
-        {"classProtocols", ByName, fun(H) -> beamtalk_behaviour_intrinsics:classProtocols(H) end, [
-            ?FACTS_PROTOCOL
-        ]},
+        %% Other test modules register protocols on the node too: the case asks about its own.
+        {"classProtocols", ByName,
+            fun(H) ->
+                lists:member(?FACTS_PROTOCOL, beamtalk_behaviour_intrinsics:classProtocols(H))
+            end,
+            true},
         {"classUsedProtocols", ByName,
             fun(H) -> beamtalk_behaviour_intrinsics:classUsedProtocols(H) end, [?FACTS_PROTOCOL]},
         {"classSubclasses", ByName,
