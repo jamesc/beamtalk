@@ -72,12 +72,17 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
 -type mark() :: {removal | rename, atom()}.
 -export_type([mark/0]).
 
--doc "Mark `ClassName` as being removed by the calling process and bump its generation.".
+-doc """
+Mark `ClassName` as being removed by the calling process and bump its generation. The
+remover is recorded before the generation moves, so no reader sees the new generation
+without a live remover: `removed_since/2` would take that for a finished removal (BT-6513).
+""".
 -spec mark(atom()) -> ok.
 mark(ClassName) ->
     ensure_table(),
-    _ = ets:update_counter(?TABLE, ClassName, {2, 1}, {ClassName, 0, none}),
+    _ = ets:insert_new(?TABLE, {ClassName, 0, none}),
     true = ets:update_element(?TABLE, ClassName, {3, self()}),
+    _ = ets:update_counter(?TABLE, ClassName, {2, 1}),
     ok.
 
 -doc "Clear the calling process's mark on `ClassName`. The generation stays.".
@@ -241,8 +246,11 @@ changed_since(ClassName, Generation) ->
 -doc """
 Whether a removal of `ClassName` has finished since `Generation` was read (BT-6513): a later
 generation whose removal is no longer running, or two removals or more. A removal that is
-still running is not counted: the class is not gone until its removal returns (BT-6499), so a
-read that overlaps it answers from the row while the row is there.
+still running is not counted: a removal takes effect when it drops the row (BT-6499), so a
+read that overlaps it answers from the row while the row is there. A removal whose process
+died before it unmarked counts as finished, though its row may still be there: a read that
+began before that mark raises `class_not_found` once, and a read that begins after it reads
+the new generation and answers from the row.
 """.
 -spec removed_since(atom(), non_neg_integer()) -> boolean().
 removed_since(ClassName, Generation) ->

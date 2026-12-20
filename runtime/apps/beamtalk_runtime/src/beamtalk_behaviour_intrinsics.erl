@@ -2011,13 +2011,19 @@ present_selectors(Kind, ClassName, Gen) ->
 
 %% The one removal check of every selector read through a class object (BT-6513): whether the
 %% row read for `ClassName`, by a read that read the removal generation `Gen` when it began,
-%% is the class or says it is gone. Gone: no row (no class holds the name, BT-6466, or a
-%% removal has dropped it); an empty row while a removal has begun since or is running (a
-%% removal's teardown, not a class with no methods); or a removal that has finished since
-%% (`beamtalk_class_removal:removed_since/2`), whose row may be a class defined after it. A
-%% removal that is still running, with the row in place, is not gone: the class is not gone
-%% until its removal returns (BT-6499), so every read that overlaps it answers from the row
-%% until the row goes, and none answers the class after one has answered it gone.
+%% is the class or says it is gone.
+%%
+%% The rule: a removal takes effect when it drops the row (BT-6499). A removal that is still
+%% running, with the row in place, is not gone, so every read that overlaps it answers from
+%% the row until the row goes, and none answers the class after one has answered it gone.
+%%
+%% Gone: no row (no class holds the name, BT-6466, or a removal has dropped it); a removal
+%% that has finished since (`beamtalk_class_removal:removed_since/2`), whose row may be a
+%% class defined after it; or an empty row while a removal has begun since or is running.
+%% The empty row is judged from the mark (`changed_since/2`) and not from the end of the
+%% removal: a removal's teardown empties the row before it drops it, and that empty row is
+%% the removal's, not a class with no methods, so it never answers `[]` for a class that
+%% had methods.
 -spec present_or_gone(atom(), non_neg_integer(), {ok, [atom()]} | not_found) ->
     {ok, [atom()]} | gone.
 present_or_gone(_ClassName, _Gen, not_found) ->
