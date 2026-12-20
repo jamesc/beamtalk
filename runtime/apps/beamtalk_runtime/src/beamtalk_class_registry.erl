@@ -63,6 +63,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     ensure_available_for_row/1,
     ensure_class_for_row/1,
     is_deliberate_stop/1,
+    is_gone_reason/1,
+    call_resolved/4,
     ensure_pid_table/0,
     ensure_pending_errors_table/0,
     record_class_pid/2,
@@ -267,8 +269,6 @@ raise_if_down(ClassName, Selector) ->
             case beamtalk_class_restart_limit:check(ClassName) of
                 ok ->
                     ok;
-                {error, Limit} when Selector =:= undefined ->
-                    beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit));
                 {error, Limit} ->
                     beamtalk_error:raise(beamtalk_class_restart_limit:limit_error(Limit, Selector))
             end
@@ -995,23 +995,19 @@ the metadata answers `false` (with a warning) rather than looping forever on
 a hot dispatch path.
 
 A class whose first start has not returned (BT-6484, BT-6496,
-`beamtalk_class_metadata:is_hidden/1`) ends the walk as a missing class does, so
+`beamtalk_class_metadata:visible_superclass/1`) ends the walk as a missing class does, so
 `inherits_from/2` answers `false` through it, even when it is `Ancestor`.
 """.
 -spec inherits_from(class_name() | none, class_name()) -> boolean().
 inherits_from(ClassName, Ancestor) ->
     Step = fun(Name, _Depth) ->
-        case beamtalk_class_metadata:is_hidden(Name) of
+        case beamtalk_class_metadata:visible_superclass(Name) of
             %% BT-6496: a class whose first start has not returned is not on the chain
             %% yet, so the walk ends there as at a class that is not there.
-            true ->
-                not_found;
-            false when Name =:= Ancestor -> {found, true};
-            false ->
-                case beamtalk_class_metadata:lookup_superclass(Name) of
-                    {ok, Super} -> {next, Super};
-                    not_found -> not_found
-                end
+            hidden -> not_found;
+            _ when Name =:= Ancestor -> {found, true};
+            {ok, Super} -> {next, Super};
+            not_found -> not_found
         end
     end,
     case beamtalk_hierarchy:walk_or_warn(ClassName, Step, inherits_from, #{ancestor => Ancestor}) of
@@ -1203,9 +1199,9 @@ record_class_pid(Pid, ClassName) ->
     %% that is not acknowledged (BT-6512): it holds the name for no reader yet, so a class
     %% object held under the name still follows the record, and the acknowledgement drops
     %% it (`beamtalk_object_class`). A start killed before then leaves it.
-    case beamtalk_class_metadata:is_hidden(ClassName) of
-        true -> ok;
-        false -> forget_rename_from(ClassName, Pid)
+    case beamtalk_class_metadata:acknowledged_owner(ClassName) of
+        {ok, _} -> forget_rename_from(ClassName, Pid);
+        not_found -> ok
     end.
 
 -doc """
@@ -1299,6 +1295,47 @@ is_deliberate_stop(normal) -> true;
 is_deliberate_stop(shutdown) -> true;
 is_deliberate_stop({shutdown, _}) -> true;
 is_deliberate_stop(_) -> false.
+
+%% A call that exits with these found its class gone: `noproc` and `killed` leave the row, so a
+%% resolve restarts the class; a deliberate stop removed it, so a resolve answers no class.
+-spec is_gone_reason(term()) -> boolean().
+is_gone_reason(noproc) -> true;
+is_gone_reason(killed) -> true;
+is_gone_reason(Reason) -> is_deliberate_stop(Reason).
+
+-doc """
+The one resolve-call-handle-exit of a by-name class operation (BT-6497): writes
+(`beamtalk_object_class:update_class/2`, `rename/2`), the hierarchy walk step
+(`beamtalk_behaviour_intrinsics`) and the method lookup by name (`beamtalk_method_resolver`).
+`Resolve()` answers the pid, or the caller's own answer, returned as it is. A
+`gen_server:call` exit of `Call(Pid)` that `Retryable(Reason, Own)` accepts (`Own`: the call
+was to `Pid`) resolves and calls again, `Attempts` times in all, then `exhausted`; any other
+is answered `{exit, Reason, Exit, Stacktrace}`.
+""".
+-spec call_resolved(
+    fun(() -> pid() | Unresolved),
+    fun((pid()) -> Reply),
+    fun((term(), boolean()) -> boolean()),
+    non_neg_integer()
+) -> {ok, Reply} | Unresolved | exhausted | {exit, term(), term(), list()} when
+    Unresolved :: term(), Reply :: term().
+call_resolved(_Resolve, _Call, _Retryable, 0) ->
+    exhausted;
+call_resolved(Resolve, Call, Retryable, Attempts) ->
+    case Resolve() of
+        Pid when is_pid(Pid) ->
+            try
+                {ok, Call(Pid)}
+            catch
+                exit:{Reason, {gen_server, call, [Callee | _]}} = Exit:Stack ->
+                    case Retryable(Reason, Callee =:= Pid) of
+                        true -> call_resolved(Resolve, Call, Retryable, Attempts - 1);
+                        false -> {exit, Reason, Exit, Stack}
+                    end
+            end;
+        Unresolved ->
+            Unresolved
+    end.
 
 -doc """
 Drop the reverse-index rows of a class that is being removed: `Pid`'s own

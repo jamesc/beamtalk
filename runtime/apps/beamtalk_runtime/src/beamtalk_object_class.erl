@@ -61,7 +61,6 @@ and are enumerated through the owner of their metadata row
     class_send/4,
     local_call/3,
     update_class/2,
-    is_gone_reason/1,
     local_class_methods/1,
     local_instance_methods/1,
     dispatch_caller_pid/0,
@@ -379,8 +378,10 @@ silent correctness claim.
 
 The class is resolved and the call retried as `update_class/2` does (BT-6494): a class
 killed or removed between the look-up and the call is restarted or answered `class_not_found`/
-`class_unavailable`, never an exit. A rename that overlaps a kill still has an undefined
-effect (the kill can land inside the move); only the answer is typed.
+`class_unavailable`, never an exit. A class that dies inside the rename's handler (`killed`,
+`shutdown`) answers `{error, {class_crashed, OldName, Reason}}`, and one that does not
+answer in time `{error, {class_timeout, OldName}}`. A rename that overlaps a kill still has
+an undefined effect (the kill can land inside the move); only the answer is typed.
 
 Fails with `{error, {already_registered, NewName}}` if `NewName` is already
 a live registered class — `classRenameTo/2` already checks this before
@@ -446,8 +447,9 @@ A retry after a lost race applies this caller's `ClassInfo` again; concurrent
 reloads of one class are not ordered.
 
 A class that a `rename/2` is moving has no registered name for a moment (BT-6492): the
-caller waits for the rename, so the answer is as if the update ran after it
-(`class_not_found` for the old name), never `class_unavailable ... unregistered_alive`.
+caller waits for the rename, up to one second, so the answer is as if the update ran after
+it (`class_not_found` for the old name), never `class_unavailable ... unregistered_alive`
+while the rename is in flight.
 
 A first start that is not acknowledged yet (BT-6484) is updated too: the call waits
 for its `init/1` to return, and by then the class has acknowledged itself.
@@ -478,13 +480,13 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
         ClassName,
         fun(Pid) -> gen_server:call(Pid, {update_class, ClassInfo}) end,
         Attempts,
-        fun is_gone_reason/1
+        fun beamtalk_class_registry:is_gone_reason/1
     ).
 
-%% The one resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494).
-%% The class can die between the look-up and the call (`noproc`), or be removed under it
-%% (`normal`/`shutdown`): re-resolve, bounded, and let the lookup say whether the class is
-%% gone. No exit reaches the caller.
+%% The resolve-and-call of a by-name write (`update_class/2`, `rename/2`; BT-6494), through
+%% `beamtalk_class_registry:call_resolved/4`: an exit `Retryable` accepts re-resolves, bounded,
+%% and the lookup says whether the class is gone. No exit reaches the caller: `timeout` leaves
+%% the outcome unknown (`class_timeout`), any other is `class_crashed`.
 %%
 %% BT-6492, BT-6501: a class that a rename is moving is alive and holds no name for a moment.
 %% `recover_class/1` waits for the rename, so the answer is as if the call ran before or
@@ -493,12 +495,27 @@ update_class_resolved(ClassName, ClassInfo, Attempts) ->
     Reply | {error, term()}
 when
     Reply :: term().
-call_class(ClassName, _Request, 0, _Retryable) ->
-    {error, {class_unavailable, ClassName, retries_exhausted}};
 call_class(ClassName, Request, Attempts, Retryable) ->
+    case
+        beamtalk_class_registry:call_resolved(
+            fun() -> resolve_for_write(ClassName) end,
+            Request,
+            fun(Reason, _Own) -> Retryable(Reason) end,
+            Attempts
+        )
+    of
+        {ok, Reply} -> Reply;
+        exhausted -> {error, {class_unavailable, ClassName, retries_exhausted}};
+        {exit, timeout, _, _} -> {error, {class_timeout, ClassName}};
+        {exit, Reason, _, _} -> {error, {class_crashed, ClassName, Reason}};
+        {error, _} = Unresolved -> Unresolved
+    end.
+
+-spec resolve_for_write(class_name()) -> pid() | {error, term()}.
+resolve_for_write(ClassName) ->
     case beamtalk_class_registry:recover_class(ClassName) of
         {ok, Pid} ->
-            call_pid(ClassName, Request, Pid, Attempts, Retryable);
+            Pid;
         {error, not_registered} ->
             %% BT-6484: `recover_class/1` answers `not_registered` for a first start that is not
             %% acknowledged yet, as for a class that does not exist. A writer, though, may reach
@@ -508,44 +525,12 @@ call_class(ClassName, Request, Attempts, Retryable) ->
             %% (`handle_continue/2` runs before any message). A start killed in `init/1` exits
             %% the call, and the retry finds no class (`class_not_found`), as before.
             case beamtalk_class_registry:whereis_class(ClassName) of
-                Pid when is_pid(Pid) ->
-                    call_pid(ClassName, Request, Pid, Attempts, Retryable);
-                undefined ->
-                    {error, {class_not_found, ClassName}}
+                Pid when is_pid(Pid) -> Pid;
+                undefined -> {error, {class_not_found, ClassName}}
             end;
         {error, Reason} ->
             {error, {class_unavailable, ClassName, Reason}}
     end.
-
-%% The call itself. The class can die before or during it: re-resolve (bounded) when
-%% `Retryable` says the exit proves it is safe to.
-call_pid(ClassName, Request, Pid, Attempts, Retryable) ->
-    try
-        Request(Pid)
-    catch
-        exit:{Reason, {gen_server, call, _}} ->
-            case Retryable(Reason) of
-                true ->
-                    call_class(ClassName, Request, Attempts - 1, Retryable);
-                false when Reason =:= timeout ->
-                    %% The class is alive and the queued request may still
-                    %% be applied: the outcome is unknown.
-                    {error, {class_timeout, ClassName}};
-                false ->
-                    %% Any other exit (the class crashed handling the
-                    %% request, or a linked process took it down).
-                    {error, {class_crashed, ClassName, Reason}}
-            end
-    end.
-
-%% `noproc` and `killed` leave the row, so the retry restarts the class; a
-%% deliberate stop has already removed the row, so the retry answers
-%% `class_not_found`. The deliberate-stop rule is the registry's. Exported for the
-%% by-name readers of `beamtalk_behaviour_intrinsics` (BT-6431), which retry the same way.
--spec is_gone_reason(term()) -> boolean().
-is_gone_reason(noproc) -> true;
-is_gone_reason(killed) -> true;
-is_gone_reason(Reason) -> beamtalk_class_registry:is_deliberate_stop(Reason).
 
 -doc "Create a new instance of this class.".
 -spec new(pid()) -> {ok, #beamtalk_object{}} | {error, term()}.

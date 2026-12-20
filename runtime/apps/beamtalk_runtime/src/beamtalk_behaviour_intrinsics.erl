@@ -2159,44 +2159,37 @@ walk_hierarchy(ClassName, Fun, Acc) ->
     end.
 
 %% BT-6431: one step of `walk_hierarchy/3`. The class can be killed or removed
-%% between `ensure_class/1` and the read by pid (`noproc`, `killed`, or a deliberate
-%% stop). Re-resolve a bounded number of times, as `update_class/2` does (BT-6419):
-%% the lookup restarts a killed class and answers `undefined` for a removed one. A
-%% class that is still unavailable after the last attempt is gone for this read, so the
-%% walk ends with the accumulator and no exit reaches the caller. A class that is down
-%% (restart limit spent) is not gone: `ensure_available/1` raises the restart-limit error
-%% (BT-6490), for every `walk_hierarchy/3` caller.
+%% between the lookup and the read by pid (`noproc`, `killed`, or a deliberate stop).
+%% Re-resolve a bounded number of times (`beamtalk_class_registry:call_resolved/4`), as
+%% `update_class/2` does (BT-6419): the lookup restarts a killed class and answers
+%% `undefined` for a removed one. A class that is still unavailable after the last attempt
+%% is gone for this read, so the walk ends with the accumulator. An exit of a call to any
+%% other process passes through. A class that is down (restart limit spent) is not gone:
+%% `ensure_available/1` raises the restart-limit error (BT-6490), for every caller.
 -spec walk_step(
     atom(), fun((atom(), pid(), Acc) -> {cont, Acc} | {halt, Result}), Acc, non_neg_integer()
 ) ->
     {found, {result, Acc | Result}} | {next, {atom(), Acc}}.
-walk_step(_ClassName, _Fun, Acc, 0) ->
-    {found, {result, Acc}};
 walk_step(ClassName, Fun, Acc, Attempts) ->
-    %% A class that is down is unavailable, not gone (BT-6490): the walk raises.
-    case beamtalk_class_registry:ensure_available_for_row(ClassName) of
-        undefined ->
-            {found, {result, Acc}};
-        ClassPid ->
-            try
-                case Fun(ClassName, ClassPid, Acc) of
-                    {halt, Result} ->
-                        {found, {result, Result}};
-                    {cont, NewAcc} ->
-                        %% deadlock-safe metadata lookup, same source
-                        %% dispatch reads, instead of a separate gen_server:call.
-                        case beamtalk_object_class_read:superclass_safe(ClassPid) of
-                            none -> {found, {result, NewAcc}};
-                            Super -> {next, {Super, NewAcc}}
-                        end
+    Step = fun(ClassPid) ->
+        case Fun(ClassName, ClassPid, Acc) of
+            {halt, Result} ->
+                {found, {result, Result}};
+            {cont, NewAcc} ->
+                %% deadlock-safe metadata lookup, same source
+                %% dispatch reads, instead of a separate gen_server:call.
+                case beamtalk_object_class_read:superclass_safe(ClassPid) of
+                    none -> {found, {result, NewAcc}};
+                    Super -> {next, {Super, NewAcc}}
                 end
-            catch
-                exit:{Reason, {gen_server, call, [ClassPid | _]}} = Exit:Stack ->
-                    case beamtalk_object_class:is_gone_reason(Reason) of
-                        true -> walk_step(ClassName, Fun, Acc, Attempts - 1);
-                        false -> erlang:raise(exit, Exit, Stack)
-                    end
-            end
+        end
+    end,
+    Retryable = fun(Reason, Own) -> Own andalso beamtalk_class_registry:is_gone_reason(Reason) end,
+    Resolve = fun() -> beamtalk_class_registry:ensure_available_for_row(ClassName) end,
+    case beamtalk_class_registry:call_resolved(Resolve, Step, Retryable, Attempts) of
+        {ok, Found} -> Found;
+        {exit, _Reason, Exit, Stack} -> erlang:raise(exit, Exit, Stack);
+        _UndefinedOrExhausted -> {found, {result, Acc}}
     end.
 
 -doc """

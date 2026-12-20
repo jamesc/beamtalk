@@ -492,7 +492,8 @@ finish_removal(Name) ->
 
 %% Is `Sender` parked in `beamtalk_class_removal:await/2`?
 waiting_for_removal({Sender, _Ref}) ->
-    %% White-box: the wait is a `receive` in `wait_for_mark/4`.
+    %% White-box: the wait is a `receive` in `wait_for_mark/4`. A rename wait parks there
+    %% too; these tests park only removals, so the match does not tell the two apart.
     case process_info(Sender, current_function) of
         {current_function, {beamtalk_class_removal, wait_for_mark, 4}} -> true;
         _ -> false
@@ -1647,10 +1648,14 @@ class_fun(Name, Sels) ->
 %%% The locks are always taken in the order of `?LOCK_ORDER`, so they cannot deadlock.
 %%% ---------------------------------------------------------------------------
 
-%% Locks `define_down` (`define`, `exhaust`) and `remove_down` (`remove`, `exhaust`): a
-%% `define` or a `remove` skips a class that is down (BT-6442), so neither may meet a class
-%% half way to down. They are two locks, not one, so a `define` and a `remove` of the same
-%% class do overlap, which BT-6444 decided (a reload waits for the removal).
+%% ACCEPTED, a test-only command (BT-6442): `exhaust` is not one step but a loop of kills and
+%% waits that ends when the class is down, and the model knows where the limit is only for a
+%% class that has spent none of it. A `define` in the loop revives the class with a fresh
+%% budget (BT-6471) and a `remove` takes it away (the loop then answers `{exhaust, not_down}`),
+%% so neither has one answer against it. Locks `define_down` (`define`, `define_killed`,
+%% `exhaust`) and `remove_down` (`remove`, `exhaust`). They are two locks, not one, so a
+%% `define` and a `remove` of the same class do overlap, which BT-6444 decided (a reload waits
+%% for the removal).
 %%
 %% `lookup` and `resolve` (`ensure_class/1`) overlap `kill` freely: a kill is not a
 %% removal, so a lookup during a kill's restart answers the class (BT-6467).
@@ -1666,7 +1671,7 @@ class_fun(Name, Sels) ->
 %% per class, the class process (`beamtalk_class_shadow_flags` moduledoc), so a second one racing a
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
 %% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
-%% `define`, `redefine`, `kill`, `remove`.
+%% `define`, `redefine`, `kill`, `remove`, and `exhaust` (a loop of kills).
 %%
 %% NOT A FINDING, decided (BT-6484, found by BT-6483): a `define` that overlaps a `kill`
 %% of the same class. The kill can hit the define's first start inside `init/1`, after

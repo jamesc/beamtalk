@@ -115,13 +115,11 @@ The `class_not_found` error every caller raises or returns for a `{restart_limit
 reason, with `describe/1` as its message. The one place that fixes the kind and message.
 """.
 -spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}) -> #beamtalk_error{}.
-limit_error({restart_limit, ClassName, _, _} = Limit) ->
-    tag(
-        beamtalk_error:with_message(beamtalk_error:new(class_not_found, ClassName), describe(Limit))
-    ).
+limit_error(Limit) ->
+    limit_error(Limit, undefined).
 
--doc "`limit_error/1` for a send of `Selector`.".
--spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}, atom()) ->
+-doc "`limit_error/1` for a send of `Selector` (`undefined`: no send).".
+-spec limit_error({restart_limit, atom(), pos_integer(), pos_integer()}, atom() | undefined) ->
     #beamtalk_error{}.
 limit_error({restart_limit, ClassName, _, _} = Limit, Selector) ->
     tag(
