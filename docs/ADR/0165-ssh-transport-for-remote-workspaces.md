@@ -1,7 +1,7 @@
 # ADR 0165: SSH Transport for Remote Workspaces
 
 ## Status
-Accepted (2026-12-20), after `/review-adr` (a factual and an adversarial review). The review changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work.
+Proposed (2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Behaviours marked *(to confirm in phase 0)* are expected but not yet observed.
 
 ## Context
 
@@ -32,7 +32,7 @@ The other option today is `--bind <address> --confirm-network`, which serves the
 - **Transport.** The REPL protocol is JSON, one message per WebSocket text frame, on `ws://127.0.0.1:{port}/ws` (`beamtalk_repl_server.erl:116-151`; `docs/repl-protocol.md`).
 - **Authentication.** `auth-required`, an optional `identify` (BT-5188), `auth` with the cookie, then `auth_ok` and `session-started` (`crates/beamtalk-repl-protocol/src/handshake.rs`). The cookie and port files are mode 0600 under `~/.beamtalk/workspaces/<id>/`.
 - **Stdio tools.** `beamtalk-mcp` speaks MCP over stdio to its host, and `beamtalk-lsp` speaks LSP over stdio. Both reach the workspace over loopback WebSocket, and both take their project from the current directory, as does `beamtalk repl`.
-- **Paths are local.** `beamtalk-mcp` canonicalises every path argument and confines it to the project root before sending it (`crates/beamtalk-mcp/src/server/mod.rs:157-221`, BT-5070); the language server applies workspace results as edits to local files (`crates/beamtalk-lsp/src/runtime.rs:95-115`). Client and workspace are assumed to share a filesystem.
+- **Paths are local.** `beamtalk-mcp` canonicalises every path argument and confines it to the project root before sending it (`crates/beamtalk-mcp/src/server/mod.rs:157-221`, BT-5070); the language server resolves flushed files against its local roots and applies them as editor edits (`crates/beamtalk-lsp/src/server/flush.rs:517-528`). Client and workspace are assumed to share a filesystem.
 - **Teams and browsers** use ADR 0091's Phoenix front: OIDC sign-in, per-operation RBAC and a curated op facade, reaching the workspace over Erlang distribution kept on loopback or a private network.
 
 ### What ADR 0020 decided about SSH
@@ -67,7 +67,7 @@ Because every Beamtalk process runs on one machine:
 ssh://[user@]host[:port]/<path>
 ```
 
-`<path>` follows Mercurial's rule: `ssh://host/src/sicp` is `src/sicp` under the remote home directory, `ssh://host/~/src/sicp` the same, and `ssh://host//srv/sicp` the absolute path `/srv/sicp`. For `beamtalk repl` and `beamtalk-mcp` it names a project directory; for `beamtalk workspace attach` it names a workspace name or id, as `attach` accepts locally.
+`<path>` follows Mercurial's rule, and an empty path means the remote home directory (where `beamtalk-mcp` then refuses to serve, as it refuses a home directory locally, BT-5893): `ssh://host/src/sicp` is `src/sicp` under the remote home directory, `ssh://host/~/src/sicp` the same, and `ssh://host//srv/sicp` the absolute path `/srv/sicp`. For `beamtalk repl` and `beamtalk-mcp` it names a project directory; for `beamtalk workspace attach` it names a workspace name or id, as `attach` accepts locally.
 
 ```bash
 beamtalk repl ssh://pi.local/src/sicp            # REPL for the project on the Pi
@@ -77,7 +77,7 @@ beamtalk-mcp --remote ssh://me@devbox:2222/api   # MCP server for an agent, on d
 
 ```text
 $ beamtalk repl ssh://pi.local/src/sicp
-Connected to workspace sicp (pi.local)
+✓ Connected to existing workspace: sicp_a1b2c3@pi
 > scheme := Main start
 > scheme eval: "(+ 1 2)"
 "3"
@@ -91,7 +91,7 @@ An agent's `.mcp.json` names the remote server the same way:
 
 ### 2. What runs
 
-The local `beamtalk` (or `beamtalk-mcp`) parses the address and replaces itself with one `ssh` process (`exec` on Unix; on Windows it waits for the child and returns its exit code):
+The local `beamtalk` (or `beamtalk-mcp`) parses the address, runs one `ssh` child with inherited stdin, stdout and stderr, waits for it, and exits with its status, on every platform. It does not `exec`, so that it can add a hint after ssh exits with 127 or 255; ssh's own message has already gone to stderr and is neither captured nor repeated. While it waits, the parent ignores `SIGINT`, so Ctrl-C reaches only ssh *(to confirm in phase 3, with the code)*. `beamtalk-mcp` disinherits its startup handles first thing (`main.rs:82`, BT-5376), so its `--remote` branch hands stdio to ssh explicitly.
 
 ```text
 beamtalk repl ssh://u@h:2222/src/sicp
@@ -99,20 +99,25 @@ beamtalk repl ssh://u@h:2222/src/sicp
 
 beamtalk-mcp --remote ssh://h/api --start
   → ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -- h  beamtalk-mcp -C 'api' --start
+
+beamtalk workspace attach ssh://h/7f3a9c
+  → ssh -t -o ServerAliveInterval=15 -- h  beamtalk workspace attach -- '7f3a9c'
 ```
+
+For `attach` the path is a workspace name or id, not a directory, so no `-C` is sent; the `--` before it keeps a name that starts with `-` (names may, `storage.rs:98-100`) from being read as an option.
 
 The argument vector is built so that nothing in the address can become an option or a command:
 
 - **The destination comes after `--`.** A user or host that starts with `-`, or contains whitespace or control characters, is rejected when the address is parsed. Otherwise an address such as `ssh://-oProxyCommand=…/x` (which could arrive in a cloned repository's `.mcp.json`) would run a local command, the class of git's CVE-2017-1000117.
 - **Every remote argument is single-quoted for a POSIX shell.** sshd runs the remote command through the user's login shell. A `'` inside an argument is written `'\''`. Remote hosts whose login shell is not POSIX-compatible (`cmd.exe`, PowerShell) are not supported in this version.
-- **`-C <dir>`** is a new option of `beamtalk` and `beamtalk-mcp`, like `git -C`: change to `<dir>` before doing anything, expanding a leading `~` itself (quoting stops the remote shell from expanding it). No `cd … &&` is sent, so the remote command stays one fixed shape.
-- **The interactive REPL gets a terminal (`-t`)**, so line editing, colour and Ctrl-C all work: Ctrl-C reaches the remote REPL's own interrupt handler through the terminal, and nothing on the local side intercepts it.
+- **`-C <dir>`** is a new top-level option of `beamtalk` and `beamtalk-mcp` (neither has a `-C` today; `beamtalk`'s only global option is `-v`), like `git -C`: change to `<dir>` before doing anything, expanding a leading `~` itself (quoting stops the remote shell from expanding it). No `cd … &&` is sent, so the remote command stays one fixed shape.
+- **The interactive REPL gets a terminal (`-t`) when local stdin is a terminal, and `-T` otherwise** (a piped `beamtalk repl ssh://…` gets no pty, as plain ssh would), so line editing, colour and Ctrl-C work: with a remote terminal, the local terminal is in raw mode and Ctrl-C travels as a byte to the remote REPL's own interrupt handler *(to confirm in phase 0)*.
 - **MCP gets no terminal (`-T`) and `BatchMode=yes`**, because no person is there to answer a passphrase or host-key prompt; it fails at once with ssh's message instead of hanging.
-- **`ServerAliveInterval=15` on both,** so a dead link is noticed in under a minute. On the remote host, sshd then hangs up the session; the REPL exits on `SIGHUP`, and `beamtalk-mcp` exits when its stdin closes. The workspace itself is persistent and stays up, as it does after a local client exits, until its idle timeout.
+- **`ServerAliveInterval=15` on both,** so the local side notices a dead link in under a minute. The remote side notices only when sshd does (its own `ClientAliveInterval`, or TCP keepalive); sshd then closes the session, and the remote REPL is expected to exit on `SIGHUP` and `beamtalk-mcp` when its stdin closes *(to confirm in phase 0: the REPL installs no `SIGHUP` handler today, so this relies on the default action)*. The workspace itself is a detached node and is expected to stay up, as it does after a local client exits, until its idle timeout *(to confirm in phase 0, including that `ssh` returns after `--start` instead of waiting on file descriptors the detached node holds)*.
 
 ### 3. Choosing the programs
 
-- **Local `ssh`:** `ssh` from `PATH`, so the user's `~/.ssh/config`, agent, `ProxyJump`, hardware keys and `known_hosts` all apply. `BEAMTALK_SSH_COMMAND` replaces it, split into words the way git splits `GIT_SSH_COMMAND`. Options given by Beamtalk come before the user's destination options, so a user's `~/.ssh/config` still wins where both set something.
+- **Local `ssh`:** `ssh` from `PATH`, so the user's `~/.ssh/config`, agent, `ProxyJump`, hardware keys and `known_hosts` all apply. `BEAMTALK_SSH_COMMAND` replaces it, split into words with POSIX-style quoting and no shell (git hands `GIT_SSH_COMMAND` to `sh`; Beamtalk does not, so it behaves the same on Windows). Beamtalk's `-o` options are on the command line, and ssh takes the first value it sees, so they override `~/.ssh/config` for those keys (`ServerAliveInterval`; `BatchMode` for MCP, deliberately). Options inside `BEAMTALK_SSH_COMMAND` come before Beamtalk's and win. Everything Beamtalk does not set (`ProxyJump`, `IdentityFile`, `User`, `Port` when the address has none) comes from the user's config.
 - **Remote `beamtalk`:** `beamtalk` (or `beamtalk-mcp`) as found on the remote non-interactive `PATH`. `--remote-command <path>` and `BEAMTALK_REMOTE_COMMAND` name it explicitly, like git's `--upload-pack` and Mercurial's `--remotecmd`, for hosts where it lives in `~/.cargo/bin` or behind a version-manager shim that a non-interactive login does not load.
 
 ### 4. What SSH access grants
@@ -124,7 +129,7 @@ An SSH login as the workspace's user could already read the cookie file, so this
 
 ### Errors
 
-Each failure names the step and what to do. Exit status 255 is ssh's own failure; 127 is "command not found" on the remote side.
+Each failure names the step and what to do. Errors found before ssh starts are Beamtalk's own; after it, ssh's or the remote shell's message comes first, unchanged, and Beamtalk adds a hint for exit status 255 (ssh's own failure) and 127 (command not found on the remote side).
 
 ```text
 $ beamtalk repl ssh://-oProxyCommand=x/a
@@ -135,12 +140,12 @@ Error: cannot run ssh: no `ssh` program on PATH
 Hint: install the OpenSSH client, or set BEAMTALK_SSH_COMMAND
 
 $ beamtalk repl ssh://box/src/api
-Error: box: `beamtalk` is not on the PATH of a non-interactive ssh login (exit 127)
-Hint: pass --remote-command /path/to/beamtalk, or set BEAMTALK_REMOTE_COMMAND
+bash: line 1: beamtalk: command not found
+Hint: `beamtalk` is not on the PATH of a non-interactive ssh login on box (exit 127); pass --remote-command /path/to/beamtalk, or set BEAMTALK_REMOTE_COMMAND
 
 $ beamtalk-mcp --remote ssh://box/api
-Error: ssh to box failed (exit 255): Host key verification failed.
-Hint: connect once with `ssh box` to accept the host key; MCP runs ssh with BatchMode=yes
+Host key verification failed.
+Hint: ssh to box failed (exit 255). MCP runs ssh with BatchMode=yes, so connect once with `ssh box` to accept the host key or unlock your key
 ```
 
 Everything after the connection (no such project, workspace start failures) is the remote tool's own error, unchanged.
@@ -218,7 +223,7 @@ Register a `Subsystem` in `sshd_config` (RFC 4254 §6.5). Rejected as the defaul
 
 ### Negative
 - The remote host needs Beamtalk on a path the non-interactive login can find, or an explicit `--remote-command`.
-- Remote hosts need a POSIX-compatible login shell; Windows *remote* hosts are out of scope for now. Windows *clients* need the OpenSSH client, which Microsoft ships as an optional feature on Windows 10 1809 and later; the error says how to add it.
+- Remote hosts need a POSIX-compatible login shell; Windows *remote* hosts are out of scope for now. Windows *clients* need the OpenSSH client, which ships with Windows 10 1809 and later; where it has been removed, the error says how to add it back.
 - Login scripts that print to stdout break MCP's stdio (the MCP host sees garbage before the first message). This is the same rule git and rsync impose; the docs must say so.
 - Local editor features against a remote workspace (local VS Code, a local language server) are not covered; they wait for the bridge. VS Code Remote-SSH covers the gap meanwhile.
 - One SSH connection per tool session: each MCP server or REPL opens its own. `ControlMaster` in `~/.ssh/config` shares connections and is the user's choice.
@@ -230,10 +235,17 @@ Register a `Subsystem` in `sshd_config` (RFC 4254 §6.5). Rejected as the defaul
 
 ## Implementation
 
-0. **Wire check (S).** By hand, before any code: `ssh -t host beamtalk repl` from a project directory, with Ctrl-C during an evaluation; an `.mcp.json` entry that runs `ssh -T -o BatchMode=yes host beamtalk-mcp` from a project directory, used by an MCP host for a tool call; VS Code Remote-SSH with the Beamtalk extension on the remote side. Record what breaks, in particular stdout pollution, `PATH` and `SIGHUP` handling. Output: a short evidence note beside this ADR.
+0. **Wire check (S).** By hand, before any code, against a Linux host and from macOS and Windows clients:
+   - `ssh -t host 'cd proj && beamtalk repl'`: Ctrl-C during a long evaluation interrupts it and leaves the REPL running;
+   - kill the link (drop the network) and check the remote REPL process exits, and how long it takes;
+   - an `.mcp.json` entry running `ssh -T -o BatchMode=yes host 'cd proj && beamtalk-mcp --start'`, used by an MCP host for a tool call; then kill the link and check `beamtalk-mcp` exits, the workspace survives, and `ssh` returned after `--start`; then a login script that prints to stdout, to record the failure;
+   - a non-interactive `PATH` without `beamtalk` (exit 127) and an unknown host key under `BatchMode` (exit 255);
+   - VS Code Remote-SSH with the Beamtalk extension on the remote side.
+
+   Output: an evidence note beside this ADR. Each *(to confirm in phase 0)* item in the Decision is confirmed or the Decision is changed before phase 2, except the parent's signal handling and the Windows child, which need the phase 3 code and are confirmed there.
 1. **`-C <dir>` for `beamtalk` and `beamtalk-mcp` (S).** Change directory before anything else, expanding a leading `~`. Tests: CLI tests that `-C` resolves the project and workspace as running from that directory would, including `~` and a missing directory.
 2. **Address parsing and the argv builder (M).** A shared module in `crates/beamtalk-process` (which already owns program resolution through `ErlCommand`): parse `ssh://` addresses, reject unsafe destinations, quote remote arguments, add `-t`/`-T`, `BatchMode` and `ServerAliveInterval`, honour `BEAMTALK_SSH_COMMAND` and `--remote-command`/`BEAMTALK_REMOTE_COMMAND`, and map exit statuses 127 and 255 to the errors above. Tests: a conformance fixture, `tests/conformance/ssh_address_conformance.json` (address string → argv, or the error), covering home-relative, `~`, `//`-absolute, ports, users, IPv6 hosts, and hostile inputs (leading `-`, quotes, `$()`, newlines). The fixture lives in `tests/conformance/` beside the other cross-surface fixtures, ready for a TypeScript consumer later.
-3. **`beamtalk repl ssh://…`, `beamtalk workspace attach ssh://…` and `beamtalk-mcp --remote ssh://…` (M).** `exec` the built command (spawn and wait on Windows). Tests: end-to-end with `BEAMTALK_SSH_COMMAND` pointing at a stub script that checks the argv it receives and then runs the remote half locally, so CI exercises the whole path without an SSH server; plus one test against a real `sshd` on localhost in the `ci:uat` full-environment tier.
+3. **`beamtalk repl ssh://…`, `beamtalk workspace attach ssh://…` and `beamtalk-mcp --remote ssh://…` (M).** `beamtalk repl` gains its first positional argument. Spawn the built command and wait, ignoring `SIGINT` meanwhile, then add the 127 or 255 hint. Tests: end-to-end with `BEAMTALK_SSH_COMMAND` pointing at a stub script that checks the argv it receives and then runs the remote half locally, so CI exercises the whole path without an SSH server; plus one test against a real `sshd` on localhost in the `ci:uat` full-environment tier.
 4. **Docs (S).** Rewrite `docs/development/remote-access.md` around `ssh://` (the manual tunnel stays as a fallback, without copying the cookie), add the `ssh://` forms to `docs/development/surface-parity.md` as a transport for existing operations, document the stdout-clean login requirement and VS Code Remote-SSH, update the `--bind` warning, and add "Amended by ADR 0165" to ADR 0020's SSH alternative and ADR 0058's remote-connections line (whose mTLS reference is already stale).
 
 Affected components: `beamtalk-cli` (`repl`, `workspace attach`, `-C`), `beamtalk-mcp` (`--remote`, `-C`), `beamtalk-process` (address and argv), docs. Unchanged: the runtime, the workspace, the REPL protocol, `beamtalk-lsp`, the VS Code extension.
@@ -248,7 +260,7 @@ Local VS Code or a local language server against a remote workspace needs a clie
 - **access:** a `bridge --access read` that the bridge imposes on the `auth` frame, so a pinned key can be genuinely read-only;
 - **audit:** passing the SSH connection or principal into session metadata, since every bridged session would otherwise show peer `127.0.0.1`;
 - **framing:** WebSocket over the ssh pipe (reusing the `Connection` core and close codes) or newline-delimited JSON (as `hg serve --stdio`), proven first by a wire check with `tokio-tungstenite` over child stdio and Node's `ws` with `createConnection`;
-- **one dialer:** replacing the seven hard-coded loopback dialers (five in MCP, one in the language server, `blocking.rs:106`) with a shared endpoint type that can express re-discovery and the identity check.
+- **one dialer:** replacing the loopback dialers (five in MCP, one in the language server, one in VS Code, and the CLI's `ConnectSpec` callers such as `attach.rs:80`) with a shared endpoint type that can express re-discovery and the identity check.
 
 ## References
 - Related ADRs: ADR 0020 (connection security; this ADR amends its "SSH tunneling" alternative), ADR 0058 (platform security model), ADR 0091 (remote workspace access through the Phoenix front), ADR 0097 (desktop attach; remote desktop attach stays out of scope)
