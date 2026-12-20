@@ -250,6 +250,12 @@ Register a `Subsystem` in `sshd_config` (RFC 4254 §6.5). Rejected as the defaul
 
 Affected components: `beamtalk-cli` (`repl`, `workspace attach`, `-C`), `beamtalk-mcp` (`--remote`, `-C`), `beamtalk-process` (address and argv), docs. Unchanged: the runtime, the workspace, the REPL protocol, `beamtalk-lsp`, the VS Code extension.
 
+## Implementation Tracking
+
+**Epic:** BT-6548
+**Issues:** BT-6549 (phase 0, wire check), BT-6550 (phase 1, `-C`), BT-6551 (phase 2, address parser and argv builder; shares the option-like host check with git URLs, BT-5425), BT-6552 (phase 3, `ssh://` on `repl`, `attach` and `beamtalk-mcp --remote`), BT-6553 (phase 4, docs)
+**Status:** Planned
+
 ## Future Work: the local-client bridge
 
 Local VS Code or a local language server against a remote workspace needs a client and a workspace on different machines. The design considered first, a `beamtalk workspace bridge` command run over ssh that relays WebSocket frames and adds the host's cookie, remains the right shape, and needs a separate ADR that settles:
