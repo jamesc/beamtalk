@@ -211,6 +211,23 @@ pub(crate) fn lock_check_build(env: &Env, path: &str) -> Result<CheckBuildLock> 
 /// Phase 1-3: Discover source files, resolve the project root and manifest,
 /// and create the build output directory.
 pub(crate) fn setup_build_environment(path: &str) -> Result<BuildEnvironment> {
+    setup_build_environment_inner(path, true)
+}
+
+/// Like [`setup_build_environment`], but for `beamtalk check`: in
+/// single-file mode (no `beamtalk.toml`) the `build/` directory sits inside
+/// the checked directory and `check` writes nothing there, so it is not
+/// created — a check of a source tree such as `stdlib/src` must leave
+/// `git status` clean (BT-6555). Package mode still creates
+/// `_build/dev/ebin` (git-ignored; the incremental cache lives there).
+pub(crate) fn setup_check_environment(path: &str) -> Result<BuildEnvironment> {
+    setup_build_environment_inner(path, false)
+}
+
+fn setup_build_environment_inner(
+    path: &str,
+    create_single_file_build_dir: bool,
+) -> Result<BuildEnvironment> {
     let source_path = Utf8PathBuf::from(path);
 
     // Find source files
@@ -246,14 +263,16 @@ pub(crate) fn setup_build_environment(path: &str) -> Result<BuildEnvironment> {
         project_root.join("build")
     };
 
-    debug!("Creating build directory: {}", build_dir);
-    std::fs::create_dir_all(&build_dir).map_err(|e| {
-        crate::diagnostic::write_error(
-            e,
-            build_dir.as_std_path(),
-            format!("Failed to create build directory '{build_dir}'"),
-        )
-    })?;
+    if full_manifest.is_some() || create_single_file_build_dir {
+        debug!("Creating build directory: {}", build_dir);
+        std::fs::create_dir_all(&build_dir).map_err(|e| {
+            crate::diagnostic::write_error(
+                e,
+                build_dir.as_std_path(),
+                format!("Failed to create build directory '{build_dir}'"),
+            )
+        })?;
+    }
 
     // Determine the source root for computing relative module paths
     let src_dir = project_root.join("src");
