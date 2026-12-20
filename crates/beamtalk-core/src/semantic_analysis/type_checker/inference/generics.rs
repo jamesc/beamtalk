@@ -276,7 +276,7 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn infer_method_local_params(
         method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
         arg_types: &[InferredType],
-        _class_subst: &HashMap<EcoString, InferredType>,
+        class_subst: &HashMap<EcoString, InferredType>,
         hierarchy: &ClassHierarchy,
         class_name: &str,
     ) -> HashMap<EcoString, InferredType> {
@@ -290,12 +290,17 @@ impl TypeChecker {
 
         // Identify which single-letter uppercase identifiers in param/return types
         // are NOT class-level type params — those are method-local.
-        let class_type_params: HashSet<&EcoString> =
-            if let Some(info) = hierarchy.get_class(class_name) {
-                info.type_params.iter().collect()
-            } else {
-                HashSet::new()
-            };
+        // A name `class_subst` already binds is the receiver's too: a
+        // protocol's type parameters (BT-6526) live in the protocol registry,
+        // not the hierarchy, and arrive only through `class_subst`. An
+        // argument never rebinds them.
+        let class_type_params: HashSet<&EcoString> = hierarchy
+            .get_class(class_name)
+            .map(|info| info.type_params.iter().collect::<HashSet<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(class_subst.keys())
+            .collect();
 
         for (i, param_type_opt) in method.param_types.iter().enumerate() {
             let Some(param_type) = param_type_opt else {
