@@ -1155,20 +1155,7 @@ held_reads_follow_a_rename_after_the_resolve_test_() ->
     [
         {Title,
             down_case(fun() ->
-                {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
-                    superclass => none, instance_methods => #{gamma => #{arity => 0}}
-                }),
-                {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
-                    superclass => 'BT0162RegC',
-                    fields => [x, y],
-                    instance_methods => #{alpha => #{arity => 0}, beta => #{arity => 0}},
-                    class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
-                }),
-                Held = resolve('BT0162RegE'),
-                ?assertNotEqual(undefined, Held),
-                Meta = beamtalk_class_object:new_meta(
-                    'BT0162RegE', beamtalk_class_object:pid(Held)
-                ),
+                {Held, Meta} = define_renamed_reads_class(),
                 ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held, Meta) end)),
                 ?assertEqual(
                     [{ok, Expected}, {ok, Expected}],
@@ -1186,53 +1173,129 @@ held_reads_follow_a_rename_after_the_resolve_test_() ->
                     ]
                 )
             end)}
-     || {Title, Read, Expected} <- [
-            {"classFieldNames", fun(H, _M) -> beamtalk_behaviour_intrinsics:classFieldNames(H) end,
-                [x, y]},
-            {"superclass",
-                fun(H, _M) -> class_names([beamtalk_behaviour_intrinsics:classSuperclass(H)]) end, [
-                    'BT0162RegC'
-                ]},
-            {"allSuperclasses",
-                fun(H, _M) ->
-                    class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(H))
-                end,
-                ['BT0162RegC']},
-            {"metaclass superclass",
-                fun(_H, M) ->
-                    class_names([beamtalk_behaviour_intrinsics:metaclassSuperclass(M)])
-                end,
-                ['BT0162RegC']},
-            {"metaclass allSuperclasses",
-                fun(_H, M) ->
-                    lists:sublist(
-                        class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(M)), 1
-                    )
-                end,
-                ['BT0162RegC']},
-            {"compiled_includes_selector",
-                fun(H, _M) ->
-                    beamtalk_behaviour_intrinsics:compiled_includes_selector(H, alpha)
-                end,
-                true},
-            {"classMethods",
-                fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(H)) end, [
-                    alpha, beta, gamma
-                ]},
-            {"allFieldNames", fun(H, _M) -> beamtalk_behaviour_intrinsics:classAllFieldNames(H) end,
-                [x, y]},
-            {"allFieldKinds", fun(H, _M) -> beamtalk_behaviour_intrinsics:classAllFieldKinds(H) end,
-                #{
-                    x => eager, y => eager
-                }},
-            {"metaclass classMethods",
-                fun(_H, M) -> beamtalk_behaviour_intrinsics:metaclassClassMethods(M) end, [make]},
-            {"classLocalMethods",
-                fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(H)) end, [
-                    alpha, beta
-                ]}
-        ]
+     || {Title, Read, Expected} <- renamed_reads()
     ].
+
+%% The class the rename cases read (BT-6519): `E`, a subclass of `C`, with fields, instance
+%% methods and a class method, and the held class and metaclass objects for it.
+define_renamed_reads_class() ->
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
+        superclass => none, instance_methods => #{gamma => #{arity => 0}}
+    }),
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
+        superclass => 'BT0162RegC',
+        fields => [x, y],
+        instance_methods => #{alpha => #{arity => 0}, beta => #{arity => 0}},
+        class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
+    }),
+    Held = resolve('BT0162RegE'),
+    ?assertNotEqual(undefined, Held),
+    Meta = beamtalk_class_object:new_meta(
+        'BT0162RegE', beamtalk_class_object:pid(Held)
+    ),
+    {Held, Meta}.
+
+%% `{Title, Read, Expected}` for each read through a class object the rename cases cover:
+%% `Read(Held, Meta)` answers `Expected` before the rename and after it.
+renamed_reads() ->
+    [
+        {"classFieldNames", fun(H, _M) -> beamtalk_behaviour_intrinsics:classFieldNames(H) end, [
+            x, y
+        ]},
+        {"superclass",
+            fun(H, _M) -> class_names([beamtalk_behaviour_intrinsics:classSuperclass(H)]) end, [
+                'BT0162RegC'
+            ]},
+        {"allSuperclasses",
+            fun(H, _M) ->
+                class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(H))
+            end,
+            ['BT0162RegC']},
+        {"metaclass superclass",
+            fun(_H, M) ->
+                class_names([beamtalk_behaviour_intrinsics:metaclassSuperclass(M)])
+            end,
+            ['BT0162RegC']},
+        {"metaclass allSuperclasses",
+            fun(_H, M) ->
+                lists:sublist(
+                    class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(M)), 1
+                )
+            end,
+            ['BT0162RegC']},
+        {"compiled_includes_selector",
+            fun(H, _M) ->
+                beamtalk_behaviour_intrinsics:compiled_includes_selector(H, alpha)
+            end,
+            true},
+        {"classMethods",
+            fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(H)) end, [
+                alpha, beta, gamma
+            ]},
+        {"allFieldNames", fun(H, _M) -> beamtalk_behaviour_intrinsics:classAllFieldNames(H) end, [
+            x, y
+        ]},
+        {"allFieldKinds", fun(H, _M) -> beamtalk_behaviour_intrinsics:classAllFieldKinds(H) end, #{
+            x => eager, y => eager
+        }},
+        {"metaclass classMethods",
+            fun(_H, M) -> beamtalk_behaviour_intrinsics:metaclassClassMethods(M) end, [make]},
+        {"classLocalMethods",
+            fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(H)) end, [
+                alpha, beta
+            ]}
+    ].
+
+%% BT-6519, from review: the window inside a rename after it has unregistered the old name
+%% and published the row of the new one, and before it drops the old row. A walk that reads
+%% the receiver's own level by pid finds no class under the old name there, and the old row
+%% is still in place, so `allFieldNames`, `allFieldKinds` and metaclass `classMethods`
+%% answered empty for a live class. The renaming class process is parked in that window (in
+%% `record_class_pid/2`, between the publish and the drop of the old row) while every read
+%% runs; each answers as before the rename. The rename is then let finish.
+held_reads_during_an_in_flight_rename_test_() ->
+    down_case(fun() ->
+        {Held, Meta} = define_renamed_reads_class(),
+        Test = self(),
+        ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+        try
+            ok = meck:expect(beamtalk_class_registry, record_class_pid, fun(Pid, Name) ->
+                case Name of
+                    'BT0162RegD' ->
+                        Test ! {parked, self()},
+                        receive
+                            release -> ok
+                        after 5000 -> erlang:error(not_released)
+                        end;
+                    _ ->
+                        ok
+                end,
+                meck:passthrough([Pid, Name])
+            end),
+            Renamer = spawn_link(fun() ->
+                Test ! {renamed, beamtalk_object_class:rename('BT0162RegE', 'BT0162RegD')}
+            end),
+            Parked =
+                receive
+                    {parked, Class} -> Class
+                after 5000 -> erlang:error(rename_not_parked)
+                end,
+            Answers = [
+                {Title, held_read(fun() -> Read(Held, Meta) end)}
+             || {Title, Read, _} <- renamed_reads()
+            ],
+            Parked ! release,
+            receive
+                {renamed, Renamed} -> ?assertMatch({ok, _}, Renamed)
+            after 5000 -> erlang:error({rename_not_finished, Renamer})
+            end,
+            ?assertEqual(
+                [{Title, {ok, Expected}} || {Title, _, Expected} <- renamed_reads()], Answers
+            )
+        after
+            meck:unload(beamtalk_class_registry)
+        end
+    end).
 
 %% The class names of class and metaclass objects, in order.
 class_names(Objs) -> [element(2, Obj) || Obj <- Objs].

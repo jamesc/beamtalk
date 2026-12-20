@@ -2287,17 +2287,30 @@ all_named_selectors(Kind, ClassName) ->
     case named_selectors_or_gone(Kind, ClassName) of
         gone ->
             gone;
-        {ok, _} ->
-            Acc = walk_hierarchy(
+        {ok, Own} ->
+            %% The receiver's own level is its row, read above by name; the walk starts at its
+            %% superclass. A walk from the receiver reads its level by pid, and a rename in
+            %% flight has unregistered the name while the row is still under it, so the walk
+            %% would find no class and answer `[]` for a live one (BT-6519).
+            OwnSet = ordsets:from_list(Own),
+            Acc = from_superclass(
                 ClassName,
-                fun(CN, _CPid, A) ->
-                    {cont,
-                        ordsets:union(
-                            A,
-                            ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
-                        )}
+                fun(Super) ->
+                    walk_hierarchy(
+                        Super,
+                        fun(CN, _CPid, A) ->
+                            {cont,
+                                ordsets:union(
+                                    A,
+                                    ordsets:from_list(
+                                        beamtalk_object_class_read:named_selectors(Kind, CN)
+                                    )
+                                )}
+                        end,
+                        OwnSet
+                    )
                 end,
-                ordsets:new()
+                OwnSet
             ),
             %% A removal or a rename racing the walk can drop the receiver's row and end the
             %% walk early, which would answer a partial set. The receiver's row is judged again
