@@ -203,3 +203,53 @@ fn signature_help_on_cross_file_protocol_metatype() {
         Some("class requirement of protocol `Wire`")
     );
 }
+
+// ---------------------------------------------------------------------------
+// BT-6546: a protocol defined in the open file resolves sends like the build
+// ---------------------------------------------------------------------------
+
+/// A protocol and a method using it in one file. `s size` answers the
+/// protocol's declared `Integer`; `s bogus` is not a selector of `Sized` nor
+/// of `Object`.
+const SAME_FILE_PROTOCOL: &str = concat!(
+    "Protocol define: Sized\n",
+    "  size -> Integer\n",
+    "\n",
+    "typed Value subclass: User\n",
+    "  measure: s :: Sized -> Integer =>\n",
+    "    n := s size\n",
+    "    n\n",
+    "\n",
+    "  broken: s :: Sized =>\n",
+    "    s bogus\n",
+);
+
+/// Hover on a send to a protocol-typed receiver, with the protocol defined in
+/// the same open file, shows the protocol's declared return type — as
+/// `beamtalk build` infers it.
+#[test]
+fn hover_on_send_to_same_file_protocol_receiver_shows_declared_return_type() {
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("user.bt");
+    service.update_file(file.clone(), SAME_FILE_PROTOCOL.to_string());
+    let hover = service
+        .hover(&file, Position::new(6, 4))
+        .expect("hover on `n`")
+        .contents;
+    assert!(hover.contains("Type: Integer"), "{hover}");
+}
+
+/// An undeclared selector sent to a protocol-typed receiver of a protocol
+/// defined in the same open file is reported as not understood, as on the
+/// build path.
+#[test]
+fn dnu_on_same_file_protocol_receiver_is_diagnosed() {
+    let mut service = SimpleLanguageService::new();
+    let file = Utf8PathBuf::from("user.bt");
+    service.update_file(file.clone(), SAME_FILE_PROTOCOL.to_string());
+    let diags = service.diagnostics(&file);
+    assert!(
+        diags.iter().any(|d| d.message.contains("bogus")),
+        "expected a does-not-understand diagnostic for `bogus`: {diags:#?}"
+    );
+}

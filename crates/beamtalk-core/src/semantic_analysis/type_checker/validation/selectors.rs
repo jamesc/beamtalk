@@ -495,7 +495,11 @@ impl TypeChecker {
         selector: &str,
         hierarchy: &ClassHierarchy,
     ) -> Option<ProtocolSendResolution> {
-        if hierarchy.has_class(name) {
+        // The language service registers every protocol as a stand-in class
+        // (`register_protocol_classes`); `beamtalk build` has none. A stand-in
+        // is still a protocol here, so the editor resolves sends exactly as
+        // the build does (BT-6546).
+        if hierarchy.has_class(name) && !hierarchy.is_protocol_class(name) {
             return None;
         }
         let registry = self.protocol_registry.as_deref()?;
@@ -542,7 +546,7 @@ impl TypeChecker {
         } else {
             class_name
         };
-        if !hierarchy.has_class(effective_class) {
+        if !hierarchy.has_class(effective_class) || hierarchy.is_protocol_class(effective_class) {
             // A protocol-typed receiver (a `:: P` annotation, or
             // `respondsTo:` narrowing) answers its protocol's selectors and
             // every `Object` method; anything else is a DNU (BT-4594).
