@@ -415,7 +415,7 @@ impl TypeChecker {
                 break;
             };
             self.referenced_aliases.insert(info.name.clone());
-            let next = DeclaredType::from(&info.annotation);
+            let next = info.declared_body();
             current = next.to_string();
             let is_alias_name = matches!(next, DeclaredType::Simple(_));
             expansion = Some(next);

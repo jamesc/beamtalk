@@ -54,7 +54,7 @@ impl InternalAliasExpander {
             aliases: infos
                 .iter()
                 .filter(|info| info.is_internal)
-                .map(|info| (info.name.clone(), DeclaredType::from(&info.annotation)))
+                .map(|info| (info.name.clone(), info.declared_body()))
                 .collect(),
         }
     }

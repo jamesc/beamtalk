@@ -164,6 +164,26 @@ impl AliasInfo {
     }
 }
 
+impl AliasInfo {
+    /// The declared right-hand side as a [`DeclaredType`], each parameter
+    /// bound to `Dynamic` (ADR 0164 §5: a bare parametric alias gets
+    /// `Dynamic` for every argument). Until phase 2 substitutes real
+    /// arguments, a reference with arguments resolves this way too. Binding
+    /// the parameters keeps them from being read through a caller's
+    /// substitution map (an enclosing class's own `T`) or as a nominal class
+    /// (`Key`). The one place an alias body becomes a type, for every alias
+    /// expander.
+    #[must_use]
+    pub fn declared_body(&self) -> DeclaredType {
+        let bindings: Vec<(EcoString, DeclaredType)> = self
+            .params
+            .iter()
+            .map(|p| (p.clone(), DeclaredType::simple("Dynamic")))
+            .collect();
+        DeclaredType::from(&self.annotation).substitute(&bindings)
+    }
+}
+
 /// Registry of type alias declarations for compile-time annotation
 /// resolution (ADR 0108 Phase 2).
 ///
@@ -237,6 +257,9 @@ impl AliasRegistry {
         protocol_registry: &ProtocolRegistry,
     ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
+        // The declarations this call inserted: a colliding or duplicate one is
+        // skipped whole, its parameters included.
+        let mut registered: Vec<&TypeAliasDefinition> = Vec::new();
 
         for alias_def in &module.type_aliases {
             let name = &alias_def.name.name;
@@ -279,12 +302,13 @@ impl AliasRegistry {
                 name.clone(),
                 Arc::new(AliasInfo::from_definition(alias_def)),
             );
+            registered.push(alias_def);
         }
 
         // ADR 0164 §5: the checks on each alias's own parameters. Run after
         // every alias of the module is in the table, so a parameter named like
         // an alias declared further down the file is still caught.
-        for alias_def in &module.type_aliases {
+        for alias_def in registered {
             check_alias_params(
                 alias_def,
                 hierarchy,

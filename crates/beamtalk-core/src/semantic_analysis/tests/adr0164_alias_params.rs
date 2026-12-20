@@ -108,6 +108,19 @@ fn parameter_given_type_arguments_is_an_error() {
 }
 
 #[test]
+fn rejected_duplicate_declaration_gets_no_parameter_diagnostics() {
+    // The second `Pair` is rejected as a duplicate; its unused parameter is
+    // not reported on top of that.
+    let src = "type Pair(T) = Tuple(T, T)\ntype Pair(U) = Integer\n";
+    let all = diagnostics(src);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert!(
+        all[0].1.starts_with("Duplicate type alias definition"),
+        "{all:?}"
+    );
+}
+
+#[test]
 fn unused_parameter_is_a_warning() {
     let src = "type Tagged(T) = Integer\n";
     assert_eq!(errors(src), Vec::<String>::new());
@@ -229,4 +242,85 @@ fn live_redefinition_with_a_bad_parameter_is_rejected() {
     // The table keeps the earlier declaration.
     let info = registry.get("Pair").expect("still registered");
     assert_eq!(info.params, vec![EcoString::from("T")]);
+}
+
+// ---- Resolution until phase 2: every parameter is `Dynamic` ----
+
+use crate::semantic_analysis::type_checker::{InferredType, resolve_type_annotation};
+use std::collections::HashMap;
+
+/// An alias table holding `decls`, one declaration per line.
+fn alias_table(decls: &[&str]) -> AliasRegistry {
+    let mut registry = AliasRegistry::new();
+    for decl in decls {
+        registry.register_test_alias(AliasRegistry::from_source_text(decl).expect("an alias"));
+    }
+    registry
+}
+
+/// The annotation `text` as written in a type position.
+fn annotation(text: &str) -> crate::ast::TypeAnnotation {
+    AliasRegistry::from_source_text(&format!("type Probe = {text}"))
+        .expect("an annotation")
+        .annotation
+}
+
+fn resolve(
+    text: &str,
+    subst: &HashMap<EcoString, InferredType>,
+    registry: &AliasRegistry,
+) -> InferredType {
+    resolve_type_annotation(&annotation(text), subst, None, Some(registry))
+}
+
+/// Whether `ty` contains a type variable or a nominal class named `name`
+/// anywhere: an alias parameter that leaked out unbound.
+fn leaks(ty: &InferredType, name: &str) -> bool {
+    let debug = format!("{ty:?}");
+    debug.contains("TypeVar") || debug.contains(&format!("class_name: \"{name}\""))
+}
+
+#[test]
+fn parametric_alias_with_arguments_resolves_like_its_bare_reference() {
+    // Not a nominal class named `Option` (ADR 0164 §5; phase 2 substitutes
+    // the argument).
+    let registry = alias_table(&["type Option(T) = T | Nil"]);
+    let none = HashMap::new();
+    let applied = resolve("Option(Integer)", &none, &registry);
+    assert!(!leaks(&applied, "Option"), "{applied:?}");
+    assert!(!leaks(&applied, "T"), "{applied:?}");
+    assert_eq!(applied, resolve("Option", &none, &registry));
+}
+
+#[test]
+fn alias_parameter_is_not_read_through_the_callers_substitution() {
+    // Inside a generic class `Box(T)`, the caller's map binds `T`; the
+    // alias's own `T` is a different variable.
+    let registry = alias_table(&["type Option(T) = T | Nil"]);
+    let mut subst = HashMap::new();
+    subst.insert(EcoString::from("T"), InferredType::known("Integer"));
+    assert_eq!(
+        resolve("Option", &subst, &registry),
+        resolve("Option", &HashMap::new(), &registry)
+    );
+}
+
+#[test]
+fn multi_letter_alias_parameter_is_not_a_nominal_class() {
+    let registry = alias_table(&["type Keyed(Key) = Dictionary(Key, Integer)"]);
+    let resolved = resolve("Keyed", &HashMap::new(), &registry);
+    assert!(!leaks(&resolved, "Key"), "{resolved:?}");
+    assert_eq!(
+        resolved.as_known().map(EcoString::as_str),
+        Some("Dictionary")
+    );
+}
+
+#[test]
+fn non_parametric_alias_applied_to_arguments_is_unchanged() {
+    // Only parametric aliases take the new path; `MyList(Integer)` on a
+    // non-parametric alias keeps today's behaviour (phase 2 adds a warning).
+    let registry = alias_table(&["type MyList = List"]);
+    let resolved = resolve("MyList(Integer)", &HashMap::new(), &registry);
+    assert_eq!(resolved.as_known().map(EcoString::as_str), Some("MyList"));
 }

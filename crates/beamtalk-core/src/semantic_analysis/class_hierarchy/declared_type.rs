@@ -511,6 +511,54 @@ impl DeclaredType {
         }
     }
 
+    /// Replaces every bare [`Simple`](Self::Simple) name bound in `bindings`
+    /// with its bound type, simultaneously: a bound type is never itself
+    /// rewritten, so a replacement that happens to mention a bound name is
+    /// not captured (ADR 0164 §4, §5: a type alias's parameters on its
+    /// declared right-hand side). A generic base, a singleton and a
+    /// `<Name> class` are not type positions a parameter can stand in.
+    #[must_use]
+    pub fn substitute(&self, bindings: &[(EcoString, DeclaredType)]) -> DeclaredType {
+        if bindings.is_empty() {
+            return self.clone();
+        }
+        match self {
+            Self::Simple(name) => bindings
+                .iter()
+                .find(|(bound, _)| bound == name)
+                .map_or_else(|| self.clone(), |(_, ty)| ty.clone()),
+            Self::Singleton(_) | Self::SelfType | Self::SelfClass | Self::ClassOf(_) => {
+                self.clone()
+            }
+            Self::Union(members) => {
+                Self::Union(members.iter().map(|m| m.substitute(bindings)).collect())
+            }
+            Self::Generic { base, parameters } => Self::Generic {
+                base: base.clone(),
+                parameters: parameters.iter().map(|p| p.substitute(bindings)).collect(),
+            },
+            Self::Difference { base, excluded } => Self::Difference {
+                base: Box::new(base.substitute(bindings)),
+                excluded: Box::new(excluded.substitute(bindings)),
+            },
+            Self::Intersection { left, right } => Self::Intersection {
+                left: Box::new(left.substitute(bindings)),
+                right: Box::new(right.substitute(bindings)),
+            },
+            Self::Shape { fields, open } => Self::Shape {
+                fields: fields
+                    .iter()
+                    .map(|f| DeclaredShapeField {
+                        key: f.key.clone(),
+                        value: f.value.substitute(bindings),
+                        optional: f.optional,
+                    })
+                    .collect(),
+                open: *open,
+            },
+        }
+    }
+
     /// `true` when any bare name anywhere inside this type (a `Simple`
     /// name or a generic base) is one of `names` — e.g. a class's or
     /// protocol's own type parameters, which a caller without a substitution

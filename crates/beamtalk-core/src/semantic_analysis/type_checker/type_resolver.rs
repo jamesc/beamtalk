@@ -645,7 +645,7 @@ impl Resolver<'_> {
                         return InferredType::Dynamic(DynamicReason::Unknown);
                     }
                     self.expanding.push(name.clone());
-                    let alias_declared = DeclaredType::from(&alias_info.annotation);
+                    let alias_declared = alias_info.declared_body();
                     let resolved = self.resolve(&alias_declared);
                     self.expanding.pop();
                     // ADR 0108: tag the *exact* value just produced
@@ -677,6 +677,18 @@ impl Resolver<'_> {
                     type_args: vec![],
                     provenance: declared_type_provenance(self.ctx),
                 }
+            }
+            // ADR 0164 phase 1: a parametric alias applied to arguments
+            // (`Option(Integer)`) resolves like its bare reference, every
+            // parameter `Dynamic`, until phase 2 substitutes the arguments —
+            // never as a nominal class named after the alias.
+            DeclaredType::Generic { base, .. }
+                if self
+                    .alias_registry
+                    .and_then(|registry| registry.get(base))
+                    .is_some_and(|info| !info.params.is_empty()) =>
+            {
+                self.resolve(&DeclaredType::Simple(base.clone()))
             }
             DeclaredType::Generic { base, parameters } => {
                 let type_args: Vec<InferredType> =
