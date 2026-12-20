@@ -540,28 +540,20 @@ nav_tests(_Pid) ->
                         self()
                     )
                 ),
-            Before = erlang:system_info(atom_count),
-            lists:foreach(
-                fun(N) ->
-                    Bin = iolist_to_binary([
-                        <<"__nav_query_flood_">>,
-                        integer_to_binary(N),
-                        <<"_">>,
-                        list_to_binary(beamtalk_test_unique:id())
-                    ]),
+            assert_no_atom_growth(
+                <<"__nav_query_flood_">>,
+                fun(Bin) ->
                     Response = beamtalk_repl_ops_nav:handle(
                         <<"nav-query">>,
                         #{<<"kind">> => <<"senders">>, <<"selector">> => Bin},
                         Msg,
                         self()
                     ),
-                    Decoded = json:decode(Response),
-                    ?assertMatch(#{<<"value">> := #{<<"sites">> := []}}, Decoded)
-                end,
-                lists:seq(1, 100)
-            ),
-            After = erlang:system_info(atom_count),
-            ?assertEqual(Before, After)
+                    ?assertMatch(
+                        #{<<"value">> := #{<<"sites">> := []}}, json:decode(Response)
+                    )
+                end
+            )
         end},
         {"callers_of_native_module returns the calling sites", fun() ->
             ok = beamtalk_xref:register_class('NavFfiCaller', nav_ffi_xref()),
@@ -627,28 +619,20 @@ nav_tests(_Pid) ->
                         self()
                     )
                 ),
-            Before = erlang:system_info(atom_count),
-            lists:foreach(
-                fun(N) ->
-                    Bin = iolist_to_binary([
-                        <<"__nav_query_flood_mod_">>,
-                        integer_to_binary(N),
-                        <<"_">>,
-                        list_to_binary(beamtalk_test_unique:id())
-                    ]),
+            assert_no_atom_growth(
+                <<"__nav_query_flood_mod_">>,
+                fun(Bin) ->
                     Response = beamtalk_repl_ops_nav:handle(
                         <<"nav-query">>,
                         #{<<"kind">> => <<"callers_of_native_module">>, <<"module">> => Bin},
                         Msg,
                         self()
                     ),
-                    Decoded = json:decode(Response),
-                    ?assertMatch(#{<<"value">> := #{<<"sites">> := []}}, Decoded)
-                end,
-                lists:seq(1, 100)
-            ),
-            After = erlang:system_info(atom_count),
-            ?assertEqual(Before, After)
+                    ?assertMatch(
+                        #{<<"value">> := #{<<"sites">> := []}}, json:decode(Response)
+                    )
+                end
+            )
         end},
         {"atom table stable under flood of unknown classes", fun() ->
             %% Same invariant for the `references` kind, which routes through
@@ -668,30 +652,53 @@ nav_tests(_Pid) ->
                         self()
                     )
                 ),
-            Before = erlang:system_info(atom_count),
-            lists:foreach(
-                fun(N) ->
-                    Bin = iolist_to_binary([
-                        <<"__NavQueryFloodClass_">>,
-                        integer_to_binary(N),
-                        <<"_">>,
-                        list_to_binary(beamtalk_test_unique:id())
-                    ]),
+            assert_no_atom_growth(
+                <<"__NavQueryFloodClass_">>,
+                fun(Bin) ->
                     Response = beamtalk_repl_ops_nav:handle(
                         <<"nav-query">>,
                         #{<<"kind">> => <<"references">>, <<"class">> => Bin},
                         Msg,
                         self()
                     ),
-                    Decoded = json:decode(Response),
-                    ?assertMatch(#{<<"value">> := #{<<"sites">> := []}}, Decoded)
-                end,
-                lists:seq(1, 100)
-            ),
-            After = erlang:system_info(atom_count),
-            ?assertEqual(Before, After)
+                    ?assertMatch(
+                        #{<<"value">> := #{<<"sites">> := []}}, json:decode(Response)
+                    )
+                end
+            )
         end}
     ].
+
+%% Atom-safety check for a `nav-query` argument the handler must not intern.
+%% Sends 100 unique, never-seen names through `Query/1` and fails on a leak, not
+%% on global atom noise (BT-6510): `erlang:system_info(atom_count)` is node-wide,
+%% so another process (a lazy module load, the logger) can add an atom between two
+%% reads. So the check is on the names themselves: none may exist as an atom
+%% afterwards (`binary_to_existing_atom/2` must raise `badarg`), which a
+%% `binary_to_atom/2` leak breaks for every query. The count is checked with a
+%% margin as well: a leak adds at least one atom per query, noise adds a few.
+assert_no_atom_growth(Prefix, Query) ->
+    Names = [
+        iolist_to_binary([
+            Prefix, integer_to_binary(N), <<"_">>, list_to_binary(beamtalk_test_unique:id())
+        ])
+     || N <- lists:seq(1, 100)
+    ],
+    [?assertError(badarg, binary_to_existing_atom(Name, utf8)) || Name <- Names],
+    Before = erlang:system_info(atom_count),
+    lists:foreach(Query, Names),
+    After = erlang:system_info(atom_count),
+    Leaked = [
+        Name
+     || Name <- Names,
+        try binary_to_existing_atom(Name, utf8) of
+            _ -> true
+        catch
+            error:badarg -> false
+        end
+    ],
+    ?assertEqual([], Leaked),
+    ?assert(After - Before < length(Names) div 2).
 
 %%====================================================================
 %% handle/4 — protocol kinds success paths
