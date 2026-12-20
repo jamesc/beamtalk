@@ -76,6 +76,7 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
 Mark `ClassName` as being removed by the calling process and bump its generation. The
 remover is recorded before the generation moves, so no reader sees the new generation
 without a live remover: `removed_since/2` would take that for a finished removal (BT-6513).
+No test parks between the two writes; the parallel registry model's soak covers the order.
 """.
 -spec mark(atom()) -> ok.
 mark(ClassName) ->
@@ -249,9 +250,8 @@ generation whose removal is no longer running, or two removals or more. A remova
 still running is not counted: a removal takes effect when it drops the row (BT-6499), so a
 read that overlaps it answers from the row while the row is there. A removal that ended
 without dropping the row (its process died, or it raised and unmarked) counts as finished,
-though its row is still there: a read that
-began before that mark raises `class_not_found` once, and a read that begins after it reads
-the new generation and answers from the row.
+though its row is still there: a read that began before that mark raises `class_not_found`
+once, and a read that begins after it reads the new generation and answers from the row.
 """.
 -spec removed_since(atom(), non_neg_integer()) -> boolean().
 removed_since(ClassName, Generation) ->
