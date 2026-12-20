@@ -112,7 +112,7 @@ impl TypeChecker {
                 self.infer_expr(handler_arg, hierarchy, env, in_abstract_method)
             };
 
-        if matches!(receiver_ty, InferredType::Known { class_name, .. } if class_name == "Block") {
+        if Self::is_block_receiver(receiver_ty) {
             let expected = exception_ty.unwrap_or_else(|| InferredType::known("Exception"));
             self.check_on_do_handler_param(handler_arg, &handler_ty, &expected, hierarchy);
         }
@@ -122,7 +122,7 @@ impl TypeChecker {
 
     /// Whether a send of `selector` to `receiver_ty` may be `Block>>on:do:`,
     /// the exception handler: the selector is `on:do:` and the receiver a
-    /// `Block` or of unknown type. Any other receiver's `on:do:` (an event or
+    /// `Block` (possibly nilable, `Block(...) | Nil`) or of unknown type. Any other receiver's `on:do:` (an event or
     /// subscription API on a user class) is an ordinary send typed from its
     /// declared signature (BT-6554).
     pub(in crate::semantic_analysis::type_checker) fn is_exception_on_do(
@@ -130,11 +130,20 @@ impl TypeChecker {
         receiver_ty: &InferredType,
     ) -> bool {
         selector == Some(WellKnownSelector::OnDo)
-            && match receiver_ty {
+            && match Self::non_nil_type(receiver_ty) {
                 InferredType::Dynamic(_) => true,
                 InferredType::Known { class_name, .. } => class_name == "Block",
                 _ => false,
             }
+    }
+
+    /// Whether `receiver_ty` is statically a `Block`, possibly nilable
+    /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
+    fn is_block_receiver(receiver_ty: &InferredType) -> bool {
+        matches!(
+            Self::non_nil_type(receiver_ty),
+            InferredType::Known { class_name, .. } if class_name == "Block"
+        )
     }
 
     /// The instance type of an `on:do:` exception-class argument when it is

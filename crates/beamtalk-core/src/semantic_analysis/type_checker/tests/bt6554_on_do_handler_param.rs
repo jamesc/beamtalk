@@ -147,11 +147,38 @@ fn a_user_class_on_do_is_not_checked_as_an_exception_handler() {
 #[test]
 fn a_user_class_on_do_keeps_its_declared_handler_type() {
     // The exception-class push-down is for `Block>>on:do:` only: `evt` takes
-    // `Bus>>on:do:`'s declared `Payload`, not `ClickEvent`.
-    let source = "Object subclass: ClickEvent\n  x -> Integer => 0\n\nObject subclass: Payload\n  payload -> Integer => 0\n\nObject subclass: Bus\n  on: topic :: Object do: handler :: Block(Payload, Object) -> Nil => nil\n\ntyped Object subclass: Demo\n  run: bus :: Bus -> Object =>\n    bus on: ClickEvent do: [:evt | evt payload]\n";
+    // `Bus>>on:do:`'s declared `Payload`, not `ClickEvent`: `payload` is
+    // understood, and `frobnicate` is reported against `Payload`.
+    let source = "Object subclass: ClickEvent\n  x -> Integer => 0\n\nObject subclass: Payload\n  payload -> Integer => 0\n\nObject subclass: Bus\n  on: topic :: Object do: handler :: Block(Payload, Object) -> Nil => nil\n\ntyped Object subclass: Demo\n  run: bus :: Bus -> Object =>\n    bus on: ClickEvent do: [:evt | evt payload. evt frobnicate]\n";
     let msgs: Vec<String> = diags(source)
         .iter()
         .map(|d| d.message.to_string())
         .collect();
     assert!(!msgs.iter().any(|m| m.contains("payload")), "{msgs:#?}");
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("Payload") && m.contains("frobnicate")),
+        "{msgs:#?}"
+    );
+}
+
+#[test]
+fn a_nilable_block_receiver_keeps_the_exception_typing() {
+    let source = "typed Object subclass: Demo\n  run: action :: Block(Object) | Nil -> Object =>\n    action on: TypeError do: [:e | e frobnicate].\n    action on: TypeError do: [:e :: RuntimeError | e]\n";
+    let msgs: Vec<String> = diags(source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect();
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("TypeError") && m.contains("frobnicate")),
+        "{msgs:#?}"
+    );
+    assert_eq!(
+        msgs.iter()
+            .filter(|m| m.contains("handler parameter type"))
+            .count(),
+        1,
+        "{msgs:#?}"
+    );
 }
