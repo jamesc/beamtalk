@@ -60,6 +60,8 @@ start(_StartType, _StartArgs) ->
     beamtalk_fifo_lock:ensure_table(),
     %% BT-6427: removal generations, owned here so they outlive the remover.
     beamtalk_class_removal:ensure_table(),
+    %% BT-6516: restart history, owned here for the same reason.
+    ok = beamtalk_class_restart_limit:ensure_table(),
 
     %% ADR 0068 Phase 2c: Initialize protocol registry ETS table.
     beamtalk_protocol_registry:init(),

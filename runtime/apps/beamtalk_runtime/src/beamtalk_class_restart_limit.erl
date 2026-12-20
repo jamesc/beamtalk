@@ -33,6 +33,7 @@ window_ms => Ms}`) overrides it; tests shrink the window with it.
 """.
 
 -export([
+    ensure_table/0,
     check/1,
     record/1,
     forget/1,
@@ -57,9 +58,8 @@ its start has actually run.
 """.
 -spec check(atom()) -> ok | {error, {restart_limit, atom(), pos_integer(), pos_integer()}}.
 check(ClassName) ->
-    ensure_table(),
     {Max, Window} = limit(),
-    case recent(ClassName, Window) >= Max of
+    case with_table(fun() -> recent(ClassName, Window) end) >= Max of
         true -> {error, {restart_limit, ClassName, Max, Window}};
         false -> ok
     end.
@@ -75,8 +75,9 @@ each other's write.
 """.
 -spec record(atom()) -> ok.
 record(ClassName) ->
-    ensure_table(),
-    true = ets:insert(?TABLE, {ClassName, erlang:monotonic_time(millisecond)}),
+    true = with_table(fun() ->
+        ets:insert(?TABLE, {ClassName, erlang:monotonic_time(millisecond)})
+    end),
     ok.
 
 -doc "Drop `ClassName`'s history: the class was removed, so its crashes no longer count.".
@@ -173,6 +174,11 @@ recent(ClassName, Window) ->
     _ = ets:select_delete(?TABLE, [{{ClassName, '$1'}, [{'=<', '$1', Cutoff}], [true]}]),
     length(ets:lookup(?TABLE, ClassName)).
 
+-doc """
+Create the history table. `beamtalk_runtime_app` calls it at start so the app master owns it
+and `beamtalk_ets_heir` adopts it (BT-6516); `check/1` and `record/1` still call it as a
+fallback for a runtime started without the app (tests).
+""".
 -spec ensure_table() -> ok.
 ensure_table() ->
     case ets:whereis(?TABLE) of
@@ -180,4 +186,18 @@ ensure_table() ->
             beamtalk_ets_heir:ensure_shared_table(?TABLE, [duplicate_bag, public, named_table]);
         _ ->
             ok
+    end.
+
+%% Run `Fun` against the table, creating it first. The table can still be taken away between
+%% the create and the use (its owner died with no heir: a runtime started without the app), so
+%% a `badarg` recreates it and tries once more, rather than reaching the caller raw (BT-6516).
+-spec with_table(fun(() -> Result)) -> Result.
+with_table(Fun) ->
+    ok = ensure_table(),
+    try
+        Fun()
+    catch
+        error:badarg ->
+            ok = ensure_table(),
+            Fun()
     end.

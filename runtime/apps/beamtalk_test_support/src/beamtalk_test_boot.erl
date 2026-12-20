@@ -227,6 +227,10 @@ registry() ->
     ok = lock_table(),
     %% A removal marks the class and a restart reads its generation (BT-6427, BT-6508).
     ok = boot_owned(beamtalk_class_removals, fun beamtalk_class_removal:ensure_table/0),
+    %% A restart reads and records its history (BT-6516).
+    ok = boot_owned(
+        beamtalk_class_restart_history, fun beamtalk_class_restart_limit:ensure_table/0
+    ),
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)

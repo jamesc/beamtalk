@@ -216,6 +216,46 @@ removal_marks_outlive_the_first_remover_test() ->
         Stop()
     end.
 
+%% BT-6516: the restart history is made lazily by the first restart. In a test node without the
+%% runtime app that process owned it, and the history went when its branch exited: the next
+%% `check/1` raised a raw `badarg` from `ets:select_delete/2`. In a release the app master owns it
+%% and the heir adopts it. `registry/0` now gives it an owner that outlives the test.
+restart_history_outlives_the_first_recorder_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    try
+        {Recorder, Ref} = spawn_monitor(fun() ->
+            ok = beamtalk_class_restart_limit:record('BT6516Hist')
+        end),
+        receive
+            {'DOWN', Ref, process, Recorder, normal} -> ok
+        end,
+        ?assertEqual(
+            [{'BT6516Hist', 1}],
+            [
+                {N, length(ets:lookup(beamtalk_class_restart_history, N))}
+             || N <- ['BT6516Hist']
+            ]
+        ),
+        ok = beamtalk_class_restart_limit:forget('BT6516Hist')
+    after
+        Stop()
+    end.
+
+%% BT-6516: a table taken away under a caller is made again; it never reaches the caller as `badarg`.
+restart_limit_survives_a_lost_table_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    try
+        Owner = ets:info(beamtalk_class_restart_history, owner),
+        ?assert(is_pid(Owner)),
+        true = ets:delete(beamtalk_class_restart_history),
+        ?assertEqual(ok, beamtalk_class_restart_limit:check('BT6516Lost')),
+        true = ets:delete(beamtalk_class_restart_history),
+        ?assertEqual(ok, beamtalk_class_restart_limit:record('BT6516Lost')),
+        ok = beamtalk_class_restart_limit:forget('BT6516Lost')
+    after
+        Stop()
+    end.
+
 %% 100 sequential cases, each from its own seed (decision 4). `check/2` skips it, and
 %% says so, until `pull_request_enabled/0` is exported (stage 1, phase 3).
 sequential_test_() ->
