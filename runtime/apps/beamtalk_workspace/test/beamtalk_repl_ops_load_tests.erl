@@ -1262,6 +1262,38 @@ sync_project_summary_counts_only_loaded_files_test() ->
         rm_temp_dir(Dir)
     end.
 
+sync_project_summary_forced_native_recompile_test() ->
+    %% BT-6528 review: with include_tests every native file is recompiled, so
+    %% failures among unchanged native files must not push "reloaded" below 0
+    %% or out of step with what was attempted.
+    Dir = filename:absname(make_temp_dir()),
+    try
+        write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"fixture_b6528b\"\n">>),
+        ok = file:make_dir(filename:join(Dir, "src")),
+        NativeDir = filename:join(Dir, "native"),
+        ok = file:make_dir(NativeDir),
+        write_temp_file(
+            NativeDir,
+            "bt_b6528b_good.erl",
+            <<"-module(bt_b6528b_good).\n-export([f/0]).\nf() -> ok.\n">>
+        ),
+        write_temp_file(
+            NativeDir,
+            "bt_b6528b_bad.erl",
+            <<"-module(bt_b6528b_bad).\n-export([f/0]).\nf() -> ok\n">>
+        ),
+        {ok, R1} = beamtalk_workspace_project_sync:sync_project(Dir, #{include_tests => true}),
+        ?assertEqual(<<"Reloaded 1 of 2 files (1 failed)">>, maps:get(summary, R1)),
+        %% Second load: nothing changed on disk, but include_tests recompiles all.
+        {ok, R2} = beamtalk_workspace_project_sync:sync_project(Dir, #{include_tests => true}),
+        ?assertEqual(1, maps:get(failed_count, R2)),
+        ?assertEqual(<<"Reloaded 1 of 2 files (1 failed)">>, maps:get(summary, R2))
+    after
+        beamtalk_test_module:unload(bt_b6528b_good),
+        beamtalk_test_module:unload(bt_b6528b_bad),
+        rm_temp_dir(Dir)
+    end.
+
 test_load_excludes_native_test_helper_without_flag_test() ->
     %% Symmetry check: a plain load (include_tests=false) must NOT compile the
     %% native/test/ helper — those stay EUnit-only, off the runtime code path.

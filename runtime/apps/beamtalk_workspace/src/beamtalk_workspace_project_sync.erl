@@ -344,6 +344,9 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
     %% BT-6528: a file that failed to compile was not reloaded. Count distinct
     %% failing paths (one file can carry several diagnostics).
     FailedCount = sets:size(sets:union(ErlErrorPaths, BtErrorPaths)),
+    %% Native files can be recompiled although unchanged (test load, header
+    %% change), so the reloaded count is taken over what was attempted.
+    AttemptedCount = length(ChangedBt) + length(NativeToCompile),
     DepErrorMsgs = [format_dep_error(Mod, Reason) || {Mod, Reason} <- DepErrors],
     {ok, #{
         classes => ClassNames,
@@ -351,7 +354,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
         dep_errors => DepErrorMsgs,
         warnings => CollisionWarnings ++ LoadWarnings,
         summary => build_incremental_summary(
-            ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount
+            AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount
         ),
         changed_count => ChangedCount,
         failed_count => FailedCount,
@@ -904,7 +907,7 @@ unload_modules_for_path(Path, ModToClass, LoadedModules) ->
 
 -doc """
 Build the incremental summary message.
-`ChangedCount` is the number of files attempted; `FailedCount` of them failed
+`ChangedCount` is the number of files attempted (compiled); `FailedCount` of them failed
 to compile, so only `ChangedCount - FailedCount` are reported as reloaded (BT-6528).
 Format: "Reloaded 2 of 7 files (5 unchanged)", "Reloaded 2 of 7 files (3 unchanged, 2 deleted)"
 or "Reloaded 1 of 2 files (1 failed)".
