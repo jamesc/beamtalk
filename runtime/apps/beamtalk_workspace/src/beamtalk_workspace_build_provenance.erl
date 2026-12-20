@@ -16,6 +16,7 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048); a leaf with no workspa
 
 -export([
     project_provenance_stale/1,
+    project_provenance_fresh/1,
     collect_stale_dep_provenance/1,
     fail_stale_dep_attach/1
 ]).
@@ -25,7 +26,8 @@ Split out of `beamtalk_workspace_project_sync` (BT-5048); a leaf with no workspa
 -export([
     read_provenance_stamp/1,
     stamp_matches_current/1,
-    current_otp_release/0
+    current_otp_release/0,
+    current_beamtalk_version/0
 ]).
 -endif.
 
@@ -40,16 +42,17 @@ was produced by a *different* toolchain than the one now running (a
 `.beam` files are loaded on attach, so they must be force-recompiled from source
 to override the stale bytes.
 
-A **missing or unreadable** stamp returns `false`: the workspace recompiles
-project sources from scratch on a fresh attach regardless, so there is nothing
-stale to invalidate — and, crucially, the workspace must never *fabricate* a
+A **missing or unreadable** stamp returns `false`: with no fresh stamp the
+bootstrap seeds no sync baseline (`project_provenance_fresh/1`), so the first
+sync recompiles every project source anyway and there is nothing stale to
+invalidate — and, crucially, the workspace must never *fabricate* a
 stamp, because it compiles in-memory (`code:load_binary`) and never writes
 `_build/dev/ebin/*.beam`. A stamp written here would lie to the CLI's Phase-1
 gate about on-disk artifacts the workspace never produced.
 """.
 -spec project_provenance_stale(string()) -> boolean().
 project_provenance_stale(AbsPath) ->
-    StampPath = filename:join([AbsPath, "_build", "dev", ".beamtalk-stamp.json"]),
+    StampPath = project_stamp_path(AbsPath),
     case read_provenance_stamp(StampPath) of
         {ok, Stamp} ->
             case stamp_matches_current(Stamp) of
@@ -68,6 +71,26 @@ project_provenance_stale(AbsPath) ->
             %% pin as stale; the source recompile on attach already covers it.
             false
     end.
+
+-doc """
+Returns `true` only when the project's `_build/dev` artifacts carry a readable
+stamp produced by the toolchain now running. The workspace bootstrap seeds the
+`:sync` baseline from the `.beam` files it activates only then: a missing,
+unreadable or stale stamp leaves the baseline empty, so the first sync
+recompiles every project source.
+""".
+-spec project_provenance_fresh(string()) -> boolean().
+project_provenance_fresh(AbsPath) ->
+    StampPath = project_stamp_path(AbsPath),
+    case read_provenance_stamp(StampPath) of
+        {ok, Stamp} -> stamp_matches_current(Stamp) =:= fresh;
+        {error, _} -> false
+    end.
+
+%% The project's own stamp, beside the `_build/dev` artifacts it describes.
+-spec project_stamp_path(string()) -> string().
+project_stamp_path(AbsPath) ->
+    filename:join([AbsPath, "_build", "dev", ".beamtalk-stamp.json"]).
 
 -spec read_provenance_stamp(string()) -> {ok, map()} | {error, binary()}.
 read_provenance_stamp(StampPath) ->
