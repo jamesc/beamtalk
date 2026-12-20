@@ -28,6 +28,7 @@ same rule as `max`/`min`.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 -export([
     average/1,
@@ -262,7 +263,7 @@ sort_dispatched(Class, List) ->
 
 -spec dispatched_less(atom(), term(), term()) -> boolean().
 dispatched_less(Class, A, B) ->
-    case beamtalk_message_dispatch:send(A, '<', [B]) of
+    case send_ordering(sort, A, '<', B) of
         Bool when is_boolean(Bool) ->
             Bool;
         Other ->
@@ -272,11 +273,51 @@ dispatched_less(Class, A, B) ->
             beamtalk_error:raise_type_error(Class, sort, Hint)
     end.
 
+%% Send the ordering selector `Op` for `sort`/`max`/`min`. A receiver that does
+%% not understand it raises the same `does_not_understand`, with a hint that
+%% names the operation and the way out (BT-6521).
+-spec send_ordering(sort | max | min, term(), '>' | '<', term()) -> term().
+send_ordering(Operation, Recv, Op, Arg) ->
+    try
+        beamtalk_message_dispatch:send(Recv, Op, [Arg])
+    catch
+        error:#{error := #beamtalk_error{kind = does_not_understand, selector = Op} = Err} ->
+            Hint = ordering_hint(Operation, Op, Err#beamtalk_error.class),
+            beamtalk_error:raise(beamtalk_error:with_hint(Err, Hint))
+    end.
+
+-spec ordering_hint(sort | max | min, '>' | '<', atom()) -> binary().
+ordering_hint(Operation, Op, Class) ->
+    beamtalk_error:chars_to_binary(
+        io_lib:format(
+            "~ts compares elements with `~ts`, which ~ts does not understand. "
+            "~ts",
+            [
+                Operation,
+                Op,
+                Class,
+                case Operation of
+                    sort ->
+                        "Use `sort:` with a comparison block, such as "
+                        "`sort: [:a :b | a name < b name]`.";
+                    _ ->
+                        "Give the elements that selector, or pick the extreme with "
+                        "`inject:into:` and your own comparison."
+                end
+            ]
+        )
+    ).
+
 -spec fold_dispatched(list(), term(), '>' | '<') -> term().
 fold_dispatched([], Acc, _Op) ->
     Acc;
 fold_dispatched([Elem | Rest], Acc, Op) ->
-    case beamtalk_message_dispatch:send(Acc, Op, [Elem]) of
+    Op1 =
+        case Op of
+            '>' -> max;
+            '<' -> min
+        end,
+    case send_ordering(Op1, Acc, Op, Elem) of
         true ->
             fold_dispatched(Rest, Acc, Op);
         false ->

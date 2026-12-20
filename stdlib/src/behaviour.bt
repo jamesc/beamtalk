@@ -56,6 +56,44 @@ abstract Object subclass: Behaviour
   /// ```
   sealed liveName -> Symbol | Nil => @primitive "classLiveName"
 
+  /// Order classes by name. `a < b` is `a name < b name`, so
+  /// `Beamtalk allClasses sort` answers the classes in name order.
+  ///
+  /// Works on both sides: a metaclass sorts by its own name (`Foo class`),
+  /// after `Foo`. Agrees with `=` and `hash`: two class objects have the
+  /// same name only when they are the same class.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Integer < String   // => true
+  /// String < Integer   // => false
+  /// ```
+  sealed < other :: Behaviour -> Boolean => self name < other name
+
+  /// `a <= b` is `a name <= b name`. See `<`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Integer <= Integer   // => true
+  /// ```
+  sealed <= other :: Behaviour -> Boolean => self name <= other name
+
+  /// `a > b` is `a name > b name`. See `<`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// String > Integer   // => true
+  /// ```
+  sealed > other :: Behaviour -> Boolean => self name > other name
+
+  /// `a >= b` is `a name >= b name`. See `<`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Integer >= Integer   // => true
+  /// ```
+  sealed >= other :: Behaviour -> Boolean => self name >= other name
+
   // === Method lookup ===
 
   /// Look up a method by selector, returning a CompiledMethod object,

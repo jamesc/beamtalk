@@ -1,0 +1,42 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6521: class objects order by name, so `Beamtalk allClasses sort` works,
+// and `sort` on elements without `<` names `sort:` in its error.
+
+TestCase subclass: BehaviourOrderingTest
+
+  testClassesCompareByName =>
+    self assert: Integer < String
+    self deny: String < Integer
+    self deny: Integer < Integer
+    self assert: Integer <= Integer
+    self assert: String > Integer
+    self deny: Integer > String
+    self assert: Integer >= Integer
+
+  testMetaclassesCompareByName =>
+    self assert: Integer class < String class
+    self assert: Integer < Integer class
+
+  testAgreeWithEqualityAndHash =>
+    self assert: Integer <= Integer
+    self assert: Integer >= Integer
+    self assert: Integer == Integer
+    self assert: Integer hash equals: Integer hash
+    self deny: Integer == String
+
+  testSortOrdersClassesByName =>
+    sorted := #[String, Integer, Object] sort
+    self assert: sorted equals: #[Integer, Object, String]
+
+  testAllClassesSortIsInNameOrder =>
+    sorted := Beamtalk allClasses sort
+    names := sorted collect: [:c | c name]
+    self assert: names equals: (names sort: [:a :b | a <= b])
+
+  testSortErrorNamesSortColon =>
+    lists := #(#(1, 2), #(3, 4), 5)
+    err := [lists sort] on: Error do: [:e | e]
+    self assert: (err hint includesSubstring: "sort:")
+    self assert: (err hint includesSubstring: "compares elements with `<`")

@@ -1038,6 +1038,10 @@
     "methods": [
       "name",
       "liveName",
+      "<",
+      "<=",
+      ">",
+      ">=",
       ">>",
       "superclass",
       "allSuperclasses",
@@ -1091,6 +1095,26 @@
         "selector": "liveName",
         "signature": "liveName",
         "doc": "Return the registered name of the receiver's class, or `nil` once that\nclass has been removed from the system.\n\nUnlike `name`, this never sends a message to the class process, so it\ncannot exit `noproc` on a removed class. A metaclass answers the name of\nits class (without ` class`). Use it to test whether a class is still live.\n\n## Examples\n```beamtalk\nInteger liveName         // => #Integer\nInteger class liveName   // => #Integer\n```"
+      },
+      {
+        "selector": "<",
+        "signature": "< other",
+        "doc": "Order classes by name. `a < b` is `a name < b name`, so\n`Beamtalk allClasses sort` answers the classes in name order.\n\nWorks on both sides: a metaclass sorts by its own name (`Foo class`),\nafter `Foo`. Agrees with `=` and `hash`: two class objects have the\nsame name only when they are the same class.\n\n## Examples\n```beamtalk\nInteger < String   // => true\nString < Integer   // => false\n```"
+      },
+      {
+        "selector": "<=",
+        "signature": "<= other",
+        "doc": "`a <= b` is `a name <= b name`. See `<`.\n\n## Examples\n```beamtalk\nInteger <= Integer   // => true\n```"
+      },
+      {
+        "selector": ">",
+        "signature": "> other",
+        "doc": "`a > b` is `a name > b name`. See `<`.\n\n## Examples\n```beamtalk\nString > Integer   // => true\n```"
+      },
+      {
+        "selector": ">=",
+        "signature": ">= other",
+        "doc": "`a >= b` is `a name >= b name`. See `<`.\n\n## Examples\n```beamtalk\nInteger >= Integer   // => true\n```"
       },
       {
         "selector": ">>",
