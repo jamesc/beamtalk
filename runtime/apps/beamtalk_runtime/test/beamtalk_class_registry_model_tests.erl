@@ -1881,11 +1881,11 @@ take_park(Point, Name) ->
         Waiter ->
             persistent_term:erase({?MODULE, park, Point, Name}),
             Waiter ! {parked, Name, self()},
-            %% sleep: bounded, so a case that fails before its release does not leave a
-            %% class process parked for the teardown to wait on.
+            %% sleep: bounded, under EUnit's 5 s case timeout, so a case that fails before
+            %% its release reports its own error and leaves no class process parked.
             receive
                 {release, Name} -> ok
-            after 10000 -> ok
+            after 4000 -> ok
             end
     end.
 

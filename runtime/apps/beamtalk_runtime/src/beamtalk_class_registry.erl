@@ -1218,9 +1218,9 @@ drop_renames_from(ClassName) ->
 -doc """
 Drop the rename record that leads away from `ClassName` (BT-6479, BT-6512): the class
 `Holder` holds the name now, for every reader, so a record of an earlier class's rename
-away from it is history. `beamtalk_object_class` calls it for a first start when its acknowledgement makes it
-visible, and `record_rename_from/4` for a class that took the name inside a rename.
-(`record_class_pid/2`, in the class's own process, drops every record.)
+away from it is history. `beamtalk_object_class` calls it for a first start when its
+acknowledgement makes it visible, and `record_rename_from/4` for a class that took the name
+inside a rename. (`record_class_pid/2`, in the class's own process, drops every record.)
 
 A record whose target `Holder` owns is kept: it is `Holder`'s own rename away from the name.
 The starter of a first start drops after the acknowledgement, from another process, and the

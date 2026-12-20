@@ -970,7 +970,15 @@ handle_continue(acknowledge_first_start, #class_state{name = ClassName} = State)
             announce_loaded(ClassName),
             ok = beamtalk_class_monitor:watch(ClassName, self());
         unchanged ->
-            ok
+            %% BT-6512: the starter won the flip; it drops the rename record after it, and a
+            %% starter killed between the two would leave the record. This continue runs
+            %% before any call, so the class has no rename of its own yet; drop it here too.
+            case beamtalk_class_metadata:acknowledged_owner(ClassName) of
+                {ok, Self} when Self =:= self() ->
+                    ok = beamtalk_class_registry:forget_rename_from(ClassName, Self);
+                _ ->
+                    ok
+            end
     end,
     {noreply, State};
 handle_continue(watch_first_start, #class_state{name = ClassName} = State) ->
