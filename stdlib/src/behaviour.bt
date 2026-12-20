@@ -61,7 +61,9 @@ abstract Object subclass: Behaviour
   ///
   /// Works on both sides: a metaclass sorts by its own name (`Foo class`),
   /// after `Foo`. Agrees with `=` and `hash`: two class objects have the
-  /// same name only when they are the same class.
+  /// same name only when they are the same live class. A class object held
+  /// across a `removeFromSystem` and redefinition keeps its old name, so it
+  /// compares equal by name to the new class but is not `==` to it.
   ///
   /// ## Examples
   /// ```beamtalk

@@ -1099,7 +1099,7 @@
       {
         "selector": "<",
         "signature": "< other",
-        "doc": "Order classes by name. `a < b` is `a name < b name`, so\n`Beamtalk allClasses sort` answers the classes in name order.\n\nWorks on both sides: a metaclass sorts by its own name (`Foo class`),\nafter `Foo`. Agrees with `=` and `hash`: two class objects have the\nsame name only when they are the same class.\n\n## Examples\n```beamtalk\nInteger < String   // => true\nString < Integer   // => false\n```"
+        "doc": "Order classes by name. `a < b` is `a name < b name`, so\n`Beamtalk allClasses sort` answers the classes in name order.\n\nWorks on both sides: a metaclass sorts by its own name (`Foo class`),\nafter `Foo`. Agrees with `=` and `hash`: two class objects have the\nsame name only when they are the same live class. A class object held\nacross a `removeFromSystem` and redefinition keeps its old name, so it\ncompares equal by name to the new class but is not `==` to it.\n\n## Examples\n```beamtalk\nInteger < String   // => true\nString < Integer   // => false\n```"
       },
       {
         "selector": "<=",

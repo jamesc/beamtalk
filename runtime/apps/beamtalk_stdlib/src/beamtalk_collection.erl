@@ -202,7 +202,7 @@ extreme([First | Rest] = List, Op) ->
     case native_orderable(First, Rest) of
         true when Op =:= '>' -> lists:max(List);
         true -> lists:min(List);
-        false -> fold_dispatched(Rest, First, Op)
+        false -> fold_dispatched(Rest, First, Op, extreme_operation(Op))
     end.
 
 -spec native_orderable(term(), list()) -> boolean().
@@ -281,9 +281,20 @@ send_ordering(Operation, Recv, Op, Arg) ->
     try
         beamtalk_message_dispatch:send(Recv, Op, [Arg])
     catch
-        error:#{error := #beamtalk_error{kind = does_not_understand, selector = Op} = Err} ->
-            Hint = ordering_hint(Operation, Op, Err#beamtalk_error.class),
-            beamtalk_error:raise(beamtalk_error:with_hint(Err, Hint))
+        error:#{
+            error := #beamtalk_error{
+                kind = does_not_understand, selector = Op, class = Class
+            } = Err
+        } = Wrapped:Stack ->
+            %% Only a DNU on the receiver itself (replacing the generic hint): a DNU
+            %% raised inside a user's `<` on another class keeps its error.
+            case Class =:= beamtalk_primitive:class_of(Recv) of
+                true ->
+                    Hint = ordering_hint(Operation, Op, Class),
+                    beamtalk_error:raise(beamtalk_error:with_hint(Err, Hint));
+                false ->
+                    erlang:raise(error, Wrapped, Stack)
+            end
     end.
 
 -spec ordering_hint(sort | max | min, '>' | '<', atom()) -> binary().
@@ -308,20 +319,19 @@ ordering_hint(Operation, Op, Class) ->
         )
     ).
 
--spec fold_dispatched(list(), term(), '>' | '<') -> term().
-fold_dispatched([], Acc, _Op) ->
+-spec extreme_operation('>' | '<') -> max | min.
+extreme_operation('>') -> max;
+extreme_operation('<') -> min.
+
+-spec fold_dispatched(list(), term(), '>' | '<', max | min) -> term().
+fold_dispatched([], Acc, _Op, _Operation) ->
     Acc;
-fold_dispatched([Elem | Rest], Acc, Op) ->
-    Op1 =
-        case Op of
-            '>' -> max;
-            '<' -> min
-        end,
-    case send_ordering(Op1, Acc, Op, Elem) of
+fold_dispatched([Elem | Rest], Acc, Op, Operation) ->
+    case send_ordering(Operation, Acc, Op, Elem) of
         true ->
-            fold_dispatched(Rest, Acc, Op);
+            fold_dispatched(Rest, Acc, Op, Operation);
         false ->
-            fold_dispatched(Rest, Elem, Op);
+            fold_dispatched(Rest, Elem, Op, Operation);
         Other ->
             %% `Number>>max:` is `(self > other) ifTrue: [self] ifFalse: [other]`,
             %% so a non-Boolean answer is *sent* `ifTrue:ifFalse:` (DNU unless
@@ -329,7 +339,7 @@ fold_dispatched([Elem | Rest], Acc, Op) ->
             Chosen = beamtalk_message_dispatch:send(Other, 'ifTrue:ifFalse:', [
                 fun() -> Acc end, fun() -> Elem end
             ]),
-            fold_dispatched(Rest, Chosen, Op)
+            fold_dispatched(Rest, Chosen, Op, Operation)
     end.
 
 -doc """
