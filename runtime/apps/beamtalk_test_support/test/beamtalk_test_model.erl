@@ -841,7 +841,12 @@ pmap_timed(Branches, Env, Tab) ->
 %% `[[{Cmd, Result}]]`: what each branch had finished, in order, when a branch raised.
 branch_progress(Tab, Count) ->
     [
-        [{C, R} || {{done, _, _}, {C, R, _, _, _, _}} <- lists:sort(ets:match_object(Tab, {{done, I, '_'}, '_'}))]
+        [
+            {C, R}
+         || {{done, _, _}, {C, R, _, _, _, _}} <- lists:sort(
+                ets:match_object(Tab, {{done, I, '_'}, '_'})
+            )
+        ]
      || I <- lists:seq(1, Count)
     ].
 
