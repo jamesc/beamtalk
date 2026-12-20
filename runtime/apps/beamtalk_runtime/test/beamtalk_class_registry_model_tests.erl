@@ -844,6 +844,20 @@ late_acknowledgement_drop_keeps_the_class_own_rename_test_() ->
         ?assertEqual({ok, true}, class_includes(Held, alpha))
     end).
 
+%% A rename and a rename back leave no rename record that leads from a name to itself
+%% (BT-6512 review): the second rename's own registration drops the record of the first, so
+%% the rename does not move it onto itself. A held object follows the class back.
+rename_back_records_no_self_loop_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegE', [alpha]),
+        Held = resolve('BT0162RegE'),
+        ok = rename('BT0162RegE', 'BT0162RegD'),
+        ok = rename('BT0162RegD', 'BT0162RegE'),
+        %% White-box: no `{X, X, _}` row in the runtime-owned rename table.
+        ?assertEqual([], ets:select(beamtalk_class_renames, [{{'$1', '$1', '_'}, [], ['$_']}])),
+        ?assertEqual({ok, true}, class_includes(Held, alpha))
+    end).
+
 %% A first start killed before its acknowledgement has had no effect (BT-6438), on the rename
 %% records too: a class object held under the name still follows the rename. Its `init/1`
 %% used to delete the record, so the object answered `class_not_found` (the same fix as

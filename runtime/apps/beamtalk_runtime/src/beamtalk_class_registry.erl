@@ -1198,18 +1198,29 @@ record_class_pid(Pid, ClassName) ->
     %% resurrect the renamed class once this one is removed. Not yet for a first start
     %% that is not acknowledged (BT-6512): it holds the name for no reader yet, so a class
     %% object held under the name still follows the record, and the acknowledgement drops
-    %% it (`beamtalk_object_class`). A start killed before then leaves it.
+    %% it (`beamtalk_object_class`). A start killed before then leaves it. Every record goes,
+    %% the class's own included: this runs in the class process, so none of its renames is
+    %% recorded yet, and a record from the name to where it was renamed before (a rename
+    %% back) would become a self-loop when the rename moves it (`move_renames/3`).
     case beamtalk_class_metadata:acknowledged_owner(ClassName) of
-        {ok, _} -> forget_rename_from(ClassName, Pid);
+        {ok, _} -> drop_renames_from(ClassName);
         not_found -> ok
+    end.
+
+-spec drop_renames_from(class_name()) -> ok.
+drop_renames_from(ClassName) ->
+    try ets:delete(beamtalk_class_renames, ClassName) of
+        true -> ok
+    catch
+        error:badarg -> ok
     end.
 
 -doc """
 Drop the rename record that leads away from `ClassName` (BT-6479, BT-6512): the class
 `Holder` holds the name now, for every reader, so a record of an earlier class's rename
-away from it is history. `record_class_pid/2` calls it for a class that is visible at once,
-`beamtalk_object_class` for a first start when its acknowledgement makes it visible, and
-`record_rename_from/4` for a class that took the name inside a rename.
+away from it is history. `beamtalk_object_class` calls it for a first start when its acknowledgement makes it
+visible, and `record_rename_from/4` for a class that took the name inside a rename.
+(`record_class_pid/2`, in the class's own process, drops every record.)
 
 A record whose target `Holder` owns is kept: it is `Holder`'s own rename away from the name.
 The starter of a first start drops after the acknowledgement, from another process, and the
