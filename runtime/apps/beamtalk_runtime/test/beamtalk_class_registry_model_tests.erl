@@ -998,6 +998,61 @@ held_reads_agree_during_a_removal_test_() ->
         )
     end).
 
+%% BT-6503: a held read resolves the object's name, then reads the row by that name. A rename
+%% that moves the class off the resolved name between the two leaves a read of a name no
+%% class holds, which answered `class_not_found`: the answer of neither before the rename nor
+%% after it. Each case parks the renames at that point: the reader's removal-generation read,
+%% which comes after the resolve and before the row read. One rename (shrunk from the parallel
+%% soak, seed `101,102,103`, case 1562), and a rename back (the issue's sequence, seed
+%% `1797,691339,5754373`): the held object stands for `E` after the first rename, and the
+%% rename back moves the class off `E`.
+held_read_when_a_rename_moves_the_class_off_the_resolved_name_test_() ->
+    [
+        {Title,
+            down_case(fun() ->
+                ok = define('BT0162RegE', [alpha, beta]),
+                Held = resolve('BT0162RegE'),
+                ?assertNotEqual(undefined, Held),
+                ok = lists:foreach(fun({Old, New}) -> ok = rename(Old, New) end, Before),
+                ?assertEqual(
+                    [{ok, true}, {ok, false}],
+                    with_rename_after_resolve(Resolved, Moved, fun() ->
+                        [class_includes(Held, alpha), class_includes(Held, gamma)]
+                    end)
+                ),
+                ?assertEqual({ok, [alpha, beta]}, class_methods(Held))
+            end)}
+     || {Title, Before, Resolved, Moved} <- [
+            {"one rename", [], 'BT0162RegE', 'BT0162RegD'},
+            {"a rename back", [{'BT0162RegE', 'BT0162RegD'}], 'BT0162RegD', 'BT0162RegE'}
+        ]
+    ].
+
+%% Run `Read` in this process with a rename of `Resolved` to `Moved` made inside its first read
+%% of `Resolved`'s removal generation: after the read resolved the name, before it read the row.
+%% The rename is the runtime's own (`beamtalk_object_class:rename/2`), made once.
+with_rename_after_resolve(Resolved, Moved, Read) ->
+    Reader = self(),
+    Armed = atomics:new(1, []),
+    ok = meck:new(beamtalk_class_removal, [passthrough]),
+    try
+        ok = meck:expect(beamtalk_class_removal, generation, fun(Name) ->
+            case
+                Name =:= Resolved andalso self() =:= Reader andalso
+                    atomics:compare_exchange(Armed, 1, 0, 1) =:= ok
+            of
+                true -> {ok, _} = beamtalk_object_class:rename(Resolved, Moved);
+                false -> ok
+            end,
+            meck:passthrough([Name])
+        end),
+        Answer = Read(),
+        ?assertEqual(1, atomics:get(Armed, 1)),
+        Answer
+    after
+        meck:unload(beamtalk_class_removal)
+    end.
+
 %% A removal that raises after its mark has removed nothing (BT-6518): the row was never
 %% dropped, so a read that overlapped it answers the class. The removal here is the runtime's
 %% own (`classRemoveFromSystemByName/1`), made to raise in `await_restarts/1`, the step after

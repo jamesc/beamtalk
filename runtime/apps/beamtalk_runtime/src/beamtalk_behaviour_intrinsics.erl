@@ -239,9 +239,9 @@ user-defined class methods instead of instance methods.
 -spec classLocalMethods(beamtalk_class_object:t()) -> [atom()].
 classLocalMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% Metaclass receiver — return user-defined class methods.
-    named_fact(class_selectors, beamtalk_class_object:current_name(Self));
+    held_fact(class_selectors, Self);
 classLocalMethods(Self) ->
-    named_fact(instance_selectors, beamtalk_class_object:current_name(Self)).
+    held_fact(instance_selectors, Self).
 
 -doc """
 Return all superclasses of the receiver in order (immediate parent to root).
@@ -311,9 +311,9 @@ of instance methods.
 -spec classMethods(beamtalk_class_object:t()) -> [atom()].
 classMethods(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}) ->
     %% Metaclass receiver — collect class methods up the hierarchy.
-    all_selectors(class_selectors, beamtalk_class_object:current_name(Self));
+    all_selectors(class_selectors, Self);
 classMethods(Self) ->
-    all_selectors(instance_selectors, beamtalk_class_object:current_name(Self)).
+    all_selectors(instance_selectors, Self).
 
 -doc """
 Test whether the class named ClassName has instances that understand Selector.
@@ -716,10 +716,10 @@ raises `class_not_found` (BT-6466) and the call never exits `noproc`.
 classIncludesSelector(Self = {?BT_METACLASS_OBJECT_TAG, _Name, _ClassPid}, Selector) ->
     %% BT-4438: a class-side ADR 0084 runtime fun is a local class method too,
     %% and the row's class selectors list it.
-    lists:member(Selector, named_fact(class_selectors, beamtalk_class_object:current_name(Self)));
+    lists:member(Selector, held_fact(class_selectors, Self));
 classIncludesSelector(Self, Selector) ->
     lists:member(
-        Selector, named_fact(instance_selectors, beamtalk_class_object:current_name(Self))
+        Selector, held_fact(instance_selectors, Self)
     ).
 
 %% Does the class's *compiled source* define `Selector`? The refactor operations
@@ -1936,7 +1936,7 @@ Returns only class methods defined directly on this class.
 """.
 -spec metaclassLocalClassMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassLocalClassMethods(Self) ->
-    named_fact(class_selectors, beamtalk_class_object:current_name(Self)).
+    held_fact(class_selectors, Self).
 
 -doc """
 Test whether the selector is defined as a class-side method.
@@ -1947,7 +1947,7 @@ Does NOT check superclasses — local containment only.
 -spec metaclassIncludesSelector(beamtalk_class_object:t(), atom()) -> boolean().
 metaclassIncludesSelector(Self, Selector) ->
     lists:member(
-        Selector, named_fact(class_selectors, beamtalk_class_object:current_name(Self))
+        Selector, held_fact(class_selectors, Self)
     ).
 
 -doc """
@@ -1990,34 +1990,82 @@ row_fact(instance_selectors, ClassPid) ->
 row_fact(fields, ClassPid) ->
     beamtalk_object_class_read:instance_variables_safe(ClassPid).
 
-%% The selectors of the class named `ClassName`, read by name (BT-6432): the name is
-%% resolved with `ensure_class/1`, which recovers a crashed class (so a reflection read
-%% may restart one), and the row is read by that name, never by pid, so a dead pid cannot
-%% make it exit `noproc` or `{normal, ...}`. The answer is the row's, whether or not
-%% `ensure_available/1` reached the class (it answers `undefined` inside the class's own
-%% process and during an in-flight rename, with a row in place; BT-6468). A class at the
-%% restart limit is down: the read raises the restart-limit error (BT-6490). Raises
-%% `class_not_found` when the class is gone (`present_or_gone/3`). A kill, which restarts
-%% the class, is not a removal and answers as before.
--spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
-named_fact(Kind, ClassName) ->
+%% The selectors of the class the class object `Self` stands for (BT-6432), read by name
+%% through `held_read/2`: the name is resolved now (`beamtalk_class_object:current_name/1`),
+%% then the row is read by it (`named_selectors_or_gone/2`), never by pid, so a dead pid cannot
+%% make it exit `noproc` or `{normal, ...}`. Raises `class_not_found` when the class is gone.
+-spec held_fact(instance_selectors | class_selectors, beamtalk_class_object:t()) -> [atom()].
+held_fact(Kind, Self) ->
+    held_read(Self, fun(ClassName) -> named_selectors_or_gone(Kind, ClassName) end).
+
+%% How many names one held read reads, at most (`held_read/3`).
+-define(HELD_READ_ATTEMPTS, 8).
+
+%% The one shape of a read through a class object (BT-6503): resolve the name the object
+%% stands for, run `Read` on it, and answer its `{ok, Answer}`, or raise `class_not_found`
+%% when it answers `gone`.
+%%
+%% Resolving and reading are two steps, and a rename can finish between them. A rename moves
+%% the class's row from the old name to the new one, so a read that resolved the old name
+%% then finds no row: the read raced the rename, and `class_not_found` is the answer of
+%% neither before the rename nor after it. (A held `D` renamed to `E` and back is the same
+%% race: the object stands for `E`, and the rename back moves the class off it.) So a read
+%% that answers `gone` resolves again. When the object now stands for another name, the class
+%% moved under the read, and the read runs again on the new name, as a read that began after
+%% the rename. When it resolves to the same name, nothing moved, the class is gone from the
+%% name, and the read raises.
+%%
+%% The read never runs again on the same name. A removal's `gone` (`present_or_gone/3`) is
+%% final: running the read again could answer the class after another read has answered it
+%% gone (BT-6513). A removal of a renamed class also drops the rename records that lead to it
+%% (`beamtalk_class_registry:forget_renames_to/1`), so the object resolves to its held name
+%% again, and the read of that name answers for whichever class holds it now (none, or a class
+%% defined since), as a read that began after the removal would.
+%%
+%% Renames that keep moving the class could keep the read running, so it reads at most
+%% `?HELD_READ_ATTEMPTS` names and then raises for the last one. Not handled: two renames
+%% that move the class off the resolved name and back onto it between the row read and the
+%% second resolve (the name looks unchanged, so the read raises).
+-spec held_read(beamtalk_class_object:t(), fun((atom()) -> {ok, T} | gone)) -> T.
+held_read(Self, Read) ->
+    held_read(Self, Read, ?HELD_READ_ATTEMPTS).
+
+held_read(Self, Read, Left) ->
+    ClassName = beamtalk_class_object:current_name(Self),
+    case Read(ClassName) of
+        {ok, Answer} ->
+            Answer;
+        gone when Left > 1 ->
+            case beamtalk_class_object:current_name(Self) of
+                ClassName -> beamtalk_refactor_support:raise_class_not_found(ClassName);
+                _Moved -> held_read(Self, Read, Left - 1)
+            end;
+        gone ->
+            beamtalk_refactor_support:raise_class_not_found(ClassName)
+    end.
+
+%% The selectors of the class named `ClassName`, read by name, or `gone` (`present_or_gone/3`).
+%% The name is made available first (`ensure_available_for_row/1`), which recovers a crashed
+%% class (so a reflection read may restart one). The answer is the row's, whether or not that
+%% reached the class (it answers `undefined` inside the class's own process and during an
+%% in-flight rename, with a row in place; BT-6468). A class at the restart limit is down: the
+%% read raises the restart-limit error (BT-6490). A kill, which restarts the class, is not a
+%% removal and answers as before.
+-spec named_selectors_or_gone(instance_selectors | class_selectors, atom()) ->
+    {ok, [atom()]} | gone.
+named_selectors_or_gone(Kind, ClassName) ->
     Gen = beamtalk_class_removal:generation(ClassName),
     _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
-    present_selectors(Kind, ClassName, Gen).
+    row_selectors_or_gone(Kind, ClassName, Gen).
 
-%% The receiver's row, read now, as `present_or_gone/3` judges it: its selectors, or a raise of
-%% `class_not_found`.
--spec present_selectors(instance_selectors | class_selectors, atom(), non_neg_integer()) ->
-    [atom()].
-present_selectors(Kind, ClassName, Gen) ->
-    case
-        present_or_gone(
-            ClassName, Gen, beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName)
-        )
-    of
-        {ok, Selectors} -> Selectors;
-        gone -> beamtalk_refactor_support:raise_class_not_found(ClassName)
-    end.
+%% The receiver's row, read now, as `present_or_gone/3` judges it for a read that began at
+%% removal generation `Gen`.
+-spec row_selectors_or_gone(instance_selectors | class_selectors, atom(), non_neg_integer()) ->
+    {ok, [atom()]} | gone.
+row_selectors_or_gone(Kind, ClassName, Gen) ->
+    present_or_gone(
+        ClassName, Gen, beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName)
+    ).
 
 %% The one removal check of every selector read through a class object (BT-6513): whether the
 %% row read for `ClassName`, by a read that read the removal generation `Gen` when it began,
@@ -2044,7 +2092,7 @@ present_or_gone(ClassName, Gen, {ok, _} = Row) ->
         false -> Row
     end.
 
-%% `named_fact/2` for a caller that answers for a gone class itself: `[]` when there is no
+%% `held_fact/2` by name, for a caller that answers for a gone class itself: `[]` when there is no
 %% row (`compiled_includes_selector/2`, BT-6468). A class that is down raises the restart-limit
 %% error (BT-6490), deliberately: an edit of a selector of a down class must refuse, not
 %% see `[]`. The held class-object readers raise for a missing row too.
@@ -2053,44 +2101,58 @@ named_fact_or_empty(Kind, ClassName) ->
     _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_selectors(Kind, ClassName).
 
-%% The own fields of the class named `ClassName`, read by name like `named_fact/2` (BT-6479);
+%% The own fields of the class named `ClassName`, read by name like `held_fact/2` (BT-6479);
 %% `[]` when no class holds the name.
 -spec named_fields(atom()) -> [atom()].
 named_fields(ClassName) ->
     _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_instance_variables(ClassName).
 
-%% The superclass of the class named `ClassName`, read by name like `named_fact/2`;
+%% The superclass of the class named `ClassName`, read by name like `held_fact/2`;
 %% `none` when no class holds the name (an empty chain).
 -spec named_superclass(atom()) -> atom().
 named_superclass(ClassName) ->
     _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_superclass(ClassName).
 
-%% Every selector of `ClassName` and its ancestors, read by name at each level (BT-6432).
+%% Every selector of the class `Self` stands for and its ancestors, read by name at each
+%% level (BT-6432), through `held_read/2` like every other read through a class object.
+-spec all_selectors(instance_selectors | class_selectors, beamtalk_class_object:t()) -> [atom()].
+all_selectors(Kind, Self) ->
+    held_read(Self, fun(ClassName) -> all_named_selectors(Kind, ClassName) end).
+
 %% The one hierarchy walk (`walk_hierarchy/3`) tolerates a level that dies mid-walk
 %% (`walk_step/4`, BT-6431); the visit reads the row by name, never by pid.
--spec all_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
-all_selectors(Kind, ClassName) ->
+-spec all_named_selectors(instance_selectors | class_selectors, atom()) ->
+    {ok, [atom()]} | gone.
+all_named_selectors(Kind, ClassName) ->
     Gen = beamtalk_class_removal:generation(ClassName),
-    %% The receiver's own level raises `class_not_found` for a class that is gone.
-    _ = named_fact(Kind, ClassName),
-    Acc = walk_hierarchy(
-        ClassName,
-        fun(CN, _CPid, A) ->
-            {cont,
-                ordsets:union(
-                    A, ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
-                )}
-        end,
-        ordsets:new()
-    ),
-    %% A removal racing the walk can drop the receiver's row and end the walk early, which
-    %% would answer a partial set. The receiver's row is judged again after the walk, by the
-    %% same check as every other class-object read (`present_or_gone/3`), and a class gone
-    %% by then raises `class_not_found` (BT-6466, BT-6513).
-    _ = present_selectors(Kind, ClassName, Gen),
-    ordsets:to_list(Acc).
+    %% The receiver's own level answers `gone` for a class that is gone.
+    case named_selectors_or_gone(Kind, ClassName) of
+        gone ->
+            gone;
+        {ok, _} ->
+            Acc = walk_hierarchy(
+                ClassName,
+                fun(CN, _CPid, A) ->
+                    {cont,
+                        ordsets:union(
+                            A,
+                            ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
+                        )}
+                end,
+                ordsets:new()
+            ),
+            %% A removal or a rename racing the walk can drop the receiver's row and end the
+            %% walk early, which would answer a partial set. The receiver's row is judged again
+            %% after the walk, by the same check as every other class-object read
+            %% (`present_or_gone/3`): a class gone by then answers `gone` (BT-6466, BT-6513),
+            %% and `held_read/2` reads again if a rename moved it (BT-6503).
+            case row_selectors_or_gone(Kind, ClassName, Gen) of
+                {ok, _} -> {ok, ordsets:to_list(Acc)};
+                gone -> gone
+            end
+    end.
 
 -doc """
 Try to retrieve reflection metadata from a compiled module's __beamtalk_meta/0.
