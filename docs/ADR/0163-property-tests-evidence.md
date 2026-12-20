@@ -261,3 +261,45 @@ The slowest shrink in any of these runs was planted bug B: 3,289 evaluations and
 ### The gate
 
 With the three passes, the phase 0 gate holds as first written: every planted bug and every shrink target reaches its pre-registered value at base seed 0. ADR 0163's gate is restored to "the pre-registered value".
+
+## Phase 6: what the pilots wrote by hand
+
+Phase 6 (BT-6463) read the property tests of the five pilot libraries on their `main` branches on 2026-12-20, after these pull requests merged: hpack #22 (BT-6457) and #23 (its soak), mint #31 (BT-6460), buccaneer #84 (BT-6461), http #65 (BT-6462) and yaml #23 (BT-6459). It looked for command lists, model state, preconditions, references to earlier results and hand-written shrinking. ADR 0163 decision 4 draws its conclusion from this section.
+
+### Per pilot
+
+| Pilot | Property files | Stateful properties | What they write by hand |
+|---|---|---|---|
+| hpack | `test/hpacktest.bt`, `hpackcontext_test.bt`, `hpacktable_test.bt`, `hpacktypes_test.bt`, `hpackhuffman_test.bt`; generators in `test/fixtures/hpackarbitrary.bt` | `testTablesStayInStep` and `HPACKContextTest testMatchesFunctionalApi` fold a mixed command list, `HPACKArbitrary step` (`{#block, headers}` or `{#resize, n}`, up to 20). `testEncodeDecodeCircular`, `testSingleActionCircular`, `HPACKContextTest testRoundTrip` and `testSingleActionRoundTrip` fold a list of one kind of command (header blocks) | The step generator (an `oneOf:` of two `map:`s); a dispatch on the tag; the threading of two tables (`enc`, `dec`) or of an actor and a table (`ctx`, `t`); assertions after every step. No model: the second side is the oracle. The one constraint, a resize no larger than the decoder's protocol maximum of 500, holds in every state, so it is the generator's range |
+| mint | `test/mint_property_test.bt`; `test/fixtures/mint_arbitrary.bt`, `mint_scripted_socket.bt` | `testResponseParsesTheSameHoweverItIsSplit`: a response and a split of its bytes (`bind:` into `Arbitrary splitsOf:`), answered one read at a time by `MintScriptedSocket` | The scripted socket, an `Actor` spawned in every evaluation and stopped after the read (not in an `ensure:`). The oracle is the same response read whole. No commands, no model |
+| buccaneer | `test/http2/h2frame_property_test.bt`, `test/http1/http1chunked_property_test.bt`, `test/websocket/frame_property_test.bt` | None. `testReadingInPiecesDecodesToTheBody` loops `readData:` with a generated limit until the body is read, but the system drives that loop, not a generated list | The expected body is in the generated case |
+| http | `test/query_parser_property_test.bt`, `test/httprouter_property_test.bt` | None | `HTTPArbitrary patternAndPath` generates the expected bindings with the path |
+| yaml | `test/yaml_property_test.bt` | None | Round trips and totality |
+
+No pilot wrote a state-dependent precondition, a model distinct from a second implementation, a reference to an earlier result, any shrinking code or a parallel run.
+
+### Two smaller findings
+
+- **Actors made in a case leak.** `spawn` and `spawnWith:` start an unlinked actor, which the worker's kill does not reach. hpack's three `HPACKContextTest` properties never stop their actors; mint stops its socket, but a raising case skips the stop. A scratch package measured it on edge `0.10.0-edge+635ae17` with `beamtalk test --jobs 1`, as the change in `erlang:system_info(process_count)` across one `forAll:check:`, less the change for a property that spawns nothing (1):
+
+  | Property body | Processes left |
+  |---|---|
+  | `b := Box spawn. b bump. true`, 100 passing cases | 100 |
+  | the same, failing from case 1 and shrinking (`self assert: i < 50`) | 24 |
+  | `b := Box spawn. [b bump. self assert: i < 50] ensure: [b stop]`, failing and shrinking | 0 |
+  | `b := Box spawn. [b bump. true] ensure: [b stop]`, 100 passing cases | 0 |
+
+  An `ensure:` inside the check block does not run when the engine kills the worker at the case deadline.
+- **A skipped assertion is not a discard.** mint's `testParseChunkSizeOfHexLineIsIdentity` asserts only when the line is short enough, so a long line passes without a check. `self assume:` would count it under the discard limit.
+
+### The pattern, tried
+
+A model-based property of a bounded stack actor, and the `Queue` example now in `beamtalk-language-features.md` § Stateful properties, both draw each command in the model's state with `bind:` (a pop or a dequeue only when the model is not empty). Neither ever drew an invalid program while shrinking. With planted bugs, base seed 0, 100 cases:
+
+| System | Planted bug | Shrunk to | Failing step |
+|---|---|---|---|
+| Stack of at most 3 (actor) | holds only 2 | `#({#push, 0}, {#push, 0}, {#push, 0})` | 3 |
+| Stack of at most 3 (actor) | `pop` answers the bottom | `#({#push, 0}, {#push, 1}, {#pop, nil})` | 3 |
+| `Queue` against a `List` model | the model dequeues from the back | `#({#enqueue, 0}, {#enqueue, 1}, {#dequeue, nil})` | 3 |
+
+Each is the smallest program that shows its bug.

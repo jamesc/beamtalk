@@ -601,6 +601,17 @@ dictionary. `forAll:check:ensure:` handles what a kill does not reach: an unlink
 evaluation (pass, fail, timeout, discard, and each shrink), in the test process, with the generated
 value. A failure in `ensure:` fails the test and stops shrinking.
 
+**Stateful properties: a command list, no state-machine API.** To test something with state, generate a
+list of commands as tagged tuples and fold it through the system and a model, asserting each reply
+against the model's together with the step number. A command allowed only in some states is drawn in
+the model's state, by a generator that threads the model through `bind:`; shrinking replays that
+generator, so a shrunk program stays valid. One model step method serves the generator and the check.
+An actor made in a case is stopped in an `ensure:` inside the check block, because `spawn` is unlinked
+and the worker's kill does not reach it. The worked example is
+[Stateful Properties](../beamtalk-language-features.md#stateful-properties--a-command-list); why there is no
+`proper_statem`-style API, and what would change that, is ADR 0163 decision 4. Parallel,
+linearizability-checked properties stay with the PropEr models of §5a.
+
 **Where domain generators live.** `Arbitrary` and the engine are in the stdlib and cover the stdlib's own
 value classes. Generators for a library's types (HPACK headers, YAML documents, HTTP requests) are
 built from them in that library's `test/` folder (for example a sealed `HPACKGen` class), not in the
@@ -613,7 +624,7 @@ stdlib; several libraries that need the same ones can later share a package.
 | Tests | Compiler internals: parser, unparse, codegen structure | The compiler binary, for crashes, on raw bytes | The runtime's two concurrent cores, with parallel and fault commands | Beamtalk code: the stdlib and libraries, as a user sees it |
 | Inputs | Rust strategies over Rust types | Bytes, coverage-guided | Erlang command lists | Beamtalk values, typed generators |
 | Pull request | 512 cases, fresh random seed each run | Not run | 100 sequential cases, fixed seeds | Default 100, fixed seeds |
-| Nightly | 10,000 cases | 5 minutes per target | 20,000 cases, random seed, printed | Planned (phase 4): 10,000 cases, random seed, printed |
+| Nightly | 10,000 cases | 5 minutes per target | 20,000 cases, random seed, printed | 10,000 cases, random seed, printed (`properties-soak`) |
 | Unit of reproduction | Seed or regression file | Crash artifact | Saved counterexample term | Replay token, then the example test |
 
 BUnit properties add the language-level law, such as a round-trip, in the same terms and on the same
