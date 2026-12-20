@@ -34,26 +34,103 @@ TestCase subclass: MainTest
     message := [scheme load: "no/such/file.scm"] on: Error do: [:e | e message]
     self assert: (message startsWith: "Cannot load no/such/file.scm")
 
-  testMetacircularEvaluator =>
-    scheme := Main start
-    scheme load: "scheme/metacircular.scm"
-    self
-      assert: (scheme
-        eval: "(run '(begin (define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 10)))"
-      )
-      equals: "3628800"
-    self
-      assert: (scheme eval: "(run '((lambda (x y) (cons x y)) 1 '(2)))")
-      equals: "(1 2)"
-
   testReadInput =>
     scheme := Main start
     scheme input: "(1 2) foo"
     self assert: (scheme eval: "(list (read) (read) (eof-object? (read)))") equals: "((1 2) foo #t)"
 
-  testMetacircularDriverLoop =>
+  // --- The heap and its collector ---
+  testGarbageIsCollected =>
     scheme := Main start
-    scheme load: "scheme/metacircular.scm"
-    scheme input: "(define (sq x) (* x x)) (sq 12) (car '(a b))"
-    self assert: (scheme eval: "(driver-loop)") equals: "done"
-    self assert: scheme output equals: "ok\n144\na\n"
+    scheme eval: "(define (make n) (if (= n 0) '() (cons n (make (- n 1)))))"
+    scheme eval: "(length (make 5000))"
+    // 5000 pairs were made and dropped; collecting after that expression
+    // left the heap with just the procedure.
+    self assert: scheme heapSize equals: 1
+
+  testReachableObjectsSurvive =>
+    scheme := Main start
+    scheme evalAll: "(define keep (list 1 (list 2 3)))\n(define ring (list 1 2))\n(set-cdr! (cdr ring) ring)\n(define (make-counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n)))\n(define count (make-counter))\n(count)"
+    scheme eval: "(length (list 1 2 3 4 5 6 7 8 9))"
+    scheme collectGarbage
+    self assert: (scheme eval: "keep") equals: "(1 (2 3))"
+    self assert: (scheme eval: "ring") equals: "(1 2 ...)"
+    self assert: (scheme eval: "(count)") equals: "2"
+    self assert: scheme collectGarbage equals: 0
+
+  // --- The book's own code (scheme/book) ---
+  testBookMetacircularEvaluator =>
+    scheme := self bookSession: "ch4-mceval.scm"
+    scheme eval: "(define-variable! '* (list 'primitive *) the-global-environment)"
+    scheme eval: "(define-variable! '- (list 'primitive -) the-global-environment)"
+    scheme eval: "(define-variable! '= (list 'primitive =) the-global-environment)"
+    self
+      assert: (scheme eval: "(eval '(begin (define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 10)) the-global-environment)"
+      )
+      equals: "3628800"
+    scheme input: "(define (sq x) (* x x)) (sq 12)"
+    self assert: (self runToEnd: "(driver-loop)" in: scheme) equals: "Unbound variable #<eof>"
+    self assert: (scheme output includesSubstring: ";;; M-Eval value:\n144")
+
+  testBookAnalyzingEvaluator =>
+    scheme := self bookSession: "ch4-analyzingmceval.scm"
+    self
+      assert: (scheme eval: "(eval '((lambda (x) (cons x (cons x '()))) 1) the-global-environment)")
+      equals: "(1 1)"
+
+  testBookLazyEvaluator =>
+    scheme := self bookSession: "ch4-leval.scm"
+    // Normal order: the division by zero is never evaluated.
+    self
+      assert: (scheme eval: "(actual-value '(begin (define (try a b) (if (= a 0) 1 b)) (try 0 (/ 1 0))) the-global-environment)"
+      )
+      equals: "1"
+
+  testBookAmbEvaluator =>
+    scheme := self bookSession: "ch4-ambeval.scm"
+    scheme eval: "(ambeval '(define (require p) (if (not p) (amb))) the-global-environment (lambda (v next) v) (lambda () 'fail))"
+    self
+      assert: (scheme eval: "(ambeval '(let ((x (amb 1 2 3 4))) (require (> x 2)) x) the-global-environment (lambda (v next) (cons v (next))) (lambda () '()))"
+      )
+      equals: "(3 4)"
+
+  testBookQuerySystem =>
+    scheme := Main start
+    scheme load: "scheme/book/ch4-query.scm"
+    scheme eval: "(initialize-data-base microshaft-data-base)"
+    scheme input: "(job ?x (computer programmer))"
+    self runToEnd: "(query-driver-loop)" in: scheme
+    self assert: (scheme output includesSubstring: "(job (Hacker Alyssa P) (computer programmer))")
+
+  testBookExplicitControlEvaluator =>
+    scheme := self bookSession: "load-eceval.scm"
+    scheme input: "(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 6)"
+    self runToEnd: "(start eceval)" in: scheme
+    self assert: (scheme output
+      includesSubstring: "(total-pushes = 208 maximum-depth = 26)\n;;; EC-Eval value:\n720"
+    )
+
+  testBookCompiler =>
+    scheme := self bookSession: "load-eceval-compiler.scm"
+    scheme load: "scheme/book/ch5-compiler.scm"
+    scheme input: "(fact 6)"
+    self
+      runToEnd: "(compile-and-go '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))))"
+      in: scheme
+    self assert: (scheme output
+      includesSubstring: "(total-pushes = 43 maximum-depth = 20)\n;;; EC-Eval value:\n720"
+    )
+
+  /// A session that has loaded `file` from the book's code and set up the
+  /// evaluator's global environment. Loading takes a few seconds, so it
+  /// calls with a longer timeout.
+  bookSession: file :: String -> Main =>
+    scheme := Main start withTimeout: 60000
+    scheme load: "scheme/book/" ++ file
+    scheme eval: "(define the-global-environment (setup-environment))"
+    scheme
+
+  /// Run `source`, which ends in an error (the book's driver loops stop
+  /// only when `read` runs out of input), and answer the error's message.
+  runToEnd: source :: String in: scheme :: Main -> String =>
+    [scheme eval: source] on: Error do: [:e | e message]
