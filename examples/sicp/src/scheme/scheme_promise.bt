@@ -4,9 +4,11 @@
 /// SchemePromise — a delayed expression: `(delay expr)`, and the `cdr` of a
 /// stream made by `cons-stream`.
 ///
-/// `force` evaluates the expression in the scope it was delayed in the first
-/// time, and keeps the value in a `SchemeCell` so later calls answer it
-/// without evaluating again (SICP's memoized `delay`).
+/// A promise lives in the session's heap and Scheme holds a `SchemeRef` to
+/// it. `SchemeEval force:` evaluates the expression in the scope it was
+/// delayed in the first time, then replaces the promise with a forced one
+/// that keeps only the value, so later calls answer it without evaluating
+/// again (SICP's memoized `delay`) and the scope can be freed.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -15,20 +17,14 @@
 /// ```
 typed Value subclass: SchemePromise
   field: expr :: SchemeExpr
-  field: scope :: SchemeScope
-  field: memo :: SchemeCell
+  field: scope :: SchemeScope | Nil
+  field: value :: SchemeValue
+  field: forced :: Boolean
 
   /// A promise to evaluate `expr` in `scope`.
   class delay: expr :: SchemeExpr in: scope :: SchemeScope -> SchemePromise =>
-    SchemePromise expr: expr scope: scope memo: (scope global newCell: #unforced)
+    SchemePromise expr: expr scope: scope value: nil forced: false
 
-  /// The value of the expression, evaluated on the first call only.
-  force -> SchemeValue =>
-    memoized := self.memo value
-    memoized =:= #unforced ifTrue: [^self run]
-    memoized
-
-  run -> SchemeValue =>
-    value := SchemeEval eval: self.expr in: self.scope
-    self.memo value: value
-    value
+  /// A promise already forced to `value`.
+  class forcedTo: value :: SchemeValue -> SchemePromise =>
+    SchemePromise expr: nil scope: nil value: value forced: true

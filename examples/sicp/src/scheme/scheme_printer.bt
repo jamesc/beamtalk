@@ -3,8 +3,12 @@
 
 /// SchemePrinter — converts Beamtalk values back to Scheme notation.
 ///
-/// Handles every value `SchemeEval` produces: integers, booleans, strings,
-/// nil, `SchemeSymbol`, `SchemeLambda`, built-in primitives and `List`.
+/// Handles every value `SchemeEval` produces: integers, floats, booleans,
+/// strings, nil, `SchemeSymbol`, lists and pairs (literal ones and those in
+/// the heap, reached through a `SchemeRef`), procedures and promises.
+///
+/// A list that `set-cdr!` has made circular prints its first lap and then
+/// `...`, so printing always ends.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -27,7 +31,11 @@ typed Object subclass: SchemePrinter
   /// SchemePrinter print: "hi"       // => "\"hi\""
   /// SchemePrinter print: #()        // => "()"
   /// ```
-  class print: val :: SchemeValue -> String =>
+  class print: val :: SchemeValue -> String => self print: val inside: Set new
+
+  /// Print `val`, where `inside` holds the ids of the heap pairs whose
+  /// printing encloses this one: meeting one again means a cycle.
+  class print: val :: SchemeValue inside: inside :: Set(Integer) -> String =>
     val match: [
       nil -> "()";
       b :: Boolean -> b ifTrue: ["#t"] ifFalse: ["#f"];
@@ -35,23 +43,45 @@ typed Object subclass: SchemePrinter
       f :: Float -> f printString;
       s :: String -> """{s}""";
       sym :: SchemeSymbol -> sym name;
-      _ :: SchemeLambda -> "#<lambda>";
-      _ :: SchemePromise -> "#<promise>";
       _ :: Block -> "#<primitive>";
-      items :: List -> "(" ++ (self printElements: items) ++ ")";
-      pair :: SchemePair -> "(" ++ (self print: pair car) ++ (self printTail: pair cdr) ++ ")";
+      items :: List -> "(" ++ (self printElements: items inside: inside) ++ ")";
+      pair :: SchemePair -> self printPair: pair inside: inside;
+      ref :: SchemeRef -> self printRef: ref inside: inside;
       _ -> "#<unknown>"
     ]
 
-  class printElements: items :: List -> String =>
-    (items collect: [:each :: SchemeValue | self print: each]) join: " "
+  class printRef: ref :: SchemeRef inside: inside :: Set(Integer) -> String =>
+    (inside includes: ref id) ifTrue: [^"..."]
+    ref deref match: [
+      pair :: SchemePair -> self printPair: pair inside: (inside add: ref id);
+      _ :: SchemeLambda -> "#<lambda>";
+      _ :: SchemePromise -> "#<promise>";
+      _ -> "#<unknown>"
+    ]
 
-  /// The rest of a pair after its `car`: `(1 2 . 3)` is the pair `1` with
+  class printPair: pair :: SchemePair inside: inside :: Set(Integer) -> String =>
+    "(" ++ (self print: pair car inside: inside) ++ (self printTail: pair cdr inside: inside) ++ ")"
+
+  class printElements: items :: List inside: inside :: Set(Integer) -> String =>
+    (items collect: [:each :: SchemeValue | self print: each inside: inside]) join: " "
+
+  /// The rest of a list after its `car`: `(1 2 . 3)` is the pair `1` with
   /// the tail `(2 . 3)`.
-  class printTail: tail :: SchemeValue -> String =>
+  class printTail: tail :: SchemeValue inside: inside :: Set(Integer) -> String =>
     tail match: [
       #() -> "";
-      items :: List -> " " ++ (self printElements: items);
-      pair :: SchemePair -> " " ++ (self print: pair car) ++ (self printTail: pair cdr);
-      _ -> " . " ++ (self print: tail)
+      items :: List -> " " ++ (self printElements: items inside: inside);
+      pair :: SchemePair -> self printTailPair: pair inside: inside;
+      ref :: SchemeRef -> self printTailRef: ref inside: inside;
+      _ -> " . " ++ (self print: tail inside: inside)
     ]
+
+  class printTailRef: ref :: SchemeRef inside: inside :: Set(Integer) -> String =>
+    (inside includes: ref id) ifTrue: [^" ..."]
+    ref deref match: [
+      pair :: SchemePair -> self printTailPair: pair inside: (inside add: ref id);
+      _ -> " . " ++ (self print: ref inside: inside)
+    ]
+
+  class printTailPair: pair :: SchemePair inside: inside :: Set(Integer) -> String =>
+    " " ++ (self print: pair car inside: inside) ++ (self printTail: pair cdr inside: inside)

@@ -85,6 +85,23 @@ struct ReturnSite<'a> {
     self_class: InferredType,
     subst_class: &'a str,
     type_args: &'a [InferredType],
+    /// The generic substitution to use instead of the one built through
+    /// `subst_class`'s inheritance chain: a protocol receiver's type
+    /// parameters live in the protocol registry, not the hierarchy
+    /// (BT-6526).
+    class_subst: Option<&'a type_resolver::SubstitutionMap>,
+}
+
+/// The signature a send to a protocol-typed (`:: P`) receiver resolves
+/// against when the selector is one of `P`'s own (required or provided)
+/// selectors (BT-6526): the protocol's entry as a [`MethodInfo`] defined in
+/// `P`, and the substitution of `P`'s type parameters by the receiver's type
+/// arguments. A parameter type naming a type parameter the receiver does not
+/// bind is erased (unchecked); a return type naming one is `Dynamic`.
+pub(in crate::semantic_analysis::type_checker) struct ProtocolSignature {
+    pub(in crate::semantic_analysis::type_checker) method: MethodInfo,
+    pub(in crate::semantic_analysis::type_checker) subst: type_resolver::SubstitutionMap,
+    unbound: Vec<EcoString>,
 }
 
 /// What a send's receiver proves about its block arguments.
@@ -1264,7 +1281,7 @@ impl TypeChecker {
             return ControlFlow::Break(elem_ty);
         }
 
-        let (resolve_class, via_object) = self.check_known_send_args(
+        let (resolve_class, via_object, protocol_signature) = self.check_known_send_args(
             ctx,
             class_name,
             type_args,
@@ -1272,6 +1289,18 @@ impl TypeChecker {
             binary_operand_check_ran,
             env,
         );
+        // BT-6526: one of a protocol receiver's own selectors answers the
+        // return type the protocol declares for it.
+        if let Some(signature) = protocol_signature {
+            return ControlFlow::Break(self.protocol_send_return_type(
+                &signature,
+                ctx.receiver_ty,
+                class_name,
+                type_args,
+                arg_types,
+                hierarchy,
+            ));
+        }
         // ADR 0116: a number-on-the-left send answered by the argument's
         // reflected hook is typed from the hook's declared return type.
         if let (
@@ -1321,7 +1350,8 @@ impl TypeChecker {
     /// Validates a `Known` receiver's selector and argument types and
     /// answers the class its method set is looked up through (`Object` for a
     /// protocol receiver's universal selector, `Symbol` for a singleton) and
-    /// whether the send resolves via `Object`.
+    /// whether the send resolves via `Object`, plus the protocol signature
+    /// a protocol receiver's own selector resolves against (BT-6526).
     fn check_known_send_args(
         &mut self,
         ctx: &SendCtx<'_>,
@@ -1330,7 +1360,7 @@ impl TypeChecker {
         arg_types: &[InferredType],
         binary_operand_check_ran: bool,
         env: &mut TypeEnv,
-    ) -> (EcoString, bool) {
+    ) -> (EcoString, bool, Option<ProtocolSignature>) {
         let SendCtx {
             receiver,
             selector,
@@ -1367,6 +1397,8 @@ impl TypeChecker {
         // the singleton exclusion above does not apply.
         let via_object = self.protocol_send_resolution(class_name, selector_name, hierarchy)
             == Some(ProtocolSendResolution::Object);
+        let protocol_signature =
+            self.protocol_instance_signature(class_name, selector_name, type_args, hierarchy);
         let resolve_class: EcoString = if via_object {
             EcoString::from(WellKnownClass::Object.as_str())
         } else if !matches!(selector, MessageSelector::Binary(_))
@@ -1406,9 +1438,29 @@ impl TypeChecker {
                 receiver_known_remote.as_ref(),
                 receiver.is_self_or_super(),
             );
+            // A protocol receiver's own selector: the protocol's parameter
+            // types, as a class's method's are checked above (BT-6526).
+            if let Some(signature) = &protocol_signature {
+                let subst: std::collections::HashMap<EcoString, InferredType> = signature
+                    .subst
+                    .iter()
+                    .map(|(param, ty)| (param.clone(), Self::widen_singleton_type_arg(ty)))
+                    .collect();
+                self.check_args_against_param_types(
+                    class_name,
+                    selector_name,
+                    arg_types,
+                    &signature.method.param_types,
+                    &subst,
+                    span,
+                    hierarchy,
+                    Some(arguments),
+                    Some(env),
+                );
+            }
         }
 
-        (resolve_class, via_object)
+        (resolve_class, via_object, protocol_signature)
     }
 
     /// The return type of a `Known` receiver's send, from the method found
@@ -1586,6 +1638,7 @@ impl TypeChecker {
                 self_class,
                 subst_class: resolve_class,
                 type_args,
+                class_subst: None,
             },
             arg_types,
             hierarchy,
@@ -1627,12 +1680,14 @@ impl TypeChecker {
         // Compose the substitution through the inheritance chain (ADR 0068
         // Phase 1b), then bind method-local type params from the arguments
         // (any parametric param type: Block, Result, Array, ...).
-        let subst = Self::build_inherited_substitution_map(
-            hierarchy,
-            site.subst_class,
-            site.type_args,
-            &method.defined_in,
-        );
+        let subst = site.class_subst.cloned().unwrap_or_else(|| {
+            Self::build_inherited_substitution_map(
+                hierarchy,
+                site.subst_class,
+                site.type_args,
+                &method.defined_in,
+            )
+        });
         let method_subst = Self::infer_method_local_params(
             method,
             arg_types,
@@ -1720,6 +1775,97 @@ impl TypeChecker {
                 None,
             )
         })
+    }
+
+    /// The signature a send of `selector` to a `P`-typed receiver with
+    /// `type_args` resolves against, when `selector` is one of `P`'s own
+    /// (required or provided) selectors — the same gate DNU validation uses
+    /// ([`Self::protocol_send_resolution`]). `None` for any other receiver or
+    /// selector (BT-6526).
+    pub(in crate::semantic_analysis::type_checker) fn protocol_instance_signature(
+        &self,
+        protocol_name: &str,
+        selector: &str,
+        type_args: &[InferredType],
+        hierarchy: &ClassHierarchy,
+    ) -> Option<ProtocolSignature> {
+        if self.protocol_send_resolution(protocol_name, selector, hierarchy)
+            != Some(ProtocolSendResolution::Protocol)
+        {
+            return None;
+        }
+        let info = self.protocol_registry.as_deref()?.get(protocol_name)?;
+        let entry = info.find_instance_entry(selector)?;
+        let (subst, unbound): (type_resolver::SubstitutionMap, Vec<EcoString>) =
+            if !info.type_params.is_empty() && type_args.len() == info.type_params.len() {
+                (
+                    info.type_params
+                        .iter()
+                        .cloned()
+                        .zip(type_args.iter().cloned())
+                        .collect(),
+                    Vec::new(),
+                )
+            } else {
+                (
+                    type_resolver::SubstitutionMap::new(),
+                    info.type_params.clone(),
+                )
+            };
+        let param_types = entry
+            .param_types
+            .iter()
+            .map(|ty| ty.clone().filter(|ty| !ty.mentions_any(&unbound)))
+            .collect();
+        Some(ProtocolSignature {
+            method: MethodInfo {
+                arity: entry.arity,
+                ..MethodInfo::synthesized(
+                    entry.selector.clone(),
+                    protocol_name,
+                    entry.return_type.clone(),
+                    param_types,
+                    None,
+                )
+            },
+            subst,
+            unbound,
+        })
+    }
+
+    /// The result type of a send resolved against a protocol `signature`:
+    /// its declared return type, with `Self` the receiver (`receiver_ty`),
+    /// `Self class` the protocol metatype (ADR 0144), and the protocol's
+    /// type parameters bound from `type_args` (BT-6526).
+    fn protocol_send_return_type(
+        &self,
+        signature: &ProtocolSignature,
+        receiver_ty: &InferredType,
+        protocol_name: &EcoString,
+        type_args: &[InferredType],
+        arg_types: &[InferredType],
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        let Some(ret_ty) = signature.method.return_type.as_ref() else {
+            return InferredType::Dynamic(DynamicReason::UnannotatedReturn);
+        };
+        if ret_ty.mentions_any(&signature.unbound) {
+            return InferredType::Dynamic(DynamicReason::Unknown);
+        }
+        self.resolve_declared_return(
+            &signature.method,
+            ret_ty,
+            &ReturnSite {
+                self_ty: receiver_ty.clone(),
+                nested_self: receiver_ty,
+                self_class: InferredType::protocol_meta(protocol_name.clone()),
+                subst_class: protocol_name,
+                type_args,
+                class_subst: Some(&signature.subst),
+            },
+            arg_types,
+            hierarchy,
+        )
     }
 
     /// ADR 0144: type a send to a `P class` receiver — the class object of
@@ -2019,8 +2165,9 @@ impl TypeChecker {
             //
             // A protocol member follows the same rule as a bare protocol
             // receiver (BT-4594), rather than counting as an uncertain
-            // unknown class: one of its own selectors responds with
-            // `Dynamic` (as the bare `Known` path infers it), a method every
+            // unknown class: one of its own selectors responds with the
+            // return type the protocol declares (as the bare `Known` path
+            // infers it, BT-6526), a method every
             // object answers resolves through `Object`, and anything else is
             // a missing member, exactly as DNU validation reports it.
             let protocol_resolution =
@@ -2028,7 +2175,28 @@ impl TypeChecker {
             let resolve_name: &str = match protocol_resolution {
                 Some(ProtocolSendResolution::Protocol) => {
                     responding_count += 1;
-                    return_types.push(InferredType::Dynamic(DynamicReason::DynamicReceiver));
+                    let type_args: &[InferredType] = match member {
+                        InferredType::Known { type_args, .. } => type_args,
+                        _ => &[],
+                    };
+                    return_types.push(
+                        match self.protocol_instance_signature(
+                            member_name,
+                            selector,
+                            type_args,
+                            hierarchy,
+                        ) {
+                            Some(signature) => self.protocol_send_return_type(
+                                &signature,
+                                member,
+                                member_name,
+                                type_args,
+                                arg_types,
+                                hierarchy,
+                            ),
+                            None => InferredType::Dynamic(DynamicReason::DynamicReceiver),
+                        },
+                    );
                     continue;
                 }
                 Some(ProtocolSendResolution::Unknown) => {
@@ -2176,6 +2344,7 @@ impl TypeChecker {
                         self_class,
                         subst_class: m.name,
                         type_args,
+                        class_subst: None,
                     },
                     arg_types,
                     hierarchy,
@@ -2223,6 +2392,7 @@ impl TypeChecker {
                 nested_self: &nil,
                 subst_class: WellKnownClass::UndefinedObject.as_str(),
                 type_args: &[],
+                class_subst: None,
             },
             arg_types,
             hierarchy,

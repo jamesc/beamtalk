@@ -1,0 +1,179 @@
+# ADR 0165 Evidence: Wire-Checking the SSH Remote Run by Hand
+
+This file holds the phase 0 results behind [ADR 0165](0165-ssh-transport-for-remote-workspaces.md) (BT-6549). It is a snapshot. It is not kept up to date.
+
+Phase 0 runs today's tools by hand over the system `ssh`, before any `ssh://` code exists, to check the behaviours the ADR marked *(to confirm in phase 0)*. Because `-C` does not exist yet (phase 1), the remote command is `cd proj && beamtalk …`, as the issue specifies.
+
+## Summary
+
+Every item that could run on Linux behaved as the ADR expects. **No result contradicts the Decision**, so the Decision is unchanged apart from two things: the *(to confirm in phase 0)* markers now point here, and the Ctrl-C sentence names the mechanism that was observed (the remote pty turns the byte into `SIGINT`) instead of "a byte to the REPL's interrupt handler".
+
+| Item | Result | ADR |
+|---|---|---|
+| Ctrl-C under `ssh -t` during a long eval | Interrupted at once; the REPL keeps working | Confirmed |
+| Link drop, REPL: local `ssh` killed | Remote REPL killed by `SIGHUP` (default action) in 1.4–1.8 s | Confirmed |
+| Link drop, REPL: network silently dropped | Local `ssh` exits 255 after ~57 s. The remote REPL exits only when sshd notices: 15 s with `ClientAliveInterval=5`, still running after 100 s with sshd's defaults | Confirmed (as the ADR says, the remote side depends on sshd) |
+| MCP over `ssh -T -o BatchMode=yes`, tool call | `initialize` and `evaluate` (`3 + 4` → `7`) work, with a Python client and with the TypeScript MCP SDK client | Confirmed |
+| Kill the MCP link | `beamtalk-mcp` exits within ~1.5 s, the workspace keeps running | Confirmed |
+| `ssh` returns after `--start` | `ssh` returned 0.01 s after stdin EOF, in a run where `--start` had just started the workspace | Confirmed |
+| Noisy login script | A newline-terminated line is skipped by the MCP SDK (an `onerror`, then normal operation); output with no newline merges with the `initialize` response and the host times out | Not in the Decision; recorded for the phase 4 docs |
+| `beamtalk` not on the remote `PATH` | Exit 127, `bash: line 1: beamtalk-mcp: command not found` (dash: `sh: 1: beamtalk-mcp: not found`) | Confirmed |
+| Unknown host key under `BatchMode=yes` | Exit 255, `Host key verification failed.` | Confirmed |
+| VS Code Remote-SSH | Not run here, needs a human | Open |
+| macOS client | Not run here, needs a human | Open |
+| Windows client (Windows OpenSSH), including Ctrl-C | Not run here, needs a human | Open |
+
+## Setup
+
+- **Client and host:** the same Linux container (Ubuntu, kernel 6.18), `ssh localhost`. OpenSSH 9.6p1 (`OpenSSH_9.6p1 Ubuntu-3ubuntu13.20, OpenSSL 3.0.13`), client and server.
+- **sshd:** three instances, all with key-only login for the test user (login shell `bash`):
+  - port 22 and port 2222: the distribution's defaults (`ClientAliveInterval 0`, `TCPKeepAlive yes`; the kernel's `tcp_keepalive_time` is 7200 s);
+  - port 2223: `-o ClientAliveInterval=5 -o ClientAliveCountMax=2`.
+- **Beamtalk:** `beamtalk 0.10.0-edge+1a744a3 (2026-12-20)`, installed in `/usr/local/bin`, which is on the non-interactive `PATH` of an ssh login. Erlang/OTP 28.5.
+- **Project:** a fresh `beamtalk new proj` in `~/wc/proj` on the host.
+- **Client side flags:** every run used `-o BatchMode=yes -o ServerAliveInterval=15`, as the ADR's argv does, plus `-t` (REPL) or `-T` (MCP).
+- **Drivers:** small Python scripts. The REPL runs were driven through a pty (`pty.fork`), so `ssh` saw a terminal on stdin exactly as it does under a person. The MCP runs used a line-oriented JSON-RPC client (`initialize`, `notifications/initialized`, `tools/list`, `tools/call evaluate`), and then the TypeScript MCP SDK's own `StdioClientTransport` and `Client` (`@modelcontextprotocol/sdk` 1.17.0, the client library MCP hosts such as Claude Code are built on). A silent network drop was made with `iptables -I INPUT -i lo -p tcp --dport P -j DROP` plus the same rule on `--sport P`, for the port of the sshd under test.
+
+## Results
+
+### 1. Ctrl-C during a long evaluation under `ssh -t`
+
+```text
+ssh -t -o BatchMode=yes -o ServerAliveInterval=15 localhost 'cd wc/proj && beamtalk repl'
+> 3 + 4
+7
+> Timer sleep: 30000
+^CInterrupted                      ← sent 3 s into the 30 s sleep; printed at once
+> 6 * 7
+42
+> ^C                               ← at the idle prompt: a new line, no exit
+> 1 + 1
+2
+> ^D
+Goodbye!
+Connection to localhost closed.    ← ssh exit 0
+```
+
+The mechanism, observed rather than assumed:
+
+- `ssh -t` puts the local terminal in raw mode: after connecting, the local pty had `ISIG` and `ICANON` off. So the local Ctrl-C reaches neither the local `ssh` nor any local parent as a signal; it is sent as the byte `0x03`.
+- During an evaluation, the remote REPL is not reading the line (rustyline is not in raw mode), so the remote pty's line discipline turns the byte into `SIGINT` for the remote foreground process group. `strace -p <remote repl> -e signal=SIGINT` showed `--- SIGINT {si_signo=SIGINT, si_code=SI_KERNEL} ---` at the Ctrl-C, and the REPL's existing `SIGINT` flag (`commands/util::sigint_flag`) cancelled the evaluation.
+- At the idle prompt, rustyline has the remote pty in raw mode and reads `0x03` itself (`ReadlineError::Interrupted`); no signal was delivered, and the REPL printed a new line.
+
+So the ADR's expectation holds. Its wording, "Ctrl-C travels as a byte to the remote REPL's own interrupt handler", is right about the local side; on the remote side the byte becomes `SIGINT` during an evaluation and is read as a key at the prompt. The ADR sentence now says that.
+
+### 2. Dropping the REPL's link
+
+The remote REPL's pid was taken with `pgrep`, the link was dropped, and both the local `ssh` and the remote `beamtalk repl` were polled every 0.2 s.
+
+| How the link dropped | REPL state | Local `ssh` exits | Remote `beamtalk repl` exits |
+|---|---|---|---|
+| Local `ssh` killed with `SIGKILL` (sshd sees the TCP close) | idle prompt | at once (killed) | 1.8 s |
+| Local `ssh` killed with `SIGKILL` | in `Timer sleep: 600000` | at once (killed) | 1.4 s |
+| `iptables` drop, sshd with `ClientAliveInterval=5`, `ClientAliveCountMax=2` | idle prompt | 57.7 s, status 255 | 15.0 s |
+| `iptables` drop, sshd defaults | idle prompt | 57.3 s, status 255 | still running at 100 s |
+
+- **How the REPL exits.** In the last row, `strace -p <remote repl> -e signal=all` was attached and the sshd session process was then killed, which closes the pty: strace printed `+++ killed by SIGHUP +++`. The REPL installs no `SIGHUP` handler, and the default action ends it, as the ADR expects. It does not say goodbye to the workspace; the workspace was still running after every row above (`beamtalk workspace list`).
+- **The local side.** `ServerAliveInterval=15` with ssh's default `ServerAliveCountMax=3` ended the local `ssh` in 57–59 s across four runs (this one and the MCP runs below): "under a minute", as the ADR says, but only just. A shorter bound would need a smaller interval or `ServerAliveCountMax`.
+- **The remote side** follows sshd's own configuration, as the ADR says. With sshd's defaults, the remote REPL stays until TCP keepalive gives up (7200 s plus the probes, about 2 h 11 min, with Linux's defaults); it was not waited out. The phase 4 docs should tell host administrators that `ClientAliveInterval` bounds how long an orphaned REPL or `beamtalk-mcp` lingers.
+
+### 3. MCP over `ssh -T -o BatchMode=yes`, and killing that link
+
+The MCP host's command line was the one from the issue:
+
+```text
+ssh -T -o BatchMode=yes -o ServerAliveInterval=15 localhost 'cd wc/proj && beamtalk-mcp --start'
+```
+
+| Run | `initialize` | `tools/call evaluate {"code":"3 + 4"}` | End | `ssh` returned | Remote `beamtalk-mcp` | Workspace |
+|---|---|---|---|---|---|---|
+| Workspace stopped first, so `--start` starts it | 1.7 s | `{"content":[{"type":"text","text":"7"}],"isError":false}` | stdin closed (EOF) | 0.01 s after EOF, status 0 | gone at once | running |
+| Workspace already running | 0.2 s | same | local `ssh` killed (`SIGKILL`) | — | gone within 1.7 s | running |
+| Workspace stopped first, so `--start` starts it | 1.6 s | same | local `ssh` killed (`SIGKILL`) | — | gone within 1.2 s | running |
+| TypeScript MCP SDK client (`StdioClientTransport`, `Client.callTool`) | 247 ms | same | `client.close()` | — | — | running |
+| `iptables` drop, sshd with `ClientAliveInterval=5` | — | — | — | 58.7 s, status 255 | gone after 16.0 s | running |
+| `iptables` drop, sshd defaults | — | — | — | 58.7 s, status 255 | still running at 100 s (then killed by hand) | running |
+
+- **`ssh` returns after `--start`.** In the first row the workspace was started by this very `beamtalk-mcp --start`, and `ssh` still returned 10 ms after its stdin closed, so the detached node holds none of the session's file descriptors. Its open pipes were checked: apart from `/dev/null` and its log file, every pipe it held was shared only with its own `beamtalk-compiler-port` child. The node had parent pid 1 and a session of its own.
+- **The workspace survives** every way the link ended, as it does after a local client exits.
+- **`beamtalk-mcp` exits when its stdin closes**, and on a killed link sshd closes it within about a second. On a silent drop it lingers exactly as the REPL does, for as long as sshd takes to notice.
+
+### 4. A login script that prints to stdout
+
+A non-interactive ssh login with `bash` sources `~/.bashrc`, so a line was put at its top (before any interactive-only guard), and the MCP run repeated.
+
+| Login script output | Line-oriented strict client | TypeScript MCP SDK client |
+|---|---|---|
+| `echo "Welcome to devbox"` (ends in a newline) | Fails: the first line read is `Welcome to devbox`, not JSON | `onerror` with `SyntaxError: Unexpected token 'W', "Welcome to"... is not valid JSON`, then skips the line; `initialize` and the tool call succeed |
+| `printf 'Welcome to devbox'` (no newline) | Fails | `onerror` with the same `SyntaxError`; the noise and the `initialize` response are one line, so the response is lost and `connect` fails after its timeout: `McpError: MCP error -32001: Request timed out` (15 s in this run) |
+
+The SDK's `processReadBuffer` catches a parse error per line, reports it through `onerror` and carries on (`dist/esm/client/stdio.js`, 1.17.0), which is why the first case survives. How a particular host shows the `onerror` (Claude Code's own log or UI) was not observed. A login script that writes to stdout is therefore a hazard with two faces: harmless-looking noise when it ends in a newline, and a hang until the host's request timeout when it does not. The ADR already plans to document the stdout-clean login requirement in phase 4; this is the failure that text should describe. The REPL is unaffected in practice (the noise is printed before the banner).
+
+### 5. Exit statuses 127 and 255
+
+```text
+# remote PATH without beamtalk (export PATH=/usr/bin:/bin at the top of ~/.bashrc)
+$ ssh -T -o BatchMode=yes localhost 'cd wc/proj && beamtalk-mcp --start'
+bash: line 1: beamtalk-mcp: command not found
+exit=127
+$ ssh -T -o BatchMode=yes localhost "beamtalk-mcp -C 'wc/proj' --start"     # the ADR's future shape
+bash: line 1: beamtalk-mcp: command not found
+exit=127
+$ ssh -T -o BatchMode=yes localhost 'cd wc/proj && beamtalk repl'
+bash: line 1: beamtalk: command not found
+exit=127
+# the same with a user whose login shell is /bin/sh (dash)
+sh: 1: beamtalk-mcp: not found
+exit=127
+
+# unknown host key under BatchMode
+$ ssh -T -o BatchMode=yes -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null localhost '…'
+Host key verification failed.
+exit=255
+
+# for comparison, other failures that are also 255
+nobody@localhost: Permission denied (publickey,password).          exit=255
+ssh: connect to host localhost port 2999: Connection refused      exit=255
+$ ssh -T -o BatchMode=yes localhost 'exit 255'                     exit=255
+```
+
+- The 127 message depends on the remote login shell, so the phase 2 hint must key on the status alone, never on the text. The ADR already does.
+- 255 is ssh's own failure for host keys, authentication and connections, which is what the ADR's hint says ("ssh to box failed"). A remote command that itself exits 255 is indistinguishable from it. Neither `beamtalk` nor `beamtalk-mcp` exits 255 today (no `exit(255)` or `halt(255)` in `beamtalk-cli`, `beamtalk-mcp` or the runtime), so the hint is not misleading for Beamtalk's own tools; a future change that made one of them exit 255 would make it so.
+- A missing project directory (`cd wc/nope`) gives the shell's `No such file or directory` and exit 1. With `-C` (phase 1) this becomes Beamtalk's own error.
+
+## Not run here: needs a human
+
+These need a machine the agent did not have. Each is independent; run them against a Linux host that has `beamtalk` on its non-interactive `PATH` and a project at `~/src/proj` (`beamtalk new proj`), and record the results in this file under a dated heading.
+
+### H1. macOS client
+
+From macOS Terminal (and iTerm2 if available), with the system `/usr/bin/ssh`:
+
+1. `ssh -t -o ServerAliveInterval=15 host 'cd src/proj && beamtalk repl'`. Evaluate `Timer sleep: 30000`, press Ctrl-C after a few seconds: expect `Interrupted` at once and a working prompt (`6 * 7` → `42`). Press Ctrl-C at the empty prompt: expect a new line, no exit. Exit with Ctrl-D: expect `Goodbye!` and ssh status 0.
+2. Repeat 1, and instead of exiting, close the Terminal window. On the host, `pgrep -af 'beamtalk repl'` should show nothing within a few seconds; `beamtalk workspace list` should still show the workspace running.
+3. Repeat 1, and turn Wi-Fi off. Record how long the local ssh takes to exit (expect under a minute) and, from another route to the host, how long the remote `beamtalk repl` lingers (depends on the host's sshd `ClientAliveInterval`).
+4. In Claude Code on the Mac, add to the project's `.mcp.json`:
+   `{ "mcpServers": { "beamtalk": { "command": "ssh", "args": ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "host", "cd src/proj && beamtalk-mcp --start"] } } }`.
+   Ask it to evaluate `3 + 4` with the beamtalk tool: expect `7`. Quit Claude Code: on the host, `beamtalk-mcp` should be gone and the workspace still running.
+5. Repeat 4 with `echo hello` and then with `printf hello` at the top of the host's `~/.bashrc`. Record what Claude Code shows in each case (`claude --debug` or `/mcp`); expect the first to work and the second to fail to connect after the host's timeout.
+
+### H2. VS Code Remote-SSH
+
+1. On the Mac (or any desktop), install VS Code and the Remote-SSH extension. Connect to `host` and open `~/src/proj`.
+2. In the remote window, install the Beamtalk extension (it installs on the remote side, "Install in SSH: host"). Confirm the extension finds `beamtalk-lsp` on the host (the Output panel, "Beamtalk Language Server").
+3. Open `src/*.bt`: expect diagnostics, hover and go-to-definition. Start the workspace from the extension (or `beamtalk repl` in the remote terminal) and use the extension's workspace features (evaluate a selection, the workspace views).
+4. Record anything that works differently from a local window. The ADR expects no change to the extension or the language server, because both run on the host.
+
+### H3. Windows client
+
+From Windows 10/11 with the built-in OpenSSH client, in Windows Terminal and then in the legacy console (`conhost`):
+
+1. `ssh -t -o ServerAliveInterval=15 host "cd src/proj && beamtalk repl"` (double quotes, as `cmd.exe` and PowerShell pass them). Repeat the steps of H1.1: Ctrl-C during `Timer sleep: 30000` interrupts and leaves the REPL running; Ctrl-C at the prompt does not exit; Ctrl-D exits. Check that line editing (arrows, history) and colour work.
+2. Close the terminal window and check on the host that `beamtalk repl` is gone and the workspace runs.
+
+The parent's own `SIGINT` handling and the Windows ssh child, which need the phase 3 code, are confirmed in phase 3, as the ADR says.
+
+## Leftovers
+
+- The silent-drop rows with sshd's defaults were not waited out (about 2 h 11 min by the kernel's keepalive). They show only that the remote processes outlive the 100 s observed.
+- A REPL or `beamtalk-mcp` orphaned by a silent drop holds its workspace connection until sshd notices. Whether such a connection keeps the workspace from reaching its idle timeout was not checked.
