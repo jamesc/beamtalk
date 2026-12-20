@@ -884,8 +884,8 @@ exception in `architecture-principles.md` rests on that. A model module exports 
 - **Pull request: `beamtalk_test_model:check(sequential, ?MODULE)`.** Case `i` is generated from its
   own fixed seed with `proper_gen:pick/3`, so a change to one case shifts no other. A failing case is
   written to disk before shrinking starts, then shrunk with a small `max_shrinks`. It skips, and says
-  so, until the model exports `pull_request_enabled/0` returning `true`. An optional `reset/0` runs
-  before every case.
+  so, unless the model exports `pull_request_enabled/0` returning `true`; the class registry model
+  does (BT-6426). An optional `reset/0` runs before every case.
 - **Nightly: `beamtalk_test_model:soak(?MODULE, Setup, Teardown)`.** Empty unless `BT_MODEL_CASES` is
   set. Then it prints a random seed (`BT_MODEL_SEED=A,B,C` pins one) and runs the sequential and the
   parallel property. `just test-models-soak` runs every `*_model_tests` module, one per fresh node
@@ -921,6 +921,97 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   lists, and pins one generation, so a PropEr release that changes `pick/3` fails there and not in a model.
 - `beamtalk_test_model` is the only reader of `BT_MODEL_CASES` and `BT_MODEL_SEED`. The replay tooling
   (a replay recipe and `beamtalk_test_model:replay/3`) is built when the first nightly counterexample needs it.
+
+#### What a model is, and where each property runs
+
+A model is three things: an abstract **state** small enough to read (for the class registry, a map
+from class name to its selectors, plus the set of classes that are `down`), generated
+**commands** that call the runtime's public functions by name (a pid changes when a class
+restarts), and a **postcondition** per command that says what the call may answer in the model's
+state. `next_state/3` moves the model along; the runtime moves itself; the property fails when an
+answer is not one the model allows.
+
+| Property | Runs | What it costs |
+|---|---|---|
+| Sequential (`check(sequential, ?MODULE)`, 100 cases) | Every EUnit job: both pull-request runs (`test-runtime`, `test-runtime-order`), the three nightly isolation orders, the OTP window, Windows and cover | The class registry model measured 0.48 s without cover and 0.69 s with it (BT-6426); under the 1 s gate. No ADR 0159 budget and no `eunit-timeout-allowlist.txt` line cover it |
+| Parallel (two branches after a sequential prefix) | Nightly only, through `soak/3`, one model per fresh node. Never on a pull request (ADR 0162, decision 4) | `BT_MODEL_CASES` cases, 20000 by default |
+
+A sequential case fails every time or is not a counterexample. A parallel one fails with a
+probability, so it is replayed before it is classified.
+
+#### When a model fails
+
+A failure is never re-run until it is green. Replay the saved counterexample (the file under
+`_build/test/model-failures/` and the term in the log), then classify it. Decision 6 of the ADR has
+the four kinds:
+
+| Kind | Meaning | Action |
+|---|---|---|
+| Runtime bug | The answer contradicts the runtime's documented contract, or two of its answers contradict each other | Issue with the counterexample; example test (below); fix |
+| Contract gap | The runtime did what its documentation says and the model expected more | Change the model's wrapper, citing the documentation |
+| Contract undecided | The documentation does not say what the call answers in that state (label `needs-spec`) | Issue that asks the question; the maintainer's answer goes into the function's documentation; the generator excludes the sequence until then, with the issue linked at that line |
+| Model bug | The model's state or postcondition is wrong | Change the model. No runtime change |
+
+A counterexample that does not replay (0 of 200) is kept on an issue labelled as a model flake. Three
+unclassified flakes on one property stop that property's nightly run until one is classified.
+The replay tooling (`beamtalk_test_model:replay/3` and a replay recipe) is not built yet; it
+arrives with the first nightly counterexample that needs it.
+
+**A counterexample becomes an example test before its fix merges** (decision 5). A sequential one is
+written out as the plain calls it shrank to. A parallel one is written as a deterministic test that
+forces the interleaving, by parking a process at a named point or with
+`beamtalk_test_wait:sync/1`; a replay loop is not a regression test, because it passes sometimes on
+broken code. The fix's pull request shows that test failing before the fix. The pull-request seeds
+are not changed to make room for a fix.
+
+#### The concurrency contract: linearizability
+
+The models check **linearizability**. Concurrent operations must answer as if each took effect
+atomically at one moment between its call and its return, so that the results match some
+sequential order. An answer that no order produces is a runtime bug. A choice between orders that
+are each valid is a contract decision, not a bug: label it `needs-spec` and ask.
+
+**Class registry contract.** On one node, every single-class operation (define, redefine, remove, lookup, and each reflection read) is linearizable: it appears to take effect at one instant between its call and its return, and an answer no sequential order of the concurrent operations could produce is a bug. The object is the class *name*, with its process, row and indexes together; a class object denotes whichever class holds that name now. A crash of a class process is itself an operation: it resets the class to its module's compiled state, or removes it once the restart limit is spent. An operation interrupted by a crash takes effect entirely or not at all, and an operation that answers an error has had no effect. Compound operations retry at most once and then answer a typed error. Reads that span several classes (superclass walks) are linearizable per step and are not a snapshot of the hierarchy. Nothing is promised across nodes: each node's registry is its own, and a class reference from another node resolves by name locally.
+
+A class whose restart limit is spent is **down**: it has a row and no process. The name resolvers
+(`lookup`, `resolve`) answer `undefined`, as `ensure_class/1` documents. A read or send that
+reaches it, also up a superclass chain, answers the restart-limit error; `recover_class/1` answers
+that error (not `not_registered`) and `update_class/2` answers `class_unavailable` with the
+restart-limit reason. What `define` of a down class answers is undecided (BT-6471) and `remove` of
+one leaves its restart history behind (BT-6470, a bug), so the model generates neither.
+
+**The serialization points.** The runtime is atomic in two places only: a class process's mailbox
+(its `gen_server` handles one call at a time) and atomic name registration (two processes cannot
+both register one name). Everything else is a sequence of steps that another process can
+interleave with. A race comes from an operation that **spans two** serialization points: start,
+then update (the class died between them); resolve the name to a pid, then call the pid (the
+class was restarted between them). Each point alone is linearizable; the pair is not.
+
+The house fixes, one per shape:
+
+- **Retry once.** When the second step finds the first step's result gone, run the whole
+  operation again a single time, then answer a typed error, never a raw exit. For example
+  `update_class/2` on a class that crashes (BT-6419), `beamtalk_class_builder`'s start or update
+  (BT-6430), and a class killed while `start/2` runs its `init/1` (BT-6433). A wrapper in a test
+  may retry only where the contract says the caller is expected to, and cites it.
+- **Resolve by name at the point of use.** Do not hold a pid across a step. Take the name, and
+  resolve it where the call is made, through the recovering resolver. For example a send by name
+  to a crashed class (BT-6250), `canUnderstand:` from a name (BT-6431), and a read through a class
+  object after the class crashed and was restarted (BT-6432). The model treats a kill and its
+  restart as one step only for a caller that does this; a caller that holds a pid is two commands,
+  resolve and then use, with a kill allowed between.
+
+**What the tests check, and what they do not.** PropEr's parallel check
+(`run_parallel_commands/2`) passes when *some* interleaving that keeps each branch's own order
+satisfies the model. That is serializability of the branches. It does not look at real-time order
+between branches, so on its own it is weaker than the contract: a history passes even if an
+operation that had returned before another was called only makes sense in the opposite order. A
+model that exports `real_time_order/0` returning `true` adds that check
+(`beamtalk_test_model:run_parallel/2,3`, BT-6436), and the class registry model does. The check
+is sound and incomplete: the recorded call and return times are wider than the true interval, so it
+can miss a violation and cannot invent one. The sequential property checks one point per answer
+(each answer is what the model says at the one instant of the call). Nothing checks a
+superclass walk as one snapshot, because the contract does not promise one.
 
 ### 6. Integration Tests
 
