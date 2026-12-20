@@ -7,12 +7,13 @@
 /// recursive alias (`List(SchemeExpr)`) is not supported yet.
 type SchemeExpr = SchemeSymbol | List | SchemePair | Integer | Float | Boolean | String | Nil
 
-/// SchemeReader — tokenises and parses s-expression strings into Beamtalk values.
+/// SchemeReader — reads Scheme source text into Beamtalk values.
 ///
-/// Uses a functional char-list approach: each internal parse method receives a
-/// List of single-character String values (from `String>>asList`) and returns a
-/// `{parsedValue, remainingChars}` tuple. The public `read:` entry point
-/// extracts just the value.
+/// It works in two steps. `tokens:` splits the text into tokens with one
+/// regular expression: a parenthesis, a quote mark (`'`, `` ` ``, `,` or
+/// `,@`), a string literal, a comment, or an atom (anything else up to a
+/// delimiter). The parser then matches list patterns over the tokens; each
+/// parse method answers the value it read and the tokens after it.
 ///
 /// Supported syntax:
 /// - **atoms** — symbols, integers, floats, booleans (`#t` / `#f`), strings (`"..."`)
@@ -41,8 +42,8 @@ typed Object subclass: SchemeReader
   /// SchemeReader read: "hello"     // => SchemeSymbol("hello")
   /// ```
   class read: str :: String -> SchemeExpr =>
-    {expr, rest} := self parseExpr: (self dropWs: str asList)
-    (self dropWs: rest) isEmpty ifFalse: [^self error: "Unexpected trailing input"]
+    {expr, rest} := self parseExpr: (self tokens: str)
+    rest isEmpty ifFalse: [^self error: "Unexpected trailing input"]
     expr
 
   /// Parse every expression in `str`, in order: the contents of a source file.
@@ -53,200 +54,127 @@ typed Object subclass: SchemeReader
   /// x") size   // => 2
   /// ```
   class readAll: str :: String -> List(SchemeExpr) =>
-    self readAllFrom: (self dropWs: str asList)
+    self readAllFrom: (self tokens: str)
 
-  /// Parse the first expression in `chars` and answer it with the
-  /// characters after it, or `eof` and no characters if there is none
-  /// (what Scheme's `read` does with its input).
-  class readFrom: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
-    trimmed := self dropWs: chars
-    trimmed isEmpty ifTrue: [^{self eof, #()}]
-    self parseExpr: trimmed
+  /// Parse the first expression in `tokens` and answer it with the tokens
+  /// after it, or `eof` and no tokens if there is none (what Scheme's `read`
+  /// does with its input).
+  class readFrom: tokens :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    tokens isEmpty ifTrue: [^{self eof, #()}]
+    self parseExpr: tokens
 
   /// The value `read` answers at the end of its input; `eof-object?` tests
   /// for it. No source text reads as this symbol, since `#` starts a boolean.
   class eof -> SchemeSymbol => SchemeSymbol withName: "#<eof>"
 
-  class readAllFrom: chars :: List(String) -> List(SchemeExpr) =>
-    chars isEmpty ifTrue: [^#()]
-    {expr, rest} := self parseExpr: chars
-    #(expr | (self readAllFrom: (self dropWs: rest)))
-
-  /// Return true if `ch` is a whitespace character (space, newline, tab,
-  /// carriage return or form feed).
-  class isWs: ch :: String -> Boolean =>
-    (#(" ", "\n", "\t", "\r") includes: ch) or: [ch =:= self formFeed]
-
-  /// The page-break character old source files use, the book's among them;
-  /// Beamtalk strings have no escape for it.
-  class formFeed -> String => (Character value: 12) asString
-
-  /// Drop leading whitespace and `;` comments from a char list.
-  class dropWs: chars :: List(String) -> List(String) =>
-    chars match: [
-      #() -> chars;
-      #(";" | rest) -> self dropWs: (self dropLine: rest);
-      #(ch | rest) -> (self isWs: ch) ifTrue: [self dropWs: rest] ifFalse: [chars]
-    ]
-
-  /// Drop characters up to and including the next newline.
-  class dropLine: chars :: List(String) -> List(String) =>
-    chars match: [
-      #() -> chars;
-      #("\n" | rest) -> rest;
-      #(_ | rest) -> self dropLine: rest
-    ]
-
-  /// Return true if `ch` is a token delimiter (whitespace, `(`, `)` or `;`).
-  class isDelim: ch :: String -> Boolean =>
-    (self isWs: ch) or: [#("(", ")", ";") includes: ch]
-
-  /// Dispatch to the appropriate sub-parser based on the leading character.
+  /// The tokens of `str`, comments left out.
   ///
-  /// - `(` → list
-  /// - `#` → boolean
-  /// - `"` → string
-  /// - `'` → `(quote …)`
-  /// - anything else → an atom: a number or a symbol
-  class parseExpr: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
-    chars match: [
+  /// ## Examples
+  /// ```beamtalk
+  /// SchemeReader tokens: "(f 'x ,@ys) ; done"   // => #("(", "f", "'", "x", ",@", "ys", ")")
+  /// SchemeReader tokens: "(a . ""b c"")"        // => #("(", "a", ".", """b c""", ")")
+  /// ```
+  class tokens: str :: String -> List(String) =>
+    (str allMatches: self tokenPattern) reject: [:token :: String | token startsWith: ";"]
+
+  /// One token: `,@`; a parenthesis or quote mark; a string literal; a
+  /// string with no closing quote, to the end of the text; a comment; or an
+  /// atom, which runs to the next space, parenthesis, quote mark, `"` or
+  /// `;`. `\\s` takes in the form feeds the book's files contain.
+  class tokenPattern -> String =>
+    ",@|[()'`,]|" ++ self stringLiteral ++ "|""[\\s\\S]*|;[^\n]*|[^\\s()'`,"";]+"
+
+  /// A whole string literal. A doubled `""` inside it is a quote, and `*+`
+  /// keeps the regex from backtracking to end the string at one.
+  class stringLiteral -> String => """(?:[^""]|"""")*+"""
+
+  class readAllFrom: tokens :: List(String) -> List(SchemeExpr) =>
+    tokens isEmpty ifTrue: [^#()]
+    {expr, rest} := self parseExpr: tokens
+    #(expr | (self readAllFrom: rest))
+
+  /// Read one expression from the front of `tokens`.
+  class parseExpr: tokens :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    tokens match: [
       #() -> self error: "Unexpected end of input";
-      #("(" | rest) -> self parseListStart: rest;
-      #("#" | rest) -> self parseBool: rest;
-      #("""" | rest) -> self parseString: rest acc: "";
-      #("'" | rest) -> self parse: "quote" of: (self dropWs: rest);
-      #("`" | rest) -> self parse: "quasiquote" of: (self dropWs: rest);
-      #(",", "@" | rest) -> self parse: "unquote-splicing" of: (self dropWs: rest);
-      #("," | rest) -> self parse: "unquote" of: (self dropWs: rest);
+      #("(", "." | _) -> self error: "Bad dotted list";
+      #("(" | rest) -> self parseList: rest;
       #(")" | _) -> self error: "Unexpected ')'";
-      _ -> self parseAtom: chars
+      #("'" | rest) -> self parse: "quote" of: rest;
+      #("`" | rest) -> self parse: "quasiquote" of: rest;
+      #(",@" | rest) -> self parse: "unquote-splicing" of: rest;
+      #("," | rest) -> self parse: "unquote" of: rest;
+      #(token | rest) -> {self atom: token, rest}
     ]
 
-  /// Parse a list after its opening `(`: a `.` cannot come first.
-  class parseListStart: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
-    (self isDot: (self dropWs: chars)) ifTrue: [^self error: "Bad dotted list"]
-    self parseListElems: chars
-
-  /// Parse the rest of a list, up to and including its `)`: a list, or a
-  /// `SchemePair` if it ends in `. tail`.
-  class parseListElems: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
-    trimmed := self dropWs: chars
-    trimmed match: [
+  /// The rest of a list after its `(`, up to and including its `)`: a list,
+  /// or a `SchemePair` if it ends in `. tail`.
+  class parseList: tokens :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    tokens match: [
       #() -> self error: "Missing ')'";
       #(")" | rest) -> {#(), rest};
-      #("." | rest) ->
-        (self isDot: trimmed)
-          ifTrue: [self parseDottedTail: rest]
-          ifFalse: [self parseListElem: trimmed];
-      _ -> self parseListElem: trimmed
+      #("." | rest) -> self parseDottedTail: rest;
+      _ -> self parseElement: tokens
     ]
 
-  /// True if `chars` starts with a `.` that stands alone, the dot of a
-  /// dotted list (`.5` and `...` are atoms).
-  class isDot: chars :: List(String) -> Boolean =>
-    chars match: [
-      #(".") -> true;
-      #(".", next | _) -> self isDelim: next;
-      _ -> false
-    ]
-
-  /// After the `.` of a dotted list: exactly one expression, then `)`.
-  class parseDottedTail: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
-    {tail, afterTail} := self parseExpr: (self dropWs: chars)
-    (self dropWs: afterTail) match: [
-      #(")" | rest) -> {tail, rest};
-      _ -> self error: "Bad dotted list"
-    ]
-
-  /// Parse one list element from `chars` and then the rest of the list.
-  class parseListElem: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
-    {head, afterHead} := self parseExpr: chars
-    {tail, afterTail} := self parseListElems: afterHead
+  /// One element of a list, then the rest of the list.
+  class parseElement: tokens :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    {head, afterHead} := self parseExpr: tokens
+    {tail, afterTail} := self parseList: afterHead
     // A pair the reader builds holds only expressions.
     list :: SchemeExpr := SchemePair cons: head onto: tail
     {list, afterTail}
 
-  /// Parse `#t` or `#f`; `chars` is positioned after the `#`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// SchemeReader read: "#t"   // => true
-  /// SchemeReader read: "#f"   // => false
-  /// ```
-  class parseBool: chars :: List(String) -> Tuple(Boolean, List(String)) =>
-    chars match: [
-      #("t" | rest) -> {true, rest};
-      #("f" | rest) -> {false, rest};
-      #() -> self error: "Unexpected '#'";
-      _ -> self error: "Unknown # token"
-    ]
-
-  /// Parse a string literal; `chars` is positioned after the opening `"`.
-  /// A doubled delimiter `""` represents a single literal `"` character.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// SchemeReader read: """hello"""     // => "hello"
-  /// ```
-  class parseString: chars :: List(String) acc: acc :: String -> Tuple(String, List(String)) =>
-    chars match: [
-      #() -> self error: "Unterminated string literal";
-      #("""", """" | rest) -> self parseString: rest acc: acc ++ """";
-      #("""" | rest) -> {acc, rest};
-      #(ch | rest) -> self parseString: rest acc: acc ++ ch
+  /// After the `.` of a dotted list: exactly one expression, then `)`.
+  class parseDottedTail: tokens :: List(String) -> Tuple(SchemeExpr, List(String)) =>
+    {tail, afterTail} := self parseExpr: tokens
+    afterTail match: [
+      #(")" | rest) -> {tail, rest};
+      _ -> self error: "Bad dotted list"
     ]
 
   /// `'expr`, `` `expr ``, `,expr` or `,@expr`, after the mark: read as
   /// `(<form> expr)`, where `form` is `quote`, `quasiquote`, `unquote` or
   /// `unquote-splicing`.
-  class parse: form :: String of: chars :: List(String) -> Tuple(List, List(String)) =>
-    {expr, rest} := self parseExpr: chars
+  class parse: form :: String of: tokens :: List(String) -> Tuple(List, List(String)) =>
+    {expr, rest} := self parseExpr: tokens
     {#(SchemeSymbol withName: form, expr), rest}
 
-  /// Parse an atom up to the next delimiter: a number if the token is a
-  /// numeral, otherwise a symbol.
+  /// The value an atom token stands for: a string, a boolean, a number or
+  /// a symbol.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SchemeReader read: "42"       // => 42
-  /// SchemeReader read: "-5"       // => -5
-  /// SchemeReader read: "2.5"      // => 2.5
-  /// SchemeReader read: "define"   // => SchemeSymbol("define")
-  /// SchemeReader read: "-"        // => SchemeSymbol("-")
+  /// SchemeReader read: "42"            // => 42
+  /// SchemeReader read: "-5"            // => -5
+  /// SchemeReader read: "2.5"           // => 2.5
+  /// SchemeReader read: "#t"            // => true
+  /// SchemeReader read: """say """"hi""""""   // => "say ""hi"""
+  /// SchemeReader read: "define"        // => SchemeSymbol("define")
+  /// SchemeReader read: "-"             // => SchemeSymbol("-")
   /// ```
-  class parseAtom: chars :: List(String) -> Tuple(Integer | Float | SchemeSymbol, List(String)) =>
-    {token, rest} := self takeToken: chars acc: ""
-    {(self numberFrom: token) ifNil: [SchemeSymbol withName: token], rest}
+  class atom: token :: String -> SchemeExpr =>
+    (token startsWith: """") ifTrue: [^self stringFrom: token]
+    (token startsWith: "#") ifTrue: [^self booleanFrom: token]
+    (self numberFrom: token) ifNil: [SchemeSymbol withName: token]
+
+  class booleanFrom: token :: String -> Boolean =>
+    token match: [
+      "#t" -> true;
+      "#f" -> false;
+      _ -> self error: "Unknown # token: " ++ token
+    ]
+
+  /// The text of a string literal token: without its quotes, and with each
+  /// doubled `""` made one `"`.
+  class stringFrom: token :: String -> String =>
+    (token matchesRegex: "^" ++ self stringLiteral ++ "$")
+      ifFalse: [^self error: "Unterminated string literal"]
+    ((token drop: 1) take: token size - 2) replaceAll: """""" with: """"
 
   /// The number `token` spells, or nil: an integer is an optional `-` and
   /// digits; a float adds a `.` and more digits.
   class numberFrom: token :: String -> Integer | Float | Nil =>
-    (token split: ".") match: [
-      #(whole) -> (self isDigits: whole signed: true) ifTrue: [token asInteger] ifFalse: [nil];
-      #(whole, frac) ->
-        ((self isDigits: whole signed: true) and: [self isDigits: frac signed: false])
-          ifTrue: [token asFloat]
-          ifFalse: [nil];
-      _ -> nil
-    ]
-
-  /// True if `text` is one or more digits, after an optional `-` when
-  /// `signed`.
-  class isDigits: text :: String signed: signed :: Boolean -> Boolean =>
-    digits := text asList
-    signed ifTrue: [
-      digits := digits match: [
-        #("-" | rest) -> rest;
-        _ -> digits
-      ]
-    ]
-    digits isEmpty not and: [digits allSatisfy: [:ch :: String | ch isDigit]]
-
-  /// Accumulate characters onto `acc` up to the next delimiter or the end of
-  /// input; answer the token and the characters after it.
-  class takeToken: chars :: List(String) acc: acc :: String -> Tuple(String, List(String)) =>
-    chars match: [
-      #() -> {acc, chars};
-      #(ch | rest) ->
-        (self isDelim: ch) ifTrue: [{acc, chars}] ifFalse: [self takeToken: rest acc: acc ++ ch]
-    ]
+    (token matchesRegex: "^-?[0-9]+$") ifTrue: [^token asInteger]
+    (token matchesRegex: "^-?[0-9]+\\.[0-9]+$") ifTrue: [^token asFloat]
+    nil

@@ -189,7 +189,7 @@ typed Value subclass: SchemeEnv
 
   /// Add `text` to the input that `read` takes expressions from.
   provideInput: text :: String -> SchemeEnv =>
-    self put: #input value: self input ++ text asList
+    self put: #input value: self input ++ (SchemeReader tokens: text)
     self
 
   /// `(read)`: the next expression from the input, or `SchemeReader eof`

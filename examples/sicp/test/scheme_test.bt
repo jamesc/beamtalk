@@ -30,6 +30,19 @@ TestCase subclass: SchemeTest
   testReaderSymbol =>
     self assert: (SchemeReader read: "foo") equals: (SchemeSymbol withName: "foo")
 
+  testTokens =>
+    self
+      assert: (SchemeReader tokens: "(f 'x ,@ys . z) ; done")
+      equals: #("(", "f", "'", "x", ",@", "ys", ".", "z", ")")
+
+  testUnterminatedStrings =>
+    q := """"
+    #(q ++ "open", q ++ "a" ++ q ++ q) do: [:src :: String |
+      message := [SchemeReader read: src] on: Error do: [:e | e message]
+      self assert: message equals: "Unterminated string literal"
+    ]
+    self assert: (SchemeReader read: q ++ "a" ++ q ++ q ++ q) equals: "a" ++ q
+
   testReaderBoolTrue => self assert: (SchemeReader read: "#t") equals: true
 
   testReaderBoolFalse => self assert: (SchemeReader read: "#f") equals: false
@@ -506,7 +519,7 @@ TestCase subclass: SchemeTest
     self assert: (self eval: "(stream-car (stream-cdr (list->stream '(1 2 3))))") equals: 2
 
   testFormFeedIsWhitespace =>
-    self assert: (SchemeReader read: "(1" ++ SchemeReader formFeed ++ "2)") equals: #(1, 2)
+    self assert: (SchemeReader read: "(1" ++ (Character value: 12) asString ++ "2)") equals: #(1, 2)
 
   // --- Streams ---
   testDelayForceMemoizes =>
