@@ -80,6 +80,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     move_renames/3,
     renames_leading_to/1,
     current_name/1,
+    forget_rename_from/2,
+    record_rename_from/4,
     loaded_class_entries/0,
     meta_backing_module/1,
     ensure_static_call_keys_table/0,
@@ -1193,9 +1195,53 @@ record_class_pid(Pid, ClassName) ->
     ets:insert(beamtalk_class_pids, {Pid, ClassName}),
     %% A class now holds the name, so a rename away from it is history: the name stands
     %% for this class (step 1 of `current_name/1`), and a record left behind would
-    %% resurrect the renamed class once this one is removed.
-    ets:delete(beamtalk_class_renames, ClassName),
-    ok.
+    %% resurrect the renamed class once this one is removed. Not yet for a first start
+    %% that is not acknowledged (BT-6512): it holds the name for no reader yet, so a class
+    %% object held under the name still follows the record, and the acknowledgement drops
+    %% it (`beamtalk_object_class`). A start killed before then leaves it. Every record goes,
+    %% the class's own included: this runs in the class process, so none of its renames is
+    %% recorded yet, and a record from the name to where it was renamed before (a rename
+    %% back) would become a self-loop when the rename moves it (`move_renames/3`).
+    case beamtalk_class_metadata:acknowledged_owner(ClassName) of
+        {ok, _} -> drop_renames_from(ClassName);
+        not_found -> ok
+    end.
+
+-spec drop_renames_from(class_name()) -> ok.
+drop_renames_from(ClassName) ->
+    try ets:delete(beamtalk_class_renames, ClassName) of
+        true -> ok
+    catch
+        error:badarg -> ok
+    end.
+
+-doc """
+Drop the rename record that leads away from `ClassName` (BT-6479, BT-6512): the class
+`Holder` holds the name now, for every reader, so a record of an earlier class's rename
+away from it is history. `beamtalk_object_class` calls it for a first start when its
+acknowledgement makes it visible, and `record_rename_from/4` for a class that took the name
+inside a rename. (`record_class_pid/2`, in the class's own process, drops every record.)
+
+A record whose target `Holder` owns is kept: it is `Holder`'s own rename away from the name.
+The starter of a first start drops after the acknowledgement, from another process, and the
+class, visible from the acknowledgement, can be renamed before that drop runs.
+""".
+-spec forget_rename_from(class_name(), pid()) -> ok.
+forget_rename_from(ClassName, Holder) ->
+    try ets:lookup(beamtalk_class_renames, ClassName) of
+        Records ->
+            lists:foreach(
+                fun({_, Target, _Token} = Record) ->
+                    case beamtalk_class_metadata:lookup_owner(Target) of
+                        {ok, Holder} -> ok;
+                        _ -> ets:delete_object(beamtalk_class_renames, Record)
+                    end
+                end,
+                Records
+            )
+    catch
+        error:badarg -> ok
+    end.
 
 -doc """
 Look up the class name for a (possibly dead) pid.
@@ -1488,13 +1534,50 @@ record_rename(Name, Name, _Leading) ->
     ok.
 
 -doc """
+Record, for a rename in place by the class process `Renamer`, that `OldName` now leads to
+`NewName` (BT-6479), with the records `Leading` that led to `OldName` (`record_rename/3`).
+
+Not when another class holds `OldName` for readers since the rename released it: a record
+from `OldName` would then outlive that class and lead its old objects here. Only those
+records move on to `NewName` (`move_renames/3`). A class holds the name when it owns an
+acknowledged row (BT-6512), not when it has only registered the name: a define's first
+start that took the name inside the rename holds it for no reader until it is
+acknowledged, so the record is written, and the acknowledgement drops it
+(`forget_rename_from/2`). An acknowledgement that lands between the check
+and the insert has already run its drop, so the check is made again after the insert.
+""".
+-spec record_rename_from(class_name(), class_name(), [rename_ref()], pid()) -> ok.
+record_rename_from(OldName, NewName, Leading, Renamer) ->
+    case held_by_another(OldName, Renamer) of
+        {true, _Holder} ->
+            move_renames(Leading, OldName, NewName);
+        false ->
+            ok = record_rename(OldName, NewName, Leading),
+            case held_by_another(OldName, Renamer) of
+                {true, Holder} -> forget_rename_from(OldName, Holder);
+                false -> ok
+            end
+    end.
+
+%% Whether a class other than `Renamer` holds `Name` for readers (`holds_name/1`): it owns
+%% the row, and the row is acknowledged.
+-spec held_by_another(class_name(), pid()) -> {true, pid()} | false.
+held_by_another(Name, Renamer) ->
+    case beamtalk_class_metadata:acknowledged_owner(Name) of
+        {ok, Renamer} -> false;
+        {ok, Holder} -> {true, Holder};
+        not_found -> false
+    end.
+
+-doc """
 The name a class object that holds `HeldName` stands for now (BT-6479), or `not_found`.
 
 A class object stands for its name, and follows a rename:
 
-1. a class holds `HeldName` (a registered process, or a row not yet unregistered by an
-   in-flight rename): `HeldName`. A different class defined under the old name after a
-   rename wins here;
+1. a class holds `HeldName` (an acknowledged row: a registered process, a class that is
+   down, or a row not yet unregistered by an in-flight rename; not a first start whose
+   define has not returned, BT-6512): `HeldName`. A different class defined under the old
+   name after a rename wins here, once its define is acknowledged;
 2. else the rename record leads from `HeldName` to the class's current name (a chain of
    renames is followed; the end must hold a class);
 3. else `not_found`, which a read answers empty and an edit raises as `class_not_found`.
@@ -1511,8 +1594,9 @@ current_name(HeldName) ->
 -spec follow_rename(class_name(), class_name(), non_neg_integer()) ->
     {ok, class_name()} | not_found.
 follow_rename(Name, _Held, Depth) when Depth > ?MAX_RENAME_HOPS ->
-    %% A cycle cannot be recorded (`record_class_pid/2` drops the record of a name a
-    %% class takes), so this is a backstop, not a path.
+    %% A cycle cannot be recorded (a class that takes a name drops the record from it:
+    %% `record_class_pid/2`, or the acknowledgement of a first start, `forget_rename_from/2`),
+    %% so this is a backstop, not a path.
     ?LOG_WARNING("Rename record chain too long", #{
         class => Name, domain => [beamtalk, runtime]
     }),
@@ -1528,10 +1612,13 @@ follow_rename(Name, Held, Depth) ->
             end
     end.
 
+%% A class holds a name for a reader when it has a row that is acknowledged (BT-6512): a
+%% class that is live, restarting, down, or being renamed away (its row stays until the new
+%% name's is in place). A first start that is not yet acknowledged holds it for no reader
+%% (BT-6484): its define is not linearized, so the name answers as before it, by the record.
 -spec holds_name(class_name()) -> boolean().
 holds_name(Name) ->
-    is_pid(whereis_class(Name)) orelse
-        beamtalk_class_metadata:lookup_owner(Name) =/= not_found.
+    beamtalk_class_metadata:is_acknowledged(Name).
 
 -spec rename_target(class_name()) -> {ok, class_name()} | not_found.
 rename_target(Name) ->

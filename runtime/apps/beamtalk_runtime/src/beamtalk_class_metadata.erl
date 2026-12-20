@@ -104,6 +104,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_owner/1,
     %% BT-6484: whether readers by name see the class (a first start acknowledged).
     is_acknowledged/1,
+    acknowledged_owner/1,
     visible_superclass/1,
     acknowledge/2,
     classes_backing_module/1,
@@ -849,6 +850,21 @@ the chain walks of a send: an unacknowledged ancestor ends the walk as a missing
 -spec is_acknowledged(class_name()) -> boolean().
 is_acknowledged(Name) ->
     field(Name, #class_metadata.acknowledged) =:= true.
+
+-doc """
+The owner of `Name`'s row when the row is acknowledged (BT-6512): the class that holds the
+name for readers (`beamtalk_class_registry:current_name/1`). `not_found` for a name with no
+row and for a first start that is not yet acknowledged. One read of the row, so the owner and
+the mark are the same row's.
+""".
+-spec acknowledged_owner(class_name()) -> {ok, pid()} | not_found.
+acknowledged_owner(Name) ->
+    case row(Name) of
+        {ok, #class_metadata{owner = Owner, acknowledged = true}} when is_pid(Owner) ->
+            {ok, Owner};
+        _ ->
+            not_found
+    end.
 
 -doc """
 One read of the row for a chain walk (BT-6496, BT-6497): `hidden` for a row readers by

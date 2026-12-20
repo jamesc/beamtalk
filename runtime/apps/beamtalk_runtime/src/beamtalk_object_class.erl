@@ -253,12 +253,26 @@ do_start(ClassName, ClassInfo, Cleanup) ->
 %% `beamtalk_class_monitor:unwatch/1`.
 -spec acknowledge_first_start(boolean(), class_name(), pid()) -> ok.
 acknowledge_first_start(true, ClassName, Pid) ->
-    case beamtalk_class_metadata:acknowledge(ClassName, Pid) of
+    case acknowledge(ClassName, Pid) of
         acknowledged -> announce_loaded(ClassName);
         unchanged -> await_continue(Pid)
     end;
 acknowledge_first_start(false, _ClassName, _Pid) ->
     ok.
+
+%% The acknowledgement of a first start (BT-6484), by its starter or by the class itself.
+%% The one call that flips the mark also drops the rename record that leads away from the
+%% name (BT-6512): the class holds the name for every reader from here, and
+%% `beamtalk_class_registry:record_class_pid/2` left the record while it held it for none.
+-spec acknowledge(class_name(), pid()) -> acknowledged | unchanged.
+acknowledge(ClassName, Owner) ->
+    case beamtalk_class_metadata:acknowledge(ClassName, Owner) of
+        acknowledged ->
+            ok = beamtalk_class_registry:forget_rename_from(ClassName, Owner),
+            acknowledged;
+        unchanged ->
+            unchanged
+    end.
 
 %% Any call is answered only after `handle_continue/2` has returned. A class that died
 %% meanwhile is the monitor's to handle, as for any watched class.
@@ -951,12 +965,20 @@ init_done(false, #class_state{name = ClassName} = State) ->
 %% When the starter set the mark, it watches the class itself. `watch/2` is idempotent
 %% per pid, and the starter waits for this continue (`acknowledge_first_start/3`).
 handle_continue(acknowledge_first_start, #class_state{name = ClassName} = State) ->
-    case beamtalk_class_metadata:acknowledge(ClassName, self()) of
+    case acknowledge(ClassName, self()) of
         acknowledged ->
             announce_loaded(ClassName),
             ok = beamtalk_class_monitor:watch(ClassName, self());
         unchanged ->
-            ok
+            %% BT-6512: the starter won the flip; it drops the rename record after it, and a
+            %% starter killed between the two would leave the record. This continue runs
+            %% before any call, so the class has no rename of its own yet; drop it here too.
+            case beamtalk_class_metadata:acknowledged_owner(ClassName) of
+                {ok, Self} when Self =:= self() ->
+                    ok = beamtalk_class_registry:forget_rename_from(ClassName, Self);
+                _ ->
+                    ok
+            end
     end,
     {noreply, State};
 handle_continue(watch_first_start, #class_state{name = ClassName} = State) ->
@@ -1275,13 +1297,7 @@ call_rename_class(
             ),
             beamtalk_class_registry:record_class_pid(self(), NewName),
             %% BT-6479: a class object that holds `OldName` follows the rename by name.
-            %% Not when another class took `OldName` since the unregister above: a record
-            %% from `OldName` would then outlive that class and lead its old objects here. Records
-            %% that led to `OldName` still move on to `NewName`.
-            case beamtalk_class_registry:whereis_class(OldName) of
-                undefined -> beamtalk_class_registry:record_rename(OldName, NewName, Leading);
-                _OtherClass -> beamtalk_class_registry:move_renames(Leading, OldName, NewName)
-            end,
+            ok = beamtalk_class_registry:record_rename_from(OldName, NewName, Leading, self()),
             %% BT-4552: kept dead incarnations follow the rename, so a class
             %% object taken before both recovers to this class, and none is
             %% left naming `OldName` for a later, unrelated class of that name.
