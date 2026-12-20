@@ -1116,11 +1116,16 @@ held_read_when_a_rename_moves_the_class_off_the_resolved_name_test_() ->
 %% of `Resolved`'s removal generation: after the read resolved the name, before it read the row.
 %% The rename is the runtime's own (`beamtalk_object_class:rename/2`), made once.
 with_rename_after_resolve(Resolved, Moved, Read) ->
+    with_rename_inside(beamtalk_class_removal, generation, Resolved, Moved, Read).
+
+%% Run `Read` in this process with a rename of `Resolved` to `Moved` made inside its first call
+%% of `Mod:Fun(Resolved)` (an arity-1 function the read calls by name), made once.
+with_rename_inside(Mod, Fun, Resolved, Moved, Read) ->
     Reader = self(),
     Armed = atomics:new(1, []),
-    ok = meck:new(beamtalk_class_removal, [passthrough]),
+    ok = meck:new(Mod, [passthrough, no_link]),
     try
-        ok = meck:expect(beamtalk_class_removal, generation, fun(Name) ->
+        ok = meck:expect(Mod, Fun, fun(Name) ->
             case
                 Name =:= Resolved andalso self() =:= Reader andalso
                     atomics:compare_exchange(Armed, 1, 0, 1) =:= ok
@@ -1134,8 +1139,94 @@ with_rename_after_resolve(Resolved, Moved, Read) ->
         ?assertEqual(1, atomics:get(Armed, 1)),
         Answer
     after
-        meck:unload(beamtalk_class_removal)
+        meck:unload(Mod)
     end.
+
+%% BT-6519: every read through a class object follows a rename that moves the class off the
+%% name it resolved, as `classIncludesSelector:` does above (BT-6503). The rename is made
+%% where every one of these reads has resolved the name and not yet read the row: its call of
+%% `beamtalk_class_registry:ensure_available_for_row/1` on that name, which each makes before
+%% it reads the row, before the fix and after it. Each read runs twice: once with a rename
+%% `E` to `D` inside it, then with the rename back inside it (the held object stands for `D`,
+%% and the rename moves the class off `D`). Before the fix, `classFieldNames` answered `[]`,
+%% the superclass reads answered no superclass and `compiled_includes_selector/2` answered
+%% `false`: the answers for a name no class holds.
+held_reads_follow_a_rename_after_the_resolve_test_() ->
+    [
+        {Title,
+            down_case(fun() ->
+                {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
+                    superclass => none, instance_methods => #{gamma => #{arity => 0}}
+                }),
+                {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
+                    superclass => 'BT0162RegC',
+                    fields => [x, y],
+                    instance_methods => #{alpha => #{arity => 0}, beta => #{arity => 0}}
+                }),
+                Held = resolve('BT0162RegE'),
+                ?assertNotEqual(undefined, Held),
+                Meta = beamtalk_class_object:new_meta(
+                    'BT0162RegE', beamtalk_class_object:pid(Held)
+                ),
+                ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held, Meta) end)),
+                ?assertEqual(
+                    [{ok, Expected}, {ok, Expected}],
+                    [
+                        with_rename_inside(
+                            beamtalk_class_registry,
+                            ensure_available_for_row,
+                            Resolved,
+                            Moved,
+                            fun() -> held_read(fun() -> Read(Held, Meta) end) end
+                        )
+                     || {Resolved, Moved} <- [
+                            {'BT0162RegE', 'BT0162RegD'}, {'BT0162RegD', 'BT0162RegE'}
+                        ]
+                    ]
+                )
+            end)}
+     || {Title, Read, Expected} <- [
+            {"classFieldNames", fun(H, _M) -> beamtalk_behaviour_intrinsics:classFieldNames(H) end,
+                [x, y]},
+            {"superclass",
+                fun(H, _M) -> class_names([beamtalk_behaviour_intrinsics:classSuperclass(H)]) end, [
+                    'BT0162RegC'
+                ]},
+            {"allSuperclasses",
+                fun(H, _M) ->
+                    class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(H))
+                end,
+                ['BT0162RegC']},
+            {"metaclass superclass",
+                fun(_H, M) ->
+                    class_names([beamtalk_behaviour_intrinsics:metaclassSuperclass(M)])
+                end,
+                ['BT0162RegC']},
+            {"metaclass allSuperclasses",
+                fun(_H, M) ->
+                    lists:sublist(
+                        class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(M)), 1
+                    )
+                end,
+                ['BT0162RegC']},
+            {"compiled_includes_selector",
+                fun(H, _M) ->
+                    beamtalk_behaviour_intrinsics:compiled_includes_selector(H, alpha)
+                end,
+                true},
+            {"classMethods",
+                fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(H)) end, [
+                    alpha, beta, gamma
+                ]},
+            {"classLocalMethods",
+                fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(H)) end, [
+                    alpha, beta
+                ]}
+        ]
+    ].
+
+%% The class names of class and metaclass objects, in order.
+class_names(Objs) -> [element(2, Obj) || Obj <- Objs].
 
 %% A removal that raises after its mark has removed nothing (BT-6518): the row was never
 %% dropped, so a read that overlapped it answers the class. The removal here is the runtime's
