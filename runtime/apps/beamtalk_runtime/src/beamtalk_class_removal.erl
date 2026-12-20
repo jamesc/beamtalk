@@ -255,7 +255,12 @@ Whether a removal of `ClassName` has dropped the class's row since `Generation` 
 removal that is still running and has not dropped the row is not counted: a removal takes
 effect when it drops the row (BT-6499), so a read that overlaps it answers from the row while
 the row is there. A removal that ended without dropping the row (it raised after its mark, or
-its process died) removed nothing and is not counted either (BT-6518).
+its process died before the drop) removed nothing and is not counted either (BT-6518).
+
+The drop is recorded after the row goes, by the next call of the remover. A remover whose
+process dies between the two is accepted: its drop is not recorded, so a read that began
+before its mark and meets a class defined under the name since answers that class, not
+`class_not_found`.
 """.
 -spec removed_since(atom(), non_neg_integer()) -> boolean().
 removed_since(ClassName, Generation) ->
@@ -264,8 +269,10 @@ removed_since(ClassName, Generation) ->
 -doc """
 Record that the calling process's removal of `ClassName` has dropped the class's row: from
 now on `removed_since/2` answers `true` for a read that began before this removal's mark. A
-no-op for a caller that does not hold the mark. The row is dropped before this is recorded,
-so a read in between finds no row, which is gone already.
+no-op for a caller that does not hold the mark. The row is dropped before this is recorded.
+A read in between finds no row, which is gone already, or the row of a class a define put
+under the name meanwhile (BT-6493), which it answers from while the removal is running, as
+before the drop.
 """.
 -spec row_dropped(atom()) -> ok.
 row_dropped(ClassName) ->
