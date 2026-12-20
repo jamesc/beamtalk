@@ -15,6 +15,11 @@ TestCase subclass: EtsTest
     self.table at: "key" put: "value"
     self assert: (self.table at: "key") equals: "value"
 
+  // BT-6527: a stored String reads back as a String, not a bare Binary.
+  testStringValueKeepsClass =>
+    self.table at: "key" put: "value"
+    self assert: (self.table at: "key") class equals: String
+
   testLookupMissingKeyReturnsNil =>
     self assert: (self.table at: "missing") equals: nil
 

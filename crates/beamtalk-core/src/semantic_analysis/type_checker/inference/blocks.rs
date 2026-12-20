@@ -1035,8 +1035,18 @@ impl TypeChecker {
         // class-side method; otherwise the instance method. Without
         // this split, class-side block parameters never get their declared
         // types propagated to the call-site block params.
+        // BT-6526: a `:: P` receiver's own selector resolves against `P`'s
+        // requirement or provision, with `P`'s type parameters bound from
+        // the receiver's type arguments.
+        let protocol_signature = if protocol_meta_method.is_none() && !is_class_side_send {
+            self.protocol_instance_signature(class_name, selector_name, type_args, hierarchy)
+        } else {
+            None
+        };
         let method_lookup = if let Some(requirement) = protocol_meta_method.as_ref() {
             requirement.as_ref()
+        } else if let Some(signature) = protocol_signature.as_ref() {
+            Some(&signature.method)
         } else if is_class_side_send {
             hierarchy.find_class_method(class_name, selector_name)
         } else {
@@ -1087,12 +1097,15 @@ impl TypeChecker {
         }
 
         // Build substitution maps
-        let class_subst = Self::build_inherited_substitution_map(
-            hierarchy,
-            class_name,
-            type_args,
-            &method.defined_in,
-        );
+        let class_subst = match protocol_signature.as_ref() {
+            Some(signature) => signature.subst.clone(),
+            None => Self::build_inherited_substitution_map(
+                hierarchy,
+                class_name,
+                type_args,
+                &method.defined_in,
+            ),
+        };
         let method_subst = Self::infer_method_local_params(
             method,
             &arg_types,

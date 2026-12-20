@@ -732,6 +732,12 @@ recommendation. They are kept here with their answers.
 
 **Open questions:** none. All ten were decided on 2026-12-20.
 
+## Implementation Tracking
+
+**Epic:** BT-6535
+**Issues:** BT-6536 (phase 1: parse and register parametric aliases), BT-6537 (phase 2: instantiate non-recursive parametric aliases), BT-6538 (phase 3: alias graph components, guardedness and regularity), BT-6539 (phase 4a: `AliasRef`, the judge context and the match audit), BT-6547 (phase 4b: unfolding and coinductive assignability; recursive aliases accepted), BT-6540 (phase 5: narrowing, exhaustiveness, sends and specs), BT-6542 (phase 6: hot reload, docs and the end-to-end script). Outside the epic: BT-6541 (phase 7, recursive aliases with parameters, deferred) and BT-6543 (argument-count warning for generic classes).
+**Status:** Planned (2026-12-20).
+
 ## References
 
 * Related issues: BT-6525 (this ADR), BT-2628 / BT-2893 (ADR 0108 and its epic), BT-6312 (ADR 0161 epic),
