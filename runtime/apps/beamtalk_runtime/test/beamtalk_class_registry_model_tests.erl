@@ -725,6 +725,48 @@ send_after_kill_of_ancestor_cases_test_() ->
      || Form <- [settled, recovery_window]
     ].
 
+%% BT-6506: a kill of the module-less C overlapping a lookup of C, a define of C, a send and a
+%% recover. On 4d7905c (seed `7,8,9`, case 2844) `lookup(C)` stalled about 500 ms and then
+%% answered `undefined`. The removal-marks table then died with the first parallel branch that
+%% marked a class, so an in-flight restart stopped the class it had started, and the harness
+%% locks slept up to 8 s after a release (both BT-6508). Once both were fixed the shape
+%% replayed 0 times in 800 (both sends, both selectors). Kept as a case that the parallel
+%% property must pass, in both forms.
+module_less_kill_overlapping_lookup_and_define_test_() ->
+    Cases = [
+        {
+            [
+                {set, {var, 1}, {call, ?MODULE, define, ['BT0162RegC', [alpha, beta, gamma]]}},
+                {set, {var, 2}, {call, ?MODULE, define, ['BT0162RegD', [gamma]]}}
+            ],
+            [
+                [
+                    {set, {var, 3}, {call, ?MODULE, kill, ['BT0162RegC']}},
+                    {set, {var, 4}, {call, ?MODULE, lookup, ['BT0162RegC']}},
+                    {set, {var, 5}, {call, ?MODULE, recover, ['BT0162RegD']}}
+                ],
+                [
+                    {set, {var, 6}, {call, ?MODULE, send, ['BT0162RegA', Sel, Via]}},
+                    {set, {var, 7}, {call, ?MODULE, lookup, ['BT0162RegC']}},
+                    {set, {var, 8}, {call, ?MODULE, responds, ['BT0162RegB', Sel]}},
+                    {set, {var, 9}, {call, ?MODULE, define, ['BT0162RegC', [beta]]}}
+                ]
+            ]
+        }
+     || Sel <- [alpha, gamma], Via <- [static, dynamic]
+    ],
+    [
+        {setup, fun() -> setup(Form) end, fun teardown/1, fun() ->
+            lists:foreach(
+                fun(Case) ->
+                    ?assertMatch({ok, _}, beamtalk_test_model:run_parallel(?MODULE, Case))
+                end,
+                Cases
+            )
+        end}
+     || Form <- [settled, recovery_window]
+    ].
+
 %% BT-6481: a killed define of a class that two kills have restarted only updates it. The
 %% shrunk sequence of seed `1797,689626,130531264` (the BT-6441 soak), which failed on main
 %% before the monitor kept one restart budget and retried restarts killed in `init/1`.
