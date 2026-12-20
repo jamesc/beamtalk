@@ -18,3 +18,30 @@ TestCase subclass: MainTest
     first eval: "(define x 1)"
     result := [Main start eval: "x"] on: Error do: [:e | e message]
     self assert: result equals: "Unbound variable: x"
+
+  testDisplayOutput =>
+    scheme := Main start
+    scheme eval: "(begin (display ""x = "") (display 42) (newline) (display '(a ""b"")))"
+    self assert: scheme output equals: "x = 42\n(a ""b"")"
+    self assert: scheme output equals: ""
+
+  testEvalAll =>
+    scheme := Main start
+    self assert: (scheme evalAll: "(define (sq x) (* x x)) ; square\n(sq 5)") equals: "25"
+
+  testLoadMissingFile =>
+    scheme := Main start
+    message := [scheme load: "no/such/file.scm"] on: Error do: [:e | e message]
+    self assert: (message startsWith: "Cannot load no/such/file.scm")
+
+  testMetacircularEvaluator =>
+    scheme := Main start
+    scheme load: "scheme/metacircular.scm"
+    self
+      assert: (scheme
+        eval: "(run '(begin (define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 10)))"
+      )
+      equals: "3628800"
+    self
+      assert: (scheme eval: "(run '((lambda (x y) (cons x y)) 1 '(2)))")
+      equals: "(1 2)"

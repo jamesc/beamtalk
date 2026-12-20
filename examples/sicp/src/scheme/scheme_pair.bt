@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemePair — a pair whose `cdr` is not a list: `(cons 1 2)`, printed
+/// `(1 . 2)`, and the pairs of a stream, whose `cdr` is a promise.
+///
+/// A pair whose `cdr` is a list is just that list with one more element, a
+/// BEAM list, so `(cons 1 '(2 3))` is `#(1, 2, 3)`. Only the other pairs need
+/// this class.
+///
+/// ## Examples
+/// ```beamtalk
+/// pair := SchemePair car: 1 cdr: 2
+/// SchemePrinter print: pair   // => "(1 . 2)"
+/// ```
+typed Value subclass: SchemePair
+  field: car :: SchemeValue
+  field: cdr :: SchemeValue

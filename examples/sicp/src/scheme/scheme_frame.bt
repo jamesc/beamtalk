@@ -1,38 +1,83 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// SchemeFrame — the bindings of one procedure call or `let`.
+/// SchemeFrame — the bindings of one procedure call (a `let` is one too).
 ///
-/// A frame is an immutable value: its bindings are fixed when it is made, and
-/// it finds every other name in its enclosing scope. Nothing outlives the
-/// call but what a closure keeps a reference to.
+/// A frame is an immutable value: its bindings are fixed when it is made,
+/// and it finds every other name in its enclosing scope. A variable that can
+/// change (`set!`, or a `define` in the body) is bound to a `SchemeCell`
+/// instead of a value, so closures that share the frame share the change.
 ///
 /// ## Examples
 /// ```beamtalk
-/// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4)
+/// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4) cells: #()
 /// frame lookup: "y"   // => 4
 /// frame lookup: "+"   // => a Block, found in the global environment
 /// ```
 typed Value subclass: SchemeFrame
-  field: bindings :: Dictionary(String, SchemeValue)
+  field: bindings :: Dictionary(String, SchemeValue | SchemeCell)
   field: parent :: SchemeScope
+  field: global :: SchemeEnv
 
   /// A frame enclosed by `scope` that binds each of `params` to the matching
-  /// value in `vals`. Raises "Arity mismatch: …" when the counts differ.
+  /// value in `vals`, and each name in `cellNames` to a cell: holding the
+  /// argument for a parameter, unassigned for a name the body defines.
+  /// Raises "Arity mismatch: …" when the counts differ.
   class binding: params :: List(String)
       values: vals :: List(SchemeValue)
+      cells: cellNames :: List(String)
       in: scope :: SchemeScope -> SchemeFrame =>
     params size =:= vals size ifFalse: [^SchemeEval arityMismatch: params size given: vals]
-    bindings := (params zip: vals)
+    store := scope global
+    withParams := (params zip: vals)
       inject: #{}
       into: [:acc :pair |
         #(name, val) := pair
-        acc at: name put: val
+        acc at: name put: ((cellNames includes: name) ifTrue: [store newCell: val] ifFalse: [val])
       ]
-    SchemeFrame bindings: bindings parent: scope
+    bindings := cellNames
+      inject: withParams
+      into: [:acc :name :: String |
+        (acc includesKey: name)
+          ifTrue: [acc]
+          ifFalse: [acc at: name put: (store newCell: #unassigned)]
+      ]
+    SchemeFrame bindings: bindings parent: scope global: store
 
   lookup: name :: String -> SchemeValue =>
-    self.bindings at: name ifAbsent: [self.parent lookup: name]
+    (self.bindings at: name ifAbsent: [^self.parent lookup: name]) match: [
+      cell :: SchemeCell -> self read: cell named: name;
+      val -> val
+    ]
 
-  extend: params :: List(String) values: vals :: List(SchemeValue) -> SchemeFrame =>
-    SchemeFrame binding: params values: vals in: self
+  /// A cell's value; raises "Unassigned variable: <name>" if its `define`
+  /// has not run yet.
+  read: cell :: SchemeCell named: name :: String -> SchemeValue =>
+    value := cell value
+    value =:= #unassigned ifTrue: [^self error: "Unassigned variable: " ++ name]
+    value
+
+  /// An internal `define`: only names the body defines have a cell to fill,
+  /// so a `define` anywhere but the start of a body is an error.
+  define: name :: String value: val :: SchemeValue -> SchemeValue =>
+    (self.bindings at: name ifAbsent: [nil]) match: [
+      cell :: SchemeCell -> self write: val to: cell;
+      _ -> self error: "define is only allowed at top level or at the start of a body"
+    ]
+
+  assign: name :: String value: val :: SchemeValue -> SchemeValue =>
+    (self.bindings at: name ifAbsent: [^self.parent assign: name value: val]) match: [
+      cell :: SchemeCell -> self write: val to: cell;
+      _ -> self error: "Cannot set! " ++ name ++ ": the variable is not mutable"
+    ]
+
+  write: val :: SchemeValue to: cell :: SchemeCell -> SchemeValue =>
+    cell value: val
+    val
+
+  extend: params :: List(String)
+      values: vals :: List(SchemeValue)
+      cells: cellNames :: List(String) -> SchemeFrame =>
+    SchemeFrame binding: params values: vals cells: cellNames in: self
+
+  global -> SchemeEnv => self.global

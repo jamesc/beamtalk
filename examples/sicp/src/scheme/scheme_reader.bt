@@ -5,7 +5,7 @@
 ///
 /// A `List` holds nested expressions. Its elements stay untyped because a
 /// recursive alias (`List(SchemeExpr)`) is not supported yet.
-type SchemeExpr = SchemeSymbol | List | Integer | Boolean | String | Nil
+type SchemeExpr = SchemeSymbol | List | Integer | Float | Boolean | String | Nil
 
 /// SchemeReader — tokenises and parses s-expression strings into Beamtalk values.
 ///
@@ -15,8 +15,10 @@ type SchemeExpr = SchemeSymbol | List | Integer | Boolean | String | Nil
 /// extracts just the value.
 ///
 /// Supported syntax:
-/// - **atoms** — symbols, integers, booleans (`#t` / `#f`), strings (`"..."`)
+/// - **atoms** — symbols, integers, floats, booleans (`#t` / `#f`), strings (`"..."`)
 /// - **lists** — `(elem ...)` including nested lists
+/// - **quote shorthand** — `'expr` reads as `(quote expr)`
+/// - **comments** — `;` to the end of the line
 ///
 /// String escaping: a doubled delimiter `""` produces a literal `"` character.
 ///
@@ -41,32 +43,58 @@ typed Object subclass: SchemeReader
     (self dropWs: rest) isEmpty ifFalse: [^self error: "Unexpected trailing input"]
     expr
 
+  /// Parse every expression in `str`, in order: the contents of a source file.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (SchemeReader readAll: "(define x 1) ; one
+  /// x") size   // => 2
+  /// ```
+  class readAll: str :: String -> List(SchemeExpr) =>
+    self readAllFrom: (self dropWs: str asList)
+
+  class readAllFrom: chars :: List(String) -> List(SchemeExpr) =>
+    chars isEmpty ifTrue: [^#()]
+    {expr, rest} := self parseExpr: chars
+    #(expr | (self readAllFrom: (self dropWs: rest)))
+
   /// Return true if `ch` is a whitespace character (space, newline, tab, carriage return).
   class isWs: ch :: String -> Boolean => #(" ", "\n", "\t", "\r") includes: ch
 
-  /// Drop leading whitespace characters from a char list.
+  /// Drop leading whitespace and `;` comments from a char list.
   class dropWs: chars :: List(String) -> List(String) =>
     chars match: [
       #() -> chars;
+      #(";" | rest) -> self dropWs: (self dropLine: rest);
       #(ch | rest) -> (self isWs: ch) ifTrue: [self dropWs: rest] ifFalse: [chars]
     ]
 
-  /// Return true if `ch` is a token delimiter (whitespace, `(`, or `)`).
+  /// Drop characters up to and including the next newline.
+  class dropLine: chars :: List(String) -> List(String) =>
+    chars match: [
+      #() -> chars;
+      #("\n" | rest) -> rest;
+      #(_ | rest) -> self dropLine: rest
+    ]
+
+  /// Return true if `ch` is a token delimiter (whitespace, `(`, `)` or `;`).
   class isDelim: ch :: String -> Boolean =>
-    (self isWs: ch) or: [#("(", ")") includes: ch]
+    (self isWs: ch) or: [#("(", ")", ";") includes: ch]
 
   /// Dispatch to the appropriate sub-parser based on the leading character.
   ///
   /// - `(` → list
   /// - `#` → boolean
   /// - `"` → string
-  /// - anything else → an atom: an integer or a symbol
+  /// - `'` → `(quote …)`
+  /// - anything else → an atom: a number or a symbol
   class parseExpr: chars :: List(String) -> Tuple(SchemeExpr, List(String)) =>
     chars match: [
       #() -> self error: "Unexpected end of input";
       #("(" | rest) -> self parseListElems: rest;
       #("#" | rest) -> self parseBool: rest;
       #("""" | rest) -> self parseString: rest acc: "";
+      #("'" | rest) -> self parseQuoted: (self dropWs: rest);
       #(")" | _) -> self error: "Unexpected ')'";
       _ -> self parseAtom: chars
     ]
@@ -117,27 +145,47 @@ typed Object subclass: SchemeReader
       #(ch | rest) -> self parseString: rest acc: acc ++ ch
     ]
 
-  /// Parse an atom up to the next delimiter: an integer if the token is a
-  /// numeral (an optional `-` and one or more digits), otherwise a symbol.
+  /// `'expr`, after the quote mark: read as `(quote expr)`.
+  class parseQuoted: chars :: List(String) -> Tuple(List, List(String)) =>
+    {expr, rest} := self parseExpr: chars
+    {#(SchemeSymbol withName: "quote", expr), rest}
+
+  /// Parse an atom up to the next delimiter: a number if the token is a
+  /// numeral, otherwise a symbol.
   ///
   /// ## Examples
   /// ```beamtalk
   /// SchemeReader read: "42"       // => 42
   /// SchemeReader read: "-5"       // => -5
+  /// SchemeReader read: "2.5"      // => 2.5
   /// SchemeReader read: "define"   // => SchemeSymbol("define")
   /// SchemeReader read: "-"        // => SchemeSymbol("-")
   /// ```
-  class parseAtom: chars :: List(String) -> Tuple(Integer | SchemeSymbol, List(String)) =>
+  class parseAtom: chars :: List(String) -> Tuple(Integer | Float | SchemeSymbol, List(String)) =>
     {token, rest} := self takeToken: chars acc: ""
-    (self isNumeral: token)
-      ifTrue: [{token asInteger, rest}]
-      ifFalse: [{SchemeSymbol withName: token, rest}]
+    {(self numberFrom: token) ifNil: [SchemeSymbol withName: token], rest}
 
-  /// True if `token` is an optional `-` followed by one or more digits.
-  class isNumeral: token :: String -> Boolean =>
-    digits :: List(String) := token asList match: [
-      #("-" | rest) -> rest;
-      all -> all
+  /// The number `token` spells, or nil: an integer is an optional `-` and
+  /// digits; a float adds a `.` and more digits.
+  class numberFrom: token :: String -> Integer | Float | Nil =>
+    (token split: ".") match: [
+      #(whole) -> (self isDigits: whole signed: true) ifTrue: [token asInteger] ifFalse: [nil];
+      #(whole, frac) ->
+        ((self isDigits: whole signed: true) and: [self isDigits: frac signed: false])
+          ifTrue: [token asFloat]
+          ifFalse: [nil];
+      _ -> nil
+    ]
+
+  /// True if `text` is one or more digits, after an optional `-` when
+  /// `signed`.
+  class isDigits: text :: String signed: signed :: Boolean -> Boolean =>
+    digits := text asList
+    signed ifTrue: [
+      digits := digits match: [
+        #("-" | rest) -> rest;
+        _ -> digits
+      ]
     ]
     digits isEmpty not and: [digits allSatisfy: [:ch :: String | ch isDigit]]
 

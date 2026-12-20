@@ -3,51 +3,109 @@
 
 /// SchemeEnv — the global environment of a Scheme session.
 ///
-/// An actor holding the built-in procedures and every top-level `define`.
-/// Because the actor owns its bindings, a `define` persists across calls
-/// without threading an updated environment through every expression.
-/// Procedure calls and `let` do not change it: they evaluate in a
-/// `SchemeFrame` enclosed by it.
+/// It holds the built-in procedures and every top-level `define`, the
+/// session's `SchemeCell`s (the mutable variables of frames) and the output
+/// `display` writes. A `define` persists across calls without threading an
+/// updated environment through every expression, because this state lives
+/// in the process dictionary of the process that evaluates, under a key
+/// unique to the environment.
+///
+/// It is kept in that process, not in an actor, because Scheme data shares
+/// structure: a stream's promises and frames point at one another. A message
+/// copies its term and loses that sharing, so sending such values to an
+/// actor on every `define` or `force` made them grow exponentially. Use an
+/// environment from one process; `Main` gives each session a process of
+/// its own.
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEnv spawn
+/// env := SchemeEnv empty
 /// env define: "x" value: 42
 /// env lookup: "x"    // => 42
 /// ```
-typed Actor subclass: SchemeEnv
-  state: bindings :: Dictionary(String, SchemeValue) = #{}
+typed Value subclass: SchemeEnv
+  field: key :: Reference
+
+  /// An empty environment.
+  class empty -> SchemeEnv => SchemeEnv key: Reference new
 
   /// The value bound to `name`. Raises "Unbound variable: <name>" if there
   /// is none.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// env := SchemeEval defaultEnv
-  /// env lookup: "nope"    // => ERROR: Unbound variable: nope
-  /// ```
   lookup: name :: String -> SchemeValue =>
-    self.bindings at: name ifAbsent: [self error: "Unbound variable: " ++ name]
+    self bindings at: name ifAbsent: [self error: "Unbound variable: " ++ name]
 
   /// Bind or rebind `name` to `val`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// env := SchemeEnv spawn
-  /// env define: "x" value: 10
-  /// env lookup: "x"    // => 10
-  /// ```
-  define: name :: String value: val :: SchemeValue -> Nil =>
-    self.bindings := self.bindings at: name put: val
-    nil
+  define: name :: String value: val :: SchemeValue -> SchemeValue =>
+    self put: #bindings value: (self bindings at: name put: val)
+    val
 
-  /// A call frame that binds each of `params` to the matching value in
-  /// `vals`, enclosed by this environment.
+  /// Bind every name in `entries` to its value.
+  defineAll: entries :: Dictionary(String, SchemeValue) -> SchemeEnv =>
+    self put: #bindings value: (self bindings merge: entries)
+    self
+
+  /// Rebind `name`, which must already be bound.
+  assign: name :: String value: val :: SchemeValue -> SchemeValue =>
+    (self bindings includesKey: name) ifFalse: [^self error: "Unbound variable: " ++ name]
+    self define: name value: val
+
+  /// A call frame enclosed by this environment; see `SchemeScope`.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4)
+  /// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4) cells: #()
   /// frame lookup: "x"   // => 3
   /// ```
-  extend: params :: List(String) values: vals :: List(SchemeValue) -> SchemeFrame =>
-    SchemeFrame binding: params values: vals in: self
+  extend: params :: List(String)
+      values: vals :: List(SchemeValue)
+      cells: cellNames :: List(String) -> SchemeFrame =>
+    SchemeFrame binding: params values: vals cells: cellNames in: self
+
+  global -> SchemeEnv => self
+
+  /// A new cell holding `value`.
+  newCell: value :: SchemeValue | Symbol -> SchemeCell =>
+    cells := self cells
+    id := cells size
+    self put: #cells value: (cells at: id put: value)
+    SchemeCell id: id store: self
+
+  cellAt: id :: Integer -> SchemeValue | Symbol => self cells at: id
+
+  cellAt: id :: Integer put: value :: SchemeValue -> SchemeValue =>
+    self put: #cells value: (self cells at: id put: value)
+    value
+
+  /// Append `text` to the session's output (what `display` writes).
+  write: text :: String -> String =>
+    self put: #output value: #(text | self output)
+    text
+
+  /// The output written since the last call, which is then cleared.
+  takeOutput -> String =>
+    chunks := self output
+    self put: #output value: #()
+    chunks reversed inject: "" into: [:acc :: String :chunk :: String | acc ++ chunk]
+
+  bindings -> Dictionary(String, SchemeValue) =>
+    stored :: Dictionary(String, SchemeValue) := self at: #bindings ifAbsent: [#{}]
+    stored
+
+  cells -> Dictionary(Integer, SchemeValue | Symbol) =>
+    stored :: Dictionary(Integer, SchemeValue | Symbol) := self at: #cells ifAbsent: [#{}]
+    stored
+
+  /// The chunks written since the last `takeOutput`, newest first. Kept
+  /// as a list: a bare String stored in the process dictionary reads back
+  /// as a Binary.
+  output -> List(String) =>
+    stored :: List(String) := self at: #output ifAbsent: [#()]
+    stored
+
+  /// One part of this environment's state, in the calling process.
+  at: part :: Symbol ifAbsent: default :: Block(Object) -> Object =>
+    ProcessDictionary at: {self.key, part} ifAbsent: default
+
+  put: part :: Symbol value: value :: Object -> Object =>
+    ProcessDictionary at: {self.key, part} put: value
+    value

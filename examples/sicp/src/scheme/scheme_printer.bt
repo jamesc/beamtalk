@@ -19,7 +19,7 @@ typed Object subclass: SchemePrinter
   /// Convert `val` to its Scheme string representation: nil → `"()"`,
   /// booleans → `"#t"`/`"#f"`, numbers → decimal, strings → double-quoted,
   /// symbols → their name, procedures → `"#<lambda>"`/`"#<primitive>"`,
-  /// lists → `"(elem ...)"`.
+  /// lists → `"(elem ...)"`, other pairs → `"(a . b)"`.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -36,8 +36,22 @@ typed Object subclass: SchemePrinter
       s :: String -> """{s}""";
       sym :: SchemeSymbol -> sym name;
       _ :: SchemeLambda -> "#<lambda>";
+      _ :: SchemePromise -> "#<promise>";
       _ :: Block -> "#<primitive>";
-      items :: List ->
-        "(" ++ ((items collect: [:each :: SchemeValue | self print: each]) join: " ") ++ ")";
+      items :: List -> "(" ++ (self printElements: items) ++ ")";
+      pair :: SchemePair -> "(" ++ (self print: pair car) ++ (self printTail: pair cdr) ++ ")";
       _ -> "#<unknown>"
+    ]
+
+  class printElements: items :: List -> String =>
+    (items collect: [:each :: SchemeValue | self print: each]) join: " "
+
+  /// The rest of a pair after its `car`: `(1 2 . 3)` is the pair `1` with
+  /// the tail `(2 . 3)`.
+  class printTail: tail :: SchemeValue -> String =>
+    tail match: [
+      #() -> "";
+      items :: List -> " " ++ (self printElements: items);
+      pair :: SchemePair -> " " ++ (self print: pair car) ++ (self printTail: pair cdr);
+      _ -> " . " ++ (self print: tail)
     ]

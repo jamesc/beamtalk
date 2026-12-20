@@ -4,19 +4,53 @@
 /// Main — a Scheme session: reads, evaluates and prints Scheme source in one
 /// environment, so definitions persist from one `eval:` to the next.
 ///
+/// A session is an actor, and its environment lives in the actor's process
+/// (see `SchemeEnv`): only source text and printed results cross between
+/// processes. An evaluation is a call, so it times out after 5 seconds; for
+/// a long computation use `(scheme withTimeout: 60000) eval: …`.
+///
 /// ## Examples
 /// ```beamtalk
 /// scheme := Main start
 /// scheme eval: "(define square (lambda (x) (* x x)))"   // => "()"
 /// scheme eval: "(square 7)"                             // => "49"
 /// ```
-typed Value subclass: Main
-  field: env :: SchemeEnv
+typed Actor subclass: Main
+  late state: env :: SchemeEnv
 
   /// A session over a fresh environment holding the built-in procedures.
-  class start -> Main => Main env: SchemeEval defaultEnv
+  class start -> Main => Main spawn
+
+  initialize -> Nil =>
+    self.env := SchemeEval defaultEnv
+    nil
 
   /// Read `source`, evaluate it in this session's environment and answer
   /// the result in Scheme notation.
   eval: source :: String -> String =>
     SchemePrinter print: (SchemeEval eval: (SchemeReader read: source) in: self.env)
+
+  /// Evaluate every expression in `source` in turn (the contents of a
+  /// program) and answer the printed value of the last.
+  evalAll: source :: String -> String =>
+    result := (SchemeReader readAll: source)
+      inject: nil
+      into: [:_ :expr :: SchemeExpr | SchemeEval eval: expr in: self.env]
+    SchemePrinter print: result
+
+  /// Evaluate the Scheme source file at `path`, as `evalAll:` does.
+  load: path :: String -> String =>
+    (File readAll: path) matchExhaustive: [
+      Result ok: source -> self evalAll: source;
+      Result error: e -> self error: "Cannot load {path}: {e message}"
+    ]
+
+  /// What `display` and `newline` have written since the last call.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// scheme := Main start
+  /// scheme eval: "(begin (display ""hi"") (newline))"
+  /// scheme output   // => "hi\n"
+  /// ```
+  output -> String => self.env takeOutput
