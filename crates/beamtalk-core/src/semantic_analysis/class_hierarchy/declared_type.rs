@@ -515,8 +515,14 @@ impl DeclaredType {
     /// with its bound type, simultaneously: a bound type is never itself
     /// rewritten, so a replacement that happens to mention a bound name is
     /// not captured (ADR 0164 §4, §5: a type alias's parameters on its
-    /// declared right-hand side). A generic base, a singleton and a
-    /// `<Name> class` are not type positions a parameter can stand in.
+    /// declared right-hand side). A generic base and a singleton are not type
+    /// positions a parameter can stand in.
+    ///
+    /// A bound name's metaclass (`T class`) becomes the bound class's
+    /// metaclass when the binding is a plain class name (`Integer class`),
+    /// and `Dynamic` otherwise: the metaclass of `Dynamic` or of a union is
+    /// no single class, and leaving `T class` would name the metaclass of a
+    /// class `T` that does not exist.
     #[must_use]
     pub fn substitute(&self, bindings: &[(EcoString, DeclaredType)]) -> DeclaredType {
         if bindings.is_empty() {
@@ -527,9 +533,14 @@ impl DeclaredType {
                 .iter()
                 .find(|(bound, _)| bound == name)
                 .map_or_else(|| self.clone(), |(_, ty)| ty.clone()),
-            Self::Singleton(_) | Self::SelfType | Self::SelfClass | Self::ClassOf(_) => {
-                self.clone()
-            }
+            Self::ClassOf(name) => match bindings.iter().find(|(bound, _)| bound == name) {
+                None => self.clone(),
+                Some((_, Self::Simple(class))) if class != "Dynamic" => {
+                    Self::ClassOf(class.clone())
+                }
+                Some(_) => Self::simple("Dynamic"),
+            },
+            Self::Singleton(_) | Self::SelfType | Self::SelfClass => self.clone(),
             Self::Union(members) => {
                 Self::Union(members.iter().map(|m| m.substitute(bindings)).collect())
             }

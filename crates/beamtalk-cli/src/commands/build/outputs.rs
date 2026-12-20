@@ -496,6 +496,11 @@ pub(crate) fn build_alias_metadata(
         for alias_def in &module.type_aliases {
             result.push(app_file::AliasMetadata {
                 name: alias_def.name.name.to_string(),
+                params: alias_def
+                    .params
+                    .iter()
+                    .map(|p| p.name.name.to_string())
+                    .collect(),
                 expansion: beamtalk_core::unparse::unparse_type_annotation_display(
                     &alias_def.annotation,
                 ),

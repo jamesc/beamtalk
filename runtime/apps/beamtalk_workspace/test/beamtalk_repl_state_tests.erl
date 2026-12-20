@@ -210,7 +210,8 @@ stdlib_alias_seeded_into_fresh_session_test() ->
                 #{
                     expansion => <<"#oneForOne | #oneForAll | #restForOne">>,
                     doc_comment => <<"Restart strategy for a supervised child.">>,
-                    declared_in => <<"stdlib">>
+                    declared_in => <<"stdlib">>,
+                    params => []
                 },
                 maps:get(<<"SupervisionStrategy">>, AliasTable)
             )
@@ -255,6 +256,31 @@ parametric_alias_reaches_known_type_alias_sources_with_params_test() ->
             State = beamtalk_repl_state:put_alias(
                 <<"Table">>, Entry, beamtalk_repl_state:new()
             ),
+            ?assertEqual(
+                [<<"type Table(K, V) = Dictionary(K, V)">>],
+                beamtalk_repl_state:known_type_alias_sources(State)
+            )
+        end
+    ).
+
+%% ADR 0164: a parametric stdlib alias's `.app` row carries `params`
+%% (`app_file.rs` writes it only when non-empty); the seeded entry keeps
+%% them, so it is resent as `type Table(K, V) = ...`, never with `K`
+%% unbound.
+stdlib_parametric_alias_seeded_with_params_test() ->
+    with_stdlib_aliases(
+        [
+            #{
+                name => 'Table',
+                expansion => "Dictionary(K, V)",
+                doc => undefined,
+                source_file => "stdlib/src/table.bt",
+                internal => false,
+                params => ['K', 'V']
+            }
+        ],
+        fun() ->
+            State = beamtalk_repl_state:new(),
             ?assertEqual(
                 [<<"type Table(K, V) = Dictionary(K, V)">>],
                 beamtalk_repl_state:known_type_alias_sources(State)

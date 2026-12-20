@@ -62,6 +62,10 @@ pub struct ClassMetadata {
 pub struct AliasMetadata {
     /// The alias name (e.g., `RestartStrategy`).
     pub name: String,
+    /// The alias's declared type parameters (ADR 0164: `type Table(K, V) =
+    /// ...`), empty for an alias without them. Written to the `.app` row only
+    /// when non-empty, so a reader that predates it sees no change.
+    pub params: Vec<String>,
     /// The alias's right-hand-side, rendered to Beamtalk display form (e.g.
     /// `"#temporary | #transient | #permanent"`) via
     /// `beamtalk_core::unparse::unparse_type_annotation_display`.
@@ -286,9 +290,21 @@ pub(crate) fn format_type_aliases_entry(alias_metadata: &[AliasMetadata]) -> Str
                 Some(d) => format!("\"{}\"", escape_erlang_string(d)),
                 None => "undefined".to_string(),
             };
+            let params = if a.params.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    ", params => [{}]",
+                    a.params
+                        .iter()
+                        .map(|p| format!("'{p}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
             format!(
                 "#{{name => '{name}', expansion => \"{expansion}\", doc => {doc}, \
-                 source_file => \"{source_file}\", internal => {internal}}}",
+                 source_file => \"{source_file}\", internal => {internal}{params}}}",
                 name = a.name,
                 expansion = escape_erlang_string(&a.expansion),
                 doc = doc,
@@ -800,9 +816,37 @@ mod tests {
     }
 
     #[test]
+    fn test_format_type_aliases_entry_carries_alias_params() {
+        // ADR 0164: a parametric alias's row lists its parameters, so a REPL
+        // seeded from the `.app` can resend `type Table(K, V) = ...`; a row
+        // without parameters keeps today's exact shape.
+        let alias = |name: &str, params: &[&str]| AliasMetadata {
+            name: name.to_string(),
+            params: params.iter().map(ToString::to_string).collect(),
+            expansion: "Dictionary(K, V)".to_string(),
+            doc: None,
+            source_file: "src/table.bt".to_string(),
+            internal: false,
+        };
+        let result = format_type_aliases_entry(&[alias("Table", &["K", "V"]), alias("Plain", &[])]);
+        assert!(
+            result.contains("internal => false, params => ['K', 'V']}"),
+            "{result}"
+        );
+        assert!(
+            result.contains(
+                "#{name => 'Plain', expansion => \"Dictionary(K, V)\", doc => undefined, \
+                 source_file => \"src/table.bt\", internal => false}"
+            ),
+            "{result}"
+        );
+    }
+
+    #[test]
     fn test_format_type_aliases_entry_with_doc() {
         let aliases = vec![AliasMetadata {
             name: "RestartStrategy".to_string(),
+            params: vec![],
             expansion: "#temporary | #transient | #permanent".to_string(),
             doc: Some("Restart strategy for a supervised child.".to_string()),
             source_file: "src/restart_strategy.bt".to_string(),
@@ -840,6 +884,7 @@ mod tests {
         // — this proves the escape survives the round trip textually.
         let aliases = vec![AliasMetadata {
             name: "PublicTag".to_string(),
+            params: vec![],
             expansion: "Symbol \\ (#reserved | #internal)".to_string(),
             doc: None,
             source_file: "src/public_tag.bt".to_string(),
@@ -856,6 +901,7 @@ mod tests {
     fn test_format_type_aliases_entry_without_doc() {
         let aliases = vec![AliasMetadata {
             name: "TimeoutMs".to_string(),
+            params: vec![],
             expansion: "Integer".to_string(),
             doc: None,
             source_file: "src/timeout.bt".to_string(),
@@ -871,6 +917,7 @@ mod tests {
         let aliases = vec![
             AliasMetadata {
                 name: "Zebra".to_string(),
+                params: vec![],
                 expansion: "Integer".to_string(),
                 doc: None,
                 source_file: "src/z.bt".to_string(),
@@ -878,6 +925,7 @@ mod tests {
             },
             AliasMetadata {
                 name: "Alpha".to_string(),
+                params: vec![],
                 expansion: "Integer".to_string(),
                 doc: None,
                 source_file: "src/a.bt".to_string(),
@@ -896,6 +944,7 @@ mod tests {
         let manifest = test_manifest("my_app", "0.1.0", Some("Test"));
         let aliases = vec![AliasMetadata {
             name: "JsonKey".to_string(),
+            params: vec![],
             expansion: "String".to_string(),
             doc: None,
             source_file: "src/json.bt".to_string(),

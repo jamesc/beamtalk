@@ -363,7 +363,8 @@ stdlib_alias_fold(#{name := Name, expansion := Expansion} = Entry, Acc) ->
                     app_env_binary(Name) => #{
                         expansion => app_env_binary(Expansion),
                         doc_comment => app_env_doc(maps:get(doc, Entry, undefined)),
-                        declared_in => <<"stdlib">>
+                        declared_in => <<"stdlib">>,
+                        params => [app_env_binary(P) || P <- maps:get(params, Entry, [])]
                     }
                 }
             catch

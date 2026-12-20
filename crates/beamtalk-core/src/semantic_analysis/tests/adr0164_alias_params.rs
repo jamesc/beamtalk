@@ -375,3 +375,33 @@ fn internal_parametric_alias_with_arguments_is_expanded_for_export() {
         "Plain(Integer)"
     );
 }
+
+#[test]
+fn parameter_metaclass_is_dynamic_until_phase_two() {
+    // `T class` on a parameter must not name the metaclass of a class `T`:
+    // like the parameter itself, it is `Dynamic` until phase 2 substitutes it.
+    let registry = alias_table(&["type Meta(T) = T class"]);
+    let resolved = resolve("Meta", &HashMap::new(), &registry);
+    assert!(!leaks(&resolved, "T"), "{resolved:?}");
+    assert!(matches!(resolved, InferredType::Dynamic(_)), "{resolved:?}");
+    assert_eq!(diagnostics("type Meta(T) = T class\n"), vec![]);
+}
+
+#[test]
+fn substitute_maps_a_bound_metaclass_to_the_bound_class() {
+    use crate::semantic_analysis::class_hierarchy::DeclaredType;
+    let bound = |ty: DeclaredType| vec![(EcoString::from("T"), ty)];
+    let meta = DeclaredType::ClassOf("T".into());
+    assert_eq!(
+        meta.substitute(&bound(DeclaredType::simple("Integer"))),
+        DeclaredType::ClassOf("Integer".into())
+    );
+    assert_eq!(
+        meta.substitute(&bound(DeclaredType::parse("Integer | Nil"))),
+        DeclaredType::simple("Dynamic")
+    );
+    assert_eq!(
+        DeclaredType::ClassOf("U".into()).substitute(&bound(DeclaredType::simple("Integer"))),
+        DeclaredType::ClassOf("U".into())
+    );
+}
