@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! BT-6545: a `Block`'s parameter types are contravariant, its result
-//! covariant (the one `assignable` rule, ADR 0161).
+//! covariant (the one `assignable` rule, ADR 0161). A non-shape parameter slot
+//! is in fact bivariant: it also keeps the narrower direction for the stdlib's
+//! loose slots (`on:do:`, `to:by:do:`); only shape slots are contravariant-only.
 
 use super::common::*;
 
@@ -19,7 +21,7 @@ fn narrower_parameter_block_stays_accepted_for_loose_stdlib_slots() {
     // `on:do:` declares its handler `Block(Object, Object)`; a handler taking
     // an `Error` must stay clean.
     let msgs = messages(
-        "typed Object subclass: Demo\n  run -> Integer =>\n    [1 + 1] on: Error do: [:e | 0]\n",
+        "typed Object subclass: Demo\n  run -> Integer =>\n    [1 + 1] on: Error do: [:e :: Error | 0]\n",
     );
     assert!(msgs.is_empty(), "{msgs:#?}");
 }
