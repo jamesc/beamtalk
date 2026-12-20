@@ -55,8 +55,6 @@ If a class process is killed while a message sent to it is in flight, the send i
 
 A class whose restart limit is spent is *down*: it exists but has no process (ADR 0162). Every read or send that reaches it raises the restart-limit error (kind `class_not_found`, detail `restart_limit`), including a send or `respondsTo:` on a subclass of a down class, whose lookup walks up to it. A send that cannot reach the class for another reason (the class is being renamed or reloaded, or is killed as fast as it restarts) raises `class_unavailable` with the reason in its details; `class_not_found` means the class is gone. One exception remains: a send whose class is killed again inside the restart it is waiting for, kill after kill, can still raise `class_not_found` (BT-6505).
 
-During a class's removal, a read of a side of the class with no methods (usually the class side, such as `Foo class localMethods`) raises `class_not_found` as soon as the removal starts, while a read of the other side still answers the class until the removal finishes (BT-6517).
-
 ## Concurrency
 
 ### Supervision Trees Are Declared by Subclassing

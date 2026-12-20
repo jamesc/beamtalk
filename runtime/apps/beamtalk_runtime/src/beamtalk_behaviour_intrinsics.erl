@@ -229,9 +229,9 @@ no class holds the name it raises the structured `class_not_found` (BT-6466), al
 class object from another node whose class this node does not have, never a raw exit. It answers `[]` only for the instant between a class
 registering its name and publishing its row at the end of `init/1`. It never exits `noproc` or
 `{normal, ...}`, whether the process crashed or was removed on purpose, and never reads
-by pid (`read_published/3`). A removal racing the read answers the class's data or
-`class_not_found`; a read that meets another process's removal mark while the class has
-no selectors raises `class_not_found` even if that removal is then refused.
+by pid (`read_published/3`). A removal racing the read answers the class's data until the
+removal drops the class's row and `class_not_found` after, on either side of the class
+(BT-6513, BT-6517).
 
 When called on a metaclass object (Foo class methods), returns
 user-defined class methods instead of instance methods.
@@ -2028,23 +2028,16 @@ present_selectors(Kind, ClassName, Gen) ->
 %% the row until the row goes, and none answers the class after one has answered it gone. A
 %% removal that raised after its mark, without dropping the row, removed nothing (BT-6518).
 %%
-%% Gone: no row (no class holds the name, BT-6466, or a removal has dropped it); a removal
+%% Gone: no row (no class holds the name, BT-6466, or a removal has dropped it), or a removal
 %% that has dropped the row since (`beamtalk_class_removal:removed_since/2`), whose row may be
-%% a class defined after it; or an empty row while a removal has begun since or is running.
-%% The empty row is judged from the mark (`changed_since/2`) and not from the drop: a
-%% removal's teardown empties the row before it drops it, and that empty row is the removal's,
-%% not a class with no methods, so it never answers `[]` for a class that had methods. So the
-%% rule holds for a non-empty row; an empty side (often the class side) answers gone from the
-%% mark, and a read of the other side can still answer the class until the row goes (BT-6517).
+%% a class defined after it. An empty row is judged like any other (BT-6517): a removal's
+%% teardown drops the whole row in one step (`beamtalk_class_metadata:delete_if_owner/2`) and
+%% never leaves an emptied one, so an empty row is a class with no selectors on that side
+%% (often the class side), and the class side and the instance side of one class object agree.
 -spec present_or_gone(atom(), non_neg_integer(), {ok, [atom()]} | not_found) ->
     {ok, [atom()]} | gone.
 present_or_gone(_ClassName, _Gen, not_found) ->
     gone;
-present_or_gone(ClassName, Gen, {ok, []}) ->
-    case beamtalk_class_removal:changed_since(ClassName, Gen) of
-        true -> gone;
-        false -> {ok, []}
-    end;
 present_or_gone(ClassName, Gen, {ok, _} = Row) ->
     case beamtalk_class_removal:removed_since(ClassName, Gen) of
         true -> gone;
