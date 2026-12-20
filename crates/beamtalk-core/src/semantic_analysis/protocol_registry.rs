@@ -296,6 +296,27 @@ impl ProtocolInfo {
             )
     }
 
+    /// The entry of the protocol's instance-side type — a requirement or a
+    /// provision (ADR 0127 §8) — that a send of `selector` to a `:: P`
+    /// receiver resolves against (BT-6526). When the selector is both
+    /// required and provided, the first entry that declares a return type
+    /// wins, requirements first: that is the type a user of `P` can rely on,
+    /// as in [`Self::subsumes_conformance_to`].
+    #[must_use]
+    pub fn find_instance_entry(&self, selector: &str) -> Option<&ProtocolMethodRequirement> {
+        let mut entries = self
+            .methods
+            .iter()
+            .chain(self.provided.iter())
+            .filter(|req| req.selector.as_str() == selector);
+        let first = entries.clone().next()?;
+        Some(
+            entries
+                .find(|req| req.return_type.is_some())
+                .unwrap_or(first),
+        )
+    }
+
     /// Returns the required class method selectors.
     pub fn required_class_selectors(&self) -> Vec<&EcoString> {
         self.class_methods.iter().map(|m| &m.selector).collect()
