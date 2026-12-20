@@ -57,8 +57,7 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary at: #nothingHere   // => nil
   /// ```
   class at: key :: Object -> Object =>
-    @expect class_method_process_resource "reads the calling process's dictionary by design"
-    value := Erlang erlang get: key
+    value := (Erlang beamtalk_process_ops) dictGet: key
     value =:= #undefined ifTrue: [nil] ifFalse: [value]
 
   /// Answer the value stored under `key` in the calling process's
@@ -69,8 +68,7 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary at: #nothingHere ifAbsent: [0]   // => 0
   /// ```
   class at: key :: Object ifAbsent: block :: Block(Object) -> Object =>
-    @expect class_method_process_resource "reads the calling process's dictionary by design"
-    value := Erlang erlang get: key
+    value := (Erlang beamtalk_process_ops) dictGet: key
     value =:= #undefined ifTrue: [block value] ifFalse: [value]
 
   /// Store `value` under `key` in the calling process's dictionary.
@@ -84,8 +82,7 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary at: #mark put: 2   // => 1
   /// ```
   class at: key :: Object put: value :: Object -> Object =>
-    @expect class_method_process_resource "writes the calling process's dictionary by design"
-    previous := Erlang erlang put: key val: value
+    previous := (Erlang beamtalk_process_ops) dictPut: key value: value
     previous =:= #undefined ifTrue: [nil] ifFalse: [previous]
 
   /// Remove `key` from the calling process's dictionary. Answers the value
@@ -99,8 +96,7 @@ sealed typed Object subclass: ProcessDictionary
   /// ProcessDictionary erase: #mark       // => nil
   /// ```
   class erase: key :: Object -> Object =>
-    @expect class_method_process_resource "erases from the calling process's dictionary by design"
-    previous := Erlang erlang erase: key
+    previous := (Erlang beamtalk_process_ops) dictErase: key
     previous =:= #undefined ifTrue: [nil] ifFalse: [previous]
 
   /// Answer every key currently in the calling process's dictionary, in no
