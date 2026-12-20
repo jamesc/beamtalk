@@ -1,7 +1,8 @@
 # ADR 0164: Recursive and Parametric Type Aliases
 
 ## Status
-Proposed (2026-12-20)
+Accepted (2026-12-20). The maintainer accepted the decision and the recommendation for each of the ten open
+questions on 2026-12-20; the answers are under [Decided questions](#decided-questions).
 
 ## Context
 
@@ -45,7 +46,7 @@ Parametric aliases are smaller but common: `type Option(T) = T | Nil`, `type Cal
 pattern out, which is the verbosity ADR 0108 was written to remove.
 
 Every motivating recursive case above is non-parametric. Parametric *and* recursive aliases (`Tree(T)`) have no
-user in the repository yet; the Alternatives and open question 9 weigh deferring them.
+user in the repository yet; Alternative G and decided question 9 schedule them last.
 
 ### Current state
 
@@ -315,7 +316,8 @@ sendable; ADR 0108's `internal` leakage check walks each reachable right-hand si
   `Result`. Giving arguments to an alias without parameters warns with the class wording
   (`JsonValue has no type parameters but was given type arguments`). Too many or too few arguments to a parametric
   alias also warn, and missing ones are `Dynamic`. That count warning is **new**: classes have no such check today
-  (open question 10).
+  (decided question 10). The count warning applies only when one or more arguments are given: a bare alias with no
+  arguments (`Option`, `Tree`) stays silent.
 * **Composition with classes.** Aliases and classes compose freely in both directions: `type Table(V) =
   Dictionary(String, V)`, `List(Option(Integer))`, `Result(Tree(String), Error)`.
 * **`Block(...)`.** An alias over `Block` keeps `Block`'s rule that the last argument is the return type:
@@ -414,7 +416,7 @@ Declared in: src/tree.bt:2
 ```
 
 * **REPL echo.** A declaration echoes its name as a String, `"Tree"` without parameters, extending ADR 0108's
-  convention. This is a REPL display value, so it needs the maintainer's confirmation (open question 1).
+  convention. The maintainer confirmed this REPL display value (decided question 1).
 * **`Beamtalk help:` / `:help`** show the declaration as written, with parameters, then the doc comment and
   "Declared in:". No expansion is printed for a recursive alias: the declaration line is the finite description.
 * **Hover** on a variable shows the name and one level: `t :: Tree(Integer) (Integer | List(Tree(Integer)))`;
@@ -494,7 +496,7 @@ t :: Tree(Integer) := #sym
 
 ### Follow-through in the repository
 
-* `stdlib/src/json.bt`: `JsonValue` becomes the recursive form shown in §6 (open question 2).
+* `stdlib/src/json.bt`: `JsonValue` becomes the recursive form shown in §6 (decided question 2).
 * `examples/sicp`: `SchemeExpr` uses `List(SchemeExpr)`, `SchemePrimitive` becomes
   `Block(List(SchemeValue), SchemeValue)`, and the cast in `call:args:` and the `:: SchemeExpr` block-parameter
   annotations in `evalAll:in:`, `evalAnd:in:` and `evalOr:in:` are removed. The `SchemeExpr` doc comment that says
@@ -546,7 +548,7 @@ t :: Tree(Integer) := #sym
 * **Why not chosen:** it changes the representation of every existing alias. Every rule that matches on a `Union`
   or `Singleton` would first have to head-normalise, every one of them is a place to forget it, and ADR 0161 has
   just finished one migration of every caller. The display gain is real but cosmetic, and it can be added later
-  for non-recursive aliases without changing the language (open question 8).
+  for non-recursive aliases without changing the language (decided question 8).
 
 ### Alternative C: anonymous μ-types (`Mu { var, body }` with bound recursion variables)
 
@@ -600,7 +602,7 @@ declaration error, "recursive type aliases cannot take parameters yet".
 * **Why not chosen as the decision:** the design for `Tree(T)` is decided here, so that the representation, the
   regularity rule and the error messages exist before anyone writes code against the subset, and so a later ADR does
   not reopen this one. **The delivery plan follows Alternative G**: recursive aliases with parameters are the last
-  phase (phase 7), which the maintainer can drop or defer without touching phases 1–6 (open question 9).
+  phase (phase 7), which the maintainer can drop or defer without touching phases 1–6 (decided question 9: it is held until a real use appears).
 
 ### Alternative H: model trees with classes (status quo plus `sealed Value subclass:`)
 
@@ -682,7 +684,7 @@ lands before recursive aliases are accepted (phase 3), not after.
 | 4 | Non-parametric recursive aliases: `InferredType::AliasRef` (with an always-empty `args`), `decl` ids, the context struct and unfold memo, `unfold`/`head_normal`, path-scoped coinductive `assignable`, `difference`/`intersect`/`contains_shape`/narrowing/write-back taking the context, equality, `union_of`, the other expanders stopping at recursive aliases, the `internal` recursive leakage error, and the audit of every `InferredType` match, `if let`, `matches!` and `_ =>` site. The phase-3 property test is extended to check that `head_normal`, `assignable`, display, sendability and the leakage walk terminate on every accepted graph and stay within the computed bound. Recursive aliases without parameters are accepted from here. | `type_checker`, `alias_expansion.rs` | L |
 | 5 | Consumers and specs: narrowing, `match:`/`matchExhaustive:`, sends on an `AliasRef` receiver, sendability, type coverage, protocol conformance, diagnostic display; recursive `-type` emission, `erlc +warnings_as_errors` and Dialyzer test. | `type_checker`, `spec_codegen.rs` | M |
 | 6 | Hot reload, tooling and docs: closure dependency edges, `decl`-checked stale references, §3 on redefinition, arity re-checks; hover, `:help`/`Beamtalk help:`, REPL echo (after confirmation), LSP definition/references/completion/semantic tokens, `browse-type-aliases` fields, VS Code sidebar, `surface-parity.md`; `beamtalk-language-features.md` § Named Type Aliases and `beamtalk-syntax-rationale.md`; recursive `JsonValue` and the SICP follow-through; E2E btscript. | runtime re-check trigger, language service, REPL, MCP, docs, stdlib, examples | M |
-| 7 | Recursive aliases with parameters (`Tree(T)`): §3b enforced instead of "cannot take parameters yet", `AliasRef` arguments, generic substitution into them, `(decl, args)` memo keys, same-declaration method-local inference, the property test extended to parametric graphs. Optional: the maintainer can defer it (open question 9). | `type_checker` | M |
+| 7 | Recursive aliases with parameters (`Tree(T)`): §3b enforced instead of "cannot take parameters yet", `AliasRef` arguments, generic substitution into them, `(decl, args)` memo keys, same-declaration method-local inference, the property test extended to parametric graphs. Held until a real user appears (decided question 9). | `type_checker` | M |
 
 Phases 1–2 deliver parametric aliases on their own. Phases 3–6 deliver recursive aliases without parameters, which
 covers every motivating case. Phase 7 completes the design. No phase needs a runtime change.
@@ -701,30 +703,34 @@ works around the gap (bare `List` members, casts) keeps working and can be tight
 `JsonValue` to the recursive form may add warnings in code that relied on `Dynamic` elements; the fix is a narrowing
 `match:` or an annotated local.
 
-## Open Questions for the Maintainer
+## Decided Questions
 
-1. **REPL echo** for `type Tree(T) = ...`: `"Tree"` or `"Tree(T)"`? Recommendation: `"Tree"`, the declared name,
-   as ADR 0108 does.
-2. **Recursive `JsonValue` in the stdlib** in this epic? Recommendation: yes, in phase 6, gated by the diagnostic
-   delta on the canary packages.
-3. **A stdlib `Option(T)`?** Recommendation: no. `T | Nil` is already short, and the name invites confusion with
-   Rust/OCaml option types that are nominal. Users can declare it.
-4. **Bare reference to a parametric alias** (`x :: Tree`): silent `Dynamic` arguments, like a bare generic class,
-   or a warning? Recommendation: silent, for consistency with classes.
-5. **Parameter names**: the class rule (any uppercase identifier) or single letters only? Recommendation: the class
-   rule, with the shadowing error.
-6. **Unused parameter**: warning or error? Recommendation: warning (gradual-typing policy).
+The draft (2026-12-20) left ten questions open. The maintainer answered all ten the same day, each with the draft's
+recommendation. They are kept here with their answers.
+
+1. **REPL echo** for `type Tree(T) = ...`. *Decided:* `"Tree"`, the declared name without parameters, as ADR 0108
+   does (§8).
+2. **Recursive `JsonValue` in the stdlib.** *Decided:* yes, in phase 6, gated by the diagnostic delta on the canary
+   packages.
+3. **A stdlib `Option(T)`.** *Decided:* no. `T | Nil` is already short, and the name invites confusion with the
+   nominal option types of Rust and OCaml. Users can declare it.
+4. **Bare reference to a parametric alias** (`x :: Tree`). *Decided:* silent, with `Dynamic` arguments, like a bare
+   generic class (§5).
+5. **Parameter names.** *Decided:* the class rule (any uppercase identifier, conventionally one letter), with an
+   error when a parameter has the name of a class (§5, Error examples).
+6. **Unused parameter.** *Decided:* a warning, under the gradual-typing policy.
 7. **Restrictions in recursive bodies** (§3c: nothing from the component on the right of `\`, no direct operand of
-   `&`, no `Self`): keep them in this ADR? Recommendation: keep; lift one if a real use appears.
-8. **Lazy references for non-recursive aliases too** (Alternative B) later, for display? Recommendation: not now;
-   revisit if users report losing alias names in element types.
-9. **Scope of v1** (Alternative G): ship recursive aliases with parameters (`Tree(T)`, phase 7) in this epic, or
-   stop after phase 6? Recommendation: decide the whole design now, as this ADR does, and plan phase 7 as a separate
-   issue that is scheduled only when a real user of a parametric recursive alias appears. Every motivating case is
-   covered by phases 1–6.
-10. **Argument-count warning for classes**: the alias count warning of §5 is new. Add the same warning for generic
-    classes (`Result(Integer)`, `List(Integer, String)`)? Recommendation: yes, as its own small issue with the same
-    wording, gated by the diagnostic delta, so that aliases and classes agree.
+   `&`, no `Self`). *Decided:* keep them; lift one if a real use appears.
+8. **Lazy references for non-recursive aliases** (Alternative B). *Decided:* not now; revisit if users report
+   losing alias names in element types.
+9. **Scope of v1** (Alternative G). *Decided:* the whole design is decided by this ADR. Phase 7 (recursive aliases
+   with parameters, `Tree(T)`) is a separate issue, scheduled only when a real user of a parametric recursive alias
+   appears. Phases 1–6 cover every motivating case.
+10. **Argument-count warning for generic classes.** *Decided:* yes, as its own small issue with the alias wording,
+    gated by measuring how many new warnings it adds. As for aliases, it applies only when one or more arguments
+    are given: a bare generic with no arguments (`Result`, `Tree`) stays silent.
+
+**Open questions:** none. All ten were decided on 2026-12-20.
 
 ## References
 
