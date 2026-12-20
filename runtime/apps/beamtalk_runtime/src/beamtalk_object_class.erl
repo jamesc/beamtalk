@@ -383,6 +383,11 @@ killed or removed between the look-up and the call is restarted or answered `cla
 answer in time `{error, {class_timeout, OldName}}`. A rename that overlaps a kill still has
 an undefined effect (the kill can land inside the move); only the answer is typed.
 
+A define of `OldName` that starts while the rename is moving the class (BT-6520) waits for the
+rename before its first start publishes a row, bounded as a reader's wait is
+(`beamtalk_class_registry:await_rename/1`): the define answers after the rename, so once it
+has answered the renamed class is found under `NewName`.
+
 Fails with `{error, {already_registered, NewName}}` if `NewName` is already
 a live registered class — `classRenameTo/2` already checks this before
 calling; this is a defensive double-check, not the primary guard.
@@ -926,16 +931,33 @@ init({ClassName, ClassInfo}) ->
     %% for a class that does not exist yet, and waits for `init/1` to return
     %% before reading again: `beamtalk_object_class_read:read_published/3`.)
     FirstStart = maps:get(?FIRST_START_KEY, ClassInfo, false),
+    XrefInputs = beamtalk_class_publish:xref_inputs(ClassInfo),
+    ok = await_rename_of_name(FirstStart, ClassName),
     publish_init_identity(
         State,
         FirstStart,
         Meta,
         maps:get(is_constructible, ClassInfo, undefined),
-        beamtalk_class_publish:xref_inputs(ClassInfo)
+        XrefInputs
     ),
     register_class_indexes(ClassName, Meta),
     publish_init_state(State, ClassInfo, Meta),
     init_done(FirstStart, State).
+
+%% BT-6520: a first start can register a name that a rename has just released, while the
+%% renamed class has not yet published its new name's row or dropped the old one. Published
+%% then, the start's row would inherit the old row's acknowledgement and the define could
+%% answer inside the rename: a reader would then find the new class under the old name and
+%% no class under the new one. So the first start waits for that rename before it publishes
+%% (`beamtalk_class_registry:await_rename/1`, bounded), and the define answers after it. A
+%% restart is never of a name a live class is renaming away: its readers wait for the rename
+%% first (`recover_class/1`).
+-spec await_rename_of_name(boolean(), class_name()) -> ok.
+await_rename_of_name(true, ClassName) ->
+    _ = beamtalk_class_registry:await_rename(ClassName),
+    ok;
+await_rename_of_name(false, _ClassName) ->
+    ok.
 
 %% BT-6484: a first start's row is unacknowledged until `init/1` has returned. The class
 %% acknowledges itself in `handle_continue/2`, which runs right after `init/1` returns and
