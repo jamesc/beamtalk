@@ -247,8 +247,9 @@ changed_since(ClassName, Generation) ->
 Whether a removal of `ClassName` has finished since `Generation` was read (BT-6513): a later
 generation whose removal is no longer running, or two removals or more. A removal that is
 still running is not counted: a removal takes effect when it drops the row (BT-6499), so a
-read that overlaps it answers from the row while the row is there. A removal whose process
-died before it unmarked counts as finished, though its row may still be there: a read that
+read that overlaps it answers from the row while the row is there. A removal that ended
+without dropping the row (its process died, or it raised and unmarked) counts as finished,
+though its row is still there: a read that
 began before that mark raises `class_not_found` once, and a read that begins after it reads
 the new generation and answers from the row.
 """.
