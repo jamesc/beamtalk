@@ -1016,11 +1016,18 @@ pub(in crate::semantic_analysis::type_checker) fn names_type_var(
 /// `UndefinedObject` so that `Integer | Nil` type annotations narrow
 /// consistently under `isNil` guards.
 fn resolve_type_keyword(name: &EcoString) -> EcoString {
-    match name.as_str() {
-        "nil" | "Nil" => WellKnownClass::UndefinedObject.as_str().into(),
-        "false" => "False".into(),
-        "true" => "True".into(),
-        _ => name.clone(),
+    type_keyword_class(name.as_str()).map_or_else(|| name.clone(), EcoString::from)
+}
+
+/// The class a type-position keyword (`nil`, `Nil`, `true`, `false`) names,
+/// or `None` for any other name. The one list of those keywords: the resolver
+/// maps through it, and the unknown-type check accepts them (BT-6523).
+pub(in crate::semantic_analysis) fn type_keyword_class(name: &str) -> Option<&'static str> {
+    match name {
+        "nil" | "Nil" => Some(WellKnownClass::UndefinedObject.as_str()),
+        "false" => Some("False"),
+        "true" => Some("True"),
+        _ => None,
     }
 }
 

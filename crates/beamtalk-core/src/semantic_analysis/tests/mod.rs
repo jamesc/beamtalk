@@ -77,4 +77,5 @@ mod same_file_extension_checks;
 mod self_misuse_and_unused_variables;
 mod standalone_e0402;
 mod typed_params_knowledge_scope_and_cross_file;
+mod unknown_type_annotation;
 mod workspace_bindings_protocols_and_aliases;

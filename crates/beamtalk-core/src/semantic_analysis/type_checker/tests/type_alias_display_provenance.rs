@@ -109,9 +109,9 @@ Object subclass: Supervisor
     );
 }
 
-// Note: the "unknown-alias" diagnostic (`check_unresolved_type_aliases`,
-// ADR 0108 Error examples — `unknown type RestartStrateg (did you mean
-// RestartStrategy?)`) is gated on cross-file metadata being loaded, exactly
+// Note: the "unknown type" diagnostic (`check_unresolved_type_annotations`,
+// BT-6523; ADR 0108's Error examples — `unknown type RestartStrateg (did you
+// mean RestartStrategy?)` — are its alias case) is gated on cross-file metadata being loaded, exactly
 // like the pre-existing `check_unresolved_classes` (see both functions'
 // docs) — this file's `analyse_diagnostics` helper passes no pre-loaded
 // classes, so that gate is always closed here. Its tests live directly

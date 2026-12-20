@@ -477,6 +477,50 @@ pub fn dismantle_expression(expr: Expression) {
     }
 }
 
+/// Calls `f` on each type annotation `expr` itself carries (not its
+/// children's): a typed local's (`x :: T := …`) and each block parameter's
+/// (`[:x :: T | …]`). The one definition of "an annotation in a body",
+/// shared by the trait-flattening hygiene and substitution passes and the
+/// unknown-type check (BT-6523); [`for_each_expr_type_annotation_mut`] is
+/// its mutable twin, and a test holds the two to the same positions.
+pub fn for_each_expr_type_annotation<'a>(
+    expr: &'a Expression,
+    f: &mut dyn FnMut(&'a TypeAnnotation),
+) {
+    match expr {
+        Expression::Assignment {
+            type_annotation: Some(ty),
+            ..
+        } => f(ty),
+        Expression::Block(block) => block
+            .parameters
+            .iter()
+            .filter_map(|p| p.type_annotation.as_ref())
+            .for_each(f),
+        _ => {}
+    }
+}
+
+/// The mutable twin of [`for_each_expr_type_annotation`]: the same
+/// positions, handed out for rewriting.
+pub fn for_each_expr_type_annotation_mut(
+    expr: &mut Expression,
+    f: &mut dyn FnMut(&mut TypeAnnotation),
+) {
+    match expr {
+        Expression::Assignment {
+            type_annotation: Some(ty),
+            ..
+        } => f(ty),
+        Expression::Block(block) => block
+            .parameters
+            .iter_mut()
+            .filter_map(|p| p.type_annotation.as_mut())
+            .for_each(f),
+        _ => {}
+    }
+}
+
 /// Calls `f` on each type annotation nested directly in `ty`: union
 /// members, generic arguments, the operands of `&`/`\`, a nilable's inner
 /// type and shape field types.
@@ -919,6 +963,25 @@ where
 mod tests {
     use super::*;
     use crate::test_helpers::test_support::parse_bt;
+
+    /// BT-6523: the two body-annotation visitors see the same positions.
+    #[test]
+    fn expr_type_annotation_visitors_agree() {
+        let mut expr =
+            first_module_expr("[:a :: Integer :b | c :: String := a. [:d :: Symbol | d] value: b]");
+        let mut seen = Vec::new();
+        walk_expression(&expr, &mut |e| {
+            for_each_expr_type_annotation(e, &mut |ty| seen.push(ty.type_name()));
+        });
+        let mut seen_mut = Vec::new();
+        walk_expression_mut(&mut expr, &mut |e| {
+            for_each_expr_type_annotation_mut(e, &mut |ty| seen_mut.push(ty.type_name()));
+        });
+        seen.sort();
+        seen_mut.sort();
+        assert_eq!(seen, vec!["Integer", "String", "Symbol"]);
+        assert_eq!(seen, seen_mut);
+    }
 
     /// Returns the first module-level expression from `source`.
     ///

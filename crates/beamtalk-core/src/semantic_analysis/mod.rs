@@ -1882,15 +1882,14 @@ fn run_structural_validators(
             &mut result.diagnostics,
         );
     }
-    // ADR 0108: warn when a type annotation closely resembles a
-    // registered alias name but doesn't resolve to one. Gated on
+    // BT-6523 (and ADR 0108's alias typos): warn when a type annotation
+    // names no class, protocol, alias or type parameter. Gated on
     // `has_cross_file_classes` for the same open-world reason as the
-    // unresolved-class check above: without cross-file metadata, a name
-    // that looks like a near-miss of a *local* alias might actually be a
-    // legitimate cross-file class we simply haven't loaded yet — flagging it
+    // unresolved-class check above: without cross-file metadata, a class
+    // from another file or a dependency is not loaded yet, and flagging it
     // would be a false positive, not a real typo.
     if has_cross_file_classes {
-        validators::check_unresolved_type_aliases(
+        validators::check_unresolved_type_annotations(
             module,
             &result.class_hierarchy,
             &result.protocol_registry,
