@@ -1511,13 +1511,23 @@ rerun_removal(ClassName, Author) ->
 
 %% Stop the class gen_server (`terminate/2` removes the ETS entry and pg group) or, for a
 %% down class, remove its dead registration without announcing it. `{alive, Pid}` says the
-%% class was revived meanwhile.
+%% class was revived meanwhile. Once the row is gone, the removal records that it dropped it
+%% (`beamtalk_class_removal:row_dropped/1`): from then on a read that overlapped the removal
+%% answers the class gone, and a removal that raised before this point removed nothing
+%% (BT-6518).
 -spec remove_class_process(atom(), atom(), {live, pid()} | down) ->
     ok | gone | {alive, pid()}.
 remove_class_process(ClassName, _Module, {live, ClassPid}) ->
-    ok = stop_class_gen_server(ClassName, ClassPid);
+    ok = stop_class_gen_server(ClassName, ClassPid),
+    beamtalk_class_removal:row_dropped(ClassName);
 remove_class_process(ClassName, Module, down) ->
-    beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module, silent).
+    case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module, silent) of
+        {alive, _} = Revived ->
+            Revived;
+        Dropped ->
+            ok = beamtalk_class_removal:row_dropped(ClassName),
+            Dropped
+    end.
 
 %% The registry purge and the workspace notification, after the module is unloaded, so a
 %% failed unload announces nothing. A down class's announcement also flushes the derived
@@ -2015,17 +2025,15 @@ present_selectors(Kind, ClassName, Gen) ->
 %%
 %% The rule: a removal takes effect when it drops the row (BT-6499). A removal that is still
 %% running, with the row in place, is not gone, so every read that overlaps it answers from
-%% the row until the row goes, and none answers the class after one has answered it gone.
+%% the row until the row goes, and none answers the class after one has answered it gone. A
+%% removal that raised after its mark, without dropping the row, removed nothing (BT-6518).
 %%
 %% Gone: no row (no class holds the name, BT-6466, or a removal has dropped it), or a removal
-%% that has finished since (`beamtalk_class_removal:removed_since/2`), whose row may be a class
-%% defined after it. An empty row is judged like any other (BT-6517): a removal's teardown
-%% drops the whole row in one step (`beamtalk_class_metadata:delete_if_owner/2`) and never
-%% leaves an emptied one, so an empty row is a class with no selectors on that side (often
-%% the class side), and the class side and the instance side of one class object agree. A
-%% removal that raised after its mark and unmarked counts as finished for a read that began
-%% before the mark (`removed_since/2`), so that read can answer gone for a class that was
-%% never removed (BT-6518).
+%% that has dropped the row since (`beamtalk_class_removal:removed_since/2`), whose row may be
+%% a class defined after it. An empty row is judged like any other (BT-6517): a removal's
+%% teardown drops the whole row in one step (`beamtalk_class_metadata:delete_if_owner/2`) and
+%% never leaves an emptied one, so an empty row is a class with no selectors on that side
+%% (often the class side), and the class side and the instance side of one class object agree.
 -spec present_or_gone(atom(), non_neg_integer(), {ok, [atom()]} | not_found) ->
     {ok, [atom()]} | gone.
 present_or_gone(_ClassName, _Gen, not_found) ->

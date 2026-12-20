@@ -998,6 +998,58 @@ held_reads_agree_during_a_removal_test_() ->
         )
     end).
 
+%% A removal that raises after its mark has removed nothing (BT-6518): the row was never
+%% dropped, so a read that overlapped it answers the class. The removal here is the runtime's
+%% own (`classRemoveFromSystemByName/1`), made to raise in `await_restarts/1`, the step after
+%% `mark/1`. It runs, start to finish, inside the read: after the read has read the removal
+%% generation and before it reads the row. The read used to count the removal's unmark as a
+%% finished removal and raise `class_not_found` for a class that was still there.
+held_read_survives_a_removal_that_raised_after_its_mark_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegC', [alpha, beta, gamma]),
+        Held = resolve('BT0162RegC'),
+        ?assertNotEqual(undefined, Held),
+        ok = meck:new(beamtalk_class_removal, [passthrough]),
+        ok = meck:new(beamtalk_object_class_read, [passthrough]),
+        try
+            ok = meck:expect(beamtalk_class_removal, await_restarts, fun(_) ->
+                error(injected_after_mark)
+            end),
+            ok = meck:expect(beamtalk_object_class_read, lookup_named_selectors, fun(K, N) ->
+                case erlang:erase(fail_a_removal) of
+                    true -> ok = removal_that_raises(N);
+                    undefined -> ok
+                end,
+                meck:passthrough([K, N])
+            end),
+            erlang:put(fail_a_removal, true),
+            ?assertEqual({ok, [alpha, beta, gamma]}, class_methods(Held)),
+            ?assertEqual(undefined, erlang:get(fail_a_removal)),
+            ?assertEqual({ok, true}, class_includes(Held, beta))
+        after
+            ok = meck:unload(beamtalk_object_class_read),
+            ok = meck:unload(beamtalk_class_removal)
+        end
+    end).
+
+%% Run the runtime's removal of `Name` in another process (a removal's own process is never
+%% held up by its own mark) and wait for it to raise the injected error.
+removal_that_raises(Name) ->
+    {Pid, Ref} = spawn_monitor(fun() ->
+        exit(
+            try beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name) of
+                Answer -> {answered, Answer}
+            catch
+                error:injected_after_mark -> raised
+            end
+        )
+    end),
+    receive
+        {'DOWN', Ref, process, Pid, raised} -> ok;
+        {'DOWN', Ref, process, Pid, Other} -> error({removal, Other})
+    after 4000 -> error(removal_never_ended)
+    end.
+
 %% BT-6517: the class side and the instance side of one held class object agree while a
 %% removal is in flight, also when the class side has no selectors. The class has instance
 %% methods and no class-side methods, so its class-side row is empty. The remover holds its
@@ -2249,7 +2301,9 @@ remove_class(Name) ->
                     _ ->
                         ok
                 end
-        end
+        end,
+        %% The row is gone: record that this removal took effect (BT-6518).
+        beamtalk_class_removal:row_dropped(Name)
     after
         beamtalk_class_removal:unmark(Name)
     end.
