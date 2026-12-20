@@ -828,6 +828,21 @@ await_answer(Tag, From) ->
     after 4000 -> error({no_answer, Tag})
     end.
 
+%% The starter of a first start drops the rename record from the name after its
+%% acknowledgement, from its own process (BT-6512). The class is visible from the
+%% acknowledgement, so it can be renamed before that drop runs; the drop must keep the
+%% record of the class's own rename, or an object held under the old name loses it. The late
+%% drop is made here directly, after the rename, as the starter would make it.
+late_acknowledgement_drop_keeps_the_class_own_rename_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegE', [alpha]),
+        Held = resolve('BT0162RegE'),
+        Pid = beamtalk_class_registry:whereis_class('BT0162RegE'),
+        ok = rename('BT0162RegE', 'BT0162RegD'),
+        ok = beamtalk_class_registry:forget_rename_from('BT0162RegE', Pid),
+        ?assertEqual({ok, true}, class_includes(Held, alpha))
+    end).
+
 %% A first start killed before its acknowledgement has had no effect (BT-6438), on the rename
 %% records too: a class object held under the name still follows the rename. Its `init/1`
 %% used to delete the record, so the object answered `class_not_found` (the same fix as
@@ -1838,8 +1853,11 @@ take_park(Point, Name) ->
         Waiter ->
             persistent_term:erase({?MODULE, park, Point, Name}),
             Waiter ! {parked, Name, self()},
+            %% sleep: bounded, so a case that fails before its release does not leave a
+            %% class process parked for the teardown to wait on.
             receive
                 {release, Name} -> ok
+            after 10000 -> ok
             end
     end.
 

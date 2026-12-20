@@ -105,6 +105,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-6484: whether readers by name see the class (a first start acknowledged).
     is_acknowledged/1,
     is_hidden/1,
+    acknowledged_owner/1,
     acknowledge/2,
     classes_backing_module/1,
     owners/0,
@@ -850,6 +851,21 @@ is_acknowledged(Name) ->
     field(Name, #class_metadata.acknowledged) =:= true.
 
 -doc """
+The owner of `Name`'s row when the row is acknowledged (BT-6512): the class that holds the
+name for readers (`beamtalk_class_registry:current_name/1`). `not_found` for a name with no
+row and for a first start that is not yet acknowledged. One read of the row, so the owner and
+the mark are the same row's.
+""".
+-spec acknowledged_owner(class_name()) -> {ok, pid()} | not_found.
+acknowledged_owner(Name) ->
+    case row(Name) of
+        {ok, #class_metadata{owner = Owner, acknowledged = true}} when is_pid(Owner) ->
+            {ok, Owner};
+        _ ->
+            not_found
+    end.
+
+-doc """
 Whether `Name` has a row that readers by name must not see yet: a first start whose
 `start/2` has not returned (BT-6496). `false` for a name with no row, which a chain walk
 already treats as missing in its own way, and for an acknowledged class.
@@ -889,10 +905,6 @@ acknowledge(Name, Owner) when is_pid(Owner) ->
         0 ->
             unchanged;
         _ ->
-            %% BT-6512: the class holds its name for every reader from here, so a rename
-            %% record leading away from the name is history (`record_class_pid/2` left it
-            %% for the first start).
-            ok = beamtalk_class_registry:forget_rename_from(Name),
             %% Visibility is a fact the derived cache and the static call keys are
             %% built from (the chain walks skip an unacknowledged class), so the flip
             %% invalidates like any row write.

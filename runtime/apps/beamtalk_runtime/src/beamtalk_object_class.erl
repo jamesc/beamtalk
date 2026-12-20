@@ -254,12 +254,26 @@ do_start(ClassName, ClassInfo, Cleanup) ->
 %% `beamtalk_class_monitor:unwatch/1`.
 -spec acknowledge_first_start(boolean(), class_name(), pid()) -> ok.
 acknowledge_first_start(true, ClassName, Pid) ->
-    case beamtalk_class_metadata:acknowledge(ClassName, Pid) of
+    case acknowledge(ClassName, Pid) of
         acknowledged -> announce_loaded(ClassName);
         unchanged -> await_continue(Pid)
     end;
 acknowledge_first_start(false, _ClassName, _Pid) ->
     ok.
+
+%% The acknowledgement of a first start (BT-6484), by its starter or by the class itself.
+%% The one call that flips the mark also drops the rename record that leads away from the
+%% name (BT-6512): the class holds the name for every reader from here, and
+%% `beamtalk_class_registry:record_class_pid/2` left the record while it held it for none.
+-spec acknowledge(class_name(), pid()) -> acknowledged | unchanged.
+acknowledge(ClassName, Owner) ->
+    case beamtalk_class_metadata:acknowledge(ClassName, Owner) of
+        acknowledged ->
+            ok = beamtalk_class_registry:forget_rename_from(ClassName, Owner),
+            acknowledged;
+        unchanged ->
+            unchanged
+    end.
 
 %% Any call is answered only after `handle_continue/2` has returned. A class that died
 %% meanwhile is the monitor's to handle, as for any watched class.
@@ -966,7 +980,7 @@ init_done(false, #class_state{name = ClassName} = State) ->
 %% When the starter set the mark, it watches the class itself. `watch/2` is idempotent
 %% per pid, and the starter waits for this continue (`acknowledge_first_start/3`).
 handle_continue(acknowledge_first_start, #class_state{name = ClassName} = State) ->
-    case beamtalk_class_metadata:acknowledge(ClassName, self()) of
+    case acknowledge(ClassName, self()) of
         acknowledged ->
             announce_loaded(ClassName),
             ok = beamtalk_class_monitor:watch(ClassName, self());
