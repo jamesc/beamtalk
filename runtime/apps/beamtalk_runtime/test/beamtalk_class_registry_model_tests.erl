@@ -1122,19 +1122,31 @@ with_rename_after_resolve(Resolved, Moved, Read) ->
 %% Run `Read` in this process with a rename of `Resolved` to `Moved` made inside its first call
 %% of `Mod:Fun(Resolved)` (an arity-1 function the read calls by name), made once.
 with_rename_inside(Mod, Fun, Resolved, Moved, Read) ->
+    with_rename_inside(before_call, Mod, Fun, Resolved, Moved, Read).
+
+%% `with_rename_inside/5`, with the rename made `before_call` (the call answers after the
+%% rename) or `after_call` (the call answers before the rename, and the rename finishes before
+%% the read goes on).
+with_rename_inside(When, Mod, Fun, Resolved, Moved, Read) ->
     Reader = self(),
     Armed = atomics:new(1, []),
     ok = meck:new(Mod, [passthrough, no_link]),
     try
         ok = meck:expect(Mod, Fun, fun(Name) ->
-            case
+            Arm =
                 Name =:= Resolved andalso self() =:= Reader andalso
-                    atomics:compare_exchange(Armed, 1, 0, 1) =:= ok
-            of
-                true -> {ok, _} = beamtalk_object_class:rename(Resolved, Moved);
+                    atomics:compare_exchange(Armed, 1, 0, 1) =:= ok,
+            Rename = fun() -> {ok, _} = beamtalk_object_class:rename(Resolved, Moved) end,
+            case Arm andalso When =:= before_call of
+                true -> Rename();
                 false -> ok
             end,
-            meck:passthrough([Name])
+            Answer = meck:passthrough([Name]),
+            case Arm andalso When =:= after_call of
+                true -> Rename();
+                false -> ok
+            end,
+            Answer
         end),
         Answer = Read(),
         ?assertEqual(1, atomics:get(Armed, 1)),
@@ -1308,20 +1320,7 @@ held_reads_during_an_in_flight_rename_test_() ->
 %% at `C`: no inherited fields, selectors or superclasses.
 walks_follow_a_rename_of_an_ancestor_test_() ->
     down_case(fun() ->
-        {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
-            superclass => none,
-            fields => [z],
-            instance_methods => #{gamma => #{arity => 0}},
-            class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
-        }),
-        {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
-            superclass => 'BT0162RegE',
-            fields => [x, y],
-            instance_methods => #{alpha => #{arity => 0}}
-        }),
-        Held = resolve('BT0162RegC'),
-        ?assertNotEqual(undefined, Held),
-        Meta = beamtalk_class_object:new_meta('BT0162RegC', beamtalk_class_object:pid(Held)),
+        {Held, Meta} = define_ancestor_walks_classes(),
         Before = ancestor_walks(Held, Meta),
         ?assertEqual(ancestor_walks_answer('BT0162RegE'), Before),
         Test = self(),
@@ -1373,32 +1372,80 @@ walks_follow_a_rename_of_an_ancestor_test_() ->
         )
     end).
 
+%% BT-6533, from review: the walk has resolved the ancestor `E` (its process) and a rename of
+%% `E` to `D` then runs to the end, dropping `E`'s row, before the walk reads the level. The
+%% rename is made inside the walk's `ensure_available_for_row/1` of `E`, after it has answered.
+%% A level read by the name the walk resolved finds no row there, and `allMethods` answered
+%% `C`'s selectors without `E`'s. Each read answers the full chain, still under `E` (the name
+%% the walk resolved). The class is renamed back to `E` after each read.
+walks_follow_a_rename_of_an_ancestor_after_its_resolve_test_() ->
+    down_case(fun() ->
+        {Held, Meta} = define_ancestor_walks_classes(),
+        Expected = ancestor_walks_answer('BT0162RegE'),
+        Answers = lists:map(
+            fun({Title, Read}) ->
+                Answer = with_rename_inside(
+                    after_call,
+                    beamtalk_class_registry,
+                    ensure_available_for_row,
+                    'BT0162RegE',
+                    'BT0162RegD',
+                    fun() -> held_read(Read) end
+                ),
+                {ok, _} = beamtalk_object_class:rename('BT0162RegD', 'BT0162RegE'),
+                {Title, Answer}
+            end,
+            ancestor_reads(Held, Meta)
+        ),
+        ?assertEqual(Expected, Answers)
+    end).
+
+%% The classes the ancestor walk cases read (BT-6533): `E` (field `z`, instance method `gamma`,
+%% class method `make`) and its subclass `C` (fields `x`, `y`, method `alpha`), and the held
+%% class and metaclass objects of `C`.
+define_ancestor_walks_classes() ->
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
+        superclass => none,
+        fields => [z],
+        instance_methods => #{gamma => #{arity => 0}},
+        class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
+    }),
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
+        superclass => 'BT0162RegE',
+        fields => [x, y],
+        instance_methods => #{alpha => #{arity => 0}}
+    }),
+    Held = resolve('BT0162RegC'),
+    ?assertNotEqual(undefined, Held),
+    {Held, beamtalk_class_object:new_meta('BT0162RegC', beamtalk_class_object:pid(Held))}.
+
 %% The walking reads of `walks_follow_a_rename_of_an_ancestor_test_/0`, each through the held
 %% class object of `C` (or its metaclass object), and `respondsTo:`'s walk by name.
 ancestor_walks(Held, Meta) ->
+    [{Title, held_read(Read)} || {Title, Read} <- ancestor_reads(Held, Meta)].
+
+%% `{Title, Read}` for each read `ancestor_walks/2` runs.
+ancestor_reads(Held, Meta) ->
     [
-        {Title, held_read(Read)}
-     || {Title, Read} <- [
-            {"allFieldNames", fun() -> beamtalk_behaviour_intrinsics:classAllFieldNames(Held) end},
-            {"allFieldKinds", fun() -> beamtalk_behaviour_intrinsics:classAllFieldKinds(Held) end},
-            {"allMethods", fun() ->
-                lists:usort(beamtalk_behaviour_intrinsics:classMethods(Held))
-            end},
-            {"metaclass allMethods", fun() ->
-                lists:usort(beamtalk_behaviour_intrinsics:metaclassClassMethods(Meta))
-            end},
-            {"allSuperclasses", fun() ->
-                class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Held))
-            end},
-            {"metaclass allSuperclasses", fun() ->
-                lists:sublist(
-                    class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta)), 1
-                )
-            end},
-            {"respondsTo: an inherited selector", fun() ->
-                beamtalk_behaviour_intrinsics:classCanUnderstandFromName('BT0162RegC', gamma)
-            end}
-        ]
+        {"allFieldNames", fun() -> beamtalk_behaviour_intrinsics:classAllFieldNames(Held) end},
+        {"allFieldKinds", fun() -> beamtalk_behaviour_intrinsics:classAllFieldKinds(Held) end},
+        {"allMethods", fun() ->
+            lists:usort(beamtalk_behaviour_intrinsics:classMethods(Held))
+        end},
+        {"metaclass allMethods", fun() ->
+            lists:usort(beamtalk_behaviour_intrinsics:metaclassClassMethods(Meta))
+        end},
+        {"allSuperclasses", fun() ->
+            class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Held))
+        end},
+        {"metaclass allSuperclasses", fun() ->
+            lists:sublist(
+                class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta)), 1
+            )
+        end},
+        {"respondsTo: an inherited selector", fun() ->
+            beamtalk_behaviour_intrinsics:classCanUnderstandFromName('BT0162RegC', gamma)
+        end}
     ].
 
 %% What `ancestor_walks/2` answers when the superclass of `C` is named `Super`.

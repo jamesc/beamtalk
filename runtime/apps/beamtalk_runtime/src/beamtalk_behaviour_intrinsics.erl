@@ -643,7 +643,7 @@ contribute no entries at their level (same `not_available` degrade as
 """.
 -spec classAllFieldTypesByName(atom()) -> #{atom() => atom()}.
 classAllFieldTypesByName(ClassName) ->
-    walk_hierarchy(ClassName, collect_meta_map(field_types, fun(_Pid) -> #{} end), #{}).
+    flattened_meta_map(ClassName, field_types, fun(_Pid) -> #{} end).
 
 -doc """
 Return the flattened field name → has-default boolean map, including
@@ -658,7 +658,7 @@ still absent after the chain) from "declared with a default" (falls back to
 """.
 -spec classAllFieldHasDefaultByName(atom()) -> #{atom() => boolean()}.
 classAllFieldHasDefaultByName(ClassName) ->
-    walk_hierarchy(ClassName, collect_meta_map(field_has_default, fun(_Pid) -> #{} end), #{}).
+    flattened_meta_map(ClassName, field_has_default, fun(_Pid) -> #{} end).
 
 -doc """
 Return the field name -> kind (`'eager'` | `'late'`) map declared in this
@@ -737,7 +737,7 @@ A dynamic level with no `__beamtalk_meta/0` (ClassBuilder-built) contributes
 """.
 -spec classAllFieldKindsByName(atom()) -> #{atom() => eager | late}.
 classAllFieldKindsByName(ClassName) ->
-    walk_hierarchy(ClassName, collect_meta_map(field_kinds, fun eager_field_kinds/1), #{}).
+    flattened_meta_map(ClassName, field_kinds, fun eager_field_kinds/1).
 
 -doc """
 Test whether the selector is defined locally in this class.
@@ -2281,11 +2281,7 @@ all_named_selectors(Kind, ClassName) ->
             Acc = walk_superclasses(
                 ClassName,
                 fun(CN, _CPid, A) ->
-                    {cont,
-                        ordsets:union(
-                            A,
-                            ordsets:from_list(beamtalk_object_class_read:named_selectors(Kind, CN))
-                        )}
+                    {cont, ordsets:union(A, ordsets:from_list(ancestor_selectors(Kind, CN)))}
                 end,
                 OwnSet
             ),
@@ -2297,6 +2293,25 @@ all_named_selectors(Kind, ClassName) ->
             case row_selectors_or_gone(Kind, ClassName, Gen) of
                 {ok, _} -> {ok, ordsets:to_list(Acc)};
                 gone -> gone
+            end
+    end.
+
+%% The selectors of the ancestor the walk visits under `ClassName`, read by name (BT-6533). A
+%% rename of the ancestor can finish between the walk's resolve and this read and drop the
+%% row under `ClassName`; the read then follows the rename record to the class's new name
+%% (`beamtalk_class_registry:current_name/1`), as the walk step does, rather than answer `[]`
+%% for a level that is still there. A name no class holds answers `[]`.
+-spec ancestor_selectors(instance_selectors | class_selectors, atom()) -> [atom()].
+ancestor_selectors(Kind, ClassName) ->
+    case beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName) of
+        {ok, Selectors} ->
+            Selectors;
+        not_found ->
+            case beamtalk_class_registry:current_name(ClassName) of
+                {ok, Renamed} when Renamed =/= ClassName ->
+                    beamtalk_object_class_read:named_selectors(Kind, Renamed);
+                _ ->
+                    []
             end
     end.
 
@@ -2314,6 +2329,25 @@ atom `none`. Callers must normalize both to Beamtalk `nil`.
 -spec meta_for_module(atom()) -> {ok, map()} | not_available.
 meta_for_module(Module) ->
     beamtalk_class_metadata:read_meta(Module).
+
+%% A flattened per-field map of the class named `ClassName` and its ancestors, for the
+%% `classAllField*ByName/1` readers (`collect_meta_map/2`, walked by `walk_hierarchy/3`).
+%% These answer for printing (`beamtalk_object_printer`), reflective field reads
+%% (`beamtalk_reflection`) and shape migration, which degrade for a class they cannot read
+%% rather than fail: a class that is down (restart limit spent, BT-6490) answers `#{}`
+%% here, where the walk raises the restart-limit error. A class nobody holds, or a first
+%% start not yet acknowledged (BT-6484), answers `#{}` as well. A killed class on the chain
+%% is restarted by the walk, as every walk does.
+-spec flattened_meta_map(atom(), atom(), fun((pid()) -> map())) -> map().
+flattened_meta_map(ClassName, Key, Fallback) ->
+    case
+        beamtalk_class_restart_limit:catch_down(fun() ->
+            walk_hierarchy(ClassName, collect_meta_map(Key, Fallback), #{})
+        end)
+    of
+        {ok, Map} -> Map;
+        {down, _Error} -> #{}
+    end.
 
 %% One level of a flattened per-field map walk (`field_types`, `field_has_default`,
 %% `field_kinds`): the level's own map from its `__beamtalk_meta/0` (`Fallback(ClassPid)` for
