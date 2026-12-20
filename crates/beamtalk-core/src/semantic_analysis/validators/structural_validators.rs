@@ -212,7 +212,8 @@ fn is_resolver_known_type_name(name: &str) -> bool {
 /// close (ADR 0108's `unknown type RestartStrateg (did you mean
 /// RestartStrategy?)` is the alias case of the same check).
 ///
-/// Every annotation position is walked: state, method parameters and returns
+/// Every annotation position is walked: superclass and `uses:` type
+/// arguments, state, method parameters and returns
 /// (instance, class-side, standalone and protocol-provided methods, and
 /// protocol signatures), block parameters and typed locals (`x :: T := …`)
 /// anywhere in a body, and every nested position (`List(Nope)`,
@@ -245,6 +246,14 @@ pub(crate) fn check_unresolved_type_annotations(
             .iter()
             .map(|tp| tp.name.name.clone())
             .collect();
+        // `Collection(Strng) subclass: Foo` and `uses: Enumerable(Wrkr)`.
+        for ann in class
+            .superclass_type_args
+            .iter()
+            .chain(class.uses.iter().flat_map(|u| u.type_args.iter()))
+        {
+            checker.check_annotation(ann);
+        }
         for state in &class.state {
             if let Some(ann) = &state.type_annotation {
                 checker.check_annotation(ann);
@@ -1020,10 +1029,12 @@ mod tests {
                       c: x :: Tuple(Integer, Ccc) => x\n  \
                       d: x :: Block(Ddd, Integer) => x\n  \
                       e: x :: Eee(Integer) => x\n  \
-                      f: x :: Fff class => x\n";
+                      f: x :: Fff class => x\n\
+                      Protocol define: Bag(E)\n  size -> Integer\n\
+                      List(Ggg) subclass: Wrapped\n  uses: Bag(Hhh)\n  size -> Integer => 0\n";
         assert_eq!(
             unknown_type_messages(source),
-            ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff"]
+            ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff", "Ggg", "Hhh"]
                 .iter()
                 .map(|n| format!("unknown type `{n}`"))
                 .collect::<Vec<_>>()

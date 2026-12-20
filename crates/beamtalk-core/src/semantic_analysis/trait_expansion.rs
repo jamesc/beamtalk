@@ -1266,8 +1266,8 @@ fn substitute_provision(
 /// names in a provision resolve in the protocol's package" name-resolution
 /// work this issue's AC also needs a body walk for.
 ///
-/// `Assignment.type_annotation` is the only place a body can carry a
-/// substitutable `TypeAnnotation` — codegen itself ignores the field
+/// `Assignment.type_annotation` and a block parameter's annotation are the
+/// places a body can carry a substitutable `TypeAnnotation` — codegen itself ignores the field
 /// entirely (erased at compile time, see the field's own doc), so this is
 /// a type-checking-correctness fix only, with no codegen-visible effect.
 fn substitute_body_type_annotations(
@@ -1276,14 +1276,23 @@ fn substitute_body_type_annotations(
 ) -> Vec<ExpressionStatement> {
     let mut body = body.to_vec();
     for stmt in &mut body {
-        walk_expression_mut(&mut stmt.expression, &mut |expr| {
-            if let Expression::Assignment {
+        walk_expression_mut(&mut stmt.expression, &mut |expr| match expr {
+            Expression::Assignment {
                 type_annotation: Some(ty),
                 ..
-            } = expr
-            {
-                *ty = substitute(ty);
+            } => *ty = substitute(ty),
+            // A block parameter's annotation (`[:x :: E | …]`) names the
+            // protocol's parameters exactly as a typed local does (BT-6523).
+            Expression::Block(block) => {
+                for ty in block
+                    .parameters
+                    .iter_mut()
+                    .filter_map(|p| p.type_annotation.as_mut())
+                {
+                    *ty = substitute(ty);
+                }
             }
+            _ => {}
         });
     }
     body
