@@ -998,6 +998,56 @@ held_reads_agree_during_a_removal_test_() ->
         )
     end).
 
+%% BT-6517: the class side and the instance side of one held class object agree while a
+%% removal is in flight, also when the class side has no selectors. The class has instance
+%% methods and no class-side methods, so its class-side row is empty. The remover holds its
+%% mark; until the removal drops the row, both sides answer the class, and after it both
+%% answer `class_not_found`. The empty class side used to answer `class_not_found` from the
+%% mark while the instance side still answered the class.
+held_class_side_and_instance_side_agree_during_a_removal_test_() ->
+    down_case(fun() ->
+        {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
+            superclass => none, instance_methods => #{alpha => #{arity => 0}}
+        }),
+        Held = resolve('BT0162RegC'),
+        ?assertNotEqual(undefined, Held),
+        Meta = beamtalk_class_object:new_meta('BT0162RegC', beamtalk_class_object:pid(Held)),
+        Reads = fun() ->
+            [
+                class_local_methods(Meta),
+                class_methods(Meta),
+                class_includes(Meta, alpha),
+                class_local_methods(Held),
+                class_includes(Held, alpha)
+            ]
+        end,
+        ?assertEqual([{ok, []}, {ok, []}, {ok, false}, {ok, [alpha]}, {ok, true}], Reads()),
+        Parent = self(),
+        Remover = spawn_link(fun() ->
+            ok = beamtalk_class_removal:mark('BT0162RegC'),
+            Parent ! {marked, self()},
+            %% sleep: bounded, under EUnit's 5 s case timeout, so a failed case still ends.
+            receive
+                go -> ok
+            after 4000 -> ok
+            end,
+            Parent ! {removed, self(), remove('BT0162RegC')}
+        end),
+        receive
+            {marked, Remover} -> ok
+        after 4000 -> error(not_marked)
+        end,
+        During =
+            try
+                Reads()
+            after
+                Remover ! go
+            end,
+        ?assertEqual([{ok, []}, {ok, []}, {ok, false}, {ok, [alpha]}, {ok, true}], During),
+        ?assertEqual(ok, await_answer(removed, Remover)),
+        ?assertEqual(lists:duplicate(5, class_not_found), Reads())
+    end).
+
 %% A first start killed before its acknowledgement has had no effect (BT-6438), on the rename
 %% records too: a class object held under the name still follows the rename. Its `init/1`
 %% used to delete the record, so the object answered `class_not_found` (the same fix as
