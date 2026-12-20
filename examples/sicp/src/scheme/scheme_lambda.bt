@@ -3,6 +3,10 @@
 
 /// SchemeLambda — a user-defined Scheme procedure (closure).
 ///
+/// A procedure lives in the session's heap; Scheme values hold a
+/// `SchemeRef` to it, so two procedures are `eq?` only if they are the same
+/// one.
+///
 /// Captures the parameter names, the body (one or more unevaluated expressions, evaluated in order)
 /// and the scope it was made in. `rest` names the parameter that collects any further arguments as
 /// a list, for `(lambda (a . more) …)` and `(lambda args …)`; it is nil when the procedure takes a
@@ -14,7 +18,7 @@
 /// ```beamtalk
 /// env := SchemeEval defaultEnv
 /// lam := SchemeEval eval: (SchemeReader read: "(lambda (x) (* x x))") in: env
-/// lam params   // => #("x")
+/// lam deref params   // => #("x")
 /// ```
 typed Value subclass: SchemeLambda
   field: params :: List(String)

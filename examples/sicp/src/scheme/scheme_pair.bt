@@ -1,13 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// SchemePair — a pair whose `cdr` is not a list: `(cons 1 2)`, printed
-/// `(1 . 2)`, and the pairs of a stream, whose `cdr` is a promise.
+/// SchemePair — a pair: its `car` and its `cdr`.
 ///
-/// A pair whose `cdr` is a list is just that list with one more element, a
-/// BEAM list, so `(cons 1 '(2 3))` is `#(1, 2, 3)`. Only the other pairs need
-/// this class. The reader makes one for a dotted list, `(a b . c)`, which is
-/// how a procedure takes a rest parameter.
+/// It plays two parts. A pair made at run time (`cons`, `list`, `map`, …)
+/// lives in the session's heap and Scheme holds a `SchemeRef` to it, so
+/// `set-car!` and `set-cdr!` can replace it with a changed copy that every
+/// holder sees. A literal pair, a dotted list the reader reads such as
+/// `'(a . b)`, is a plain immutable value. Literal lists are BEAM lists.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -18,7 +18,9 @@ typed Value subclass: SchemePair
   field: car :: SchemeValue
   field: cdr :: SchemeValue
 
-  /// `(cons x y)`: a list when `y` is a list, else a pair.
+  /// A literal pair: a list when `y` is a list, else a pair. The reader
+  /// builds quoted data this way; a pair made at run time comes from
+  /// `SchemeEnv cons:onto:` instead.
   ///
   /// ## Examples
   /// ```beamtalk

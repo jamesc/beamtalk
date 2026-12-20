@@ -5,12 +5,11 @@
 /// `define`s.
 ///
 /// Frames are immutable values, so a variable that can change lives in a
-/// cell instead: an id into the table its session's global `SchemeEnv`
-/// keeps. Every frame and closure that holds the cell sees the same value.
-/// Nothing else in a frame needs a cell, so most variables stay plain values.
-///
-/// A cell made for an internal `define` starts out unassigned (`#unassigned`)
-/// until the `define` runs.
+/// cell instead: a `SchemeBox` in the session's heap (see `SchemeEnv`).
+/// Every frame and closure that holds the cell sees the same value.
+/// Nothing else in a frame needs a cell, so most variables stay plain
+/// values. A cell is distinct from a `SchemeRef`, so a frame can tell a
+/// mutable variable from a variable whose value is a ref.
 ///
 /// ## Examples
 /// ```beamtalk

@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemeBox — what a `SchemeCell` holds in the heap: the current value of
+/// a mutable variable, or `#unassigned` before an internal `define` runs.
+typed Value subclass: SchemeBox
+  field: value :: SchemeValue | Symbol

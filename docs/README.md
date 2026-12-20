@@ -76,6 +76,7 @@ Simple programs demonstrating language features:
 
 - [hello.bt](../examples/getting-started/src/hello.bt) — Simple class with a greeting method
 - [counter.bt](../examples/getting-started/src/counter.bt) — Actor with state
+- [sicp](../examples/sicp/README.md) — A Scheme interpreter that runs the code of *Structure and Interpretation of Computer Programs* unmodified, chapter 5's evaluators and compiler included
 
 Use the REPL to load examples:
 
