@@ -150,16 +150,20 @@ This is the contractiveness condition of equi-recursive type systems. It guarant
 until a constructor appears takes at most as many steps as there are aliases in its component.
 
 **3b. Recursion is regular.** Inside a recursive component, every reference to an alias of the same component must
-pass only the referring alias's own parameters, written bare:
+give that alias its full number of arguments, and each argument must be one of the referring alias's own
+parameters, written bare (a parameter name, not a type built from one). The arguments may come in any order, and a
+parameter may be repeated. This is the exact rule the phase-3 check implements:
 
 ```beamtalk
 type Tree(T) = T | List(Tree(T))                    // fine
-type Swap(A, B) = Tuple(A, B) | List(Swap(B, A))    // fine: still only A and B
+type Swap(A, B) = Tuple(A, B) | List(Swap(B, A))    // fine: reordered, still only A and B
+type Same(A, B) = Tuple(A, B) | List(Same(A, A))    // fine: repeated, still only A and B
 type Nest(T) = T | Nest(List(T))                    // error: argument grows
 type Tree2(T) = T | List(Tree2)                     // error: write Tree2(T)
 ```
 
-Any use from outside, `Tree(Integer)`, then reaches only finitely many distinct references, so every rule that
+Any use from outside, `Tree(Integer)`, then reaches only finitely many distinct references (every argument of
+every one of them is one of the outside arguments), so every rule that
 records "already visited" pairs (§4) terminates. Non-regular ("nested") recursion would need polymorphic recursion;
 the motivating cases do not need it.
 
@@ -354,10 +358,11 @@ type Bc = Option(Ab)
 //    (`Option` is an alias, so it does not guard)
 
 type Nest(T) = T | Nest(List(T))
-// ⛔ Error: recursive reference `Nest(List(T))` must pass the parameters of `Nest` unchanged: `Nest(T)`
+// ⛔ Error: recursive reference `Nest(List(T))`: each argument must be a parameter of `Nest`, written bare
+//    (`List(T)` is not); for example `Nest(T)`
 
 type Tree2(T) = T | List(Tree2)
-// ⛔ Error: recursive reference `Tree2` must pass the parameters of `Tree2` unchanged: `Tree2(T)`
+// ⛔ Error: recursive reference `Tree2` needs 1 argument, a parameter of `Tree2` written bare: `Tree2(T)`
 
 type NotList = Object \ List(NotList)
 // ⛔ Error: a recursive alias cannot appear on the right of `\` (in `NotList`)
@@ -537,7 +542,7 @@ To be broken into an epic with `/plan-adr` once accepted. Each phase reports its
 | 7 | Hot reload: reference-closure dependency edges, §3 on redefinition, arity re-checks of dependents. | `alias_registry.rs`, runtime re-check trigger | M |
 | 8 | Tooling: hover, `:help`/`Beamtalk help:`, REPL echo (after confirmation), LSP definition/references/completion/semantic tokens, `browse-type-aliases` fields, VS Code sidebar, `surface-parity.md`. | language service, REPL, MCP | M |
 | 9 | Docs (`beamtalk-language-features.md` § Named Type Aliases, `beamtalk-syntax-rationale.md`), recursive `JsonValue` in the stdlib, SICP follow-through. | docs, stdlib, examples | M |
-| 10 | Proof over a generated corpus: a property test generates random alias graphs (guarded and not, regular and not, with parameters) and checks that the §3 checks accept exactly the guarded regular ones and that `head_normal`, `assignable`, display, sendability and the leakage walk terminate on all accepted ones. E2E btscript for the REPL and specs. | tests | M |
+| 10 | Proof over a generated corpus: a property test generates random alias graphs (guarded and not, regular and not, with parameters) and checks that the §3 checks accept exactly the graphs that are guarded (3a) and regular as §3b defines it (bare parameters, any order, repeats allowed) and that `head_normal`, `assignable`, display, sendability and the leakage walk terminate on all accepted ones. E2E btscript for the REPL and specs. | tests | M |
 
 Phases 1–2 deliver parametric aliases on their own. Phases 3–5 deliver recursion. No phase needs a runtime change.
 
