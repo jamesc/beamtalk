@@ -337,6 +337,7 @@ version = "0.10.0"
 dependencies = [
  "dirs",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
