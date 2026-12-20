@@ -59,7 +59,7 @@ pub(crate) use class_index::{
 };
 pub(crate) use environment::{
     BuildEnvironment, DependencyContext, lock_check_build, package_identity,
-    resolve_and_validate_dependencies, setup_build_environment,
+    resolve_and_validate_dependencies, setup_build_environment, setup_check_environment,
 };
 pub(crate) use native::{
     Rebar3Result, collect_rebar3_ebin_paths, compile_native_sources, compile_own_native_for_check,
