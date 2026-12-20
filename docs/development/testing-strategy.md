@@ -954,7 +954,7 @@ the four kinds:
 
 A counterexample that does not replay (0 of 200) is kept on an issue labelled as a model flake. Three
 unclassified flakes on one property stop that property's nightly run until one is classified.
-The replay tooling (`beamtalk_test_model:replay/3`, `just test-models-replay`) is not built yet; it
+The replay tooling (`beamtalk_test_model:replay/3` and a replay recipe) is not built yet; it
 arrives with the first nightly counterexample that needs it.
 
 **A counterexample becomes an example test before its fix merges** (decision 5). A sequential one is
