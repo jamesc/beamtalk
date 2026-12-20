@@ -355,6 +355,7 @@ real_time_test_() ->
         end,
         fun ?REG:teardown/1, [
             fun stale_read_passes_plain_proper_and_fails_real_time/0,
+            fun equal_timestamps_keep_the_order/0,
             fun fresh_read_passes_both/0,
             fun real_time_search_on_hand_made_histories/0,
             fun real_time_is_opt_in/0,
@@ -385,10 +386,35 @@ stale_read_passes_plain_proper_and_fails_real_time() ->
     {Timed, #{timing := Timing}} =
         beamtalk_test_model:run_parallel(?REG, Case, #{real_time => true}),
     ?assertEqual(no_real_time_order, Timed),
-    %% The write returned before the read was called: that order is in the record.
+    %% The write returned before the read was called: the stamps may tie on a coarse clock
+    %% (Windows), so they can only be ordered `=<`; the strict order is the sequence number.
     {1, 1, _, WriteReturn} = lists:keyfind(1, 1, Timing),
     {3, 2, ReadCall, _} = lists:keyfind(3, 1, Timing),
-    ?assert(WriteReturn < ReadCall).
+    ?assert(WriteReturn =< ReadCall).
+
+%% A coarse clock (Windows) gives the write's return and the read's call the same
+%% nanosecond stamp. The order is in the sequence numbers, so the stale read is still
+%% rejected, and the same history with overlapping sequence numbers stays linearizable
+%% (BT-6504).
+equal_timestamps_keep_the_order() ->
+    W = {set, {var, 1}, {call, ?REG, write, [1]}},
+    A = {set, {var, 2}, {call, ?REG, await, [1]}},
+    R = {set, {var, 3}, {call, ?REG, read, []}},
+    Same = 1000,
+    History = fun(ReadCallSeq) ->
+        [
+            [{W, ok, Same, Same, 1, 2}],
+            [{A, ok, Same, Same, 3, 4}, {R, 0, Same, Same, ReadCallSeq, 7}]
+        ]
+    end,
+    {After, _} = beamtalk_test_model:judge(?REG, 0, [], History(5)),
+    ?assertEqual(no_real_time_order, After),
+    %% The read was called before the write returned: the stale 0 is a valid order.
+    {Overlap, _} = beamtalk_test_model:judge(?REG, 0, [], [
+        [{W, ok, Same, Same, 1, 6}],
+        [{A, ok, Same, Same, 3, 4}, {R, 0, Same, Same, 5, 7}]
+    ]),
+    ?assertEqual(ok, Overlap).
 
 fresh_read_passes_both() ->
     Case = stale_then_write_case(),
