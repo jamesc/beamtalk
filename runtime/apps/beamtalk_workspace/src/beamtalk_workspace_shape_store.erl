@@ -80,8 +80,8 @@ module. The ancestor walk reads `beamtalk_class_metadata` only (module +
 superclass, both ETS-resident) — deliberately **not**
 `beamtalk_behaviour_intrinsics:classAllFieldTypesByName/1`, which walks the
 *live* chain (`walk_hierarchy/3`: each ancestor is resolved to a class process,
-restarted if killed, and followed through a rename, BT-6533); this store's own contract (mirrored from `prime/1`'s "seed once"
-degrade) only ever required a class to be *registered* in
+restarted if killed, and followed through a rename, BT-6533); this store's own
+contract (mirrored from `prime/1`'s "seed once" degrade) only ever required a class to be *registered* in
 `beamtalk_class_metadata`, never a live process, and this module's tests
 build fixtures that way. Both walks share `beamtalk_hierarchy:walk_ancestors/3`
 (the one depth-guarded ancestor-walk primitive every hierarchy walker in this

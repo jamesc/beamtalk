@@ -1596,8 +1596,9 @@ held_reads_of_class_facts_follow_a_rename_after_the_resolve_test_() ->
                 try
                     ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
                     %% The answer inside the rename is the answer of a read that began after
-                    %% it (`After`), whatever that is: a rename moves the class's own row, not
-                    %% the rows that name it (the superclass of `F`, the `uses:` list).
+                    %% it (`After`), and that is the class's own answer: a rename moves the
+                    %% rows that name the class too, the superclass of `F` and the `uses:`
+                    %% list (BT-6544).
                     lists:foreach(
                         fun({Resolved, Moved}) ->
                             %% The conformance cache is flushed before each read: a cached
@@ -1608,6 +1609,9 @@ held_reads_of_class_facts_follow_a_rename_after_the_resolve_test_() ->
                             end,
                             Inside = rename_inside(Where, Resolved, Moved, Fresh),
                             After = Fresh(),
+                            ?assertEqual(
+                                {Resolved, Moved, {ok, Expected}}, {Resolved, Moved, After}
+                            ),
                             ?assertEqual({Resolved, Moved, After}, {Resolved, Moved, Inside})
                         end,
                         [{'BT0162RegE', 'BT0162RegD'}, {'BT0162RegD', 'BT0162RegE'}]
