@@ -377,8 +377,8 @@ TestCase subclass: SchemeTest
       assert: (self errorFrom: "((lambda (a b . more) a) 1)")
       equals: "Arity mismatch: expected at least 2, got 1"
 
-  testBadParameters =>
-    self assert: (self errorFrom: "(lambda (1) 1)") equals: "Bad syntax: (lambda (1) 1)"
+  testBadDottedParameters =>
+    self assert: (self errorFrom: "(lambda (a . 1) a)") equals: "Bad syntax: (lambda (a . 1) a)"
 
   testAllCxrs =>
     self assert: (self eval: "(caadr '(1 (2 3)))") equals: 2
