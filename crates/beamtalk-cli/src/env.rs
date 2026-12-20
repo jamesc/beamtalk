@@ -29,6 +29,8 @@
 //! | `BEAMTALK_PROPERTY_SEED` | base seed of the property tests, `N` or `random` (ADR 0163) | `--property-seed` flag, then this, then `0` |
 //! | `BEAMTALK_PROPERTY_CASES` | case count that overrides every property's own (ADR 0163) | `--property-cases` flag, then this |
 //! | `RUST_LOG` | enable tracing | over `-v` |
+//! | `BEAMTALK_SSH_COMMAND` | the local `ssh` program for an `ssh://` address, split into words (ADR 0165) | over `ssh` on `PATH`; read by `beamtalk_process::ssh` |
+//! | `BEAMTALK_REMOTE_COMMAND` | the remote `beamtalk` for an `ssh://` address (ADR 0165) | `--remote-command`, then this, then `beamtalk`; read by `beamtalk_process::ssh` |
 //! | `ERL_EPMD_ADDRESS`, `ERL_EPMD_PORT` | epmd bind address / port | read by `beamtalk_process::erl` |
 //! | `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`/`TEMP`/`TMP` | forwarded to a detached node | `beamtalk_process::erl` |
 //!

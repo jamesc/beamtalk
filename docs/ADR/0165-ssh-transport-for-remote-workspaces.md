@@ -91,7 +91,7 @@ An agent's `.mcp.json` names the remote server the same way:
 
 ### 2. What runs
 
-The local `beamtalk` (or `beamtalk-mcp`) parses the address, runs one `ssh` child with inherited stdin, stdout and stderr, waits for it, and exits with its status, on every platform. It does not `exec`, so that it can add a hint after ssh exits with 127 or 255; ssh's own message has already gone to stderr and is neither captured nor repeated. While it waits, the parent ignores `SIGINT`, so Ctrl-C reaches only ssh *(to confirm in phase 3, with the code)*. `beamtalk-mcp` disinherits its startup handles first thing (`main.rs:82`, BT-5376), so its `--remote` branch hands stdio to ssh explicitly.
+The local `beamtalk` (or `beamtalk-mcp`) parses the address, runs one `ssh` child with inherited stdin, stdout and stderr, waits for it, and exits with its status, on every platform. It does not `exec`, so that it can add a hint after ssh exits with 127 or 255; ssh's own message has already gone to stderr and is neither captured nor repeated. While it waits, the parent catches `SIGINT` (console Ctrl-C on Windows) and only records it, so Ctrl-C ends or reaches ssh and the parent stays to exit with ssh's status; a caught signal, unlike an ignored one, is not inherited by the ssh child *(confirmed in phase 3 on Linux, [evidence](0165-ssh-wire-check-evidence.md#6-phase-3-ctrl-c-while-the-parent-waits); the Windows child is [still to run](0165-ssh-wire-check-evidence.md#7-phase-3-the-windows-child))*. `beamtalk-mcp` disinherits its startup handles first thing (`main.rs:82`, BT-5376), so its `--remote` branch hands stdio to ssh explicitly.
 
 ```text
 beamtalk repl ssh://u@h:2222/src/sicp

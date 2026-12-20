@@ -40,6 +40,9 @@ struct Cli {
     command: Option<Command>,
 }
 
+/// `beamtalk repl --log-level`'s default; not sent to a remote REPL.
+const REPL_DEFAULT_LOG_LEVEL: &str = "info";
+
 /// Available CLI subcommands.
 #[derive(Debug, Subcommand)]
 enum Command {
@@ -209,7 +212,22 @@ enum Command {
     },
 
     /// Start an interactive REPL
+    ///
+    /// With an `ssh://[user@]host[:port]/<dir>` address, runs
+    /// `beamtalk -C <dir> repl` on that host over the system `ssh` instead
+    /// (ADR 0165), passing on the options given here.
     Repl {
+        /// Run the REPL on a remote host: `ssh://[user@]host[:port]/<dir>`.
+        /// `<dir>` is relative to the remote home directory; `//<dir>` is
+        /// absolute
+        #[arg(value_name = "SSH_ADDRESS")]
+        address: Option<String>,
+
+        /// The remote `beamtalk` program for an `ssh://` address (default:
+        /// `beamtalk` on the remote PATH, or `BEAMTALK_REMOTE_COMMAND`)
+        #[arg(long, value_name = "PATH", requires = "address")]
+        remote_command: Option<String>,
+
         /// Port for the REPL backend (default: 0 = OS-assigned, or `BEAMTALK_REPL_PORT` env var)
         #[arg(long)]
         port: Option<u16>,
@@ -263,7 +281,7 @@ enum Command {
 
         /// Set the OTP logger level for the workspace node
         /// (emergency|alert|critical|error|warning|notice|info|debug)
-        #[arg(long, default_value = "info")]
+        #[arg(long, default_value = REPL_DEFAULT_LOG_LEVEL)]
         log_level: String,
     },
 
@@ -637,7 +655,7 @@ fn main() {
         .expect("main thread panicked");
 
     match result {
-        Ok(()) => std::process::exit(0),
+        Ok(code) => std::process::exit(code),
         Err(e) => {
             eprintln!("{e:?}");
             std::process::exit(1);
@@ -676,7 +694,9 @@ fn sysroot_from_exe_path_or_fallback(exe: &std::path::Path) -> PathBuf {
 }
 
 /// CLI entry point: parse arguments and dispatch to the appropriate subcommand.
-fn run() -> Result<()> {
+/// Returns the status to exit with: 0, or the remote command's own status
+/// for an `ssh://` address (ADR 0165).
+fn run() -> Result<i32> {
     let stderr_is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
     // Install miette's fancy error handler before the first fallible return,
     // so every error this function reports is rendered by it.
@@ -694,7 +714,7 @@ fn run() -> Result<()> {
 
     if cli.print_sysroot {
         println!("{}", compute_sysroot().display());
-        return Ok(());
+        return Ok(0);
     }
 
     // A dependency manifest's ignored keys are a user-visible warning on a
@@ -733,7 +753,79 @@ fn run() -> Result<()> {
             .try_init();
     }
 
-    dispatch_command(command, &env, &paths)
+    if let Some(code) = run_remote(&command, &env)? {
+        return Ok(code);
+    }
+    dispatch_command(command, &env, &paths).map(|()| 0)
+}
+
+/// Runs `beamtalk repl ssh://…` or `beamtalk workspace attach ssh://…` on the
+/// remote host and returns the status to exit with, or `None` for a local
+/// command (ADR 0165, Decision §2).
+fn run_remote(command: &Command, env: &beamtalk_cli::env::Env) -> Result<Option<i32>> {
+    use commands::workspace::cli::WorkspaceCommand;
+    match command {
+        Command::Repl {
+            address: Some(address),
+            remote_command,
+            port,
+            node,
+            foreground,
+            workspace,
+            persistent,
+            ephemeral,
+            idle_timeout,
+            no_color,
+            bind,
+            confirm_network,
+            log_level,
+        } => {
+            let options = commands::remote::ReplOptions {
+                port: *port,
+                node: node.clone(),
+                foreground: *foreground,
+                workspace: workspace.clone(),
+                persistent: *persistent,
+                ephemeral: *ephemeral,
+                idle_timeout: *idle_timeout,
+                no_color: *no_color,
+                bind: bind.clone(),
+                confirm_network: *confirm_network,
+                log_level: (log_level != REPL_DEFAULT_LOG_LEVEL).then(|| log_level.clone()),
+            };
+            Ok(Some(commands::remote::run_repl(
+                env,
+                address,
+                remote_command.as_deref(),
+                &options,
+            )))
+        }
+        Command::Workspace {
+            action:
+                WorkspaceCommand::Attach {
+                    name,
+                    remote_command,
+                    session,
+                    no_color,
+                    ..
+                },
+        } => match name.as_deref() {
+            Some(name) if commands::remote::is_ssh_address(name) => {
+                Ok(Some(commands::remote::run_attach(
+                    env,
+                    name,
+                    remote_command.as_deref(),
+                    session.as_deref(),
+                    *no_color,
+                )))
+            }
+            _ if remote_command.is_some() => {
+                miette::bail!("`--remote-command` only applies to an ssh:// workspace address")
+            }
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
 }
 
 /// Dispatches a parsed [`Command`] to its subcommand implementation.
@@ -855,6 +947,8 @@ fn dispatch_command(
         Command::New { name, app } => commands::new::new_project(&name, app),
         Command::Clean { deps, all, dry_run } => commands::clean::run(env, deps, all, dry_run),
         Command::Repl {
+            address: _,
+            remote_command: _,
             port,
             node,
             foreground,
