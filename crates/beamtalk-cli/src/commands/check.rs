@@ -15,7 +15,8 @@
 //!
 //! Dependency resolution is shared with `build` (stale dependencies are
 //! built for their metadata, exactly as a build would do), and the reused
-//! environment setup creates the otherwise-empty build directory. The
+//! environment setup creates the package's git-ignored `_build/` directory
+//! (but, with no `beamtalk.toml`, no `build/` inside the checked directory). The
 //! package's own `native/*.erl` is `erlc`-compiled first (BT-5342; no rebar3,
 //! no network, no lockfile rewrite, failures are warnings), so its `-spec`s type FFI calls identically on a clean tree and after a
 //! build; a passing check still does not guarantee `beamtalk build` succeeds.
@@ -33,7 +34,7 @@ use crate::commands::build::compile_loop::{
 use crate::commands::build::{
     Pass2Inputs, build_class_index, compile_own_native_for_check, compute_file_module_pairs,
     lock_check_build, new_compile_context, pass2_inputs, prepare_options,
-    resolve_and_validate_dependencies, setup_build_environment, warn_if_otp_out_of_window,
+    resolve_and_validate_dependencies, setup_check_environment, warn_if_otp_out_of_window,
 };
 
 /// [`run_check`] with `--format json`: the human rendering still goes to
@@ -105,7 +106,7 @@ pub fn run_check(env: &Env, path: &str, options: &beamtalk_core::CompilerOptions
     // when the project has `native/` or `_build/dev/native/ebin` (BT-5815).
     let project_lock = lock_check_build(env, path)?;
 
-    let build_env = setup_build_environment(path)?;
+    let build_env = setup_check_environment(path)?;
 
     // Same `CompilerOptions` shaping as `build`, by the same function.
     let options = prepare_options(&build_env, path, options);
@@ -284,6 +285,34 @@ mod tests {
             .extensions(extensions)
             .walk(dir)
             .unwrap()
+    }
+
+    /// BT-6555: checking a manifest-less source directory (e.g. `stdlib/src`)
+    /// must not create a `build/` directory inside it.
+    #[test]
+    fn check_without_manifest_leaves_source_dir_untouched() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let temp = TempDir::new().unwrap();
+        let dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        std::fs::write(dir.join("main.bt"), "main := [42].").unwrap();
+
+        run_check(
+            env,
+            dir.as_str(),
+            &beamtalk_core::CompilerOptions::default(),
+        )
+        .expect("check should succeed on valid sources");
+
+        let mut entries: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec!["main.bt"],
+            "check must not write into the source dir"
+        );
     }
 
     #[test]
