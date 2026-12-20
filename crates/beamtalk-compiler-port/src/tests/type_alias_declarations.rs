@@ -210,7 +210,10 @@ fn type_alias_declaration_answers_its_parameters() {
 fn known_type_aliases_carries_alias_parameters() {
     let request = Map::from([
         (atom("command"), atom("compile_expression")),
-        (atom("source"), binary("type Other(T) = Option(T) | Integer")),
+        (
+            atom("source"),
+            binary("type Other(T) = Option(T) | Integer"),
+        ),
         (atom("module"), binary("bt@test_module")),
         (
             atom("known_type_aliases"),

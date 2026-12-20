@@ -1232,6 +1232,7 @@ reply_atoms() ->
         ok,
         other,
         param_types,
+        params,
         pre_loaded_alias_collision,
         prev_source,
         protocol_definition,
