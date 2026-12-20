@@ -116,6 +116,7 @@ mod bt6351_alias_deps;
 mod bt6355_package_regressions;
 mod bt6371_alias_block_param_pushdown;
 mod bt6526_protocol_receiver_return_types;
+mod bt6545_block_param_contravariance;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

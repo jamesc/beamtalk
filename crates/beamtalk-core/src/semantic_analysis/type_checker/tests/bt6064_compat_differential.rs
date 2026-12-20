@@ -155,10 +155,13 @@ fn ref_args(
     if a_args.is_empty() || e_args.is_empty() || a_args.len() != e_args.len() {
         return true; // a bare side is gradual
     }
-    a_args
-        .iter()
-        .zip(e_args)
-        .all(|(a, e)| ref_assignable(a, e, h, true))
+    let last = a_args.len() - 1;
+    a_args.iter().zip(e_args).enumerate().all(|(i, (a, e))| {
+        // BT-6545: a `Block`'s parameter slots are contravariant; the
+        // narrower direction stays accepted (loose stdlib handler slots).
+        ref_assignable(a, e, h, true)
+            || (base == "Block" && i < last && ref_assignable(e, a, h, true))
+    })
 }
 
 /// The variance-aware variant (`is_assignable_to_with_variance`): a covariant
