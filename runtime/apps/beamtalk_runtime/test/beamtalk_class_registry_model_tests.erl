@@ -939,7 +939,8 @@ define_of_the_old_name_inside_a_rename_test_() ->
             try
                 %% The define either answers or waits for the rename.
                 ok = beamtalk_test_wait:until(fun() ->
-                    not is_process_alive(Definer) orelse rename_waiter('BT0162RegE')
+                    not is_process_alive(Definer) orelse
+                        beamtalk_test_class_row:awaits_rename('BT0162RegE')
                 end),
                 is_process_alive(Definer)
             after
@@ -978,10 +979,13 @@ define_waiting_for_a_rename_leaves_the_class_supervisor_free_test_() ->
         end),
         StillWaiting =
             try
-                ok = beamtalk_test_wait:until(fun() -> rename_waiter('BT0162RegE') end),
+                ok = beamtalk_test_wait:until(fun() ->
+                    beamtalk_test_class_row:awaits_rename('BT0162RegE')
+                end),
                 %% Restarted by the monitor through the class supervisor (`settle/2`).
                 ok = kill('BT0162RegA'),
-                is_process_alive(Definer) andalso rename_waiter('BT0162RegE')
+                is_process_alive(Definer) andalso
+                    beamtalk_test_class_row:awaits_rename('BT0162RegE')
             after
                 Rename ! {release, 'BT0162RegD'}
             end,
@@ -992,12 +996,6 @@ define_waiting_for_a_rename_leaves_the_class_supervisor_free_test_() ->
         ?assert(is_pid(lookup('BT0162RegD'))),
         ?assertEqual([true, false], [responds('BT0162RegE', S) || S <- [alpha, beta]])
     end).
-
-%% Whether some process waits for a rename of `Name` to finish.
-rename_waiter(Name) ->
-    %% White-box: the runtime-owned waiters table of `beamtalk_class_removal:await_mark/3`.
-    ets:whereis(beamtalk_class_removal_waiters) =/= undefined andalso
-        ets:lookup(beamtalk_class_removal_waiters, {rename, Name}) =/= [].
 
 await_parked(Name) ->
     receive
