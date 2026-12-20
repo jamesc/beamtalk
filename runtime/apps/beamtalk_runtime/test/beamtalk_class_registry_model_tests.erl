@@ -1518,10 +1518,10 @@ class_fact_reads() ->
     [
         {"classDoc", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classDoc(H) end,
             beamtalk_primitive:string_from_binary(<<"E doc">>)},
-        {"classSourceFile", ForRow,
-            fun(H) -> beamtalk_behaviour_intrinsics:classSourceFile(H) end, source_file_answer()},
-        {"classFieldKinds", ForRow,
-            fun(H) -> beamtalk_behaviour_intrinsics:classFieldKinds(H) end, #{
+        {"classSourceFile", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classSourceFile(H) end,
+            source_file_answer()},
+        {"classFieldKinds", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classFieldKinds(H) end,
+            #{
                 x => eager, y => eager
             }},
         {"classConformsTo", ByName,
