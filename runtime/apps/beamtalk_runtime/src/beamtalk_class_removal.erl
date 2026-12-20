@@ -51,6 +51,7 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
     in_progress/1,
     generation/1,
     changed_since/2,
+    removed_since/2,
     await/1,
     await/2,
     await_mark/3,
@@ -236,6 +237,19 @@ generation(ClassName) ->
 -spec changed_since(atom(), non_neg_integer()) -> boolean().
 changed_since(ClassName, Generation) ->
     generation(ClassName) =/= Generation orelse in_progress(ClassName).
+
+-doc """
+Whether a removal of `ClassName` has finished since `Generation` was read (BT-6513): a later
+generation whose removal is no longer running, or two removals or more. A removal that is
+still running is not counted: the class is not gone until its removal returns (BT-6499), so a
+read that overlaps it answers from the row while the row is there.
+""".
+-spec removed_since(atom(), non_neg_integer()) -> boolean().
+removed_since(ClassName, Generation) ->
+    case generation(ClassName) of
+        Generation -> false;
+        Now -> Now - Generation >= 2 orelse not in_progress(ClassName)
+    end.
 
 -doc """
 Run a lazy restart's check and start of `ClassName` (`Fun`) under the class's

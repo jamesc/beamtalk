@@ -1986,22 +1986,51 @@ row_fact(fields, ClassPid) ->
 %% make it exit `noproc` or `{normal, ...}`. The answer is the row's, whether or not
 %% `ensure_available/1` reached the class (it answers `undefined` inside the class's own
 %% process and during an in-flight rename, with a row in place; BT-6468). A class at the
-%% restart limit is down: the read raises the restart-limit error (BT-6490). Raises `class_not_found` when there is no row at all: no class holds the name
-%% (BT-6466), or a removal began or ended since the read started (a removal empties the
-%% row before it drops the name, `beamtalk_class_removal:changed_since/2`). A kill, which
-%% restarts the class, is not a removal and answers as before.
+%% restart limit is down: the read raises the restart-limit error (BT-6490). Raises
+%% `class_not_found` when the class is gone (`present_or_gone/3`). A kill, which restarts
+%% the class, is not a removal and answers as before.
 -spec named_fact(instance_selectors | class_selectors, atom()) -> [atom()].
 named_fact(Kind, ClassName) ->
     Gen = beamtalk_class_removal:generation(ClassName),
     _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
-    case beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName) of
-        {ok, []} ->
-            ok = require_unremoved(ClassName, Gen),
-            [];
-        {ok, Selectors} ->
-            Selectors;
-        not_found ->
-            beamtalk_refactor_support:raise_class_not_found(ClassName)
+    present_selectors(Kind, ClassName, Gen).
+
+%% The receiver's row, read now, as `present_or_gone/3` judges it: its selectors, or a raise of
+%% `class_not_found`.
+-spec present_selectors(instance_selectors | class_selectors, atom(), non_neg_integer()) ->
+    [atom()].
+present_selectors(Kind, ClassName, Gen) ->
+    case
+        present_or_gone(
+            ClassName, Gen, beamtalk_object_class_read:lookup_named_selectors(Kind, ClassName)
+        )
+    of
+        {ok, Selectors} -> Selectors;
+        gone -> beamtalk_refactor_support:raise_class_not_found(ClassName)
+    end.
+
+%% The one removal check of every selector read through a class object (BT-6513): whether the
+%% row read for `ClassName`, by a read that read the removal generation `Gen` when it began,
+%% is the class or says it is gone. Gone: no row (no class holds the name, BT-6466, or a
+%% removal has dropped it); an empty row while a removal has begun since or is running (a
+%% removal's teardown, not a class with no methods); or a removal that has finished since
+%% (`beamtalk_class_removal:removed_since/2`), whose row may be a class defined after it. A
+%% removal that is still running, with the row in place, is not gone: the class is not gone
+%% until its removal returns (BT-6499), so every read that overlaps it answers from the row
+%% until the row goes, and none answers the class after one has answered it gone.
+-spec present_or_gone(atom(), non_neg_integer(), {ok, [atom()]} | not_found) ->
+    {ok, [atom()]} | gone.
+present_or_gone(_ClassName, _Gen, not_found) ->
+    gone;
+present_or_gone(ClassName, Gen, {ok, []}) ->
+    case beamtalk_class_removal:changed_since(ClassName, Gen) of
+        true -> gone;
+        false -> {ok, []}
+    end;
+present_or_gone(ClassName, Gen, {ok, _} = Row) ->
+    case beamtalk_class_removal:removed_since(ClassName, Gen) of
+        true -> gone;
+        false -> Row
     end.
 
 %% `named_fact/2` for a caller that answers for a gone class itself: `[]` when there is no
@@ -2012,13 +2041,6 @@ named_fact(Kind, ClassName) ->
 named_fact_or_empty(Kind, ClassName) ->
     _ = beamtalk_class_registry:ensure_available_for_row(ClassName),
     beamtalk_object_class_read:named_selectors(Kind, ClassName).
-
--spec require_unremoved(atom(), non_neg_integer()) -> ok.
-require_unremoved(ClassName, Gen) ->
-    case beamtalk_class_removal:changed_since(ClassName, Gen) of
-        true -> beamtalk_refactor_support:raise_class_not_found(ClassName);
-        false -> ok
-    end.
 
 %% The own fields of the class named `ClassName`, read by name like `named_fact/2` (BT-6479);
 %% `[]` when no class holds the name.
@@ -2052,10 +2074,11 @@ all_selectors(Kind, ClassName) ->
         end,
         ordsets:new()
     ),
-    %% A removal racing the walk can empty a level or end it early, which would answer
-    %% a partial set. A removal that began or ended since the resolve raises
-    %% `class_not_found` instead (BT-6466).
-    ok = require_unremoved(ClassName, Gen),
+    %% A removal racing the walk can drop the receiver's row and end the walk early, which
+    %% would answer a partial set. The receiver's row is judged again after the walk, by the
+    %% same check as every other class-object read (`present_or_gone/3`), and a class gone
+    %% by then raises `class_not_found` (BT-6466, BT-6513).
+    _ = present_selectors(Kind, ClassName, Gen),
     ordsets:to_list(Acc).
 
 -doc """
