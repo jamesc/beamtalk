@@ -1689,7 +1689,10 @@ removal_in_flight_test_() ->
                 %% The define is waiting: it registered with the removal's waiters.
                 beamtalk_test_wait:until(fun() ->
                     ets:whereis(beamtalk_class_removal_waiters) =/= undefined andalso
-                        [W || {_, W, _} <- ets:lookup(beamtalk_class_removal_waiters, Name)] =:=
+                        [
+                            W
+                         || {_, W, _} <- ets:lookup(beamtalk_class_removal_waiters, {removal, Name})
+                        ] =:=
                             [Define]
                 end),
                 Remover ! release,
