@@ -20,11 +20,13 @@
 //!   executable, used by `beamtalk-mcp` (to start `beamtalk`) and
 //!   `beamtalk-cli` (to find `beamtalk-compiler-port`).
 
+pub mod chdir;
 pub mod environment;
 pub mod home;
 pub mod sibling;
 pub mod sysroot;
 
+pub use chdir::{ChdirError, change_dir, expand_tilde};
 pub use environment::Env;
 pub use home::{beamtalk_root_dir, beamtalk_root_dir_from, home_dir, home_dir_from};
 pub use sibling::{binary_file_name, binary_in, sibling_binary};

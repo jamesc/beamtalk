@@ -225,6 +225,12 @@ spawns/kills OS processes, never the REPL-op wire protocol — see
 for that surface. `check-surface-drift` has nothing to enforce here because
 no op, CLI subcommand, meta-command, or MCP/LSP binding changed.
 
+## Global startup options
+
+| Option | CLI (`beamtalk`) | MCP (`beamtalk-mcp`) | Notes |
+|---|---|---|---|
+| `-C <dir>` | **`-C`** | **`-C`** | Run as if started in `<dir>` (like `git -C`, BT-6550, ADR 0165). Both tools change directory before anything reads the current directory: for the CLI before the environment and paths are resolved; for MCP before the project-marker check, path confinement and `--start`, so the home-directory refusal (BT-5893) and confinement (BT-5070) apply to the new directory. A leading `~` or `~/` is expanded by the tool (`beamtalk_env::change_dir`, one implementation for both); `~user` is rejected; a missing or unreadable directory is an error naming it and a non-zero exit. LSP: `--` (editor-launched, takes its root from the client). |
+
 ## Core Operations
 
 | REPL op | CLI subcommand | REPL meta-command | MCP tool | LSP capability | Notes |
