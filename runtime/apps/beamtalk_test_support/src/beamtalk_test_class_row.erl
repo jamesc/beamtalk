@@ -56,7 +56,8 @@ through the whole-row writer the old `put_class_method` ended in).
     save_metadata_rows/0,
     restore_metadata_rows/1,
     save_class_pids/0,
-    restore_class_pids/1
+    restore_class_pids/1,
+    awaits_rename/1
 ]).
 
 -define(FUN_TABLE, beamtalk_class_method_funs).
@@ -544,3 +545,14 @@ funs(Name) ->
         {Sel, Info}
      || [Sel, Info] <- ets:match(?FUN_TABLE, {{Name, '$1'}, '$2', '_'})
     ]).
+
+-doc """
+Whether some process waits for a rename of `Name` to finish
+(`beamtalk_class_registry:await_rename/1`): a reader, or the starter of a first start of
+the old name (BT-6520).
+""".
+-spec awaits_rename(atom()) -> boolean().
+awaits_rename(Name) ->
+    %% White-box: the runtime-owned waiters table of `beamtalk_class_removal:await_mark/3`.
+    ets:whereis(beamtalk_class_removal_waiters) =/= undefined andalso
+        ets:lookup(beamtalk_class_removal_waiters, {rename, Name}) =/= [].

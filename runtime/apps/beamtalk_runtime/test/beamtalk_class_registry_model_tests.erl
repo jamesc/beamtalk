@@ -75,7 +75,9 @@ no module, no superclass edge, so a rename changes nothing but the name. It need
 has used none of its restart budget and a target that holds no class. A held class object keeps
 the name it was resolved under and follows the rename record (`renames` in the state, the model
 of `beamtalk_class_renames`): its held name first, when a class holds it, else the record, hop
-by hop, and nothing when the chain ends at no class. A `define` of a name drops the record
+by hop, and nothing when the chain ends at no class. A `define` of the old name that overlaps
+the rename answers after it (BT-6520): its first start waits for the rename before it
+publishes. A `define` of a name drops the record
 that leaves it; a `remove` drops the records that lead to it (`forget_renames_to/1`). The
 old name answers `undefined`, `false` and `[]` until another class takes it.
 
@@ -911,6 +913,88 @@ held_read_when_a_first_start_takes_the_name_inside_a_rename_test_() ->
         %% After it: the held name holds the new class, `[alpha]`.
         ?assertEqual({ok, true}, class_includes(Held, alpha)),
         ?assertEqual({ok, false}, class_includes(Held, beta))
+    end).
+
+%% BT-6520: a define of a name whose class a rename is moving, started after the rename has
+%% released the old name and before it has published the new name's row. The define's first
+%% start waits for the rename before it publishes its row, so it answers after the rename and
+%% the renamed class is then found under the new name. Before the fix the whole first start
+%% ran inside the rename (its row inherited the old row's acknowledgement), the define
+%% answered `ok`, and a lookup of the new name after that answer still found no class: no
+%% order of the rename and the define explains that. Shrunk from the parallel soak, seed
+%% `101,102,103`, case 1800 (where a later `kill` of the new name was not needed).
+define_of_the_old_name_inside_a_rename_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegE', [alpha, beta]),
+        Parent = self(),
+        ok = park(publish_class, 'BT0162RegD'),
+        Renamer = spawn_link(fun() ->
+            Parent ! {renamed, self(), rename('BT0162RegE', 'BT0162RegD')}
+        end),
+        Rename = await_parked('BT0162RegD'),
+        Definer = spawn_link(fun() ->
+            Parent ! {defined, self(), define('BT0162RegE', [alpha])}
+        end),
+        Inside =
+            try
+                %% The define either answers or waits for the rename.
+                ok = beamtalk_test_wait:until(fun() ->
+                    not is_process_alive(Definer) orelse
+                        beamtalk_test_class_row:awaits_rename('BT0162RegE')
+                end),
+                is_process_alive(Definer)
+            after
+                Rename ! {release, 'BT0162RegD'}
+            end,
+        ?assert(Inside),
+        ?assertEqual(ok, await_answer(renamed, Renamer)),
+        ?assertEqual(ok, await_answer(defined, Definer)),
+        ?assert(is_pid(lookup('BT0162RegD'))),
+        ?assert(is_pid(lookup('BT0162RegE'))),
+        ?assertEqual([true, false], [responds('BT0162RegE', S) || S <- [alpha, beta]]),
+        ?assertEqual([true, true], [responds('BT0162RegD', S) || S <- [alpha, beta]])
+    end).
+
+%% BT-6520, review of PR #6782: a define that waits for a rename must not hold the class
+%% supervisor. While the define of the old name waits for the parked rename, another class is
+%% killed and the monitor restarts it through `beamtalk_class_sup:start_child/2`. The restart
+%% finishes while the define is still waiting, because the starter waits outside the
+%% supervisor (`beamtalk_object_class:do_start/3`). Before the fix the wait was in the first
+%% start's `init/1`, which holds the supervisor, so the restart stalled until the wait's 1 s
+%% deadline, the define then published inside the rename, and the define was no longer
+%% waiting when the restart finished. With the renamer's own monitor calls that was a cycle,
+%% init -> renamer -> monitor -> supervisor -> init.
+define_waiting_for_a_rename_leaves_the_class_supervisor_free_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha]),
+        ok = define('BT0162RegE', [alpha, beta]),
+        Parent = self(),
+        ok = park(publish_class, 'BT0162RegD'),
+        Renamer = spawn_link(fun() ->
+            Parent ! {renamed, self(), rename('BT0162RegE', 'BT0162RegD')}
+        end),
+        Rename = await_parked('BT0162RegD'),
+        Definer = spawn_link(fun() ->
+            Parent ! {defined, self(), define('BT0162RegE', [alpha])}
+        end),
+        StillWaiting =
+            try
+                ok = beamtalk_test_wait:until(fun() ->
+                    beamtalk_test_class_row:awaits_rename('BT0162RegE')
+                end),
+                %% Restarted by the monitor through the class supervisor (`settle/2`).
+                ok = kill('BT0162RegA'),
+                is_process_alive(Definer) andalso
+                    beamtalk_test_class_row:awaits_rename('BT0162RegE')
+            after
+                Rename ! {release, 'BT0162RegD'}
+            end,
+        ?assert(StillWaiting),
+        ?assertEqual(ok, await_answer(renamed, Renamer)),
+        ?assertEqual(ok, await_answer(defined, Definer)),
+        ?assert(is_pid(lookup('BT0162RegA'))),
+        ?assert(is_pid(lookup('BT0162RegD'))),
+        ?assertEqual([true, false], [responds('BT0162RegE', S) || S <- [alpha, beta]])
     end).
 
 await_parked(Name) ->

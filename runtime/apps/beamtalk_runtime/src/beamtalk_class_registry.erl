@@ -75,6 +75,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     move_class_pids/3,
     mark_renaming/2,
     clear_renaming/2,
+    await_rename/1,
+    rename_in_flight/1,
     record_rename/2,
     record_rename/3,
     move_renames/3,
@@ -393,16 +395,29 @@ unregistered_or_renamed(ClassName, KilledLeft, wait) ->
         none ->
             {error, unregistered_alive};
         _Renamer ->
-            Deadline = erlang:monotonic_time(millisecond) + ?RENAME_WAIT_MS,
-            case
-                beamtalk_class_removal:await_mark(
-                    {rename, ClassName}, fun() -> renamer(ClassName) end, Deadline
-                )
-            of
+            case await_rename(ClassName) of
                 ok -> recover_class(ClassName, KilledLeft, wait);
                 {error, timeout} -> {error, unregistered_alive}
             end
     end.
+
+-doc """
+Wait until no rename of `ClassName` is in flight (`mark_renaming/2`), bounded by the rename
+wait (one second, monotonic): `ok` at once when there is none, `ok` once it has finished, or
+`{error, timeout}`. A rename has finished when the class holds its new name, the new name's
+row is published and the old name's row and records are settled (`clear_renaming/2`).
+
+A reader that finds the class alive and nameless waits here (BT-6501), and so does the
+starter of a first start of the old name (BT-6520, `beamtalk_object_class:start/2`): the
+start can register the name the rename has released, and its define must answer after the
+rename, not inside it. The starter waits outside the class supervisor, never in `init/1`.
+""".
+-spec await_rename(class_name()) -> ok | {error, timeout}.
+await_rename(ClassName) ->
+    Deadline = erlang:monotonic_time(millisecond) + ?RENAME_WAIT_MS,
+    beamtalk_class_removal:await_mark(
+        {rename, ClassName}, fun() -> renamer(ClassName) end, Deadline
+    ).
 
 %% BT-6467: a kill is not a removal. A restart killed during its `init/1` leaves the
 %% class's row (`beamtalk_object_class:restart/2` keeps it), so the class still
@@ -1169,6 +1184,15 @@ clear_renaming(ClassName, Pid) ->
     ensure_pid_table(),
     ets:delete_object(beamtalk_class_renaming, {ClassName, Pid}),
     beamtalk_class_removal:wake({rename, ClassName}).
+
+-doc """
+Whether a rename of `ClassName` is in flight (`mark_renaming/2`, by a live process). Never
+blocks: a first start's `beamtalk_object_class:init/1` asks it, and refuses to publish while
+it is true, so the starter waits for the rename outside the class supervisor (BT-6520).
+""".
+-spec rename_in_flight(class_name()) -> boolean().
+rename_in_flight(ClassName) ->
+    renamer(ClassName) =/= none.
 
 %% The live process renaming `ClassName`, or `none`. A mark whose process is dead is stale.
 -spec renamer(class_name()) -> pid() | none.

@@ -200,8 +200,54 @@ restart(ClassName, ClassInfo) ->
         {error, _} = Refused -> Refused
     end.
 
+%% BT-6520: a first start can register a name that a rename has just released, while the
+%% renamed class has not yet published its new name's row or dropped the old one. Published
+%% then, the start's row would inherit the old row's acknowledgement and the define could
+%% answer inside the rename: a reader would then find the new class under the old name and
+%% no class under the new one. So a first start's `init/1` refuses, before it publishes
+%% anything, while a rename of the name is in flight (`{error, {rename_in_flight, Name}}`),
+%% and the starter waits for that rename here and starts again; the define answers after
+%% the rename.
+%%
+%% The wait is here, in the starter, and never in `init/1` (review of PR #6782):
+%% `beamtalk_class_sup:start_child/2` blocks the one class supervisor for the whole of
+%% `init/1`, and the renamer calls `beamtalk_class_monitor` (`unwatch/1`, `watch/2`) before it
+%% clears its mark, while the monitor's eager restarts call the supervisor. A wait in `init/1`
+%% made the cycle init -> renamer -> monitor -> supervisor -> init, broken only by the wait's
+%% deadline. Here the supervisor is free while the starter waits, so the renamer always
+%% finishes. The check in `init/1` is sound: a start registers a name a rename released only
+%% after that rename marked it (`mark_renaming/2` comes before the unregister), so a start
+%% that sees no mark publishes after the rename or with no rename of the name at all. Each
+%% retry follows a rename that finished. A wait that times out is logged and the start fails
+%% with the typed `{error, {rename_in_flight, Name}}`, never published inside the rename. A
+%% restart is never of a name a live class is renaming away: its readers wait for the rename
+%% first (`recover_class/1`).
 -spec do_start(class_name(), map(), boolean()) -> {ok, pid()} | {error, term()}.
 do_start(ClassName, ClassInfo, Cleanup) ->
+    case do_start_once(ClassName, ClassInfo, Cleanup) of
+        {error, {rename_in_flight, ClassName}} = InFlight ->
+            start_after_rename(ClassName, ClassInfo, Cleanup, InFlight);
+        Answer ->
+            Answer
+    end.
+
+-spec start_after_rename(class_name(), map(), boolean(), {error, term()}) ->
+    {ok, pid()} | {error, term()}.
+start_after_rename(ClassName, ClassInfo, Cleanup, InFlight) ->
+    case beamtalk_class_registry:await_rename(ClassName) of
+        ok ->
+            do_start(ClassName, ClassInfo, Cleanup);
+        {error, timeout} ->
+            ?LOG_WARNING(
+                "start of class '~p' refused: a rename of the name did not finish in time",
+                [ClassName],
+                #{class => ClassName, domain => [beamtalk, runtime]}
+            ),
+            InFlight
+    end.
+
+-spec do_start_once(class_name(), map(), boolean()) -> {ok, pid()} | {error, term()}.
+do_start_once(ClassName, ClassInfo, Cleanup) ->
     RowBefore = beamtalk_class_metadata:lookup_owner(ClassName),
     Result =
         case whereis(beamtalk_class_sup) of
@@ -236,6 +282,9 @@ do_start(ClassName, ClassInfo, Cleanup) ->
             {ok, Pid};
         {error, {already_started, _}} = Started ->
             Started;
+        {error, {rename_in_flight, ClassName}} = InFlight ->
+            %% Refused before `init/1` published anything: there is no row to drop.
+            InFlight;
         {error, _} = Failed ->
             %% BT-6433: the start died after publishing its row (or before): drop the
             %% row, so the error answer means "no class". A class that registered under
@@ -382,6 +431,13 @@ killed or removed between the look-up and the call is restarted or answered `cla
 `shutdown`) answers `{error, {class_crashed, OldName, Reason}}`, and one that does not
 answer in time `{error, {class_timeout, OldName}}`. A rename that overlaps a kill still has
 an undefined effect (the kill can land inside the move); only the answer is typed.
+
+A define of `OldName` that starts while the rename is moving the class (BT-6520) waits for the
+rename before its first start publishes a row, bounded as a reader's wait is
+(`beamtalk_class_registry:await_rename/1`): the define answers after the rename, so once it
+has answered the renamed class is found under `NewName`. The starter waits, outside the class
+supervisor (`do_start/3`); past the deadline the define fails with
+`{error, {rename_in_flight, OldName}}`.
 
 Fails with `{error, {already_registered, NewName}}` if `NewName` is already
 a live registered class — `classRenameTo/2` already checks this before
@@ -926,16 +982,24 @@ init({ClassName, ClassInfo}) ->
     %% for a class that does not exist yet, and waits for `init/1` to return
     %% before reading again: `beamtalk_object_class_read:read_published/3`.)
     FirstStart = maps:get(?FIRST_START_KEY, ClassInfo, false),
-    publish_init_identity(
-        State,
-        FirstStart,
-        Meta,
-        maps:get(is_constructible, ClassInfo, undefined),
-        beamtalk_class_publish:xref_inputs(ClassInfo)
-    ),
-    register_class_indexes(ClassName, Meta),
-    publish_init_state(State, ClassInfo, Meta),
-    init_done(FirstStart, State).
+    XrefInputs = beamtalk_class_publish:xref_inputs(ClassInfo),
+    case FirstStart andalso beamtalk_class_registry:rename_in_flight(ClassName) of
+        true ->
+            %% BT-6520: refused before anything is published; the starter waits for the
+            %% rename and starts again (`start_after_rename/3`).
+            {error, {rename_in_flight, ClassName}};
+        false ->
+            publish_init_identity(
+                State,
+                FirstStart,
+                Meta,
+                maps:get(is_constructible, ClassInfo, undefined),
+                XrefInputs
+            ),
+            register_class_indexes(ClassName, Meta),
+            publish_init_state(State, ClassInfo, Meta),
+            init_done(FirstStart, State)
+    end.
 
 %% BT-6484: a first start's row is unacknowledged until `init/1` has returned. The class
 %% acknowledges itself in `handle_continue/2`, which runs right after `init/1` returns and

@@ -2785,10 +2785,11 @@ bt4808_delete_if_owner_without_row_drops_own_dependents_test() ->
     gen_server:stop(Pid).
 
 %% `call_rename_class` copies the process-bound selector list (and the rest)
-%% from the old name. A class registered under the old name between the unregister and
-%% the copy must not supply them. The interloper is created while the renaming
-%% class is parked at `publish_class` (just after the old name is released):
-%% the facts have to come from the renaming class itself.
+%% from the old name. A class defined under the old name between the unregister and
+%% the copy must not supply them. The interloper's define starts while the renaming
+%% class is parked at `publish_class` (just after the old name is released); since
+%% BT-6520 its first start waits for the rename before it publishes anything, so the
+%% facts come from the renaming class itself and the interloper's own fact stays its own.
 bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
     Old = 'BT4808RenameOld',
     New = 'BT4808RenameNew',
@@ -2816,14 +2817,18 @@ bt4808_rename_copies_its_own_facts_not_a_same_name_class_test() ->
                 ?awaitMessage({bt4808_parked, P}),
                 P
             end,
-        %% The old name is free now: a class with a process-bound list takes it.
-        Interloper = bt4808_builder_class(Old, 'Object'),
-        ok = beamtalk_class_monitor:unwatch(Old),
-        ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [make]}),
-        ?assertEqual({ok, [make]}, beamtalk_class_metadata:lookup_process_bound_selectors(Old)),
+        %% The old name is free now: a define of it waits for the rename (BT-6520).
+        Definer = spawn_link(fun() ->
+            Test ! {bt4808_defined, bt4808_builder_class(Old, 'Object')}
+        end),
+        ok = beamtalk_test_wait:until(fun() -> beamtalk_test_class_row:awaits_rename(Old) end),
+        ?assert(is_process_alive(Definer)),
         Parked ! bt4808_go,
         ?awaitMessage({bt4808_renamed, Result}),
         ?assertEqual({ok, Pid}, Result),
+        ?awaitMessage({bt4808_defined, Interloper}),
+        ok = beamtalk_class_monitor:unwatch(Old),
+        ok = beamtalk_test_class_row:put_facts(Old, #{process_bound_selectors => [make]}),
         ?assertEqual({ok, [ping]}, beamtalk_class_metadata:lookup_process_bound_selectors(New)),
         %% And the same-name class keeps its own row and fact.
         ?assertEqual({ok, Interloper}, beamtalk_class_metadata:lookup_owner(Old)),
