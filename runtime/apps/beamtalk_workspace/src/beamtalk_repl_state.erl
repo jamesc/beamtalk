@@ -90,8 +90,8 @@ what round-trips through `known_type_alias_sources/1` as a reparseable
 `type Name = <expansion>` line. `doc_comment` is `undefined` when the
 declaration had no `///` doc comment. `params` are the declared type
 parameter names (ADR 0164), resent as the reparseable line's parameter
-list; an entry without the key (a stdlib-seeded alias, or one from before
-parameters existed) has none.
+list; an entry without the key (one stored before parameters existed)
+has none.
 
 `declared_in` is `:help`'s provenance line (`format_alias_help/2` in
 `beamtalk_repl_eval.erl`): `<<"REPL">>` for a `type Name = ...` this

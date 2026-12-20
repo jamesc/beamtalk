@@ -2624,7 +2624,11 @@ impl Parser {
             )
             && match self.peek_at(offset + 2) {
                 Some(TokenKind::BinarySelector(op)) => op == "=",
-                Some(TokenKind::LeftParen) => true,
+                // A parameter list opens on the name's line: a `(` that
+                // starts the next line begins a new statement.
+                Some(TokenKind::LeftParen) => self
+                    .peek_token_at(offset + 2)
+                    .is_some_and(|t| !t.has_leading_newline()),
                 _ => false,
             }
     }

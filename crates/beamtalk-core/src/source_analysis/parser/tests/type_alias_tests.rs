@@ -474,3 +474,13 @@ fn type_as_binary_expression_inside_deep_method_body_does_not_truncate() {
         Expression::MessageSend { selector: MessageSelector::Unary(s), .. } if s == "Port"
     ));
 }
+
+#[test]
+fn paren_on_the_next_line_is_not_a_parameter_list() {
+    // ADR 0164: a parameter list opens on the alias name's line. `type Foo`
+    // (a variable `type` sent `Foo`) followed by a statement that starts
+    // with `(` is two statements, not a parametric alias declaration.
+    let module = parse_ok("type Foo\n(3 + 4) printString");
+    assert!(module.type_aliases.is_empty());
+    assert_eq!(module.expressions.len(), 2);
+}
