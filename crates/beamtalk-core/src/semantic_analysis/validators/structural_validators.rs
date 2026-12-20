@@ -245,11 +245,12 @@ pub(crate) fn check_unresolved_type_annotations(
     checker.check_stmts(&module.expressions);
 
     // A `type` alias's right-hand side: a typo there makes every annotation
-    // using the alias silently untyped. Aliases have no type parameters yet
-    // (an unbound single letter is the alias registry's own error); when
-    // ADR 0164's parametric aliases land, set `type_params` to the alias's
-    // own parameters here, as the class loop below does.
+    // using the alias silently untyped. The alias's own parameters (ADR 0164
+    // §1: `type Keyed(Key) = Dictionary(Key, Integer)`) are known names there,
+    // as a class's are in its body (an unbound single letter is the alias
+    // registry's own error).
     for alias in &module.type_aliases {
+        checker.type_params = alias.params.iter().map(|p| p.name.name.clone()).collect();
         checker.check_annotation(&alias.annotation);
     }
 

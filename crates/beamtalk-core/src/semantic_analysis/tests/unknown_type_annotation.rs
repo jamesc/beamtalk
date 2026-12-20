@@ -110,3 +110,19 @@ fn provided_method_typo_reported_once_for_many_users() {
         "unknown type `Strng` (did you mean `String`?)"
     );
 }
+
+/// ADR 0164 phase 1: a parametric alias's own parameters are known names on
+/// its right-hand side, so `Key` is not reported as an unknown type.
+#[test]
+fn alias_parameter_is_known_on_its_right_hand_side() {
+    let d = unknown_types("type Keyed(Key) = Dictionary(Key, Integer)\n", true);
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// The parameter scope does not hide a typo elsewhere on the alias body.
+#[test]
+fn typo_on_parametric_alias_body_still_warns() {
+    let d = unknown_types("type Keyed(Key) = Dictionary(Key, NoSuchClass3)\n", true);
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(d[0].message, "unknown type `NoSuchClass3`");
+}
