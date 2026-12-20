@@ -146,6 +146,7 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
     reset/0,
     around_case/1,
     real_time_order/0,
+    pull_request_enabled/0,
     setup/1,
     teardown/1
 ]).
@@ -272,8 +273,8 @@ drop_history_table() ->
     true = ets:delete(beamtalk_class_restart_history),
     ok.
 
-%% 100 sequential cases, each from its own seed (decision 4). `check/2` skips it, and
-%% says so, until `pull_request_enabled/0` is exported (stage 1, phase 3).
+%% 100 sequential cases, each from its own seed (decision 4). It runs in every EUnit job:
+%% `pull_request_enabled/0` below turns it on (stage 1, phase 3).
 sequential_test_() ->
     {setup, fun() -> setup(settled) end, fun teardown/1, fun() ->
         beamtalk_test_model:check(sequential, ?MODULE)
@@ -1264,6 +1265,10 @@ soak_test_() ->
 
 %% The parallel property also checks real-time order (BT-6436).
 real_time_order() -> true.
+
+%% The sequential property runs on pull requests (ADR 0162, decision 4, stage 1 phase 3).
+%% The parallel property never does.
+pull_request_enabled() -> true.
 
 %%% ===========================================================================
 %%% Fixture
