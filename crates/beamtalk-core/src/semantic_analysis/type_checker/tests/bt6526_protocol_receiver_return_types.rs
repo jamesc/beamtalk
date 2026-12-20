@@ -180,3 +180,37 @@ fn block_params_are_typed_from_a_generic_protocol_signature() {
         "{msgs:#?}"
     );
 }
+
+#[test]
+fn argument_does_not_rebind_a_protocol_type_parameter() {
+    // `b :: Box(Integer)`: `put: x :: T -> T` answers `Integer` whatever the
+    // argument is. A `String` argument is reported, but the result is not
+    // retyped `String` (which would make `+ 1` a false positive).
+    let msgs = messages(
+        "Protocol define: Box(T)\n  put: x :: T -> T\n\ntyped Value subclass: User\n  g: b :: Box(Integer) -> Integer => (b put: \"s\") + 1\n",
+    );
+    assert!(
+        msgs.iter().any(|m| m.contains("put:")),
+        "argument mismatch reported: {msgs:#?}"
+    );
+    assert!(
+        !msgs.iter().any(|m| m.contains("String") && m.contains('+')),
+        "{msgs:#?}"
+    );
+    assert_eq!(msgs.len(), 1, "{msgs:#?}");
+}
+
+#[test]
+fn contravariant_block_argument_does_not_rebind_a_protocol_type_parameter() {
+    // `detect: Block(E, Boolean) ifNone: Block(T) -> E | T` with
+    // `E = Integer`: a `Block(Object, Boolean)` predicate is a valid
+    // argument and must not rebind `E` to `Object`.
+    let msgs = messages(
+        "typed Value subclass: User\n  g: xs :: Enumerable(Integer) pred: p :: Block(Object, Boolean) -> String => xs detect: p ifNone: [0]\n",
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("Integer") && m.contains("String") && !m.contains("Object")),
+        "{msgs:#?}"
+    );
+}
