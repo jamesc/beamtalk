@@ -52,3 +52,18 @@ unlabelled_process_answers_nil_test() ->
 
 raw_results_marker_test() ->
     ?assert(beamtalk_process_ops:beamtalk_ffi_raw_results()).
+
+%% BT-6527: the dictionary ops store and answer terms untouched, so a tagged
+%% String keeps its tag and a Binary stays a Binary.
+dict_round_trips_tagged_string_test() ->
+    Key = {beamtalk_process_ops_tests, dict_string},
+    Str = {beamtalk_string, <<"ab">>},
+    try
+        ?assertEqual(undefined, beamtalk_process_ops:dictPut(Key, Str)),
+        ?assertEqual(Str, beamtalk_process_ops:dictGet(Key)),
+        ?assertEqual(Str, beamtalk_process_ops:dictPut(Key, <<"raw">>)),
+        ?assertEqual(<<"raw">>, beamtalk_process_ops:dictErase(Key)),
+        ?assertEqual(undefined, beamtalk_process_ops:dictGet(Key))
+    after
+        erlang:erase(Key)
+    end.
