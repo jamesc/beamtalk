@@ -10411,6 +10411,84 @@ FAIL ListLawsTest testReverseOnce: property falsified at case 1 of 100 (base see
 
 `beamtalk test --property-replay TOKEN` (or `ListLawsTest run: #testReverseOnce replay: TOKEN` in the REPL) runs exactly that case. `beamtalk test --property-seed random --property-cases 10000` explores further; see [Parallel Test Runner](beamtalk-tooling.md#parallel-test-runner) for all the options. Before the fix merges, write the shrunk value as an example test (a literal, not the token). Generators for a library's own types live in that library's `test/` folder. See [Testing Strategy](development/testing-strategy.md#4c-bunit-property-tests-adr-0163) for seeds in CI and how properties relate to the other test tools.
 
+#### Stateful Properties — A Command List
+
+To test something that keeps state (an actor, a codec table, a value threaded through calls), generate a *program*: a list of commands as plain data. The check folds the program through the system and through a model, and compares each reply with the model's. There is no state-machine class ([ADR 0163](ADR/0163-property-based-testing-in-bunit.md) decision 4); four plain methods do the job:
+
+- **`next: model after: command`** is the model's step. It answers the new model and the reply the command should get. Both the generator and the check call it, so the model is written once.
+- **`commandIn: model`** answers the `Arbitrary` of the commands allowed in that state. This is where a precondition goes: here, `#dequeue` only when the model is not empty.
+- **`commands: n in: model`** draws one command, steps the model and recurses with `bind:`. Every command is drawn in the state the earlier ones leave. Shrinking replays this generator, so a shrunk program is always valid. If every command is allowed in every state, `Arbitrary listOf: aCommand` is enough.
+- **The check** folds the program and asserts `{i, command, reply}` against `{i, command, expected}`, so a failure names its step.
+
+```beamtalk
+TestCase subclass: QueueModelTest
+
+  /// The model's step: the new model and the reply the command should get.
+  next: model after: command =>
+    {kind, arg} := command
+    kind =:= #enqueue
+      ifTrue: [{model add: arg, nil}]
+      ifFalse: [{model rest, model first}]
+
+  /// The commands allowed in `model`: `#dequeue` only when it is not empty.
+  commandIn: model =>
+    enqueue := (Arbitrary integerFrom: 0 to: 9) map: [:x | {#enqueue, x}]
+    model isEmpty
+      ifTrue: [enqueue]
+      ifFalse: [Arbitrary oneOf: {enqueue, Arbitrary constant: {#dequeue, nil}}]
+
+  /// `n` commands, each drawn in the model state the earlier ones leave.
+  commands: n in: model =>
+    n =:= 0
+      ifTrue: [Arbitrary constant: #()]
+      ifFalse: [
+        (self commandIn: model) bind: [:command |
+          (self commands: n - 1 in: ((self next: model after: command) at: 1))
+            map: [:more | more addFirst: command]]]
+
+  /// The system's step: the reply and the new queue.
+  run: command on: q =>
+    {kind, arg} := command
+    kind =:= #enqueue ifTrue: [^{nil, q enqueue: arg}]
+    q dequeue
+
+  program => (Arbitrary integerFrom: 0 to: 20) bind: [:n | self commands: n in: #()]
+
+  testQueueMatchesModel =>
+    self forAll: self program check: [:commands |
+      q := Queue new
+      model := #()
+      1 to: commands size do: [:i |
+        command := commands at: i
+        {model, expected} := self next: model after: command
+        {got, q} := self run: command on: q
+        self assert: {i, command, got} equals: {i, command, expected}]
+      self assert: q asList equals: model]
+```
+
+A failure prints the shrunk program. If the queue and the model disagreed on which end a dequeue takes, this test would fail with:
+
+```text
+FAIL QueueModelTest testQueueMatchesModel: property falsified at case 2 of 100 (base seed 0); shrunk in 17 steps to:
+    #({#enqueue, 0}, {#enqueue, 1}, {#dequeue, nil})
+  failure: Expected {3, {#dequeue, nil}, 1}, got {3, {#dequeue, nil}, 0}
+  replay: beamtalk test --property-replay "QueueModelTest>>testQueueMatchesModel#1=p1.AwAAAQE"
+```
+
+The generator can be sampled like any other:
+
+```beamtalk
+((QueueModelTest new commands: 3 in: #()) sample: 1 seed: 5) first size
+// => 3
+```
+
+If the system is an actor, spawn it inside the check block and stop it in an `ensure:` around the steps: `spawn` starts an unlinked actor, which the case's worker does not take down with it. `forAll:check:ensure:` cannot stop it, because its block gets the generated program, not the actor.
+
+```text
+stack := BoundedStack spawn
+[...the steps...] ensure: [stack stop]
+```
+
 #### Shared Tests — Abstract Test Cases
 
 To run one list of tests against several subjects, write the tests once on an `abstract` `TestCase` subclass with a hook the subclasses answer, and give each subject a concrete subclass. A test class runs its own `test*` methods and those it inherits from every superclass below `TestCase` (as well as an inherited `setUp`/`tearDown`/`setUpOnce`/`tearDownOnce`); an `abstract` test class is never run itself.

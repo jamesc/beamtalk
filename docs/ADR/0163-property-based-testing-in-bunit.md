@@ -13,6 +13,8 @@ Accepted (2026-12-19). Amended 2026-12-19 after phase 0 (BT-6449, [evidence](016
 - the shrink-quality gate was relaxed to "found, and shrinks to the pre-registered value or within one shrink step of it" (Implementation, phase 0), until BT-6469 added the three missing shrink passes; it is "the pre-registered value" again;
 - example 2 bounds its resizes by the decoder's protocol maximum (decision 2).
 
+Amended 2026-12-20 by phase 6 (BT-6463), after the pilots: decision 4 adds no state-machine API. A stateful property is a command list as data, with a model step method and, where commands depend on the state, a generator that threads the model through `bind:`. The features the pilots needed, and what would reopen the question, are under decision 4; the pilots' code is read in the [evidence](0163-property-tests-evidence.md#phase-6-what-the-pilots-wrote-by-hand) file.
+
 The figures about the library repositories come from a read of their `main` branches on 2026-12-19. Phase 0 measured a throwaway engine on hpack; its results are in the evidence file beside this ADR.
 
 ## Context
@@ -66,7 +68,7 @@ The short form:
    - On a pull request, generation is fixed: case *i* of a test comes from a seed derived from the run's base seed (0 by default), the class, the selector and *i*.
    - `beamtalk test --property-seed random` explores, and `--property-cases N` scales.
    - A failure prints the base seed, the case, the shrunk value and a replay token. The shrunk value becomes an example test before its fix merges (ADR 0162 decision 5).
-4. **Stateful testing:** a command list generated as plain data and folded through the system is in scope now, and hpack's table pilot uses it. A state-machine API (preconditions, symbolic results, parallel runs) is deferred to an amendment, once two pilots have written the pattern by hand.
+4. **Stateful testing:** a command list generated as plain data and folded through the system and a model. There is no state-machine API (decided by phase 6, after the pilots): commands that depend on the state are drawn by a generator that threads the model through `bind:`, and shrinking keeps every shrunk program valid. Parallel, linearizability-checked properties stay with PropEr (ADR 0162).
 5. **Pilot:** beamtalk-hpack first, then yaml, mint and buccaneer. The work is staged in the phases under Implementation. A nightly "soak" of the same properties, with random seeds and more cases, came in phase 4 (`just test-properties-soak`, the `nightly.yml` job `properties-soak`) and is triaged as a "Nightly" failure, not through `fuzz.yml`.
 6. **Where it lives:** split, on Go's model (decided 2026-12-19). A small core is in the stdlib: the engine, `forAll:check:` on `TestCase`, the basic `Arbitrary` combinators over the stdlib's own value classes, and the runner and CLI integration. Domain generators (HPACK headers, YAML documents, HTTP requests) live in each library's `test/` directory, or later in a shared package when several libraries need the same ones.
 
@@ -391,9 +393,46 @@ BUnit properties add the language-level law: a semantic property, such as a roun
 
 ### 4. Stateful testing
 
-**In scope now: a command list as data.** A generated `List` of commands is folded through the system under test and, where it helps, through a plain model, with an assertion after each step. Example 2 is this pattern. Choice-sequence shrinking shrinks the list with no extra code: pass 1 deletes commands and pass 3 simplifies them. It covers the hpack table, and a differential test of `HPACKContext` (an `Actor`) against the functional `HPACK` API, which hpack's `testMatchesFunctionalApiSeeded` does today.
+**A command list as data.** A generated `List` of commands is folded through the system under test and, where it helps, through a plain model, with an assertion after each step. Example 2 is this pattern. Choice-sequence shrinking shrinks the list with no extra code: pass 1 deletes commands and pass 3 simplifies them. It covers the hpack table, and a differential test of `HPACKContext` (an `Actor`) against the functional `HPACK` API.
 
-**Deferred: a state-machine API.** Preconditions on commands, symbolic references to earlier results, a `next_state`/`postcondition` model and parallel runs are left to an amendment. That amendment comes once two pilot repositories have written the data pattern by hand and it is clear which of those features they needed. Parallel, linearizability-checked properties stay with PropEr in the runtime (ADR 0162). A Beamtalk actor's concurrency is a property of the BEAM scheduler that BUnit cannot replay, which is the same reason ADR 0162 keeps its parallel property off the pull request.
+The first version deferred a state-machine API (preconditions, symbolic references to earlier results, a `next_state`/`postcondition` model, parallel runs) until the pilots had written the pattern by hand. Phase 6 (BT-6463) read their code and amends this decision: **there is no state-machine API.** The rest of this section gives the features, the comparison and the pattern.
+
+**What the pilots needed.** Five library repositories use properties: hpack, mint, buccaneer, http and yaml. The evidence file has the read of each pilot's tests ([phase 6](0163-property-tests-evidence.md#phase-6-what-the-pilots-wrote-by-hand)). This table lists each feature a state-machine API gives and the pilots that needed it:
+
+| Feature | `proper_statem` | Hypothesis `RuleBasedStateMachine` | Needed by | How the pilot did it |
+|---|---|---|---|---|
+| Commands generated as data | `command/1` | `@rule` with strategies | **hpack** (`testTablesStayInStep`, `HPACKContextTest testMatchesFunctionalApi`: `{#block, headers}` or `{#resize, n}`). mint's split property generates the reads a scripted socket answers, but they are one kind of input, not commands | `HPACKArbitrary step`, an `oneOf:` of tagged tuples, and `Arbitrary listOf: step maxSize: 20`. Five lines |
+| A dispatch over commands | `{call, M, F, Args}` | one method per rule | **hpack** | `{kind, arg} := step` and an `ifTrue:ifFalse:` on the tag, about ten lines per test |
+| An assertion after every step | `postcondition/3` | `@invariant`, `assert` in a rule | **hpack** | `assert:` inside the loop: the decoder's entries, sizes and maximum equal the encoder's after each block, and `size <= maxTableSize` after each resize |
+| A model of the expected state | `next_state/3` | the machine's own fields | **none**. hpack checks one implementation against another (encoder table against decoder table; the `HPACKContext` actor against `HPACK`). mint checks a split read against one whole read. buccaneer and http carry the expected value in the generated case | Two systems in step, or the expected value in the case |
+| Preconditions | `precondition/2` | `@precondition` | **none that depend on the state.** hpack's one constraint, a resize no larger than the decoder's protocol maximum, holds in every state, so the generator's range carries it (`Arbitrary integerFrom: 0 to: 500`; phase 0 found it) | The generator's bounds |
+| References to earlier results | symbolic `{var, N}` | `Bundle` | **none** | — |
+| Shrinking the command list | deletes commands, then re-checks preconditions | the same engine as this ADR's | **every stateful property, with no code.** Planted bug B shrinks to `#(#(#resize, 0), #(#block, #(h)))`, and mint's split property shrank its bug to one read (`testCloseDelimitedBodyInHeadReadLeavesNoBuffer`) | The engine's passes |
+| Setup and teardown of each case's system | `reset/0` in `beamtalk_test_model` | `teardown()` | **hpack and mint**, both for actors made in the case | Not done well: see below |
+| Parallel runs | `parallel_commands/1` | none | **none** | — |
+
+So the pilots used the first three rows and shrinking. No pilot needed state-dependent preconditions, a model distinct from a second implementation, references to earlier results or parallel runs.
+
+**One gap the pilots hit: actors made in a case.** hpack's three `HPACKContext` properties spawn their actors with `spawnWith:` in every case and never stop them. mint stops its `MintScriptedSocket` after the read, but not in an `ensure:`, so a case that raises leaks it. `spawn` and `spawnWith:` start an unlinked actor, so the worker's kill does not reach it. Measured (evidence file): a property that spawns one actor per case and does not stop it leaves 100 processes after 100 passing cases, and 24 after a failing property with its shrinking. With `[...] ensure: [actor stop]` inside the check block, it leaves none. `forAll:check:ensure:` does not help here: its block gets the generated value, not the actor the case made. The pattern below stops such an actor in an `ensure:` inside the check block. That fails to run only when the engine kills a case at its deadline, so a hanging case still leaks its actor. A state-machine API would not change that.
+
+**Why no API.**
+
+- *It would add no capability the engine lacks.* A command that depends on the state is drawn by a generator that threads the model through `bind:` (the pattern below). Shrinking edits the choice sequence and replays the generator, so a shrunk program is drawn again from the model and is valid by construction. `proper_statem` must re-check preconditions after deleting commands, because its commands are values, not draws. Hypothesis's `RuleBasedStateMachine` is a layer over the same kind of engine as this one. Its rules are drawn as the machine runs, and its shrinking is the engine's. So here an API would be notation, not capability.
+- *The pilots needed none of what it adds.* Preconditions, a model, bundles and parallel runs went unused in five libraries. The gaps they did hit were the cleanup of a case's actors and a failure that does not name its step. A state-machine class would not fix the first and is not needed for the second.
+- *Parallel runs stay with PropEr,* for the reason already given: a Beamtalk actor's concurrency is a property of the BEAM scheduler, which BUnit cannot replay. ADR 0162's models run them, with the real-time-order check of `beamtalk_test_model`.
+
+**The pattern.** It has four parts. [TestCase: stateful properties](../beamtalk-language-features.md#stateful-properties--a-command-list) has a worked example, `QueueModelTest`, which `just test-learn` runs.
+
+1. **Commands are tagged tuples**, `{#enqueue, 3}` or `{#dequeue, nil}`, so a failure prints a readable program.
+2. **One model step method,** `next: model after: command`, answers `{newModel, expectedReply}`. The generator and the check both call it, so the model is written once. Where a second implementation is the model, as in hpack, this method is that implementation's step.
+3. **Commands that depend on the state are drawn in the model's state.** A method `commandIn: model` answers the `Arbitrary` of the commands allowed there (`#dequeue` only when the model is not empty). A method `commands: n in: model` binds one command, steps the model and recurses. That is `proper_statem`'s `command/1` and `precondition/2` in one place. Where every command is allowed in every state, as in hpack, `Arbitrary listOf: step` is enough.
+4. **The check folds the commands** through the system and the model, and asserts `{i, command, reply}` against `{i, command, expected}`, so a failure names the step and the command. A system that is an actor is spawned inside the check block and stopped in an `ensure:` around the steps.
+
+With a planted disagreement (the model's dequeue takes the last element), the example fails at case 2 of 100 and shrinks to the smallest program that shows it: `#({#enqueue, 0}, {#enqueue, 1}, {#dequeue, nil})`, failing at step 3.
+
+**What would reopen this.** A pilot that needs a command argument only an earlier reply can supply: a stream ID that an HTTP/2 connection allocates, a handle, a registered name the system chooses. The model can predict some of these, and then the pattern still works. For the rest, the first candidate is not a state-machine class. It is `self draw: anArbitrary` inside a check block, Hypothesis's `data.draw()`. It would record the draw on the case's choice sequence, so commands could be drawn from the real system's state and replies as they happen, and shrinking and replay would work unchanged. It would be one `TestCase` method and an engine change, planned as its own issue when that pilot exists. A second reason would be a third library that spawns actors in its cases. Then a per-case cleanup registration, like Go's `t.Cleanup`, would cover the deadline kill that an `ensure:` inside the block misses.
+
+**Follow-ups in the pilots** (not this ADR's work): hpack's `HPACKContextTest` properties should stop their actors; mint's `parts:` helper should stop its socket in an `ensure:`; mint's `testParseChunkSizeOfHexLineIsIdentity` passes a case it cannot check by skipping its assertion, and `assume:` would count those discards.
 
 ### 5. Pilot
 
@@ -463,7 +502,7 @@ The pattern: a separate package works where the package manager has test-only de
 - `@reproduce_failure(version, blob)` replays one case.
 - `RuleBasedStateMachine` provides stateful tests.
 
-*Adopted:* the engine's design, fixed generation on CI, and the replay token, which is our `@reproduce_failure`. *Not adopted:* the example database, a directory of past failures replayed first. It is per-machine state that CI throws away, and the example test of decision 3 does its job in the repository. *Not yet:* `RuleBasedStateMachine` (decision 4).
+*Adopted:* the engine's design, fixed generation on CI, and the replay token, which is our `@reproduce_failure`. *Not adopted:* the example database, a directory of past failures replayed first. It is per-machine state that CI throws away, and the example test of decision 3 does its job in the repository. *Not adopted:* `RuleBasedStateMachine`. Its rules are drawn during the run on the same kind of engine, so a model threaded through `bind:` gives the same programs and shrinking; no pilot needed its bundles or preconditions (decision 4, phase 6). Its `data.draw()` is the first candidate if a pilot ever needs commands drawn from the real system's replies.
 
 **Hedgehog** (Haskell, BSD-3-Clause; ports to Scala, F# and R). Shrinking is integrated through rose trees: "shrinks obey invariants by construction". It shares integrated shrinking with this ADR's engine. It differs in representation, and a tree shrinks a monadic bind poorly. *Adopted:* the name `Arbitrary` and the combinator vocabulary.
 
@@ -517,7 +556,7 @@ The options not taken are argued in their strongest form under Alternatives Cons
 
 - **Engine cost against a library's maturity.** The BEAM veteran's strongest case is: "StreamData and qcheck have years of shrinking heuristics; yours has five passes." It is a fair point: Hypothesis's reducer took years. The answer has two parts. Choice-sequence shrinking is good with few passes, because the passes act on one integer list and not on every type. And the passes can grow behind the same API without changing any test. Phase 0's gate is that the shrinker reaches the minimal case on a set of known bugs (Implementation). If it does not, the design is reconsidered before anything merges.
 - **Fixed seeds on a pull request.** The newcomer and the maintainer want a red pull request to be their own change's fault. The language designer wants every run to explore. ADR 0162 settled this for the runtime, and this ADR follows it. Exploring is the nightly soak's job, and `--property-seed random` is one flag away locally.
-- **Stateful now or later.** The Smalltalk purist would like a proper `StateMachine` class from day one. The maintainer would rather not freeze an API before two libraries have used the pattern. Decision 4 takes the maintainer's side and makes the data pattern good enough for the hpack pilot.
+- **Stateful now or later.** The Smalltalk purist would like a proper `StateMachine` class from day one. The maintainer would rather not freeze an API before two libraries have used the pattern. Decision 4 took the maintainer's side and made the data pattern good enough for the hpack pilot. Phase 6 then found that five libraries needed no more than the pattern, so the class was not added (decision 4).
 - **Stdlib or a package** (decision 6). The operator and the Erlang developer would rather keep test machinery out of production images and let it release on its own schedule. The maintainer and the library author would rather have one runner with the flags built in and nothing to declare. The split gives the second group the runner and keeps the first group's cost to one small core. Domain generators, the part that grows and changes fastest, stay out of the stdlib.
 - **`setUp` once per test, not per case.** A newcomer may expect a fresh fixture per case, as each test method gets. Per-case `setUp` would make shrinking slow, since it runs a fixture per evaluation. Hypothesis and StreamData also do it once. The documentation says it plainly, and a property that needs a fresh object builds it inside the block.
 
@@ -528,7 +567,7 @@ The options not taken are argued in their strongest form under Alternatives Cons
 Expose PropEr's generators and `quickcheck/2` to Beamtalk through a stdlib wrapper. The case for it:
 - PropEr is already a dependency, already trusted by ADR 0162, and has mature shrinking and `statem` (BEAM veteran).
 - One property engine in the repository, not two (maintainer).
-- Its `statem` would give decision 4's deferred API for free (language designer).
+- Its `statem` would give a state-machine API for free (language designer). Phase 6 found that the pilots needed none of what it adds (decision 4).
 
 Rejected, because it is not available under the rules this repository has set. BUnit is in the stdlib, which ships. A wrapper would put a GPL-3.0-or-later dependency in the default profile and the release bundle, which breaks condition 3 of the exception. It would also call PropEr from a second module, which breaks condition 2. Every library repository would carry PropEr in its test chain too, a decision for each of those repositories and not for this ADR. If the exception were widened, the engine would still be PropEr's type-directed shrinker, which this ADR also argues against.
 
@@ -618,7 +657,7 @@ Each phase ships on its own. `/plan-adr` cuts the issues after acceptance. Effor
 | 3 | **hpack pilot.** Needs a Beamtalk release with phases 1 and 2. In `beamtalk-hpack`: `HPACKGen`, and the eleven seeded loops become properties: integers and strings (`hpacktypes_test.bt`), the Huffman round-trip (`hpackhuffman_test.bt`), add and lookup (`hpacktable_test.bt`), the single-action and encode/decode round-trips and the two resize rejections (`hpacktest.bt`), and the context's three (`hpackcontext_test.bt`). Add `testTablesStayInStep` and the `HPACKContext` against `HPACK` differential property. Delete the copied helpers | M | `jamesc/beamtalk-hpack` | All eleven seeded loops and every copy of their helpers are gone. The phase 0 planted bugs are caught by the new properties. Each failure found becomes an example test before its fix |
 | 4 | **Nightly soak.** In the main repository, a `nightly.yml` job beside `models-soak`, through a `beam-suite-*` action and `just test-properties-soak` (`--property-seed random --property-cases 10000 --property-timeout-cap 300`, with a step timeout of its own), triaged by `ci-triage.yml` as a "Nightly" failure. In hpack, a scheduled workflow with the same command | S | `nightly.yml`, `.github/actions`, `Justfile`, hpack's workflows | The soak runs green for ten nights, or its failures are classified |
 | 5 | **More libraries,** one issue each. yaml: the generate/parse round-trip and any-text-answers-a-result. mint: the parse helpers, then split-invariance with `Arbitrary splitsOf:`, which needs a scripted `MintSocket` (a library change, decided there). buccaneer: `H2Frame` and WebSocket `Frame` round-trips, and chunked decoding from `HTTP1Socket withBuffer:`. `stress_fuzz.erl` stays: it is a differential, multi-server load test that a property does not replace. Seeding it and printing its failing bytes is a buccaneer issue, not this ADR's. http: `QueryParser` and `HTTPRouter` laws | M each | the library repositories | Each library's properties run in its CI |
-| 6 | **The state-machine decision,** by amendment to this ADR, after two of phases 3 and 5 have used the command-list pattern | S (decision) | this ADR | The amendment names the features those pilots needed |
+| 6 | **The state-machine decision,** by amendment to this ADR, after two of phases 3 and 5 have used the command-list pattern | S (decision) | this ADR | The amendment names the features those pilots needed. *Done (BT-6463):* no API; the features, the comparison and the pattern are in decision 4, and the worked example is in `beamtalk-language-features.md` |
 
 **Single sources of truth.**
 - `beamtalk_property` is the only owner of the PRNG state, the choice sequence, the replay token format and the per-case seed derivation.
@@ -658,7 +697,7 @@ None. Decision 6, the last open question, was decided on 2026-12-19 (the split).
 
 **Follow-up:** BT-6469 (done: the three shrink passes phase 0 found missing: reorder sibling spans, lower equal choices together, switch a `oneOf:` alternative)
 **Related:** BT-6464 (fixed `proptest` seeds on a pull request, decided question 4), BT-6465 (a reproducible stream from `Random`, decided question 6)
-**Status:** In progress. Done: phases 0, 1 and 2, and phase 4 in the main repository (BT-6456). Open: phase 3, phase 4 in hpack, phases 5 and 6. BT-6498 simplified the engine and runner code with no change to these decisions.
+**Status:** In progress. Done: phases 0, 1 and 2, phase 3 (hpack #22), phase 4 in the main repository (BT-6456) and in hpack (hpack #23), and phase 5 (yaml #23, mint #31, buccaneer #84, http #65). Phase 6: decision 4 amended 2026-12-20 (BT-6463), no state-machine API. BT-6498 simplified the engine and runner code with no change to these decisions.
 
 ## Migration Path
 
