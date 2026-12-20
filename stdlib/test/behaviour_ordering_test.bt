@@ -31,9 +31,12 @@ TestCase subclass: BehaviourOrderingTest
     self assert: sorted equals: #[Integer, Object, String]
 
   testAllClassesSortIsInNameOrder =>
-    sorted := Beamtalk allClasses sort
-    names := sorted collect: [:c | c name]
-    self assert: names equals: (names sort: [:a :b | a <= b])
+    // Other tests add and remove classes, so sort only stdlib classes that
+    // are never removed. `liveName` does not message the class process.
+    stable := #(#Object, #Integer, #String, #Symbol, #List, #Float)
+    classes := Beamtalk allClasses select: [:c | stable includes: c liveName]
+    names := classes sort collect: [:c | c name]
+    self assert: names equals: #(#Float, #Integer, #List, #Object, #String, #Symbol)
 
   testSortErrorNamesSortColon =>
     lists := #(#(1, 2), #(3, 4), 5)
