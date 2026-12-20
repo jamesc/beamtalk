@@ -225,6 +225,8 @@ registry() ->
     beamtalk_class_registry:ensure_static_call_keys_table(),
     %% A lazy class restart takes a `beamtalk_fifo_lock` (BT-6485).
     ok = lock_table(),
+    %% A removal marks the class and a restart reads its generation (BT-6427, BT-6508).
+    ok = boot_owned(beamtalk_class_removals, fun beamtalk_class_removal:ensure_table/0),
     fun() ->
         StartedLocal andalso beamtalk_local_pg:stop(),
         stop_scope(StartedDefault, pg)
@@ -239,19 +241,28 @@ BT-6485).
 """.
 -spec lock_table() -> ok.
 lock_table() ->
-    case ets:whereis(beamtalk_fifo_locks) of
+    boot_owned(beamtalk_fifo_locks, fun beamtalk_fifo_lock:ensure_table/0).
+
+%% Create `Table` (with `Ensure`, which may make more tables beside it) from a process that
+%% outlives the test, as `beamtalk_runtime_app:start/2` does in a release. The first caller of
+%% `Ensure` would otherwise own it and take it down when it exits: the fifo-lock table under a
+%% caller still waiting (BT-3994), or the class-removal marks, whose generations then go back to
+%% 0 and make a restart in flight stop the class it started (BT-6508).
+-spec boot_owned(atom(), fun(() -> ok)) -> ok.
+boot_owned(Table, Ensure) ->
+    case ets:whereis(Table) of
         undefined ->
             Parent = self(),
             Owner = spawn(fun() ->
-                beamtalk_fifo_lock:ensure_table(),
-                Parent ! {lock_table_ready, self()},
+                ok = Ensure(),
+                Parent ! {boot_table_ready, self()},
                 receive
                     stop -> ok
                 end
             end),
             receive
-                {lock_table_ready, Owner} -> ok
-            after 5000 -> error(lock_table_not_ready)
+                {boot_table_ready, Owner} -> ok
+            after 5000 -> error({boot_table_not_ready, Table})
             end;
         _ ->
             ok
