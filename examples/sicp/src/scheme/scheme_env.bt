@@ -1,21 +1,34 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// SchemeEnv — the global environment of a Scheme session.
+/// An object in a session's heap: a pair made at run time, a procedure, a
+/// promise, or the contents of a mutable variable.
+type SchemeObject = SchemePair | SchemeLambda | SchemePromise | SchemeBox
+
+/// SchemeEnv — the global environment of a Scheme session, and its heap.
 ///
 /// It holds the built-in procedures and every top-level `define`, the
-/// session's `SchemeCell`s (the mutable variables of frames) and the output
-/// `display` writes. A `define` persists across calls without threading an
-/// updated environment through every expression, because this state lives
-/// in the process dictionary of the process that evaluates, under a key
-/// unique to the environment.
+/// output `display` writes and the input `read` takes, and the heap: every
+/// object with identity (`SchemeRef`s and `SchemeCell`s point into it). All
+/// of this lives in the process dictionary of the process that evaluates,
+/// under a key unique to the environment.
 ///
 /// It is kept in that process, not in an actor, because Scheme data shares
-/// structure: a stream's promises and frames point at one another. A message
-/// copies its term and loses that sharing, so sending such values to an
-/// actor on every `define` or `force` made them grow exponentially. Use an
-/// environment from one process; `Main` gives each session a process of
-/// its own.
+/// structure. A message copies its term and loses that sharing, so sending
+/// such values to an actor grew them exponentially. Use an environment from
+/// one process; `Main` gives each session a process of its own.
+///
+/// ## The heap and its collector
+///
+/// Each heap object has an integer id, and a pair or closure refers to
+/// another object only by id. Frames stay immutable values outside the
+/// heap, so a tail-recursive loop still runs in constant space.
+///
+/// `collect` is a mark-and-sweep: it marks every object reachable from the
+/// global bindings, following refs, and removes the rest. It is safe only
+/// between top-level evaluations, when no object is held by the evaluator
+/// itself; `Main` calls `collectIfDue` after each one. Garbage made inside a
+/// single long evaluation therefore stays until that evaluation returns.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -63,18 +76,105 @@ typed Value subclass: SchemeEnv
 
   global -> SchemeEnv => self
 
-  /// A new cell holding `value`.
-  newCell: value :: SchemeValue | Symbol -> SchemeCell =>
-    cells := self cells
-    id := cells size
-    self put: #cells value: (cells at: id put: value)
-    SchemeCell id: id store: self
+  // --- The heap ---
 
-  cellAt: id :: Integer -> SchemeValue | Symbol => self cells at: id
+  /// Put `object` in the heap and answer a ref to it.
+  allocate: object :: SchemeObject -> SchemeRef =>
+    SchemeRef id: (self store: object) heap: self
+
+  /// A new mutable variable holding `value`.
+  newCell: value :: SchemeValue | Symbol -> SchemeCell =>
+    SchemeCell id: (self store: (SchemeBox value: value)) store: self
+
+  /// A new pair, which `set-car!` and `set-cdr!` can change.
+  cons: car :: SchemeValue onto: cdr :: SchemeValue -> SchemeRef =>
+    self allocate: (SchemePair car: car cdr: cdr)
+
+  /// A new list of `items`, made of pairs that can be changed.
+  listFrom: items :: List -> SchemeValue =>
+    items reversed
+      inject: #()
+      into: [:acc :: SchemeValue :item :: SchemeValue | self cons: item onto: acc]
+
+  objectAt: id :: Integer -> SchemeObject =>
+    object :: SchemeObject := self at: id ifAbsent: [self error: "Dangling heap reference {id}"]
+    object
+
+  objectAt: id :: Integer put: object :: SchemeObject -> SchemeObject =>
+    self put: id value: object
+    object
+
+  cellAt: id :: Integer -> SchemeValue | Symbol =>
+    box :: SchemeBox := self objectAt: id
+    box value
 
   cellAt: id :: Integer put: value :: SchemeValue -> SchemeValue =>
-    self put: #cells value: (self cells at: id put: value)
+    self objectAt: id put: (SchemeBox value: value)
     value
+
+  /// Store `object` under a fresh id and answer the id.
+  store: object :: SchemeObject -> Integer =>
+    id := self nextId
+    self put: #nextId value: id + 1
+    self put: id value: object
+    id
+
+  /// How many objects the heap holds.
+  heapSize -> Integer => self survivors size + (self nextId - self firstYoung)
+
+  /// Collect when the heap has doubled since the last collection (and holds
+  /// at least a thousand new objects). Call only between top-level
+  /// evaluations; see the class comment.
+  collectIfDue -> SchemeEnv =>
+    young := self nextId - self firstYoung
+    young > (1000 max: self survivors size) ifTrue: [self collect]
+    self
+
+  /// Mark every object reachable from the global bindings and remove the
+  /// rest. Answers how many were removed. Call only between top-level
+  /// evaluations.
+  collect -> Integer =>
+    marked := self markAll: self bindings values seen: Set new
+    candidates := self survivors ++ (self firstYoung to: self nextId - 1) asList
+    live := candidates select: [:id :: Integer | marked includes: id]
+    candidates do: [:id :: Integer |
+      (marked includes: id) ifFalse: [ProcessDictionary erase: {self.key, id}]
+    ]
+    self put: #survivors value: live
+    self put: #firstYoung value: self nextId
+    candidates size - live size
+
+  /// Add to `seen` the ids of every heap object reachable from `v`.
+  mark: v :: Object seen: seen :: Set(Integer) -> Set(Integer) =>
+    v match: [
+      ref :: SchemeRef -> self markId: ref id seen: seen;
+      cell :: SchemeCell -> self markId: cell id seen: seen;
+      frame :: SchemeFrame ->
+        self mark: frame parent seen: (self markAll: frame bindings values seen: seen);
+      items :: List -> self markAll: items seen: seen;
+      pair :: SchemePair -> self mark: pair cdr seen: (self mark: pair car seen: seen);
+      _ -> seen
+    ]
+
+  markId: id :: Integer seen: seen :: Set(Integer) -> Set(Integer) =>
+    (seen includes: id) ifTrue: [^seen]
+    self markObject: (self objectAt: id) seen: (seen add: id)
+
+  /// Follow what a heap object refers to.
+  markObject: object :: SchemeObject seen: seen :: Set(Integer) -> Set(Integer) =>
+    object match: [
+      pair :: SchemePair -> self mark: pair seen: seen;
+      lam :: SchemeLambda -> self mark: lam closureEnv seen: seen;
+      promise :: SchemePromise ->
+        self mark: promise value seen: (self mark: promise scope seen: seen);
+      box :: SchemeBox -> self mark: box value seen: seen;
+      _ -> seen
+    ]
+
+  markAll: items :: List seen: seen :: Set(Integer) -> Set(Integer) =>
+    items inject: seen into: [:acc :: Set(Integer) :each :: Object | self mark: each seen: acc]
+
+  // --- Input and output ---
 
   /// Append `text` to the session's output (what `display` writes).
   write: text :: String -> String =>
@@ -99,6 +199,28 @@ typed Value subclass: SchemeEnv
     self put: #input value: rest
     expr
 
+  // --- Loading files ---
+
+  /// The directory a relative `(load "file")` is found in: that of the
+  /// file being loaded, or the current directory.
+  loadDirectory -> String =>
+    self loadDirectories match: [
+      #(dir | _) -> dir;
+      _ -> "."
+    ]
+
+  /// Run `block` with `directory` as the load directory, restoring the
+  /// previous one afterwards, even if `block` raises.
+  within: directory :: String do: block :: Block(R) -> R =>
+    outer := self loadDirectories
+    self put: #loadDirectories value: #(directory | outer)
+    [block value] ensure: [self put: #loadDirectories value: outer]
+
+  loadDirectories -> List(String) =>
+    stored :: List(String) := self at: #loadDirectories ifAbsent: [#()]
+    stored
+
+  // --- State in the process dictionary ---
   input -> List(String) =>
     stored :: List(String) := self at: #input ifAbsent: [#()]
     stored
@@ -107,21 +229,31 @@ typed Value subclass: SchemeEnv
     stored :: Dictionary(String, SchemeValue) := self at: #bindings ifAbsent: [#{}]
     stored
 
-  cells -> Dictionary(Integer, SchemeValue | Symbol) =>
-    stored :: Dictionary(Integer, SchemeValue | Symbol) := self at: #cells ifAbsent: [#{}]
-    stored
-
   /// The chunks written since the last `takeOutput`, newest first. Kept
   /// as a list: a bare String stored in the process dictionary reads back
-  /// as a Binary.
+  /// as a Binary (BT-6527).
   output -> List(String) =>
     stored :: List(String) := self at: #output ifAbsent: [#()]
     stored
 
+  nextId -> Integer =>
+    stored :: Integer := self at: #nextId ifAbsent: [0]
+    stored
+
+  /// The first id allocated since the last collection.
+  firstYoung -> Integer =>
+    stored :: Integer := self at: #firstYoung ifAbsent: [0]
+    stored
+
+  /// The ids that survived the last collection.
+  survivors -> List(Integer) =>
+    stored :: List(Integer) := self at: #survivors ifAbsent: [#()]
+    stored
+
   /// One part of this environment's state, in the calling process.
-  at: part :: Symbol ifAbsent: default :: Block(Object) -> Object =>
+  at: part :: Object ifAbsent: default :: Block(Object) -> Object =>
     ProcessDictionary at: {self.key, part} ifAbsent: default
 
-  put: part :: Symbol value: value :: Object -> Object =>
+  put: part :: Object value: value :: Object -> Object =>
     ProcessDictionary at: {self.key, part} put: value
     value

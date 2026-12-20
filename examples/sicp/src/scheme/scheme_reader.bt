@@ -18,7 +18,8 @@ type SchemeExpr = SchemeSymbol | List | SchemePair | Integer | Float | Boolean |
 /// - **atoms** — symbols, integers, floats, booleans (`#t` / `#f`), strings (`"..."`)
 /// - **lists** — `(elem ...)` including nested lists, and dotted lists
 ///   `(a b . c)`, which read as a `SchemePair`
-/// - **quote shorthand** — `'expr` reads as `(quote expr)`
+/// - **quote shorthand** — `'expr` reads as `(quote expr)`, and `` `expr ``,
+///   `,expr` and `,@expr` as `quasiquote`, `unquote` and `unquote-splicing`
 /// - **comments** — `;` to the end of the line
 ///
 /// String escaping: a doubled delimiter `""` produces a literal `"` character.
@@ -71,8 +72,14 @@ typed Object subclass: SchemeReader
     {expr, rest} := self parseExpr: chars
     #(expr | (self readAllFrom: (self dropWs: rest)))
 
-  /// Return true if `ch` is a whitespace character (space, newline, tab, carriage return).
-  class isWs: ch :: String -> Boolean => #(" ", "\n", "\t", "\r") includes: ch
+  /// Return true if `ch` is a whitespace character (space, newline, tab,
+  /// carriage return or form feed).
+  class isWs: ch :: String -> Boolean =>
+    (#(" ", "\n", "\t", "\r") includes: ch) or: [ch =:= self formFeed]
+
+  /// The page-break character old source files use, the book's among them;
+  /// Beamtalk strings have no escape for it.
+  class formFeed -> String => (Character value: 12) asString
 
   /// Drop leading whitespace and `;` comments from a char list.
   class dropWs: chars :: List(String) -> List(String) =>
@@ -107,7 +114,10 @@ typed Object subclass: SchemeReader
       #("(" | rest) -> self parseListStart: rest;
       #("#" | rest) -> self parseBool: rest;
       #("""" | rest) -> self parseString: rest acc: "";
-      #("'" | rest) -> self parseQuoted: (self dropWs: rest);
+      #("'" | rest) -> self parse: "quote" of: (self dropWs: rest);
+      #("`" | rest) -> self parse: "quasiquote" of: (self dropWs: rest);
+      #(",", "@" | rest) -> self parse: "unquote-splicing" of: (self dropWs: rest);
+      #("," | rest) -> self parse: "unquote" of: (self dropWs: rest);
       #(")" | _) -> self error: "Unexpected ')'";
       _ -> self parseAtom: chars
     ]
@@ -186,10 +196,12 @@ typed Object subclass: SchemeReader
       #(ch | rest) -> self parseString: rest acc: acc ++ ch
     ]
 
-  /// `'expr`, after the quote mark: read as `(quote expr)`.
-  class parseQuoted: chars :: List(String) -> Tuple(List, List(String)) =>
+  /// `'expr`, `` `expr ``, `,expr` or `,@expr`, after the mark: read as
+  /// `(<form> expr)`, where `form` is `quote`, `quasiquote`, `unquote` or
+  /// `unquote-splicing`.
+  class parse: form :: String of: chars :: List(String) -> Tuple(List, List(String)) =>
     {expr, rest} := self parseExpr: chars
-    {#(SchemeSymbol withName: "quote", expr), rest}
+    {#(SchemeSymbol withName: form, expr), rest}
 
   /// Parse an atom up to the next delimiter: a number if the token is a
   /// numeral, otherwise a symbol.

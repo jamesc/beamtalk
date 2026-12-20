@@ -27,23 +27,36 @@ typed Actor subclass: Main
 
   /// Read `source`, evaluate it in this session's environment and answer
   /// the result in Scheme notation.
-  eval: source :: String -> String =>
-    SchemePrinter print: (SchemeEval eval: (SchemeReader read: source) in: self.env)
+  eval: source :: String -> String => self run: (SchemeReader read: source)
 
   /// Evaluate every expression in `source` in turn (the contents of a
   /// program) and answer the printed value of the last.
   evalAll: source :: String -> String =>
-    result := (SchemeReader readAll: source)
-      inject: nil
-      into: [:_ :expr :: SchemeExpr | SchemeEval eval: expr in: self.env]
-    SchemePrinter print: result
+    (SchemeReader readAll: source)
+      inject: "()"
+      into: [:_ :: String :expr :: SchemeExpr | self run: expr]
+
+  /// Evaluate one top-level expression and print its value. Then, with
+  /// nothing in flight, the heap may be collected (see `SchemeEnv`).
+  run: expr :: SchemeExpr -> String =>
+    printed := SchemePrinter print: (SchemeEval eval: expr in: self.env)
+    self.env collectIfDue
+    printed
+
+  /// How many objects the session's heap holds.
+  heapSize -> Integer => self.env heapSize
+
+  /// Collect the heap now; answers how many objects were freed.
+  collectGarbage -> Integer => self.env collect
 
   /// Evaluate the Scheme source file at `path`, as `evalAll:` does.
+  ///
+  /// A `(load "file")` inside it is found next to the file that loads it.
   load: path :: String -> String =>
-    (File readAll: path) matchExhaustive: [
-      Result ok: source -> self evalAll: source;
-      Result error: e -> self error: "Cannot load {path}: {e message}"
-    ]
+    {directory, exprs} := SchemeEval sourceOf: path in: self.env
+    self.env
+      within: directory
+      do: [exprs inject: "()" into: [:_ :: String :expr :: SchemeExpr | self run: expr]]
 
   /// Add `text` to the input `(read)` takes expressions from.
   ///
