@@ -45,8 +45,15 @@ setup() ->
     end),
     Pid.
 
+%% The tests kill `beamtalk_xref` four times, which spends most of the runtime
+%% supervisor's restart budget (`intensity` 5 in 10 s). Stop the app so the next
+%% module starts with a fresh supervisor: a module that kills a supervised child
+%% (`beamtalk_trace_flag_tests`) would otherwise push it over the limit and find
+%% the supervisor gone, with its child never restarted (BT-6509).
 cleanup(Pid) ->
-    beamtalk_test_class:stop(Pid).
+    beamtalk_test_class:stop(Pid),
+    _ = application:stop(beamtalk_runtime),
+    ok.
 
 %% Every read answers as it did before the kill, and nothing is left unindexed.
 answers_survive_a_kill() ->
