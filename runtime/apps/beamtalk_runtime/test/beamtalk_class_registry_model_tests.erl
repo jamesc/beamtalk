@@ -1593,8 +1593,8 @@ class_fun(Name, Sels) ->
 %% the `runtime_fun` flag from the caller, outside the class process. The flag has one writer
 %% per class, the class process (`beamtalk_class_shadow_flags` moduledoc), so a second one racing a
 %% `define`, `redefine`, `kill` or `remove` is not a state the runtime reaches. `patch` is kept
-%% apart from those four; it still overlaps every reader. Lock `patch_write`: `patch`,
-%% `define`, `redefine`, `kill`, `remove`, and `exhaust` (a loop of kills).
+%% apart from those four and from `exhaust` (a loop of kills); it still overlaps every reader.
+%% Lock `patch_write`: `patch`, `define`, `redefine`, `kill`, `remove` and `exhaust`.
 %%
 %% NOT A FINDING, decided (BT-6484, found by BT-6483): a `define` that overlaps a `kill`
 %% of the same class. The kill can hit the define's first start inside `init/1`, after
@@ -1616,7 +1616,16 @@ class_fun(Name, Sels) ->
 %%
 %% A `recover` (`recover_class/1`) of a class that a `rename` is moving waits for the rename and
 %% answers as before or after it (BT-6501), so it takes no lock against `rename`.
--define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill]).
+%%
+%% EXCLUDED, kill-timing (BT-6505): a `send` to a class that `exhaust` is killing. When a kill
+%% lands inside the `init/1` of the restart the send is waiting for, the send's crash recovery
+%% (`beamtalk_class_dispatch_recovery:handle_class_crash_recovery/3`: `restart_class/1`
+%% answers `{error, killed}`) and `ensure_available/1` (`{error, killed}` from
+%% `recover_class/1`) answer `class_not_found`, though the class still exists. Only kills that
+%% land back to back inside a restart reach it; ordinary use does not, and one `kill` during a
+%% send is still overlapped (BT-6472). Lock `exhaust_send`: `send` and `exhaust`, on the
+%% receiver's name.
+-define(LOCK_ORDER, [patch_write, define_down, remove_down, rename_kill, exhaust_send]).
 
 excluding(Name, Locks, Fun) ->
     shared(Name, fun() -> locked(Name, Locks, Fun) end).
@@ -1956,7 +1965,7 @@ kill_class(Name) ->
 %% until it is down and the down answer after, and a reader's own restart only spends a
 %% slot sooner. Both forms of `kill/1` end here the same way, because every kill is waited for.
 exhaust(Name) ->
-    excluding(Name, [patch_write, define_down, remove_down, rename_kill], fun() ->
+    excluding(Name, [patch_write, define_down, remove_down, rename_kill, exhaust_send], fun() ->
         exhaust_class(Name, 10)
     end).
 
@@ -2070,7 +2079,7 @@ lookup(Name) ->
 %% (`static_call_target/4`), else the dynamic send. A hit calls the compiled function
 %% itself, so a stale map shows as an answer the class does not give.
 send(Name, Sel, Via) ->
-    shared(Name, fun() -> send_class(Name, Sel, Via) end).
+    excluding(Name, [exhaust_send], fun() -> send_class(Name, Sel, Via) end).
 
 send_class(Name, Sel, Via) ->
     try beamtalk_class_registry:ensure_available(Name) of
