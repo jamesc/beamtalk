@@ -8,16 +8,24 @@ This workspace contains a minimal Scheme interpreter written in Beamtalk, inspir
 sicp/
 ├── beamtalk.toml        # Package manifest
 ├── src/
-│   ├── main.bt             # Main — binds `eval` in the REPL workspace
+│   ├── main.bt             # Main — a Scheme session (an actor): `Main start eval: "(+ 1 2)"`
 │   └── scheme/
 │       ├── scheme_reader.bt    # SchemeReader — tokeniser and parser
 │       ├── scheme_printer.bt   # SchemePrinter — values back to Scheme notation
+│       ├── scheme_eval.bt      # SchemeEval — the evaluator and the built-in procedures
 │       ├── scheme_symbol.bt    # SchemeSymbol — symbol value type
+│       ├── scheme_pair.bt      # SchemePair — a pair whose cdr is not a list: (1 . 2)
 │       ├── scheme_lambda.bt    # SchemeLambda — Scheme closure value type
-│       ├── scheme_env.bt       # SchemeEnv — mutable lexical environment (an actor)
-│       └── scheme_eval.bt      # SchemeEval — the evaluator
+│       ├── scheme_promise.bt   # SchemePromise — memoized `delay`, for streams
+│       ├── scheme_scope.bt     # SchemeScope — protocol for where names are looked up and changed
+│       ├── scheme_env.bt       # SchemeEnv — the global environment, kept in the session's process
+│       ├── scheme_frame.bt     # SchemeFrame — one call's bindings (an immutable value)
+│       └── scheme_cell.bt      # SchemeCell — a mutable variable (`set!`, internal `define`)
+├── scheme/
+│   └── metacircular.scm # SICP 4.1's evaluator, in Scheme: `scheme load: "scheme/metacircular.scm"`
 ├── test/
-│   └── scheme_test.bt   # BUnit tests for SchemeEval
+│   ├── main_test.bt     # BUnit tests for a Main session
+│   └── scheme_test.bt   # BUnit tests for the reader, evaluator and printer
 ├── AGENTS.md            # This file
 ├── .mcp.json            # MCP server config
 ├── .github/
@@ -28,21 +36,55 @@ sicp/
 ## Scheme Interpreter
 
 The interpreter supports:
-- **Data types**: integers, floats, booleans (`#t`/`#f`), symbols, lists
-- **Primitives**: `+`, `-`, `*`, `/`, `=`, `<`, `>`
-- **Special forms**: `quote`, `define`, `lambda`, `if`, `cond`, `let`, `and`, `or`
-- **Error handling**: clear "Not a procedure: X" errors instead of raw BEAM crashes
+- **Data types**: integers, floats, booleans (`#t`/`#f`), strings, symbols, lists, pairs (`(1 . 2)`, also read as written), procedures, promises
+- **Reader**: `'x` for `(quote x)`, `;` comments, dotted lists, several expressions per source (`evalAll:`, `load:`)
+- **Special forms**: `quote`, `define` (including `(define (f x) ...)` and internal defines), `set!`, `lambda`, `if`, `cond` (with `else` and multi-expression clauses), `begin`, `let`, `let*`, `and`, `or`, `delay`, `cons-stream`
+- **Procedures**: bodies of several expressions; rest parameters (`(lambda (a . more) …)`, `(lambda args …)`, `(define (f . xs) …)`); proper tail calls (a loop runs in constant space)
+- **Primitives**:
+  - numbers: `+ - *` (any number of arguments), `/` (exact when it divides evenly, else a float), `quotient`, `remainder`, `abs`, `min`, `max`, `= < > <= >=`, `even?`, `odd?`, `zero?`, `random`, `runtime`
+  - lists: `cons`, `car`, `cdr`, every `c[ad]r` of two to four letters (`caar`…`cddddr`), `list`, `length`, `append`, `reverse`, `list-ref`, `map`, `for-each`, `apply`
+  - predicates: `not`, `null?`, `pair?`, `list?`, `eq?`, `eqv?`, `equal?`, `symbol?`, `number?`, `integer?`, `string?`, `boolean?`, `procedure?`
+  - strings: `string-append`, `number->string`, `symbol->string`, `string->symbol`
+  - streams: `force`, `stream-car`, `stream-cdr`, `stream-null?`, `the-empty-stream`
+  - input, output and errors: `read` (from the session's `input:`), `eof-object?`, `display`, `newline`, `error`
+  - SICP's names `true`, `false` and `nil`
+- **Error handling**: clear errors ("Not a procedure: 1", "Bad syntax: (if)", "Arity mismatch: expected 1, got 2", "Unbound variable: x") instead of raw BEAM crashes
+
+Lists are BEAM lists, so they are immutable: there is no `set-car!` or
+`set-cdr!`, and SICP 4.1's evaluator, whose frames use them, does not load
+as the book writes it. `metacircular.scm` is that evaluator with frames as
+SICP 3.1 message-passing objects that change their own variables with
+`set!`; everything else it needs is here.
 
 ### Usage
 
+`Main` is a session: definitions persist between `eval:` calls, and
+results come back in Scheme notation. `display` output is collected and
+read with `output`.
+
 ```beamtalk
-reader := SchemeReader new
-eval := SchemeEval new
-env := eval defaultEnv
-eval eval: (reader read: "(+ 1 2)") in: env               // => 3
-eval eval: (reader read: "(* 3 (+ 1 2))") in: env         // => 9
-eval eval: (reader read: "(if #t 1 2)") in: env           // => 1
-SchemePrinter new print: (eval eval: (reader read: "(lambda (x) (* x x))") in: env)  // => "#<lambda>"
+scheme := Main start
+scheme eval: "(define (square x) (* x x))"   // => "()"
+scheme eval: "(square 7)"                    // => "49"
+scheme eval: "(begin (display (square 3)) (newline))"   // => "()"
+scheme output                                // => "9\n"
+scheme load: "scheme/metacircular.scm"       // => "()"
+scheme eval: "(run '((lambda (x) (* x x)) 12))"   // => "144"
+scheme input: "(define (sq x) (* x x)) (sq 5)"
+scheme eval: "(driver-loop)"                 // => "done"
+scheme output                                // => "ok\n25\n"
+```
+
+A session is an actor whose process holds its environment, so an
+evaluation is a call with the usual 5 second timeout. For a long
+computation, send through `scheme withTimeout: 60000`.
+
+The pieces can also be used directly, within one process (the environment
+lives in the process dictionary of the process that made it):
+
+```beamtalk
+env := SchemeEval defaultEnv
+SchemeEval eval: (SchemeReader read: "(* 3 (+ 1 2))") in: env    // => 9
 ```
 
 ### Running Tests

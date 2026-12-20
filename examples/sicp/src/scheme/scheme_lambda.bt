@@ -3,29 +3,22 @@
 
 /// SchemeLambda — a user-defined Scheme procedure (closure).
 ///
-/// Captures the parameter list, unevaluated body AST, and the lexical
-/// environment at the point of definition. Application is handled by
-/// `SchemeEval>>apply:args:in:`, which extends the closure env with
-/// parameter bindings and recurses into the body.
+/// Captures the parameter names, the body (one or more unevaluated expressions, evaluated in order)
+/// and the scope it was made in. `rest` names the parameter that collects any further arguments as
+/// a list, for `(lambda (a . more) …)` and `(lambda args …)`; it is nil when the procedure takes a
+/// fixed number. `cells` names the variables of a call frame that need a `SchemeCell`: the
+/// parameters some `set!` in the body assigns, and the names the body `define`s. `SchemeEval` works
+/// them out once, when the lambda is made.
 ///
 /// ## Examples
 /// ```beamtalk
-/// lam := SchemeLambda withParams: #("x") body: bodyExpr env: env
-/// lam params       // => #("x")
-/// lam body         // => bodyExpr
-/// lam closureEnv   // => the SchemeEnv actor
+/// env := SchemeEval defaultEnv
+/// lam := SchemeEval eval: (SchemeReader read: "(lambda (x) (* x x))") in: env
+/// lam params   // => #("x")
 /// ```
-Value subclass: SchemeLambda
-  field: params = #()  // List of parameter name strings
-  field: body = nil  // Unevaluated body expression (AST)
-  field: closureEnv = nil  // SchemeEnv actor at point of definition
-
-  /// Create a new lambda capturing `p` as parameter names, `b` as the body
-  /// AST, and `e` as the enclosing environment.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// SchemeLambda withParams: #("x") body: ast env: env
-  /// ```
-  class withParams: p body: b env: e =>
-    SchemeLambda new: #{#params => p, #body => b, #closureEnv => e}
+typed Value subclass: SchemeLambda
+  field: params :: List(String)
+  field: rest :: String | Nil
+  field: body :: List
+  field: closureEnv :: SchemeScope
+  field: cells :: List(String)

@@ -1,0 +1,59 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// MainTest — BUnit tests for a Scheme session.
+
+TestCase subclass: MainTest
+
+  testEvalPrints =>
+    self assert: (Main start eval: "(list 1 #t ""a"")") equals: "(1 #t ""a"")"
+
+  testDefinitionsPersist =>
+    scheme := Main start
+    scheme eval: "(define square (lambda (x) (* x x)))"
+    self assert: (scheme eval: "(square 7)") equals: "49"
+
+  testSessionsAreIndependent =>
+    first := Main start
+    first eval: "(define x 1)"
+    result := [Main start eval: "x"] on: Error do: [:e | e message]
+    self assert: result equals: "Unbound variable: x"
+
+  testDisplayOutput =>
+    scheme := Main start
+    scheme eval: "(begin (display ""x = "") (display 42) (newline) (display '(a ""b"")))"
+    self assert: scheme output equals: "x = 42\n(a ""b"")"
+    self assert: scheme output equals: ""
+
+  testEvalAll =>
+    scheme := Main start
+    self assert: (scheme evalAll: "(define (sq x) (* x x)) ; square\n(sq 5)") equals: "25"
+
+  testLoadMissingFile =>
+    scheme := Main start
+    message := [scheme load: "no/such/file.scm"] on: Error do: [:e | e message]
+    self assert: (message startsWith: "Cannot load no/such/file.scm")
+
+  testMetacircularEvaluator =>
+    scheme := Main start
+    scheme load: "scheme/metacircular.scm"
+    self
+      assert: (scheme
+        eval: "(run '(begin (define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 10)))"
+      )
+      equals: "3628800"
+    self
+      assert: (scheme eval: "(run '((lambda (x y) (cons x y)) 1 '(2)))")
+      equals: "(1 2)"
+
+  testReadInput =>
+    scheme := Main start
+    scheme input: "(1 2) foo"
+    self assert: (scheme eval: "(list (read) (read) (eof-object? (read)))") equals: "((1 2) foo #t)"
+
+  testMetacircularDriverLoop =>
+    scheme := Main start
+    scheme load: "scheme/metacircular.scm"
+    scheme input: "(define (sq x) (* x x)) (sq 12) (car '(a b))"
+    self assert: (scheme eval: "(driver-loop)") equals: "done"
+    self assert: scheme output equals: "ok\n144\na\n"

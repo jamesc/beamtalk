@@ -1,14 +1,23 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
+/// A built-in procedure: it takes the evaluated argument list and answers
+/// the result.
+type SchemePrimitive = Block(List, Object)
+
+/// Any value a Scheme expression can evaluate to: an expression value, a
+/// pair whose `cdr` is not a list, a promise, a user-defined procedure or a
+/// built-in one.
+type SchemeValue = SchemeExpr | SchemePromise | SchemeLambda | SchemePrimitive
+
 /// SchemeEval — the metacircular evaluator.
 ///
 /// `eval:in:` dispatches on expression type following the classic SICP
 /// eval/apply loop:
 ///
-/// - **Self-evaluating** — integers, booleans, strings, nil are returned as-is.
-/// - **Symbols** — looked up in the environment via `SchemeEnv>>lookup:`.
-/// - **Lists** — special forms or function application.
+/// - **Self-evaluating** — integers, booleans, strings, nil and the empty list.
+/// - **Symbols** — looked up in the environment via `SchemeScope>>lookup:`.
+/// - **Non-empty lists** — special forms or procedure calls.
 ///
 /// Special forms: `quote`, `define`, `lambda`, `if`, `cond`, `let`, `and`, `or`.
 ///
@@ -17,193 +26,630 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// reader := SchemeReader new
-/// eval   := SchemeEval new
-/// env    := eval defaultEnv
+/// env := SchemeEval defaultEnv
 ///
-/// eval eval: (reader read: "(* 6 7)") in: env      // => 42
-/// eval eval: (reader read: "(define x 10)") in: env  // => nil
-/// eval eval: (reader read: "x") in: env            // => 10
+/// SchemeEval eval: (SchemeReader read: "(* 6 7)") in: env        // => 42
+/// SchemeEval eval: (SchemeReader read: "(define x 10)") in: env  // => nil
+/// SchemeEval eval: (SchemeReader read: "x") in: env              // => 10
 /// ```
-Value subclass: SchemeEval
+typed Object subclass: SchemeEval
 
-  /// Build a fresh `SchemeEnv` pre-loaded with standard arithmetic and
-  /// list primitives: `+`, `-`, `*`, `/`, `=`, `<`, `>`, `<=`, `>=`,
-  /// `car`, `cdr`, `cons`, `list`, `not`, `null?`.
-  ///
-  /// Each primitive is a `Block` that receives the full evaluated argument
-  /// list and returns the result.
+  /// A fresh global environment holding the built-in procedures (see
+  /// `primitivesFor:`) and SICP's `true`, `false` and `nil`.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// env := SchemeEval new defaultEnv
+  /// env := SchemeEval defaultEnv
   /// (env lookup: "+")   // => a Block
   /// ```
-  defaultEnv =>
-    SchemeEnv spawnWith: #{
-      #bindings => #{
-        "+" => [:args | (args at: 1) + (args at: 2)],
-        "-" => [:args | (args at: 1) - (args at: 2)],
-        "*" => [:args | (args at: 1) * (args at: 2)],
-        "/" => [:args | (args at: 1) div: (args at: 2)],
-        "=" => [:args | (args at: 1) =:= (args at: 2)],
-        "<" => [:args | (args at: 1) < (args at: 2)],
-        ">" => [:args | (args at: 1) > (args at: 2)],
-        "<=" => [:args | (args at: 1) <= (args at: 2)],
-        ">=" => [:args | (args at: 1) >= (args at: 2)],
-        "car" => [:args | (args at: 1) first],
-        "cdr" => [:args | (args at: 1) rest],
-        "cons" => [:args | (#() add: (args at: 1)) ++ (args at: 2)],
-        "list" => [:args | args],
-        "not" => [:args | (args at: 1) not],
-        "null?" => [:args |
-          v := args at: 1
-          v isNil or: [v class =:= List and: [v isEmpty]]
+  class defaultEnv -> SchemeEnv =>
+    env := SchemeEnv empty
+    env defineAll: (self primitivesFor: env)
+    env defineAll: #{"true" => true, "false" => false, "nil" => #(), "the-empty-stream" => #()}
+    env
+
+  /// The built-in procedures. Each is a `Block` that receives the evaluated
+  /// argument list; `display` and `newline` write to `env`'s output.
+  class primitivesFor: env :: SchemeEnv -> Dictionary(String, SchemePrimitive) =>
+    #{
+      // Numbers
+      "+" => [:args :: List | args inject: 0 into: [:acc :: Number :n :: Number | acc + n]],
+      "*" => [:args :: List | args inject: 1 into: [:acc :: Number :n :: Number | acc * n]],
+      "-" => [:args :: List | self subtract: args],
+      "/" => self binary: [:a :: Number :b :: Number | self divide: a by: b],
+      "quotient" => self binary: [:a :: Integer :b :: Integer | a div: b],
+      "remainder" => self binary: [:a :: Integer :b :: Integer | a % b],
+      "abs" => self unary: [:a :: Number | a < 0 ifTrue: [0 - a] ifFalse: [a]],
+      "min" => [:args :: List |
+        args inject: args first into: [:acc :: Number :n :: Number | acc min: n]
+      ],
+      "max" => [:args :: List |
+        args inject: args first into: [:acc :: Number :n :: Number | acc max: n]
+      ],
+      "=" => self binary: [:a :: Number :b :: Number | a == b],
+      "<" => self binary: [:a :: Number :b :: Number | a < b],
+      ">" => self binary: [:a :: Number :b :: Number | a > b],
+      "<=" => self binary: [:a :: Number :b :: Number | a <= b],
+      ">=" => self binary: [:a :: Number :b :: Number | a >= b],
+      "even?" => self unary: [:n :: Integer | n isEven],
+      "odd?" => self unary: [:n :: Integer | n isOdd],
+      "zero?" => self unary: [:n :: Number | n == 0],
+      "random" => self unary: [:n :: Integer | (Erlang rand uniform: n) - 1],
+      "runtime" => [:_ :: List | Erlang erlang monotonic_time: #microsecond],
+      // Pairs and lists
+      "cons" => self binary: [:x :: SchemeValue :y :: SchemeValue | SchemePair cons: x onto: y],
+      "car" => self unary: [:p :: SchemeValue | self car: p],
+      "cdr" => self unary: [:p :: SchemeValue | self cdr: p],
+      "list" => [:args :: List | args],
+      "length" => self unary: [:xs :: List | xs size],
+      "append" => [:args :: List | args inject: #() into: [:acc :: List :xs :: List | acc ++ xs]],
+      "reverse" => self unary: [:xs :: List | xs reversed],
+      "list-ref" => self binary: [:xs :: List :n :: Integer | xs at: n + 1],
+      "map" => [:args :: List | self map: args],
+      "for-each" => [:args :: List | self forEach: args],
+      "force" => self unary: [:p :: SchemeValue | self force: p],
+      "stream-car" => self unary: [:s :: SchemeValue | self car: s],
+      "stream-cdr" => self unary: [:s :: SchemeValue | self force: (self cdr: s)],
+      "stream-null?" => self unary: [:v :: SchemeValue | v =:= #()],
+      "apply" => self binary: [:f :: SchemeValue :xs :: List | self apply: f args: xs],
+      // Predicates
+      "not" => self unary: [:v :: SchemeValue | self isFalsy: v],
+      "null?" => self unary: [:v :: SchemeValue | v isNil or: [v =:= #()]],
+      "pair?" => self unary: [:v :: SchemeValue |
+        (v isKindOf: SchemePair) or: [(v isKindOf: List) and: [v =/= #()]]
+      ],
+      "list?" => self unary: [:v :: SchemeValue | v isKindOf: List],
+      "eq?" => self binary: [:a :: Object :b :: Object | a =:= b],
+      "eqv?" => self binary: [:a :: Object :b :: Object | a =:= b],
+      "equal?" => self binary: [:a :: Object :b :: Object | a =:= b],
+      "symbol?" => self unary: [:v :: SchemeValue | v isKindOf: SchemeSymbol],
+      "number?" => self unary: [:v :: SchemeValue | v isKindOf: Number],
+      "integer?" => self unary: [:v :: SchemeValue | v isKindOf: Integer],
+      "string?" => self unary: [:v :: SchemeValue | v isKindOf: String],
+      "boolean?" => self unary: [:v :: SchemeValue | v isKindOf: Boolean],
+      "procedure?" => self
+        unary: [:v :: SchemeValue | (v isKindOf: SchemeLambda) or: [v isKindOf: Block]],
+      // Strings and symbols
+      "string-append" => [:args :: List |
+        args inject: "" into: [:acc :: String :each :: String | acc ++ each]
+      ],
+      "number->string" => self unary: [:n :: Number | n printString],
+      "symbol->string" => self unary: [:sym :: SchemeSymbol | sym name],
+      "string->symbol" => self unary: [:str :: String | SchemeSymbol withName: str],
+      // Output and errors
+      "display" => self unary: [:v :: SchemeValue | self write: (self displayString: v) to: env],
+      "newline" => [:_ :: List | self write: "\n" to: env],
+      "error" => [:args :: List | self schemeError: args],
+      // Input
+      "read" => [:_ :: List | env readInput],
+      "eof-object?" => self unary: [:v :: SchemeValue | v =:= SchemeReader eof]
+    } merge: self cxrPrimitives
+
+  /// `caar` through `cddddr`: every `c[ad]r` with two to four letters.
+  class cxrPrimitives -> Dictionary(String, SchemePrimitive) =>
+    paths := #(2, 3, 4)
+      inject: #()
+      into: [:acc :: List(String) :n :: Integer | acc ++ (self pathsOfLength: n)]
+    paths
+      inject: #{}
+      into: [:acc :: Dictionary(String, SchemePrimitive) :path :: String |
+        acc at: "c{path}r" put: (self cxr: path)
+      ]
+
+  /// Every string of `n` letters from `a` and `d`.
+  class pathsOfLength: n :: Integer -> List(String) =>
+    n =:= 0 ifTrue: [^#("")]
+    (self pathsOfLength: n - 1)
+      inject: #()
+      into: [:acc :: List(String) :path :: String | acc ++ #("a" ++ path, "d" ++ path)]
+
+  /// Scheme `-`: negation with one argument, else subtract the rest from the
+  /// first.
+  class subtract: args :: List -> Number =>
+    args match: [
+      #(n :: Number) -> 0 - n;
+      #(first :: Number | rest) -> rest inject: first into: [:acc :: Number :n :: Number | acc - n];
+      _ -> self arityMismatch: 1 given: args
+    ]
+
+  class car: p :: SchemeValue -> SchemeValue =>
+    p match: [
+      #(head | _) -> head;
+      pair :: SchemePair -> pair car;
+      _ -> self error: "car: not a pair: " ++ (SchemePrinter print: p)
+    ]
+
+  class cdr: p :: SchemeValue -> SchemeValue =>
+    p match: [
+      #(_ | tail) -> tail;
+      pair :: SchemePair -> pair cdr;
+      _ -> self error: "cdr: not a pair: " ++ (SchemePrinter print: p)
+    ]
+
+  /// A `c[ad]+r` primitive: `path` is the letters between `c` and `r`,
+  /// applied right to left (`cadr` is "ad": the car of the cdr).
+  class cxr: path :: String -> SchemePrimitive =>
+    self unary: [:p :: SchemeValue |
+      path asList reversed
+        inject: p
+        into: [:acc :: SchemeValue :step :: String |
+          step =:= "a" ifTrue: [self car: acc] ifFalse: [self cdr: acc]
         ]
-      },
-      #parent => nil
-    }
+    ]
+
+  /// `(map f list ...)`: apply `f` to the first elements of the lists, then
+  /// the second, and so on, stopping at the end of the shortest list.
+  class map: args :: List -> List =>
+    args match: [
+      #(f, items :: List) -> items collect: [:each :: SchemeValue | self apply: f args: #(each)];
+      #(f | lists) -> self map: f across: lists;
+      _ -> self arityMismatch: 2 given: args
+    ]
+
+  /// `(for-each f list ...)`: `map` for the side effects; answers nil.
+  class forEach: args :: List -> Nil =>
+    self map: args
+    nil
+
+  class map: f :: SchemeValue across: lists :: List -> List =>
+    (lists anySatisfy: [:each :: List | each isEmpty]) ifTrue: [^#()]
+    heads := lists collect: [:each :: List | each first]
+    tails := lists collect: [:each :: List | each rest]
+    #(self apply: f args: heads | (self map: f across: tails))
+
+  /// Write `text` to the session's output; answers nil, as `define` does.
+  class write: text :: String to: env :: SchemeEnv -> Nil =>
+    env write: text
+    nil
+
+  /// How `display` shows a value: a string without its quotes, anything else
+  /// as the printer would.
+  class displayString: v :: SchemeValue -> String =>
+    v match: [
+      s :: String -> s;
+      _ -> SchemePrinter print: v
+    ]
+
+  /// `(error "message" irritant ...)`: raise an error whose message is the
+  /// message followed by the printed irritants.
+  class schemeError: args :: List -> Never =>
+    parts := args collect: [:each :: SchemeValue | self displayString: each]
+    self error: (parts
+      inject: ""
+      into: [:acc :: String :part :: String |
+        acc isEmpty ifTrue: [part] ifFalse: [acc ++ " " ++ part]
+      ]
+    )
+
+  /// Wrap a one-argument block as a primitive, which receives its arguments
+  /// as a list.
+  class unary: op :: Block(A, R) -> SchemePrimitive =>
+    [:args :: List |
+      args match: [
+        #(x) -> op value: x;
+        _ -> self arityMismatch: 1 given: args
+      ]
+    ]
+
+  /// Wrap a two-argument block as a primitive, as `unary:` does.
+  class binary: op :: Block(A, B, R) -> SchemePrimitive =>
+    [:args :: List |
+      args match: [
+        #(x, y) -> op value: x value: y;
+        _ -> self arityMismatch: 2 given: args
+      ]
+    ]
+
+  /// Raise the error for a procedure given the wrong number of arguments.
+  class arityMismatch: expected :: Integer given: args :: List -> Never =>
+    self error: "Arity mismatch: expected {expected}, got {args size}"
+
+  /// The same, for a procedure with a rest parameter.
+  class arityMismatchAtLeast: expected :: Integer given: args :: List -> Never =>
+    self error: "Arity mismatch: expected at least {expected}, got {args size}"
+
+  /// Scheme `/`: exact for integers that divide evenly, a float otherwise.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// SchemeEval divide: 10 by: 2   // => 5
+  /// SchemeEval divide: 7 by: 2    // => 3.5
+  /// ```
+  class divide: a :: Number by: b :: Number -> Number =>
+    b =:= 0 ifTrue: [^self error: "Division by zero"]
+    ((a isKindOf: Integer) and: [(b isKindOf: Integer) and: [a % b =:= 0]])
+      ifTrue: [a div: b]
+      ifFalse: [a / b]
 
   /// Evaluate `expr` in `env` and return the result.
   ///
-  /// Dispatches on expression type: self-evaluating atoms are returned
-  /// immediately; symbols trigger an environment lookup; lists are processed
-  /// as special forms or function application.
+  /// Symbols are looked up in the environment; a non-empty list is a special
+  /// form or a procedure call. Everything else (integers, booleans, strings,
+  /// nil and the empty list) evaluates to itself.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// ev  := SchemeEval new
-  /// env := ev defaultEnv
-  /// ev eval: 42 in: env                          // => 42
-  /// ev eval: (SchemeSymbol withName: "+") in: env  // => a Block
+  /// env := SchemeEval defaultEnv
+  /// SchemeEval eval: 42 in: env                              // => 42
+  /// SchemeEval eval: (SchemeSymbol withName: "+") in: env    // => a Block
   /// ```
-  eval: expr in: env =>
-    // Self-evaluating atomic types
-    (expr isNil or: [#(Integer, True, False, String) includes: expr class]) ifTrue: [^expr]
-
-    // Symbol: look up the name in the environment
-    (expr class =:= SchemeSymbol) ifTrue: [^(env lookup: expr name)]
-
-    // Must be a list — special form or function application
-    (expr class =:= List) ifFalse: [^self error: "Unknown expression type"]
-    expr isEmpty ifTrue: [^#()]
-
-    head := expr first
-    tail := expr rest
-
-    // Special form dispatch (symbols) or function application
-    (head class =:= SchemeSymbol) ifTrue: [^self evalSpecialOrApply: head tail: tail in: env]
-    self evalApply: head tail: tail in: env
-
-  /// Dispatch `head` as a special form or function application.
-  /// Called when `head` is a `SchemeSymbol`; `tail` is the rest of the list.
-  evalSpecialOrApply: head tail: tail in: env =>
-    sym := head name
-    sym match: [
-      // (quote expr) — return unevaluated
-      "quote" -> tail first;
-
-      // (define name expr) — bind name in the current environment
-      "define" -> [
-        varName := (tail at: 1) name
-        defVal := self eval: (tail at: 2) in: env
-        env define: varName value: defVal
-        nil
-      ] value;
-
-      // (lambda (params...) body) — create a closure
-      "lambda" -> [
-        params := (tail at: 1) collect: [:p | p name]
-        SchemeLambda withParams: params body: (tail at: 2) env: env
-      ] value;
-
-      // (if test then else?) — conditional branch
-      "if" -> [
-        condVal := self eval: (tail at: 1) in: env
-        isFalsy := self isFalsy: condVal
-        isFalsy
-          ifTrue: [(tail size > 2) ifTrue: [self eval: (tail at: 3) in: env] ifFalse: [nil]]
-          ifFalse: [self eval: (tail at: 2) in: env]
-      ] value;
-
-      // (cond (test expr) ... (else expr))
-      "cond" -> self evalCond: tail in: env;
-
-      // (and expr ...) — short-circuit conjunction
-      "and" -> self evalAnd: tail in: env;
-
-      // (or expr ...) — short-circuit disjunction
-      "or" -> self evalOr: tail in: env;
-
-      // (let ((var expr) ...) body) — local bindings
-      "let" -> [
-        binds := tail at: 1
-        letBody := tail at: 2
-        params := binds collect: [:b | (b at: 1) name]
-        argVals := binds collect: [:b | self eval: (b at: 2) in: env]
-        childEnv := env extend: params values: argVals
-        self eval: letBody in: childEnv
-      ] value;
-
-      // Not a special form — evaluate head as a function and apply
-      _ -> [self evalApply: head tail: tail in: env] value
+  class eval: expr :: SchemeExpr in: env :: SchemeScope -> SchemeValue =>
+    expr match: [
+      sym :: SchemeSymbol -> env lookup: sym name;
+      #(head :: SchemeSymbol | args) -> self evalForm: head args: args in: env;
+      #(head | args) -> self apply: (self eval: head in: env) args: (self evalAll: args in: env);
+      pair :: SchemePair -> self error: "Bad syntax: " ++ (SchemePrinter print: pair);
+      _ -> expr
     ]
 
-  /// Evaluate `head` as a procedure and apply it to the evaluated `tail` args.
-  evalApply: head tail: tail in: env =>
-    func := self eval: head in: env
-    evalArgs := tail collect: [:a | self eval: a in: env]
-    self apply: func args: evalArgs in: env
+  /// Evaluate a list headed by a symbol: one of the special forms, or else
+  /// a call to the procedure the symbol names.
+  class evalForm: head :: SchemeSymbol args: args :: List in: env :: SchemeScope -> SchemeValue =>
+    head name match: [
+      "quote" -> self evalQuote: args;
+      "define" -> self evalDefine: args in: env;
+      "set!" -> self evalSet: args in: env;
+      "lambda" -> self evalLambda: args in: env;
+      "if" -> self evalIf: args in: env;
+      "cond" -> self evalCond: args in: env;
+      "begin" -> self evalBody: args in: env;
+      "and" -> self evalAnd: args in: env;
+      "or" -> self evalOr: args in: env;
+      "let" -> self evalLet: args in: env;
+      "let*" -> self evalLetStar: args in: env;
+      "delay" -> self evalDelay: args in: env;
+      "cons-stream" -> self evalConsStream: args in: env;
+      _ -> self apply: (env lookup: head name) args: (self evalAll: args in: env)
+    ]
+
+  /// Raise the error for a special form whose arguments have the wrong shape,
+  /// showing the whole form as written.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// SchemeEval badSyntax: "quote" args: #()   // => ERROR: Bad syntax: (quote)
+  /// ```
+  class badSyntax: form :: String args: args :: List -> Never =>
+    self error: "Bad syntax: " ++ (SchemePrinter print: #(SchemeSymbol withName: form | args))
+
+  /// Evaluate each expression in `exprs`, in order, and answer the values.
+  class evalAll: exprs :: List in: env :: SchemeScope -> List(SchemeValue) =>
+    exprs collect: [:each :: SchemeExpr | self eval: each in: env]
+
+  /// Evaluate a body (`begin`, or a procedure's, `let`'s or `cond` clause's
+  /// expressions) in order and answer the last value; nil if it is empty.
+  /// The last expression is evaluated in tail position.
+  class evalBody: exprs :: List in: env :: SchemeScope -> SchemeValue =>
+    exprs match: [
+      #() -> nil;
+      #(last) -> self eval: last in: env;
+      #(first | rest) -> self eval: first in: env then: rest
+    ]
+
+  class eval: first :: SchemeExpr in: env :: SchemeScope then: rest :: List -> SchemeValue =>
+    self eval: first in: env
+    self evalBody: rest in: env
+
+  /// `(quote expr)`: answer `expr` unevaluated.
+  class evalQuote: args :: List -> SchemeExpr =>
+    args match: [
+      #(expr) -> expr;
+      _ -> self badSyntax: "quote" args: args
+    ]
+
+  /// `(define name expr)` or `(define (name params...) body...)`. At top
+  /// level it binds in the global environment; at the start of a body it
+  /// fills the frame's cell for `name`.
+  class evalDefine: args :: List in: env :: SchemeScope -> Nil =>
+    args match: [
+      #(sym :: SchemeSymbol, valueExpr) ->
+        self define: sym name as: (self eval: valueExpr in: env) in: env;
+      #(#(sym :: SchemeSymbol | params) | body) ->
+        self
+          define: sym name
+          as: (self lambda: params body: body in: env form: "define" args: args)
+          in: env;
+      #(header :: SchemePair | body) -> self define: header body: body in: env args: args;
+      _ -> self badSyntax: "define" args: args
+    ]
+
+  /// `(define (name params... . rest) body...)`: the header is a dotted list.
+  class define: header :: SchemePair
+      body: body :: List
+      in: env :: SchemeScope
+      args: args :: List -> Nil =>
+    header car match: [
+      sym :: SchemeSymbol ->
+        self
+          define: sym name
+          as: (self lambda: header cdr body: body in: env form: "define" args: args)
+          in: env;
+      _ -> self badSyntax: "define" args: args
+    ]
+
+  class define: name :: String as: value :: SchemeValue in: env :: SchemeScope -> Nil =>
+    env define: name value: value
+    nil
+
+  /// `(set! name expr)`: change an existing variable.
+  class evalSet: args :: List in: env :: SchemeScope -> Nil =>
+    args match: [
+      #(sym :: SchemeSymbol, valueExpr) ->
+        self assign: sym name as: (self eval: valueExpr in: env) in: env;
+      _ -> self badSyntax: "set!" args: args
+    ]
+
+  class assign: name :: String as: value :: SchemeValue in: env :: SchemeScope -> Nil =>
+    env assign: name value: value
+    nil
+
+  /// `(lambda (params...) body...)`: a closure over the current scope.
+  class evalLambda: args :: List in: env :: SchemeScope -> SchemeLambda =>
+    args match: [
+      #(params | body) -> self lambda: params body: body in: env form: "lambda" args: args;
+      _ -> self badSyntax: "lambda" args: args
+    ]
+
+  /// A closure with parameters `spec` and `body`, after checking their
+  /// shape; `form` and `args` are the whole form, for the error. `spec` is
+  /// a list of symbols, a dotted list ending in the rest parameter, or a
+  /// single symbol that takes every argument.
+  class lambda: spec :: SchemeValue
+      body: body :: List
+      in: env :: SchemeScope
+      form: form :: String
+      args: args :: List -> SchemeLambda =>
+    body isEmpty ifTrue: [^self badSyntax: form args: args]
+    {names, rest} := self paramsOf: spec form: form args: args
+    all := rest ifNil: [names] ifNotNil: [:r :: String | names ++ #(r)]
+    SchemeLambda
+      params: names
+      rest: rest
+      body: body
+      closureEnv: env
+      cells: (self cellsFor: all body: body)
+
+  /// The fixed parameter names in `spec`, and the rest parameter or nil.
+  class paramsOf: spec :: SchemeValue
+      form: form :: String
+      args: args :: List -> Tuple(List(String), String | Nil) =>
+    spec match: [
+      sym :: SchemeSymbol -> {#(), sym name};
+      items :: List -> {self symbolNames: items form: form args: args, nil};
+      pair :: SchemePair -> self paramsOfPair: pair form: form args: args;
+      _ -> self badSyntax: form args: args
+    ]
+
+  class paramsOfPair: pair :: SchemePair
+      form: form :: String
+      args: args :: List -> Tuple(List(String), String | Nil) =>
+    {names, rest} := self paramsOf: pair cdr form: form args: args
+    pair car match: [
+      sym :: SchemeSymbol -> {#(sym name | names), rest};
+      _ -> self badSyntax: form args: args
+    ]
+
+  class symbolNames: items :: List form: form :: String args: args :: List -> List(String) =>
+    items collect: [:each :: Object |
+      each match: [
+        sym :: SchemeSymbol -> sym name;
+        _ -> self badSyntax: form args: args
+      ]
+    ]
+
+  /// The variables of a call frame that need a `SchemeCell`: names the body
+  /// defines, and parameters assigned by a `set!` anywhere in the body
+  /// (including nested lambdas, which share the frame).
+  class cellsFor: params :: List(String) body: body :: List -> List(String) =>
+    assigned := self assignedNamesIn: body
+    (self definedNamesIn: body) ++ (params select: [:each :: String | assigned includes: each])
+
+  /// Names a body defines with `define`, including inside a top-level
+  /// `begin`.
+  class definedNamesIn: body :: List -> List(String) =>
+    body
+      inject: #()
+      into: [:acc :form :: Object |
+        acc ++ (form match: [
+            #(head :: SchemeSymbol | rest) -> self definedNamesBy: head name in: rest;
+            _ -> #()
+          ]
+          )
+      ]
+
+  class definedNamesBy: keyword :: String in: rest :: List -> List(String) =>
+    keyword match: [
+      "define" -> rest match: [
+        #(sym :: SchemeSymbol | _) -> #(sym name);
+        #(#(sym :: SchemeSymbol | _) | _) -> #(sym name);
+        #(header :: SchemePair | _) -> header car match: [
+          sym :: SchemeSymbol -> #(sym name);
+          _ -> #()
+        ];
+        _ -> #()
+      ];
+      "begin" -> self definedNamesIn: rest;
+      _ -> #()
+    ]
+
+  /// Names any `(set! name …)` in `forms` assigns, at any depth; quoted data
+  /// is skipped.
+  class assignedNamesIn: forms :: List -> List(String) =>
+    forms
+      inject: #()
+      into: [:acc :form :: Object |
+        acc ++ (form match: [
+            #(head :: SchemeSymbol | rest) -> self assignedNamesBy: head name in: rest;
+            items :: List -> self assignedNamesIn: items;
+            _ -> #()
+          ]
+          )
+      ]
+
+  class assignedNamesBy: keyword :: String in: rest :: List -> List(String) =>
+    keyword match: [
+      "quote" -> #();
+      "set!" -> rest match: [
+        #(sym :: SchemeSymbol | more) -> #(sym name | (self assignedNamesIn: more));
+        _ -> self assignedNamesIn: rest
+      ];
+      _ -> self assignedNamesIn: rest
+    ]
+
+  /// `(if test then else?)`: the else branch is optional and answers nil.
+  class evalIf: args :: List in: env :: SchemeScope -> SchemeValue =>
+    args match: [
+      #(test, consequent) -> self if: test then: consequent else: nil in: env;
+      #(test, consequent, alternative) -> self if: test then: consequent else: alternative in: env;
+      _ -> self badSyntax: "if" args: args
+    ]
+
+  class if: test :: SchemeExpr
+      then: consequent :: SchemeExpr
+      else: alternative :: SchemeExpr
+      in: env :: SchemeScope -> SchemeValue =>
+    (self isFalsy: (self eval: test in: env))
+      ifTrue: [self eval: alternative in: env]
+      ifFalse: [self eval: consequent in: env]
+
+  /// `(cond (test body...) ... (else body...))`: evaluate the clauses in
+  /// order and answer the body of the first whose test is truthy (the test's
+  /// value if the body is empty). An `else` clause always matches. Answers
+  /// nil if no clause does.
+  class evalCond: clauses :: List in: env :: SchemeScope -> SchemeValue =>
+    clauses match: [
+      #() -> nil;
+      #(#(test | body) | rest) -> self cond: test body: body rest: rest in: env;
+      _ -> self badSyntax: "cond" args: clauses
+    ]
+
+  class cond: test :: SchemeExpr
+      body: body :: List
+      rest: rest :: List
+      in: env :: SchemeScope -> SchemeValue =>
+    test =:= (SchemeSymbol withName: "else") ifTrue: [^self evalBody: body in: env]
+    value := self eval: test in: env
+    (self isFalsy: value) ifTrue: [^self evalCond: rest in: env]
+    body isEmpty ifTrue: [value] ifFalse: [self evalBody: body in: env]
+
+  /// `(and expr ...)`: answer `false` at the first falsy value, otherwise
+  /// the last value (`true` for no expressions).
+  class evalAnd: exprs :: List in: env :: SchemeScope -> SchemeValue =>
+    result := true
+    exprs do: [:expr :: SchemeExpr |
+      result := self eval: expr in: env
+      (self isFalsy: result) ifTrue: [^false]
+    ]
+    result
+
+  /// `(or expr ...)`: answer the first truthy value, or `false` if there
+  /// is none.
+  class evalOr: exprs :: List in: env :: SchemeScope -> SchemeValue =>
+    exprs do: [:expr :: SchemeExpr |
+      val := self eval: expr in: env
+      (self isFalsy: val) ifFalse: [^val]
+    ]
+    false
+
+  /// `(delay expr)`: a promise to evaluate `expr` when it is forced.
+  class evalDelay: args :: List in: env :: SchemeScope -> SchemePromise =>
+    args match: [
+      #(expr) -> SchemePromise delay: expr in: env;
+      _ -> self badSyntax: "delay" args: args
+    ]
+
+  /// `(cons-stream a b)`: the pair of `a` and a promise of `b`.
+  class evalConsStream: args :: List in: env :: SchemeScope -> SchemePair =>
+    args match: [
+      #(head, tail) ->
+        SchemePair car: (self eval: head in: env) cdr: (SchemePromise delay: tail in: env);
+      _ -> self badSyntax: "cons-stream" args: args
+    ]
+
+  /// `(force p)`: a promise's value; any other value is answered as it is.
+  class force: v :: SchemeValue -> SchemeValue =>
+    v match: [
+      promise :: SchemePromise -> promise force;
+      _ -> v
+    ]
+
+  /// `(let ((name expr) ...) body...)`: the same as applying
+  /// `(lambda (name ...) body...)` to the values of the expressions.
+  class evalLet: args :: List in: env :: SchemeScope -> SchemeValue =>
+    args match: [
+      #(bindings :: List | body) -> self let: bindings body: body in: env form: args;
+      _ -> self badSyntax: "let" args: args
+    ]
+
+  class let: bindings :: List
+      body: body :: List
+      in: env :: SchemeScope
+      form: args :: List -> SchemeValue =>
+    names := bindings collect: [:binding :: Object |
+      binding match: [
+        #(sym :: SchemeSymbol, _) -> sym;
+        _ -> self badSyntax: "let" args: args
+      ]
+    ]
+    values := bindings collect: [:binding :: List |
+      #(_, valueExpr) := binding
+      self eval: valueExpr in: env
+    ]
+    self apply: (self lambda: names body: body in: env form: "let" args: args) args: values
+
+  /// `(let* ((name expr) ...) body...)`: like `let`, but each expression
+  /// sees the names bound before it.
+  class evalLetStar: args :: List in: env :: SchemeScope -> SchemeValue =>
+    args match: [
+      #(#() | body) -> self evalLet: args in: env;
+      #(#(first | rest) | body) ->
+        self evalLet: #(#(first), #(SchemeSymbol withName: "let*", rest | body)) in: env;
+      _ -> self badSyntax: "let*" args: args
+    ]
 
   /// Apply `func` to the evaluated argument list `args`.
   ///
-  /// - `SchemeLambda` — extends the closure env with parameter bindings
-  ///   and recurses into the body.
-  /// - `Block` — calls the block with `args` as a single list argument
-  ///   (the convention for all built-in primitives).
-  /// - Anything else — raises `"Not a procedure: <value>"`.
+  /// - `SchemeLambda`: extends the closure env with parameter bindings and
+  ///   evaluates the body there.
+  /// - `Block`: a built-in primitive, called with `args` as its single
+  ///   argument.
+  /// - Anything else raises `"Not a procedure: <value>"`.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// ev apply: [:a | (a at: 1) + (a at: 2)] args: #(3, 4) in: env   // => 7
+  /// SchemeEval apply: [:a | (a at: 1) + (a at: 2)] args: #(3, 4)   // => 7
   /// ```
-  apply: func args: args in: _env =>
-    (func class =:= SchemeLambda) ifTrue: [
-      childEnv := func closureEnv extend: func params values: args
-      ^self eval: func body in: childEnv
+  class apply: func :: SchemeValue args: args :: List -> SchemeValue =>
+    func match: [
+      lam :: SchemeLambda -> self callLambda: lam args: args;
+      prim :: Block -> self call: prim args: args;
+      _ -> self error: "Not a procedure: " ++ func printString
     ]
-    (func class =:= Block) ifFalse: [^self error: "Not a procedure: " ++ func printString]
-    // Built-in: block takes the full args list as its single argument
-    func value: args
+
+  /// Call a user procedure: bind its parameters in a new frame enclosed by
+  /// the scope it was made in, then evaluate its body there.
+  class callLambda: lam :: SchemeLambda args: args :: List -> SchemeValue =>
+    {names, values} := lam rest match: [
+      nil -> {lam params, args};
+      rest :: String -> self bindRest: rest of: lam params args: args
+    ]
+    self evalBody: lam body in: (lam closureEnv extend: names values: values cells: lam cells)
+
+  /// Parameter names and values for a procedure with a rest parameter: the
+  /// fixed parameters take the first arguments and `rest` a list of the others.
+  class bindRest: rest :: String
+      of: params :: List(String)
+      args: args :: List -> Tuple(List(String), List) =>
+    n := params size
+    args size < n ifTrue: [^self arityMismatchAtLeast: n given: args]
+    {params ++ #(rest), (args take: n) ++ #(args drop: n)}
+
+  /// Call a built-in primitive. Primitives answer Scheme values, but
+  /// `SchemePrimitive` cannot say so without a recursive alias, so the
+  /// result is cast here.
+  class call: prim :: SchemePrimitive args: args :: List -> SchemeValue =>
+    result :: SchemeValue := prim value: args
+    result
 
   /// Return true if `val` is Scheme-falsy (i.e. `false` or `nil`).
-  isFalsy: val => val == false or: [val isNil]
-
-  /// Evaluate `cond` clauses in order; return the first truthy branch.
-  /// An `else` clause always matches. Returns `nil` if all tests fail.
-  evalCond: clauses in: env =>
-    clauses isEmpty ifTrue: [^nil]
-    clause := clauses first
-    ((clause first class =:= SchemeSymbol) and: [clause first name =:= "else"])
-      ifTrue: [^self eval: clause last in: env]
-    condVal := self eval: clause first in: env
-    (self isFalsy: condVal)
-      ifTrue: [self evalCond: clauses rest in: env]
-      ifFalse: [self eval: clause last in: env]
-
-  /// Evaluate `(and ...)` — return `false` on the first falsy value,
-  /// otherwise return the last value.
-  evalAnd: exprs in: env =>
-    exprs isEmpty ifTrue: [^true]
-    val := self eval: exprs first in: env
-    (self isFalsy: val) ifTrue: [^false]
-    exprs size =:= 1 ifTrue: [^val]
-    self evalAnd: exprs rest in: env
-
-  /// Evaluate `(or ...)` — return the first truthy value,
-  /// or `false` if all expressions are falsy.
-  evalOr: exprs in: env =>
-    exprs isEmpty ifTrue: [^false]
-    val := self eval: exprs first in: env
-    (self isFalsy: val) ifFalse: [^val]
-    self evalOr: exprs rest in: env
+  class isFalsy: val :: SchemeValue -> Boolean => val =:= false or: [val isNil]
