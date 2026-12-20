@@ -405,9 +405,13 @@ impl TypeChecker {
     /// `ty` as an alias walker should see it: a parametric alias applied to
     /// arguments (`Opt(Integer)`) is the bare alias name (`Opt`), every
     /// parameter `Dynamic` until ADR 0164 phase 2 substitutes the arguments,
-    /// as the resolver reads it; any other type is unchanged. Every walker
-    /// that expands aliases by name normalises its input through this, so a
-    /// parametric reference never reads as an opaque generic class.
+    /// as the resolver reads it; any other type is unchanged. The checker's
+    /// `DeclaredType` alias walkers (block-parameter expansion, the
+    /// intersection, set-operator and protocol-operand walks) normalise
+    /// their input through this, so a parametric reference never reads as
+    /// an opaque generic class there. [`Self::expand_alias_structural`] does
+    /// not: it gives `None` for `Opt(Integer)`, and its argument-check caller
+    /// falls back to the resolver, which reads it the same way.
     pub(in super::super) fn as_alias_reference<'a>(
         &self,
         ty: &'a DeclaredType,
