@@ -1161,7 +1161,8 @@ held_reads_follow_a_rename_after_the_resolve_test_() ->
                 {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
                     superclass => 'BT0162RegC',
                     fields => [x, y],
-                    instance_methods => #{alpha => #{arity => 0}, beta => #{arity => 0}}
+                    instance_methods => #{alpha => #{arity => 0}, beta => #{arity => 0}},
+                    class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
                 }),
                 Held = resolve('BT0162RegE'),
                 ?assertNotEqual(undefined, Held),
@@ -1218,6 +1219,14 @@ held_reads_follow_a_rename_after_the_resolve_test_() ->
                 fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classMethods(H)) end, [
                     alpha, beta, gamma
                 ]},
+            {"allFieldNames", fun(H, _M) -> beamtalk_behaviour_intrinsics:classAllFieldNames(H) end,
+                [x, y]},
+            {"allFieldKinds", fun(H, _M) -> beamtalk_behaviour_intrinsics:classAllFieldKinds(H) end,
+                #{
+                    x => eager, y => eager
+                }},
+            {"metaclass classMethods",
+                fun(_H, M) -> beamtalk_behaviour_intrinsics:metaclassClassMethods(M) end, [make]},
             {"classLocalMethods",
                 fun(H, _M) -> lists:usort(beamtalk_behaviour_intrinsics:classLocalMethods(H)) end, [
                     alpha, beta

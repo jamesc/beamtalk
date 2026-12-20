@@ -594,7 +594,17 @@ A rename racing the read is followed: the read answers for the class under its n
 """.
 -spec classAllFieldNames(beamtalk_class_object:t()) -> [atom()].
 classAllFieldNames(Self) ->
-    held_by_name(Self, fun classAllFieldNamesByName/1).
+    held_by_name(Self, fun all_named_field_names/1).
+
+%% `classAllFieldNamesByName/1` with the receiver's own level read by name: its row, then the
+%% walk from its superclass. The walk reads each level by pid, and a rename in flight has
+%% unregistered the old name while the row is still under it, so a walk from the receiver
+%% would find no class and answer `[]` for a live one (BT-6519). The row answers as before
+%% the rename.
+-spec all_named_field_names(atom()) -> [atom()].
+all_named_field_names(ClassName) ->
+    Own = named_fields(ClassName),
+    from_superclass(ClassName, fun classAllFieldNamesByName/1, []) ++ Own.
 
 -doc """
 Same as `classAllFieldNames/1`, taking a class name directly instead of an
@@ -696,7 +706,24 @@ A rename racing the read is followed: the read answers for the class under its n
 """.
 -spec classAllFieldKinds(beamtalk_class_object:t()) -> #{atom() => eager | late}.
 classAllFieldKinds(Self) ->
-    held_by_name(Self, fun classAllFieldKindsByName/1).
+    held_by_name(Self, fun all_named_field_kinds/1).
+
+%% `classAllFieldKindsByName/1` with the receiver's own level read by name, as
+%% `all_named_field_names/1`: the more-derived entry wins, so the receiver's own map is merged
+%% last.
+-spec all_named_field_kinds(atom()) -> #{atom() => eager | late}.
+all_named_field_kinds(ClassName) ->
+    Own = named_field_kinds(ClassName),
+    maps:merge(from_superclass(ClassName, fun classAllFieldKindsByName/1, #{}), Own).
+
+%% `ByName` of the superclass of the class named `ClassName`, read by name, or `Root` for a
+%% root class and for a name with no row.
+-spec from_superclass(atom(), fun((atom()) -> T), T) -> T.
+from_superclass(ClassName, ByName, Root) ->
+    case named_superclass(ClassName) of
+        none -> Root;
+        Super -> ByName(Super)
+    end.
 
 -doc """
 Same as `classAllFieldKinds/1`, taking a class name directly instead of an
@@ -1998,13 +2025,24 @@ A rename racing the read is followed: the read answers for the class under its n
 -spec metaclassClassMethods(beamtalk_class_object:t()) -> [atom()].
 metaclassClassMethods(Self) ->
     held_by_name(Self, fun(ClassName) ->
-        Acc = walk_hierarchy(
+        %% The receiver's own level is read by name, as `all_named_field_names/1` explains;
+        %% the walk starts at its superclass.
+        Own = ordsets:from_list(named_fact_or_empty(class_selectors, ClassName)),
+        Acc = from_superclass(
             ClassName,
-            fun(_CN, CPid, A) ->
-                Selectors = beamtalk_object_class_read:local_class_method_selectors_safe(CPid),
-                {cont, ordsets:union(A, ordsets:from_list(Selectors))}
+            fun(Super) ->
+                walk_hierarchy(
+                    Super,
+                    fun(_CN, CPid, A) ->
+                        Selectors = beamtalk_object_class_read:local_class_method_selectors_safe(
+                            CPid
+                        ),
+                        {cont, ordsets:union(A, ordsets:from_list(Selectors))}
+                    end,
+                    Own
+                )
             end,
-            ordsets:new()
+            Own
         ),
         ordsets:to_list(Acc)
     end).
@@ -2091,7 +2129,7 @@ held_fact(Kind, Self) ->
 %% The one shape of a read through a class object (BT-6503, BT-6519): resolve the name the
 %% object stands for, run `Read` on it, and answer its `{ok, Answer}`, or raise
 %% `class_not_found` when it answers `gone`. `held_read/3` answers `IfGone(ClassName)` instead
-%% of raising, for a read whose answer for a gone class is not an error (`held_by_name/1`).
+%% of raising, for a read whose answer for a gone class is not an error (`held_by_name/2`).
 %% Every read through a class object goes through here; the few that do not say why where
 %% they are defined.
 %%
