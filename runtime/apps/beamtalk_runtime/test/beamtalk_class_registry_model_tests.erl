@@ -255,9 +255,13 @@ restart_limit_survives_a_lost_table_test() ->
         ?assertEqual(ok, beamtalk_class_restart_limit:record('BT6516Lost')),
         ok = beamtalk_class_restart_limit:forget('BT6516Lost')
     after
-        %% The table is now owned by this short-lived process: drop it, so the next `registry/0`
-        %% makes it again from a long-lived owner.
-        drop_history_table(),
+        %% A test node without the app: the table is now owned by this short-lived process, so
+        %% drop it and the next `registry/0` makes it again from a long-lived owner. Never drop an
+        %% app-master-owned table.
+        case ets:info(beamtalk_class_restart_history, owner) =:= self() of
+            true -> drop_history_table();
+            false -> ok
+        end,
         Stop()
     end.
 

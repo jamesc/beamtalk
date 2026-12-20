@@ -83,6 +83,7 @@ record(ClassName) ->
 -doc "Drop `ClassName`'s history: the class was removed, so its crashes no longer count.".
 -spec forget(atom()) -> ok.
 forget(ClassName) ->
+    %% No table: nothing to forget, so no recreate (unlike `check/1` and `record/1`).
     try
         true = ets:delete(?TABLE, ClassName),
         ok
