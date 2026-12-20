@@ -1143,6 +1143,33 @@ with_rename_inside(Mod, Fun, Resolved, Moved, Read) ->
         meck:unload(Mod)
     end.
 
+%% Run `Read` in this process with a rename of `Resolved` to `Moved` made right after the
+%% first resolve of the held name `Held` (`beamtalk_class_registry:current_name/1`), which
+%% answers the name it resolved before the rename: the read has the name and has read nothing
+%% by it. Made once.
+with_rename_after_resolving(Held, Resolved, Moved, Read) ->
+    Reader = self(),
+    Armed = atomics:new(1, []),
+    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_class_registry, current_name, fun(Name) ->
+            Answer = meck:passthrough([Name]),
+            case
+                Name =:= Held andalso self() =:= Reader andalso
+                    atomics:compare_exchange(Armed, 1, 0, 1) =:= ok
+            of
+                true -> {ok, _} = beamtalk_object_class:rename(Resolved, Moved);
+                false -> ok
+            end,
+            Answer
+        end),
+        Answer = Read(),
+        ?assertEqual(1, atomics:get(Armed, 1)),
+        Answer
+    after
+        meck:unload(beamtalk_class_registry)
+    end.
+
 %% BT-6519: every read through a class object follows a rename that moves the class off the
 %% name it resolved, as `classIncludesSelector:` does above (BT-6503). The rename is made
 %% where every one of these reads has resolved the name and not yet read the row: its call of
@@ -1298,8 +1325,244 @@ held_reads_during_an_in_flight_rename_test_() ->
         end
     end).
 
+%% BT-6534: `classShapeVersion` and `classDocForMethod` make the class available with
+%% `ensure_class/1`, which waits for a rename that is in flight, so the case above (a rename
+%% made after the name is resolved) is not where they meet one. Here the rename is parked
+%% inside the renaming class's `record_class_pid/2` (between the publish of the new name's row
+%% and the drop of the old one) before the read starts, and the read starts with the held
+%% object standing for the old name. The read waits for the rename, then answers for the new
+%% name. The renamer is released once the read is waiting.
+held_reads_started_during_an_in_flight_rename_test_() ->
+    [
+        {Title,
+            down_case(fun() ->
+                Held = define_class_facts(),
+                try
+                    ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
+                    ?assertEqual({ok, Expected}, read_during_in_flight_rename(Held, Read))
+                after
+                    remove_fact_classes()
+                end
+            end)}
+     || {Title, Read, Expected} <- [
+            {"classShapeVersion", fun(H) -> beamtalk_behaviour_intrinsics:classShapeVersion(H) end,
+                3},
+            {"classDocForMethod",
+                fun(H) -> beamtalk_behaviour_intrinsics:classDocForMethod(H, alpha) end,
+                beamtalk_primitive:string_from_binary(<<"alpha doc">>)}
+        ]
+    ].
+
+%% `Read(Held)` started while `E` is being renamed to `D`: the renamer is parked in
+%% `record_class_pid/2`, the reader is started, and the renamer is released when the reader
+%% is waiting for the rename (`beamtalk_class_removal:await_mark/3`).
+read_during_in_flight_rename(Held, Read) ->
+    Test = self(),
+    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_class_registry, record_class_pid, fun(Pid, Name) ->
+            case Name of
+                'BT0162RegD' ->
+                    Test ! {parked, self()},
+                    receive
+                        release -> ok
+                    after 5000 -> erlang:error(not_released)
+                    end;
+                _ ->
+                    ok
+            end,
+            meck:passthrough([Pid, Name])
+        end),
+        Renamer = spawn_link(fun() ->
+            Test ! {renamed, beamtalk_object_class:rename('BT0162RegE', 'BT0162RegD')}
+        end),
+        Parked =
+            receive
+                {parked, Renaming} -> Renaming
+            after 5000 -> erlang:error(rename_not_parked)
+            end,
+        %% A read that raises answers `{raised, _}`, not an exit that takes the case with it.
+        Reader = spawn_link(fun() ->
+            Test !
+                {read,
+                    try
+                        held_read(fun() -> Read(Held) end)
+                    catch
+                        Class:Reason -> {raised, Class, Reason}
+                    end}
+        end),
+        ok = beamtalk_test_wait:until(fun() -> waiting_for_rename(Reader) end),
+        Parked ! release,
+        receive
+            {renamed, Renamed} -> ?assertMatch({ok, _}, Renamed)
+        after 5000 -> erlang:error({rename_not_finished, Renamer})
+        end,
+        receive
+            {read, Answer} -> Answer
+        after 5000 -> erlang:error({read_not_finished, Reader})
+        end
+    after
+        meck:unload(beamtalk_class_registry)
+    end.
+
+waiting_for_rename(Reader) ->
+    case erlang:process_info(Reader, current_stacktrace) of
+        {current_stacktrace, Frames} ->
+            lists:any(fun({Mod, _, _, _}) -> Mod =:= beamtalk_class_removal end, Frames);
+        undefined ->
+            false
+    end.
+
 %% The class names of class and metaclass objects, in order.
 class_names(Objs) -> [element(2, Obj) || Obj <- Objs].
+
+%% BT-6534: the reads BT-6519 routed through `held_by_name/2` that the cases above leave out
+%% (`classDoc`, `classSourceFile`, `classFieldKinds`, the protocol reads and the subclass reads)
+%% follow a rename that moves the class off the name they resolved, as those above do. Each
+%% rename is made where the read has resolved the name and not yet read anything by it: a read
+%% that names the class by the old name from there answers for a name no class holds (`nil`,
+%% `#{}`, `[]`, `false`). `ensure_class_for_row/1` is where the doc, source file and field kind
+%% reads make the name available; the protocol and subclass reads call nothing of the registry
+%% by that name, so theirs is right after the held name is resolved
+%% (`beamtalk_class_registry:current_name/1`).
+%% Each read runs twice, as in `held_reads_follow_a_rename_after_the_resolve_test_/0`.
+held_reads_of_class_facts_follow_a_rename_after_the_resolve_test_() ->
+    [
+        {Title,
+            down_case(fun() ->
+                Held = define_class_facts(),
+                try
+                    ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
+                    %% The answer inside the rename is the answer of a read that began after
+                    %% it (`After`), whatever that is: a rename moves the class's own row, not
+                    %% the rows that name it (the superclass of `F`, the `uses:` list).
+                    lists:foreach(
+                        fun({Resolved, Moved}) ->
+                            %% The conformance cache is flushed before each read: a cached
+                            %% answer for the old name would hide a read of it.
+                            Fresh = fun() ->
+                                _ = beamtalk_protocol_registry:invalidate_conforms_cache(),
+                                held_read(fun() -> Read(Held) end)
+                            end,
+                            Inside = rename_inside(Where, Resolved, Moved, Fresh),
+                            After = Fresh(),
+                            ?assertEqual({Resolved, Moved, After}, {Resolved, Moved, Inside})
+                        end,
+                        [{'BT0162RegE', 'BT0162RegD'}, {'BT0162RegD', 'BT0162RegE'}]
+                    )
+                after
+                    remove_fact_classes()
+                end
+            end)}
+     || {Title, Where, Read, Expected} <- class_fact_reads()
+    ].
+
+%% The rename is made where `Where` says: inside a call of `{Mod, Fun}` on the resolved name, or
+%% `resolve`, right after the held name `'BT0162RegE'` is resolved.
+rename_inside({Mod, Fun}, Resolved, Moved, Read) ->
+    with_rename_inside(Mod, Fun, Resolved, Moved, Read);
+rename_inside(resolve, Resolved, Moved, Read) ->
+    with_rename_after_resolving('BT0162RegE', Resolved, Moved, Read).
+
+-define(FACTS_PROTOCOL, 'BT0162RegProto').
+-define(FACTS_PROTOCOL_MODULE, bt0162_reg_proto).
+-define(FACT_SUBCLASSES, ['BT0162RegF', 'BT0162RegG']).
+%% The class's module carries a `beamtalk_source` attribute, so `classSourceFile` has an
+%% answer that a read of a name no class holds (`nil`) does not give.
+-define(FACTS_SOURCE_MODULE, bt0162_reg_source).
+-define(FACTS_SOURCE, <<"/bt0162/reg/e.bt">>).
+
+%% `E` with a doc, a documented method, a source file (the class's module, below), fields of
+%% both kinds, a shape version, a `uses:` list, and a subclass `F` with its own subclass `G`.
+%% The protocol asks for `alpha`, which `E` has. `F` and `G` are outside `?NAMES`, so the
+%% model never draws them: `remove_fact_classes/0` removes them.
+define_class_facts() ->
+    ok = load_source_module(),
+    ok = beamtalk_protocol_registry:init(),
+    ok = beamtalk_protocol_registry:register_protocol(#{
+        name => ?FACTS_PROTOCOL,
+        module => ?FACTS_PROTOCOL_MODULE,
+        required_methods => [#{selector => alpha, arity => 0}],
+        provided_methods => []
+    }),
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
+        superclass => none,
+        fields => [x, y],
+        instance_methods => #{alpha => #{arity => 0}},
+        doc => <<"E doc">>,
+        method_docs => #{alpha => <<"alpha doc">>},
+        shape_version => 3,
+        uses => [?FACTS_PROTOCOL],
+        module => ?FACTS_SOURCE_MODULE
+    }),
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegF', #{
+        superclass => 'BT0162RegE', instance_methods => #{}
+    }),
+    {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegG', #{
+        superclass => 'BT0162RegF', instance_methods => #{}
+    }),
+    Held = resolve('BT0162RegE'),
+    ?assertNotEqual(undefined, Held),
+    Held.
+
+remove_fact_classes() ->
+    lists:foreach(fun reset_class/1, [?FACTS_PROTOCOL | ?FACT_SUBCLASSES]),
+    ok = beamtalk_protocol_registry:unregister_protocol(?FACTS_PROTOCOL_MODULE),
+    beamtalk_test_module:unload(?FACTS_SOURCE_MODULE).
+
+%% `{Title, Where, Read, Expected}`: `Where` is where the rename is made (`rename_inside/4`).
+class_fact_reads() ->
+    Name = fun(Objs) -> class_names(Objs) end,
+    ForRow = {beamtalk_class_registry, ensure_class_for_row},
+    ByName = resolve,
+    [
+        {"classDoc", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classDoc(H) end,
+            beamtalk_primitive:string_from_binary(<<"E doc">>)},
+        {"classSourceFile", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classSourceFile(H) end,
+            source_file_answer()},
+        {"classFieldKinds", ForRow, fun(H) -> beamtalk_behaviour_intrinsics:classFieldKinds(H) end,
+            #{
+                x => eager, y => eager
+            }},
+        {"classConformsTo", ByName,
+            fun(H) -> beamtalk_behaviour_intrinsics:classConformsTo(H, ?FACTS_PROTOCOL) end, true},
+        %% Other test modules register protocols on the node too: the case asks about its own.
+        {"classProtocols", ByName,
+            fun(H) ->
+                lists:member(?FACTS_PROTOCOL, beamtalk_behaviour_intrinsics:classProtocols(H))
+            end,
+            true},
+        {"classUsedProtocols", ByName,
+            fun(H) -> beamtalk_behaviour_intrinsics:classUsedProtocols(H) end, [?FACTS_PROTOCOL]},
+        {"classSubclasses", ByName,
+            fun(H) -> Name(beamtalk_behaviour_intrinsics:classSubclasses(H)) end, [
+                'BT0162RegF'
+            ]},
+        {"classAllSubclasses", ByName,
+            fun(H) -> lists:sort(Name(beamtalk_behaviour_intrinsics:classAllSubclasses(H))) end, [
+                'BT0162RegF', 'BT0162RegG'
+            ]}
+    ].
+
+source_file_answer() ->
+    beamtalk_primitive:string_from_binary(?FACTS_SOURCE).
+
+load_source_module() ->
+    Meta = #{
+        module_abi => beamtalk_module_abi:abi(),
+        superclass => none,
+        fields => [x, y],
+        field_kinds => #{x => eager, y => eager},
+        method_info => #{alpha => #{arity => 0}},
+        class_method_info => #{},
+        process_bound_class_selectors => [new, spawn]
+    },
+    Source = [
+        io_lib:format("-module(~p).~n-export(['__beamtalk_meta'/0]).~n", [?FACTS_SOURCE_MODULE]),
+        io_lib:format("-beamtalk_source(~0p).~n", [[?FACTS_SOURCE]]),
+        io_lib:format("'__beamtalk_meta'() -> ~0p.~n", [Meta])
+    ],
+    ok = beamtalk_test_module:load(?FACTS_SOURCE_MODULE, Source).
 
 %% A removal that raises after its mark has removed nothing (BT-6518): the row was never
 %% dropped, so a read that overlapped it answers the class. The removal here is the runtime's
