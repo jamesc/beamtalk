@@ -48,12 +48,14 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_REGISTRY` | Overrides the package registry index location (`crates/beamtalk-cli/src/commands/deps/registry.rs`). |
 | `BEAMTALK_REGISTRY_CACHE_DIR` | Overrides where a git-backed registry index is cached. |
 | `BEAMTALK_NO_FILE_LOG` | `1` disables the workspace file logger (`workspace.log`). |
+| `BEAMTALK_REMOTE_COMMAND` | The remote `beamtalk` (or `beamtalk-mcp`) program for an `ssh://` address, like `--remote-command`, which wins over it; a leading `~/` is sent as `"$HOME"/`, `~user/` is refused. Unset or empty: the program name, found on the remote non-interactive `PATH` (ADR 0165; `REMOTE_COMMAND_VAR`, `crates/beamtalk-process/src/ssh.rs`). |
 | `BEAMTALK_RUN_ONLY` | `1` makes the `rebar3 eunit` pre-hook (`compile_fixtures.escript`) skip its `cargo build --bin beamtalk` and take `target/debug/beamtalk` as given. `just run-test-runtime` sets it (BT-6089). |
 | `BEAMTALK_NEXTEST_ARCHIVE` | Path of a nextest archive for `scripts/ci/check-rust-partition.sh` to list instead of building the test binaries. `just run-check-rust-partition` sets it (BT-6089). |
 | `BEAMTALK_NO_FOREGROUND_PRUNE` | Set by tests and harnesses so the workspace never prunes the real workspaces directory at start-up. |
 | `BEAMTALK_EUNIT_PROGRESS` | Set (not `0`), `runtime/rebar.config.script` adds the `beamtalk_eunit_progress` EUnit listener beside rebar3's reporter: it prints each module's start and end and names a test or fixture that runs past the stall threshold. With it set, `test-runtime` also streams its output as it arrives on every platform; nightly.yml's Windows job sets it (BT-5865, BT-6048). |
 | `BEAMTALK_EUNIT_SUREFIRE_DIR` | Set, `runtime/rebar.config.script` makes `rebar3 eunit` also write a surefire XML per module into this directory. `just test-isolation-groups-shadow` uses it to compare the test cases with the node-group run (BT-6078). |
 | `BEAMTALK_EUNIT_PROGRESS_STALL_S` | `beamtalk_eunit_progress`'s stall threshold in seconds; default 60. |
+| `BEAMTALK_SSH_COMMAND` | The local ssh program and its leading options for an `ssh://` address, split into words with POSIX-style quoting and no shell; its options come before Beamtalk's, so they win. Unset or blank: `ssh` from `PATH` (ADR 0165; `SSH_COMMAND_VAR`, `crates/beamtalk-process/src/ssh.rs`). |
 | `BT_CORPUS_SEEDS` | Tests only (`beamtalk_workspace_edit_interleaving_tests`, BT-5957). How many seeds of the edit-executor interleaving corpus run; default 8. Raise it for a soak. |
 | `BT_CORPUS_SEED` | Tests only. Runs one seed of that corpus, to reproduce a failure it named. |
 | `BT6313_PRINT` | Tests only (`type_checker/tests/bt6313_assignable_snapshot.rs`, BT-6313). Set to any value to print the snapshot's group table, with each group's first pair, for re-baselining `EXPECTED` on purpose. |

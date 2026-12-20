@@ -457,6 +457,7 @@ dependencies = [
  "beamtalk-env",
  "beamtalk-language-service",
  "beamtalk-lint",
+ "beamtalk-process",
  "beamtalk-project",
  "beamtalk-workspace",
  "camino",

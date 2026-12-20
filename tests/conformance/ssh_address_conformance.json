@@ -1,0 +1,878 @@
+{
+  "description": "ssh:// workspace addresses and the ssh argument vector built from them (ADR 0165, Decision §1-§3 and Errors). parse_cases: an address to its parts or an error code. argv_cases: an address, mode (interactive with stdin_is_terminal, or stdio), the remote program (default_program; remote_command is --remote-command; remote_command_env is BEAMTALK_REMOTE_COMMAND; ssh_command is BEAMTALK_SSH_COMMAND) and remote args to the full argv, program first, or an error code. hint_cases: an ssh exit status to the hint printed after it, or null. Error codes are SshError::code in crates/beamtalk-process/src/ssh.rs.",
+  "parse_cases": [
+    {
+      "name": "home-relative path",
+      "address": "ssh://h/src/x",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": "src/x"
+    },
+    {
+      "name": "tilde-slash is home-relative",
+      "address": "ssh://h/~/src/x",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": "src/x"
+    },
+    {
+      "name": "double slash is absolute (Mercurial's rule)",
+      "address": "ssh://h//srv/x",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": "/srv/x"
+    },
+    {
+      "name": "no path is the home directory",
+      "address": "ssh://h",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": null
+    },
+    {
+      "name": "a bare slash is the home directory",
+      "address": "ssh://h/",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": null
+    },
+    {
+      "name": "a bare tilde is the home directory",
+      "address": "ssh://h/~",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": null
+    },
+    {
+      "name": "tilde-slash alone is the home directory",
+      "address": "ssh://h/~/",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": null
+    },
+    {
+      "name": "user, host and port",
+      "address": "ssh://me@devbox:2222/api",
+      "user": "me",
+      "host": "devbox",
+      "port": 2222,
+      "path": "api"
+    },
+    {
+      "name": "dotted user and host",
+      "address": "ssh://first.last@build-01.example.com/src/sicp",
+      "user": "first.last",
+      "host": "build-01.example.com",
+      "port": null,
+      "path": "src/sicp"
+    },
+    {
+      "name": "IPv6 literal",
+      "address": "ssh://[::1]/src/x",
+      "user": null,
+      "host": "::1",
+      "port": null,
+      "path": "src/x"
+    },
+    {
+      "name": "IPv6 literal with user and port",
+      "address": "ssh://u@[fe80::1]:22/x",
+      "user": "u",
+      "host": "fe80::1",
+      "port": 22,
+      "path": "x"
+    },
+    {
+      "name": "upper-case scheme",
+      "address": "SSH://h/x",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": "x"
+    },
+    {
+      "name": "hostile characters in the path are kept, to be quoted",
+      "address": "ssh://h/a'b$(id)`id`;c",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": "a'b$(id)`id`;c"
+    },
+    {
+      "name": "a dash later in the path is fine",
+      "address": "ssh://h/-repo",
+      "user": null,
+      "host": "h",
+      "port": null,
+      "path": "-repo"
+    },
+    {
+      "name": "not ssh: https",
+      "address": "https://h/x",
+      "error": "not_ssh"
+    },
+    {
+      "name": "not ssh: git URL scp form",
+      "address": "git@h:x",
+      "error": "not_ssh"
+    },
+    {
+      "name": "not ssh: empty",
+      "address": "",
+      "error": "not_ssh"
+    },
+    {
+      "name": "option-like host",
+      "address": "ssh://-oProxyCommand=touch${IFS}owned/x",
+      "error": "option_like_host"
+    },
+    {
+      "name": "option-like host, encoded",
+      "address": "ssh://%2DoProxyCommand=touch%20owned/x",
+      "error": "option_like_host"
+    },
+    {
+      "name": "option-like host, lower-case encoding",
+      "address": "ssh://u@%2doProxyCommand=x/x",
+      "error": "option_like_host"
+    },
+    {
+      "name": "option-like host in brackets",
+      "address": "ssh://[-oProxyCommand=x]/x",
+      "error": "option_like_host"
+    },
+    {
+      "name": "option-like user",
+      "address": "ssh://-oProxyCommand=x@h/x",
+      "error": "option_like_user"
+    },
+    {
+      "name": "option-like user, encoded",
+      "address": "ssh://%2doProxyCommand=x@h/x",
+      "error": "option_like_user"
+    },
+    {
+      "name": "newline in the host",
+      "address": "ssh://h\nx/a",
+      "error": "control_character"
+    },
+    {
+      "name": "newline in the path",
+      "address": "ssh://h/a\nb",
+      "error": "control_character"
+    },
+    {
+      "name": "tab in the user",
+      "address": "ssh://u\tv@h/a",
+      "error": "control_character"
+    },
+    {
+      "name": "space in the host",
+      "address": "ssh://h x/a",
+      "error": "whitespace"
+    },
+    {
+      "name": "space in the user",
+      "address": "ssh://u v@h/a",
+      "error": "whitespace"
+    },
+    {
+      "name": "quote in the host",
+      "address": "ssh://h'x/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "command substitution in the host",
+      "address": "ssh://$(id)/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "backtick in the host",
+      "address": "ssh://`id`/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "semicolon in the host",
+      "address": "ssh://h;id/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "percent in the host",
+      "address": "ssh://h%41/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "unbracketed IPv6",
+      "address": "ssh://::1/a",
+      "error": "empty_host"
+    },
+    {
+      "name": "bracketed non-address",
+      "address": "ssh://[h]/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "unclosed bracket",
+      "address": "ssh://[::1/a",
+      "error": "invalid_host"
+    },
+    {
+      "name": "quote in the user",
+      "address": "ssh://u'x@h/a",
+      "error": "invalid_user"
+    },
+    {
+      "name": "empty user",
+      "address": "ssh://@h/a",
+      "error": "invalid_user"
+    },
+    {
+      "name": "two at-signs",
+      "address": "ssh://a@b@h/a",
+      "error": "invalid_user"
+    },
+    {
+      "name": "password in the userinfo",
+      "address": "ssh://u:pw@h/a",
+      "error": "invalid_user"
+    },
+    {
+      "name": "empty host",
+      "address": "ssh:///x",
+      "error": "empty_host"
+    },
+    {
+      "name": "empty host after user",
+      "address": "ssh://u@/x",
+      "error": "empty_host"
+    },
+    {
+      "name": "port zero",
+      "address": "ssh://h:0/x",
+      "error": "invalid_port"
+    },
+    {
+      "name": "port too large",
+      "address": "ssh://h:65536/x",
+      "error": "invalid_port"
+    },
+    {
+      "name": "empty port",
+      "address": "ssh://h:/x",
+      "error": "invalid_port"
+    },
+    {
+      "name": "signed port",
+      "address": "ssh://h:+22/x",
+      "error": "invalid_port"
+    },
+    {
+      "name": "tilde-user path",
+      "address": "ssh://h/~bob/x",
+      "error": "tilde_user_path"
+    }
+  ],
+  "argv_cases": [
+    {
+      "name": "REPL with a terminal, user and port (ADR §2)",
+      "address": "ssh://u@h:2222/src/sicp",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "-C",
+        "src/sicp",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-p",
+        "2222",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "u@h",
+        "'beamtalk' '-C' 'src/sicp' 'repl'"
+      ]
+    },
+    {
+      "name": "REPL with piped stdin gets -T",
+      "address": "ssh://h/src/sicp",
+      "mode": "interactive",
+      "stdin_is_terminal": false,
+      "default_program": "beamtalk",
+      "args": [
+        "-C",
+        "src/sicp",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' '-C' 'src/sicp' 'repl'"
+      ]
+    },
+    {
+      "name": "MCP over stdio (ADR §2)",
+      "address": "ssh://h/api",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "args": [
+        "-C",
+        "api",
+        "--start"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk-mcp' '-C' 'api' '--start'"
+      ]
+    },
+    {
+      "name": "MCP over stdio with a port",
+      "address": "ssh://me@devbox:2222/api",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "args": [
+        "-C",
+        "api"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-p",
+        "2222",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "me@devbox",
+        "'beamtalk-mcp' '-C' 'api'"
+      ]
+    },
+    {
+      "name": "attach keeps an option-like name behind --",
+      "address": "ssh://h/-ws",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "workspace",
+        "attach",
+        "--",
+        "-ws"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' 'workspace' 'attach' '--' '-ws'"
+      ]
+    },
+    {
+      "name": "absolute path",
+      "address": "ssh://h//srv/sicp",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "-C",
+        "/srv/sicp",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' '-C' '/srv/sicp' 'repl'"
+      ]
+    },
+    {
+      "name": "IPv6 destination is unbracketed, port by -p",
+      "address": "ssh://u@[::1]:2200/x",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "args": [
+        "-C",
+        "x"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-p",
+        "2200",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "u@::1",
+        "'beamtalk-mcp' '-C' 'x'"
+      ]
+    },
+    {
+      "name": "single quote in an argument",
+      "address": "ssh://h/it's",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "-C",
+        "it's",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' '-C' 'it'\\''s' 'repl'"
+      ]
+    },
+    {
+      "name": "command substitution in an argument stays quoted",
+      "address": "ssh://h/$(touch owned)",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "-C",
+        "$(touch owned)",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' '-C' '$(touch owned)' 'repl'"
+      ]
+    },
+    {
+      "name": "backtick and semicolon in an argument stay quoted",
+      "address": "ssh://h/`id`;rm",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "-C",
+        "`id`;rm",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' '-C' '`id`;rm' 'repl'"
+      ]
+    },
+    {
+      "name": "newline in an argument stays quoted",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "workspace",
+        "attach",
+        "--",
+        "a\nb"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' 'workspace' 'attach' '--' 'a\nb'"
+      ]
+    },
+    {
+      "name": "option-like host never reaches argv",
+      "address": "ssh://-oProxyCommand=x/a",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "args": [
+        "repl"
+      ],
+      "error": "option_like_host"
+    },
+    {
+      "name": "--remote-command absolute",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "/opt/beamtalk/bin/beamtalk",
+      "args": [
+        "-C",
+        "x",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'/opt/beamtalk/bin/beamtalk' '-C' 'x' 'repl'"
+      ]
+    },
+    {
+      "name": "--remote-command ~/ expands only $HOME (ADR §3)",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "~/.cargo/bin/beamtalk",
+      "args": [
+        "-C",
+        "x",
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "\"$HOME\"/'.cargo/bin/beamtalk' '-C' 'x' 'repl'"
+      ]
+    },
+    {
+      "name": "--remote-command ~/ with a quote and $()",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "~/b'$(id)",
+      "args": [
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "\"$HOME\"/'b'\\''$(id)' 'repl'"
+      ]
+    },
+    {
+      "name": "--remote-command ~user/ is rejected",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "~bob/bin/beamtalk",
+      "args": [
+        "repl"
+      ],
+      "error": "tilde_user_remote_program"
+    },
+    {
+      "name": "--remote-command bare ~ is rejected",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "~",
+      "args": [
+        "repl"
+      ],
+      "error": "tilde_user_remote_program"
+    },
+    {
+      "name": "--remote-command ~/ alone is rejected",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "~/",
+      "args": [
+        "repl"
+      ],
+      "error": "empty_remote_program"
+    },
+    {
+      "name": "--remote-command empty is rejected",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "",
+      "args": [
+        "repl"
+      ],
+      "error": "empty_remote_program"
+    },
+    {
+      "name": "BEAMTALK_REMOTE_COMMAND names the program",
+      "address": "ssh://h/x",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "remote_command_env": "~/.local/bin/beamtalk-mcp",
+      "args": [
+        "-C",
+        "x"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "\"$HOME\"/'.local/bin/beamtalk-mcp' '-C' 'x'"
+      ]
+    },
+    {
+      "name": "--remote-command wins over BEAMTALK_REMOTE_COMMAND",
+      "address": "ssh://h/x",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "remote_command": "/usr/bin/beamtalk-mcp",
+      "remote_command_env": "~/other",
+      "args": [
+        "-C",
+        "x"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'/usr/bin/beamtalk-mcp' '-C' 'x'"
+      ]
+    },
+    {
+      "name": "empty BEAMTALK_REMOTE_COMMAND means the default",
+      "address": "ssh://h/x",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "remote_command_env": "",
+      "args": [
+        "-C",
+        "x"
+      ],
+      "argv": [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk-mcp' '-C' 'x'"
+      ]
+    },
+    {
+      "name": "BEAMTALK_SSH_COMMAND words come first, so its options win",
+      "address": "ssh://h/x",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "ssh_command": "/usr/bin/ssh -o ServerAliveInterval=60 -i /keys/id",
+      "args": [
+        "-C",
+        "x"
+      ],
+      "argv": [
+        "/usr/bin/ssh",
+        "-o",
+        "ServerAliveInterval=60",
+        "-i",
+        "/keys/id",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk-mcp' '-C' 'x'"
+      ]
+    },
+    {
+      "name": "BEAMTALK_SSH_COMMAND with quoted words and no shell",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "ssh_command": "'/opt/my ssh/ssh' -F \"/cfg dir/config\" -o ProxyCommand='nc %h %p' $HOME a\\\"b",
+      "args": [
+        "repl"
+      ],
+      "argv": [
+        "/opt/my ssh/ssh",
+        "-F",
+        "/cfg dir/config",
+        "-o",
+        "ProxyCommand=nc %h %p",
+        "$HOME",
+        "a\"b",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' 'repl'"
+      ]
+    },
+    {
+      "name": "blank BEAMTALK_SSH_COMMAND means ssh",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "ssh_command": "   ",
+      "args": [
+        "repl"
+      ],
+      "argv": [
+        "ssh",
+        "-t",
+        "-o",
+        "ServerAliveInterval=15",
+        "--",
+        "h",
+        "'beamtalk' 'repl'"
+      ]
+    },
+    {
+      "name": "BEAMTALK_SSH_COMMAND with an unterminated quote",
+      "address": "ssh://h/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "ssh_command": "ssh -o 'Foo",
+      "args": [
+        "repl"
+      ],
+      "error": "ssh_command_unterminated_quote"
+    }
+  ],
+  "hint_cases": [
+    {
+      "name": "127, default program (ADR Errors)",
+      "status": 127,
+      "address": "ssh://box/src/api",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "hint": "`beamtalk` is not on the PATH of a non-interactive ssh login on box (exit 127); pass --remote-command /path/to/beamtalk, or set BEAMTALK_REMOTE_COMMAND"
+    },
+    {
+      "name": "127, MCP program",
+      "status": 127,
+      "address": "ssh://box/api",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "hint": "`beamtalk-mcp` is not on the PATH of a non-interactive ssh login on box (exit 127); pass --remote-command /path/to/beamtalk-mcp, or set BEAMTALK_REMOTE_COMMAND"
+    },
+    {
+      "name": "127, explicit program",
+      "status": 127,
+      "address": "ssh://box/api",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "remote_command": "~/.cargo/bin/beamtalk",
+      "hint": "`~/.cargo/bin/beamtalk` was not found on box (exit 127); check the --remote-command or BEAMTALK_REMOTE_COMMAND path"
+    },
+    {
+      "name": "255, MCP (ADR Errors)",
+      "status": 255,
+      "address": "ssh://box/api",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "hint": "ssh to box failed (exit 255). MCP runs ssh with BatchMode=yes, so connect once with `ssh box` to accept the host key or unlock your key"
+    },
+    {
+      "name": "255, MCP with user and port",
+      "status": 255,
+      "address": "ssh://me@devbox:2222/api",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "hint": "ssh to devbox failed (exit 255). MCP runs ssh with BatchMode=yes, so connect once with `ssh -p 2222 me@devbox` to accept the host key or unlock your key"
+    },
+    {
+      "name": "255, interactive",
+      "status": 255,
+      "address": "ssh://box/src/api",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "hint": "ssh to box failed (exit 255). Check that `ssh box` connects on its own"
+    },
+    {
+      "name": "0 has no hint",
+      "status": 0,
+      "address": "ssh://box/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "hint": null
+    },
+    {
+      "name": "1 has no hint",
+      "status": 1,
+      "address": "ssh://box/x",
+      "mode": "stdio",
+      "default_program": "beamtalk-mcp",
+      "hint": null
+    },
+    {
+      "name": "130 has no hint",
+      "status": 130,
+      "address": "ssh://box/x",
+      "mode": "interactive",
+      "stdin_is_terminal": true,
+      "default_program": "beamtalk",
+      "hint": null
+    }
+  ]
+}
