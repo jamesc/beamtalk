@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemeRef — a Scheme value with identity: a pair made at run time, a
+/// procedure or a promise.
+///
+/// The object itself lives in its session's heap (see `SchemeEnv`) under
+/// `id`; the ref is only its address. So `set-car!` changes the pair for
+/// everything holding the ref, `eq?` compares addresses, and nothing is
+/// copied when the ref is passed around. The heap frees an object once no
+/// ref to it is reachable from the global environment.
+///
+/// ## Examples
+/// ```beamtalk
+/// env := SchemeEnv empty
+/// ref := env cons: 1 onto: 2
+/// ref deref car   // => 1
+/// ```
+typed Value subclass: SchemeRef
+  field: id :: Integer
+  field: heap :: SchemeEnv
+
+  /// The object this ref points to.
+  deref -> SchemeObject => self.heap objectAt: self.id
+
+  /// Replace the object this ref points to.
+  put: object :: SchemeObject -> SchemeRef =>
+    self.heap objectAt: self.id put: object
+    self
