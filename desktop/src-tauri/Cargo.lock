@@ -326,6 +326,7 @@ name = "beamtalk-env"
 version = "0.10.0"
 dependencies = [
  "dirs 7.0.0",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
