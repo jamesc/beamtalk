@@ -44,6 +44,7 @@ Callers outside the class process call this module directly.
     named_instance_variables/1,
     named_class_doc/1,
     named_superclass/1,
+    lookup_named_superclass/1,
     local_instance_method_infos_safe/1,
     published_compiled_method/3,
     read_published/3,
@@ -329,6 +330,16 @@ never exits `noproc`. `none` for a root class and for a name with no row.
     beamtalk_object_class:class_name() | none.
 named_superclass(ClassName) ->
     named_row(ClassName, fun beamtalk_class_metadata:lookup_superclass/1, none).
+
+-doc """
+`named_superclass/1` that tells a missing row (`not_found`) from a root class (`{ok, none}`).
+Every row has a superclass (`none` for a root), so this is also the row-presence check of a
+read through a class object (`beamtalk_behaviour_intrinsics`, BT-6519).
+""".
+-spec lookup_named_superclass(beamtalk_object_class:class_name()) ->
+    {ok, beamtalk_object_class:class_name() | none} | not_found.
+lookup_named_superclass(ClassName) ->
+    named_row(ClassName, fun beamtalk_class_metadata:lookup_superclass/1).
 
 -doc """
 Local instance methods as `selector => MethodInfo`, preferring a message-free read.
