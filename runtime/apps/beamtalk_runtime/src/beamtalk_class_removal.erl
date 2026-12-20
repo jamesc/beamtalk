@@ -37,7 +37,10 @@ and the lock holder itself calls the monitor (`watch/2` from `start/2`).
 `in_progress/1` is true while a live process holds the mark; a mark whose
 process died is ignored, so a removal that crashed cannot block recovery for
 good. The marks live in a shared ETS table (the callers are arbitrary
-processes); the row is `{ClassName, Generation, Remover | none}`.
+processes); the row is `{ClassName, Generation, Remover | none}`. A removal that drops
+the class's row records its generation under `{row_dropped, ClassName}` (`row_dropped/1`),
+so a read can tell a removal that removed the class from one that raised after its mark
+(`removed_since/2`, BT-6518).
 
 `await_mark/3` is the one wait for a marked operation on a class (BT-6497), a removal
 (`await/1,2`) or a rename (`beamtalk_class_registry:mark_renaming/2`).
@@ -52,6 +55,7 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
     generation/1,
     changed_since/2,
     removed_since/2,
+    row_dropped/1,
     await/1,
     await/2,
     await_mark/3,
@@ -63,6 +67,8 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
 
 -define(TABLE, beamtalk_class_removals).
 -define(WAITERS, beamtalk_class_removal_waiters).
+%% The key of a class's row-dropped generation in `?TABLE` (`row_dropped/1`, BT-6518).
+-define(DROPPED(ClassName), {row_dropped, ClassName}).
 %% A removal waits this long for a restart in flight; a restart whose `init/1`
 %% hangs longer is left to stop itself (`changed_since/2` after `start/2`). The
 %% `class_restart_await` entry of `fifo_lock_timeout_ms` overrides it (tests).
@@ -74,9 +80,8 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
 
 -doc """
 Mark `ClassName` as being removed by the calling process and bump its generation. The
-remover is recorded before the generation moves, so no reader sees the new generation
-without a live remover: `removed_since/2` would take that for a finished removal (BT-6513).
-No test parks between the two writes; the parallel registry model's soak covers the order.
+remover is recorded before the generation moves, so a reader that sees the new generation
+also sees the removal running.
 """.
 -spec mark(atom()) -> ok.
 mark(ClassName) ->
@@ -245,19 +250,44 @@ changed_since(ClassName, Generation) ->
     generation(ClassName) =/= Generation orelse in_progress(ClassName).
 
 -doc """
-Whether a removal of `ClassName` has finished since `Generation` was read (BT-6513): a later
-generation whose removal is no longer running, or two removals or more. A removal that is
-still running is not counted: a removal takes effect when it drops the row (BT-6499), so a
-read that overlaps it answers from the row while the row is there. A removal that ended
-without dropping the row (its process died, or it raised and unmarked) counts as finished,
-though its row is still there: a read that began before that mark raises `class_not_found`
-once, and a read that begins after it reads the new generation and answers from the row.
+Whether a removal of `ClassName` has dropped the class's row since `Generation` was read
+(BT-6513): a removal marked after that read whose remover has called `row_dropped/1`. A
+removal that is still running and has not dropped the row is not counted: a removal takes
+effect when it drops the row (BT-6499), so a read that overlaps it answers from the row while
+the row is there. A removal that ended without dropping the row (it raised after its mark, or
+its process died) removed nothing and is not counted either (BT-6518).
 """.
 -spec removed_since(atom(), non_neg_integer()) -> boolean().
 removed_since(ClassName, Generation) ->
-    case generation(ClassName) of
-        Generation -> false;
-        Now -> Now - Generation >= 2 orelse not in_progress(ClassName)
+    dropped_generation(ClassName) > Generation.
+
+-doc """
+Record that the calling process's removal of `ClassName` has dropped the class's row: from
+now on `removed_since/2` answers `true` for a read that began before this removal's mark. A
+no-op for a caller that does not hold the mark. The row is dropped before this is recorded,
+so a read in between finds no row, which is gone already.
+""".
+-spec row_dropped(atom()) -> ok.
+row_dropped(ClassName) ->
+    Self = self(),
+    try ets:lookup(?TABLE, ClassName) of
+        [{_, Gen, Self}] ->
+            true = ets:insert(?TABLE, {?DROPPED(ClassName), Gen, none}),
+            ok;
+        _ ->
+            ok
+    catch
+        error:badarg -> ok
+    end.
+
+%% The generation of the last removal of `ClassName` that dropped its row (0 when none).
+-spec dropped_generation(atom()) -> non_neg_integer().
+dropped_generation(ClassName) ->
+    try ets:lookup(?TABLE, ?DROPPED(ClassName)) of
+        [{_, Gen, _}] -> Gen;
+        [] -> 0
+    catch
+        error:badarg -> 0
     end.
 
 -doc """
