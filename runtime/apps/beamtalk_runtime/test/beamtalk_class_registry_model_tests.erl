@@ -1568,9 +1568,7 @@ excluding(Name, Locks, Fun) ->
 %% kills a class in `init/1`. A name that no command holds is entered at once.
 shared(Name, Fun) ->
     Count = gate_count(Name),
-    ok = global:trans({{?MODULE, gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
-        node()
-    ]),
+    ok = with_lock({?MODULE, gate, Name}, fun() -> counters:add(Count, 1, 1) end),
     try
         Fun()
     after
@@ -1579,14 +1577,10 @@ shared(Name, Fun) ->
 
 exclusive(Name, Fun) ->
     Count = gate_count(Name),
-    global:trans(
-        {{?MODULE, gate, Name}, self()},
-        fun() ->
-            ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
-            Fun()
-        end,
-        [node()]
-    ).
+    with_lock({?MODULE, gate, Name}, fun() ->
+        ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
+        Fun()
+    end).
 
 gate_count(Name) ->
     persistent_term:get({?MODULE, gate_count, Name}).
@@ -1595,12 +1589,56 @@ locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
     Locked = lists:foldr(
         fun(Lock, Inner) ->
-            fun() -> global:trans({{?MODULE, Lock, Name}, self()}, Inner, [node()]) end
+            fun() -> with_lock({?MODULE, Lock, Name}, Inner) end
         end,
         Fun,
         Ordered
     ),
     Locked().
+
+%% BT-6508: the harness's own locks wake a waiter when they are released. `global:trans/3`
+%% retried a held lock after a random sleep that doubles up to 8 s, so a command that met a
+%% held lock (a `kill` behind a `remove` of the same class) could sleep for seconds after the
+%% release: one `kill` was recorded at 22.6 s. A waiter on `beamtalk_fifo_lock` queues and is
+%% woken (BT-3994); a holder that dies releases it, as with `global`. Distinct keys only: it is
+%% not re-entrant, and no command takes one key twice.
+with_lock(Key, Fun) ->
+    {ok, Answer} = beamtalk_fifo_lock:with_lock(Key, infinity, Fun),
+    Answer.
+
+%% BT-6508: a command that meets a held harness lock waits in the lock's queue and is woken
+%% by the release, never in a sleep that outlasts it (`with_lock/2`).
+harness_lock_waiter_is_queued_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    Name = 'BT0162RegLock',
+    Parent = self(),
+    Holder = spawn_link(fun() ->
+        locked(Name, [patch_write], fun() ->
+            Parent ! {held, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    try
+        receive
+            {held, Holder} -> ok
+        end,
+        {Waiter, Ref} = spawn_monitor(fun() -> locked(Name, [patch_write], fun() -> ok end) end),
+        ok = beamtalk_test_wait:until(
+            fun() ->
+                lists:member(Waiter, beamtalk_fifo_lock:queue({?MODULE, patch_write, Name}))
+            end,
+            1000
+        ),
+        Holder ! release,
+        receive
+            {'DOWN', Ref, process, Waiter, Reason} -> ?assertEqual(normal, Reason)
+        end
+    after
+        Holder ! release,
+        Stop()
+    end.
 
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
