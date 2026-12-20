@@ -889,6 +889,10 @@ acknowledge(Name, Owner) when is_pid(Owner) ->
         0 ->
             unchanged;
         _ ->
+            %% BT-6512: the class holds its name for every reader from here, so a rename
+            %% record leading away from the name is history (`record_class_pid/2` left it
+            %% for the first start).
+            ok = beamtalk_class_registry:forget_rename_from(Name),
             %% Visibility is a fact the derived cache and the static call keys are
             %% built from (the chain walks skip an unacknowledged class), so the flip
             %% invalidates like any row write.

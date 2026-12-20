@@ -736,6 +736,61 @@ killed_define_after_two_kills_test_() ->
         ?assertEqual(ok, recover('BT0162RegB'))
     end).
 
+%% BT-6512: a held class object read while a define's first start is not yet acknowledged,
+%% after a rename moved the held name's class away. The define is not linearized until its
+%% start is acknowledged (BT-6484), so the read answers as before it: the renamed class, by
+%% the rename record. Before the fix the unacknowledged start held the name for the read, and
+%% its `init/1` had deleted the rename record, so the read answered `class_not_found`. The
+%% first start is parked after it has published its row and recorded its pid (the hook on
+%% `register_xref/2` in `setup/1`), before its acknowledgement. Shrunk from the parallel
+%% soak, seed `1797,718827,104419787`.
+held_read_during_a_first_start_after_a_rename_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegE', [alpha, beta]),
+        Held = resolve('BT0162RegE'),
+        ?assertNotEqual(undefined, Held),
+        ok = rename('BT0162RegE', 'BT0162RegD'),
+        Parent = self(),
+        ok = park('BT0162RegE'),
+        Definer = spawn_link(fun() ->
+            Parent ! {defined, self(), define('BT0162RegE', [alpha])}
+        end),
+        Parked =
+            receive
+                {parked, 'BT0162RegE', P} -> P
+            after 4000 -> error(first_start_not_parked)
+            end,
+        %% Before the define: the renamed class, `[alpha, beta]`. Released either way, so a
+        %% failed read leaves no start parked for the teardown.
+        Before =
+            try
+                [class_includes(Held, alpha), class_includes(Held, beta)]
+            after
+                Parked ! {release, 'BT0162RegE'}
+            end,
+        ?assertEqual([{ok, true}, {ok, true}], Before),
+        receive
+            {defined, Definer, Answer} -> ?assertEqual(ok, Answer)
+        after 4000 -> error(define_not_answered)
+        end,
+        %% After it: the held name holds the new class, `[alpha]`.
+        ?assertEqual({ok, true}, class_includes(Held, alpha)),
+        ?assertEqual({ok, false}, class_includes(Held, beta))
+    end).
+
+%% A first start killed before its acknowledgement has had no effect (BT-6438), on the rename
+%% records too: a class object held under the name still follows the rename. Its `init/1`
+%% used to delete the record, so the object answered `class_not_found` (the same fix as
+%% `held_read_during_a_first_start_after_a_rename_test_/0`).
+held_object_follows_a_rename_past_a_killed_define_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegE', [alpha, beta]),
+        Held = resolve('BT0162RegE'),
+        ok = rename('BT0162RegE', 'BT0162RegD'),
+        ?assertEqual({error, start, killed}, define_killed('BT0162RegE', [alpha])),
+        ?assertEqual({ok, true}, class_includes(Held, beta))
+    end).
+
 recovery_window_case(Fun) ->
     {setup, fun() -> setup(recovery_window) end, fun teardown/1, fun() -> around_case(Fun) end}.
 
@@ -770,8 +825,11 @@ setup(Form) ->
     ok = meck:new(beamtalk_class_publish, [passthrough]),
     ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
         case take_kill(N) of
-            true -> exit(self(), kill);
-            false -> meck:passthrough([N, X])
+            true ->
+                exit(self(), kill);
+            false ->
+                ok = take_park(N),
+                meck:passthrough([N, X])
         end
     end),
     %% A static send installs a call target only once the runtime is ready (BT-3676); a node
@@ -1621,7 +1679,7 @@ define_killed(Name, Sels) ->
             %% A class that is down is skipped, as for `define` (BT-6471): `quiesce/1`
             %% would wait for a restart that the limit refuses.
             skip_if_down(Name, fun() ->
-                skip_if_renamed(Name, fun() -> define_killed_armed(Name, Sels) end)
+                define_killed_armed(Name, Sels)
             end)
         end)
     end).
@@ -1666,11 +1724,31 @@ no_effect(Name, Error) ->
         _ -> {left_behind, Left}
     end.
 
+%% The next class process of `Name` that reaches `register_xref/2` (a start's `init/1`, after
+%% it has published its row and recorded its pid, before it is acknowledged) tells the caller
+%% `{parked, Name, Pid}` and waits for `{release, Name}`.
+park(Name) ->
+    persistent_term:put({?MODULE, park, Name}, self()),
+    ok.
+
+take_park(Name) ->
+    case persistent_term:get({?MODULE, park, Name}, none) of
+        none ->
+            ok;
+        Waiter ->
+            persistent_term:erase({?MODULE, park, Name}),
+            Waiter ! {parked, Name, self()},
+            receive
+                {release, Name} -> ok
+            end
+    end.
+
 arm_kills(Name, Limit) ->
     persistent_term:put({?MODULE, kills, Name}, {counters:new(1, []), Limit}).
 
 disarm_kills(Name) ->
     persistent_term:erase({?MODULE, kills, Name}),
+    persistent_term:erase({?MODULE, park, Name}),
     ok.
 
 %% The class process that reaches `register_xref/2` while its name is armed is killed.
@@ -1695,22 +1773,6 @@ skip_if_down(Name, Fun) ->
     case is_down(Name) of
         true -> ok;
         false -> Fun()
-    end.
-
-%% EXCLUDED, kill-timing (BT-6502): a `define_killed` of a name that a rename record leads away
-%% from. The killed first start registered the name in `init/1`, and that deleted the record
-%% (`record_class_pid/2`), so a class object held under the name stops following the rename,
-%% though the start "has had no effect" (BT-6438). The window needs a kill inside a first
-%% start's `init/1`, which the runtime never makes, and the fix (delete the record at the
-%% acknowledgement, ignore an unacknowledged row in `current_name/1`) is not a few lines.
-%% The command is skipped when a record leads away from the name, with the answer of a start
-%% that had no effect. The check and the command are one step, on the name's exclusive gate,
-%% so a rename cannot land between them.
-skip_if_renamed(Name, Fun) ->
-    case beamtalk_class_registry:current_name(Name) of
-        {ok, Name} -> Fun();
-        not_found -> Fun();
-        {ok, _Other} -> {error, start, killed}
     end.
 
 %% `start_or_update/2` retries a start that was killed once (BT-6433). A kill command that
