@@ -170,18 +170,23 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
 
     // Derive module name from the sole top-level definition, which enforces
     // a single top-level definition per file (one class OR one protocol).
+    // BT-6524: `beamtalk build` accepts a file that declares only `type`
+    // aliases, so this path does too. The caller's `module_name` override
+    // (the build's own name for the file) is what normally names it; with no
+    // override the first alias names the module.
     let primary_name = module
         .classes
         .first()
         .map(|c| c.name.name.as_str())
-        .or_else(|| module.protocols.first().map(|p| p.name.name.as_str()));
+        .or_else(|| module.protocols.first().map(|p| p.name.name.as_str()))
+        .or_else(|| module.type_aliases.first().map(|a| a.name.name.as_str()));
 
     let module_name = match primary_name {
         Some(name) => derive_class_module_name(name, module_name_override.as_deref(), stdlib_mode),
         None => {
-            return error_response(
-                &["No class or protocol definition found in source".to_string()],
-            );
+            return error_response(&[
+                "No class, protocol or type alias definition found in source".to_string(),
+            ]);
         }
     };
 

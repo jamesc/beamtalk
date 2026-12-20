@@ -1,76 +1,127 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// SchemeEnv — mutable lexical environment for the Scheme interpreter.
+/// SchemeEnv — the global environment of a Scheme session.
 ///
-/// Each environment frame is a live Beamtalk Actor holding a `Dictionary`
-/// of name→value bindings and an optional parent reference. Because actors
-/// own their state, `define:value:` persists across calls without threading
-/// an updated environment through every expression — a natural fit for
-/// Scheme's mutable top-level environment.
+/// It holds the built-in procedures and every top-level `define`, the
+/// session's `SchemeCell`s (the mutable variables of frames) and the output
+/// `display` writes. A `define` persists across calls without threading an
+/// updated environment through every expression, because this state lives
+/// in the process dictionary of the process that evaluates, under a key
+/// unique to the environment.
 ///
-/// Environments form a chain: global (built-ins) ← top-level defines
-/// ← lambda frame ← nested frames. `lookup:` walks the chain automatically.
+/// It is kept in that process, not in an actor, because Scheme data shares
+/// structure: a stream's promises and frames point at one another. A message
+/// copies its term and loses that sharing, so sending such values to an
+/// actor on every `define` or `force` made them grow exponentially. Use an
+/// environment from one process; `Main` gives each session a process of
+/// its own.
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEnv spawnWith: #{#bindings => #{}, #parent => nil}
+/// env := SchemeEnv empty
 /// env define: "x" value: 42
 /// env lookup: "x"    // => 42
 /// ```
-Actor subclass: SchemeEnv
-  state: bindings = #{}
-  state: parent = nil
+typed Value subclass: SchemeEnv
+  field: key :: Reference
 
-  /// Look up `name` in this frame, then walk parent frames until found.
-  /// Raises an error if the name is unbound in the entire chain, or if the
-  /// parent chain exceeds 1000 frames (cycle guard).
+  /// An empty environment.
+  class empty -> SchemeEnv => SchemeEnv key: Reference new
+
+  /// The value bound to `name`. Raises "Unbound variable: <name>" if there
+  /// is none.
+  lookup: name :: String -> SchemeValue =>
+    self bindings at: name ifAbsent: [self error: "Unbound variable: " ++ name]
+
+  /// Bind or rebind `name` to `val`.
+  define: name :: String value: val :: SchemeValue -> SchemeValue =>
+    self put: #bindings value: (self bindings at: name put: val)
+    val
+
+  /// Bind every name in `entries` to its value.
+  defineAll: entries :: Dictionary(String, SchemeValue) -> SchemeEnv =>
+    self put: #bindings value: (self bindings merge: entries)
+    self
+
+  /// Rebind `name`, which must already be bound.
+  assign: name :: String value: val :: SchemeValue -> SchemeValue =>
+    (self bindings includesKey: name) ifFalse: [^self error: "Unbound variable: " ++ name]
+    self define: name value: val
+
+  /// A call frame enclosed by this environment; see `SchemeScope`.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// env lookup: "x"    // => 42 (if x was defined)
-  /// env lookup: "z"    // raises "Unbound variable: z"
+  /// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4) cells: #()
+  /// frame lookup: "x"   // => 3
   /// ```
-  lookup: name => self lookup: name depth: 0
+  extend: params :: List(String)
+      values: vals :: List(SchemeValue)
+      cells: cellNames :: List(String) -> SchemeFrame =>
+    SchemeFrame binding: params values: vals cells: cellNames in: self
 
-  lookup: name depth: depth =>
-    (depth > 1000)
-      ifTrue: [^self error: "Environment chain exceeded maximum depth (cycle detected?)"]
-    (self.bindings includesKey: name) ifTrue: [^self.bindings at: name]
-    self.parent notNil ifTrue: [^(self.parent lookup: name depth: depth + 1)]
-    self error: "Unbound variable: " ++ name
+  global -> SchemeEnv => self
 
-  /// Bind or rebind `name` to `val` in this frame.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// env define: "x" value: 10
-  /// env lookup: "x"    // => 10
-  /// ```
-  define: name value: val =>
-    self.bindings := self.bindings at: name put: val
-    nil
+  /// A new cell holding `value`.
+  newCell: value :: SchemeValue | Symbol -> SchemeCell =>
+    cells := self cells
+    id := cells size
+    self put: #cells value: (cells at: id put: value)
+    SchemeCell id: id store: self
 
-  /// Set this frame's parent environment (used during construction).
-  /// Raises an error if `p` is `self` to prevent self-parent loops.
-  setParent: p =>
-    (p =:= self) ifTrue: [^self error: "Cycle detected: environment cannot be its own parent"]
-    self.parent := p
+  cellAt: id :: Integer -> SchemeValue | Symbol => self cells at: id
 
-  /// Create a child environment that binds each name in `params` to the
-  /// corresponding value in `vals`, with `self` as parent. Used by lambda
-  /// application to build a new call frame.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// child := env extend: #("x", "y") values: #(3, 4)
-  /// child lookup: "x"   // => 3
-  /// child lookup: "y"   // => 4
-  /// ```
-  extend: params values: vals =>
-    (params size =:= vals size) ifFalse: [
-      ^self error: "Arity mismatch: expected " ++ params size printString ++ ", got "
-        ++ vals size printString
-    ]
-    newBindings := (params zip: vals) inject: #{} into: [:d :pair | d at: pair first put: pair last]
-    SchemeEnv spawnWith: #{#bindings => newBindings, #parent => self}
+  cellAt: id :: Integer put: value :: SchemeValue -> SchemeValue =>
+    self put: #cells value: (self cells at: id put: value)
+    value
+
+  /// Append `text` to the session's output (what `display` writes).
+  write: text :: String -> String =>
+    self put: #output value: #(text | self output)
+    text
+
+  /// The output written since the last call, which is then cleared.
+  takeOutput -> String =>
+    chunks := self output
+    self put: #output value: #()
+    chunks reversed inject: "" into: [:acc :: String :chunk :: String | acc ++ chunk]
+
+  /// Add `text` to the input that `read` takes expressions from.
+  provideInput: text :: String -> SchemeEnv =>
+    self put: #input value: self input ++ text asList
+    self
+
+  /// `(read)`: the next expression from the input, or `SchemeReader eof`
+  /// when there is none left.
+  readInput -> SchemeExpr =>
+    {expr, rest} := SchemeReader readFrom: self input
+    self put: #input value: rest
+    expr
+
+  input -> List(String) =>
+    stored :: List(String) := self at: #input ifAbsent: [#()]
+    stored
+
+  bindings -> Dictionary(String, SchemeValue) =>
+    stored :: Dictionary(String, SchemeValue) := self at: #bindings ifAbsent: [#{}]
+    stored
+
+  cells -> Dictionary(Integer, SchemeValue | Symbol) =>
+    stored :: Dictionary(Integer, SchemeValue | Symbol) := self at: #cells ifAbsent: [#{}]
+    stored
+
+  /// The chunks written since the last `takeOutput`, newest first. Kept
+  /// as a list: a bare String stored in the process dictionary reads back
+  /// as a Binary.
+  output -> List(String) =>
+    stored :: List(String) := self at: #output ifAbsent: [#()]
+    stored
+
+  /// One part of this environment's state, in the calling process.
+  at: part :: Symbol ifAbsent: default :: Block(Object) -> Object =>
+    ProcessDictionary at: {self.key, part} ifAbsent: default
+
+  put: part :: Symbol value: value :: Object -> Object =>
+    ProcessDictionary at: {self.key, part} put: value
+    value

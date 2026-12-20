@@ -3,57 +3,55 @@
 
 /// SchemePrinter — converts Beamtalk values back to Scheme notation.
 ///
-/// Handles every type produced by `SchemeEval`: integers, booleans, strings,
-/// nil, `SchemeSymbol`, `SchemeLambda`, and `List`. The main entry point is
-/// `print:`, which dispatches on the value's class.
+/// Handles every value `SchemeEval` produces: integers, booleans, strings,
+/// nil, `SchemeSymbol`, `SchemeLambda`, built-in primitives and `List`.
 ///
 /// ## Examples
 /// ```beamtalk
-/// printer := SchemePrinter new
-/// printer print: 42          // => "42"
-/// printer print: true        // => "#t"
-/// printer print: false       // => "#f"
-/// printer print: nil         // => "()"
-/// printer print: #(1, 2, 3)    // => "(1 2 3)"
+/// SchemePrinter print: 42          // => "42"
+/// SchemePrinter print: true        // => "#t"
+/// SchemePrinter print: false       // => "#f"
+/// SchemePrinter print: nil         // => "()"
+/// SchemePrinter print: #(1, 2, 3)  // => "(1 2 3)"
 /// ```
-Value subclass: SchemePrinter
+typed Object subclass: SchemePrinter
 
-  /// Convert `val` to its Scheme string representation.
-  ///
-  /// Dispatches on `val class`: nil → `"()"`, booleans → `"#t"`/`"#f"`,
-  /// integers → decimal string, strings → double-quoted, symbols → name,
-  /// lambdas → `"#<lambda>"`, lists → `"(elem ...)"`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// SchemePrinter new print: 0          // => "0"
-  /// SchemePrinter new print: "hi"       // => "\"hi\""
-  /// SchemePrinter new print: nil        // => "()"
-  /// ```
-  print: val =>
-    val isNil ifTrue: [^"()"]
-    (val class =:= True) ifTrue: [^"#t"]
-    (val class =:= False) ifTrue: [^"#f"]
-    (val class =:= Integer) ifTrue: [^val printString]
-    (val class =:= String) ifTrue: [^"""" ++ val ++ """"]
-    (val class =:= SchemeSymbol) ifTrue: [^val name]
-    (val class =:= SchemeLambda) ifTrue: [^"#<lambda>"]
-    (val class =:= List) ifTrue: [^self printList: val]
-    "#<unknown>"
-
-  /// Format a list as a Scheme-style `(elem ...)` string.
+  /// Convert `val` to its Scheme string representation: nil → `"()"`,
+  /// booleans → `"#t"`/`"#f"`, numbers → decimal, strings → double-quoted,
+  /// symbols → their name, procedures → `"#<lambda>"`/`"#<primitive>"`,
+  /// lists → `"(elem ...)"`, other pairs → `"(a . b)"`.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// SchemePrinter new printList: #()        // => "()"
-  /// SchemePrinter new printList: #(1, 2, 3)   // => "(1 2 3)"
+  /// SchemePrinter print: 0          // => "0"
+  /// SchemePrinter print: "hi"       // => "\"hi\""
+  /// SchemePrinter print: #()        // => "()"
   /// ```
-  printList: lst =>
-    lst isEmpty ifTrue: [^"()"]
-    inner := self printElems: lst
-    "(" ++ inner ++ ")"
+  class print: val :: SchemeValue -> String =>
+    val match: [
+      nil -> "()";
+      b :: Boolean -> b ifTrue: ["#t"] ifFalse: ["#f"];
+      n :: Integer -> n printString;
+      f :: Float -> f printString;
+      s :: String -> """{s}""";
+      sym :: SchemeSymbol -> sym name;
+      _ :: SchemeLambda -> "#<lambda>";
+      _ :: SchemePromise -> "#<promise>";
+      _ :: Block -> "#<primitive>";
+      items :: List -> "(" ++ (self printElements: items) ++ ")";
+      pair :: SchemePair -> "(" ++ (self print: pair car) ++ (self printTail: pair cdr) ++ ")";
+      _ -> "#<unknown>"
+    ]
 
-  /// Recursively format list elements separated by spaces.
-  printElems: lst =>
-    lst size =:= 1 ifTrue: [^self print: lst first]
-    (self print: lst first) ++ " " ++ (self printElems: lst rest)
+  class printElements: items :: List -> String =>
+    (items collect: [:each :: SchemeValue | self print: each]) join: " "
+
+  /// The rest of a pair after its `car`: `(1 2 . 3)` is the pair `1` with
+  /// the tail `(2 . 3)`.
+  class printTail: tail :: SchemeValue -> String =>
+    tail match: [
+      #() -> "";
+      items :: List -> " " ++ (self printElements: items);
+      pair :: SchemePair -> " " ++ (self print: pair car) ++ (self printTail: pair cdr);
+      _ -> " . " ++ (self print: tail)
+    ]

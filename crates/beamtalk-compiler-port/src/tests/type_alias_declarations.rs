@@ -177,3 +177,21 @@ fn known_type_aliases_round_trips_a_difference_rhs() {
              {response:?}"
     );
 }
+
+/// BT-6524: a file that declares only `type` aliases compiles like it does in
+/// `beamtalk build`: a module, no classes, the same result a class file gets.
+#[test]
+fn alias_only_file_compiles_to_a_module() {
+    let response = handle_compile(&compile_request(
+        "type Thing = Integer | String\ntype Pair = Tuple(Thing, Thing)\n",
+    ));
+    assert_eq!(
+        response_status(&response).as_deref(),
+        Some("ok"),
+        "resp: {response:?}"
+    );
+    let Term::Map(ref m) = response else {
+        panic!("Expected a map response, got: {response:?}");
+    };
+    assert!(map_get(m, "module_name").is_some(), "{response:?}");
+}

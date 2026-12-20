@@ -1,59 +1,59 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// SchemeTest — BUnit tests for the Scheme metacircular evaluator
-//
-// Run interactively in the REPL:
-//   > Workspace load: "src/scheme/scheme_symbol.bt"
-//   > Workspace load: "src/scheme/scheme_reader.bt"
-//   > Workspace load: "src/scheme/scheme_env.bt"
-//   > Workspace load: "src/scheme/scheme_lambda.bt"
-//   > Workspace load: "src/scheme/scheme_eval.bt"
-//   > Workspace load: "src/scheme/scheme_printer.bt"
-//   > Workspace load: "test/scheme_test.bt"
-//   > SchemeTest runAll
+// SchemeTest — BUnit tests for the Scheme metacircular evaluator.
+// Run with `beamtalk test`.
 
 TestCase subclass: SchemeTest
 
-  // Helpers shared across tests
-  eval: str =>
-    reader := SchemeReader new
-    ev := SchemeEval new
-    env := ev defaultEnv
-    ev eval: (reader read: str) in: env
+  // Evaluate one expression in a fresh default environment.
+  eval: src :: String -> SchemeValue => self evalAll: #(src)
 
-  evalStr: str => SchemePrinter new print: (self eval: str)
+  // Evaluate each expression in turn in one fresh default environment and
+  // answer the value of the last.
+  evalAll: sources :: List(String) -> SchemeValue =>
+    env := SchemeEval defaultEnv
+    sources inject: nil into: [:_ :src | SchemeEval eval: (SchemeReader read: src) in: env]
+
+  evalStr: src :: String -> String => SchemePrinter print: (self eval: src)
+
+  errorFrom: src :: String -> String =>
+    [self eval: src] on: Error do: [:e | e message]
 
   // --- Reader ---
-  testReaderInteger =>
-    reader := SchemeReader new
-    self assert: (reader read: "42") equals: 42
+  testReaderInteger => self assert: (SchemeReader read: "42") equals: 42
 
   testReaderSymbol =>
-    reader := SchemeReader new
-    sym := reader read: "foo"
-    self assert: (sym class =:= SchemeSymbol)
+    self assert: (SchemeReader read: "foo") equals: (SchemeSymbol withName: "foo")
 
-  testReaderBoolTrue =>
-    reader := SchemeReader new
-    self assert: (reader read: "#t") equals: true
+  testReaderBoolTrue => self assert: (SchemeReader read: "#t") equals: true
 
-  testReaderBoolFalse =>
-    reader := SchemeReader new
-    self assert: (reader read: "#f") equals: false
+  testReaderBoolFalse => self assert: (SchemeReader read: "#f") equals: false
 
   testReaderString =>
-    reader := SchemeReader new
-    self assert: (reader read: """hello""") equals: "hello"
+    self assert: (SchemeReader read: """hello""") equals: "hello"
 
   testReaderStringEscapedQuote =>
-    reader := SchemeReader new
-    self assert: (reader read: """say """"hi"""" please""") equals: "say ""hi"" please"
+    self assert: (SchemeReader read: """say """"hi"""" please""") equals: "say ""hi"" please"
 
   testReaderList =>
-    reader := SchemeReader new
-    lst := reader read: "(1 2 3)"
-    self assert: lst size equals: 3
+    self assert: (SchemeReader read: "(1 2 3)") equals: #(1, 2, 3)
+
+  testReaderNestedList =>
+    self assert: (SchemeReader read: "(1 (2 3) ())") equals: #(1, #(2, 3), #())
+
+  testReaderNegativeInteger => self assert: (SchemeReader read: "-5") equals: -5
+
+  testReaderMinusIsASymbol =>
+    self assert: (SchemeReader read: "-") equals: (SchemeSymbol withName: "-")
+    self assert: (SchemeReader read: "-x") equals: (SchemeSymbol withName: "-x")
+
+  testReaderDigitsThenLettersIsASymbol =>
+    self assert: (SchemeReader read: "1+") equals: (SchemeSymbol withName: "1+")
+
+  testReaderUnexpectedCloseParen =>
+    result := [SchemeReader read: ")"] on: Error do: [:e | e message]
+    self assert: result equals: "Unexpected ')'"
 
   // --- Self-evaluating expressions ---
   testEvalInteger => self assert: (self eval: "99") equals: 99
@@ -61,6 +61,8 @@ TestCase subclass: SchemeTest
   testEvalBoolTrue => self assert: (self eval: "#t") equals: true
 
   testEvalBoolFalse => self assert: (self eval: "#f") equals: false
+
+  testEvalString => self assert: (self eval: """hello""") equals: "hello"
 
   // --- Arithmetic ---
   testAdd => self assert: (self eval: "(+ 3 4)") equals: 7
@@ -71,18 +73,37 @@ TestCase subclass: SchemeTest
 
   testDiv => self assert: (self eval: "(/ 10 2)") equals: 5
 
+  testNegativeArithmetic => self assert: (self eval: "(+ -5 3)") equals: -2
+
+  testDivInexact => self assert: (self eval: "(/ 7 2)") equals: 3.5
+
+  testDivByZero =>
+    self assert: (self errorFrom: "(/ 1 0)") equals: "Division by zero"
+
+  testQuotientRemainder =>
+    self assert: (self eval: "(quotient 7 2)") equals: 3
+    self assert: (self eval: "(remainder 7 2)") equals: 1
+
+  testPrintFloat => self assert: (self evalStr: "(/ 7 2)") equals: "3.5"
+
+  // --- List primitives ---
+  testCons =>
+    self assert: (self evalStr: "(cons 1 (list 2 3))") equals: "(1 2 3)"
+
+  testCarCdr => self assert: (self eval: "(car (cdr (list 1 2 3)))") equals: 2
+
+  testNot =>
+    self assert: (self eval: "(not #f)") equals: true
+    self assert: (self eval: "(not 0)") equals: false
+
+  testNullP => self assert: (self eval: "(null? (quote ()))") equals: true
+
   // --- Quote ---
   testQuote =>
-    result := self eval: "(quote hello)"
-    self assert: (result class =:= SchemeSymbol)
+    self assert: (self eval: "(quote hello)") equals: (SchemeSymbol withName: "hello")
 
   // --- Define and lookup ---
-  testDefine =>
-    reader := SchemeReader new
-    ev := SchemeEval new
-    env := ev defaultEnv
-    ev eval: (reader read: "(define x 10)") in: env
-    self assert: (ev eval: (reader read: "x") in: env) equals: 10
+  testDefine => self assert: (self evalAll: #("(define x 10)", "x")) equals: 10
 
   // --- Lambda and application ---
   testLambdaApply =>
@@ -104,6 +125,8 @@ TestCase subclass: SchemeTest
 
   testCondElse => self assert: (self eval: "(cond (#f 1) (else 99))") equals: 99
 
+  testCondNoMatch => self assert: (self eval: "(cond (#f 1))") isNil
+
   // --- And / Or ---
   testAndAllTrue => self assert: (self eval: "(and 1 2 3)") equals: 3
 
@@ -117,8 +140,6 @@ TestCase subclass: SchemeTest
   testLet => self assert: (self eval: "(let ((x 3) (y 4)) (+ x y))") equals: 7
 
   // --- Printer ---
-  testEvalString => self assert: (self eval: """hello""") equals: "hello"
-
   testPrintString =>
     self assert: (self evalStr: """hello""") equals: """hello"""
 
@@ -128,41 +149,279 @@ TestCase subclass: SchemeTest
 
   testPrintFalse => self assert: (self evalStr: "#f") equals: "#f"
 
-  testPrintNil =>
-    printer := SchemePrinter new
-    self assert: (printer print: nil) equals: "()"
+  testPrintNil => self assert: (SchemePrinter print: nil) equals: "()"
 
   testPrintList => self assert: (self evalStr: "(list 1 2 3)") equals: "(1 2 3)"
 
+  testPrintNestedList =>
+    self assert: (self evalStr: "(quote (1 (a #t)))") equals: "(1 (a #t))"
+
+  testPrintProcedures =>
+    self assert: (self evalStr: "(lambda (x) x)") equals: "#<lambda>"
+    self assert: (self evalStr: "+") equals: "#<primitive>"
+
   // --- Closures ---
   testClosure =>
-    reader := SchemeReader new
-    ev := SchemeEval new
-    env := ev defaultEnv
-    ev eval: (reader read: "(define make-adder (lambda (n) (lambda (x) (+ n x))))") in: env
-    ev eval: (reader read: "(define add5 (make-adder 5))") in: env
-    self assert: (ev eval: (reader read: "(add5 10)") in: env) equals: 15
+    result := self evalAll: #(
+      "(define make-adder (lambda (n) (lambda (x) (+ n x))))", "(define add5 (make-adder 5))",
+      "(add5 10)"
+    )
+    self assert: result equals: 15
 
   // --- Error handling ---
   testNonProcedureError =>
-    result := [self eval: "(1 + 2)"] on: Error do: [:e | e message]
-    self assert: result equals: "Not a procedure: 1"
+    self assert: (self errorFrom: "(1 + 2)") equals: "Not a procedure: 1"
 
   testNonProcedureErrorInteger =>
-    result := [self eval: "(42 1 2)"] on: Error do: [:e | e message]
-    self assert: result equals: "Not a procedure: 42"
+    self assert: (self errorFrom: "(42 1 2)") equals: "Not a procedure: 42"
 
-  // --- Cycle guard ---
-  testSetParentCycleGuard =>
-    ev := SchemeEval new
-    env := ev defaultEnv
-    result := [env setParent: env] on: Error do: [:e | e message]
-    self assert: result equals: "Cycle detected: environment cannot be its own parent"
+  testUnboundVariable =>
+    self assert: (self errorFrom: "nope") equals: "Unbound variable: nope"
+
+  testArityMismatch =>
+    self
+      assert: (self errorFrom: "((lambda (x) x) 1 2)")
+      equals: "Arity mismatch: expected 1, got 2"
+
+  testPrimitiveArityMismatch =>
+    self assert: (self errorFrom: "(car (list 1) 2)") equals: "Arity mismatch: expected 1, got 2"
+
+  // --- Bad syntax ---
+  testBadSyntaxLambda =>
+    self assert: (self errorFrom: "(lambda (x))") equals: "Bad syntax: (lambda (x))"
+
+  testBadSyntaxLambdaParams =>
+    self assert: (self errorFrom: "(lambda (1) 1)") equals: "Bad syntax: (lambda (1) 1)"
+
+  testBadSyntaxIf =>
+    self assert: (self errorFrom: "(if)") equals: "Bad syntax: (if)"
+
+  testBadSyntaxQuote =>
+    self assert: (self errorFrom: "(quote a b)") equals: "Bad syntax: (quote a b)"
+
+  testBadSyntaxDefine =>
+    self assert: (self errorFrom: "(define 1 2)") equals: "Bad syntax: (define 1 2)"
+
+  testBadSyntaxCond =>
+    self assert: (self errorFrom: "(cond 1)") equals: "Bad syntax: (cond 1)"
+
+  testBadSyntaxLet =>
+    self assert: (self errorFrom: "(let ((1 2)) 3)") equals: "Bad syntax: (let ((1 2)) 3)"
+
+  // --- Scopes ---
+  testCallFramesAreValues =>
+    frame := SchemeEval defaultEnv extend: #("x") values: #(1) cells: #()
+    self assert: (frame isKindOf: SchemeFrame)
+    self assert: (frame lookup: "x") equals: 1
+    self assert: ((frame lookup: "+") isKindOf: Block)
+
+  testLetShadowsWithoutChangingGlobal =>
+    self assert: (self evalAll: #("(define x 1)", "(let ((x 2)) x)")) equals: 2
+    self assert: (self evalAll: #("(define x 1)", "(let ((x 2)) x)", "x")) equals: 1
+
+  testMisplacedDefineFails =>
+    self
+      assert: (self errorFrom: "((lambda (x) (if x (define y 1))) #t)")
+      equals: "define is only allowed at top level or at the start of a body"
+
+  // --- Reader syntax ---
+  testQuoteShorthand =>
+    self assert: (SchemeReader read: "'a") equals: (SchemeReader read: "(quote a)")
+    self assert: (self evalStr: "'(1 (2 b))") equals: "(1 (2 b))"
+
+  testComments =>
+    self assert: (self eval: "; a comment\n(+ 1 ; inline\n 2)") equals: 3
+
+  testReadAll =>
+    exprs := SchemeReader readAll: "(define x 1) ; one\nx\n"
+    self assert: exprs size equals: 2
+
+  testFloats =>
+    self assert: (SchemeReader read: "2.5") equals: 2.5
+    self assert: (SchemeReader read: "-0.25") equals: -0.25
+    self assert: (SchemeReader read: "1.") equals: (SchemeSymbol withName: "1.")
+    self assert: (self eval: "(* 2.5 2)") equals: 5.0
+
+  // --- Bodies, begin, define, set! ---
+  testBegin => self assert: (self eval: "(begin 1 2 3)") equals: 3
+
+  testLambdaBodySequence =>
+    self assert: (self eval: "((lambda (x) 1 2 (* x 10)) 4)") equals: 40
+
+  testDefineProcedureShorthand =>
+    self assert: (self evalAll: #("(define (square x) (* x x))", "(square 9)")) equals: 81
+
+  testInternalDefines =>
+    result := self evalAll: #(
+      "(define (sqrt x)\n         (define (good-enough? guess) (< (abs (- (* guess guess) x)) 0.001))\n         (define (improve guess) (/ (+ guess (/ x guess)) 2))\n         (define (sqrt-iter guess) (if (good-enough? guess) guess (sqrt-iter (improve guess))))\n         (sqrt-iter 1.0))",
+      "(sqrt 9)"
+    )
+    root :: Float := result
+    self assert: (root - 3.0) abs < 0.001
+
+  testMutuallyRecursiveInternalDefines =>
+    result := self evalAll: #(
+      "(define (parity n)\n         (define (ev? n) (if (= n 0) #t (od? (- n 1))))\n         (define (od? n) (if (= n 0) #f (ev? (- n 1))))\n         (if (ev? n) 'even 'odd))",
+      "(parity 7)"
+    )
+    self assert: result equals: (SchemeSymbol withName: "odd")
+
+  testUnassignedInternalDefine =>
+    self
+      assert: (self errorFrom: "((lambda () (define a b) (define b 1) a))")
+      equals: "Unassigned variable: b"
+
+  testSetGlobal =>
+    self assert: (self evalAll: #("(define x 1)", "(set! x 2)", "x")) equals: 2
+
+  testSetUnbound =>
+    self assert: (self errorFrom: "(set! nope 1)") equals: "Unbound variable: nope"
+
+  testMakeWithdraw =>
+    result := self evalAll: #(
+      "(define (make-withdraw balance)\n         (lambda (amount)\n           (if (>= balance amount)\n               (begin (set! balance (- balance amount)) balance)\n               ""Insufficient funds"")))",
+      "(define w1 (make-withdraw 100))", "(define w2 (make-withdraw 100))", "(w1 50)", "(w2 70)",
+      "(list (w1 40) (w1 40) (w2 10))"
+    )
+    self assert: (SchemePrinter print: result) equals: "(10 ""Insufficient funds"" 20)"
+
+  testLetBodyAndShadowedSet =>
+    self assert: (self eval: "(let ((x 1)) (set! x (+ x 1)) (* x 10))") equals: 20
+
+  testLetStar =>
+    self assert: (self eval: "(let* ((x 2) (y (* x 3))) (+ x y))") equals: 8
+
+  testCondBodyAndTestOnlyClause =>
+    self assert: (self eval: "(cond (#f 1) (else 2 3))") equals: 3
+    self assert: (self eval: "(cond (5))") equals: 5
+
+  // --- Primitives ---
+  testVariadicArithmetic =>
+    self assert: (self eval: "(+ 1 2 3 4)") equals: 10
+    self assert: (self eval: "(+)") equals: 0
+    self assert: (self eval: "(* 2 3 4)") equals: 24
+    self assert: (self eval: "(- 10 1 2)") equals: 7
+    self assert: (self eval: "(- 5)") equals: -5
+
+  testNumberPrimitives =>
+    self assert: (self eval: "(abs -3)") equals: 3
+    self assert: (self eval: "(min 3 1 2)") equals: 1
+    self assert: (self eval: "(max 3 1 2)") equals: 3
+    self assert: (self eval: "(even? 4)") equals: true
+    self assert: (self eval: "(odd? 4)") equals: false
+    self assert: (self eval: "(= 2 2.0)") equals: true
+
+  testPairs =>
+    self assert: (self evalStr: "(cons 1 2)") equals: "(1 . 2)"
+    self assert: (self evalStr: "(cons 1 (cons 2 3))") equals: "(1 2 . 3)"
+    self assert: (self evalStr: "(cons 1 '(2))") equals: "(1 2)"
+    self assert: (self eval: "(cdr (cons 1 2))") equals: 2
+    self assert: (self eval: "(pair? (cons 1 2))") equals: true
+    self assert: (self eval: "(pair? '())") equals: false
+    self assert: (self errorFrom: "(car 1)") equals: "car: not a pair: 1"
+
+  testListPrimitives =>
+    self assert: (self eval: "(cadr '(1 2 3))") equals: 2
+    self assert: (self evalStr: "(cddr '(1 2 3))") equals: "(3)"
+    self assert: (self eval: "(length '(1 2 3))") equals: 3
+    self assert: (self evalStr: "(append '(1) '(2 3) '())") equals: "(1 2 3)"
+    self assert: (self evalStr: "(reverse '(1 2 3))") equals: "(3 2 1)"
+    self assert: (self eval: "(list-ref '(a b c) 1)") equals: (SchemeSymbol withName: "b")
+
+  testMapAndApply =>
+    self assert: (self evalStr: "(map (lambda (x) (* x x)) '(1 2 3))") equals: "(1 4 9)"
+    self assert: (self evalStr: "(map + '(1 2 3) '(10 20))") equals: "(11 22)"
+    self assert: (self eval: "(apply + '(1 2 3))") equals: 6
+    self assert: (self eval: "(apply (lambda (a b) (- a b)) '(5 3))") equals: 2
+
+  testPredicates =>
+    self assert: (self eval: "(symbol? 'a)") equals: true
+    self assert: (self eval: "(number? 1.5)") equals: true
+    self assert: (self eval: "(string? ""s"")") equals: true
+    self assert: (self eval: "(procedure? car)") equals: true
+    self assert: (self eval: "(procedure? (lambda () 1))") equals: true
+    self assert: (self eval: "(eq? 'a 'a)") equals: true
+    self assert: (self eval: "(equal? '(1 (2)) '(1 (2)))") equals: true
+
+  testStrings =>
+    self assert: (self eval: "(string-append ""a"" ""b"" ""c"")") equals: "abc"
+    self assert: (self eval: "(number->string 42)") equals: "42"
+    self assert: (self eval: "(symbol->string 'abc)") equals: "abc"
+
+  testSicpConstants =>
+    self assert: (self eval: "(if true 1 2)") equals: 1
+    self assert: (self eval: "(null? nil)") equals: true
+
+  testSchemeError =>
+    self assert: (self errorFrom: "(error ""Bad value:"" 42 'x)") equals: "Bad value: 42 x"
+
+  // --- Dotted lists and rest parameters ---
+  testReadDottedList =>
+    self assert: (SchemeReader read: "(1 . 2)") equals: (SchemePair car: 1 cdr: 2)
+    self assert: (self evalStr: "'(1 2 . 3)") equals: "(1 2 . 3)"
+    self assert: (self eval: "(cdr '(1 . 2))") equals: 2
+    self assert: (self evalStr: "'(1 . (2 3))") equals: "(1 2 3)"
+
+  testBadDottedList =>
+    self assert: (self errorFrom: "'(. 1)") equals: "Bad dotted list"
+    self assert: (self errorFrom: "'(1 . 2 3)") equals: "Bad dotted list"
+
+  testRestParameters =>
+    self assert: (self evalStr: "((lambda args args) 1 2 3)") equals: "(1 2 3)"
+    self assert: (self evalStr: "((lambda (a . more) (list a more)) 1 2 3)") equals: "(1 (2 3))"
+    self assert: (self evalStr: "((lambda (a . more) more) 1)") equals: "()"
+    self assert: (self evalAll: #("(define (count . xs) (length xs))", "(count 1 2 3)")) equals: 3
+
+  testRestParameterArity =>
+    self
+      assert: (self errorFrom: "((lambda (a b . more) a) 1)")
+      equals: "Arity mismatch: expected at least 2, got 1"
+
+  testBadDottedParameters =>
+    self assert: (self errorFrom: "(lambda (a . 1) a)") equals: "Bad syntax: (lambda (a . 1) a)"
+
+  testAllCxrs =>
+    self assert: (self eval: "(caadr '(1 (2 3)))") equals: 2
+    self assert: (self evalStr: "(cdadr '(1 (2 3)))") equals: "(3)"
+    self assert: (self eval: "(cadddr '(1 2 3 4))") equals: 4
+    self assert: (self evalStr: "(cddddr '(1 2 3 4 5))") equals: "(5)"
+
+  // --- read ---
+  testReadFromInput =>
+    env := SchemeEval defaultEnv
+    env provideInput: "(+ 1 2) foo"
+    run := [:src :: String |
+      SchemePrinter print: (SchemeEval eval: (SchemeReader read: src) in: env)
+    ]
+    self assert: (run value: "(read)") equals: "(+ 1 2)"
+    self assert: (run value: "(read)") equals: "foo"
+    self assert: (run value: "(eof-object? (read))") equals: "#t"
+
+  // --- Streams ---
+  testDelayForceMemoizes =>
+    result := self evalAll: #(
+      "(define count 0)", "(define p (delay (begin (set! count (+ count 1)) count)))", "(force p)",
+      "(force p)", "count"
+    )
+    self assert: result equals: 1
+
+  testInfiniteStream =>
+    result := self evalAll: #(
+      "(define (integers-from n) (cons-stream n (integers-from (+ n 1))))",
+      "(define (stream-ref s n) (if (= n 0) (stream-car s) (stream-ref (stream-cdr s) (- n 1))))",
+      "(define (stream-filter keep? s)\n         (cond ((stream-null? s) the-empty-stream)\n               ((keep? (stream-car s)) (cons-stream (stream-car s) (stream-filter keep? (stream-cdr s))))\n               (else (stream-filter keep? (stream-cdr s)))))",
+      "(define (sieve s)\n         (cons-stream (stream-car s)\n                      (sieve (stream-filter (lambda (x) (not (= 0 (remainder x (stream-car s)))))\n                                            (stream-cdr s)))))",
+      "(stream-ref (sieve (integers-from 2)) 20)"
+    )
+    self assert: result equals: 73
+
+  testTailCallsRunInConstantSpace =>
+    result := self evalAll: #("(define (loop n) (if (= n 0) 'done (loop (- n 1))))", "(loop 20000)")
+    self assert: result equals: (SchemeSymbol withName: "done")
 
   // --- Recursion ---
   testFactorial =>
-    reader := SchemeReader new
-    ev := SchemeEval new
-    env := ev defaultEnv
-    ev eval: (reader read: "(define fact (lambda (n) (if (= n 0) 1 (* n (fact (- n 1))))))") in: env
-    self assert: (ev eval: (reader read: "(fact 5)") in: env) equals: 120
+    result := self evalAll: #(
+      "(define fact (lambda (n) (if (= n 0) 1 (* n (fact (- n 1))))))", "(fact 5)"
+    )
+    self assert: result equals: 120

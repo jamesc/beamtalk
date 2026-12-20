@@ -1,0 +1,32 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemeCell — a mutable variable: one that `set!` assigns or that a body
+/// `define`s.
+///
+/// Frames are immutable values, so a variable that can change lives in a
+/// cell instead: an id into the table its session's global `SchemeEnv`
+/// keeps. Every frame and closure that holds the cell sees the same value.
+/// Nothing else in a frame needs a cell, so most variables stay plain values.
+///
+/// A cell made for an internal `define` starts out unassigned (`#unassigned`)
+/// until the `define` runs.
+///
+/// ## Examples
+/// ```beamtalk
+/// env := SchemeEnv empty
+/// cell := env newCell: 1
+/// cell value: 2
+/// cell value   // => 2
+/// ```
+typed Value subclass: SchemeCell
+  field: id :: Integer
+  field: store :: SchemeEnv
+
+  /// The current value, or `#unassigned` before the first assignment.
+  value -> SchemeValue | Symbol => self.store cellAt: self.id
+
+  /// Replace the value.
+  value: newValue :: SchemeValue -> SchemeCell =>
+    self.store cellAt: self.id put: newValue
+    self

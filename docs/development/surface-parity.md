@@ -1647,3 +1647,7 @@ warnings now precede `@primitive` errors when a file has both.
 project-complete walk to claim. The port's `diagnostics` op runs no
 `@primitive`/shadowing/package checks (it never did, and those are
 `compile`-only).
+
+## Alias-only files (BT-6524)
+
+A source file that declares only `type` aliases (no class, no protocol) is accepted on every surface: CLI `build`/`check`/`test`, REPL `Workspace load:` / `:sync`, and MCP `load_project`. `handle_compile` names its module from the caller's `module_name` override (as for a class file), else from the first alias. Covered by `e2e_load_project_accepts_alias_only_file` and `alias_only_file_compiles_to_a_module`.
