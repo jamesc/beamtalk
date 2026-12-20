@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemeScope — where a Scheme expression looks up its names.
+///
+/// Two kinds of scope conform: the global `SchemeEnv`, an actor that
+/// `define` updates in place, and a `SchemeFrame`, the immutable bindings of
+/// one procedure call or `let`.
+Protocol define: SchemeScope
+  /// The value bound to `name` here or in an enclosing scope. Raises
+  /// "Unbound variable: <name>" when no scope binds it.
+  lookup: name :: String -> SchemeValue
+
+  /// A new frame binding each of `params` to the matching value in `vals`,
+  /// enclosed by this scope.
+  extend: params :: List(String) values: vals :: List(SchemeValue) -> SchemeFrame

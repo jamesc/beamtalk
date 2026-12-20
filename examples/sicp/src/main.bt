@@ -1,18 +1,22 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-Value subclass: Main
+/// Main — a Scheme session: reads, evaluates and prints Scheme source in one
+/// environment, so definitions persist from one `eval:` to the next.
+///
+/// ## Examples
+/// ```beamtalk
+/// scheme := Main start
+/// scheme eval: "(define square (lambda (x) (* x x)))"   // => "()"
+/// scheme eval: "(square 7)"                             // => "49"
+/// ```
+typed Value subclass: Main
+  field: env :: SchemeEnv
 
-  class run => self new run
+  /// A session over a fresh environment holding the built-in procedures.
+  class start -> Main => Main env: SchemeEval defaultEnv
 
-  run =>
-    reader := SchemeReader new
-    ev := SchemeEval new
-    printer := SchemePrinter new
-    env := ev defaultEnv
-
-    eval := [:src | printer print: (ev eval: (reader read: src) in: env)]
-    Workspace bind: eval as: #eval
-
-    self showCr: "Run: eval value: ""(* 6 7)""."
-    self
+  /// Read `source`, evaluate it in this session's environment and answer
+  /// the result in Scheme notation.
+  eval: source :: String -> String =>
+    SchemePrinter print: (SchemeEval eval: (SchemeReader read: source) in: self.env)

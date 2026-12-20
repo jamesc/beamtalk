@@ -13,12 +13,12 @@
 /// lam := SchemeLambda withParams: #("x") body: bodyExpr env: env
 /// lam params       // => #("x")
 /// lam body         // => bodyExpr
-/// lam closureEnv   // => the SchemeEnv actor
+/// lam closureEnv   // => the scope it was defined in
 /// ```
-Value subclass: SchemeLambda
-  field: params = #()  // List of parameter name strings
-  field: body = nil  // Unevaluated body expression (AST)
-  field: closureEnv = nil  // SchemeEnv actor at point of definition
+typed Value subclass: SchemeLambda
+  field: params :: List(String) = #()  // Parameter names
+  field: body :: SchemeExpr = nil  // Unevaluated body expression (AST)
+  field: closureEnv :: SchemeScope  // Scope at the point of definition
 
   /// Create a new lambda capturing `p` as parameter names, `b` as the body
   /// AST, and `e` as the enclosing environment.
@@ -27,5 +27,5 @@ Value subclass: SchemeLambda
   /// ```beamtalk
   /// SchemeLambda withParams: #("x") body: ast env: env
   /// ```
-  class withParams: p body: b env: e =>
-    SchemeLambda new: #{#params => p, #body => b, #closureEnv => e}
+  class withParams: p :: List(String) body: b :: SchemeExpr env: e :: SchemeScope -> SchemeLambda =>
+    SchemeLambda params: p body: b closureEnv: e

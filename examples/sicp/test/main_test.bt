@@ -1,0 +1,20 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// MainTest — BUnit tests for a Scheme session.
+
+TestCase subclass: MainTest
+
+  testEvalPrints =>
+    self assert: (Main start eval: "(list 1 #t ""a"")") equals: "(1 #t ""a"")"
+
+  testDefinitionsPersist =>
+    scheme := Main start
+    scheme eval: "(define square (lambda (x) (* x x)))"
+    self assert: (scheme eval: "(square 7)") equals: "49"
+
+  testSessionsAreIndependent =>
+    first := Main start
+    first eval: "(define x 1)"
+    result := [Main start eval: "x"] on: Error do: [:e | e message]
+    self assert: result equals: "Unbound variable: x"

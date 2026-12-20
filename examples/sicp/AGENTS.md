@@ -8,16 +8,19 @@ This workspace contains a minimal Scheme interpreter written in Beamtalk, inspir
 sicp/
 ├── beamtalk.toml        # Package manifest
 ├── src/
-│   ├── main.bt             # Main — binds `eval` in the REPL workspace
+│   ├── main.bt             # Main — a Scheme session: `Main start eval: "(+ 1 2)"`
 │   └── scheme/
 │       ├── scheme_reader.bt    # SchemeReader — tokeniser and parser
 │       ├── scheme_printer.bt   # SchemePrinter — values back to Scheme notation
 │       ├── scheme_symbol.bt    # SchemeSymbol — symbol value type
 │       ├── scheme_lambda.bt    # SchemeLambda — Scheme closure value type
-│       ├── scheme_env.bt       # SchemeEnv — mutable lexical environment (an actor)
+│       ├── scheme_scope.bt     # SchemeScope — protocol for where names are looked up
+│       ├── scheme_env.bt       # SchemeEnv — the global environment (an actor; `define` updates it)
+│       ├── scheme_frame.bt     # SchemeFrame — one call's or `let`'s bindings (an immutable value)
 │       └── scheme_eval.bt      # SchemeEval — the evaluator
 ├── test/
-│   └── scheme_test.bt   # BUnit tests for SchemeEval
+│   ├── main_test.bt     # BUnit tests for a Main session
+│   └── scheme_test.bt   # BUnit tests for the reader, evaluator and printer
 ├── AGENTS.md            # This file
 ├── .mcp.json            # MCP server config
 ├── .github/
@@ -28,21 +31,30 @@ sicp/
 ## Scheme Interpreter
 
 The interpreter supports:
-- **Data types**: integers, floats, booleans (`#t`/`#f`), symbols, lists
-- **Primitives**: `+`, `-`, `*`, `/`, `=`, `<`, `>`
+- **Data types**: integers, booleans (`#t`/`#f`), strings, symbols, lists
+- **Primitives**: `+`, `-`, `*`, `/` (exact when it divides evenly, else a float), `quotient`, `remainder`, `=`, `<`, `>`, `<=`, `>=`, `car`, `cdr`, `cons`, `list`, `not`, `null?`
 - **Special forms**: `quote`, `define`, `lambda`, `if`, `cond`, `let`, `and`, `or`
-- **Error handling**: clear "Not a procedure: X" errors instead of raw BEAM crashes
+- **Error handling**: clear errors ("Not a procedure: 1", "Bad syntax: (if)", "Arity mismatch: expected 1, got 2") instead of raw BEAM crashes
 
 ### Usage
 
+`Main` is a session: definitions persist between `eval:` calls, and
+results come back in Scheme notation.
+
 ```beamtalk
-reader := SchemeReader new
-eval := SchemeEval new
-env := eval defaultEnv
-eval eval: (reader read: "(+ 1 2)") in: env               // => 3
-eval eval: (reader read: "(* 3 (+ 1 2))") in: env         // => 9
-eval eval: (reader read: "(if #t 1 2)") in: env           // => 1
-SchemePrinter new print: (eval eval: (reader read: "(lambda (x) (* x x))") in: env)  // => "#<lambda>"
+scheme := Main start
+scheme eval: "(define square (lambda (x) (* x x)))"   // => "()"
+scheme eval: "(square 7)"                             // => "49"
+```
+
+The pieces can also be used directly:
+
+```beamtalk
+env := SchemeEval defaultEnv
+SchemeEval eval: (SchemeReader read: "(+ 1 2)") in: env          // => 3
+SchemeEval eval: (SchemeReader read: "(* 3 (+ 1 2))") in: env    // => 9
+SchemeEval eval: (SchemeReader read: "(if #t 1 2)") in: env      // => 1
+SchemePrinter print: (SchemeEval eval: (SchemeReader read: "(lambda (x) (* x x))") in: env)  // => "#<lambda>"
 ```
 
 ### Running Tests

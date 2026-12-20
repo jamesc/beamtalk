@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemeFrame — the bindings of one procedure call or `let`.
+///
+/// A frame is an immutable value: its bindings are fixed when it is made, and
+/// it finds every other name in its enclosing scope. Nothing outlives the
+/// call but what a closure keeps a reference to.
+///
+/// ## Examples
+/// ```beamtalk
+/// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4)
+/// frame lookup: "y"   // => 4
+/// frame lookup: "+"   // => a Block, found in the global environment
+/// ```
+typed Value subclass: SchemeFrame
+  field: bindings :: Dictionary(String, SchemeValue)
+  field: parent :: SchemeScope
+
+  /// A frame enclosed by `scope` that binds each of `params` to the matching
+  /// value in `vals`. Raises "Arity mismatch: …" when the counts differ.
+  class binding: params :: List(String)
+      values: vals :: List(SchemeValue)
+      in: scope :: SchemeScope -> SchemeFrame =>
+    params size =:= vals size ifFalse: [^SchemeEval arityMismatch: params size given: vals]
+    bindings := (params zip: vals)
+      inject: #{}
+      into: [:acc :pair |
+        #(name, val) := pair
+        acc at: name put: val
+      ]
+    SchemeFrame bindings: bindings parent: scope
+
+  lookup: name :: String -> SchemeValue =>
+    self.bindings at: name ifAbsent: [self.parent lookup: name]
+
+  extend: params :: List(String) values: vals :: List(SchemeValue) -> SchemeFrame =>
+    SchemeFrame binding: params values: vals in: self

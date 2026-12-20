@@ -1,76 +1,53 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// SchemeEnv — mutable lexical environment for the Scheme interpreter.
+/// SchemeEnv — the global environment of a Scheme session.
 ///
-/// Each environment frame is a live Beamtalk Actor holding a `Dictionary`
-/// of name→value bindings and an optional parent reference. Because actors
-/// own their state, `define:value:` persists across calls without threading
-/// an updated environment through every expression — a natural fit for
-/// Scheme's mutable top-level environment.
-///
-/// Environments form a chain: global (built-ins) ← top-level defines
-/// ← lambda frame ← nested frames. `lookup:` walks the chain automatically.
+/// An actor holding the built-in procedures and every top-level `define`.
+/// Because the actor owns its bindings, a `define` persists across calls
+/// without threading an updated environment through every expression.
+/// Procedure calls and `let` do not change it: they evaluate in a
+/// `SchemeFrame` enclosed by it.
 ///
 /// ## Examples
 /// ```beamtalk
-/// env := SchemeEnv spawnWith: #{#bindings => #{}, #parent => nil}
+/// env := SchemeEnv spawn
 /// env define: "x" value: 42
 /// env lookup: "x"    // => 42
 /// ```
-Actor subclass: SchemeEnv
-  state: bindings = #{}
-  state: parent = nil
+typed Actor subclass: SchemeEnv
+  state: bindings :: Dictionary(String, SchemeValue) = #{}
 
-  /// Look up `name` in this frame, then walk parent frames until found.
-  /// Raises an error if the name is unbound in the entire chain, or if the
-  /// parent chain exceeds 1000 frames (cycle guard).
+  /// The value bound to `name`. Raises "Unbound variable: <name>" if there
+  /// is none.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// env lookup: "x"    // => 42 (if x was defined)
-  /// env lookup: "z"    // raises "Unbound variable: z"
+  /// env := SchemeEval defaultEnv
+  /// env lookup: "nope"    // => ERROR: Unbound variable: nope
   /// ```
-  lookup: name => self lookup: name depth: 0
+  lookup: name :: String -> SchemeValue =>
+    self.bindings at: name ifAbsent: [self error: "Unbound variable: " ++ name]
 
-  lookup: name depth: depth =>
-    (depth > 1000)
-      ifTrue: [^self error: "Environment chain exceeded maximum depth (cycle detected?)"]
-    (self.bindings includesKey: name) ifTrue: [^self.bindings at: name]
-    self.parent notNil ifTrue: [^(self.parent lookup: name depth: depth + 1)]
-    self error: "Unbound variable: " ++ name
-
-  /// Bind or rebind `name` to `val` in this frame.
+  /// Bind or rebind `name` to `val`.
   ///
   /// ## Examples
   /// ```beamtalk
+  /// env := SchemeEnv spawn
   /// env define: "x" value: 10
   /// env lookup: "x"    // => 10
   /// ```
-  define: name value: val =>
+  define: name :: String value: val :: SchemeValue -> Nil =>
     self.bindings := self.bindings at: name put: val
     nil
 
-  /// Set this frame's parent environment (used during construction).
-  /// Raises an error if `p` is `self` to prevent self-parent loops.
-  setParent: p =>
-    (p =:= self) ifTrue: [^self error: "Cycle detected: environment cannot be its own parent"]
-    self.parent := p
-
-  /// Create a child environment that binds each name in `params` to the
-  /// corresponding value in `vals`, with `self` as parent. Used by lambda
-  /// application to build a new call frame.
+  /// A call frame that binds each of `params` to the matching value in
+  /// `vals`, enclosed by this environment.
   ///
   /// ## Examples
   /// ```beamtalk
-  /// child := env extend: #("x", "y") values: #(3, 4)
-  /// child lookup: "x"   // => 3
-  /// child lookup: "y"   // => 4
+  /// frame := SchemeEval defaultEnv extend: #("x", "y") values: #(3, 4)
+  /// frame lookup: "x"   // => 3
   /// ```
-  extend: params values: vals =>
-    (params size =:= vals size) ifFalse: [
-      ^self error: "Arity mismatch: expected " ++ params size printString ++ ", got "
-        ++ vals size printString
-    ]
-    newBindings := (params zip: vals) inject: #{} into: [:d :pair | d at: pair first put: pair last]
-    SchemeEnv spawnWith: #{#bindings => newBindings, #parent => self}
+  extend: params :: List(String) values: vals :: List(SchemeValue) -> SchemeFrame =>
+    SchemeFrame binding: params values: vals in: self
