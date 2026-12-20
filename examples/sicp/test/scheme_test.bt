@@ -17,6 +17,10 @@ TestCase subclass: SchemeTest
 
   evalStr: src :: String -> String => SchemePrinter print: (self eval: src)
 
+  /// Evaluate `sources` in one fresh environment and print the last value.
+  evalStrAll: sources :: List(String) -> String =>
+    SchemePrinter print: (self evalAll: sources)
+
   errorFrom: src :: String -> String =>
     [self eval: src] on: Error do: [:e | e message]
 
@@ -25,6 +29,19 @@ TestCase subclass: SchemeTest
 
   testReaderSymbol =>
     self assert: (SchemeReader read: "foo") equals: (SchemeSymbol withName: "foo")
+
+  testTokens =>
+    self
+      assert: (SchemeReader tokens: "(f 'x ,@ys . z) ; done")
+      equals: #("(", "f", "'", "x", ",@", "ys", ".", "z", ")")
+
+  testUnterminatedStrings =>
+    q := """"
+    #(q ++ "open", q ++ "a" ++ q ++ q) do: [:src :: String |
+      message := [SchemeReader read: src] on: Error do: [:e | e message]
+      self assert: message equals: "Unterminated string literal"
+    ]
+    self assert: (SchemeReader read: q ++ "a" ++ q ++ q ++ q) equals: "a" ++ q
 
   testReaderBoolTrue => self assert: (SchemeReader read: "#t") equals: true
 
@@ -396,6 +413,113 @@ TestCase subclass: SchemeTest
     self assert: (run value: "(read)") equals: "(+ 1 2)"
     self assert: (run value: "(read)") equals: "foo"
     self assert: (run value: "(eof-object? (read))") equals: "#t"
+
+  // --- Mutable pairs ---
+  testSetCarAndSetCdr =>
+    self
+      assert: (self evalStrAll: #(
+        "(define p (cons 1 2))", "(set-car! p 10)", "(set-cdr! p 20)", "p"
+      )
+      )
+      equals: "(10 . 20)"
+    self
+      assert: (self evalStrAll: #(
+        "(define p (cons 1 2))", "(set-car! p 10)", "(set-cdr! p '(20))", "p"
+      )
+      )
+      equals: "(10 20)"
+
+  testChangesAreSeenThroughEverySharer =>
+    self
+      assert: (self evalStrAll: #("(define a (list 1 2))", "(define b a)", "(set-car! b 9)", "a"))
+      equals: "(9 2)"
+
+  testRestParameterListIsNew =>
+    self assert: (self evalStr: "((lambda args (set-car! args 9) args) 1 2)") equals: "(9 2)"
+
+  testAppendSharesTheLastList =>
+    self
+      assert: (self evalStrAll: #(
+        "(define tail (list 3))", "(define l (append '(1 2) tail))", "(set-car! tail 30)", "l"
+      )
+      )
+      equals: "(1 2 30)"
+
+  testLiteralsAreConstants =>
+    self
+      assert: (self errorFrom: "(set-car! '(1 2) 3)")
+      equals: "set-car!: cannot change a constant: (1 2)"
+    self
+      assert: (self errorFrom: "(set-cdr! 1 2)")
+      equals: "set-cdr!: not a pair: 1"
+
+  testEqIsIdentity =>
+    self assert: (self eval: "(eq? (list 1) (list 1))") equals: false
+    self assert: (self eval: "(let ((x (list 1))) (eq? x x))") equals: true
+    self assert: (self eval: "(equal? (list 1 (list 2)) '(1 (2)))") equals: true
+    self assert: (self eval: "(eq? car car)") equals: true
+
+  testCircularList =>
+    self
+      assert: (self evalStrAll: #("(define c (list 1 2))", "(set-cdr! (cdr c) c)", "c"))
+      equals: "(1 2 ...)"
+    self
+      assert: (self evalAll: #("(define c (list 1 2))", "(set-cdr! (cdr c) c)", "(list? c)"))
+      equals: false
+
+  testQueue =>
+    // A queue with front and rear pointers, after SICP 3.3.2.
+    result := self evalStrAll: #(
+      "(define (make-queue) (cons '() '()))",
+      "(define (insert! q x)\n         (let ((cell (cons x '())))\n           (if (null? (car q))\n               (begin (set-car! q cell) (set-cdr! q cell))\n               (begin (set-cdr! (cdr q) cell) (set-cdr! q cell)))\n           q))",
+      "(define (delete! q) (set-car! q (cdr (car q))) q)", "(define q (make-queue))",
+      "(insert! q 'a)", "(insert! q 'b)", "(insert! q 'c)", "(delete! q)", "(car q)"
+    )
+    self assert: result equals: "(b c)"
+
+  testListSearch =>
+    self
+      assert: (self evalStr: "(memq 'c '(a b c d))")
+      equals: "(c d)"
+    self
+      assert: (self eval: "(memq 'z '(a b))")
+      equals: false
+    self
+      assert: (self evalStr: "(member (list 2) (list 1 (list 2) 3))")
+      equals: "((2) 3)"
+    self
+      assert: (self evalStr: "(assq 'b '((a 1) (b 2)))")
+      equals: "(b 2)"
+    self
+      assert: (self evalStr: "(assoc ""y"" (list (list ""x"" 1) (list ""y"" 2)))")
+      equals: "(""y"" 2)"
+
+  // --- Quasiquote ---
+  testQuasiquote =>
+    self assert: (self evalStr: "(let ((x 1) (ys '(2 3))) `(a ,x ,@ys))") equals: "(a 1 2 3)"
+    self assert: (self evalStr: "(let ((ys '(2 3))) `(a ,@ys . end))") equals: "(a 2 3 . end)"
+    self assert: (self evalStr: "(let ((x 5)) `(a . ,x))") equals: "(a . 5)"
+    self assert: (self evalStr: "`(1 (2 ,(+ 1 2)) ,@'())") equals: "(1 (2 3))"
+
+  // --- More primitives ---
+  testMorePrimitives =>
+    self assert: (self eval: "(sqrt 16)") equals: 4
+    self assert: (self eval: "(sqrt 2.25)") equals: 1.5
+    self assert: (self eval: "(expt 2 10)") equals: 1024
+    self assert: (self eval: "(square 7)") equals: 49
+    self assert: (self eval: "(gcd 12 18)") equals: 6
+    self assert: (self eval: "(string=? ""ab"" ""ab"")") equals: true
+    self assert: (self eval: "(substring ""hello"" 1 3)") equals: "el"
+    self assert: (self eval: "(string-length ""hello"")") equals: 5
+
+  testEvalData =>
+    self assert: (self eval: "(eval (list '+ 1 2) user-initial-environment)") equals: 3
+
+  testListToStream =>
+    self assert: (self eval: "(stream-car (stream-cdr (list->stream '(1 2 3))))") equals: 2
+
+  testFormFeedIsWhitespace =>
+    self assert: (SchemeReader read: "(1" ++ (Character value: 12) asString ++ "2)") equals: #(1, 2)
 
   // --- Streams ---
   testDelayForceMemoizes =>
