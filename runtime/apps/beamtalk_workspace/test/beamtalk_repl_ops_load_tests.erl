@@ -1233,6 +1233,35 @@ test_load_compiles_native_test_helper_test() ->
         rm_temp_dir(Dir)
     end.
 
+sync_project_summary_counts_only_loaded_files_test() ->
+    %% BT-6528: one good and one broken native file => "1 of 2 (1 failed)",
+    %% not "2 of 2". The REPL load-project op and MCP read this same summary.
+    Dir = filename:absname(make_temp_dir()),
+    try
+        write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"fixture_b6528\"\n">>),
+        ok = file:make_dir(filename:join(Dir, "src")),
+        NativeDir = filename:join(Dir, "native"),
+        ok = file:make_dir(NativeDir),
+        write_temp_file(
+            NativeDir,
+            "bt_b6528_good.erl",
+            <<"-module(bt_b6528_good).\n-export([f/0]).\nf() -> ok.\n">>
+        ),
+        write_temp_file(
+            NativeDir,
+            "bt_b6528_bad.erl",
+            <<"-module(bt_b6528_bad).\n-export([f/0]).\nf() -> ok\n">>
+        ),
+        {ok, Result} = beamtalk_workspace_project_sync:sync_project(Dir, #{}),
+        ?assertNotEqual([], maps:get(errors, Result)),
+        ?assertEqual(1, maps:get(failed_count, Result)),
+        ?assertEqual(<<"Reloaded 1 of 2 files (1 failed)">>, maps:get(summary, Result))
+    after
+        beamtalk_test_module:unload(bt_b6528_good),
+        beamtalk_test_module:unload(bt_b6528_bad),
+        rm_temp_dir(Dir)
+    end.
+
 test_load_excludes_native_test_helper_without_flag_test() ->
     %% Symmetry check: a plain load (include_tests=false) must NOT compile the
     %% native/test/ helper — those stay EUnit-only, off the runtime code path.
@@ -2838,25 +2867,36 @@ collect_load_warnings_skips_unknown_atom_class_name_test() ->
     ).
 
 %%====================================================================
-%% build_incremental_summary/4 — the four unchanged/deleted-count
+%% build_incremental_summary/5 — the four unchanged/deleted-count
 %% shape branches (all pure).
 %%====================================================================
 
 build_incremental_summary_no_extras_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 0, 0),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 0, 0, 0),
     ?assertEqual(<<"Reloaded 2 of 5 files">>, Summary).
 
 build_incremental_summary_unchanged_only_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 3, 0),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 5, 3, 0, 0),
     ?assertEqual(<<"Reloaded 2 of 5 files (3 unchanged)">>, Summary).
 
 build_incremental_summary_deleted_only_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 3, 0, 1),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 3, 0, 1, 0),
     ?assertEqual(<<"Reloaded 2 of 3 files (1 deleted)">>, Summary).
 
 build_incremental_summary_unchanged_and_deleted_test() ->
-    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 6, 3, 1),
+    Summary = beamtalk_workspace_project_sync:build_incremental_summary(2, 6, 3, 1, 0),
     ?assertEqual(<<"Reloaded 2 of 6 files (3 unchanged, 1 deleted)">>, Summary).
+
+build_incremental_summary_failed_test() ->
+    %% BT-6528: a failed file is not "reloaded".
+    ?assertEqual(
+        <<"Reloaded 1 of 2 files (1 failed)">>,
+        beamtalk_workspace_project_sync:build_incremental_summary(2, 2, 0, 0, 1)
+    ),
+    ?assertEqual(
+        <<"Reloaded 0 of 4 files (2 unchanged, 1 deleted, 1 failed)">>,
+        beamtalk_workspace_project_sync:build_incremental_summary(1, 4, 2, 1, 1)
+    ).
 
 %%====================================================================
 %% resolve_module_atoms/2, resolve_class_to_module/1 — mirrors

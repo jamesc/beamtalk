@@ -50,7 +50,7 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
     filter_mtimes_under_project/2,
     %% White-box coverage for the pure load-result-shape helpers
     %% behind sync_project/2 and handle_term/4's `load-source` clause.
-    build_incremental_summary/4
+    build_incremental_summary/5
 ]).
 
 -endif.
@@ -341,6 +341,9 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
     TotalFiles = length(AllFiles) + DeletedCount,
     ChangedCount = length(ChangedBt) + length(ChangedErl),
     UnchangedCount = length(UnchangedBt) + length(UnchangedErl),
+    %% BT-6528: a file that failed to compile was not reloaded. Count distinct
+    %% failing paths (one file can carry several diagnostics).
+    FailedCount = sets:size(sets:union(ErlErrorPaths, BtErrorPaths)),
     DepErrorMsgs = [format_dep_error(Mod, Reason) || {Mod, Reason} <- DepErrors],
     {ok, #{
         classes => ClassNames,
@@ -348,9 +351,10 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
         dep_errors => DepErrorMsgs,
         warnings => CollisionWarnings ++ LoadWarnings,
         summary => build_incremental_summary(
-            ChangedCount, TotalFiles, UnchangedCount, DeletedCount
+            ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount
         ),
         changed_count => ChangedCount,
+        failed_count => FailedCount,
         unchanged_count => UnchangedCount,
         deleted_count => DeletedCount,
         total_files => TotalFiles
@@ -900,28 +904,35 @@ unload_modules_for_path(Path, ModToClass, LoadedModules) ->
 
 -doc """
 Build the incremental summary message.
-Format: "Reloaded 2 of 7 files (5 unchanged)" or "Reloaded 2 of 7 files (3 unchanged, 2 deleted)"
+`ChangedCount` is the number of files attempted; `FailedCount` of them failed
+to compile, so only `ChangedCount - FailedCount` are reported as reloaded (BT-6528).
+Format: "Reloaded 2 of 7 files (5 unchanged)", "Reloaded 2 of 7 files (3 unchanged, 2 deleted)"
+or "Reloaded 1 of 2 files (1 failed)".
 """.
 -spec build_incremental_summary(
-    non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()
+    non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()
 ) -> binary().
-build_incremental_summary(ChangedCount, TotalFiles, UnchangedCount, DeletedCount) ->
+build_incremental_summary(ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount) ->
     BaseParts = [
         "Reloaded ",
-        integer_to_list(ChangedCount),
+        integer_to_list(max(0, ChangedCount - FailedCount)),
         " of ",
         integer_to_list(TotalFiles),
         " files"
     ],
+    Details =
+        [
+            [integer_to_list(N), " ", Label]
+         || {N, Label} <- [
+                {UnchangedCount, "unchanged"},
+                {DeletedCount, "deleted"},
+                {FailedCount, "failed"}
+            ],
+            N > 0
+        ],
     DetailParts =
-        case {UnchangedCount, DeletedCount} of
-            {0, 0} ->
-                [];
-            {U, 0} ->
-                [" (", integer_to_list(U), " unchanged)"];
-            {0, D} ->
-                [" (", integer_to_list(D), " deleted)"];
-            {U, D} ->
-                [" (", integer_to_list(U), " unchanged, ", integer_to_list(D), " deleted)"]
+        case Details of
+            [] -> [];
+            _ -> [" (", lists:join(", ", Details), ")"]
         end,
     iolist_to_binary(BaseParts ++ DetailParts).
