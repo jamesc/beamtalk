@@ -90,7 +90,10 @@ use crate::ast::{
     MethodDefinition, Module, ParameterDefinition, ProtocolDefinition, ProtocolMethodSignature,
     ProtocolUse, TypeAnnotation, TypeParamDecl,
 };
-use crate::ast_walker::{for_each_type_child, walk_expression, walk_expression_mut};
+use crate::ast_walker::{
+    for_each_expr_type_annotation, for_each_expr_type_annotation_mut, for_each_type_child,
+    walk_expression, walk_expression_mut,
+};
 use crate::method_source_walker::collect_self_sends;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInfo, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -1165,15 +1168,12 @@ fn substitute_provision(
     // class's own type param gets the same hygienic rename as a
     // signature-level one would (see `substitute_body_type_annotations`'s
     // doc for why the body needs substitution at all).
+    // Block-parameter annotations (`[:x :: A | …]`) count the same way.
     for stmt in &method.body {
         walk_expression(&stmt.expression, &mut |expr| {
-            if let Expression::Assignment {
-                type_annotation: Some(ty),
-                ..
-            } = expr
-            {
+            for_each_expr_type_annotation(expr, &mut |ty| {
                 collect_local_type_vars(ty, &protocol_type_param_names, &mut local_type_vars);
-            }
+            });
         });
     }
 
@@ -1276,23 +1276,8 @@ fn substitute_body_type_annotations(
 ) -> Vec<ExpressionStatement> {
     let mut body = body.to_vec();
     for stmt in &mut body {
-        walk_expression_mut(&mut stmt.expression, &mut |expr| match expr {
-            Expression::Assignment {
-                type_annotation: Some(ty),
-                ..
-            } => *ty = substitute(ty),
-            // A block parameter's annotation (`[:x :: E | …]`) names the
-            // protocol's parameters exactly as a typed local does (BT-6523).
-            Expression::Block(block) => {
-                for ty in block
-                    .parameters
-                    .iter_mut()
-                    .filter_map(|p| p.type_annotation.as_mut())
-                {
-                    *ty = substitute(ty);
-                }
-            }
-            _ => {}
+        walk_expression_mut(&mut stmt.expression, &mut |expr| {
+            for_each_expr_type_annotation_mut(expr, &mut |ty| *ty = substitute(ty));
         });
     }
     body

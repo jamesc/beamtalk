@@ -2653,7 +2653,7 @@ When the reason is Unknown, the hover shows just `Type: Dynamic`. Previously, Dy
 
 ### Unknown Type Names
 
-A name in a type annotation must be a class, protocol, type alias or type parameter. One that is none of these is reported as `unknown type`, with a suggestion when a known name is close, in every class, typed or not (BT-6523). Without the warning, a typo would make the annotation an unknown type, which the checker accepts anywhere, so the method would silently be untyped. Every position is checked: superclass and `uses:` type arguments, state, parameters, returns, block parameters, typed locals and the parts of a composite type (`List(Strng)`, `Strng | Nil`, `Block(Strng, Integer)`).
+A name in a type annotation must be a class, protocol, type alias or type parameter. One that is none of these is reported as `unknown type`, with a suggestion when a known name is close, in every class, typed or not (BT-6523). Without the warning, a typo would make the annotation an unknown type, which the checker accepts anywhere, so the method would silently be untyped. Every position is checked: `type` alias bodies, superclass and `uses:` type arguments, state, parameters, returns, block parameters, typed locals and the parts of a composite type (`List(Strng)`, `Strng | Nil`, `Block(Strng, Integer)`).
 
 ```beamtalk
 Value subclass: Tag

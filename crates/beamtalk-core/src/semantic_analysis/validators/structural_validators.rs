@@ -16,7 +16,9 @@
 use crate::ast::{
     Expression, ExpressionStatement, MessageSelector, MethodDefinition, Module, TypeAnnotation,
 };
-use crate::ast_walker::{for_each_type_child, walk_expression, walk_module};
+use crate::ast_walker::{
+    for_each_expr_type_annotation, for_each_type_child, walk_expression, walk_module,
+};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
@@ -212,8 +214,8 @@ fn is_resolver_known_type_name(name: &str) -> bool {
 /// close (ADR 0108's `unknown type RestartStrateg (did you mean
 /// RestartStrategy?)` is the alias case of the same check).
 ///
-/// Every annotation position is walked: superclass and `uses:` type
-/// arguments, state, method parameters and returns
+/// Every annotation position is walked: `type` alias bodies, superclass and
+/// `uses:` type arguments, state, method parameters and returns
 /// (instance, class-side, standalone and protocol-provided methods, and
 /// protocol signatures), block parameters and typed locals (`x :: T := …`)
 /// anywhere in a body, and every nested position (`List(Nope)`,
@@ -239,6 +241,13 @@ pub(crate) fn check_unresolved_type_annotations(
     };
 
     checker.check_stmts(&module.expressions);
+
+    // A `type` alias's right-hand side: a typo there makes every annotation
+    // using the alias silently untyped. Aliases have no type parameters (an
+    // unbound single letter is the alias registry's own error).
+    for alias in &module.type_aliases {
+        checker.check_annotation(&alias.annotation);
+    }
 
     for class in &module.classes {
         checker.type_params = class
@@ -344,18 +353,8 @@ impl AnnotationChecker<'_> {
         // `walk_expression` hands out node borrows scoped to the callback,
         // so the (small) annotations are cloned out and checked afterwards.
         let mut found: Vec<TypeAnnotation> = Vec::new();
-        walk_expression(expr, &mut |e| match e {
-            Expression::Block(block) => found.extend(
-                block
-                    .parameters
-                    .iter()
-                    .filter_map(|p| p.type_annotation.clone()),
-            ),
-            Expression::Assignment {
-                type_annotation: Some(ann),
-                ..
-            } => found.push(ann.clone()),
-            _ => {}
+        walk_expression(expr, &mut |e| {
+            for_each_expr_type_annotation(e, &mut |ann| found.push(ann.clone()));
         });
         for ann in &found {
             self.check_annotation(ann);
@@ -1031,13 +1030,16 @@ mod tests {
                       e: x :: Eee(Integer) => x\n  \
                       f: x :: Fff class => x\n\
                       Protocol define: Bag(E)\n  size -> Integer\n\
-                      List(Ggg) subclass: Wrapped\n  uses: Bag(Hhh)\n  size -> Integer => 0\n";
+                      List(Ggg) subclass: Wrapped\n  uses: Bag(Hhh)\n  size -> Integer => 0\n\
+                      type Tag = Iii | Nil\n";
         assert_eq!(
             unknown_type_messages(source),
-            ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff", "Ggg", "Hhh"]
-                .iter()
-                .map(|n| format!("unknown type `{n}`"))
-                .collect::<Vec<_>>()
+            [
+                "Iii", "Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff", "Ggg", "Hhh"
+            ]
+            .iter()
+            .map(|n| format!("unknown type `{n}`"))
+            .collect::<Vec<_>>()
         );
     }
 
