@@ -2651,6 +2651,18 @@ Identifier: `count` — Type: Integer
 
 When the reason is Unknown, the hover shows just `Type: Dynamic`. Previously, Dynamic expressions showed no type information at all — the type line was omitted entirely.
 
+### Unknown Type Names
+
+A name in a type annotation must be a class, protocol, type alias or type parameter. One that is none of these is reported as `unknown type`, with a suggestion when a known name is close, in every class, typed or not (BT-6523). Without the warning, a typo would make the annotation an unknown type, which the checker accepts anywhere, so the method would silently be untyped. Every position is checked: state, parameters, returns, block parameters, typed locals and the parts of a composite type (`List(Strng)`, `Strng | Nil`, `Block(Strng, Integer)`).
+
+```beamtalk
+Value subclass: Tag
+  label: s :: Strng -> String => s   // warning: unknown type `Strng`
+                                     //          (did you mean `String`?)
+```
+
+A class defined in another file of the package or in a dependency is known. The warning belongs to the `unresolved_class` category, so `@expect unresolved_class` suppresses it for a class that exists only at runtime.
+
 ### Typed Class Diagnostics
 
 `typed` classes opt into thorough type checking. In addition to requiring parameter and return annotations on methods, `typed` classes produce warnings for:
@@ -9903,7 +9915,7 @@ anything                    // any diagnostic suppressed (discouraged — use a 
 | `type_annotation` | Missing or redundant type annotation warnings in typed classes |
 | `inheritance` | Nothing today: the sealed-class/sealed-method constraint violations are errors, which no category suppresses (see below). Kept so existing directives parse; such a directive reports `@expect cannot suppress an error`. `actor_new` is the same: `Actor new` is always an error |
 | `visibility` | A name or message that reaches an `internal` class or method from outside its package (see [Visibility and Access Control](#visibility-and-access-control-adr-0071)) |
-| `unresolved_class` | A class name the compiler cannot find in the compilation unit (suppress it when the class exists at runtime) |
+| `unresolved_class` | A class name the compiler cannot find in the compilation unit, in an expression or a type annotation (`unknown type`); suppress it when the class exists at runtime |
 | `unresolved_ffi` | An `Erlang module` reference whose module the compiler does not know (suppress it when the module exists at runtime) |
 | `arity_mismatch` | An Erlang FFI call whose argument count differs from the function's arity |
 | `sendability` | A block that captures a process-bound handle, or a value from code not loaded at the same version on the far node, and is sent to another process or node (`remote_code_mismatch` at run time) |

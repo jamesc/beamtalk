@@ -99,6 +99,7 @@ pub use native_types::{
     map_type_name, parse_specs_line,
 };
 pub use shape_keyed::is_shape_keyed_selector;
+pub(in crate::semantic_analysis) use type_resolver::type_keyword_class;
 pub(in crate::semantic_analysis) use type_resolver::{
     AliasDeps, ResolutionContext, resolve_bare_declared_name, resolve_type_annotation,
 };

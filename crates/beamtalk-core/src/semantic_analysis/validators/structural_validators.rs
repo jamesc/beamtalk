@@ -8,6 +8,8 @@
 //! Validators that check structural consistency of class references, FFI
 //! module names, and Erlang function arities at compile time:
 //! - Unresolved class references — classes not in the hierarchy
+//! - Unknown type names — annotation names that are no class, protocol,
+//!   alias or type parameter
 //! - Unresolved FFI modules — `Erlang <module>` with unknown module
 //! - Arity mismatches — known Erlang functions called with wrong argument count
 
@@ -20,6 +22,8 @@ use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::is_generic_type_param;
+use crate::semantic_analysis::type_checker::type_keyword_class;
+use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::EcoString;
 
@@ -188,175 +192,245 @@ pub(super) fn unresolved_class_diagnostic(class_name: &str, span: Span) -> Diagn
         .with_subject(DiagnosticSubject::UnresolvedClass(class_name.into()))
 }
 
-// ── Unresolved type-alias references (ADR 0108) ────────────────────────────
+// ── Unresolved type-annotation names (BT-6523) ──────────────────────────────
 
-/// ADR 0108: warn when a type annotation names something that
-/// isn't a class, protocol, alias, or (single-letter) type parameter, but
-/// closely resembles a *registered* alias name — the "unknown alias"
-/// diagnostic ADR 0108's Error examples call for
-/// (`unknown type RestartStrateg (did you mean RestartStrategy?)`), reusing
-/// [`visit_unresolved_class`]'s diagnostic category/message shape and the
-/// same `edit_distance` "did you mean" machinery `validation/` already
-/// uses for state-key typos.
+/// Whether `name` resolves in annotation position without being a class,
+/// protocol or alias: the type-position keywords the resolver maps
+/// (`nil`, `true`, `false`) and the names it dispatches on itself
+/// (`WellKnownClass`: the gradual top `Dynamic`, the bottom `Never`, …).
+fn is_resolver_known_type_name(name: &str) -> bool {
+    type_keyword_class(name).is_some() || WellKnownClass::from_str(name).is_some()
+}
+
+/// Warn when a type annotation names something that is not a class,
+/// protocol, type alias, builtin or type parameter in scope (BT-6523).
 ///
-/// Deliberately scoped to near-misses of an *alias* name specifically, not
-/// every unresolvable type name in the codebase: no general
-/// annotation-existence checker exists yet (state/param/return annotations
-/// are not otherwise validated for existence — see the module doc), and
-/// building one is out of this issue's scope. Scoping to alias typos keeps
-/// this a strict no-op on every alias-free module — including the entire
-/// pre-ADR-0108 stdlib/test corpus — since `alias_registry.alias_names()`
-/// is empty there.
+/// An unknown name resolves to an unknown type, which `assignable` treats as
+/// compatible with everything: a typo in an annotation silently makes the
+/// method untyped. This reports "unknown type `X`", with a "did you mean"
+/// suggestion drawn from the known classes, protocols and aliases when one is
+/// close (ADR 0108's `unknown type RestartStrateg (did you mean
+/// RestartStrategy?)` is the alias case of the same check).
 ///
-/// **Callers should gate this the same way as [`check_unresolved_classes`]**
-/// (on cross-file metadata being loaded): without it, a name that looks like
-/// a near-miss of a *local* alias might actually be a legitimate cross-file
-/// class not yet loaded, which would make this a false positive rather than
-/// a real typo — the exact same open-world hazard that check exists to
-/// avoid.
-pub(crate) fn check_unresolved_type_aliases(
+/// Every annotation position is walked: state, method parameters and returns
+/// (instance, class-side, standalone and protocol-provided methods, and
+/// protocol signatures), block parameters and typed locals (`x :: T := …`)
+/// anywhere in a body, and every nested position (`List(Nope)`,
+/// `Nope | Nil`, `Block(Nope, Integer)`, a generic base, `Nope class`).
+///
+/// **Callers must gate this the same way as [`check_unresolved_classes`]**
+/// (on cross-file metadata being loaded): without it, a class defined in
+/// another file of the package, or in a dependency, is not in the hierarchy
+/// yet, and every annotation naming it would be a false positive.
+pub(crate) fn check_unresolved_type_annotations(
     module: &Module,
     hierarchy: &ClassHierarchy,
     protocol_registry: &ProtocolRegistry,
     alias_registry: &AliasRegistry,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if alias_registry.is_empty() {
-        return;
-    }
+    let mut checker = AnnotationChecker {
+        hierarchy,
+        protocol_registry,
+        alias_registry,
+        type_params: Vec::new(),
+        diagnostics,
+    };
+
+    checker.check_stmts(&module.expressions);
+
     for class in &module.classes {
+        checker.type_params = class
+            .type_params
+            .iter()
+            .map(|tp| tp.name.name.clone())
+            .collect();
         for state in &class.state {
             if let Some(ann) = &state.type_annotation {
-                check_annotation_for_unresolved_alias(
-                    ann,
-                    hierarchy,
-                    protocol_registry,
-                    alias_registry,
-                    diagnostics,
-                );
+                checker.check_annotation(ann);
             }
+        }
+        for default in class.state_default_exprs() {
+            checker.check_expr(default);
         }
         for method in class.methods.iter().chain(class.class_methods.iter()) {
-            check_method_annotations_for_unresolved_alias(
-                method,
-                hierarchy,
-                protocol_registry,
-                alias_registry,
-                diagnostics,
-            );
+            checker.check_method(method);
         }
     }
+
+    for protocol in &module.protocols {
+        checker.type_params = protocol
+            .type_params
+            .iter()
+            .map(|tp| tp.name.name.clone())
+            .collect();
+        for sig in protocol
+            .method_signatures
+            .iter()
+            .chain(protocol.class_method_signatures.iter())
+        {
+            for param in &sig.parameters {
+                if let Some(ann) = &param.type_annotation {
+                    checker.check_annotation(ann);
+                }
+            }
+            if let Some(ann) = &sig.return_type {
+                checker.check_annotation(ann);
+            }
+        }
+    }
+    // Provided-method bodies no class carries a flattened copy of (a copy is
+    // already walked above, with its class's type parameters).
+    for (protocol, method) in module.unused_protocol_provided_methods_with_owner() {
+        checker.type_params = protocol
+            .type_params
+            .iter()
+            .map(|tp| tp.name.name.clone())
+            .collect();
+        checker.check_method(method);
+    }
+
     for smd in &module.method_definitions {
-        check_method_annotations_for_unresolved_alias(
-            &smd.method,
-            hierarchy,
-            protocol_registry,
-            alias_registry,
-            diagnostics,
-        );
+        // An extension method sees its target class's type parameters.
+        checker.type_params = hierarchy
+            .get_class(smd.class_name.name.as_str())
+            .map(|info| info.type_params.clone())
+            .unwrap_or_default();
+        checker.check_method(&smd.method);
     }
 }
 
-fn check_method_annotations_for_unresolved_alias(
-    method: &MethodDefinition,
-    hierarchy: &ClassHierarchy,
-    protocol_registry: &ProtocolRegistry,
-    alias_registry: &AliasRegistry,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    for param in &method.parameters {
-        if let Some(ann) = &param.type_annotation {
-            check_annotation_for_unresolved_alias(
-                ann,
-                hierarchy,
-                protocol_registry,
-                alias_registry,
-                diagnostics,
-            );
-        }
-    }
-    if let Some(ann) = &method.return_type {
-        check_annotation_for_unresolved_alias(
-            ann,
-            hierarchy,
-            protocol_registry,
-            alias_registry,
-            diagnostics,
-        );
-    }
+/// The state [`check_unresolved_type_annotations`] threads through its walk:
+/// the name stores, the type parameters of the enclosing class or protocol,
+/// and the diagnostics sink.
+struct AnnotationChecker<'a> {
+    hierarchy: &'a ClassHierarchy,
+    protocol_registry: &'a ProtocolRegistry,
+    alias_registry: &'a AliasRegistry,
+    type_params: Vec<EcoString>,
+    diagnostics: &'a mut Vec<Diagnostic>,
 }
 
-/// Walks a type annotation's structure, checking every [`TypeAnnotation::Simple`]
-/// position — mirroring `alias_registry.rs`'s `check_unbound_type_vars` walk
-/// shape (same recursion, different leaf check).
-#[allow(clippy::too_many_lines)] // exhaustive match over every TypeAnnotation variant
-fn check_annotation_for_unresolved_alias(
-    ann: &TypeAnnotation,
-    hierarchy: &ClassHierarchy,
-    protocol_registry: &ProtocolRegistry,
-    alias_registry: &AliasRegistry,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    match ann {
-        TypeAnnotation::Simple(type_id) => {
-            let name = type_id.name.as_str();
-            if BUILTIN_CLASS_NAMES.contains(&name)
-                || is_generic_type_param(name)
-                || hierarchy.has_class(name)
-                || protocol_registry.has_protocol(name)
-                || alias_registry.has_alias(name)
-            {
-                return;
-            }
-            if let Some(suggestion) = closest_alias_name(name, alias_registry) {
-                diagnostics.push(
-                    Diagnostic::warning(
-                        format!("unknown type `{name}` (did you mean `{suggestion}`?)"),
-                        type_id.span,
-                    )
-                    .with_hint(
-                        "No class, protocol, or type alias with this name is defined in the \
-                         current compilation unit. Suppress with @expect unresolved_class if \
-                         it exists elsewhere.",
-                    )
-                    .with_category(DiagnosticCategory::UnresolvedClass),
-                );
+impl AnnotationChecker<'_> {
+    fn check_method(&mut self, method: &MethodDefinition) {
+        for param in &method.parameters {
+            if let Some(ann) = &param.type_annotation {
+                self.check_annotation(ann);
             }
         }
-        // Every other form only nests further annotations (`Self` / class-of /
-        // singleton forms have none), so recurse through the shared walker.
-        _ => for_each_type_child(ann, &mut |child| {
-            check_annotation_for_unresolved_alias(
-                child,
-                hierarchy,
-                protocol_registry,
-                alias_registry,
-                diagnostics,
-            );
-        }),
+        if let Some(ann) = &method.return_type {
+            self.check_annotation(ann);
+        }
+        self.check_stmts(&method.body);
+    }
+
+    fn check_stmts(&mut self, stmts: &[ExpressionStatement]) {
+        for stmt in stmts {
+            self.check_expr(&stmt.expression);
+        }
+    }
+
+    /// Block-parameter and typed-local annotations anywhere in `expr`.
+    fn check_expr(&mut self, expr: &Expression) {
+        // `walk_expression` hands out node borrows scoped to the callback,
+        // so the (small) annotations are cloned out and checked afterwards.
+        let mut found: Vec<TypeAnnotation> = Vec::new();
+        walk_expression(expr, &mut |e| match e {
+            Expression::Block(block) => found.extend(
+                block
+                    .parameters
+                    .iter()
+                    .filter_map(|p| p.type_annotation.clone()),
+            ),
+            Expression::Assignment {
+                type_annotation: Some(ann),
+                ..
+            } => found.push(ann.clone()),
+            _ => {}
+        });
+        for ann in &found {
+            self.check_annotation(ann);
+        }
+    }
+
+    /// Walks a type annotation's structure, checking every named position.
+    fn check_annotation(&mut self, ann: &TypeAnnotation) {
+        match ann {
+            TypeAnnotation::Simple(id) => self.check_name(id.name.as_str(), id.span),
+            TypeAnnotation::Generic { base, .. } => {
+                self.check_name(base.name.as_str(), base.span);
+            }
+            TypeAnnotation::ClassOf { class_name, .. } => {
+                self.check_name(class_name.name.as_str(), class_name.span);
+            }
+            _ => {}
+        }
+        for_each_type_child(ann, &mut |child| self.check_annotation(child));
+    }
+
+    fn check_name(&mut self, name: &str, span: Span) {
+        if BUILTIN_CLASS_NAMES.contains(&name)
+            || is_resolver_known_type_name(name)
+            || is_generic_type_param(name)
+            || self.type_params.iter().any(|tp| tp == name)
+            || self.hierarchy.has_class(name)
+            || self.protocol_registry.has_protocol(name)
+            || self.alias_registry.has_alias(name)
+        {
+            return;
+        }
+        let suggestion = closest_name(
+            name,
+            self.hierarchy
+                .class_names()
+                .chain(self.protocol_registry.protocol_names())
+                .chain(self.alias_registry.alias_names()),
+        );
+        self.diagnostics
+            .push(unknown_type_diagnostic(name, suggestion.as_deref(), span));
     }
 }
 
-/// Finds the closest registered alias name to `target` by edit distance,
-/// mirroring `validation/`'s `closest_state_slot` thresholding (distance
-/// > 0, distance ≤ 3, distance less than half the target's length).
-fn closest_alias_name(target: &str, alias_registry: &AliasRegistry) -> Option<EcoString> {
-    let mut best: Option<(EcoString, usize)> = None;
-    for name in alias_registry.alias_names() {
+/// The "unknown type" warning for an annotation naming nothing known. Shares
+/// the unresolved-class category and subject, so `@expect unresolved_class`
+/// suppresses it and a dependency's export gets the same "did you mean …
+/// from dependency" hint.
+fn unknown_type_diagnostic(name: &str, suggestion: Option<&str>, span: Span) -> Diagnostic {
+    let message = match suggestion {
+        Some(s) => format!("unknown type `{name}` (did you mean `{s}`?)"),
+        None => format!("unknown type `{name}`"),
+    };
+    Diagnostic::warning(message, span)
+        .with_hint(
+            "No class, protocol, or type alias with this name is defined in the current \
+             compilation unit, its package or its dependencies. Suppress with \
+             @expect unresolved_class if it exists elsewhere.",
+        )
+        .with_category(DiagnosticCategory::UnresolvedClass)
+        .with_subject(DiagnosticSubject::UnresolvedClass(name.into()))
+}
+
+/// Finds the closest of `candidates` to `target` by edit distance, mirroring
+/// `validation/`'s `closest_state_slot` thresholding (distance > 0,
+/// distance ≤ 3, distance less than half the target's length).
+fn closest_name<'a>(
+    target: &str,
+    candidates: impl Iterator<Item = &'a EcoString>,
+) -> Option<EcoString> {
+    let mut best: Option<(&EcoString, usize)> = None;
+    for name in candidates {
         let dist = edit_distance(target, name.as_str());
         if dist > 0
             && dist <= 3
             && dist < target.len() / 2 + 1
-            // Ties go to the alphabetically first name: `alias_names` is a
-            // `HashMap` key walk, so "first seen" is not stable (BT-5184).
-            && best
-                .as_ref()
-                .is_none_or(|(b, d)| dist < *d || (dist == *d && name < b))
+            // Ties go to the alphabetically first name: the stores are
+            // `HashMap`s, so "first seen" is not stable (BT-5184).
+            && best.is_none_or(|(b, d)| dist < d || (dist == d && name < b))
         {
-            best = Some((name.clone(), dist));
+            best = Some((name, dist));
         }
     }
-    best.map(|(name, _)| name)
+    best.map(|(name, _)| name.clone())
 }
 
 // ── Unresolved FFI modules ───────────────────────────────────────────────────
@@ -779,10 +853,10 @@ mod tests {
         assert_eq!(reported, seen);
     }
 
-    // ── Unresolved type-alias tests (ADR 0108) ───────────────────────────────
+    // ── Unknown type-annotation name tests (BT-6523, ADR 0108) ───────────────
     //
     // Called directly (like the unresolved-class tests above), not through
-    // `analyse_full` — `check_unresolved_type_aliases` has no internal
+    // `analyse_full` — `check_unresolved_type_annotations` has no internal
     // cross-file gate of its own (see its doc: callers are responsible for
     // gating on `has_cross_file_classes`, exactly like `check_unresolved_classes`).
 
@@ -806,7 +880,7 @@ mod tests {
         let alias_registry = registered_aliases(&module, &hierarchy, &protocol_registry);
         let mut diags = Vec::new();
 
-        check_unresolved_type_aliases(
+        check_unresolved_type_annotations(
             &module,
             &hierarchy,
             &protocol_registry,
@@ -838,7 +912,7 @@ mod tests {
             let protocol_registry = ProtocolRegistry::new();
             let alias_registry = registered_aliases(&module, &hierarchy, &protocol_registry);
             let mut diags = Vec::new();
-            check_unresolved_type_aliases(
+            check_unresolved_type_annotations(
                 &module,
                 &hierarchy,
                 &protocol_registry,
@@ -854,48 +928,123 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_unresolved_type_alias_ignores_unrelated_unknown_names() {
-        // A totally unrelated unresolved name (nowhere near any alias) must
-        // not be flagged — this checker's job is alias typos specifically,
-        // not general annotation-existence checking (see its doc).
-        let source = "type RestartStrategy = #temporary | #transient | #permanent\n\n\
-                       Object subclass: Supervisor\n  restart: policy :: SomeTotallyUnrelatedName => policy\n";
+    /// Runs the annotation check over `source` with every class, protocol and
+    /// alias the module declares registered, and answers the messages.
+    fn unknown_type_messages(source: &str) -> Vec<String> {
         let (module, hierarchy) = parse_and_build(source);
-        let protocol_registry = ProtocolRegistry::new();
+        let mut protocol_registry = ProtocolRegistry::new();
+        let _ = protocol_registry.register_module(&module, &hierarchy);
         let alias_registry = registered_aliases(&module, &hierarchy, &protocol_registry);
         let mut diags = Vec::new();
-
-        check_unresolved_type_aliases(
+        check_unresolved_type_annotations(
             &module,
             &hierarchy,
             &protocol_registry,
             &alias_registry,
             &mut diags,
         );
-
-        assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
+        for d in &diags {
+            assert_eq!(d.category, Some(DiagnosticCategory::UnresolvedClass));
+            assert!(
+                matches!(&d.subject, Some(DiagnosticSubject::UnresolvedClass(_))),
+                "{d:?}"
+            );
+        }
+        diags.iter().map(|d| d.message.to_string()).collect()
     }
 
+    /// BT-6523: a name nowhere near any known one is still unknown; it just
+    /// gets no suggestion.
     #[test]
-    fn test_unresolved_type_alias_is_noop_without_any_aliases() {
-        // No aliases registered at all — strict no-op, even on a near-miss
-        // of a *class* name (not this checker's job).
-        let source = "Object subclass: Foo\n  bar: x :: Integr => x\n";
-        let (module, hierarchy) = parse_and_build(source);
-        let protocol_registry = ProtocolRegistry::new();
-        let alias_registry = registered_aliases(&module, &hierarchy, &protocol_registry);
-        let mut diags = Vec::new();
-
-        check_unresolved_type_aliases(
-            &module,
-            &hierarchy,
-            &protocol_registry,
-            &alias_registry,
-            &mut diags,
+    fn test_unknown_type_without_suggestion() {
+        let source = "type RestartStrategy = #temporary | #transient | #permanent\n\n\
+                       Object subclass: Supervisor\n  restart: policy :: SomeTotallyUnrelatedName => policy\n";
+        assert_eq!(
+            unknown_type_messages(source),
+            vec!["unknown type `SomeTotallyUnrelatedName`".to_string()]
         );
+    }
 
-        assert!(diags.is_empty(), "expected no diagnostics, got: {diags:?}");
+    /// BT-6523: the check no longer depends on the module declaring an
+    /// alias, and a near-miss of a *class* name is suggested.
+    #[test]
+    fn test_unknown_type_suggests_class_without_any_aliases() {
+        let source = "typed Value subclass: Bar\n  m: x :: NoSuchClass2 -> Integer => 3\n  \
+                      n: y :: Integr -> Integer => 3\n";
+        assert_eq!(
+            unknown_type_messages(source),
+            vec![
+                "unknown type `NoSuchClass2`".to_string(),
+                "unknown type `Integr` (did you mean `Integer`?)".to_string(),
+            ]
+        );
+    }
+
+    /// BT-6523: state, class-side, return and standalone-method positions.
+    #[test]
+    fn test_unknown_type_in_every_declaration_position() {
+        let source = "Object subclass: Holder\n  state: a :: Aaa = nil\n  \
+                      class make -> Bbb => nil\n\
+                      Integer >> ext: x :: Ccc => x\n";
+        assert_eq!(
+            unknown_type_messages(source),
+            vec![
+                "unknown type `Aaa`".to_string(),
+                "unknown type `Bbb`".to_string(),
+                "unknown type `Ccc`".to_string(),
+            ]
+        );
+    }
+
+    /// BT-6523: block-parameter and typed-local annotations in a body.
+    #[test]
+    fn test_unknown_type_in_block_params_and_typed_locals() {
+        let source = "Object subclass: Holder\n  \
+                      m => [:x :: Aaa | x] value: 1\n  \
+                      n =>\n    y :: Bbb := 3\n    y\n";
+        assert_eq!(
+            unknown_type_messages(source),
+            vec![
+                "unknown type `Aaa`".to_string(),
+                "unknown type `Bbb`".to_string(),
+            ]
+        );
+    }
+
+    /// BT-6523: every nested position of an annotation is checked.
+    #[test]
+    fn test_unknown_type_in_nested_positions() {
+        let source = "Object subclass: Holder\n  \
+                      a: x :: List(Aaa) => x\n  \
+                      b: x :: Bbb | Nil => x\n  \
+                      c: x :: Tuple(Integer, Ccc) => x\n  \
+                      d: x :: Block(Ddd, Integer) => x\n  \
+                      e: x :: Eee(Integer) => x\n  \
+                      f: x :: Fff class => x\n";
+        assert_eq!(
+            unknown_type_messages(source),
+            ["Aaa", "Bbb", "Ccc", "Ddd", "Eee", "Fff"]
+                .iter()
+                .map(|n| format!("unknown type `{n}`"))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// BT-6523: builtins, type-only names, protocols, aliases, the class's own
+    /// (multi-letter) type parameters and generic single letters all resolve.
+    #[test]
+    fn test_unknown_type_skips_every_known_kind_of_name() {
+        let source = "type Status = #ok | #error\n\
+                      Protocol define: Greeter\n  greet -> String\n\
+                      Object subclass: Box(Item)\n  \
+                      state: s :: Status = #ok\n  \
+                      a: x :: Item => x\n  \
+                      b: x :: Greeter | Nil => x\n  \
+                      c: x :: Dynamic -> Never => x\n  \
+                      g: x :: String | nil -> true | false => true\n  \
+                      d: x :: T -> Self => self\n  \
+                      e: x :: Box(Integer) => x\n";
+        assert_eq!(unknown_type_messages(source), Vec::<String>::new());
     }
 
     #[test]
@@ -909,7 +1058,7 @@ mod tests {
         let alias_registry = registered_aliases(&module, &hierarchy, &protocol_registry);
         let mut diags = Vec::new();
 
-        check_unresolved_type_aliases(
+        check_unresolved_type_annotations(
             &module,
             &hierarchy,
             &protocol_registry,
