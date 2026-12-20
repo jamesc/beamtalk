@@ -9,6 +9,7 @@ ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_tests.erl	6
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_debug_actor_watcher_tests.erl	2	white-box on purpose: plants a debug-target row before the watcher monitors it (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_ets_heir_tests.erl	1	white-box on purpose: removes the runtime-owned warnings table so app start recreates it with the heir (BT-6066 batch 3)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_fifo_lock_tests.erl	1	white-box on purpose: drops the lock table under a waiter to pin the lost outcome (BT-6066 batch 5)
+ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_model_tests.erl	1	white-box on purpose: drops the restart-history table under a caller to pin the recreate-and-retry path (BT-6516)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_logging_config_tests.erl	1	white-box on purpose: injects an mcp debug entry to reach the signal-file branch (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_logging_debug_state_tests.erl	2	white-box on purpose: reproduces a delete / re-insert / stale-unwatch race (BT-6066 batch 5)
 ets-write	runtime/apps/beamtalk_runtime/test/beamtalk_module_abi_tests.erl	1	white-box on purpose: drops the pending-errors table the test created (BT-6066 batch 5)

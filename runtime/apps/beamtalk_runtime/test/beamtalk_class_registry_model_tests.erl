@@ -223,20 +223,24 @@ removal_marks_outlive_the_first_remover_test() ->
 restart_history_outlives_the_first_recorder_test() ->
     Stop = beamtalk_test_boot:registry(),
     try
-        {Recorder, Ref} = spawn_monitor(fun() ->
-            ok = beamtalk_class_restart_limit:record('BT6516Hist')
-        end),
-        receive
-            {'DOWN', Ref, process, Recorder, normal} -> ok
-        end,
-        ?assertEqual(
-            [{'BT6516Hist', 1}],
-            [
-                {N, length(ets:lookup(beamtalk_class_restart_history, N))}
-             || N <- ['BT6516Hist']
-            ]
-        ),
-        ok = beamtalk_class_restart_limit:forget('BT6516Hist')
+        beamtalk_test_boot:with_app_env(
+            beamtalk_runtime,
+            class_restart_limit,
+            #{max => 1, window_ms => 60000},
+            fun() ->
+                {Recorder, Ref} = spawn_monitor(fun() ->
+                    ok = beamtalk_class_restart_limit:record('BT6516Hist')
+                end),
+                receive
+                    {'DOWN', Ref, process, Recorder, normal} -> ok
+                end,
+                ?assertMatch(
+                    {error, {restart_limit, 'BT6516Hist', 1, _}},
+                    beamtalk_class_restart_limit:check('BT6516Hist')
+                ),
+                ok = beamtalk_class_restart_limit:forget('BT6516Hist')
+            end
+        )
     after
         Stop()
     end.
@@ -245,16 +249,22 @@ restart_history_outlives_the_first_recorder_test() ->
 restart_limit_survives_a_lost_table_test() ->
     Stop = beamtalk_test_boot:registry(),
     try
-        Owner = ets:info(beamtalk_class_restart_history, owner),
-        ?assert(is_pid(Owner)),
-        true = ets:delete(beamtalk_class_restart_history),
+        drop_history_table(),
         ?assertEqual(ok, beamtalk_class_restart_limit:check('BT6516Lost')),
-        true = ets:delete(beamtalk_class_restart_history),
+        drop_history_table(),
         ?assertEqual(ok, beamtalk_class_restart_limit:record('BT6516Lost')),
         ok = beamtalk_class_restart_limit:forget('BT6516Lost')
     after
+        %% The table is now owned by this short-lived process: drop it, so the next `registry/0`
+        %% makes it again from a long-lived owner.
+        drop_history_table(),
         Stop()
     end.
+
+%% White-box: drops the restart-history table under a caller to pin the recreate-and-retry path (BT-6516)
+drop_history_table() ->
+    true = ets:delete(beamtalk_class_restart_history),
+    ok.
 
 %% 100 sequential cases, each from its own seed (decision 4). `check/2` skips it, and
 %% says so, until `pull_request_enabled/0` is exported (stage 1, phase 3).
