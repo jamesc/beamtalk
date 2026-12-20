@@ -134,3 +134,25 @@ typed Object subclass: Walker
 ";
     assert_eq!(unannotated(src), Vec::<String>::new());
 }
+
+/// ADR 0164 phase 1: a parametric alias with arguments expands like its bare
+/// reference (every parameter `Dynamic`), as the resolver reads it, so the
+/// block-parameter push-down sees the alias's `Block(...)` body rather than a
+/// nominal class named after the alias.
+#[test]
+fn parametric_alias_with_arguments_expands_like_its_bare_reference() {
+    use crate::semantic_analysis::alias_registry::AliasRegistry;
+    let mut registry = AliasRegistry::new();
+    registry.register_test_alias(
+        AliasRegistry::from_source_text("type Step(A) = Block(A, Integer)").expect("an alias"),
+    );
+    let hierarchy = ClassHierarchy::build(&make_module(vec![])).0;
+    let mut checker = TypeChecker::new();
+    checker.set_alias_registry(std::sync::Arc::new(registry));
+    let applied = checker.expand_declared_aliases(&DeclaredType::parse("Step(String)"), &hierarchy);
+    assert_eq!(applied.to_string(), "Block(Dynamic, Integer)");
+    assert_eq!(
+        applied,
+        checker.expand_declared_aliases(&DeclaredType::simple("Step"), &hierarchy)
+    );
+}

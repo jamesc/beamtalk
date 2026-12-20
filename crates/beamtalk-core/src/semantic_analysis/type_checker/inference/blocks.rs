@@ -13,6 +13,7 @@
 //! variant) used by every other selector.
 
 use crate::ast::{Expression, WellKnownSelector};
+use crate::semantic_analysis::alias_registry::AliasInfo;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
@@ -887,6 +888,21 @@ impl TypeChecker {
                     }
                 }
                 DeclaredType::Union(flat)
+            }
+            // ADR 0164 phase 1: a parametric alias with arguments expands
+            // like its bare reference (as the resolver reads it).
+            DeclaredType::Generic { base, .. }
+                if self
+                    .alias_registry
+                    .as_ref()
+                    .and_then(|registry| registry.get(base))
+                    .is_some_and(AliasInfo::is_parametric) =>
+            {
+                self.expand_declared_aliases_bounded(
+                    &DeclaredType::Simple(base.clone()),
+                    hierarchy,
+                    depth,
+                )
             }
             DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
                 base: base.clone(),

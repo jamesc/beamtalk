@@ -29,7 +29,7 @@
 //!
 //! [`AliasRegistry::add_pre_loaded`]: super::alias_registry::AliasRegistry::add_pre_loaded
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ecow::EcoString;
 
@@ -43,6 +43,10 @@ use crate::ast_walker::walk_expression_mut;
 #[derive(Debug, Clone, Default)]
 pub struct InternalAliasExpander {
     aliases: HashMap<EcoString, DeclaredType>,
+    /// The internal aliases that declare type parameters: a reference to one
+    /// with arguments (`Opt(Integer)`) expands like the bare name (ADR 0164
+    /// phase 1), as the resolver reads it inside the package.
+    parametric: HashSet<EcoString>,
 }
 
 impl InternalAliasExpander {
@@ -50,11 +54,14 @@ impl InternalAliasExpander {
     /// `is_internal` aliases are expanded.
     #[must_use]
     pub fn from_alias_infos(infos: &[AliasInfo]) -> Self {
+        let internal = || infos.iter().filter(|info| info.is_internal);
         Self {
-            aliases: infos
-                .iter()
-                .filter(|info| info.is_internal)
+            aliases: internal()
                 .map(|info| (info.name.clone(), info.declared_body()))
+                .collect(),
+            parametric: internal()
+                .filter(|info| info.is_parametric())
+                .map(|info| info.name.clone())
                 .collect(),
         }
     }
@@ -120,6 +127,9 @@ impl InternalAliasExpander {
                     }
                 }
                 DeclaredType::Union(out)
+            }
+            DeclaredType::Generic { base, .. } if self.parametric.contains(base) => {
+                self.expand_inner(&DeclaredType::Simple(base.clone()), active, shadowed)
             }
             DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
                 base: base.clone(),
@@ -337,6 +347,7 @@ mod tests {
                 .iter()
                 .map(|(n, t)| ((*n).into(), t.clone()))
                 .collect(),
+            parametric: HashSet::new(),
         }
     }
 

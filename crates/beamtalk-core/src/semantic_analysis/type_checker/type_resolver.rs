@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use ecow::EcoString;
 
 use crate::ast::TypeAnnotation;
-use crate::semantic_analysis::alias_registry::AliasRegistry;
+use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
@@ -686,7 +686,7 @@ impl Resolver<'_> {
                 if self
                     .alias_registry
                     .and_then(|registry| registry.get(base))
-                    .is_some_and(|info| !info.params.is_empty()) =>
+                    .is_some_and(AliasInfo::is_parametric) =>
             {
                 self.resolve(&DeclaredType::Simple(base.clone()))
             }

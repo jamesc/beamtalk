@@ -276,8 +276,36 @@ fn resolve(
 /// Whether `ty` contains a type variable or a nominal class named `name`
 /// anywhere: an alias parameter that leaked out unbound.
 fn leaks(ty: &InferredType, name: &str) -> bool {
-    let debug = format!("{ty:?}");
-    debug.contains("TypeVar") || debug.contains(&format!("class_name: \"{name}\""))
+    let any = |tys: &[InferredType]| tys.iter().any(|t| leaks(t, name));
+    match ty {
+        InferredType::TypeVar { .. } => true,
+        InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } => class_name == name || any(type_args),
+        InferredType::Meta { class_name, .. } => class_name == name,
+        InferredType::Union { members, .. } | InferredType::Intersection { members, .. } => {
+            any(members)
+        }
+        InferredType::Negation { base, excluded, .. } => leaks(base, name) || leaks(excluded, name),
+        InferredType::Shape { fields, .. } => fields.iter().any(|f| leaks(&f.value, name)),
+        InferredType::Singleton { .. }
+        | InferredType::ProtocolMeta { .. }
+        | InferredType::Dynamic(_)
+        | InferredType::Never => false,
+    }
+}
+
+#[test]
+fn leaks_sees_a_nested_type_variable_and_nominal_class() {
+    // The helper the resolution tests rely on matches the type's variants,
+    // so it cannot quietly pass if the types' `Debug` form changes.
+    let registry = alias_table(&["type Box = Integer"]);
+    let none = HashMap::new();
+    assert!(leaks(&resolve("Array(Key)", &none, &registry), "Key"));
+    assert!(leaks(&resolve("Integer | T", &none, &registry), "Z"));
+    assert!(!leaks(&resolve("Integer | Nil", &none, &registry), "Key"));
 }
 
 #[test]
@@ -323,4 +351,27 @@ fn non_parametric_alias_applied_to_arguments_is_unchanged() {
     let registry = alias_table(&["type MyList = List"]);
     let resolved = resolve("MyList(Integer)", &HashMap::new(), &registry);
     assert_eq!(resolved.as_known().map(EcoString::as_str), Some("MyList"));
+}
+
+#[test]
+fn internal_parametric_alias_with_arguments_is_expanded_for_export() {
+    // An exported signature must not carry an internal alias: a consumer
+    // package has no `Opt` and would read `Opt(Integer)` as a nominal class,
+    // while inside the package it means the bare `Opt` (every parameter
+    // `Dynamic`).
+    use crate::semantic_analysis::alias_expansion::InternalAliasExpander;
+    use crate::semantic_analysis::class_hierarchy::DeclaredType;
+    let module = parse_module("internal type Opt(T) = T | Nil\ninternal type Plain = Integer\n");
+    let expander =
+        InternalAliasExpander::from_alias_infos(&AliasRegistry::extract_alias_infos(&module));
+    let bare = expander.expand(&DeclaredType::simple("Opt"));
+    assert_eq!(bare.to_string(), "Dynamic | Nil");
+    assert_eq!(expander.expand(&DeclaredType::parse("Opt(Integer)")), bare);
+    // A non-parametric alias given arguments keeps today's behaviour.
+    assert_eq!(
+        expander
+            .expand(&DeclaredType::parse("Plain(Integer)"))
+            .to_string(),
+        "Plain(Integer)"
+    );
 }

@@ -182,6 +182,15 @@ impl AliasInfo {
             .collect();
         DeclaredType::from(&self.annotation).substitute(&bindings)
     }
+
+    /// Whether the alias declares type parameters (`type Option(T) = ...`).
+    /// A reference to it with arguments (`Option(Integer)`) means the alias,
+    /// never a nominal class named after it: until phase 2 substitutes the
+    /// arguments, every expander treats it like the bare reference.
+    #[must_use]
+    pub fn is_parametric(&self) -> bool {
+        !self.params.is_empty()
+    }
 }
 
 /// Registry of type alias declarations for compile-time annotation
