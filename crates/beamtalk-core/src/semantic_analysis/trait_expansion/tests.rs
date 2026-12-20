@@ -981,6 +981,98 @@ Actor subclass: WorkerPool
     );
 }
 
+/// BT-6523: a block parameter's annotation in a provided body names the
+/// protocol's type parameter just as a typed local does, and must be
+/// substituted the same way. Left as the protocol's own (multi-letter)
+/// `Elem`, the using class's copy reported "unknown type `Elem`".
+#[test]
+fn body_block_parameter_annotation_substitutes_the_protocols_type_param() {
+    let mut module = parse_clean(
+        "Protocol define: Bag(Elem)
+  elements -> List(Elem)
+
+  firstOk -> Elem =>
+    self elements detect: [:x :: Elem | x notNil]
+
+Actor subclass: WorkerPool
+  uses: Bag(Worker)
+
+  elements -> List(Worker) => self.workers",
+    );
+
+    let (diagnostics, _origins) = expand_module(&mut module, &HashMap::new());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let pool = find_class(&module, "WorkerPool");
+    let method = find_method(pool, "firstOk").expect("firstOk was flattened in");
+    let mut found: Option<TypeAnnotation> = None;
+    for stmt in &method.body {
+        walk_expression(&stmt.expression, &mut |expr| {
+            if let Expression::Block(block) = expr
+                && let Some(ty) = block
+                    .parameters
+                    .first()
+                    .and_then(|p| p.type_annotation.as_ref())
+            {
+                found = Some(ty.clone());
+            }
+        });
+    }
+    assert_eq!(
+        found
+            .expect("block parameter keeps its annotation")
+            .type_name(),
+        "Worker"
+    );
+}
+
+/// BT-6523 review: a method-local type variable that appears only in a
+/// block parameter's annotation gets the same hygienic rename as one in a
+/// typed local, so the using class's own `A` does not capture it.
+#[test]
+fn body_block_parameter_type_var_gets_the_hygienic_rename() {
+    let mut module = parse_clean(
+        "Protocol define: Enumerable(E)
+  elements -> List(E)
+
+  probe =>
+    self elements do: [:x :: A | x]
+
+Value subclass: Pair(A, B)
+  uses: Enumerable(A)
+  field: first :: A
+  field: second :: B
+  elements -> List(A) => #(self.first)",
+    );
+
+    let (diagnostics, _origins) = expand_module(&mut module, &HashMap::new());
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let pair = find_class(&module, "Pair");
+    let probe = find_method(pair, "probe").expect("probe was flattened in");
+    let mut found: Option<TypeAnnotation> = None;
+    for stmt in &probe.body {
+        walk_expression(&stmt.expression, &mut |expr| {
+            if let Expression::Block(block) = expr
+                && let Some(ty) = block
+                    .parameters
+                    .first()
+                    .and_then(|p| p.type_annotation.as_ref())
+            {
+                found = Some(ty.clone());
+            }
+        });
+    }
+    let name = found
+        .expect("block parameter keeps its annotation")
+        .type_name();
+    assert_ne!(
+        name, "A",
+        "method-local `A` must not collapse into Pair's own `A`"
+    );
+    assert_ne!(name, "B", "nor into Pair's `B`");
+}
+
 #[test]
 fn body_local_typed_assignment_gets_the_same_hygienic_rename_as_a_signature_one() {
     // Mirrors `method_local_type_var_colliding_with_the_class_type_param_is_alpha_renamed`,
