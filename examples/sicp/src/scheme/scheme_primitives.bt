@@ -1,0 +1,466 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// SchemePrimitives — Scheme's built-in procedures.
+///
+/// `for:` answers the table `SchemeEval defaultEnv` installs: each entry is a
+/// `Block` that receives the evaluated argument list (a `SchemePrimitive`).
+/// The helpers below it implement the procedures that take more than a line.
+/// Procedures that run Scheme code (`map`, `apply`, `eval`, `force`) call
+/// back into `SchemeEval`.
+///
+/// ## Examples
+/// ```beamtalk
+/// SchemePrimitives sqrt: 16          // => 4
+/// SchemePrimitives divide: 7 by: 2   // => 3.5
+/// ```
+typed Object subclass: SchemePrimitives
+
+  /// The built-in procedures. Each is a `Block` that receives the evaluated
+  /// argument list; `display` and `newline` write to `env`'s output.
+  class for: env :: SchemeEnv -> Dictionary(String, SchemePrimitive) =>
+    #{
+      // Numbers
+      "+" => [:args :: List | args inject: 0 into: [:acc :: Number :n :: Number | acc + n]],
+      "*" => [:args :: List | args inject: 1 into: [:acc :: Number :n :: Number | acc * n]],
+      "-" => [:args :: List | self subtract: args],
+      "/" => self binary: [:a :: Number :b :: Number | self divide: a by: b],
+      "quotient" => self binary: [:a :: Integer :b :: Integer | a div: b],
+      "remainder" => self binary: [:a :: Integer :b :: Integer | a % b],
+      "abs" => self unary: [:a :: Number | a < 0 ifTrue: [0 - a] ifFalse: [a]],
+      "min" => [:args :: List |
+        args inject: args first into: [:acc :: Number :n :: Number | acc min: n]
+      ],
+      "max" => [:args :: List |
+        args inject: args first into: [:acc :: Number :n :: Number | acc max: n]
+      ],
+      "=" => self binary: [:a :: Number :b :: Number | a == b],
+      "<" => self binary: [:a :: Number :b :: Number | a < b],
+      ">" => self binary: [:a :: Number :b :: Number | a > b],
+      "<=" => self binary: [:a :: Number :b :: Number | a <= b],
+      ">=" => self binary: [:a :: Number :b :: Number | a >= b],
+      "square" => self unary: [:a :: Number | a * a],
+      "sqrt" => self unary: [:a :: Number | self sqrt: a],
+      "expt" => self binary: [:a :: Number :b :: Number | self expt: a to: b],
+      "exp" => self unary: [:a :: Number | (self float: a) exp],
+      "log" => self unary: [:a :: Number | (self float: a) ln],
+      "sin" => self unary: [:a :: Number | (self float: a) sin],
+      "cos" => self unary: [:a :: Number | (self float: a) cos],
+      "floor" => self unary: [:a :: Number | (self float: a) floor],
+      "ceiling" => self unary: [:a :: Number | (self float: a) ceiling],
+      "round" => self unary: [:a :: Number | (self float: a) rounded],
+      "truncate" => self unary: [:a :: Number | (self float: a) truncated],
+      "exact->inexact" => self unary: [:a :: Number | (self float: a)],
+      "inexact->exact" => self unary: [:a :: Number | (self float: a) rounded],
+      "gcd" => self binary: [:a :: Integer :b :: Integer | a gcd: b],
+      "lcm" => self binary: [:a :: Integer :b :: Integer | a lcm: b],
+      "even?" => self unary: [:n :: Integer | n isEven],
+      "odd?" => self unary: [:n :: Integer | n isOdd],
+      "zero?" => self unary: [:n :: Number | n == 0],
+      "random" => self unary: [:n :: Integer | (Random nextInteger: n) - 1],
+      "runtime" => [:_ :: List | Time monotonic: #microsecond],
+      // Pairs and lists
+      "cons" => self binary: [:x :: SchemeValue :y :: SchemeValue | env cons: x onto: y],
+      "car" => self unary: [:p :: SchemeValue | self car: p],
+      "cdr" => self unary: [:p :: SchemeValue | self cdr: p],
+      "set-car!" => self
+        binary: [:p :: SchemeValue :v :: SchemeValue | self set: "car" of: p to: v],
+      "set-cdr!" => self
+        binary: [:p :: SchemeValue :v :: SchemeValue | self set: "cdr" of: p to: v],
+      "list" => [:args :: List | env listFrom: args],
+      "length" => self unary: [:xs :: SchemeValue | (SchemeEval elementsOf: xs) size],
+      "append" => [:args :: List | self append: args in: env],
+      "reverse" => self
+        unary: [:xs :: SchemeValue | env listFrom: (SchemeEval elementsOf: xs) reversed],
+      "list-ref" => self
+        binary: [:xs :: SchemeValue :n :: Integer | (SchemeEval elementsOf: xs) at: n + 1],
+      "map" => [:args :: List | env listFrom: (self map: args)],
+      "memq" => self
+        binary: [:x :: SchemeValue :l :: SchemeValue | self member: x in: l equal: false],
+      "memv" => self
+        binary: [:x :: SchemeValue :l :: SchemeValue | self member: x in: l equal: false],
+      "member" => self
+        binary: [:x :: SchemeValue :l :: SchemeValue | self member: x in: l equal: true],
+      "assq" => self
+        binary: [:x :: SchemeValue :l :: SchemeValue | self assoc: x in: l equal: false],
+      "assv" => self
+        binary: [:x :: SchemeValue :l :: SchemeValue | self assoc: x in: l equal: false],
+      "assoc" => self
+        binary: [:x :: SchemeValue :l :: SchemeValue | self assoc: x in: l equal: true],
+      "for-each" => [:args :: List | self forEach: args],
+      "force" => self unary: [:p :: SchemeValue | SchemeEval force: p],
+      "stream-car" => self unary: [:s :: SchemeValue | self car: s],
+      "stream-cdr" => self unary: [:s :: SchemeValue | SchemeEval force: (self cdr: s)],
+      "stream-null?" => self unary: [:v :: SchemeValue | v =:= #()],
+      "list->stream" => self
+        unary: [:xs :: SchemeValue | self streamOf: (SchemeEval elementsOf: xs) in: env],
+      "apply" => self binary: [:f :: SchemeValue :xs :: SchemeValue |
+        SchemeEval apply: f args: (SchemeEval elementsOf: xs)
+      ],
+      // Predicates
+      "not" => self unary: [:v :: SchemeValue | SchemeEval isFalsy: v],
+      "null?" => self unary: [:v :: SchemeValue | v isNil or: [v =:= #()]],
+      "pair?" => self unary: [:v :: SchemeValue | self isPair: v],
+      "list?" => self unary: [:v :: SchemeValue | self isList: v seen: Set new],
+      "eq?" => self binary: [:a :: Object :b :: Object | a =:= b],
+      "eqv?" => self binary: [:a :: Object :b :: Object | a =:= b],
+      "equal?" => self
+        binary: [:a :: SchemeValue :b :: SchemeValue | (self datum: a) =:= (self datum: b)],
+      "symbol?" => self unary: [:v :: SchemeValue | v isKindOf: SchemeSymbol],
+      "number?" => self unary: [:v :: SchemeValue | v isKindOf: Number],
+      "integer?" => self unary: [:v :: SchemeValue | v isKindOf: Integer],
+      "string?" => self unary: [:v :: SchemeValue | v isKindOf: String],
+      "boolean?" => self unary: [:v :: SchemeValue | v isKindOf: Boolean],
+      "procedure?" => self unary: [:v :: SchemeValue | self isProcedure: v],
+      // Strings and symbols
+      "string-append" => [:args :: List |
+        args inject: "" into: [:acc :: String :each :: String | acc ++ each]
+      ],
+      "string=?" => self binary: [:a :: String :b :: String | a =:= b],
+      "string<?" => self binary: [:a :: String :b :: String | a < b],
+      "string-length" => self unary: [:str :: String | str size],
+      "substring" => [:args :: List | self substring: args],
+      "number->string" => self unary: [:n :: Number | n printString],
+      "symbol->string" => self unary: [:sym :: SchemeSymbol | sym name],
+      "string->symbol" => self unary: [:str :: String | SchemeSymbol withName: str],
+      // Output and errors
+      "display" => self unary: [:v :: SchemeValue | self write: (self displayString: v) to: env],
+      "newline" => [:_ :: List | self write: "\n" to: env],
+      "error" => [:args :: List | self schemeError: args],
+      // Evaluation
+      "eval" => self binary: [:expr :: SchemeValue :_ :: SchemeValue | self evalData: expr in: env],
+      // Input and files
+      "read" => [:_ :: List | env readInput],
+      "load" => self unary: [:path :: String | self load: path in: env],
+      "eof-object?" => self unary: [:v :: SchemeValue | v =:= SchemeReader eof]
+    } merge: self cxrPrimitives
+
+  /// `caar` through `cddddr`: every `c[ad]r` with two to four letters.
+  class cxrPrimitives -> Dictionary(String, SchemePrimitive) =>
+    paths := #(2, 3, 4)
+      inject: #()
+      into: [:acc :: List(String) :n :: Integer | acc ++ (self pathsOfLength: n)]
+    paths
+      inject: #{}
+      into: [:acc :: Dictionary(String, SchemePrimitive) :path :: String |
+        acc at: "c{path}r" put: (self cxr: path)
+      ]
+
+  /// Every string of `n` letters from `a` and `d`.
+  class pathsOfLength: n :: Integer -> List(String) =>
+    n =:= 0 ifTrue: [^#("")]
+    (self pathsOfLength: n - 1)
+      inject: #()
+      into: [:acc :: List(String) :path :: String | acc ++ #("a" ++ path, "d" ++ path)]
+
+  /// Scheme `-`: negation with one argument, else subtract the rest from the
+  /// first.
+  class subtract: args :: List -> Number =>
+    args match: [
+      #(n :: Number) -> 0 - n;
+      #(first :: Number | rest) -> rest inject: first into: [:acc :: Number :n :: Number | acc - n];
+      _ -> SchemeEval arityMismatch: 1 given: args
+    ]
+
+  class car: p :: SchemeValue -> SchemeValue =>
+    p match: [
+      #(head | _) -> head;
+      _ -> (self pairOf: p for: "car") car
+    ]
+
+  class cdr: p :: SchemeValue -> SchemeValue =>
+    p match: [
+      #(_ | tail) -> tail;
+      _ -> (self pairOf: p for: "cdr") cdr
+    ]
+
+  /// The pair `p` is, whether literal or in the heap; raises
+  /// "<operation>: not a pair: <p>" for anything else.
+  class pairOf: p :: SchemeValue for: operation :: String -> SchemePair =>
+    p match: [
+      pair :: SchemePair -> pair;
+      ref :: SchemeRef -> ref deref match: [
+        pair :: SchemePair -> pair;
+        _ -> self notAPair: p for: operation
+      ];
+      _ -> self notAPair: p for: operation
+    ]
+
+  class notAPair: p :: SchemeValue for: operation :: String -> Never =>
+    self error: operation ++ ": not a pair: " ++ (SchemePrinter print: p)
+
+  /// `(set-car! p v)` / `(set-cdr! p v)`: change one half of a pair made at
+  /// run time. A literal (quoted) pair is a constant and cannot change.
+  class set: half :: String of: p :: SchemeValue to: v :: SchemeValue -> Nil =>
+    operation := "set-{half}!"
+    ref := p match: [
+      r :: SchemeRef -> r;
+      _ ->
+        (self isPair: p)
+          ifTrue: [
+            self error: operation ++ ": cannot change a constant: " ++ (SchemePrinter print: p)
+          ]
+          ifFalse: [self notAPair: p for: operation]
+    ]
+    pair := self pairOf: ref for: operation
+    ref put: (half =:= "car" ifTrue: [pair withCar: v] ifFalse: [pair withCdr: v])
+    nil
+
+  class isPair: v :: SchemeValue -> Boolean =>
+    v match: [
+      #(_ | _) -> true;
+      _ :: SchemePair -> true;
+      ref :: SchemeRef -> ref deref isKindOf: SchemePair;
+      _ -> false
+    ]
+
+  /// True if `v` is a proper list: it ends in `()` (a circular list is not
+  /// one). `seen` holds the heap pairs already walked.
+  class isList: v :: SchemeValue seen: seen :: Set(Integer) -> Boolean =>
+    v match: [
+      _ :: List -> true;
+      ref :: SchemeRef -> (seen includes: ref id) not and: [
+        ref deref match: [
+          pair :: SchemePair -> self isList: pair cdr seen: (seen add: ref id);
+          _ -> false
+        ]
+      ];
+      _ -> false
+    ]
+
+  class isProcedure: v :: SchemeValue -> Boolean =>
+    v match: [
+      _ :: Block -> true;
+      ref :: SchemeRef -> ref deref isKindOf: SchemeLambda;
+      _ -> false
+    ]
+
+  /// `v` with every heap pair replaced by a literal one, for `equal?`, which
+  /// compares structure rather than identity.
+  class datum: v :: SchemeValue -> SchemeValue =>
+    v match: [
+      items :: List -> items collect: [:each :: SchemeValue | self datum: each];
+      pair :: SchemePair -> self datumOf: pair;
+      ref :: SchemeRef -> ref deref match: [
+        pair :: SchemePair -> self datumOf: pair;
+        _ -> ref
+      ];
+      _ -> v
+    ]
+
+  class datumOf: pair :: SchemePair -> SchemeValue =>
+    SchemePair cons: (self datum: pair car) onto: (self datum: pair cdr)
+
+  /// True if `a` and `b` are the same: `equal?` when `deep`, else `eq?`.
+  class same: a :: SchemeValue as: b :: SchemeValue equal: deep :: Boolean -> Boolean =>
+    deep ifTrue: [(self datum: a) =:= (self datum: b)] ifFalse: [a =:= b]
+
+  /// `memq` / `member`: the first tail of `list` whose `car` is `x`, or
+  /// false.
+  class member: x :: SchemeValue in: list :: SchemeValue equal: deep :: Boolean -> SchemeValue =>
+    list =:= #() ifTrue: [^false]
+    (self same: x as: (self car: list) equal: deep) ifTrue: [^list]
+    self member: x in: (self cdr: list) equal: deep
+
+  /// `assq` / `assoc`: the first pair in the association list `list` whose
+  /// `car` is `x`, or false.
+  class assoc: x :: SchemeValue in: list :: SchemeValue equal: deep :: Boolean -> SchemeValue =>
+    list =:= #() ifTrue: [^false]
+    entry := self car: list
+    (self same: x as: (self car: entry) equal: deep) ifTrue: [^entry]
+    self assoc: x in: (self cdr: list) equal: deep
+
+  /// `(append list ... last)`: a new list of the elements of every list but
+  /// the last, ending in `last` itself, which is shared, not copied.
+  class append: args :: List in: env :: SchemeEnv -> SchemeValue =>
+    args isEmpty ifTrue: [^#()]
+    front := (args take: args size - 1)
+      inject: #()
+      into: [:acc :: List :each :: SchemeValue | acc ++ (SchemeEval elementsOf: each)]
+    front reversed
+      inject: args last
+      into: [:acc :: SchemeValue :item :: SchemeValue | env cons: item onto: acc]
+
+  /// A `c[ad]+r` primitive: `path` is the letters between `c` and `r`,
+  /// applied right to left (`cadr` is "ad": the car of the cdr).
+  class cxr: path :: String -> SchemePrimitive =>
+    self unary: [:p :: SchemeValue |
+      path asList reversed
+        inject: p
+        into: [:acc :: SchemeValue :step :: String |
+          step =:= "a" ifTrue: [self car: acc] ifFalse: [self cdr: acc]
+        ]
+    ]
+
+  /// `(map f list ...)`: apply `f` to the first elements of the lists, then
+  /// the second, and so on, stopping at the end of the shortest list.
+  class map: args :: List -> List =>
+    args match: [
+      #(f, list) ->
+        (SchemeEval elementsOf: list)
+          collect: [:each :: SchemeValue | SchemeEval apply: f args: #(each)];
+      #(f, first | more) ->
+        self
+          map: f
+          across: (#(first | more) collect: [:each :: SchemeValue | SchemeEval elementsOf: each]);
+      _ -> SchemeEval arityMismatch: 2 given: args
+    ]
+
+  /// `(for-each f list ...)`: `map` for the side effects; answers nil.
+  class forEach: args :: List -> Nil =>
+    self map: args
+    nil
+
+  class map: f :: SchemeValue across: lists :: List -> List =>
+    (lists anySatisfy: [:each :: List | each isEmpty]) ifTrue: [^#()]
+    heads := lists collect: [:each :: List | each first]
+    tails := lists collect: [:each :: List | each rest]
+    #(SchemeEval apply: f args: heads | (self map: f across: tails))
+
+  /// `(load "file")`: evaluate every expression in the file in the global
+  /// environment and answer the last value. See `sourceOf:in:`.
+  class load: path :: String in: env :: SchemeEnv -> SchemeValue =>
+    {directory, exprs} := self sourceOf: path in: env
+    env
+      within: directory
+      do: [
+        exprs
+          inject: nil
+          into: [:_ :: SchemeValue :expr :: SchemeExpr | SchemeEval eval: expr in: env]
+      ]
+
+  /// The directory and expressions of the Scheme file `path`. A relative
+  /// path is found in `env`'s load directory, so a file can load its
+  /// neighbours, and `.scm` is added if the name has no extension and the
+  /// file without it does not exist (MIT Scheme's convention, which the
+  /// book's files use).
+  class sourceOf: path :: String in: env :: SchemeEnv -> Tuple(String, List(SchemeExpr)) =>
+    file := self resolve: path in: env loadDirectory
+    (File readAll: file) matchExhaustive: [
+      Result ok: source -> {self directoryOf: file, SchemeReader readAll: source};
+      Result error: e -> self error: "Cannot load {path}: {e message}"
+    ]
+
+  class resolve: path :: String in: directory :: String -> String =>
+    file := ((path startsWith: "/") or: [directory =:= "."])
+      ifTrue: [path]
+      ifFalse: [directory ++ "/" ++ path]
+    ((File exists: file) not and: [File exists: file ++ ".scm"])
+      ifTrue: [file ++ ".scm"]
+      ifFalse: [file]
+
+  /// Everything before the last `/` of `path`; `.` if there is none.
+  class directoryOf: path :: String -> String =>
+    parts := path split: "/"
+    parts size < 2 ifTrue: [^"."]
+    directory := (parts take: parts size - 1) join: "/"
+    directory isEmpty ifTrue: ["/"] ifFalse: [directory]
+
+  /// Write `text` to the session's output; answers nil, as `define` does.
+  class write: text :: String to: env :: SchemeEnv -> Nil =>
+    env write: text
+    nil
+
+  /// How `display` shows a value: a string without its quotes, anything else
+  /// as the printer would.
+  class displayString: v :: SchemeValue -> String =>
+    v match: [
+      s :: String -> s;
+      _ -> SchemePrinter print: v
+    ]
+
+  /// `(error "message" irritant ...)`: raise an error whose message is the
+  /// message followed by the printed irritants.
+  class schemeError: args :: List -> Never =>
+    parts := args collect: [:each :: SchemeValue | self displayString: each]
+    self error: (parts
+      inject: ""
+      into: [:acc :: String :part :: String |
+        acc isEmpty ifTrue: [part] ifFalse: [acc ++ " " ++ part]
+      ]
+    )
+
+  /// Wrap a one-argument block as a primitive, which receives its arguments
+  /// as a list.
+  class unary: op :: Block(A, R) -> SchemePrimitive =>
+    [:args :: List |
+      args match: [
+        #(x) -> op value: x;
+        _ -> SchemeEval arityMismatch: 1 given: args
+      ]
+    ]
+
+  /// Wrap a two-argument block as a primitive, as `unary:` does.
+  class binary: op :: Block(A, B, R) -> SchemePrimitive =>
+    [:args :: List |
+      args match: [
+        #(x, y) -> op value: x value: y;
+        _ -> SchemeEval arityMismatch: 2 given: args
+      ]
+    ]
+
+  /// Scheme `/`: exact for integers that divide evenly, a float otherwise.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// SchemePrimitives divide: 10 by: 2   // => 5
+  /// SchemePrimitives divide: 7 by: 2    // => 3.5
+  /// ```
+  class divide: a :: Number by: b :: Number -> Number =>
+    b =:= 0 ifTrue: [^self error: "Division by zero"]
+    ((a isKindOf: Integer) and: [(b isKindOf: Integer) and: [a % b =:= 0]])
+      ifTrue: [a div: b]
+      ifFalse: [a / b]
+
+  /// `a` as a float.
+  class float: a :: Number -> Float =>
+    a match: [
+      f :: Float -> f;
+      i :: Integer -> i asFloat;
+      _ -> self error: "Not a real number: " ++ a printString
+    ]
+
+  /// `(substring string start end)`: the characters from `start` up to,
+  /// not including, `end`, counting from 0.
+  class substring: args :: List -> String =>
+    args match: [
+      #(str :: String, start :: Integer, finish :: Integer) ->
+        (str drop: start) take: finish - start;
+      _ -> SchemeEval arityMismatch: 3 given: args
+    ]
+
+  /// `(eval expr environment)`: evaluate data as code, in the global
+  /// environment (the only one this interpreter names, as
+  /// `user-initial-environment`).
+  class evalData: expr :: SchemeValue in: env :: SchemeEnv -> SchemeValue =>
+    code :: SchemeExpr := self datum: expr
+    SchemeEval eval: code in: env
+
+  /// Scheme `sqrt`: exact for an integer that is a perfect square, as in
+  /// MIT Scheme, a float otherwise.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// SchemePrimitives sqrt: 16   // => 4
+  /// SchemePrimitives sqrt: 2    // => 1.4142135623730951
+  /// ```
+  class sqrt: a :: Number -> Number =>
+    root := (self float: a) sqrt
+    exact := root rounded
+    ((a isKindOf: Integer) and: [exact * exact =:= a]) ifTrue: [exact] ifFalse: [root]
+
+  /// Scheme `expt`: exact for an integer raised to a non-negative integer.
+  class expt: a :: Number to: b :: Number -> Number =>
+    ((a isKindOf: Integer) and: [(b isKindOf: Integer) and: [b >= 0]])
+      ifTrue: [(1 to: b) inject: 1 into: [:acc :: Number :_ :: Integer | acc * a]]
+      ifFalse: [(self float: a) raisedTo: b]
+
+  /// `(list->stream list)` (an MIT Scheme procedure the book's query system
+  /// uses): a stream of the elements, each paired with a promise already
+  /// forced to the rest.
+  class streamOf: items :: List in: env :: SchemeEnv -> SchemeValue =>
+    items reversed
+      inject: #()
+      into: [:rest :: SchemeValue :item :: SchemeValue |
+        env cons: item onto: (env allocate: (SchemePromise forcedTo: rest))
+      ]

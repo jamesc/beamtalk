@@ -53,7 +53,7 @@ typed Actor subclass: Main
   ///
   /// A `(load "file")` inside it is found next to the file that loads it.
   load: path :: String -> String =>
-    {directory, exprs} := SchemeEval sourceOf: path in: self.env
+    {directory, exprs} := SchemePrimitives sourceOf: path in: self.env
     self.env
       within: directory
       do: [exprs inject: "()" into: [:_ :: String :expr :: SchemeExpr | self run: expr]]

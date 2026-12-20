@@ -12,7 +12,8 @@ sicp/
 │   └── scheme/
 │       ├── scheme_reader.bt    # SchemeReader — tokeniser and parser
 │       ├── scheme_printer.bt   # SchemePrinter — values back to Scheme notation
-│       ├── scheme_eval.bt      # SchemeEval — the evaluator and the built-in procedures
+│       ├── scheme_eval.bt      # SchemeEval — the evaluator: eval, apply and the special forms
+│       ├── scheme_primitives.bt # SchemePrimitives — the built-in procedures
 │       ├── scheme_symbol.bt    # SchemeSymbol — symbol value type
 │       ├── scheme_pair.bt      # SchemePair — a pair: a literal one, or a heap object a SchemeRef points to
 │       ├── scheme_lambda.bt    # SchemeLambda — a closure (a heap object)

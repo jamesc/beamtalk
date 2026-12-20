@@ -4,7 +4,7 @@ A Scheme interpreter written in Beamtalk that runs the code of
 *Structure and Interpretation of Computer Programs* (Abelson and Sussman)
 unmodified, chapter 5's evaluators and compiler included.
 
-The interpreter is about 1,100 lines of Beamtalk in 14 classes, with no Erlang
+The interpreter is about 1,100 lines of Beamtalk code in 15 classes, with no Erlang
 code of its own. The book's code in [`scheme/book/`](scheme/book/) is about
 3,400 lines of Scheme, written for MIT Scheme in the 1990s and copied here
 byte for byte.
@@ -47,7 +47,8 @@ Apache-2.0).
 |---|---|---|
 | [`Main`](src/main.bt) | Actor | A session: `eval:`, `evalAll:`, `load:`, `input:`, `output` |
 | [`SchemeReader`](src/scheme/scheme_reader.bt) | Object | Text to expressions |
-| [`SchemeEval`](src/scheme/scheme_eval.bt) | Object | `eval` and `apply`, the special forms and about 100 built-in procedures |
+| [`SchemeEval`](src/scheme/scheme_eval.bt) | Object | `eval` and `apply` and the special forms: about 360 lines of code |
+| [`SchemePrimitives`](src/scheme/scheme_primitives.bt) | Object | About 120 built-in procedures, as a table of blocks |
 | [`SchemePrinter`](src/scheme/scheme_printer.bt) | Object | Values back to Scheme notation, circular lists included |
 | [`SchemeEnv`](src/scheme/scheme_env.bt) | Object | The global environment, the heap and its collector |
 | [`SchemeFrame`](src/scheme/scheme_frame.bt) | Value | One call's bindings |
@@ -132,7 +133,8 @@ For a long one, use `scheme withTimeout: 60000`.
   (`type SchemeValue = SchemeExpr | SchemeRef | SchemePrimitive`).
 - `Value`, `Actor` and `Object` classes, each where its contract fits, and a
   `Protocol` (`SchemeScope`) that two classes answer.
-- Blocks as Scheme's built-in procedures, held in a dictionary.
+- Blocks as Scheme's built-in procedures, held in a dictionary
+  (`SchemePrimitives for:`).
 - `String allMatches:` with a regular expression as the reader's tokenizer.
 - Non-local return (`^`) from blocks for early exits.
 - `ProcessDictionary`, `Set`, `Random`, `Time` and `File` from the standard
