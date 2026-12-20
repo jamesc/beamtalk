@@ -954,6 +954,50 @@ rename_back_records_no_self_loop_test_() ->
         ?assertEqual({ok, true}, class_includes(Held, alpha))
     end).
 
+%% BT-6513: every read through a held class object agrees while a removal is in flight. The
+%% remover holds its mark (before it stops the class or deletes the row). The class is not gone
+%% until the removal returns (BT-6499), so every reader answers from the row; after the removal,
+%% every reader answers `class_not_found`. `classMethods` used to raise at the mark while
+%% `includesSelector:` read the row, so the second answered `{ok, true}` after the first had
+%% said the class was gone. Shrunk from the parallel soak, seed `7,8,9`, case 1878.
+held_reads_agree_during_a_removal_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegC', [alpha, beta, gamma]),
+        Held = resolve('BT0162RegC'),
+        ?assertNotEqual(undefined, Held),
+        Parent = self(),
+        Remover = spawn_link(fun() ->
+            ok = beamtalk_class_removal:mark('BT0162RegC'),
+            Parent ! {marked, self()},
+            %% sleep: bounded, under EUnit's 5 s case timeout, so a failed case still ends.
+            receive
+                go -> ok
+            after 4000 -> ok
+            end,
+            Parent ! {removed, self(), remove('BT0162RegC')}
+        end),
+        receive
+            {marked, Remover} -> ok
+        after 4000 -> error(not_marked)
+        end,
+        During =
+            try
+                [
+                    class_methods(Held),
+                    class_includes(Held, beta),
+                    class_local_methods(Held)
+                ]
+            after
+                Remover ! go
+            end,
+        ?assertEqual([{ok, [alpha, beta, gamma]}, {ok, true}, {ok, [alpha, beta, gamma]}], During),
+        ?assertEqual(ok, await_answer(removed, Remover)),
+        ?assertEqual(
+            [class_not_found, class_not_found, class_not_found],
+            [class_methods(Held), class_includes(Held, beta), class_local_methods(Held)]
+        )
+    end).
+
 %% A first start killed before its acknowledgement has had no effect (BT-6438), on the rename
 %% records too: a class object held under the name still follows the rename. Its `init/1`
 %% used to delete the record, so the object answered `class_not_found` (the same fix as
