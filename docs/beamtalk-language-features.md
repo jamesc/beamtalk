@@ -679,6 +679,14 @@ Integer liveName        // => #Integer
 Integer class liveName  // => #Integer
 ```
 
+Class objects order by name (BT-6521). `<`, `<=`, `>` and `>=` on a class or metaclass compare `name`, so `Beamtalk allClasses sort` answers the classes in name order. A metaclass sorts by its own name (`Integer class`), just after its class. For live classes the operators agree with `==` and `hash`: two class objects have equal names only when they are the same class (a stale object kept across removal and redefinition keeps its old name). `sort`, `max` and `min` on elements that do not understand their ordering selector (`<` for `sort` and `min`, `>` for `max`) raise `does_not_understand` with a hint that names the operation and the fix: use `sort:` with a comparison block.
+
+```beamtalk
+Integer < String          // => true
+Integer <= Integer        // => true
+String > Integer          // => true
+```
+
 ### Message Sends
 
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
