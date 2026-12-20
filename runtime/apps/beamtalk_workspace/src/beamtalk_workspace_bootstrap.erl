@@ -91,8 +91,17 @@ activate_project_modules(ProjectPath) when is_binary(ProjectPath), byte_size(Pro
     EbinDir = filename:absname(
         filename:join([AbsPath, "_build", "dev", "ebin"])
     ),
+    %% Seed the `:sync` baseline only from artifacts this toolchain built
+    %% (one stamp read for the whole ebin, not one per module).
+    SyncBaseline =
+        case beamtalk_workspace_build_provenance:project_provenance_fresh(AbsPath) of
+            true -> {seed, filename:join(filename:absname(AbsPath), "src")};
+            false -> no_seed
+        end,
     {ok, Errors} = beamtalk_module_activation:activate_ebin(EbinDir, #{
-        on_activate => fun on_project_module_activated/1
+        on_activate => fun(Activated) ->
+            on_project_module_activated(Activated, SyncBaseline)
+        end
     }),
     case Errors of
         [] ->
@@ -140,12 +149,53 @@ activate_dependency_modules(ProjectPath) ->
 
 -doc """
 Callback for project module activation.
-Registers the module in workspace_meta and stores source text.
+Registers the module in workspace_meta, stores source text and seeds the
+`:sync` baseline for its source file.
 """.
--spec on_project_module_activated({module(), string() | undefined}) -> ok.
-on_project_module_activated({Module, SourcePath}) ->
+-spec on_project_module_activated(
+    {module(), string() | undefined}, {seed, string()} | no_seed
+) -> ok.
+on_project_module_activated({Module, SourcePath}, SyncBaseline) ->
     beamtalk_workspace_meta:register_module(Module, SourcePath),
-    store_bootstrap_class_source(Module, SourcePath).
+    store_bootstrap_class_source(Module, SourcePath),
+    seed_sync_baseline(Module, SourcePath, SyncBaseline).
+
+-doc """
+Record the source file's mtime as the `:sync` baseline when the activated
+`.beam` was built from it, so the first `Workspace sync` reloads only the files
+edited since the build instead of every project file (a full recompile that,
+under load, delays the edited class by the time it takes to compile all the
+others).
+
+The `.beam` must be strictly newer than its source (mtimes are whole seconds,
+so an edit in the build's own second is never taken as built), the source must
+be under the project's `src/` (the directory a plain sync scans) and the build
+stamp must be this toolchain's (`SyncBaseline` is `no_seed` otherwise). A source
+left unseeded is recompiled by the first sync, as before.
+""".
+-spec seed_sync_baseline(module(), string() | undefined, {seed, string()} | no_seed) -> ok.
+seed_sync_baseline(_Module, undefined, _SyncBaseline) ->
+    ok;
+seed_sync_baseline(_Module, _SourcePath, no_seed) ->
+    ok;
+seed_sync_baseline(Module, SourcePath, {seed, SrcDir}) ->
+    BeamPath = code:which(Module),
+    case
+        is_list(BeamPath) andalso
+            lists:prefix(SrcDir ++ "/", SourcePath) andalso
+            filelib:is_regular(SourcePath)
+    of
+        true ->
+            SrcMtime = beamtalk_workspace_project_files:get_file_mtime(SourcePath),
+            case filelib:last_modified(BeamPath) of
+                BeamMtime when BeamMtime =/= 0, BeamMtime > SrcMtime ->
+                    beamtalk_workspace_meta:set_file_mtime(SourcePath, SrcMtime);
+                _ ->
+                    ok
+            end;
+        false ->
+            ok
+    end.
 
 -doc """
 Read source file content and store per-class in workspace_meta so

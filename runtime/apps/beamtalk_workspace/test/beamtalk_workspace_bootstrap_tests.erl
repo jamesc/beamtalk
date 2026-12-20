@@ -730,3 +730,148 @@ cleanup_test_source_class(ClassName) ->
             gen_server:stop(Pid, normal, 1000),
             beamtalk_test_wait:dead(Pid)
     end.
+
+%%====================================================================
+%% `:sync` baseline seeded from the activated build
+%%
+%% A workspace started on a built project activates `_build/dev/ebin`. The
+%% first `Workspace sync` must then reload only the sources edited since that
+%% build, not every project file: a full recompile delays the one edited class
+%% by the time the others take to compile (under load, past the end of the
+%% traffic that was meant to see the new method).
+%%====================================================================
+
+sync_baseline_seeded_from_fresh_build_test_() ->
+    sync_baseline_fixture(fun(Ctx) ->
+        [
+            {"a beam newer than its source: the first sync reloads nothing",
+                ?_test(begin
+                    {ProjDir, Src} = sync_baseline_project(Ctx, "Fresh", fresh, -60, -30),
+                    ?assertEqual(
+                        {ok, beamtalk_workspace_project_files:get_file_mtime(Src)},
+                        baseline_mtime(Src)
+                    ),
+                    {ok, Result} = beamtalk_workspace_project_sync:sync_project(ProjDir, #{}),
+                    ?assertEqual([], maps:get(errors, Result)),
+                    ?assertEqual(0, maps:get(changed_count, Result)),
+                    ?assertEqual(1, maps:get(unchanged_count, Result))
+                end)},
+            {"a source edited after the build is left for the sync to reload",
+                ?_test(begin
+                    {_ProjDir, Src} = sync_baseline_project(Ctx, "Edited", fresh, -30, -60),
+                    ?assertEqual(error, baseline_mtime(Src))
+                end)},
+            {"a source written in the build's own second is not taken as built",
+                ?_test(begin
+                    {_ProjDir, Src} = sync_baseline_project(Ctx, "SameSec", fresh, -30, -30),
+                    ?assertEqual(error, baseline_mtime(Src))
+                end)},
+            {"no build stamp: nothing is seeded",
+                ?_test(begin
+                    {_ProjDir, Src} = sync_baseline_project(Ctx, "NoStamp", none, -60, -30),
+                    ?assertEqual(error, baseline_mtime(Src))
+                end)},
+            {"a stamp from another toolchain: nothing is seeded",
+                ?_test(begin
+                    {_ProjDir, Src} = sync_baseline_project(Ctx, "Stale", stale, -60, -30),
+                    ?assertEqual(error, baseline_mtime(Src))
+                end)}
+        ]
+    end).
+
+-define(SYNC_BASELINE_LABELS, ["Fresh", "Edited", "SameSec", "NoStamp", "Stale"]).
+
+%% One base directory for every project the tests build; `Tests` gets it.
+sync_baseline_fixture(Tests) ->
+    {setup,
+        fun() ->
+            ensure_runtime(),
+            beamtalk_test_boot:ensure_server(beamtalk_workspace_meta, [
+                #{
+                    workspace_id => <<"bootstrap_sync_baseline_ws">>,
+                    project_path => undefined,
+                    created_at => erlang:system_time(second),
+                    mode => run
+                }
+            ]),
+            filename:absname(beamtalk_test_fs:tmp_dir("sync_baseline"))
+        end,
+        fun(Base) ->
+            lists:foreach(
+                fun(Label) ->
+                    {ClassName, ModName} = sync_baseline_names(Label),
+                    cleanup_test_source_class(ClassName),
+                    beamtalk_test_module:unload(ModName),
+                    code:del_path(filename:join([Base, Label, "_build", "dev", "ebin"]))
+                end,
+                ?SYNC_BASELINE_LABELS
+            ),
+            beamtalk_test_fs:rm_rf(Base),
+            beamtalk_test_proc:stop_registered(beamtalk_workspace_meta)
+        end,
+        Tests}.
+
+sync_baseline_names(Label) ->
+    ClassName = list_to_atom("BTSyncBaseline" ++ Label),
+    {ClassName, list_to_atom("bt@" ++ atom_to_list(ClassName))}.
+
+%% A built project: `src/<Label>.bt` and its `.beam` in `_build/dev/ebin`, the
+%% source and the beam `SrcAge`/`BeamAge` seconds from now, with a build stamp
+%% that is `fresh` (this toolchain's), `stale` (another OTP) or `none`. The
+%% project is activated as the bootstrap does; answers its dir and source path.
+sync_baseline_project(Base, Label, Stamp, SrcAge, BeamAge) ->
+    true = lists:member(Label, ?SYNC_BASELINE_LABELS),
+    {ClassName, ModName} = sync_baseline_names(Label),
+    ProjDir = filename:join(Base, Label),
+    ok = filelib:ensure_path(ProjDir),
+    ok = file:write_file(
+        filename:join(ProjDir, "beamtalk.toml"), <<"[package]\nname = \"sync_baseline\"\n">>
+    ),
+    SrcDir = filename:join(ProjDir, "src"),
+    ok = filelib:ensure_path(SrcDir),
+    Src = filename:join(SrcDir, Label ++ ".bt"),
+    ok = file:write_file(Src, ["Object subclass: ", atom_to_list(ClassName), "\n"]),
+    EbinDir = filename:join([ProjDir, "_build", "dev", "ebin"]),
+    ok = filelib:ensure_path(EbinDir),
+    Beam = filename:join(EbinDir, atom_to_list(ModName) ++ ".beam"),
+    ok = file:write_file(
+        Beam,
+        compile_activation_fixture_with_source(ModName, ClassName, "src/" ++ Label ++ ".bt")
+    ),
+    write_sync_baseline_stamp(ProjDir, Stamp),
+    Now = erlang:system_time(second),
+    ok = file:change_time(Src, posix_to_local(Now + SrcAge)),
+    ok = file:change_time(Beam, posix_to_local(Now + BeamAge)),
+    ok = beamtalk_workspace_bootstrap:activate_project_modules(list_to_binary(ProjDir)),
+    {ProjDir, Src}.
+
+write_sync_baseline_stamp(_ProjDir, none) ->
+    ok;
+write_sync_baseline_stamp(ProjDir, Kind) ->
+    Version =
+        case beamtalk_workspace_build_provenance:current_beamtalk_version() of
+            {ok, V} -> V;
+            error -> <<"unavailable">>
+        end,
+    Otp =
+        case Kind of
+            fresh -> beamtalk_workspace_build_provenance:current_otp_release();
+            stale -> <<"0-0">>
+        end,
+    ok = file:write_file(
+        filename:join([ProjDir, "_build", "dev", ".beamtalk-stamp.json"]),
+        json:encode(#{
+            <<"schema">> => 1,
+            <<"beamtalk_version">> => Version,
+            <<"otp_release">> => Otp
+        })
+    ).
+
+posix_to_local(Seconds) ->
+    calendar:system_time_to_local_time(Seconds, second).
+
+%% The baseline the next `:sync` compares the file against, `error` if none.
+%% The seed is a cast from this process, so this call is ordered after it.
+baseline_mtime(Path) ->
+    {ok, Mtimes} = beamtalk_workspace_meta:get_file_mtimes(),
+    maps:find(Path, Mtimes).
