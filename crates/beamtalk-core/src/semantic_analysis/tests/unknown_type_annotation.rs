@@ -77,3 +77,36 @@ fn expect_unresolved_class_suppresses_the_warning() {
     );
     assert!(d.is_empty(), "{d:?}");
 }
+
+/// A `uses:` with fewer type arguments than the protocol has parameters
+/// leaves the flattened copy naming the protocol's own (multi-letter)
+/// parameter. The copy is not checked, its original is, in the protocol's
+/// scope, so this is not an unknown type.
+#[test]
+fn short_uses_leaves_no_unknown_protocol_parameter() {
+    let d = unknown_types(
+        "Protocol define: Bag(Elem)\n  elements -> List(Elem)\n\n  \
+         firstOk -> Elem =>\n    self elements detect: [:x :: Elem | x notNil]\n\n\
+         Object subclass: Pool\n  uses: Bag\n\n  elements -> List(Integer) => #(1)\n",
+        true,
+    );
+    assert!(d.is_empty(), "{d:?}");
+}
+
+/// A typo in a provided method is reported once, at the protocol, not once
+/// per class that uses it.
+#[test]
+fn provided_method_typo_reported_once_for_many_users() {
+    let d = unknown_types(
+        "Protocol define: Bag(E)\n  elements -> List(E)\n\n  \
+         firstOk -> Strng =>\n    \"x\"\n\n\
+         Object subclass: PoolA\n  uses: Bag(Integer)\n\n  elements -> List(Integer) => #(1)\n\n\
+         Object subclass: PoolB\n  uses: Bag(Integer)\n\n  elements -> List(Integer) => #(1)\n",
+        true,
+    );
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(
+        d[0].message,
+        "unknown type `Strng` (did you mean `String`?)"
+    );
+}

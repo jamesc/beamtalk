@@ -21,6 +21,7 @@ use crate::ast_walker::{
 };
 use crate::semantic_analysis::ClassHierarchy;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
+use crate::semantic_analysis::class_hierarchy::ClassInfo;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::is_generic_type_param;
@@ -217,7 +218,8 @@ fn is_resolver_known_type_name(name: &str) -> bool {
 /// Every annotation position is walked: `type` alias bodies, superclass and
 /// `uses:` type arguments, state, method parameters and returns
 /// (instance, class-side, standalone and protocol-provided methods, and
-/// protocol signatures), block parameters and typed locals (`x :: T := …`)
+/// protocol signatures; a class's flattened copy of a provided method is
+/// skipped, its original checked), block parameters and typed locals (`x :: T := …`)
 /// anywhere in a body, and every nested position (`List(Nope)`,
 /// `Nope | Nil`, `Block(Nope, Integer)`, a generic base, `Nope class`).
 ///
@@ -273,7 +275,19 @@ pub(crate) fn check_unresolved_type_annotations(
         for default in class.state_default_exprs() {
             checker.check_expr(default);
         }
-        for method in class.methods.iter().chain(class.class_methods.iter()) {
+        // A copy trait expansion flattened in from a protocol (its `origin`)
+        // is skipped: the protocol's own provided method is checked below, in
+        // the protocol's file and scope. Checking the copy would report the
+        // protocol's typos once per user, at the protocol's spans (wrong
+        // offsets when it lives in another file), and a parameter a short
+        // `uses:` left unsubstituted would read as an unknown type.
+        let info = hierarchy.get_class(class.name.name.as_str());
+        for method in &class.methods {
+            if !is_flattened_provision(info, method) {
+                checker.check_method(method);
+            }
+        }
+        for method in &class.class_methods {
             checker.check_method(method);
         }
     }
@@ -298,16 +312,11 @@ pub(crate) fn check_unresolved_type_annotations(
                 checker.check_annotation(ann);
             }
         }
-    }
-    // Provided-method bodies no class carries a flattened copy of (a copy is
-    // already walked above, with its class's type parameters).
-    for (protocol, method) in module.unused_protocol_provided_methods_with_owner() {
-        checker.type_params = protocol
-            .type_params
-            .iter()
-            .map(|tp| tp.name.name.clone())
-            .collect();
-        checker.check_method(method);
+        // Every provided method, once, in the protocol's own scope: the
+        // class copies flattened from it are skipped above.
+        for method in &protocol.provided_methods {
+            checker.check_method(method);
+        }
     }
 
     for smd in &module.method_definitions {
@@ -318,6 +327,18 @@ pub(crate) fn check_unresolved_type_annotations(
             .unwrap_or_default();
         checker.check_method(&smd.method);
     }
+}
+
+/// Whether `method` in a class is a copy trait expansion flattened in from
+/// a protocol: the hierarchy stamps such a method's `origin` with the
+/// providing protocol (`trait_expansion::apply_origins`).
+fn is_flattened_provision(info: Option<&ClassInfo>, method: &MethodDefinition) -> bool {
+    let selector = method.selector.name();
+    info.is_some_and(|info| {
+        info.methods
+            .iter()
+            .any(|m| m.selector == selector && m.origin.is_some())
+    })
 }
 
 /// The state [`check_unresolved_type_annotations`] threads through its walk:
