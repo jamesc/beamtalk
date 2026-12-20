@@ -315,8 +315,14 @@ fn conforms_to(actual: &str, protocol: &str, registry: &ProtocolRegistry, cx: &J
 /// gradual (`Array` stands for any `Array(_)`) and so is an arity mismatch,
 /// except for a positional tuple, whose arity is its shape (BT-4220).
 ///
-/// A `Block`'s parameter slot that holds a shape is contravariant (ADR 0147):
-/// only the result is covariant.
+/// A `Block`'s parameter slots are contravariant (ADR 0147, BT-6545): a
+/// `Block(Object, Boolean)` is accepted where a `Block(Integer, Boolean)` is
+/// expected. Only the result (the last slot) is covariant. A parameter slot
+/// that holds a shape is judged contravariantly only (ADR 0147). Any other
+/// parameter slot also keeps accepting the narrower direction, as before: the
+/// stdlib declares loose handler slots (`on:do:` takes `Block(Object, Object)`,
+/// `to:by:do:` `Block(Number, Object)`) that idiomatic code passes narrower
+/// blocks to, and rejecting those would be a false positive.
 fn arguments_assignable(
     class: &str,
     actual_args: &[InferredType],
@@ -343,8 +349,10 @@ fn arguments_assignable(
         .zip(expected_args)
         .enumerate()
         .all(|(i, (a, e))| {
-            if class == "Block" && i < last && (a.contains_shape() || e.contains_shape()) {
+            if class == "Block" && i < last {
                 argument_slot_assignable(e, a, cx)
+                    || (!(a.contains_shape() || e.contains_shape())
+                        && argument_slot_assignable(a, e, cx))
             } else {
                 argument_slot_assignable(a, e, cx)
             }

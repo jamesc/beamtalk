@@ -1005,15 +1005,13 @@ mod tests {
 
         // Directly exercise the seeding step `analyse_file` performs
         // internally (`AliasRegistry::add_pre_loaded`, via `analyse_full`),
-        // rather than trying to observe the exclusion through a lint diagnostic: a `::
-        // Secret` annotation on its own produces no diagnostic either way —
-        // `check_unresolved_type_aliases` (structural_validators.rs) is
-        // deliberately scoped to near-miss *typos* of already-registered
-        // alias names, not general annotation-existence checking (per its
-        // own doc comment, "no general annotation-existence checker exists
-        // yet"), so an unregistered `Secret` is silently accepted in
-        // annotation position regardless of whether the wiring below is
-        // correct. This directly proves what actually matters: the
+        // rather than observing the exclusion through a lint diagnostic.
+        // An unregistered `Secret` annotation now draws `unknown type`
+        // (`check_unresolved_type_annotations`, BT-6523), but that warning
+        // only says the alias is missing, not that the seeding-boundary filter
+        // is what dropped it, so it could pass with the wiring below broken
+        // in some other way (e.g. never seeding at all). This directly proves
+        // what actually matters: the
         // `is_internal`/`package` data this test's earlier assertions
         // confirmed reaches `all_alias_infos` correctly is exactly what lets
         // `add_pre_loaded`'s own seeding-boundary filter (already unit-tested

@@ -1872,7 +1872,7 @@ impl TypeChecker {
     /// some class conforming to protocol `P`. Resolution order:
     ///
     /// 1. `P`'s `class` requirements, including those of protocols `P`
-    ///    extends ([`ProtocolInfo::all_class_requirements`]): arguments are
+    ///    extends ([`ProtocolInfo::find_class_requirement`]): arguments are
     ///    checked against the requirement's declared parameter types and the
     ///    result is its declared return type (`Self` is an instance of some
     ///    conformer, i.e. `P`; `Self class` is `P class`). A signature naming
@@ -1886,7 +1886,7 @@ impl TypeChecker {
     /// A selector found in none of these is reported as not understood, at
     /// the hint severity a `:: P` instance receiver uses.
     ///
-    /// [`ProtocolInfo::all_class_requirements`]: crate::semantic_analysis::protocol_registry::ProtocolInfo::all_class_requirements
+    /// [`ProtocolInfo::find_class_requirement`]: crate::semantic_analysis::protocol_registry::ProtocolInfo::find_class_requirement
     #[allow(clippy::too_many_arguments)]
     fn infer_protocol_meta_send(
         &mut self,

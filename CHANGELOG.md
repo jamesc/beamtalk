@@ -6,6 +6,10 @@
 
 - **`Float isNaN`, `Float isInfinite` and `Float infinity` are removed.** The BEAM has neither NaN nor infinity, so `isNaN` and `isInfinite` always answered `false` and `Float infinity` always raised. A call is now a does-not-understand error; delete it (`x isNaN` is always `false`, `x isInfinite` is always `false`). The language reference now says `Float` has no NaN or infinity (BT-6405).
 
+### Language
+
+- **A type annotation naming an unknown class now warns** (``unknown type `Strng` (did you mean `String`?)``), in every class, typed or not. A typo used to make the annotation an unknown type that the checker accepts everywhere, so the method was silently untyped. Every position is checked: parameters, returns, state, block parameters, typed locals, `type` alias bodies, superclass and `uses:` type arguments, and the parts of a composite type. Classes from other files of the package and from dependencies resolve. The warning is in the `unresolved_class` category: `@expect unresolved_class` silences it for a class that exists only at runtime, and it is not promoted by `--warnings-as-errors` (BT-6523).
+
 ### Standard Library
 
 - **`Queue` is a `Collection`.** It answers `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:`, `includes:` and `do:` front first, plus `asList` and `Queue withAll:`. `collect:`, `select:` and `reject:` answer a new `Queue` (BT-6407, #6670).

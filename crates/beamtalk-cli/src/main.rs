@@ -27,6 +27,11 @@ struct Cli {
     #[arg(short, long, action = ArgAction::Count, global = true)]
     verbose: u8,
 
+    /// Run as if started in this directory (like `git -C`); a leading `~` is
+    /// expanded. Applied before anything reads the current directory.
+    #[arg(short = 'C', value_name = "DIR")]
+    change_dir: Option<String>,
+
     /// Print the installation prefix (sysroot) and exit
     #[arg(long)]
     print_sysroot: bool,
@@ -680,6 +685,12 @@ fn run() -> Result<()> {
     }))?;
 
     let cli = Cli::parse();
+
+    // `-C <dir>` (ADR 0165): before anything reads the current directory,
+    // including the environment and paths resolved just below.
+    if let Some(dir) = &cli.change_dir {
+        beamtalk_env::change_dir(dir).map_err(|e| miette::miette!("{e}"))?;
+    }
 
     if cli.print_sysroot {
         println!("{}", compute_sysroot().display());
