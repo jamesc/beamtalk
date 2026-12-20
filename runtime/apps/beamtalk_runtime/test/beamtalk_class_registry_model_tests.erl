@@ -190,40 +190,6 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 %%% EUnit
 %%% ===========================================================================
 
-%% BT-6508: a command that meets a held harness lock waits in the lock's queue and is woken
-%% by the release, never in a sleep that outlasts it (`with_lock/2`).
-harness_lock_waiter_is_queued_test() ->
-    Stop = beamtalk_test_boot:registry(),
-    Name = 'BT0162RegLock',
-    Parent = self(),
-    Holder = spawn_link(fun() ->
-        locked(Name, [patch_write], fun() ->
-            Parent ! {held, self()},
-            receive
-                release -> ok
-            end
-        end)
-    end),
-    try
-        receive
-            {held, Holder} -> ok
-        end,
-        {Waiter, Ref} = spawn_monitor(fun() -> locked(Name, [patch_write], fun() -> ok end) end),
-        ok = beamtalk_test_wait:until(
-            fun() ->
-                lists:member(Waiter, beamtalk_fifo_lock:queue({?MODULE, patch_write, Name}))
-            end,
-            1000
-        ),
-        Holder ! release,
-        receive
-            {'DOWN', Ref, process, Waiter, Reason} -> ?assertEqual(normal, Reason)
-        end
-    after
-        Holder ! release,
-        Stop()
-    end.
-
 %% 100 sequential cases, each from its own seed (decision 4). `check/2` skips it, and
 %% says so, until `pull_request_enabled/0` is exported (stage 1, phase 3).
 sequential_test_() ->
@@ -1610,6 +1576,40 @@ locked(Name, Locks, Fun) ->
 with_lock(Key, Fun) ->
     {ok, Answer} = beamtalk_fifo_lock:with_lock(Key, infinity, Fun),
     Answer.
+
+%% BT-6508: a command that meets a held harness lock waits in the lock's queue and is woken
+%% by the release, never in a sleep that outlasts it (`with_lock/2`).
+harness_lock_waiter_is_queued_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    Name = 'BT0162RegLock',
+    Parent = self(),
+    Holder = spawn_link(fun() ->
+        locked(Name, [patch_write], fun() ->
+            Parent ! {held, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    try
+        receive
+            {held, Holder} -> ok
+        end,
+        {Waiter, Ref} = spawn_monitor(fun() -> locked(Name, [patch_write], fun() -> ok end) end),
+        ok = beamtalk_test_wait:until(
+            fun() ->
+                lists:member(Waiter, beamtalk_fifo_lock:queue({?MODULE, patch_write, Name}))
+            end,
+            1000
+        ),
+        Holder ! release,
+        receive
+            {'DOWN', Ref, process, Waiter, Reason} -> ?assertEqual(normal, Reason)
+        end
+    after
+        Holder ! release,
+        Stop()
+    end.
 
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).
