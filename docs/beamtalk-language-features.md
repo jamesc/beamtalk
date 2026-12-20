@@ -2922,7 +2922,7 @@ printAll: items :: Collection(Object) =>
   items do: [:each | Transcript show: each asString]
 ```
 
-A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …), whose return types flow through — `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable does not understand 'frobnicate'`).
+A protocol-typed value is still an object. A send to it resolves against the protocol's own selectors (required and provided) first, then against the methods every object answers (`printString`, `respondsTo:`, `class`, …). Either way the declared return type flows through and the arguments are checked against the declared parameter types: with `size -> Integer` required by `Sized`, `s size` on an `s :: Sized` infers `Integer`; `c between: a and: b` on a `Comparable` infers `Boolean` (`Self` is the protocol, and a generic protocol's type parameters come from the receiver's type arguments, so `xs elements` on an `Enumerable(Integer)` is a `List(Integer)`); `thing printString` infers `String`. Any other selector is a does-not-understand (`Printable does not understand 'frobnicate'`).
 
 ### Automatic Conformance
 

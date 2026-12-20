@@ -33,6 +33,11 @@ TestCase subclass: PersistentTermTest
       assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: [#(0)])
       equals: #(1, 4, 9, 16, 25)
 
+  // BT-6527: a String built by the block is stored and read back as a String.
+  testStringValueKeepsClass =>
+    PersistentTerm at: #ptTestBuild ifAbsentPut: ["ab"]
+    self assert: (PersistentTerm at: #ptTestBuild ifAbsentPut: ["cd"]) class equals: String
+
   testBlockNotRunOnHit =>
     PersistentTerm at: #ptTestHit ifAbsentPut: [1]
     self assert: (PersistentTerm at: #ptTestHit ifAbsentPut: [Error signal: "not run"]) equals: 1

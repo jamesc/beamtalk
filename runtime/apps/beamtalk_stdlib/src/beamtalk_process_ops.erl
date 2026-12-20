@@ -22,6 +22,7 @@ success or failure through an `ok`/`{error, _}` return.
 
 -export([send/2, makeRef/0, setLabel/1, labelOf/1]).
 -export([current/0, monitor/1, fork/1]).
+-export([dictPut/2, dictGet/1, dictErase/1]).
 -export([beamtalk_ffi_raw_results/0]).
 
 -doc """
@@ -32,6 +33,26 @@ Send `Msg` to `Pid` as a plain Erlang message (`erlang:send/2`). Answers
 send(Pid, Msg) when is_pid(Pid) ->
     _ = erlang:send(Pid, Msg),
     nil.
+
+-doc """
+`erlang:put/2` for `ProcessDictionary at:put:` (BT-6527). A Beamtalk-owned
+module receives its arguments untouched, so a `String` value is stored as the
+tagged `{beamtalk_string, Bin}` and reads back as a `String`, not a `Binary`.
+Answers the previous value, or `undefined`.
+""".
+-spec dictPut(term(), term()) -> term().
+dictPut(Key, Value) ->
+    erlang:put(Key, Value).
+
+-doc "`erlang:get/1` for `ProcessDictionary at:`; `undefined` when absent (BT-6527).".
+-spec dictGet(term()) -> term().
+dictGet(Key) ->
+    erlang:get(Key).
+
+-doc "`erlang:erase/1` for `ProcessDictionary erase:`; the old value or `undefined` (BT-6527).".
+-spec dictErase(term()) -> term().
+dictErase(Key) ->
+    erlang:erase(Key).
 
 -doc "A fresh unique reference (`erlang:make_ref/0`).".
 -spec makeRef() -> reference().

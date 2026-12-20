@@ -63,3 +63,40 @@ TestCase subclass: ProcessDictionaryTest
     written := (Parallel all: #([ProcessDictionary at: #pdTestB put: 2])) first
     self assert: written value equals: nil
     self assert: (ProcessDictionary at: #pdTestB) equals: nil
+
+  // BT-6527: a stored String reads back as the same String, not a bare Binary.
+  testStringRoundTripsAsString =>
+    ProcessDictionary at: #pdTestA put: "ab"
+    p :: Dynamic := ProcessDictionary at: #pdTestA
+    self assert: p class equals: String
+    self assert: (p =:= "ab")
+    self assert: p ++ "c" equals: "abc"
+
+  testStringReadsBackThroughAtIfAbsent =>
+    ProcessDictionary at: #pdTestA put: "ab"
+    p := ProcessDictionary at: #pdTestA ifAbsent: [nil]
+    self assert: p class equals: String
+    self assert: p equals: "ab"
+
+  testStringReadsBackThroughErase =>
+    ProcessDictionary at: #pdTestA put: "ab"
+    p := ProcessDictionary erase: #pdTestA
+    self assert: p class equals: String
+    self assert: p equals: "ab"
+
+  testStringAnsweredAsPreviousValue =>
+    ProcessDictionary at: #pdTestA put: "ab"
+    p := ProcessDictionary at: #pdTestA put: "cd"
+    self assert: p class equals: String
+    self assert: p equals: "ab"
+
+  testStringNestedInListKeepsTag =>
+    ProcessDictionary at: #pdTestA put: #("ab", "cd")
+    p :: Dynamic := ProcessDictionary at: #pdTestA
+    self assert: p first class equals: String
+    self assert: p equals: #("ab", "cd")
+
+  testBinaryStaysBinary =>
+    ProcessDictionary at: #pdTestA put: (Binary fromBytes: #(104, 105))
+    p :: Dynamic := ProcessDictionary at: #pdTestA
+    self assert: p class equals: Binary
