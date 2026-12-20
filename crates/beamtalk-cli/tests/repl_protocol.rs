@@ -2356,6 +2356,43 @@ fn e2e_built_project_source_path_survives_reload_and_sync() {
     source_file(&mut client);
 }
 
+/// BT-6524: a source file that declares only `type` aliases (no class or
+/// protocol) is accepted by `beamtalk build`, so `load-project` must accept
+/// it too, and the other loaded files must resolve its aliases.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_load_project_accepts_alias_only_file() {
+    let manager = ProcessManager::start();
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let project = workspace_root().join("tests/repl-protocol/fixtures/alias_only_project");
+    let response = client
+        .send_op(&RequestBuilder::load_project(
+            &project.to_string_lossy(),
+            false,
+        ))
+        .expect("load-project failed");
+    assert!(
+        !response.is_error() && response.errors.is_empty(),
+        "alias-only file rejected: {:?}",
+        response.errors
+    );
+    assert!(
+        response
+            .classes
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&"AliasUser".to_string()),
+        "the sibling class loads: {:?}",
+        response.classes
+    );
+    assert_eq!(
+        client.eval("AliasUser new echo: 3").expect("echo"),
+        "3",
+        "the class that uses the aliases loads and runs"
+    );
+}
+
 /// BT-4940: a path dependency's beams live under the consumer's
 /// `_build/deps/<name>/ebin` (outside any package) and embed a path relative
 /// to the dependency's own root. `sourceFile` must name the dependency's
