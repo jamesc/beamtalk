@@ -1298,6 +1298,121 @@ held_reads_during_an_in_flight_rename_test_() ->
         end
     end).
 
+%% BT-6533: a hierarchy walk resolves each ancestor by name and follows a rename of it. The
+%% ancestor here is the superclass `E` of the read class `C`, renamed to `D` in place. The
+%% renaming class is parked inside its rename (in `record_class_pid/2`): it has unregistered
+%% `E` and its row is still under `E`. Every walking read of `C` then answers as before the
+%% rename, and once the rename has finished it answers the same chain under `D` (`C`'s row
+%% still names `E`, so the walk follows the rename record). Before the fix the walk read `E`
+%% by its registered name, found no class there (during the rename and after it) and ended
+%% at `C`: no inherited fields, selectors or superclasses.
+walks_follow_a_rename_of_an_ancestor_test_() ->
+    down_case(fun() ->
+        {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegE', #{
+            superclass => none,
+            fields => [z],
+            instance_methods => #{gamma => #{arity => 0}},
+            class_methods => #{make => #{block => fun(_ClassSelf) -> made end, arity => 1}}
+        }),
+        {ok, _} = beamtalk_class_builder:start_or_update('BT0162RegC', #{
+            superclass => 'BT0162RegE',
+            fields => [x, y],
+            instance_methods => #{alpha => #{arity => 0}}
+        }),
+        Held = resolve('BT0162RegC'),
+        ?assertNotEqual(undefined, Held),
+        Meta = beamtalk_class_object:new_meta('BT0162RegC', beamtalk_class_object:pid(Held)),
+        Before = ancestor_walks(Held, Meta),
+        ?assertEqual(ancestor_walks_answer('BT0162RegE'), Before),
+        Test = self(),
+        ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
+        During =
+            try
+                ok = meck:expect(beamtalk_class_registry, record_class_pid, fun(Pid, Name) ->
+                    case Name of
+                        'BT0162RegD' ->
+                            Test ! {parked, self()},
+                            receive
+                                release -> ok
+                            after 5000 -> erlang:error(not_released)
+                            end;
+                        _ ->
+                            ok
+                    end,
+                    meck:passthrough([Pid, Name])
+                end),
+                Renamer = spawn_link(fun() ->
+                    Test ! {renamed, beamtalk_object_class:rename('BT0162RegE', 'BT0162RegD')}
+                end),
+                Parked =
+                    receive
+                        {parked, Class} -> Class
+                    after 5000 -> erlang:error(rename_not_parked)
+                    end,
+                Answers = ancestor_walks(Held, Meta),
+                Parked ! release,
+                receive
+                    {renamed, Renamed} -> ?assertMatch({ok, _}, Renamed)
+                after 5000 -> erlang:error({rename_not_finished, Renamer})
+                end,
+                Answers
+            after
+                meck:unload(beamtalk_class_registry)
+            end,
+        ?assertEqual(Before, During),
+        ?assertEqual(ancestor_walks_answer('BT0162RegD'), ancestor_walks(Held, Meta)),
+        %% A walk from a name its caller gives answers for the class that holds that name, and
+        %% no class holds `E` now: only an ancestor named in a row is followed (the registry
+        %% model's `responds`, from the soak, seed `7,8,9`, case 760).
+        ?assertEqual(
+            {false, true},
+            {
+                beamtalk_behaviour_intrinsics:classCanUnderstandFromName('BT0162RegE', gamma),
+                beamtalk_behaviour_intrinsics:classCanUnderstandFromName('BT0162RegD', gamma)
+            }
+        )
+    end).
+
+%% The walking reads of `walks_follow_a_rename_of_an_ancestor_test_/0`, each through the held
+%% class object of `C` (or its metaclass object), and `respondsTo:`'s walk by name.
+ancestor_walks(Held, Meta) ->
+    [
+        {Title, held_read(Read)}
+     || {Title, Read} <- [
+            {"allFieldNames", fun() -> beamtalk_behaviour_intrinsics:classAllFieldNames(Held) end},
+            {"allFieldKinds", fun() -> beamtalk_behaviour_intrinsics:classAllFieldKinds(Held) end},
+            {"allMethods", fun() ->
+                lists:usort(beamtalk_behaviour_intrinsics:classMethods(Held))
+            end},
+            {"metaclass allMethods", fun() ->
+                lists:usort(beamtalk_behaviour_intrinsics:metaclassClassMethods(Meta))
+            end},
+            {"allSuperclasses", fun() ->
+                class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Held))
+            end},
+            {"metaclass allSuperclasses", fun() ->
+                lists:sublist(
+                    class_names(beamtalk_behaviour_intrinsics:classAllSuperclasses(Meta)), 1
+                )
+            end},
+            {"respondsTo: an inherited selector", fun() ->
+                beamtalk_behaviour_intrinsics:classCanUnderstandFromName('BT0162RegC', gamma)
+            end}
+        ]
+    ].
+
+%% What `ancestor_walks/2` answers when the superclass of `C` is named `Super`.
+ancestor_walks_answer(Super) ->
+    [
+        {"allFieldNames", {ok, [z, x, y]}},
+        {"allFieldKinds", {ok, #{x => eager, y => eager, z => eager}}},
+        {"allMethods", {ok, [alpha, gamma]}},
+        {"metaclass allMethods", {ok, [make]}},
+        {"allSuperclasses", {ok, [Super]}},
+        {"metaclass allSuperclasses", {ok, [Super]}},
+        {"respondsTo: an inherited selector", {ok, true}}
+    ].
+
 %% The class names of class and metaclass objects, in order.
 class_names(Objs) -> [element(2, Obj) || Obj <- Objs].
 
@@ -1954,7 +2069,7 @@ current_name(C, Rn, Name, Held, Left) ->
 
 %% The selectors a read of `N` and its ancestors can see, as `Sel`'s answer (BT-6437): the
 %% walk goes from `N` up the superclass edges and stops at the first class that is not
-%% there (`walk_step/4` ends the walk with what it has).
+%% there (`walk_step/5` ends the walk with what it has).
 understands(C, N, Sel) ->
     case C of
         #{N := down} ->
