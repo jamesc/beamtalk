@@ -52,11 +52,15 @@ impl TypeChecker {
     ///
     /// A handler whose parameter type is unrelated to that type (neither a
     /// superclass nor a subclass of it) can never receive the exception, so
-    /// it is warned about. This is the one `Block` slot checked this tightly:
-    /// other `Block` parameter slots accept both directions (BT-6545).
+    /// it is warned about, but only when the receiver is a `Block`: a user
+    /// class may define its own `on:do:` (an event or subscription API) whose
+    /// handler has nothing to do with exceptions. This is the one `Block` slot
+    /// checked this tightly: other `Block` parameter slots accept both
+    /// directions (BT-6545).
     pub(in crate::semantic_analysis::type_checker) fn infer_args_for_on_do(
         &mut self,
         arguments: &[Expression],
+        receiver_ty: &InferredType,
         hierarchy: &ClassHierarchy,
         env: &mut TypeEnv,
         in_abstract_method: bool,
@@ -108,8 +112,10 @@ impl TypeChecker {
                 self.infer_expr(handler_arg, hierarchy, env, in_abstract_method)
             };
 
-        let expected = exception_ty.unwrap_or_else(|| InferredType::known("Exception"));
-        self.check_on_do_handler_param(handler_arg, &handler_ty, &expected, hierarchy);
+        if matches!(receiver_ty, InferredType::Known { class_name, .. } if class_name == "Block") {
+            let expected = exception_ty.unwrap_or_else(|| InferredType::known("Exception"));
+            self.check_on_do_handler_param(handler_arg, &handler_ty, &expected, hierarchy);
+        }
 
         vec![ex_class_ty, handler_ty]
     }

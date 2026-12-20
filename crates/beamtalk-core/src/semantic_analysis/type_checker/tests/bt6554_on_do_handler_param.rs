@@ -131,3 +131,15 @@ fn other_block_slots_stay_lenient() {
     let msgs = messages("  run: xs :: List(Integer) -> Object =>\n    xs do: [:i :: Integer | i]");
     assert!(msgs.is_empty(), "{msgs:#?}");
 }
+
+#[test]
+fn a_user_class_on_do_is_not_checked_as_an_exception_handler() {
+    // An event API's own `on:do:` takes handlers unrelated to exceptions.
+    let source = "Object subclass: ClickEvent\n  x -> Integer => 0\n\nObject subclass: Bus\n  on: topic :: Object do: handler :: Block(Object, Object) -> Nil => nil\n\ntyped Object subclass: Demo\n  run: bus :: Bus -> Object =>\n    bus on: #click do: [:evt :: ClickEvent | evt x].\n    bus on: TypeError do: [:evt :: ClickEvent | evt x]\n";
+    let warns: Vec<String> = diags(source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .filter(|m| m.contains("handler parameter type"))
+        .collect();
+    assert!(warns.is_empty(), "{warns:#?}");
+}

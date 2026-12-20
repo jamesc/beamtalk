@@ -623,7 +623,7 @@ impl TypeChecker {
             // Exception handler block parameter inference.
             // `[...] on: SomeException do: [:e | ...]` — infer `e` as `SomeException`
             // when the first argument is a class reference.
-            self.infer_args_for_on_do(arguments, hierarchy, env, in_abstract_method)
+            self.infer_args_for_on_do(arguments, receiver_ty, hierarchy, env, in_abstract_method)
         } else if matches!(
             selector.well_known(),
             Some(
