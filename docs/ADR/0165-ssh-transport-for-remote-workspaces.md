@@ -1,7 +1,7 @@
 # ADR 0165: SSH Transport for Remote Workspaces
 
 ## Status
-Proposed (2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Behaviours marked *(to confirm in phase 0)* are expected but not yet observed.
+Accepted (2026-12-20). A first `/review-adr` (a factual and an adversarial review) changed the decision from a local-client bridge to running the tools on the workspace's host; the bridge is recorded under Future Work. Behaviours marked *(to confirm in phase 0)* are expected but not yet observed.
 
 ## Context
 
