@@ -492,7 +492,8 @@ finish_removal(Name) ->
 
 %% Is `Sender` parked in `beamtalk_class_removal:await/2`?
 waiting_for_removal({Sender, _Ref}) ->
-    %% White-box: the wait is a `receive` in `wait_for_mark/4`.
+    %% White-box: the wait is a `receive` in `wait_for_mark/4`. A rename wait parks there
+    %% too; these tests park only removals, so the match does not tell the two apart.
     case process_info(Sender, current_function) of
         {current_function, {beamtalk_class_removal, wait_for_mark, 4}} -> true;
         _ -> false
