@@ -393,7 +393,8 @@ all_protocol_source_paths() ->
 
 -doc """
 Store the mtime for a loaded .bt file.
-Called after each successful file load during load-project.
+Called after each successful file load during load-project, and by the
+bootstrap for each source whose activated `.beam` was built from it.
 """.
 -spec set_file_mtime(string(), calendar:datetime()) -> ok.
 set_file_mtime(FilePath, Mtime) when is_list(FilePath) ->

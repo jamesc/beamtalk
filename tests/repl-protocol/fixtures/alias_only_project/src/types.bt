@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A file that declares only type aliases and no class or protocol.
+type Thing = Integer | String
+type Pair = Tuple(Thing, Thing)

@@ -3548,6 +3548,8 @@ type Kind =
 
 **Transparent, not nominal.** `RestartStrategy` and `#temporary | #transient | #permanent` are the same type — a reference to the alias expands to its right-hand-side annotation everywhere type annotations are resolved: parameter types, return types, typed locals, both sides of `|`/`\`/`&`, [narrowing](#control-flow-narrowing), and `match:`/`matchExhaustive:` exhaustiveness. Two aliases with the same expansion are interchangeable, and there is no runtime tag distinguishing them — a `RestartStrategy` value *is* the atom `temporary`, exactly the value a hand-written union annotation would carry. A `type` declaration is erased entirely at compile time: no BEAM module, no runtime object, no live process.
 
+**A file may declare only aliases.** A source file with `type` declarations and no class or protocol is valid. `beamtalk build`, `check`, `test`, the REPL package load (`:sync`, `Workspace load:`) and MCP `load_project` all accept it, and the other files of the package resolve its aliases. Stdlib keeps each alias beside the one class it belongs to, but nothing requires that.
+
 ```beamtalk
 type Direction = #north | #south | #east | #west
 
