@@ -2025,9 +2025,9 @@ present_selectors(Kind, ClassName, Gen) ->
 %% the removal's, not a class with no methods, so it never answers `[]` for a class that
 %% had methods. So the rule holds for a non-empty row; an empty side (often the class side)
 %% answers gone from the mark, and a read of the other side can still answer the class until
-%% the row goes (BT-6517). A removal that raised after its mark and unmarked counts as finished for a
-%% read that began before the mark (`removed_since/2`), so that read can answer gone for a
-%% class that was never removed (BT-6518).
+%% the row goes (BT-6517). A removal that raised after its mark and unmarked counts as
+%% finished for a read that began before the mark (`removed_since/2`), so that read can
+%% answer gone for a class that was never removed (BT-6518).
 -spec present_or_gone(atom(), non_neg_integer(), {ok, [atom()]} | not_found) ->
     {ok, [atom()]} | gone.
 present_or_gone(_ClassName, _Gen, not_found) ->
