@@ -143,3 +143,15 @@ fn a_user_class_on_do_is_not_checked_as_an_exception_handler() {
         .collect();
     assert!(warns.is_empty(), "{warns:#?}");
 }
+
+#[test]
+fn a_user_class_on_do_keeps_its_declared_handler_type() {
+    // The exception-class push-down is for `Block>>on:do:` only: `evt` takes
+    // `Bus>>on:do:`'s declared `Payload`, not `ClickEvent`.
+    let source = "Object subclass: ClickEvent\n  x -> Integer => 0\n\nObject subclass: Payload\n  payload -> Integer => 0\n\nObject subclass: Bus\n  on: topic :: Object do: handler :: Block(Payload, Object) -> Nil => nil\n\ntyped Object subclass: Demo\n  run: bus :: Bus -> Object =>\n    bus on: ClickEvent do: [:evt | evt payload]\n";
+    let msgs: Vec<String> = diags(source)
+        .iter()
+        .map(|d| d.message.to_string())
+        .collect();
+    assert!(!msgs.iter().any(|m| m.contains("payload")), "{msgs:#?}");
+}
