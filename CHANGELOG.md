@@ -14,6 +14,7 @@
 - **`Stream count:`, `noneSatisfy:` and `isEmpty`** match the collection selectors. `isEmpty` looks at one element and keeps it, so a later `do:`, `take:` or `asList` still sees it, including on a file's line stream (BT-6405).
 - **Parameter names are aligned** across the collection classes: `detect:ifNone:` takes `block` and `noneBlock`, `includes:` takes `element` (`List`, `Stream` and `Dictionary` used `default`, `predicate`, `item` and `value`). Names only; no behaviour change (BT-6405).
 - **`List indexOf:` and `Array indexOf:` share one Erlang implementation** (`beamtalk_list:indexOf/2`); the List one is about 1.8x faster (BT-6405).
+- **Property testing: `Arbitrary` and `TestCase forAll:check:` (ADR 0163, BT-6451, BT-6452, BT-6500).** `Arbitrary` is one sealed stdlib class holding the constructors (`integer`, `integerFrom:to:`, `listOf:`, `oneOf:`, `frequency:`, `tuple:`, …) and the combinators `map:`, `bind:`, `filter:` and `sample:seed:`. `TestCase` gains `forAll:check:`, `forAll:and:check:`, `forAll:check:ensure:` and `assume:`; a failing case is shrunk and reported with a replay token. `class propertyCases` and `class propertyCaseLimits` set the case count and per-case limit. See the language reference, "Property tests".
 
 - **`String ,` removed.** `String` declared a `,` method that no expression could call (`,` is not a binary operator; use `++`). The declaration is gone (BT-6401).
 - **`Queue printString` shows the elements in queue order,** `Queue(1, 2, 3)`, like List, Set and Bag, instead of the Erlang representation (BT-6401).
@@ -23,12 +24,21 @@
 ### Tooling
 
 - **MCP `save_method` and `try_method` take an optional `side` (`instance` or `class`),** and `compile:source:` / `tryCompile:source:` sent to a metaclass (`Counter class compile: #sel source: "..."`) install a class-side method (BT-5165, #6676).
+- **Property options on every test surface (ADR 0163, BT-6453, BT-6454).** `beamtalk test` takes `--property-seed N|random`, `--property-cases N`, `--property-replay TOKEN` and `--property-timeout-cap S` (variables `BEAMTALK_PROPERTY_SEED`, `BEAMTALK_PROPERTY_CASES`). The `test` operation and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`, and `TestCase class run:replay:` replays a token from Beamtalk. `--format json` carries `property_seed` and, for a failing property, a `property` object with its `token`. A property test's deadline is extended while it makes progress, and a timeout names the case reached.
+- **Nightly property soak (BT-6456).** A scheduled CI job runs the property tests with a random seed and a large case count (`just test-properties-soak`; see `docs/development/testing-strategy.md`).
 
 ### Runtime
 
 - **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.
 - **Fix: removing a class no longer races a restart or a crash.** `removeFromSystem` tolerates a class that dies between unwatch and stop (BT-6420, #6684); a lazy class recovery no longer revives a class removed while it restarted (BT-6427, #6688, #6689); `update_class/2` recovers a crashed class instead of exiting (BT-6419, #6683).
 - **Fix: a direct FFI call reports the caller's source line in a stack trace (BT-6410, #6672).** An error raised under an inline Erlang call that package builds compile to the direct form (or its run-time guard fallback) left the method's frame without a line; the frame now carries the line of the send.
+- **Fix: class registry races (ADR 0162; BT-6444, BT-6466, BT-6467, BT-6472, BT-6484, BT-6485, BT-6486, BT-6490, BT-6492, BT-6493, BT-6499, BT-6501).** A send, read, reload, rename or removal that overlaps a kill, restart, rename or another removal now answers as if it ran wholly before or after it:
+  - A class send that meets a kill retries once on the restarted class; one that meets a removal raises `class_not_found`. A send that cannot reach a class that still exists raises `class_unavailable` with the reason in its details (BT-6472, BT-6495).
+  - A lookup during a restart answers the class, never `undefined`; a reader does not see a class's first start until it returns (BT-6467, BT-6484).
+  - A reload waits for an in-flight removal and then defines; `removeFromSystem` waits for a lazy restart in flight and closes three teardown windows (double `ClassRemoved`, define during teardown) (BT-6444, BT-6485, BT-6493).
+  - A class whose restart limit is spent (*down*) raises the restart-limit error from every read or send that reaches it, including a send up the chain; defining it again revives it with a fresh budget (BT-6471, BT-6490).
+  - Two renames in flight no longer move each other's records, and `update_class` of a class being renamed waits for the rename (BT-6486, BT-6492, BT-6501).
+- **A class object held across `renameTo:` follows the rename (BT-6479).** Reads and edits through the held object resolve to the class's current name instead of going stale; if the old name was taken by another class, that class wins; if nothing holds either name, reads answer empty and edits raise `class_not_found`. See the language reference. The known cost of a send retried after a kill is in `docs/known-limitations.md` ("A Class Killed Mid-Send").
 
 ## 0.9.0 — 2026-12-17
 
