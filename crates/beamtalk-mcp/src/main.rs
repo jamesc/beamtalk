@@ -113,11 +113,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // `-C <dir>` (ADR 0165): before the project-marker check below, path
     // confinement and `--start`, so the home-directory refusal and the
     // confinement apply to the new directory.
-    if let Some(dir) = &args.change_dir {
-        if let Err(e) = beamtalk_env::change_dir(dir) {
-            eprintln!("Error: {e}");
-            std::process::exit(1);
-        }
+    if let Some(Err(e)) = args.change_dir.as_deref().map(beamtalk_env::change_dir) {
+        eprintln!("Error: {e}");
+        std::process::exit(1);
     }
 
     // BT-5893: decide what the file tools are confined to *before* anything
@@ -836,6 +834,7 @@ mod tests {
     async fn resolve_port_and_cookie_with_explicit_port_reflects_ambient_cookie() {
         let args = Args {
             verbose: 0,
+            change_dir: None,
             port: Some(9999),
             workspace_id: None,
             start: false,
