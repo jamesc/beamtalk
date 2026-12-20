@@ -355,11 +355,14 @@ real_time_test_() ->
         end,
         fun ?REG:teardown/1, [
             fun stale_read_passes_plain_proper_and_fails_real_time/0,
+            fun equal_timestamps_keep_the_order/0,
             fun fresh_read_passes_both/0,
             fun real_time_search_on_hand_made_histories/0,
             fun real_time_is_opt_in/0,
             fun concurrent_only_while_a_parallel_run_is_judged/0,
-            fun soak_parallel_failure_saves_timestamps/0
+            fun soak_parallel_failure_saves_timestamps/0,
+            fun soak_parallel_raise_is_reported_with_its_case_and_history/0,
+            fun run_parallel_branch_raise_keeps_the_histories/0
         ]}.
 
 %% A sequential case is judged exactly: `concurrent/0` is true only while a parallel run is
@@ -385,10 +388,35 @@ stale_read_passes_plain_proper_and_fails_real_time() ->
     {Timed, #{timing := Timing}} =
         beamtalk_test_model:run_parallel(?REG, Case, #{real_time => true}),
     ?assertEqual(no_real_time_order, Timed),
-    %% The write returned before the read was called: that order is in the record.
+    %% The write returned before the read was called: the stamps may tie on a coarse clock
+    %% (Windows), so they can only be ordered `=<`; the strict order is the sequence number.
     {1, 1, _, WriteReturn} = lists:keyfind(1, 1, Timing),
     {3, 2, ReadCall, _} = lists:keyfind(3, 1, Timing),
-    ?assert(WriteReturn < ReadCall).
+    ?assert(WriteReturn =< ReadCall).
+
+%% A coarse clock (Windows) gives the write's return and the read's call the same
+%% nanosecond stamp. The order is in the sequence numbers, so the stale read is still
+%% rejected, and the same history with overlapping sequence numbers stays linearizable
+%% (BT-6504).
+equal_timestamps_keep_the_order() ->
+    W = {set, {var, 1}, {call, ?REG, write, [1]}},
+    A = {set, {var, 2}, {call, ?REG, await, [1]}},
+    R = {set, {var, 3}, {call, ?REG, read, []}},
+    Same = 1000,
+    History = fun(ReadCallSeq) ->
+        [
+            [{W, ok, Same, Same, 1, 2}],
+            [{A, ok, Same, Same, 3, 4}, {R, 0, Same, Same, ReadCallSeq, 7}]
+        ]
+    end,
+    {After, _} = beamtalk_test_model:judge(?REG, 0, [], History(5)),
+    ?assertEqual(no_real_time_order, After),
+    %% The read was called before the write returned: the stale 0 is a valid order.
+    {Overlap, _} = beamtalk_test_model:judge(?REG, 0, [], [
+        [{W, ok, Same, Same, 1, 6}],
+        [{A, ok, Same, Same, 3, 4}, {R, 0, Same, Same, 5, 7}]
+    ]),
+    ?assertEqual(ok, Overlap).
 
 fresh_read_passes_both() ->
     Case = stale_then_write_case(),
@@ -430,6 +458,42 @@ soak_parallel_failure_saves_timestamps() ->
             {ok, Terms} = file:consult(File),
             ?assertMatch([_ | _], proplists:get_value(real_time, Terms)),
             ?assertNotEqual(nomatch, string:find(Text, "real-time order"))
+        after
+            _ = file:delete(File)
+        end
+    end).
+
+%% A branch that raises is a failing run with its histories so far, not an exception (BT-6511).
+run_parallel_branch_raise_keeps_the_histories() ->
+    ?REG:set_stale(raise_in_branch),
+    W = {set, {var, 1}, {call, ?REG, write, [2]}},
+    R = {set, {var, 2}, {call, ?REG, read, []}},
+    {Result, #{history := {[], [Done, Other]}}} =
+        beamtalk_test_model:run_parallel(?REG, {[], [[W, R], [W]]}, #{real_time => true}),
+    ?assertMatch({raised, error, read_boom, [_ | _]}, Result),
+    ?assertEqual([{W, ok}], Done -- [{R, ok}]),
+    ?assert(length(Other) =< 1).
+
+%% A parallel soak case that raises is reported at its own case, with the exception and the
+%% history of the branches, and saves its counterexample like any failure (BT-6511).
+soak_parallel_raise_is_reported_with_its_case_and_history() ->
+    with_env([{"BT_MODEL_CASES", "200"}, {"BT_MODEL_SEED", "15,16,17"}], fun() ->
+        {setup, _, _, [_, {_, {timeout, _, Parallel}}]} =
+            beamtalk_test_model:soak(?REG, fun() -> ok end, fun(_) -> ok end),
+        File = beamtalk_test_model:failure_file(?REG, parallel, "15"),
+        try
+            ?REG:setup(),
+            ?REG:set_stale(raise_in_branch),
+            {error, {model_failure, ?REG, parallel, Info}, Text} = capture_error(Parallel),
+            ?assertEqual(File, maps:get(file, Info)),
+            ?assert(maps:get(case_index, Info) >= 1),
+            ?assertNotEqual(nomatch, string:find(Text, "model property FAILED at case ")),
+            ?assertEqual(nomatch, string:find(Text, "at case 0 ")),
+            ?assertNotEqual(nomatch, string:find(Text, "{raised,error,read_boom,")),
+            ?assertNotEqual(nomatch, string:find(Text, "end of its history")),
+            ?assertNotEqual(nomatch, string:find(Text, "counterexample:")),
+            {ok, Terms} = file:consult(File),
+            ?assertMatch({_, [_ | _]}, proplists:get_value(commands, Terms))
         after
             _ = file:delete(File)
         end

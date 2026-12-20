@@ -13,7 +13,8 @@ real-time check in `beamtalk_test_model` (BT-6436).
 returns `0`, the register's first value, whatever was written: a read that returns a
 value overwritten before the read began. With `set_stale(branches_only)` it does so
 only in a parallel branch of a real-time run (`beamtalk_test_model:concurrent/0`), not
-in the prefix, which runs before the branches start.
+in the prefix, which runs before the branches start. With `set_stale(raise_in_branch)`
+`read/0` raises `read_boom` in a parallel branch instead (BT-6511).
 
 `await/1` blocks until the parallel command that bound `{var, N}` has returned. A plain
 PropEr run has no timing, so there it returns at once.
@@ -58,6 +59,19 @@ write(V) ->
     ok = atomics:put(cell(), 1, V).
 
 read() ->
+    case persistent_term:get(?STALE_KEY, false) of
+        raise_in_branch -> raise_in_branch();
+        _ -> read_value()
+    end.
+
+%% `set_stale(raise_in_branch)`: `read` raises in a parallel branch (BT-6511).
+raise_in_branch() ->
+    case beamtalk_test_model:concurrent() of
+        true -> error(read_boom);
+        false -> atomics:get(cell(), 1)
+    end.
+
+read_value() ->
     case stale() of
         true -> 0;
         false -> atomics:get(cell(), 1)

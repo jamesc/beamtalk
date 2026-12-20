@@ -190,6 +190,32 @@ contract change: it must fail `held_object_follows_name_test_/0` and the postcon
 %%% EUnit
 %%% ===========================================================================
 
+%% BT-6508 (seed `101,102,103`, case 787; ADR 0162 decision 6, a fixture bug): nothing in
+%% a test node created the removal marks (`beamtalk_class_removal`) the way
+%% `beamtalk_runtime_app` does, so the first process that marked a class owned them. In a
+%% parallel case that was a branch running `remove`, and when it exited every removal
+%% generation went back to 0. A restart of a backed class that had read the old generation
+%% then saw a removal (`changed_since/2`) and stopped the class it had started: a class
+%% defined and then killed was gone. `beamtalk_test_boot:registry/0` now gives the marks an
+%% owner that outlives the test. First in the module, so that in a fresh node no other test
+%% has made the marks yet.
+removal_marks_outlive_the_first_remover_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    try
+        Name = 'BT0162RegMarks',
+        Before = beamtalk_class_removal:generation(Name),
+        {Remover, Ref} = spawn_monitor(fun() ->
+            ok = beamtalk_class_removal:mark(Name),
+            ok = beamtalk_class_removal:unmark(Name)
+        end),
+        receive
+            {'DOWN', Ref, process, Remover, normal} -> ok
+        end,
+        ?assertEqual(Before + 1, beamtalk_class_removal:generation(Name))
+    after
+        Stop()
+    end.
+
 %% 100 sequential cases, each from its own seed (decision 4). `check/2` skips it, and
 %% says so, until `pull_request_enabled/0` is exported (stage 1, phase 3).
 sequential_test_() ->
@@ -450,7 +476,10 @@ send_waits_for_a_removal_in_flight() ->
     end,
     ok = remove(Name).
 
-%% The removal's teardown of a class whose process is dead, run under its mark.
+%% The removal's teardown of a class whose process is dead, run under its mark. Unlike the
+%% real removal, which tears down silently (`remove_dead_class_registration/3` with `silent`)
+%% and announces only after the module is unloaded, this announces `ClassRemoved` at once
+%% (`remove_dead_class_registration/2`); no test here reads the announcement.
 finish_removal(Name) ->
     case
         beamtalk_object_class_teardown:remove_dead_class_registration(
@@ -463,9 +492,9 @@ finish_removal(Name) ->
 
 %% Is `Sender` parked in `beamtalk_class_removal:await/2`?
 waiting_for_removal({Sender, _Ref}) ->
-    %% White-box: the wait is a `receive` in `wait_for_removal/3`.
+    %% White-box: the wait is a `receive` in `wait_for_mark/4`.
     case process_info(Sender, current_function) of
-        {current_function, {beamtalk_class_removal, wait_for_removal, 3}} -> true;
+        {current_function, {beamtalk_class_removal, wait_for_mark, 4}} -> true;
         _ -> false
     end.
 
@@ -1543,9 +1572,7 @@ excluding(Name, Locks, Fun) ->
 %% kills a class in `init/1`. A name that no command holds is entered at once.
 shared(Name, Fun) ->
     Count = gate_count(Name),
-    ok = global:trans({{?MODULE, gate, Name}, self()}, fun() -> counters:add(Count, 1, 1) end, [
-        node()
-    ]),
+    ok = with_lock({?MODULE, gate, Name}, fun() -> counters:add(Count, 1, 1) end),
     try
         Fun()
     after
@@ -1554,14 +1581,10 @@ shared(Name, Fun) ->
 
 exclusive(Name, Fun) ->
     Count = gate_count(Name),
-    global:trans(
-        {{?MODULE, gate, Name}, self()},
-        fun() ->
-            ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
-            Fun()
-        end,
-        [node()]
-    ).
+    with_lock({?MODULE, gate, Name}, fun() ->
+        ok = beamtalk_test_wait:until(fun() -> counters:get(Count, 1) =:= 0 end),
+        Fun()
+    end).
 
 gate_count(Name) ->
     persistent_term:get({?MODULE, gate_count, Name}).
@@ -1570,12 +1593,56 @@ locked(Name, Locks, Fun) ->
     Ordered = [L || L <- ?LOCK_ORDER, lists:member(L, Locks)],
     Locked = lists:foldr(
         fun(Lock, Inner) ->
-            fun() -> global:trans({{?MODULE, Lock, Name}, self()}, Inner, [node()]) end
+            fun() -> with_lock({?MODULE, Lock, Name}, Inner) end
         end,
         Fun,
         Ordered
     ),
     Locked().
+
+%% BT-6508: the harness's own locks wake a waiter when they are released. `global:trans/3`
+%% retried a held lock after a random sleep that doubles up to 8 s, so a command that met a
+%% held lock (a `kill` behind a `remove` of the same class) could sleep for seconds after the
+%% release: one `kill` was recorded at 22.6 s. A waiter on `beamtalk_fifo_lock` queues and is
+%% woken (BT-3994); a holder that dies releases it, as with `global`. Distinct keys only: it is
+%% not re-entrant, and no command takes one key twice.
+with_lock(Key, Fun) ->
+    {ok, Answer} = beamtalk_fifo_lock:with_lock(Key, infinity, Fun),
+    Answer.
+
+%% BT-6508: a command that meets a held harness lock waits in the lock's queue and is woken
+%% by the release, never in a sleep that outlasts it (`with_lock/2`).
+harness_lock_waiter_is_queued_test() ->
+    Stop = beamtalk_test_boot:registry(),
+    Name = 'BT0162RegLock',
+    Parent = self(),
+    Holder = spawn_link(fun() ->
+        locked(Name, [patch_write], fun() ->
+            Parent ! {held, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    try
+        receive
+            {held, Holder} -> ok
+        end,
+        {Waiter, Ref} = spawn_monitor(fun() -> locked(Name, [patch_write], fun() -> ok end) end),
+        ok = beamtalk_test_wait:until(
+            fun() ->
+                lists:member(Waiter, beamtalk_fifo_lock:queue({?MODULE, patch_write, Name}))
+            end,
+            1000
+        ),
+        Holder ! release,
+        receive
+            {'DOWN', Ref, process, Waiter, Reason} -> ?assertEqual(normal, Reason)
+        end
+    after
+        Holder ! release,
+        Stop()
+    end.
 
 %% The class builder's own start-or-update, which is what a reload runs
 %% (`beamtalk_class_builder:start_or_update/2`, exported for tests).

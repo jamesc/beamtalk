@@ -2945,7 +2945,8 @@ bt6486_a_rewritten_record_is_not_moved_test() ->
 
 %% BT-6492: an `update_class/2` of the class a rename is moving. The rename `Old -> New` is
 %% parked at `publish_class`, after it released `Old` and before it holds `New`: the class
-%% is alive with no registered name. The update waits for the rename (it is polling) and
+%% is alive with no registered name. The update waits for the rename (it is parked on the
+%% rename's mark, `beamtalk_class_removal:await_mark/3`) and
 %% answers as if it ran after: the class is not at `Old` any more, `class_not_found`, and
 %% not `class_unavailable ... unregistered_alive`.
 bt6492_update_class_waits_for_rename_test() ->
@@ -2975,7 +2976,8 @@ bt6492_update_class_waits_for_rename_test() ->
         end),
         %% The update has met the window and is waiting for it to close.
         ok = beamtalk_test_wait:until(fun() ->
-            erlang:process_info(Updater, current_function) =:= {current_function, {timer, sleep, 1}}
+            erlang:process_info(Updater, current_function) =:=
+                {current_function, {beamtalk_class_removal, wait_for_mark, 4}}
         end),
         Parked ! bt6492_go,
         ?awaitMessage({bt6492_renamed, Renamed}),
@@ -3034,7 +3036,7 @@ bt6501_readers_wait_for_rename_test() ->
             lists:all(
                 fun({_Tag, Reader}) ->
                     erlang:process_info(Reader, current_function) =:=
-                        {current_function, {timer, sleep, 1}}
+                        {current_function, {beamtalk_class_removal, wait_for_mark, 4}}
                 end,
                 Spawned
             )

@@ -38,6 +38,9 @@ and the lock holder itself calls the monitor (`watch/2` from `start/2`).
 process died is ignored, so a removal that crashed cannot block recovery for
 good. The marks live in a shared ETS table (the callers are arbitrary
 processes); the row is `{ClassName, Generation, Remover | none}`.
+
+`await_mark/3` is the one wait for a marked operation on a class (BT-6497), a removal
+(`await/1,2`) or a rename (`beamtalk_class_registry:mark_renaming/2`).
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -50,6 +53,8 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
     changed_since/2,
     await/1,
     await/2,
+    await_mark/3,
+    wake/1,
     wait_ms/0,
     ensure_table/0
 ]).
@@ -61,6 +66,10 @@ processes); the row is `{ClassName, Generation, Remover | none}`.
 %% hangs longer is left to stop itself (`changed_since/2` after `start/2`). The
 %% `class_restart_await` entry of `fifo_lock_timeout_ms` overrides it (tests).
 -define(AWAIT_RESTARTS_MS, 5000).
+
+%% A marked operation on a class: the key of its waiters (`await_mark/3`, `wake/1`).
+-type mark() :: {removal | rename, atom()}.
+-export_type([mark/0]).
 
 -doc "Mark `ClassName` as being removed by the calling process and bump its generation.".
 -spec mark(atom()) -> ok.
@@ -81,23 +90,25 @@ unmark(ClassName) ->
         %% Only a caller that held the mark clears it; a no-op unmark (another removal
         %% re-marked the class) wakes nobody.
         1 ->
-            %% The waiters table can be gone (its creator exited): nobody is waiting.
-            try
-                wake_waiters(ClassName)
-            catch
-                error:badarg -> ok
-            end;
+            wake({removal, ClassName});
         0 ->
             ok
     catch
         error:badarg -> ok
     end.
 
-%% Tell every `await/2` caller on `ClassName` that no removal holds the mark now.
--spec wake_waiters(atom()) -> ok.
-wake_waiters(ClassName) ->
-    Waiters = ets:take(?WAITERS, ClassName),
-    lists:foreach(fun({_, _Pid, Alias}) -> Alias ! {class_removal_done, Alias} end, Waiters).
+-doc "Tell every `await_mark/3` caller on `Key` that its mark was cleared.".
+-spec wake(mark()) -> ok.
+wake(Key) ->
+    %% The waiters table can be gone (its creator exited): nobody is waiting.
+    try ets:take(?WAITERS, Key) of
+        Waiters ->
+            lists:foreach(
+                fun({_, _Pid, Alias}) -> Alias ! {class_mark_cleared, Alias} end, Waiters
+            )
+    catch
+        error:badarg -> ok
+    end.
 
 -doc "The bound of a wait for a removal: `class_removal_wait_ms` of `beamtalk_runtime`, 5000 by default.".
 -spec wait_ms() -> pos_integer().
@@ -109,58 +120,64 @@ wait_ms() ->
 await(ClassName) ->
     await(ClassName, wait_ms()).
 
--doc """
-Wait until no live process removes `ClassName`, for at most `TimeoutMs`.
-
-Answers `ok` at once when no removal is in progress, `ok` when the removal
-unmarks the class (or its process dies), and `{error, timeout}` when the removal
-is still running at the deadline. It does not poll: the caller registers as a
-waiter, and `unmark/1` wakes it; the remover's death is watched with a monitor.
-""".
+-doc "Wait until no live process removes `ClassName`, for at most `TimeoutMs` (`await_mark/3`).".
 -spec await(atom(), timeout()) -> ok | {error, timeout}.
 await(ClassName, TimeoutMs) ->
     Self = self(),
     case remover(ClassName) of
-        none ->
-            ok;
         Self ->
             %% The removal's own process cannot wait for its own unmark (BT-6499).
+            ok;
+        _ ->
+            Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
+            await_mark({removal, ClassName}, fun() -> remover(ClassName) end, Deadline)
+    end.
+
+-doc """
+Wait until `Holder()` answers `none` (no live process holds the mark `Key`) or the monotonic
+`Deadline` (ms) passes: `ok`, or `{error, timeout}`. No polling: a waiter registers before
+it reads the mark again, `wake/1` wakes it, and a monitor sees the holder die.
+""".
+-spec await_mark(mark(), fun(() -> pid() | none), integer()) -> ok | {error, timeout}.
+await_mark(Key, Holder, Deadline) ->
+    case Holder() of
+        none ->
             ok;
         _ ->
             %% An alias, so a wake that arrives after `unalias/1` is dropped by the runtime
             %% and never reaches the caller's mailbox.
             Tag = erlang:alias(),
-            ok = register_waiter(ClassName, Tag),
-            Deadline = erlang:monotonic_time(millisecond) + TimeoutMs,
-            Result = wait_for_removal(ClassName, Tag, Deadline),
-            forget_waiter(ClassName, Tag),
+            ok = register_waiter(Key, Tag),
+            Result = wait_for_mark(Key, Holder, Tag, Deadline),
+            forget_waiter(Key, Tag),
             true = erlang:unalias(Tag),
             receive
-                {class_removal_done, Tag} -> ok
+                {class_mark_cleared, Tag} -> ok
             after 0 -> ok
             end,
             Result
     end.
 
 %% Wait until no live process holds the mark. A wake or the death of the process that
-%% was watched is re-checked: another removal may hold the mark by then, and the wait
+%% was watched is re-checked: another operation may hold the mark by then, and the wait
 %% goes on against the same deadline.
--spec wait_for_removal(atom(), reference(), integer()) -> ok | {error, timeout}.
-wait_for_removal(ClassName, Tag, Deadline) ->
-    case remover(ClassName) of
+-spec wait_for_mark(mark(), fun(() -> pid() | none), reference(), integer()) ->
+    ok | {error, timeout}.
+wait_for_mark(Key, Holder, Tag, Deadline) ->
+    case Holder() of
         none ->
             ok;
-        Remover ->
-            Ref = erlang:monitor(process, Remover),
+        Pid ->
+            Ref = erlang:monitor(process, Pid),
             Left = max(0, Deadline - erlang:monotonic_time(millisecond)),
             receive
-                {class_removal_done, Tag} ->
+                {class_mark_cleared, Tag} ->
                     erlang:demonitor(Ref, [flush]),
                     %% The registration is spent: the next wait registers again.
-                    ok = register_waiter(ClassName, Tag),
-                    wait_for_removal(ClassName, Tag, Deadline);
+                    ok = register_waiter(Key, Tag),
+                    wait_for_mark(Key, Holder, Tag, Deadline);
                 {'DOWN', Ref, process, _, _} ->
-                    wait_for_removal(ClassName, Tag, Deadline)
+                    wait_for_mark(Key, Holder, Tag, Deadline)
             after Left ->
                 erlang:demonitor(Ref, [flush]),
                 {error, timeout}
@@ -169,18 +186,18 @@ wait_for_removal(ClassName, Tag, Deadline) ->
 
 %% Register as a waiter, creating the table when its owner is gone (a runtime started
 %% without the app, as in tests, owns it by whichever process made it first).
--spec register_waiter(atom(), reference()) -> ok.
-register_waiter(ClassName, Tag) ->
+-spec register_waiter(mark(), reference()) -> ok.
+register_waiter(Key, Tag) ->
     ok = ensure_table(),
-    true = ets:insert(?WAITERS, {ClassName, self(), Tag}),
+    true = ets:insert(?WAITERS, {Key, self(), Tag}),
     ok.
 
 %% The waiters table can be gone by now when the remover that created it (a runtime
 %% started without the app, as in tests) has exited: nothing is left to forget then.
--spec forget_waiter(atom(), reference()) -> ok.
-forget_waiter(ClassName, Tag) ->
+-spec forget_waiter(mark(), reference()) -> ok.
+forget_waiter(Key, Tag) ->
     try
-        true = ets:delete_object(?WAITERS, {ClassName, self(), Tag}),
+        true = ets:delete_object(?WAITERS, {Key, self(), Tag}),
         ok
     catch
         error:badarg -> ok

@@ -52,7 +52,7 @@ Lives in `beamtalk_test_support` rather than `beamtalk_workspace/test/`
 would otherwise reach into a peer app's test tree to reuse this.
 """.
 
--export([id/0, atom/1]).
+-export([id/0, atom/1, sequence/0]).
 
 -doc """
 A short string, distinct from every other call in this VM invocation AND
@@ -81,3 +81,12 @@ the value reaches the disk. Replaces the per-file `unique_name/1` copies.
 -spec atom(string()) -> atom().
 atom(Prefix) ->
     list_to_atom(Prefix ++ "_" ++ integer_to_list(erlang:unique_integer([positive, monotonic]))).
+
+-doc """
+A strictly increasing integer, ordered across processes as the calls happened. For
+ordering events (a call before a return), not for naming: it is not unique across VM
+invocations. A clock stamp can tie on a coarse clock (Windows); this cannot (BT-6504).
+""".
+-spec sequence() -> integer().
+sequence() ->
+    erlang:unique_integer([monotonic]).
