@@ -156,3 +156,45 @@ fn parametric_alias_with_arguments_expands_like_its_bare_reference() {
         checker.expand_declared_aliases(&DeclaredType::simple("Step"), &hierarchy)
     );
 }
+
+/// A checker whose alias table holds `decls`, one declaration each.
+fn checker_with_aliases(decls: &[&str]) -> TypeChecker {
+    use crate::semantic_analysis::alias_registry::AliasRegistry;
+    let mut registry = AliasRegistry::new();
+    for decl in decls {
+        registry.register_test_alias(AliasRegistry::from_source_text(decl).expect("an alias"));
+    }
+    let mut checker = TypeChecker::new();
+    checker.set_alias_registry(std::sync::Arc::new(registry));
+    checker
+}
+
+/// ADR 0164 phase 1: every alias walker normalises a parametric alias with
+/// arguments to its bare name; anything else passes through unchanged.
+#[test]
+fn as_alias_reference_strips_only_a_parametric_alias_s_arguments() {
+    let checker = checker_with_aliases(&["type Opt(T) = T | Nil", "type MyList = List"]);
+    let opt = DeclaredType::parse("Opt(Integer)");
+    assert_eq!(
+        *checker.as_alias_reference(&opt),
+        DeclaredType::simple("Opt")
+    );
+    for unchanged in ["MyList(Integer)", "List(Integer)", "Opt", "Integer | Nil"] {
+        let ty = DeclaredType::parse(unchanged);
+        assert_eq!(*checker.as_alias_reference(&ty), ty, "{unchanged}");
+    }
+}
+
+/// `Printable & Opt(Integer)` with `type Opt(T) = T | Nil` is an
+/// intersection with a union operand, as `Printable & Opt` is, so the
+/// conformance pass leaves it to the argument check.
+#[test]
+fn parametric_alias_with_arguments_is_a_union_operand_of_an_intersection() {
+    let mut checker = checker_with_aliases(&["type Opt(T) = T | Nil"]);
+    let with = |operand: &str| DeclaredType::Intersection {
+        left: Box::new(DeclaredType::simple("Printable")),
+        right: Box::new(DeclaredType::parse(operand)),
+    };
+    assert!(checker.intersection_has_union_operand(&with("Opt"), &mut Vec::new()));
+    assert!(checker.intersection_has_union_operand(&with("Opt(Integer)"), &mut Vec::new()));
+}
