@@ -954,6 +954,45 @@ define_of_the_old_name_inside_a_rename_test_() ->
         ?assertEqual([true, true], [responds('BT0162RegD', S) || S <- [alpha, beta]])
     end).
 
+%% BT-6520, review of PR #6782: a define that waits for a rename must not hold the class
+%% supervisor. While the define of the old name waits for the parked rename, another class is
+%% killed and the monitor restarts it through `beamtalk_class_sup:start_child/2`. The restart
+%% finishes while the define is still waiting, because the starter waits outside the
+%% supervisor (`beamtalk_object_class:do_start/3`). Before the fix the wait was in the first
+%% start's `init/1`, which holds the supervisor, so the restart stalled until the wait's 1 s
+%% deadline, the define then published inside the rename, and the define was no longer
+%% waiting when the restart finished. With the renamer's own monitor calls that was a cycle,
+%% init -> renamer -> monitor -> supervisor -> init.
+define_waiting_for_a_rename_leaves_the_class_supervisor_free_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegA', [alpha]),
+        ok = define('BT0162RegE', [alpha, beta]),
+        Parent = self(),
+        ok = park(publish_class, 'BT0162RegD'),
+        Renamer = spawn_link(fun() ->
+            Parent ! {renamed, self(), rename('BT0162RegE', 'BT0162RegD')}
+        end),
+        Rename = await_parked('BT0162RegD'),
+        Definer = spawn_link(fun() ->
+            Parent ! {defined, self(), define('BT0162RegE', [alpha])}
+        end),
+        StillWaiting =
+            try
+                ok = beamtalk_test_wait:until(fun() -> rename_waiter('BT0162RegE') end),
+                %% Restarted by the monitor through the class supervisor (`settle/2`).
+                ok = kill('BT0162RegA'),
+                is_process_alive(Definer) andalso rename_waiter('BT0162RegE')
+            after
+                Rename ! {release, 'BT0162RegD'}
+            end,
+        ?assert(StillWaiting),
+        ?assertEqual(ok, await_answer(renamed, Renamer)),
+        ?assertEqual(ok, await_answer(defined, Definer)),
+        ?assert(is_pid(lookup('BT0162RegA'))),
+        ?assert(is_pid(lookup('BT0162RegD'))),
+        ?assertEqual([true, false], [responds('BT0162RegE', S) || S <- [alpha, beta]])
+    end).
+
 %% Whether some process waits for a rename of `Name` to finish.
 rename_waiter(Name) ->
     %% White-box: the runtime-owned waiters table of `beamtalk_class_removal:await_mark/3`.
