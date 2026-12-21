@@ -979,6 +979,8 @@ fn spawn_reader_thread<R: Read + Send + 'static>(
 /// - Linux: `PR_SET_PDEATHSIG(SIGKILL)`, so the child dies with the port even
 ///   if the port is killed with SIGKILL. The signal fires when the *thread* that forked
 ///   exits, which is why children are spawned only on the command thread.
+/// - A clean signal state ([`reset_signals`]), so the child sees the SIGTERM
+///   that `kill` and shutdown send it.
 #[cfg(unix)]
 fn configure_unix_child(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -986,7 +988,8 @@ fn configure_unix_child(cmd: &mut Command) {
     // SAFETY: getpid(2) has no preconditions.
     let parent = unsafe { libc::getpid() };
     // SAFETY: the closure calls only async-signal-safe functions (setsid,
-    // prctl, getppid) and allocates nothing.
+    // prctl, getppid, signal, sigemptyset, pthread_sigmask) and allocates
+    // nothing.
     unsafe {
         cmd.pre_exec(move || {
             if libc::setsid() < 0 {
@@ -1003,8 +1006,36 @@ fn configure_unix_child(cmd: &mut Command) {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
             }
-            Ok(())
+            reset_signals()
         });
+    }
+}
+
+/// Give a forked child an empty signal mask and default dispositions.
+///
+/// Both survive `exec`, and `std::process::Command` resets neither (bar
+/// SIGPIPE's disposition). The mask is the port's own (see
+/// [`block_termination_signals`]); ignored signals are whatever the port
+/// inherited (the BEAM ignores SIGFPE). Async-signal-safe.
+#[cfg(unix)]
+fn reset_signals() -> io::Result<()> {
+    // The standard signals are 1..=31 on Linux and macOS.
+    for sig in 1..32 {
+        // SAFETY: SIG_DFL installs no handler code. SIGKILL and SIGSTOP are
+        // refused, which leaves them at the default they always have.
+        unsafe { libc::signal(sig, libc::SIG_DFL) };
+    }
+    // SAFETY: sigemptyset initialises the local set before pthread_sigmask
+    // reads it; the old-set pointer may be null.
+    let rc = unsafe {
+        let mut none: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&raw mut none);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &raw const none, std::ptr::null_mut())
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(rc))
     }
 }
 
@@ -1338,8 +1369,8 @@ fn termination_signals() -> libc::sigset_t {
 
 /// Block the termination signals in this thread. Called first thing in
 /// `main`, so every thread started later inherits the mask and only the
-/// [`spawn_signal_thread`] thread receives them (via `sigwait`). Children do
-/// not inherit it: `std::process::Command` resets the mask before `exec`.
+/// [`spawn_signal_thread`] thread receives them (via `sigwait`). Children
+/// would inherit the mask, so [`reset_signals`] clears it before `exec`.
 #[cfg(unix)]
 fn block_termination_signals() {
     let set = termination_signals();
@@ -2437,18 +2468,16 @@ mod tests {
     #[serial]
     fn kill_of_term_ignoring_child_returns_without_blocking_the_loop() {
         let (port, capture) = test_port();
-        // SIG_IGN survives exec, so the child starts with SIGTERM ignored and
-        // there is no window in which a `trap` is not yet installed. `#[serial]`
-        // keeps other spawning tests from inheriting the ignored disposition.
-        // SAFETY: signal(2) with SIG_IGN/SIG_DFL is async-signal-safe.
-        unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
-        let spawned = handle_command(
-            &spawn_term(30, "/bin/sh", &["-c", "while :; do sleep 1; done"]),
+        handle_command(
+            &spawn_term(
+                30,
+                "/bin/sh",
+                &["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"],
+            ),
             &port,
-        );
-        // SAFETY: as above, restoring the default disposition.
-        unsafe { libc::signal(libc::SIGTERM, libc::SIG_DFL) };
-        spawned.expect("spawn must succeed");
+        )
+        .expect("spawn must succeed");
+        capture.wait_for("ready", |e| is_event(e, "stdout", 30));
         let pgid = port
             .children
             .lock()
