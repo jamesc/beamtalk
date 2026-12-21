@@ -246,6 +246,8 @@ impl TypeChecker {
                 if env.get(&key).is_some()
                     || matches!(ident.name.as_str(), "self" | "true" | "false" | "nil")
                 {
+                    // No fact now: forget what an earlier inference recorded.
+                    self.type_map.remove_bare_generic(ident.span);
                     return;
                 }
                 (ident.span, &ident.name)
@@ -257,14 +259,18 @@ impl TypeChecker {
             } if receiver.is_self() => (*span, &field.name),
             _ => return,
         };
-        if env.in_class_method {
-            return;
-        }
-        let Some(InferredType::Known { class_name, .. }) = env.get_local("self") else {
-            return;
+        // From here the read can only carry a fact through a field
+        // declaration; every other outcome clears an earlier record.
+        let decl = if env.in_class_method {
+            None
+        } else if let Some(InferredType::Known { class_name, .. }) = env.get_local("self") {
+            self.field_bare_generic(&class_name, field, hierarchy)
+        } else {
+            None
         };
-        if let Some(decl) = self.field_bare_generic(&class_name, field, hierarchy) {
-            self.record_bare_generic(span, &BareGenericFact::Collection(decl), ty);
+        match decl {
+            Some(decl) => self.record_bare_generic(span, &BareGenericFact::Collection(decl), ty),
+            None => self.type_map.remove_bare_generic(span),
         }
     }
 

@@ -16,6 +16,7 @@ use super::ir::{
     RebindLowering, RethrowSlot, ThreadedStmt, ThreadingMode, TokenId, TryRegion, ValueRef,
     VersionPrefix, VersionedVar,
 };
+use crate::core_erlang::carrier::CarrierRef;
 use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -1402,6 +1403,7 @@ pub(in crate::core_erlang) fn render_value(value: &ValueRef, ctx: &RenderCtx) ->
         ValueRef::Var(name) => leaf::var(name.clone()),
         ValueRef::Literal(lit) => Document::Str(lit),
         ValueRef::Doc(doc) => doc.clone(),
+        ValueRef::CarrierValue(carrier) => CarrierRef::new(carrier.clone()).value(),
     }
 }
 

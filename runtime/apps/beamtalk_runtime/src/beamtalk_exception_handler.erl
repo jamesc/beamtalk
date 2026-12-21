@@ -1000,7 +1000,8 @@ dispatch('fullStackTrace', [], Self) ->
     %% Every captured frame, innermost first, hidden ones flagged (`isHidden`).
     frames(Self);
 dispatch('class', [], #{?BT_CLASS_TAG_KEY := Class}) ->
-    Class;
+    %% BT-6638: the class object, as `x perform: #class` and `x class` agree.
+    beamtalk_primitive:class_of_object_by_name(Class);
 dispatch('signal', [], Self) ->
     signal_instance(Self);
 dispatch('pass', [], #{erlang_class := Class} = Self) ->
