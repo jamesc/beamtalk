@@ -83,6 +83,16 @@ does a `kill` of a module-less class, which the kill removes (BT-6559): a held c
 whose class was renamed and then killed while module-less reads as not found. The
 old name answers `undefined`, `false` and `[]` until another class takes it.
 
+**Not in the model (BT-6561, registry rule).** `rename/2` renames classes of the free pool, which
+have no superclass edge, so the model cannot reach this: a subclass `define` that read its
+superclass's old name just before the rename set its mark, and whose row lands after the rename's
+second re-point pass, still names the old superclass. The model keeps no such interleaving and
+asserts none. It is accepted, not fixed: the window is one read to one publish, and closing it
+needs a check after the row is published (a rename token the define compares), more than the few
+lines the registry rule allows. If another class later takes the old name, that subclass inherits
+from it. The `rename/2` doc and `docs/beamtalk-language-features.md` (a class object follows a
+rename) record the behaviour; reopen this note if a fix lands.
+
 ## Forms
 
 `kill/1` has two forms (decision 4). The pull-request form (the fixture of the
