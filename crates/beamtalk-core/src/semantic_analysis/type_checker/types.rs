@@ -198,6 +198,14 @@ struct DisplayOptions {
 const SHAPE_DISPLAY_MAX_FIELDS: usize = 4;
 
 impl DisplayOptions {
+    /// A parametric alias's argument in its display name (ADR 0164 §5,
+    /// `Option(Integer)`): the source spelling, without a `Dynamic` reason
+    /// (a bare `Option` is `Option(Dynamic)`, not `Option(Dynamic (…))`).
+    const ALIAS_ARGUMENT: Self = Self {
+        nil_as_source_name: true,
+        show_dynamic_reason: false,
+        truncate_shapes: true,
+    };
     const CANONICAL: Self = Self {
         nil_as_source_name: false,
         show_dynamic_reason: true,
@@ -928,6 +936,19 @@ impl InferredType {
     #[must_use]
     pub fn display_name(&self) -> EcoString {
         self.display_with_options(DisplayOptions::CANONICAL)
+    }
+
+    /// This type as an argument in a parametric alias's display name (ADR
+    /// 0164 §5): an alias-tagged argument by its alias name (`Option(Timeout)`),
+    /// any other in its source spelling (`Option(Integer | Nil)`).
+    #[must_use]
+    pub(in crate::semantic_analysis::type_checker) fn display_as_alias_argument(
+        &self,
+    ) -> EcoString {
+        match self.alias_display_name() {
+            Some(name) => name.clone(),
+            None => self.display_with_options(DisplayOptions::ALIAS_ARGUMENT),
+        }
     }
 
     /// Returns the type as a valid Beamtalk annotation string — the form a

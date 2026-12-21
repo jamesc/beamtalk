@@ -25,6 +25,7 @@ fn infer_method_local_params_result_t_e() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.len(), 2);
     assert_eq!(result.get("T"), Some(&InferredType::known("Integer")));
@@ -50,6 +51,7 @@ fn infer_method_local_params_result_dictionary_string() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("T"), Some(&InferredType::known("Dictionary")));
     assert_eq!(result.get("E"), Some(&InferredType::known("String")));
@@ -78,6 +80,7 @@ fn infer_method_local_params_assert_error_returns_e() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("E"), Some(&InferredType::known("Symbol")));
     assert_eq!(result.get("T"), Some(&InferredType::known("Integer")));
@@ -99,6 +102,7 @@ fn infer_method_local_params_array_t() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.len(), 1);
     assert_eq!(result.get("T"), Some(&InferredType::known("String")));
@@ -123,6 +127,7 @@ fn infer_method_local_params_dictionary_k_v() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.len(), 2);
     assert_eq!(result.get("K"), Some(&InferredType::known("String")));
@@ -150,6 +155,7 @@ fn infer_method_local_params_nested_result_array() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("T"), Some(&inner_array));
     assert_eq!(result.get("E"), Some(&InferredType::known("Error")));
@@ -167,6 +173,7 @@ fn infer_method_local_params_no_type_args_on_arg() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert!(result.is_empty(), "No inference when arg has no type_args");
 }
@@ -183,6 +190,7 @@ fn infer_method_local_params_dynamic_arg() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert!(result.is_empty(), "No inference from Dynamic arg");
 }
@@ -203,6 +211,7 @@ fn infer_method_local_params_base_class_mismatch() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert!(
         result.is_empty(),
@@ -238,6 +247,7 @@ fn infer_method_local_params_multiple_parametric_params() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.len(), 3);
     assert_eq!(result.get("T"), Some(&InferredType::known("String")));
@@ -261,6 +271,7 @@ fn infer_method_local_params_skips_known_classes_in_param_type() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     // "Integer" is a known class, so it should NOT be inferred as a type param
     assert!(!result.contains_key("Integer"));
@@ -279,6 +290,7 @@ fn infer_method_local_params_non_parametric_param_ignored() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert!(
         result.is_empty(),
@@ -306,6 +318,7 @@ fn infer_method_local_params_missing_arg() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.len(), 1);
     assert_eq!(result.get("T"), Some(&InferredType::known("String")));
@@ -325,6 +338,7 @@ fn infer_method_local_params_untyped_param_skipped() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert!(result.is_empty());
 }
@@ -351,6 +365,7 @@ fn infer_method_local_params_block_t_r() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.len(), 2);
     assert_eq!(result.get("T"), Some(&InferredType::known("Integer")));
@@ -376,6 +391,7 @@ fn infer_method_local_params_map_block() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("T"), Some(&InferredType::known("String")));
     assert_eq!(result.get("R"), Some(&InferredType::known("Integer")));
@@ -405,6 +421,7 @@ fn infer_method_local_params_inject_into_block() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     // Only the Block param yields inference; Object is non-parametric
     assert_eq!(result.get("T"), Some(&InferredType::known("Integer")));
@@ -447,6 +464,7 @@ fn bt_4207_branch_join_of_known_and_dynamic_arms_is_dynamic_branch() {
             &HashMap::new(),
             &hierarchy,
             "TestCase",
+            None,
         );
         assert_eq!(
             result.get("R"),
@@ -485,6 +503,7 @@ fn bt_4207_argument_unification_keeps_known_over_dynamic() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("A"), Some(&InferredType::known("List")));
 }
@@ -520,6 +539,7 @@ fn bt_4207_block_result_slot_aligns_with_last_type_arg() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("R"), Some(&InferredType::known("Integer")));
 }
@@ -550,6 +570,7 @@ fn bt_4207_opaque_block_argument_is_an_unknown_arm() {
             &HashMap::new(),
             &hierarchy,
             "TestCase",
+            None,
         );
         assert_eq!(
             result.get("R"),
@@ -615,6 +636,7 @@ fn infer_method_local_params_skips_non_type_param_in_parametric() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     // "Enumerable" is not a single-letter type param, so it must NOT be inferred
     assert!(

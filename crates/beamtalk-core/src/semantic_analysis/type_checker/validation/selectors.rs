@@ -143,6 +143,7 @@ impl TypeChecker {
                         &class_subst,
                         hierarchy,
                         &method.defined_in,
+                        self.alias_registry.as_deref(),
                     );
                     // Self resolves to the receiver class. For a generic
                     // receiver (e.g. `Box(T)`) we thread the inferred

@@ -493,3 +493,43 @@ Actor subclass: Supervisor
 
     assert_compiles_through_erlc("bt_alias_erlc_check", &code);
 }
+
+/// ADR 0164 §6: a parametric alias emits a parametric `-type`, and a use
+/// site references it with its arguments (a bare one with `any()`). Whether
+/// the `-type` forms pass `erlc +warnings_as_errors` is
+/// `spec_codegen::tests::parametric_alias_types_pass_the_erlang_linter`.
+#[test]
+fn parametric_aliases_emit_parametric_types_and_references() {
+    let src = "
+type Option(T) = T | Nil
+type Table(V) = Dictionary(String, V)
+type Pair(A, B) = Option(A) | List(B)
+
+Actor subclass: Walker
+  class depth: t :: Table(Integer) -> Option(Integer) => nil
+  class first: p :: Pair(Integer, String) with: o :: Option => nil
+";
+    let tokens = beamtalk_core::source_analysis::lex_with_eof(src);
+    let (module, diags) = beamtalk_core::source_analysis::parse(tokens);
+    assert!(diags.is_empty(), "parse should succeed: {diags:?}");
+    let code =
+        generate_module(&module, CodegenOptions::new("bt@walker")).expect("codegen should succeed");
+
+    for expected in [
+        // -type option(T) :: T | nil.
+        "{'option', {'type', 0, 'union', [{'var', 0, 'T'}, {'atom', 0, 'nil'}]}, \
+         [{'var', 0, 'T'}]}",
+        // -type table(_V) :: map().
+        "{'table', {'type', 0, 'map', 'any'}, [{'var', 0, '_V'}]}",
+        // -type pair(A, B) :: option(A) | list(B).
+        "{'pair', {'type', 0, 'union', [{'user_type', 0, 'option', [{'var', 0, 'A'}]}, \
+         {'type', 0, 'list', [{'var', 0, 'B'}]}]}, [{'var', 0, 'A'}, {'var', 0, 'B'}]}",
+        // Use sites: arguments in order, a bare reference with `any()`.
+        "{'user_type', 0, 'table', [{'type', 0, 'integer', []}]}",
+        "{'user_type', 0, 'option', [{'type', 0, 'integer', []}]}",
+        "{'user_type', 0, 'option', [{'type', 0, 'any', []}]}",
+    ] {
+        assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
+    }
+    assert_compiles_through_erlc("bt@walker", &code);
+}

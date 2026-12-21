@@ -31,6 +31,7 @@ fn infer_method_local_params_nullable_list_union() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(
         result.get("T"),
@@ -64,6 +65,7 @@ fn infer_method_local_params_nullable_dictionary_union() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("K"), Some(&InferredType::known("String")));
     assert_eq!(result.get("V"), Some(&InferredType::known("Integer")));
@@ -91,6 +93,7 @@ fn infer_method_local_params_nullable_set_union() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("T"), Some(&InferredType::known("Symbol")));
 }
@@ -117,6 +120,7 @@ fn infer_method_local_params_nil_alias_in_union() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(result.get("T"), Some(&InferredType::known("Integer")));
 }
@@ -139,6 +143,7 @@ fn infer_method_local_params_non_nil_union_no_match() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert!(
         result.is_empty(),
@@ -167,6 +172,7 @@ fn infer_method_local_params_plain_type_param_nullable_union() {
         &HashMap::new(),
         &hierarchy,
         "TestCase",
+        None,
     );
     assert_eq!(
         result.get("A"),

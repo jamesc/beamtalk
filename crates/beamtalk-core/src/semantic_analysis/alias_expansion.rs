@@ -29,11 +29,11 @@
 //!
 //! [`AliasRegistry::add_pre_loaded`]: super::alias_registry::AliasRegistry::add_pre_loaded
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use ecow::EcoString;
 
-use super::alias_registry::AliasInfo;
+use super::alias_registry::{AliasInfo, substitute_params};
 use super::class_hierarchy::{ClassInfo, DeclaredShapeField, DeclaredType, MethodInfo};
 use super::protocol_registry::ProtocolInfo;
 use crate::ast::{Expression, MethodDefinition, ProtocolDefinition, TypeAnnotation};
@@ -42,11 +42,15 @@ use crate::ast_walker::walk_expression_mut;
 /// Expands a package's `internal type` aliases inside exported signatures.
 #[derive(Debug, Clone, Default)]
 pub struct InternalAliasExpander {
-    aliases: HashMap<EcoString, DeclaredType>,
-    /// The internal aliases that declare type parameters: a reference to one
-    /// with arguments (`Opt(Integer)`) expands like the bare name (ADR 0164
-    /// phase 1), as the resolver reads it inside the package.
-    parametric: HashSet<EcoString>,
+    aliases: HashMap<EcoString, InternalAlias>,
+}
+
+/// One internal alias, as [`InternalAliasExpander`] expands it: its type
+/// parameters and its right-hand side as declared, parameters unbound.
+#[derive(Debug, Clone)]
+struct InternalAlias {
+    params: Vec<EcoString>,
+    body: DeclaredType,
 }
 
 impl InternalAliasExpander {
@@ -54,14 +58,17 @@ impl InternalAliasExpander {
     /// `is_internal` aliases are expanded.
     #[must_use]
     pub fn from_alias_infos(infos: &[AliasInfo]) -> Self {
-        let internal = || infos.iter().filter(|info| info.is_internal);
         Self {
-            aliases: internal()
-                .map(|info| (info.name.clone(), info.declared_body()))
-                .collect(),
-            parametric: internal()
-                .filter(|info| info.is_parametric())
-                .map(|info| info.name.clone())
+            aliases: infos
+                .iter()
+                .filter(|info| info.is_internal)
+                .map(|info| {
+                    let alias = InternalAlias {
+                        params: info.params.clone(),
+                        body: info.declared_annotation(),
+                    };
+                    (info.name.clone(), alias)
+                })
                 .collect(),
         }
     }
@@ -100,16 +107,8 @@ impl InternalAliasExpander {
                 if active.is_empty() && shadowed.contains(name) {
                     return ty.clone();
                 }
-                let Some((key, target)) = self.aliases.get_key_value(name) else {
-                    return ty.clone();
-                };
-                if active.contains(&key) {
-                    return ty.clone();
-                }
-                active.push(key);
-                let expanded = self.expand_inner(target, active, shadowed);
-                active.pop();
-                expanded
+                self.expand_instance(name, &[], active, shadowed)
+                    .unwrap_or_else(|| ty.clone())
             }
             DeclaredType::Union(members) => {
                 let mut out = Vec::with_capacity(members.len());
@@ -128,16 +127,27 @@ impl InternalAliasExpander {
                 }
                 DeclaredType::Union(out)
             }
-            DeclaredType::Generic { base, .. } if self.parametric.contains(base) => {
-                self.expand_inner(&DeclaredType::Simple(base.clone()), active, shadowed)
-            }
-            DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
-                base: base.clone(),
-                parameters: parameters
+            DeclaredType::Generic { base, parameters } => {
+                let parameters: Vec<DeclaredType> = parameters
                     .iter()
                     .map(|p| self.expand_inner(p, active, shadowed))
-                    .collect(),
-            },
+                    .collect();
+                // ADR 0164 §5: a parametric internal alias given arguments is
+                // instantiated; any other generic keeps its base.
+                if self
+                    .aliases
+                    .get(base)
+                    .is_some_and(|alias| !alias.params.is_empty())
+                    && let Some(expanded) =
+                        self.expand_instance(base, &parameters, active, shadowed)
+                {
+                    return expanded;
+                }
+                DeclaredType::Generic {
+                    base: base.clone(),
+                    parameters,
+                }
+            }
             DeclaredType::Shape { fields, open } => DeclaredType::Shape {
                 fields: fields
                     .iter()
@@ -162,6 +172,29 @@ impl InternalAliasExpander {
             | DeclaredType::SelfClass
             | DeclaredType::ClassOf(_) => ty.clone(),
         }
+    }
+
+    /// The internal alias `name` instantiated with `args` (already
+    /// expanded; a missing one is `Dynamic`), its body expanded first and
+    /// the arguments substituted after, simultaneously, so an argument is
+    /// never re-read inside the alias (ADR 0164 §5). `None` when `name` is no
+    /// internal alias, or is being expanded on this path (an alias cycle is a
+    /// reported error, and is cut at the repeat).
+    fn expand_instance<'a>(
+        &'a self,
+        name: &EcoString,
+        args: &[DeclaredType],
+        active: &mut Vec<&'a EcoString>,
+        shadowed: &[EcoString],
+    ) -> Option<DeclaredType> {
+        let (key, alias) = self.aliases.get_key_value(name)?;
+        if active.contains(&key) {
+            return None;
+        }
+        active.push(key);
+        let body = self.expand_inner(&alias.body, active, shadowed);
+        active.pop();
+        Some(substitute_params(&body, &alias.params, args))
     }
 
     /// [`Self::expand`] for a flattened signature string (the form
@@ -345,9 +378,14 @@ mod tests {
         InternalAliasExpander {
             aliases: pairs
                 .iter()
-                .map(|(n, t)| ((*n).into(), t.clone()))
+                .map(|(n, t)| {
+                    let alias = InternalAlias {
+                        params: vec![],
+                        body: t.clone(),
+                    };
+                    ((*n).into(), alias)
+                })
                 .collect(),
-            parametric: HashSet::new(),
         }
     }
 

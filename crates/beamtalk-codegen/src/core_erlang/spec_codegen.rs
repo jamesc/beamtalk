@@ -105,10 +105,37 @@ pub(super) fn type_annotation_to_spec(
     aliases: Option<&AliasRegistry>,
     referenced: Option<&RefCell<HashSet<EcoString>>>,
 ) -> Document<'static> {
+    annotation_spec(annotation, aliases, referenced, None)
+}
+
+/// The type parameters in scope while a parametric alias's own `-type` body
+/// is emitted (ADR 0164 §6), and the ones the emitted body actually uses: a
+/// parameter the spec widens away (`Dictionary(String, V)` is `map()`) must
+/// be written `_V` in the head, or `erlc +warnings_as_errors` rejects the
+/// singleton type variable.
+struct AliasParamScope<'p> {
+    params: &'p [EcoString],
+    used: RefCell<HashSet<EcoString>>,
+}
+
+/// [`type_annotation_to_spec`], with `scope` holding the type parameters of
+/// the alias whose body is being emitted: a reference to one is the Erlang
+/// type variable of the same name.
+fn annotation_spec(
+    annotation: &TypeAnnotation,
+    aliases: Option<&AliasRegistry>,
+    referenced: Option<&RefCell<HashSet<EcoString>>>,
+    scope: Option<&AliasParamScope<'_>>,
+) -> Document<'static> {
     match annotation {
         TypeAnnotation::Simple(id) => {
-            if aliases.is_some_and(|registry| registry.has_alias(id.name.as_str())) {
-                alias_type_reference(id.name.as_str(), referenced)
+            if let Some(scope) = scope
+                && scope.params.contains(&id.name)
+            {
+                scope.used.borrow_mut().insert(id.name.clone());
+                docvec!["{'var', 0, ", atom(id.name.to_string()), "}"]
+            } else if aliases.is_some_and(|registry| registry.has_alias(id.name.as_str())) {
+                alias_type_reference(id.name.as_str(), &[], aliases, referenced, scope)
             } else {
                 simple_type_to_spec(id.name.as_str())
             }
@@ -116,7 +143,7 @@ pub(super) fn type_annotation_to_spec(
         TypeAnnotation::Union { types, .. } => {
             let type_specs: Vec<Document<'static>> = types
                 .iter()
-                .map(|t| type_annotation_to_spec(t, aliases, referenced))
+                .map(|t| annotation_spec(t, aliases, referenced, scope))
                 .collect();
             docvec![
                 "{'type', 0, 'union', [",
@@ -129,7 +156,7 @@ pub(super) fn type_annotation_to_spec(
         }
         TypeAnnotation::Generic {
             base, parameters, ..
-        } => generic_type_to_spec(base.name.as_str(), parameters, aliases, referenced),
+        } => generic_type_to_spec(base.name.as_str(), parameters, aliases, referenced, scope),
         // Difference (`base \ excluded`) has no precise Erlang spec form; the
         // excluded set only narrows `base`, so the base spec is a sound (if
         // wider) over-approximation for the generated `-spec`. This same
@@ -137,7 +164,7 @@ pub(super) fn type_annotation_to_spec(
         // Consequences — Positive): the alias's own `-type` ends up widened
         // too, with the exclusion lost.
         TypeAnnotation::Difference { base, .. } => {
-            type_annotation_to_spec(base, aliases, referenced)
+            annotation_spec(base, aliases, referenced, scope)
         }
         // Intersection (`left & right`, ADR 0102 §1/§3) has no Erlang spec
         // form either (Erlang `-spec` has no intersection-type constructor).
@@ -145,7 +172,7 @@ pub(super) fn type_annotation_to_spec(
         // a value of the intersection type is, in particular, a value of
         // `left` — so pick the left operand, mirroring `Difference` above.
         TypeAnnotation::Intersection { left, .. } => {
-            type_annotation_to_spec(left, aliases, referenced)
+            annotation_spec(left, aliases, referenced, scope)
         }
         // A map shape (ADR 0147) has no checked codegen meaning yet; it is
         // exactly a `Dictionary` at runtime, so spec it as one.
@@ -171,10 +198,10 @@ fn alias_erlang_type_name(alias_name: &str) -> String {
 /// Builds a `user_type` reference to a named alias `-type` (e.g.
 /// `{'user_type', 0, 'restart_strategy', []}`), for use at annotation sites
 /// that reference the alias by name (ADR 0108 Codegen: "annotation sites
-/// reference it" rather than re-expanding inline). The alias's `-type` has
-/// arity 0 even for a parametric alias (ADR 0164: its parameters map to
-/// `any()` in the body), so the argument list is always empty and any type
-/// arguments at the use site are dropped.
+/// reference it" rather than re-expanding inline). The reference has the
+/// alias's arity (ADR 0164 §6): a parametric alias's arguments are emitted
+/// in order, a missing one (a bare `Option`) as `any()`, an extra one
+/// dropped; a non-parametric alias given arguments drops them.
 ///
 /// This is the *only* place a `user_type` term is emitted, so recording
 /// `alias_name` into `referenced` here — rather than as a
@@ -183,15 +210,29 @@ fn alias_erlang_type_name(alias_name: &str) -> String {
 /// future call site automatically gets the bookkeeping for free.
 fn alias_type_reference(
     alias_name: &str,
+    args: &[TypeAnnotation],
+    aliases: Option<&AliasRegistry>,
     referenced: Option<&RefCell<HashSet<EcoString>>>,
+    scope: Option<&AliasParamScope<'_>>,
 ) -> Document<'static> {
     if let Some(tracker) = referenced {
         tracker.borrow_mut().insert(alias_name.into());
     }
+    let arity = aliases
+        .and_then(|registry| registry.get(alias_name))
+        .map_or(0, |info| info.params.len());
+    let arg_specs: Vec<Document<'static>> = (0..arity)
+        .map(|i| match args.get(i) {
+            Some(arg) => annotation_spec(arg, aliases, referenced, scope),
+            None => Document::Str("{'type', 0, 'any', []}"),
+        })
+        .collect();
     docvec![
         "{'user_type', 0, ",
         atom(alias_erlang_type_name(alias_name)),
-        ", []}"
+        ", [",
+        join(arg_specs, &Document::Str(", ")),
+        "]}"
     ]
 }
 
@@ -233,12 +274,13 @@ fn generic_type_to_spec(
     parameters: &[TypeAnnotation],
     aliases: Option<&AliasRegistry>,
     referenced: Option<&RefCell<HashSet<EcoString>>>,
+    scope: Option<&AliasParamScope<'_>>,
 ) -> Document<'static> {
     match base_name {
         // List(T) → list(T) — Erlang list type supports an element type parameter
         "List" => {
             if let Some(elem) = parameters.first() {
-                let elem_spec = type_annotation_to_spec(elem, aliases, referenced);
+                let elem_spec = annotation_spec(elem, aliases, referenced, scope);
                 docvec!["{'type', 0, 'list', [", elem_spec, "]}"]
             } else {
                 Document::Str("{'type', 0, 'list', []}")
@@ -254,10 +296,10 @@ fn generic_type_to_spec(
                 Document::Str("{'type', 0, 'fun', []}")
             } else {
                 let (arg_params, return_param) = parameters.split_at(parameters.len() - 1);
-                let return_spec = type_annotation_to_spec(&return_param[0], aliases, referenced);
+                let return_spec = annotation_spec(&return_param[0], aliases, referenced, scope);
                 let arg_specs: Vec<Document<'static>> = arg_params
                     .iter()
-                    .map(|p| type_annotation_to_spec(p, aliases, referenced))
+                    .map(|p| annotation_spec(p, aliases, referenced, scope))
                     .collect();
                 let product = if arg_specs.is_empty() {
                     Document::Str("{'type', 0, 'product', []}")
@@ -277,15 +319,14 @@ fn generic_type_to_spec(
         "Tuple" => Document::Str("{'type', 0, 'tuple', 'any'}"),
         // Any other generic type (custom classes like Result, Array, etc.)
         // maps to any() — the base class is not a built-in Erlang type.
-        // If the base name is itself a registered alias (e.g. a
-        // non-parametric `type MyList = List` applied as `MyList(Integer)`),
-        // reference it by name instead — mirrors the `Simple` case in
-        // `type_annotation_to_spec`. The type arguments are dropped on
-        // purpose: an alias's `-type` has arity 0, and a parametric alias's
-        // parameters are `any()` in its body (ADR 0164).
+        // If the base name is itself a registered alias (`Option(Integer)`,
+        // or a non-parametric `type MyList = List` applied as
+        // `MyList(Integer)`), reference it by name instead — mirrors the
+        // `Simple` case in `annotation_spec`, with the arguments the
+        // alias's arity takes (ADR 0164 §6).
         _ => {
             if aliases.is_some_and(|registry| registry.has_alias(base_name)) {
-                alias_type_reference(base_name, referenced)
+                alias_type_reference(base_name, parameters, aliases, referenced, scope)
             } else {
                 simple_type_to_spec(base_name)
             }
@@ -583,18 +624,40 @@ pub fn generate_type_alias(
 /// `Difference`/`Intersection` (ADR 0108 Consequences — Positive).
 fn generate_alias_type_attr(
     alias_name: &str,
+    params: &[EcoString],
     annotation: &TypeAnnotation,
     aliases: &AliasRegistry,
     referenced: Option<&RefCell<HashSet<EcoString>>>,
 ) -> Document<'static> {
     let erlang_name = atom(alias_erlang_type_name(alias_name));
-    let expansion_spec = type_annotation_to_spec(annotation, Some(aliases), referenced);
+    let scope = AliasParamScope {
+        params,
+        used: RefCell::new(HashSet::new()),
+    };
+    let expansion_spec = annotation_spec(annotation, Some(aliases), referenced, Some(&scope));
+    // ADR 0164 §6: a parameter the emitted body does not mention is written
+    // with a leading `_` (`'table'(_V) :: map()`), which `erlc
+    // +warnings_as_errors` accepts.
+    let used = scope.used.into_inner();
+    let vars: Vec<Document<'static>> = params
+        .iter()
+        .map(|p| {
+            let name = if used.contains(p) {
+                p.to_string()
+            } else {
+                ["_", p.as_str()].concat()
+            };
+            docvec!["{'var', 0, ", atom(name), "}"]
+        })
+        .collect();
     docvec![
         "'type' =\n        [{",
         erlang_name,
         ", ",
         expansion_spec,
-        ", []}]"
+        ", [",
+        join(vars, &Document::Str(", ")),
+        "]}]"
     ]
 }
 
@@ -646,7 +709,16 @@ pub fn generate_alias_type_attrs(
     while let Some(name) = worklist.pop() {
         if let Some(info) = aliases.get(&name) {
             let direct_deps = RefCell::new(HashSet::new());
-            let _ = type_annotation_to_spec(&info.annotation, Some(aliases), Some(&direct_deps));
+            let scope = AliasParamScope {
+                params: &info.params,
+                used: RefCell::new(HashSet::new()),
+            };
+            let _ = annotation_spec(
+                &info.annotation,
+                Some(aliases),
+                Some(&direct_deps),
+                Some(&scope),
+            );
             for dep in direct_deps.into_inner() {
                 if closure.insert(dep.clone()) {
                     worklist.push(dep);
@@ -664,9 +736,9 @@ pub fn generate_alias_type_attrs(
             // `referenced` is not passed here: the closure loop above has
             // already discovered every transitively-referenced name, so
             // this render pass has nothing further to track.
-            aliases
-                .get(&name)
-                .map(|info| generate_alias_type_attr(&name, &info.annotation, aliases, None))
+            aliases.get(&name).map(|info| {
+                generate_alias_type_attr(&name, &info.params, &info.annotation, aliases, None)
+            })
         })
         .collect()
 }
@@ -1594,6 +1666,7 @@ mod tests {
         let registry = alias_registry_with("RestartStrategy", restart_strategy_expansion());
         let result = render(&generate_alias_type_attr(
             "RestartStrategy",
+            &[],
             &restart_strategy_expansion(),
             &registry,
             None,
@@ -1626,6 +1699,7 @@ mod tests {
         let registry = alias_registry_with("PublicTag", rhs.clone());
         let result = render(&generate_alias_type_attr(
             "PublicTag",
+            &[],
             &rhs,
             &registry,
             None,
@@ -1646,7 +1720,7 @@ mod tests {
             span: span(),
         };
         let registry = alias_registry_with("X", rhs.clone());
-        let result = render(&generate_alias_type_attr("X", &rhs, &registry, None));
+        let result = render(&generate_alias_type_attr("X", &[], &rhs, &registry, None));
         assert_eq!(
             result,
             "'type' =\n        [{'x', {'type', 0, 'integer', []}, []}]"
@@ -1696,6 +1770,7 @@ mod tests {
 
         let result = render(&generate_alias_type_attr(
             "B",
+            &[],
             &b_expansion,
             &registry,
             None,
@@ -2182,5 +2257,88 @@ mod tests {
             .map(|(c, ..)| *c)
             .collect();
         assert_eq!(disjoint, ["String"]);
+    }
+
+    /// The `{Name, Body, Vars}` term of a rendered `'type' = [{...}]` alias
+    /// attribute.
+    fn alias_type_term(doc: &Document<'_>) -> String {
+        let rendered = render(doc);
+        let start = rendered.find("[{").expect("an attribute list") + 1;
+        let end = rendered.rfind("}]").expect("an attribute list") + 1;
+        rendered[start..end].to_string()
+    }
+
+    /// Whether `erl_lint` accepts the `-type` definitions `terms` under
+    /// `warnings_as_errors`, as `erlc +warnings_as_errors` would on the
+    /// equivalent Erlang source. Every type is exported, so none is unused.
+    fn lint_accepts_types(terms: &[String]) -> bool {
+        let eval = format!(
+            "Ts = [{}], \
+             Forms = [{{attribute, 1, module, alias_types}}, \
+                      {{attribute, 1, export_type, [{{N, length(Vs)}} || {{N, _, Vs}} <- Ts]}}] \
+                     ++ [{{attribute, 1, type, T}} || T <- Ts], \
+             case compile:forms(Forms, [warnings_as_errors, return, binary]) of \
+                 {{ok, _, _, _}} -> io:format(\"accepted\"); \
+                 Other -> io:format(\"~p\", [Other]) \
+             end, \
+             halt().",
+            terms.join(", ")
+        );
+        let output = std::process::Command::new("erl")
+            .args(["-noshell", "-eval", &eval])
+            .output()
+            .expect("run erl");
+        String::from_utf8_lossy(&output.stdout) == "accepted"
+    }
+
+    /// ADR 0164 §6: the parametric `-type` forms pass the Erlang linter with
+    /// warnings as errors. A parameter the emitted body widens away is
+    /// `_V`; written `V`, the same form is rejected ("type variable 'V' is
+    /// only used once"), which this test also checks so it cannot pass
+    /// vacuously.
+    #[test]
+    fn parametric_alias_types_pass_the_erlang_linter() {
+        use beamtalk_core::test_helpers::test_support::erlang_available;
+        let registry = AliasRegistry::from_source_text("type Option(T) = T | Nil")
+            .into_iter()
+            .chain(AliasRegistry::from_source_text(
+                "type Table(V) = Dictionary(String, V)",
+            ))
+            .chain(AliasRegistry::from_source_text(
+                "type Pair(A, B) = Option(A) | List(B)",
+            ))
+            .fold(AliasRegistry::new(), |mut registry, info| {
+                registry.register_test_alias(info);
+                registry
+            });
+        let referenced = RefCell::new(
+            ["Pair", "Table"]
+                .into_iter()
+                .map(EcoString::from)
+                .collect::<HashSet<_>>(),
+        );
+        let terms: Vec<String> = generate_alias_type_attrs(&registry, &referenced)
+            .iter()
+            .map(alias_type_term)
+            .collect();
+        assert_eq!(
+            terms,
+            [
+                "{'option', {'type', 0, 'union', [{'var', 0, 'T'}, {'atom', 0, 'nil'}]}, \
+                 [{'var', 0, 'T'}]}",
+                "{'pair', {'type', 0, 'union', [{'user_type', 0, 'option', [{'var', 0, 'A'}]}, \
+                 {'type', 0, 'list', [{'var', 0, 'B'}]}]}, [{'var', 0, 'A'}, {'var', 0, 'B'}]}",
+                "{'table', {'type', 0, 'map', 'any'}, [{'var', 0, '_V'}]}",
+            ]
+        );
+        if !erlang_available() {
+            return;
+        }
+        assert!(lint_accepts_types(&terms), "{terms:?}");
+        let unprefixed = terms[2].replace("'_V'", "'V'");
+        assert!(
+            !lint_accepts_types(std::slice::from_ref(&unprefixed)),
+            "the linter should reject the unused `V`: {unprefixed}"
+        );
     }
 }
