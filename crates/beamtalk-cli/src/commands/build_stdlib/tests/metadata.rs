@@ -588,7 +588,7 @@ fn test_extract_class_metadata_collection_marks_spawning_methods() {
 fn test_extract_class_metadata_parallel_collect_overrides_mark_spawning_methods() {
     // BT-6627: List/Array/Interval override `parallelCollect:` with a typed
     // result; a lookup through the receiver class must still see the spawn.
-    for class in ["List", "Array", "Interval"] {
+    for class in ["List", "Array", "Interval", "SomeFutureOverride"] {
         let (_temp, dir) = temp_utf8_dir();
         let file = dir.join(format!("{}.bt", class.to_lowercase()));
         fs::write(

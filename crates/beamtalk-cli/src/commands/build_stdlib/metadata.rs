@@ -326,14 +326,10 @@ const TIMER_SPAWN_SELECTORS: &[&str] = &["after:do:", "every:do:"];
 /// `Parallel` class methods that run their blocks in other processes.
 const PARALLEL_SPAWN_SELECTORS: &[&str] = &["all:", "all:timeout:", "any:"];
 
-/// `Collection` instance methods that delegate to `Parallel all:`.
 /// `Block` instance methods that run the *receiver* block in another process.
 const BLOCK_SPAWN_SELECTORS: &[&str] = &["fork"];
 
-/// Classes defining the public `parallelCollect:` selectors: `Collection`
-/// and the concrete classes that override them with a typed result.
-const PARALLEL_COLLECT_CLASSES: &[&str] = &["Collection", "List", "Array", "Interval"];
-
+/// `Collection` instance methods that delegate to `Parallel all:`.
 const COLLECTION_SPAWN_SELECTORS: &[&str] =
     &["parallelCollect:", "parallelCollect:maxConcurrency:"];
 
@@ -369,7 +365,20 @@ pub(super) fn mark_parallel_collect_spawns(
     methods: &mut [MethodMeta],
     class_name: &str,
 ) -> Result<()> {
-    mark_spawns_for_selectors(methods, COLLECTION_SPAWN_SELECTORS, class_name)
+    if class_name == "Collection" {
+        // The defining class: both selectors must exist.
+        return mark_spawns_for_selectors(methods, COLLECTION_SPAWN_SELECTORS, class_name);
+    }
+    // Any other class that defines one of the selectors overrides it (e.g.
+    // `List`/`Array`/`Interval` for the `R`-typed result), so a lookup through
+    // the receiver class must still find the spawning mark. No list of
+    // classes to keep in sync: whatever defines the selector gets marked.
+    for m in methods.iter_mut() {
+        if COLLECTION_SPAWN_SELECTORS.contains(&m.selector.as_str()) {
+            m.spawns_block = true;
+        }
+    }
+    Ok(())
 }
 
 /// Mark `Block>>fork`, which runs its receiver block in a new process
@@ -769,12 +778,9 @@ pub(super) fn extract_class_metadata(
     if class_name == "Block" {
         mark_block_spawns(&mut methods)?;
     }
-    // `Collection` defines `parallelCollect:`; `List`/`Array`/`Interval`
-    // override it (for the `R`-typed result), so a lookup through the
-    // receiver class must find the spawning mark there too.
-    if PARALLEL_COLLECT_CLASSES.contains(&class_name.as_str()) {
-        mark_parallel_collect_spawns(&mut methods, &class_name)?;
-    }
+    // `Collection` defines `parallelCollect:`; any class overriding it needs
+    // the mark too (see `mark_parallel_collect_spawns`).
+    mark_parallel_collect_spawns(&mut methods, &class_name)?;
 
     let type_params = class
         .type_params

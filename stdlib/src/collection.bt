@@ -229,7 +229,7 @@ abstract typed Value subclass: Collection(E)
 
   /// The results of `block` on every element, evaluated concurrently, as a
   /// `List(R)` in element order. Shared by `parallelCollect:` here and by the
-  /// `List(R)` / `Array(R)` overrides, so the result typing lives in the
+  /// `List(R)` / `Array(R)` / `Interval` overrides, so the result typing lives in the
   /// override's declared return type (as with `collect:`) and the spawning
   /// logic lives once.
   internal parallelValues: block :: Block(E, R) -> List(R) =>
