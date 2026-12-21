@@ -420,14 +420,14 @@ fn test_mark_parallel_collect_spawns_marks_expected_selectors() {
         method_meta("parallelCollect:"),
         method_meta("parallelCollect:maxConcurrency:"),
     ];
-    mark_parallel_collect_spawns(&mut methods).unwrap();
+    mark_parallel_collect_spawns(&mut methods, "Collection").unwrap();
     assert!(methods.iter().all(|m| m.spawns_block));
 }
 
 #[test]
 fn test_mark_parallel_collect_spawns_errors_when_selectors_missing() {
     let mut methods = vec![method_meta("other:")];
-    assert!(mark_parallel_collect_spawns(&mut methods).is_err());
+    assert!(mark_parallel_collect_spawns(&mut methods, "Collection").is_err());
 }
 
 // --- extract_class_metadata error paths and Timer/Parallel/Collection triggers ---
@@ -582,6 +582,36 @@ fn test_extract_class_metadata_collection_marks_spawning_methods() {
     )
     .unwrap();
     assert!(meta.methods.iter().all(|m| m.spawns_block));
+}
+
+#[test]
+fn test_extract_class_metadata_parallel_collect_overrides_mark_spawning_methods() {
+    // BT-6627: List/Array/Interval override `parallelCollect:` with a typed
+    // result; a lookup through the receiver class must still see the spawn.
+    for class in ["List", "Array", "Interval", "SomeFutureOverride"] {
+        let (_temp, dir) = temp_utf8_dir();
+        let file = dir.join(format!("{}.bt", class.to_lowercase()));
+        fs::write(
+            &file,
+            format!(
+                "Object subclass: {class}\n  \
+                 parallelCollect: block => nil\n  \
+                 parallelCollect: block maxConcurrency: n => nil\n"
+            ),
+        )
+        .unwrap();
+
+        let meta = extract_class_metadata(
+            &file,
+            &format!("bt@stdlib@{}", class.to_lowercase()),
+            &std::collections::HashMap::new(),
+        )
+        .unwrap();
+        assert!(
+            meta.methods.iter().all(|m| m.spawns_block),
+            "{class} parallelCollect: overrides must be marked spawns_block"
+        );
+    }
 }
 
 // --- synthesize_value_auto_methods (via extract_class_metadata) ---

@@ -53,6 +53,29 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
+  /// Array `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed a user object
+  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is migrated, so a
+  /// non-block now raises type_error.
+  testArrayParallelCollectP1WithUserObjectImpl =>
+    recv := self id: (Array withAll: #(1, 2))
+    x0 := self id: (ArgRatchetThunk new)
+    call := [recv parallelCollect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// Array `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed a user
+  /// object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is migrated, so a
+  /// non-block now raises type_error.
+  testArrayParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
+    recv := self id: (Array withAll: #(1, 2))
+    x0 := self id: (ArgRatchetThunk new)
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
   /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed a user object implementing
   /// value: EXPECTED TO CHANGE (ADR 0160 decision 6): Array is migrated, so a non-block now raises
   /// type_error.
@@ -1215,6 +1238,29 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
+  /// Interval `parallelCollect:`, parameter `block` :: `Block(Integer, R)`, passed a user object
+  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Interval is migrated, so a
+  /// non-block now raises type_error.
+  testIntervalParallelCollectP1WithUserObjectImpl =>
+    recv := self id: (1 to: 5)
+    x0 := self id: (ArgRatchetThunk new)
+    call := [recv parallelCollect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// Interval `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(Integer, R)`, passed a
+  /// user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Interval is
+  /// migrated, so a non-block now raises type_error.
+  testIntervalParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
+    recv := self id: (1 to: 5)
+    x0 := self id: (ArgRatchetThunk new)
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
   /// Interval `select:`, parameter `block` :: `Block(Integer, Boolean)`, passed a user object
   /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Interval is migrated, so a
   /// non-block now raises type_error.
@@ -1361,6 +1407,29 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: #(1, 2, 3)
     x0 := self id: (ArgRatchetThunk new)
     call := [recv collect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// List `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed a user object implementing
+  /// value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is migrated, so a non-block now raises
+  /// type_error.
+  testListParallelCollectP1WithUserObjectImpl =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: (ArgRatchetThunk new)
+    call := [recv parallelCollect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// List `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed a user
+  /// object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): List is migrated, so a
+  /// non-block now raises type_error.
+  testListParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
+    recv := self id: #(1, 2, 3)
+    x0 := self id: (ArgRatchetThunk new)
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self describeClass: call
     expected := "error:#type_error"
     self assert: out equals: expected
