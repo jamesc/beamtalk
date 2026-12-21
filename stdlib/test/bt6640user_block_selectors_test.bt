@@ -22,6 +22,15 @@ TestCase subclass: Bt6640UserBlockSelectorsTest
     r := Bt6640Registry spawn
     self assert: (r whileFalse: 1) equals: 301
 
+  testActorValue =>
+    r := Bt6640Registry spawn
+    self assert: r value equals: 5
+    self assert: (r value: 1) equals: 401
+
+  testActorIfTrue =>
+    r := Bt6640Registry spawn
+    self assert: (r ifTrue: 1) equals: 501
+
   testValueOnDo =>
     r := Bt6640Router new
     self assert: (r on: "abc" do: [:n :: Integer | n * 2]) equals: 6

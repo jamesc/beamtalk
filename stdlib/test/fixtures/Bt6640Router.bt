@@ -4,4 +4,6 @@
 // BT-6640: fixture for bt6640_user_block_selectors_test.bt.
 
 Value subclass: Bt6640Router
-  on: name :: String do: block :: Block(Integer, Integer) -> Integer => block value: name size
+
+  on: name :: String do: block :: Block(Integer, Integer) -> Integer =>
+    block value: name size

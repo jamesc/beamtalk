@@ -15,3 +15,9 @@ Actor subclass: Bt6640Registry
   whileTrue: x :: Integer -> Integer => x + 200
 
   whileFalse: x :: Integer -> Integer => x + 300
+
+  value => 5
+
+  value: x :: Integer -> Integer => x + 400
+
+  ifTrue: x :: Integer -> Integer => x + 500
