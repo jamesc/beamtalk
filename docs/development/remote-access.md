@@ -1,31 +1,116 @@
 # Remote Access
 
-This guide covers how to access a Beamtalk REPL workspace from another machine or network.
+This guide covers how to use a Beamtalk workspace that runs on another machine.
 
 ## Overview
 
-By default, the REPL WebSocket server binds to `127.0.0.1` (localhost only), which means only local processes can connect. For remote access, use the `--bind` flag to bind to a different address.
+The recommended way is an `ssh://` address ([ADR 0165](../ADR/0165-ssh-transport-for-remote-workspaces.md)). The local `beamtalk` (or `beamtalk-mcp`) runs the same command on the workspace's host over your system `ssh`, so:
 
-## Options
+- the workspace cookie, which is also the Erlang distribution cookie, never leaves the host;
+- nothing new listens on the network, and no `--bind` flag is needed;
+- your `~/.ssh/config`, agent, `ProxyJump` and `known_hosts` apply as they do for git;
+- paths mean the same thing they mean locally, and the client and workspace are the same build.
 
-### SSH Tunneling (Simplest)
+The host needs Beamtalk installed and an SSH server; the client needs the OpenSSH `ssh` program. Beamtalk adds no SSH server or library.
 
-The easiest way to access a remote REPL — no `--bind` flag needed:
+By default the REPL WebSocket server binds to `127.0.0.1`, so only local processes can connect. The `--bind` options further down are for the cases `ssh://` does not cover.
 
-```bash
-# On the remote machine (default localhost binding; pin the port, since
-# the default is OS-assigned):
-beamtalk repl --port 49152
+## `ssh://` workspaces
 
-# On your local machine, create an SSH tunnel:
-ssh -L 49152:127.0.0.1:49152 user@remote-host
-
-# Then attach through the tunnel with the workspace's cookie
-# (~/.beamtalk/workspaces/<id>/cookie on the remote machine):
-beamtalk workspace attach --port 49152 --cookie <cookie>
+```text
+ssh://[user@]host[:port]/<path>
 ```
 
-This works with the default `127.0.0.1` binding and requires no additional configuration.
+The path follows Mercurial's rule: `ssh://host/src/sicp` and `ssh://host/~/src/sicp` are `src/sicp` under the remote home directory, and `ssh://host//srv/sicp` is the absolute path `/srv/sicp`. For `repl` and `beamtalk-mcp` it names a project directory. For `workspace attach` it names a workspace name or id.
+
+### The REPL
+
+```bash
+# A REPL for the project on the remote host:
+beamtalk repl ssh://pi.local/src/sicp
+
+# Attach to a running workspace by name or id:
+beamtalk workspace attach ssh://build-01/7f3a9c
+```
+
+Both get a terminal when your stdin is one, so line editing, colour and Ctrl-C work as they do locally.
+
+### An agent's `.mcp.json`
+
+```json
+{
+  "mcpServers": {
+    "beamtalk": {
+      "command": "beamtalk-mcp",
+      "args": ["--remote", "ssh://devbox/api", "--start"]
+    }
+  }
+}
+```
+
+`--start` starts the project's workspace if it is not running. MCP runs with no terminal and `BatchMode=yes`: no one is there to type a passphrase or accept a host key, so it fails at once with ssh's message. Connect once by hand (`ssh devbox true`) to accept the host key, and use an agent or an unencrypted key for the login.
+
+### Choosing the programs
+
+- **Local `ssh`:** `ssh` from `PATH`. `BEAMTALK_SSH_COMMAND` replaces it; it is split into words with POSIX-style quoting and no shell, like `GIT_SSH_COMMAND` but identical on Windows. Options in it come before Beamtalk's own and win.
+- **Remote program:** `beamtalk` (`beamtalk-mcp` for MCP) as found on the remote non-interactive `PATH`. `--remote-command <path>` or `BEAMTALK_REMOTE_COMMAND` names it explicitly. A leading `~/` is expanded to the remote `$HOME`; `~user/` is rejected.
+
+```bash
+beamtalk repl ssh://devbox/api --remote-command '~/.cargo/bin/beamtalk'
+export BEAMTALK_REMOTE_COMMAND=/opt/beamtalk/bin/beamtalk
+```
+
+A non-interactive ssh login often has not read the files that set your `PATH` (a version manager's shim, `~/.cargo/bin`). On a GitHub runner, neither OTP nor `beamtalk` was found that way. If you see exit status 127, use `--remote-command` with a full path, or set `PATH` in a file the non-interactive shell reads (for bash, `~/.bashrc` above its "return if not interactive" line, or `~/.ssh/environment` where `PermitUserEnvironment` allows it).
+
+### Login scripts must not print to stdout
+
+MCP speaks over ssh's stdout. Anything the remote login writes there (`echo` in `.bashrc` or `.profile`, a banner script) reaches the MCP host before the first message. Output without a trailing newline corrupts the `initialize` reply. This is the same rule git and rsync impose: send such output to stderr, or only when the shell is interactive.
+
+### Exit statuses
+
+The command exits with ssh's status, and adds a hint after ssh's own message for two of them:
+
+| Status | Meaning |
+|---|---|
+| 127 | The remote program was not found: see `--remote-command` above. |
+| 255 | ssh itself failed (connection, host key, authentication). Also what ssh returns after Ctrl-C under `-T`, so no hint is printed after an interrupt. |
+| 2 | The address was rejected before ssh started. |
+
+### When the link drops
+
+The local side sends keepalives every 15 seconds and notices a dead link in under a minute. The remote side notices only when sshd does. After a silent drop (cable pulled, laptop asleep) the remote REPL keeps running until sshd's keepalive gives up: set `ClientAliveInterval` (and `ClientAliveCountMax`) in `sshd_config` to bound it, otherwise TCP keepalive ends it after about two hours. Killing the local `ssh` process ends the remote REPL in about 1.5 seconds. The workspace itself is a detached node and keeps running, as it does when any client exits.
+
+### Pinning a key to one project
+
+In the host's `authorized_keys`, `restrict,command=…` fixes what a key runs:
+
+```text
+restrict,command="beamtalk-mcp -C api --start" ssh-ed25519 AAAA... agent@laptop
+```
+
+This stops the key being used for a shell, a port forward or a different project. It pins **which project a key reaches, not what the session may do**: the MCP session it opens can still evaluate code, including `Erlang os cmd:`. It narrows the door, not the room. Give such a key only to someone you would give a shell. One account is one person; teams use the Phoenix front ([ADR 0091](../ADR/0091-remote-workspace-access-phoenix-authenticated-front.md)).
+
+### VS Code
+
+Use [VS Code Remote-SSH](https://code.visualstudio.com/docs/remote/ssh) for editor use. The editor server, the Beamtalk extension and the language server then run on the host and reach the workspace on its loopback; nothing here is needed. A local VS Code or language server against a remote workspace is not supported yet (see Future Work in the ADR).
+
+### Not yet verified
+
+A **Windows client** (the ssh child is built and lint-clean but has not been run on Windows) and **VS Code Remote-SSH with the Beamtalk extension** have not been verified: BT-6556 tracks them. Remote hosts whose login shell is not POSIX-compatible (`cmd.exe`, PowerShell) are not supported.
+
+## Fallback: a manual SSH tunnel
+
+If you cannot run Beamtalk's `ssh://` (for example a tool that only speaks the WebSocket), forward the port, but do not copy the cookie off the host. Attach from a shell **on the host**, where the cookie file is already readable:
+
+```bash
+# On the host (default localhost binding; pin the port, since the default is OS-assigned):
+beamtalk repl --port 49152
+
+# On your machine, forward the port:
+ssh -L 49152:127.0.0.1:49152 user@remote-host
+```
+
+A client on your machine would need the workspace cookie to authenticate, and that cookie is the Erlang distribution cookie, so copying it elsewhere widens who can run code as the workspace owner. Prefer `beamtalk workspace attach ssh://remote-host/<name>`, which runs `attach` on the host. A tunnel is only useful when the other end is a WebSocket client you control that holds its own copy of the cookie; treat that copy like an SSH private key.
 
 ### Tailscale (Recommended for Teams)
 
@@ -155,8 +240,9 @@ WebSockets are closed with code 1012 and clients reconnect. A name in
 
 ## Security Considerations
 
+- **`ssh://`** keeps the cookie on the host and adds no listener; it is the preferred remote path.
 - **Cookie authentication** is always active regardless of bind address. The WebSocket connection requires a valid cookie handshake before any REPL operations (see [ADR 0020](../ADR/0020-connection-security.md)).
 - **Localhost binding** (`127.0.0.1`, the default) limits the attack surface to local processes only.
-- **Tailscale binding** is preferred for remote access because traffic is encrypted and authenticated by the Tailscale mesh.
+- **Tailscale binding** is preferred over other network binding because traffic is encrypted and authenticated by the Tailscale mesh.
 - **All-interfaces binding** (`0.0.0.0`) should only be used behind a firewall or reverse proxy. The `--confirm-network` flag is required to prevent accidental exposure.
 - Consider **TLS termination** via a reverse proxy (Caddy, nginx) for any non-Tailscale remote access.

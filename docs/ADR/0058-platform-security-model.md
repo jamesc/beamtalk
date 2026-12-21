@@ -71,7 +71,7 @@ This decision has three parts:
 The boundary is the authentication layer defined in ADR 0020:
 
 - **Local connections:** loopback binding (`127.0.0.1`) + cookie handshake. The OS filesystem ACL (`chmod 600` on the cookie file) is the actual authentication gate.
-- **Remote connections:** mTLS (`ssl_dist`) or a network overlay (Tailscale/WireGuard) provides transport-level identity before the cookie check.
+- **Remote connections:** mTLS (`ssl_dist`) or a network overlay (Tailscale/WireGuard) provides transport-level identity before the cookie check. *Amended by [ADR 0165](0165-ssh-transport-for-remote-workspaces.md): `ssh://` runs the tools on the workspace's host, so the cookie stays there. The mTLS reference is stale: TLS distribution was removed in PR #1401 (see the update at the top).*
 - **Browser access:** Origin validation + cookie handshake. Reverse proxy (Caddy/Nginx) handles TLS termination.
 
 **Inside the boundary** (authenticated): full execution privilege. No further access controls apply. `Erlang os cmd: "rm -rf /"` is a valid Beamtalk expression that will execute if typed by an authenticated user. This is intentional.

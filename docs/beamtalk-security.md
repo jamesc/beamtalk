@@ -12,7 +12,7 @@ This is the same trust model as `erl` (the Erlang shell), `iex` (Elixir), `irb` 
 
 ### REPL WebSocket Server
 
-The REPL server (`beamtalk_repl_server`) is a cowboy WebSocket listener (ADR 0020). By default it binds the IPv4 loopback address `127.0.0.1`; `beamtalk repl --bind <addr>` changes that (an IPv4 address such as `0.0.0.0`, or `tailscale`, which resolves to the host's Tailscale IPv4 address; IPv6 is not accepted). A non-loopback `--bind` is refused unless `--confirm-network` is also given, and it always prints a warning that the `ws://` transport is unencrypted, so the cookie and all evaluated code cross the network in cleartext. Use it only on a network you trust (e.g. Tailscale).
+The REPL server (`beamtalk_repl_server`) is a cowboy WebSocket listener (ADR 0020). By default it binds the IPv4 loopback address `127.0.0.1`; `beamtalk repl --bind <addr>` changes that (an IPv4 address such as `0.0.0.0`, or `tailscale`, which resolves to the host's Tailscale IPv4 address; IPv6 is not accepted). A non-loopback `--bind` is refused unless `--confirm-network` is also given, and it always prints a warning that the `ws://` transport is unencrypted, so the cookie and all evaluated code cross the network in cleartext. Use it only on a network you trust (e.g. Tailscale). For remote access prefer `beamtalk repl ssh://host/<dir>`, which keeps the cookie on the host and needs no `--bind` ([remote access](development/remote-access.md)).
 
 ```erlang
 socket_opts => [{ip, BindAddr}, {port, Port}]
