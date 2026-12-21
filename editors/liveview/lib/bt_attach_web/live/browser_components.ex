@@ -420,11 +420,18 @@ defmodule BtAttachWeb.Live.BrowserComponents do
                   phx-click="browser_open_alias"
                   phx-value-name={alias_row["name"]}
                   phx-value-package={alias_row["package"]}
-                  title={alias_row["name"]}
+                  title={SystemBrowser.alias_head(alias_row)}
                 >
                   <span class="twig">●</span>
-                  <span class="cls mono">{alias_row["name"]}</span>
+                  <span class="cls mono">{SystemBrowser.alias_head(alias_row)}</span>
                   <span class="alias-expansion mono">= {alias_row["expansion"]}</span>
+                  <span
+                    :if={SystemBrowser.alias_recursive?(alias_row)}
+                    class="runtime-tag"
+                    title="recursive alias"
+                  >
+                    recursive
+                  </span>
                   <span
                     :if={alias_row["source_origin"] && alias_row["source_origin"] != "project"}
                     class={"source-origin-tag #{SystemBrowser.source_origin_class(alias_row)}"}

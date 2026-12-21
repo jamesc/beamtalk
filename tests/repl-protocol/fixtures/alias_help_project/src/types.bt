@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A pair of values.
+type LoadedPair(K, V) = Tuple(K, V)
+/// A tree of integers.
+type LoadedTree = Integer | List(LoadedTree)
+type LoadedColor = #red | #green

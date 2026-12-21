@@ -2393,6 +2393,69 @@ fn e2e_load_project_accepts_alias_only_file() {
     );
 }
 
+/// BT-6589: `:help <Alias>` answers for an alias declared in a file the
+/// workspace loaded (not typed at the prompt, not stdlib), with its
+/// parameter list, its doc comment and the recursive marker.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_help_covers_alias_from_loaded_file() {
+    // The workspace's project is where `:help` looks, as `beamtalk repl` in a
+    // project directory sets it: copy the fixture to a temp project root.
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let project = tmp_dir.path();
+    let fixture = workspace_root().join("tests/repl-protocol/fixtures/alias_help_project");
+    fs::copy(fixture.join("beamtalk.toml"), project.join("beamtalk.toml"))
+        .expect("Failed to copy manifest");
+    fs::create_dir_all(project.join("src")).expect("Failed to create src dir");
+    fs::copy(fixture.join("src/types.bt"), project.join("src/types.bt"))
+        .expect("Failed to copy alias source");
+    let manager = ProcessManager::start_library_project(project, "alias_help", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let response = client
+        .send_op(&RequestBuilder::load_project(
+            &project.to_string_lossy(),
+            false,
+        ))
+        .expect("load-project failed");
+    assert!(
+        !response.is_error() && response.errors.is_empty(),
+        "alias project rejected: {:?}",
+        response.errors
+    );
+    let pair = client
+        .eval("Beamtalk help: LoadedPair")
+        .expect(":help LoadedPair");
+    assert!(
+        pair.contains("type LoadedPair(K, V) = Tuple(K, V)"),
+        "head carries the parameter list: {pair}"
+    );
+    assert!(pair.contains("A pair of values."), "doc comment: {pair}");
+    assert!(
+        !pair.contains("Recursive"),
+        "a non-recursive alias is not marked: {pair}"
+    );
+    let tree = client
+        .eval("Beamtalk help: LoadedTree")
+        .expect(":help LoadedTree");
+    assert!(
+        tree.contains("type LoadedTree = Integer | List(LoadedTree)"),
+        "declaration: {tree}"
+    );
+    assert!(tree.contains("Recursive: yes"), "recursive marker: {tree}");
+    let color = client
+        .eval("Beamtalk help: LoadedColor")
+        .expect(":help LoadedColor");
+    assert!(
+        color.contains("type LoadedColor = #red | #green"),
+        "non-parametric alias: {color}"
+    );
+    assert!(
+        !color.contains("Recursive"),
+        "a non-recursive alias is not marked: {color}"
+    );
+}
+
 /// BT-4940: a path dependency's beams live under the consumer's
 /// `_build/deps/<name>/ebin` (outside any package) and embed a path relative
 /// to the dependency's own root. `sourceFile` must name the dependency's
