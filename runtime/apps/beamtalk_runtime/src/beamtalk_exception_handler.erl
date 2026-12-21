@@ -232,16 +232,8 @@ user-defined error subclass), uses it directly instead of kind_to_class.
 Raw Erlang errors (not #beamtalk_error{}) are wrapped first.
 """.
 -spec matches_class_name(atom(), term()) -> boolean().
-matches_class_name(ClassName, #beamtalk_error{kind = Kind, class = ErrorClass}) ->
-    BaseName = ClassName,
-    %% If error.class is an exception class, use it directly.
-    %% Otherwise fall back to kind_to_class (built-in error kinds).
-    ActualClass =
-        case is_exception_class(ErrorClass) of
-            true -> ErrorClass;
-            false -> kind_to_class(Kind)
-        end,
-    beamtalk_class_registry:inherits_from(ActualClass, BaseName);
+matches_class_name(ClassName, #beamtalk_error{} = Error) ->
+    beamtalk_class_registry:inherits_from(exception_class(Error), ClassName);
 matches_class_name(ClassName, RawError) when not is_map(RawError) ->
     %% Raw Erlang error (e.g. badarith) — wrap to get a kind, then match
     #{?BT_CLASS_TAG_KEY := _, error := Inner} = wrap(RawError),
@@ -263,8 +255,13 @@ wrap(Other) ->
     wrap_raw(Other).
 
 %% The `$beamtalk_class` a `#beamtalk_error{}` is wrapped as: its own class when
-%% that is an exception class, else the class for its kind.
+%% that is an exception class, else the class for its kind. A does-not-understand
+%% is the exception: its `class` is the *receiver's* class (an `Error` that was
+%% sent an unknown message), not the class of the error, so it is always the
+%% kind's class (BT-6586).
 -spec exception_class(#beamtalk_error{}) -> atom().
+exception_class(#beamtalk_error{kind = does_not_understand}) ->
+    kind_to_class(does_not_understand);
 exception_class(#beamtalk_error{kind = Kind, class = ErrorClass}) ->
     case is_exception_class(ErrorClass) of
         true -> ErrorClass;
