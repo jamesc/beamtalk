@@ -158,7 +158,7 @@ The actor sends are dominated by `h2Protocol` (19), `socket` (12), `h2Store:` (1
 
 ### After the annotations (BT-6610, BT-6613)
 
-`BEAMTALK_CODEGEN_DIAGNOSTICS=1 beamtalk build --force --optimize` (`0.10.0-edge+d157944`) over `benchmarks-game/` in `jamesc/beamtalk-examples`, at the commit before the annotations (`6ea8fdc`) and at `main` with them (`0953525`, beamtalk-examples#4):
+`BEAMTALK_CODEGEN_DIAGNOSTICS=1 beamtalk build --force --optimize` (`0.10.0-edge+d157944`) over [`benchmarks-game/`](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game) in `jamesc/beamtalk-examples`, at the commit before the annotations (`6ea8fdc`) and at `main` with them (`0953525`, beamtalk-examples#4):
 
 | Reason | Before | After |
 |---|--:|--:|
