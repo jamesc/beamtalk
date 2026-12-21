@@ -58,8 +58,11 @@ fetches it at a pinned commit into `_build/realworld`:
 At that version all 13 files, 157 requests, pass.
 
 The suite needs network access to GitHub and npm and a free local port, so
-it is not part of the repository's CI. The BUnit tests are: `beamtalk test`
-(or `just test`) runs them, and CI runs them with the other examples.
+it is not part of the repository's CI. Run the BUnit tests with
+`beamtalk test` here, or `just test-conduit` from the repository root (with the
+compiler built from source). The repository's `just test-examples` and
+`build-examples` leave this package out, because building it fetches the
+`http` package and its dependencies from GitHub and those recipes stay offline.
 
 ## Design
 
@@ -130,7 +133,8 @@ the one-process bottleneck that the single actor imposes.
   passes `#("8000")`, but each element is a `Binary`, so `args first asInteger`
   raises `does_not_understand` even though the parameter is typed
   `List(String)` (BT-6569). `Conduit main:` parses the port with
-  `erlang:binary_to_integer/1`.
+  `erlang:binary_to_integer/1`; switch back to `args first asInteger` once
+  BT-6569 is fixed.
 - **`DateTime` has whole seconds only.** There is no millisecond field or
   format token, so `Timestamp` adds the milliseconds itself.
 - **`asBase64Url` always pads.** JWT wants unpadded base64url; `Jwt` strips

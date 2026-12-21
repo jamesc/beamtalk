@@ -17,7 +17,8 @@ Object subclass: Conduit
 
   /// Script entry: `beamtalk run Conduit main: [port]` (default 8000).
   class main: args :: List(String) -> Nil =>
-    // The arguments arrive as Binary, not String (BT-6569), so parse with the BIF.
+    // The arguments arrive as Binary, not String, so parse with the BIF; use
+    // `args first asInteger` once BT-6569 is fixed.
     port := args isEmpty ifTrue: [8000] ifFalse: [Erlang erlang binary_to_integer: args first]
     server := self start: port
     Console printLine: "Conduit API listening on http://localhost:" ++ server port printString
