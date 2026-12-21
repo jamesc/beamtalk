@@ -35,6 +35,7 @@ use beamtalk_core::build_layout::BuildLayout;
 use beamtalk_package::lint_pipeline::find_package_root;
 use beamtalk_package::manifest;
 
+mod base_classes;
 mod execution;
 mod junit;
 mod property;
@@ -70,7 +71,7 @@ pub(crate) struct TestCaseClass {
 pub(crate) fn discover_test_classes(
     source_path: &Utf8Path,
 ) -> Result<(Vec<TestCaseClass>, Vec<String>)> {
-    discover_test_classes_in_hierarchy(source_path, &HashMap::new())
+    discover_test_classes_in_hierarchy(source_path, &HashMap::new(), &HashSet::new())
 }
 
 /// Whether `superclass` is `TestCase` or, following `superclass_index`
@@ -90,20 +91,71 @@ fn inherits_from_test_case(superclass: &str, superclass_index: &HashMap<String, 
     false
 }
 
+/// Whether `superclass` or one of its ancestors below `TestCase` declares a
+/// `test*` method. See [`discover_test_classes_in_hierarchy`] for `testless`.
+fn inherits_test_methods(
+    superclass: &str,
+    superclass_index: &HashMap<String, String>,
+    testless: &HashSet<String>,
+) -> bool {
+    let mut current = superclass;
+    for _ in 0..=superclass_index.len() {
+        if current == "TestCase" {
+            return false;
+        }
+        if !testless.contains(current) {
+            return true;
+        }
+        match superclass_index.get(current) {
+            Some(next) => current = next,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// What test discovery knows about the classes a test file may inherit from:
+/// `superclass_index` completed with every `class_infos` superclass (the
+/// package index has no dependency entries), and the classes declaring no
+/// `test*` method.
+fn discovery_hierarchy(
+    mut superclass_index: HashMap<String, String>,
+    class_infos: &[beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo],
+) -> (HashMap<String, String>, HashSet<String>) {
+    let mut testless = HashSet::new();
+    let mut with_tests = HashSet::new();
+    for info in class_infos {
+        if let Some(superclass) = &info.superclass {
+            superclass_index
+                .entry(info.name.to_string())
+                .or_insert_with(|| superclass.to_string());
+        }
+        if info.methods.iter().any(|m| m.selector.starts_with("test")) {
+            with_tests.insert(info.name.to_string());
+        } else {
+            testless.insert(info.name.to_string());
+        }
+    }
+    testless.retain(|name| !with_tests.contains(name));
+    (superclass_index, testless)
+}
+
 /// Discover `TestCase` subclasses in a `.bt` file by parsing the AST.
 ///
 /// A class qualifies when its superclass is `TestCase` or reaches it through
-/// `superclass_index` (BT-3768: an abstract test case under `fixtures/`
-/// holding the `test*` methods, with one-line concrete subclasses in the test
-/// files). An indirect subclass qualifies even with no `test*` method of its
-/// own: the `BUnit` runtime runs the test methods it inherits from every
-/// superclass below `TestCase` (`beamtalk_test_case:test_class_selectors/1`)
-/// and skips an `abstract` test class.
+/// `superclass_index` (a shared base class in `src/`, a dependency,
+/// `fixtures/` or another test file), and it has a `test*` method of its own or
+/// an inherited one: the `BUnit` runtime runs the test methods it inherits from
+/// every superclass below `TestCase`
+/// (`beamtalk_test_case:test_class_selectors/1`) and skips an `abstract` test
+/// class. `testless` names the known classes declaring no `test*` method; an
+/// ancestor outside it is taken to declare some.
 ///
 /// Returns discovered test classes and any `@load` directives.
 pub(crate) fn discover_test_classes_in_hierarchy(
     source_path: &Utf8Path,
     superclass_index: &HashMap<String, String>,
+    testless: &HashSet<String>,
 ) -> Result<(Vec<TestCaseClass>, Vec<String>)> {
     let content = fs::read_to_string(source_path)
         .into_diagnostic()
@@ -156,7 +208,7 @@ pub(crate) fn discover_test_classes_in_hierarchy(
             source_path, candidates
         );
     }
-    let test_classes = test_class_in_module(&module, superclass_index)
+    let test_classes = test_class_in_module(&module, superclass_index, testless)
         .into_iter()
         .collect();
 
@@ -181,6 +233,7 @@ fn test_case_class_count(
 fn test_class_in_module(
     module: &beamtalk_core::ast::Module,
     superclass_index: &HashMap<String, String>,
+    testless: &HashSet<String>,
 ) -> Option<TestCaseClass> {
     let class = module
         .classes
@@ -201,9 +254,11 @@ fn test_class_in_module(
     // No setUp/tearDown/serial detection here — the BUnit runner
     // (beamtalk_test_runner) handles all lifecycle and serialization in Erlang.
 
-    // An indirect subclass inherits its test methods (see
+    // A shared base that only holds helpers is not run as an empty case (see
     // `discover_test_classes_in_hierarchy`'s doc comment).
-    if test_methods.is_empty() && class.superclass_name() == "TestCase" {
+    if test_methods.is_empty()
+        && !inherits_test_methods(class.superclass_name(), superclass_index, testless)
+    {
         return None;
     }
     Some(TestCaseClass {
@@ -715,6 +770,9 @@ struct TestPipeline {
     /// are folded in. Empty until then.
     package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
     /// Fixture class-name to module-name index.
+    /// Test files declaring a base class of a test class under test
+    /// (`base_classes::find_base_classes`).
+    base_class_files: Vec<Utf8PathBuf>,
     fixture_class_index: HashMap<String, String>,
     /// Module names of pre-compiled fixtures (from `fixtures/` directory).
     precompiled_modules: HashSet<String>,
@@ -1112,6 +1170,7 @@ fn initialize_pipeline(
         fixture_protocol_defs: FixtureProtocolDefs::default(),
         package: std::sync::Arc::default(),
         fixture_class_index: HashMap::new(),
+        base_class_files: Vec::new(),
         precompiled_modules: HashSet::new(),
         all_fixture_modules: Vec::new(),
         compiled_tests: Vec::new(),
@@ -1168,12 +1227,41 @@ fn resolve_fixtures_dir(test_path: &Utf8Path) -> Utf8PathBuf {
 /// a Smalltalk image where all classes exist in the running environment.
 fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
     let fixtures_dir = resolve_fixtures_dir(&pipeline.test_path);
+    let fixture_files = if fixtures_dir.is_dir() {
+        find_test_files(&fixtures_dir)?
+    } else {
+        Vec::new()
+    };
 
     // Build the fixture class index separately so it can be merged per-file in
     // Phase 1. Also merge into the combined index for Phase 0 fixture compilation,
     // where cross-package and cross-fixture references are allowed.
     // Also build a fixture superclass index so the class hierarchy
     // resolves correctly for Value sub-subclasses defined across fixture files.
+    let mut indexes = build_fixture_class_indexes(&fixture_files)?;
+
+    // Shared test base classes declared in other test files are indexed with
+    // the fixtures; the ones not run are compiled after the test files.
+    let mut known = pipeline.class_superclass_index.clone();
+    known.extend(indexes.1.clone());
+    let (known, _) = discovery_hierarchy(known, &pipeline.all_class_infos);
+    let bases = base_classes::find_base_classes(
+        &pipeline.test_files,
+        &pipeline.test_path,
+        &fixtures_dir,
+        &known,
+    )?;
+    if !bases.is_empty() {
+        let mut files = fixture_files;
+        files.extend(bases.iter().map(|base| base.file.clone()));
+        indexes = build_fixture_class_indexes(&files)?;
+        // A base is compiled as a test file, so it has a test file's module.
+        for base in &bases {
+            let module_name = test_file_module_name(&base.file, &pipeline.pkg_root_to_name)?;
+            indexes.0.insert(base.class_name.clone(), module_name);
+        }
+    }
+    pipeline.base_class_files = bases.into_iter().map(|base| base.file).collect();
     let (
         fixture_class_index,
         fixture_superclass_index,
@@ -1181,19 +1269,7 @@ fn compile_fixtures(pipeline: &mut TestPipeline) -> Result<()> {
         fixture_protocol_infos,
         fixture_alias_infos,
         fixture_protocol_defs,
-    ) = if fixtures_dir.is_dir() {
-        let fixture_files = find_test_files(&fixtures_dir)?;
-        build_fixture_class_indexes(&fixture_files)?
-    } else {
-        (
-            HashMap::new(),
-            HashMap::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            FixtureProtocolDefs::default(),
-        )
-    };
+    ) = indexes;
     pipeline.fixture_protocol_defs = fixture_protocol_defs;
     pipeline
         .class_module_index
@@ -1270,6 +1346,13 @@ fn discover_and_compile_tests(pipeline: &mut TestPipeline) -> Result<()> {
         )?;
     }
 
+    compile_unrun_base_classes(
+        pipeline,
+        &fixtures_dir,
+        &mut fixture_modules_by_name,
+        &mut pending_test_cores,
+    )?;
+
     // Batch compile all test file cores in a single BEAM process startup.
     // This replaces the previous per-file compile_batch calls (one BEAM startup per file).
     // Skipped in snapshot-only mode (BT-3887): no `.beam` is ever read from
@@ -1285,6 +1368,65 @@ fn discover_and_compile_tests(pipeline: &mut TestPipeline) -> Result<()> {
     pipeline.all_fixture_modules.sort();
     pipeline.all_fixture_modules.dedup();
 
+    Ok(())
+}
+
+/// Compile the shared base classes that are not themselves run — the file was
+/// not asked for, or its class has no tests — so their subclasses can load.
+fn compile_unrun_base_classes(
+    pipeline: &mut TestPipeline,
+    fixtures_dir: &Utf8Path,
+    fixture_modules_by_name: &mut HashMap<String, Utf8PathBuf>,
+    pending_cores: &mut Vec<Utf8PathBuf>,
+) -> Result<()> {
+    let mut files = pipeline.base_class_files.clone();
+    files.sort();
+    files.dedup();
+    for file in &files {
+        let module_name = test_file_module_name(file, &pipeline.pkg_root_to_name)?;
+        if pipeline
+            .compiled_tests
+            .iter()
+            .any(|t| t.test_class.module_name == module_name)
+        {
+            continue;
+        }
+        if pipeline.all_fixture_modules.contains(&module_name) {
+            miette::bail!(
+                "Test file '{file}' compiles to module '{module_name}', which a fixture \
+                 already uses. Rename or move one of the files."
+            );
+        }
+        let (file_class_index, file_super_index) = class_index_for_file(
+            file,
+            &pipeline.pkg_class_indexes,
+            &pipeline.fixture_class_index,
+            &pipeline.class_module_index,
+            &pipeline.class_superclass_index,
+        );
+        let hierarchy = ClassHierarchyContext {
+            class_module_index: file_class_index,
+            class_superclass_index: file_super_index,
+            package: std::sync::Arc::clone(&pipeline.package),
+        };
+        let (_, load_files) = discover_test_classes(file)?;
+        resolve_load_directives(
+            pipeline,
+            file,
+            &load_files,
+            fixtures_dir,
+            fixture_modules_by_name,
+            &hierarchy,
+        )?;
+        let package = pipeline.current_package_for(file);
+        let core_file = pipeline
+            .fixture_compiler(&hierarchy, package.as_deref())
+            .generate_core_file(file, &module_name)
+            .wrap_err_with(|| format!("Failed to compile test base class file '{file}'"))?;
+        pending_cores.push(core_file);
+        // Loaded with the fixtures, ahead of the test classes.
+        pipeline.all_fixture_modules.push(module_name);
+    }
     Ok(())
 }
 
@@ -1397,8 +1539,10 @@ fn compile_bunit_test_file(
         &pipeline.class_superclass_index,
     );
 
+    let (discovery_super_index, testless) =
+        discovery_hierarchy(file_super_index.clone(), &pipeline.all_class_infos);
     let (mut test_classes, load_files) =
-        discover_test_classes_in_hierarchy(test_file, &file_super_index)?;
+        discover_test_classes_in_hierarchy(test_file, &discovery_super_index, &testless)?;
 
     // BT-4868: a test file's module is named from its path by the one rule the
     // build and the REPL loader share (`bt@{package}@test@{path}`), never from
@@ -2196,13 +2340,26 @@ mod tests {
                 .into_iter()
                 .collect();
 
-        let (classes, _) = discover_test_classes_in_hierarchy(&file, &index).unwrap();
+        let (classes, _) =
+            discover_test_classes_in_hierarchy(&file, &index, &HashSet::new()).unwrap();
         assert_eq!(classes.len(), 1);
         assert_eq!(classes[0].class_name, "ConcreteTest");
         assert!(classes[0].test_methods.is_empty());
 
         // Without the index the superclass is unknown, so nothing is found.
         let (classes, _) = discover_test_classes(&file).unwrap();
+        assert!(classes.is_empty());
+    }
+
+    #[test]
+    fn test_indirect_subclass_without_any_test_method_is_not_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = Utf8PathBuf::from_path_buf(temp.path().join("mid_test.bt")).unwrap();
+        fs::write(&file, "BareBase subclass: MidTest\n  helper => 1\n").unwrap();
+        let index: HashMap<String, String> =
+            [("BareBase".to_string(), "TestCase".to_string())].into();
+        let testless: HashSet<String> = ["BareBase".to_string()].into();
+        let (classes, _) = discover_test_classes_in_hierarchy(&file, &index, &testless).unwrap();
         assert!(classes.is_empty());
     }
 
