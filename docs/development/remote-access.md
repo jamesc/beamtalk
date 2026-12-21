@@ -62,6 +62,18 @@ export BEAMTALK_REMOTE_COMMAND=/opt/beamtalk/bin/beamtalk
 
 A non-interactive ssh login often has not read the files that set your `PATH` (a version manager's shim, `~/.cargo/bin`). On a GitHub runner, neither OTP nor `beamtalk` was found that way. If you see exit status 127, use `--remote-command` with a full path, or set `PATH` in a file the non-interactive shell reads (for bash, `~/.bashrc` above its "return if not interactive" line, or `~/.ssh/environment` where `PermitUserEnvironment` allows it).
 
+#### `erl` or `erlc` was not found over ssh
+
+Erlang can be installed and still be missing from the remote login's `PATH`. zsh reads `~/.zshrc` only in interactive shells, and bash's `~/.bashrc` usually stops at an "if not interactive" line, so a non-interactive `ssh host cmd` finds `beamtalk` (named by `--remote-command`) but not `erl`. The error names the program and the `PATH` it searched:
+
+```
+`erl` was not found on PATH.
+PATH searched: /Users/me/dist/bin:/usr/bin:/bin:/usr/sbin:/sbin
+This is a non-interactive ssh login: it does not read ~/.zshrc (or the part of ~/.bashrc after its interactive check). Set PATH in ~/.zshenv (zsh) or at the top of ~/.bashrc (bash). See docs/development/remote-access.md.
+```
+
+Fix it on the remote host: put the `PATH` line that reaches your Erlang (the version manager's shims, or its `bin`) in `~/.zshenv` for zsh, or above the interactive check at the top of `~/.bashrc` for bash. Check with `ssh devbox 'command -v erl erlc'`. The same hint appears when a package dependency fails to compile for this reason (the warning lists the cause under the failure).
+
 ### Login scripts must not print to stdout
 
 MCP speaks over ssh's stdout. Anything the remote login writes there (`echo` in `.bashrc` or `.profile`, a banner script) reaches the MCP host before the first message. Output without a trailing newline corrupts the `initialize` reply. This is the same rule git and rsync impose: send such output to stderr, or only when the shell is interactive.
