@@ -207,11 +207,17 @@ do_returns_nil_test() ->
 
 set_dispatch_class_test() ->
     Set = beamtalk_set:from_list([1, 2]),
-    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Set'), 'bt@stdlib@set':dispatch('class', [], Set)).
+    ?assertEqual(
+        beamtalk_primitive:class_of_object_by_name('Set'),
+        'bt@stdlib@set':dispatch('class', [], Set)
+    ).
 
 set_dispatch_class_empty_test() ->
     Set = beamtalk_set:from_list([]),
-    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Set'), 'bt@stdlib@set':dispatch('class', [], Set)).
+    ?assertEqual(
+        beamtalk_primitive:class_of_object_by_name('Set'),
+        'bt@stdlib@set':dispatch('class', [], Set)
+    ).
 
 set_dispatch_size_test() ->
     Set = beamtalk_set:from_list([1, 2, 3]),
