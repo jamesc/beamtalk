@@ -445,6 +445,25 @@ impl CoreErlangGenerator {
         self.with_closure_body_frame(&body, |this| this.generate_block_body_slice(&body))
     }
 
+    /// BT-6639: [`Self::generate_block_body`] for an arm whose value nobody
+    /// reads (an arm of a discarded `ifTrue:`/`ifFalse:` statement). Every
+    /// statement, the last included, is lowered as a statement and the arm
+    /// answers `'nil'`, so a literal tail (`self.k := 0` yields `0`) never
+    /// sits in an ignored position.
+    pub(super) fn generate_block_body_discarded(
+        &mut self,
+        block: &Block,
+    ) -> Result<Document<'static>> {
+        let body = super::util::collect_body_exprs(&block.body);
+        if body.is_empty() {
+            return Ok(Document::Str("'nil'"));
+        }
+        self.with_closure_body_frame(&body, |this| {
+            let docs = this.generate_block_body_statements(&body, false)?;
+            Ok(docvec![docs, "'nil'"])
+        })
+    }
+
     /// Generates a slice of block body expressions with proper state threading.
     ///
     /// Handles field assignments specially to keep State{n} variables in scope
@@ -470,11 +489,20 @@ impl CoreErlangGenerator {
         if body.is_empty() {
             return Ok(Document::Str("'nil'"));
         }
+        self.generate_block_body_statements(body, true)
+    }
 
+    /// The statement loop of [`Self::generate_block_body_slice`]. With
+    /// `last_is_value` false every statement is lowered as a discarded one.
+    fn generate_block_body_statements(
+        &mut self,
+        body: &[&Expression],
+        last_is_value: bool,
+    ) -> Result<Document<'static>> {
         let mut docs: Vec<Document<'static>> = Vec::with_capacity(body.len());
 
         for (i, expr) in body.iter().enumerate() {
-            let is_last = i == body.len() - 1;
+            let is_last = last_is_value && i == body.len() - 1;
             // BT-5031: INVARIANT - classification and emission see the same node.
             // `classify_block_expr` and `generate_block_expr` key on the raw node
             // (`is_local_var_assignment`, `is_field_assignment`), so a parenthesised
@@ -589,10 +617,48 @@ impl CoreErlangGenerator {
                 // is a flat statement sequence with no `ThreadedIr` frame of
                 // its own to splice into.
                 let frame = self.current_frame();
-                let tv = self.threaded_expression(expr, frame)?;
+                let marked = self.discarded_spans.len();
+                self.mark_discarded_conditional(expr);
+                let tv = self.threaded_expression(expr, frame);
+                self.discarded_spans.truncate(marked);
+                let tv = tv?;
                 let prelude_doc = self.closure_prelude_doc(&tv.prelude, expr.span());
+                // BT-6639: a pure value (a construct's `element(1, Carrier)`)
+                // that is discarded is not emitted: erlc warns "the result of
+                // calling element/2 is ignored" for the dead `let _Unit`.
+                if tv.value.is_pure() {
+                    return Ok(prelude_doc);
+                }
                 let value_doc = self.threaded_value_doc(&tv.value);
                 Ok(docvec![prelude_doc, "let _Unit = ", value_doc, " in "])
+            }
+        }
+    }
+
+    /// BT-6639: registers what a discarded statement's value would be read through: the
+    /// literal blocks of a boolean conditional (`generate_pure_boolean_case`)
+    /// or a field write's value (`generate_field_assignment`).
+    fn mark_discarded_conditional(&mut self, expr: &Expression) {
+        if let Expression::Assignment { value, .. } = expr
+            && super::expr_shape::field_assignment_name(expr).is_some()
+        {
+            self.discarded_spans.push(value.span());
+        }
+        if let Expression::MessageSend {
+            selector,
+            arguments,
+            is_cast: false,
+            ..
+        } = expr
+            && matches!(
+                selector.name().as_str(),
+                "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:" | "ifFalse:ifTrue:"
+            )
+        {
+            for arg in arguments {
+                if let Expression::Block(block) = arg {
+                    self.discarded_spans.push(block.span);
+                }
             }
         }
     }

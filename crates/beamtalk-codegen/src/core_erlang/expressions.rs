@@ -810,8 +810,9 @@ impl CoreErlangGenerator {
         // ADR 0137 §3: an actor closure writes a field in place, through the
         // cell; the assignment answers the assigned value and rebinds nothing.
         if self.in_cell_closure() {
+            let discarded = self.discarded_spans.contains(&value.span());
             let value_doc = self.expression_doc(value)?;
-            return Ok(self.cell_field_write_doc(field_name, value_doc));
+            return Ok(self.cell_field_write_doc(field_name, value_doc, discarded));
         }
         let (site, frame) = (
             FieldWriteSite::for_context(self.context),

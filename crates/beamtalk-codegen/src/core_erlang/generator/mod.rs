@@ -415,6 +415,13 @@ pub struct CoreErlangGenerator {
     /// mode like an actor instance method (BT-6023), so it is in
     /// `synced_calls_scope` whether or not a `class_context` exists.
     pub(in crate::core_erlang) in_legacy_clause: bool,
+    /// BT-6639: spans whose value a discarded statement never reads
+    /// (`generate_block_expr`'s `SideEffect`): the literal blocks of a boolean
+    /// conditional, lowered by `generate_block_body_discarded`, and the value
+    /// of a field write, whose cell write then answers its `put` result. So
+    /// no arm or write yields a literal that erlc reports as "a term is
+    /// constructed, but never used".
+    pub(in crate::core_erlang) discarded_spans: Vec<beamtalk_core::source_analysis::Span>,
     /// Value-type-specific codegen state. `Some` when compiling value types.
     pub(in crate::core_erlang) value_type_context: Option<ValueTypeContext>,
     /// Snapshot of the class hierarchy for this generation (ADR 0078).
@@ -693,6 +700,7 @@ impl CoreErlangGenerator {
             repl_context: Some(ReplContext::new()),
             class_context: Some(ClassContext::new()),
             in_legacy_clause: false,
+            discarded_spans: Vec::new(),
             value_type_context: Some(ValueTypeContext::new()),
             class_hierarchy: None,
             repl_pattern_hierarchy: None,

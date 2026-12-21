@@ -67,3 +67,54 @@ fn warnings_as_errors_rejects_any_core_module() {
         "OTP's core_lint no longer trips +warnings_as_errors (BT-6560): use the flag in this file's tests"
     );
 }
+
+/// BT-6639: a discarded value — a statement-position loop's construct value
+/// (`element/2`) and a discarded conditional or field write whose value is a
+/// literal — leaves no dead call or never-used term for erlc to report.
+#[test]
+fn discarded_values_raise_no_erlc_warning() {
+    let statements = [
+        "#(1, 2, 3) do: [:x | self.k := self.k + x]",
+        "#(1, 2, 3) inject: 0 into: [:a :x | self.k := self.k + x]",
+        "[self.k < 5] whileTrue: [self.k := self.k + 1]",
+        "3 timesRepeat: [self.k := self.k + 1]",
+        "1 to: 3 do: [:i | self.k := self.k + i]",
+        "self.k := 0",
+        "n > 0 ifTrue: [self.k := 0]",
+        "n > 0 ifTrue: [self.k := n] ifFalse: [self.k := 0]",
+        "n > 0 ifFalse: [self.k := 0] ifTrue: [self.k := 1]",
+    ];
+    for (i, statement) in statements.iter().enumerate() {
+        let src = format!(
+            "Actor subclass: Looper\n  state: k :: Integer = 0\n  run: n :: Integer =>\n    {statement}\n    self.k\n"
+        );
+        if let Some(w) = warnings_of(&src, &format!("bt6639_looper{i}")) {
+            assert!(
+                w.trim().is_empty(),
+                "erlc warned on a discarded value in `{statement}`:\n{w}"
+            );
+        }
+    }
+}
+
+/// The issue's actor: a statement-position loop plus a conditional with field
+/// assignments in one method.
+#[test]
+fn loop_and_conditional_in_one_actor_raise_no_erlc_warning() {
+    let src = "Actor subclass: Mixed\n  state: k :: Integer = 0\n  run: n :: Integer =>\n    #(1, 2, 3) do: [:x | self.k := self.k + x]\n    n > 0 ifTrue: [self.k := n] ifFalse: [self.k := 0]\n    self.k\n";
+    if let Some(w) = warnings_of(src, "bt6639_mixed") {
+        assert!(w.trim().is_empty(), "erlc warned:\n{w}");
+    }
+}
+
+/// The value of a discarded conditional is never read, so each arm ends
+/// `'nil'` after its effects instead of yielding the assigned literal.
+#[test]
+fn discarded_conditional_arms_end_in_nil() {
+    let src = "Actor subclass: Looper\n  state: k :: Integer = 0\n  run: n :: Integer =>\n    n > 0 ifTrue: [self.k := 0]\n    self.k\n";
+    let code = core_of(src, "bt6639_arms");
+    assert!(
+        code.contains("in 'nil' <'false'>"),
+        "taken arm should end 'nil':\n{code}"
+    );
+}

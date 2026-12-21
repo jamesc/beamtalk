@@ -488,6 +488,22 @@ pub(in crate::core_erlang) enum ValueRef {
     /// version it references resolves correctly by construction, just
     /// unverified by this pass.
     Doc(Document<'static>),
+    /// `element(1, <carrier>)`: the value slot of a construct's answer tuple
+    /// bound to the named variable. Renders exactly as the
+    /// `ValueRef::Doc(CarrierRef::value())` it replaces, but is known to be a
+    /// pure projection, so a consumer that discards the value
+    /// ([`Self::is_pure`]) drops it instead of emitting a dead `element/2`
+    /// call (erlc: "the result of calling element/2 is ignored").
+    CarrierValue(String),
+}
+
+impl ValueRef {
+    /// `true` if evaluating this value can neither raise nor have an effect,
+    /// so a consumer that discards it emits nothing for it. A `Doc` is opaque
+    /// (an arbitrary expression), so it is never pure.
+    pub(in crate::core_erlang) fn is_pure(&self) -> bool {
+        !matches!(self, ValueRef::Doc(_))
+    }
 }
 
 /// The mutation an individual [`ThreadedStmt::Bind`] performs. `Put` is built
