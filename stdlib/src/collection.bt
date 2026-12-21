@@ -243,7 +243,8 @@ abstract typed Value subclass: Collection(E)
     results collect: [:r | r unwrap]
 
   /// Chunked form of `parallelValues:` (see `parallelCollect:maxConcurrency:`).
-  internal parallelValues: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> List(R) =>
+  internal parallelValues: block :: Block(E, R)
+      maxConcurrency: maxConcurrency :: Integer -> List(R) =>
     maxConcurrency > 0 ifFalse: [
       ^TypeError signal: "maxConcurrency must be a positive Integer, got: "
         ++ maxConcurrency printString

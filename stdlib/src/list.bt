@@ -287,8 +287,7 @@ sealed typed Collection(E) subclass: List(E)
   /// ```beamtalk
   /// #(1, 2, 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
-  parallelCollect: block :: Block(E, R) -> List(R) =>
-    self parallelValues: block
+  parallelCollect: block :: Block(E, R) -> List(R) => self parallelValues: block
 
   /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.
   ///

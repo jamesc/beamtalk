@@ -151,7 +151,8 @@ typed Collection(Integer) subclass: Interval
   /// ```beamtalk
   /// (1 to: 3) parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #(2, 4, 6)
   /// ```
-  parallelCollect: block :: Block(Integer, R) maxConcurrency: maxConcurrency :: Integer -> List(R) =>
+  parallelCollect: block :: Block(Integer, R)
+      maxConcurrency: maxConcurrency :: Integer -> List(R) =>
     self parallelValues: block maxConcurrency: maxConcurrency
 
   /// Select elements for which `block` returns true.
