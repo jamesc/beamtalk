@@ -3,7 +3,7 @@
 
 // BT-6576: JSONTestSuite (Nicolas Seriot, MIT) run against `Json parse:`.
 //
-// The files live in stdlib/test/fixtures/json_test_suite/ (see its LICENSE).
+// The files live in test/fixtures/json_test_suite/ (see its LICENSE).
 // `y_` files must parse, `n_` files must be rejected with a `Result error`
 // (never a raise, crash or hang), and `i_` (implementation-defined) files
 // must return a `Result` either way. The `i_` choices are pinned below and
@@ -13,12 +13,12 @@ TestCase subclass: JsonTestSuiteTest
 
   /// Files in the vendored suite whose name starts with `prefix`, sorted.
   internal suiteFiles: prefix :: String -> List(String) =>
-    names := (File listDirectory: "stdlib/test/fixtures/json_test_suite") unwrap
+    names := (File listDirectory: "test/fixtures/json_test_suite") unwrap
     (names select: [:n | n startsWith: prefix]) sort
 
   /// Parse one suite file; the Result, never a raise.
   internal parseFile: name :: String =>
-    bytes := (File readBinary: "stdlib/test/fixtures/json_test_suite/{name}") unwrap
+    bytes := (File readBinary: "test/fixtures/json_test_suite/{name}") unwrap
     Json parse: bytes
 
   testSuiteIsVendoredInFull =>
