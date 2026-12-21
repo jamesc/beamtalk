@@ -11,6 +11,7 @@ type ParamAliasPair(A, B) = ParamAliasOpt(A) | List(B)
 type ParamAliasStep(X) = Block(X, X)
 
 Object subclass: ParamAliasUser
+
   class firstOr: xs :: List(Integer) -> ParamAliasOpt(Integer) =>
     xs isEmpty ifTrue: [nil] ifFalse: [xs first]
 

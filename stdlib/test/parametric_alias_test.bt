@@ -30,7 +30,7 @@ TestCase subclass: ParametricAliasTest
   testNestedInstantiation =>
     xs :: List(ParamAliasOpt(Integer)) := #(1, nil, 3)
     self assert: xs size equals: 3
-    self assert: (ParamAliasUser describe: #("x")) equals: "#(\"x\")"
+    self assert: (ParamAliasUser describe: #("x")) equals: "#(""x"")"
 
   testBareParametricAliasIsDynamic =>
     o :: ParamAliasOpt := "anything"
