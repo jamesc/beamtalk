@@ -864,7 +864,7 @@ fn missing_fields_key_decodes_as_an_unknown_field_set() {
 }
 
 /// BT-6644: `'has_dynamic_field_writer'` survives the `__beamtalk_meta` wire,
-/// and an artifact without the key decodes as `false`.
+/// and an artifact without the key decodes as "may write".
 #[test]
 fn has_dynamic_field_writer_survives_the_meta_wire() {
     let meta = |flag: Option<&str>| {
@@ -892,5 +892,6 @@ fn has_dynamic_field_writer_survives_the_meta_wire() {
     };
     assert!(parse_class_hierarchy_from_term(&meta(Some("true")))[0].has_dynamic_field_writer);
     assert!(!parse_class_hierarchy_from_term(&meta(Some("false")))[0].has_dynamic_field_writer);
-    assert!(!parse_class_hierarchy_from_term(&meta(None))[0].has_dynamic_field_writer);
+    // A real meta map from before the key existed: unknown, so "may write".
+    assert!(parse_class_hierarchy_from_term(&meta(None))[0].has_dynamic_field_writer);
 }

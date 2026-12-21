@@ -446,9 +446,14 @@ pub(crate) fn parse_class_info_from_meta_term(
             .into_iter()
             .collect();
 
+    // BT-6644: a real meta map (`meta_version`) from before this key existed
+    // may well have a `fieldAt:put:` sender, so a missing key reads as "may
+    // write", the safe direction for the undeclared-field check (and it only
+    // demotes BT-1948's construction-site finding to a hint). A bare
+    // runtime-seeded entry (no `meta_version`) decodes as `false`.
     let has_dynamic_field_writer = map_get(m, "has_dynamic_field_writer")
         .and_then(term_to_bool)
-        .unwrap_or(false);
+        .unwrap_or_else(|| map_get(m, "meta_version").is_some());
 
     let methods = parse_method_infos_from_map(m, "method_info", class_name);
     let class_methods = parse_method_infos_from_map(m, "class_method_info", class_name);
@@ -502,9 +507,8 @@ pub(crate) fn parse_class_info_from_meta_term(
         state_kinds,
         initialize_assigns,
         // BT-1948 (ADR 0124 §6): the `fieldAt:put:`/`perform:` dynamic-writer
-        // scan result, carried in `__beamtalk_meta` (BT-6644). An artifact
-        // built before the key existed decodes as `false`, so a chain through
-        // one cannot use it to exempt itself from the undeclared-field check.
+        // scan result, carried in `__beamtalk_meta` (BT-6644); a real meta map
+        // from before the key existed decodes as `true` ("may write").
         has_dynamic_field_writer,
         methods,
         class_methods,
