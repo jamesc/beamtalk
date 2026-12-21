@@ -156,10 +156,9 @@ impl CoreErlangGenerator {
         docs.push(self.generate_supervisor_instance_side(class)?);
 
         // User-defined class-side method functions
-        if !class.class_methods.is_empty() {
-            docs.push(self.generate_class_method_functions(class)?);
-            docs.push(Document::Str("\n"));
-        }
+        // (and the undefined-function handler, which every class module has)
+        docs.push(self.generate_class_method_functions(class)?);
+        docs.push(Document::Str("\n"));
 
         // superclass/0, __beamtalk_meta/0, register_class/0
         docs.push(self.generate_superclass_function(module));
