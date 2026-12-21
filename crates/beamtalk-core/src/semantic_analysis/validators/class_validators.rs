@@ -716,6 +716,13 @@ fn check_slot_assignment_at(
             receiver, field, ..
         } = target.as_ref()
         && receiver.is_self()
+        // An undeclared field is `check_undeclared_self_fields`' error; this
+        // one would point at a `withX:` that does not exist (BT-6644).
+        && (!fields_fully_known(class_name, hierarchy)
+            || hierarchy
+                .all_state(class_name)
+                .iter()
+                .any(|d| d.as_str() == field.name.as_str()))
     {
         report_self_slot_assignment(
             field.name.as_str(),

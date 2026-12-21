@@ -91,3 +91,16 @@ fn testcase_fixture_fields_are_exempt() {
     );
     assert!(hits.is_empty(), "{hits:?}");
 }
+
+#[test]
+fn value_write_of_undeclared_field_draws_only_the_unknown_field_error() {
+    let n = analyse(&parse_bt(
+        "Value subclass: Point\n  field: x :: Integer = 0\n  bad => self.y := 1",
+    ))
+    .result
+    .diagnostics
+    .iter()
+    .filter(|d| d.severity == Severity::Error)
+    .count();
+    assert_eq!(n, 1);
+}
