@@ -1381,6 +1381,8 @@ self.total := self.total * factor
 
 **Note:** `self.field` compiles to direct map access, not a message send. For external access to another actor's state, use message sends.
 
+**Undeclared fields are a compile error.** `self.x`, read or written, must name a field (`field:` or `state:`) declared on the class or an ancestor; otherwise the compiler reports ``unknown field `x` on `Helper` `` rather than failing at run time with "key not found". When the class has a unary method `x` the hint says "did you mean `self x`?" (a common slip: `self.msgId` for `self msgId`), otherwise it suggests a close field name. Classes whose fields are not fully known stay exempt: a superclass defined in another file, `native:` classes, and `TestCase` subclasses (fixture fields are set in `setUp`).
+
 **Parenthesized assignment:** A field assignment used as an operand (the receiver or argument of a send, an element of a literal, an assigned value) must be wrapped in parentheses. There, `(self.x := 5)` answers the assigned value:
 
 <!-- btskip: method-body code shown outside a method -->

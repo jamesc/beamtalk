@@ -24,6 +24,7 @@ use crate::ast::{
 };
 use crate::ast_walker::{for_each_child, later_cascade_sends, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -1219,6 +1220,109 @@ fn class_side_self_field_error(field: &str, span: Span) -> Diagnostic {
     )
     .with_hint("`self.x` reads an instance's state. Class methods have none.")
     .with_category(DiagnosticCategory::Type)
+}
+
+/// Reading or writing `self.x` where `x` is not a declared field of the class
+/// or an ancestor is a compile error (BT-6644).
+///
+/// Without it the read compiles and fails at run time with "key not found",
+/// the typical cause being `self.msgId` written for the unary send
+/// `self msgId`. Classes whose field set is not fully known here stay exempt:
+/// a chain with a superclass defined in another file, a chain recovered from a
+/// file with parse errors, `TestCase` subclasses (fixture fields are set in `setUp`), `native:` classes, and classes not in the hierarchy
+/// (a standalone method on a class from another file). Class-side methods are
+/// `check_class_side_self_field_access`'s territory (ADR 0153).
+pub(crate) fn check_undeclared_self_fields(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (class_name, side, method) in module.methods_with_owner() {
+        if side != MethodSide::Instance || !fields_fully_known(class_name, hierarchy) {
+            continue;
+        }
+        let declared = hierarchy.all_state(class_name);
+        for stmt in &method.body {
+            report_undeclared_self_fields(
+                &stmt.expression,
+                class_name,
+                &declared,
+                hierarchy,
+                diagnostics,
+            );
+        }
+    }
+}
+
+/// Whether every field of `class_name` is declared in source this hierarchy has seen.
+fn fields_fully_known(class_name: &str, hierarchy: &ClassHierarchy) -> bool {
+    hierarchy.has_class(class_name)
+        // `TestCase` fixtures set fields in `setUp` with no declaration (the
+        // permanent exemption `check_value_slot_assignment` documents).
+        && !hierarchy.is_testcase_subclass(class_name)
+        && !hierarchy.has_cross_file_parent(class_name)
+        && !hierarchy.has_incomplete_surface_in_chain(class_name)
+        && !hierarchy.ancestors(class_name).any(|info| info.is_native)
+}
+
+fn report_undeclared_self_fields(
+    expr: &Expression,
+    class_name: &str,
+    declared: &[EcoString],
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    // A block with its own `self` parameter rebinds `self` (ClassBuilder method blocks).
+    if let Expression::Block(block) = expr
+        && block.parameters.iter().any(|p| p.name == "self")
+    {
+        return;
+    }
+    if let Expression::FieldAccess {
+        receiver,
+        field,
+        span,
+    } = expr
+        && receiver.is_self()
+        && !declared.iter().any(|d| d.as_str() == field.name.as_str())
+    {
+        diagnostics.push(undeclared_self_field_error(
+            &field.name,
+            class_name,
+            declared,
+            hierarchy,
+            *span,
+        ));
+    }
+    for_each_child(expr, &mut |child| {
+        report_undeclared_self_fields(child, class_name, declared, hierarchy, diagnostics);
+    });
+}
+
+fn undeclared_self_field_error(
+    field: &str,
+    class_name: &str,
+    declared: &[EcoString],
+    hierarchy: &ClassHierarchy,
+    span: Span,
+) -> Diagnostic {
+    let hint = if hierarchy.find_method(class_name, field).is_some() {
+        format!("did you mean `self {field}`? `{class_name}` has a unary method `{field}`.")
+    } else if let Some(close) = declared
+        .iter()
+        .filter(|d| edit_distance(d, field) <= 2)
+        .min_by_key(|d| edit_distance(d, field))
+    {
+        format!("did you mean `self.{close}`?")
+    } else if declared.is_empty() {
+        format!("`{class_name}` declares no fields")
+    } else {
+        let names: Vec<&str> = declared.iter().map(EcoString::as_str).collect();
+        format!("Declared fields: {}", names.join(", "))
+    };
+    Diagnostic::error(format!("unknown field `{field}` on `{class_name}`"), span)
+        .with_hint(hint)
+        .with_category(DiagnosticCategory::Type)
 }
 
 #[cfg(test)]
