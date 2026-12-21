@@ -1677,6 +1677,12 @@ fn run_class_aware_validators(
     validators::check_empty_method_bodies(module, &mut result.diagnostics);
     // ADR 0153: a class has no slots, so class-side `self.x` is an error.
     validators::check_class_side_self_field_access(module, &mut result.diagnostics);
+    // BT-6644: `self.x` where `x` is no declared field is a compile error.
+    validators::check_undeclared_self_fields(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
     // BT-4302: a class method that creates a resource tied to the caller.
     validators::check_class_method_ffi(module, &result.class_hierarchy, &mut result.diagnostics);
     // ADR 0131 §6 and Phase 0 (BT-3745): outer-local writes that no
