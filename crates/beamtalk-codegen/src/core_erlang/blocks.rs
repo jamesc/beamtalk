@@ -36,6 +36,7 @@
 
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
+use crate::core_erlang::control_flow::{IF_TRUE_IF_FALSE, SoloBoolean};
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -618,7 +619,7 @@ impl CoreErlangGenerator {
                 // its own to splice into.
                 let frame = self.current_frame();
                 let marked = self.discarded_spans.len();
-                self.mark_discarded_conditional(expr);
+                self.mark_discarded_value_spans(expr);
                 let tv = self.threaded_expression(expr, frame);
                 self.discarded_spans.truncate(marked);
                 let tv = tv?;
@@ -635,10 +636,10 @@ impl CoreErlangGenerator {
         }
     }
 
-    /// BT-6639: registers what a discarded statement's value would be read through: the
+    /// BT-6639: registers the spans a discarded statement's value would be read through: the
     /// literal blocks of a boolean conditional (`generate_pure_boolean_case`)
     /// or a field write's value (`generate_field_assignment`).
-    fn mark_discarded_conditional(&mut self, expr: &Expression) {
+    fn mark_discarded_value_spans(&mut self, expr: &Expression) {
         if let Expression::Assignment { value, .. } = expr
             && super::expr_shape::field_assignment_name(expr).is_some()
         {
@@ -650,10 +651,11 @@ impl CoreErlangGenerator {
             is_cast: false,
             ..
         } = expr
-            && matches!(
-                selector.name().as_str(),
-                "ifTrue:" | "ifFalse:" | "ifTrue:ifFalse:" | "ifFalse:ifTrue:"
-            )
+            && {
+                // The selectors `generate_pure_boolean_case` is reached for.
+                let name = selector.name();
+                SoloBoolean::from_keyword(&name).is_some() || name == IF_TRUE_IF_FALSE
+            }
         {
             for arg in arguments {
                 if let Expression::Block(block) = arg {

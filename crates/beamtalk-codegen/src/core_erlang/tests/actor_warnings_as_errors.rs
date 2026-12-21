@@ -83,6 +83,8 @@ fn discarded_values_raise_no_erlc_warning() {
         "n > 0 ifTrue: [self.k := 0]",
         "n > 0 ifTrue: [self.k := n] ifFalse: [self.k := 0]",
         "n > 0 ifFalse: [self.k := 0] ifTrue: [self.k := 1]",
+        "n > 0 and: [self.k := 0]",
+        "n > 0 or: [self.k := 0]",
     ];
     for (i, statement) in statements.iter().enumerate() {
         let src = format!(
