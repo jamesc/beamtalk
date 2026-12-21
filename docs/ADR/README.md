@@ -192,7 +192,7 @@ Each ADR follows the structure in [TEMPLATE.md](TEMPLATE.md). Key sections:
 | [0163](0163-property-based-testing-in-bunit.md) | Property-Based Testing in BUnit ([evidence](0163-property-tests-evidence.md)) | Accepted (2026-12-19) | 2026-12-19 |
 | [0164](0164-recursive-and-parametric-type-aliases.md) | Recursive and Parametric Type Aliases | Accepted (2026-12-20) | 2026-12-20 |
 | [0165](0165-ssh-transport-for-remote-workspaces.md) | SSH Transport for Remote Workspaces ([evidence](0165-ssh-wire-check-evidence.md)) | Accepted (2026-12-20) | 2026-12-20 |
-| [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Accepted (2026-12-21) | 2026-12-21 |
+| [0166](0166-type-guided-guarded-sends.md) | Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard ([evidence](0166-guarded-sends-evidence.md)) | Proposed | 2026-12-21 |
 
 > ADR 0086 was originally numbered 0069 (a collision with *Actor Observability and Tracing*) and was renumbered on 2026-05-25.
 

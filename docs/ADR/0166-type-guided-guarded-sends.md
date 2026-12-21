@@ -1,7 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Accepted (2026-12-21). The maintainer took the recommendation on each open question; the decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Proposed (2026-12-21). The maintainer has decided the open questions (recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21)); acceptance waits on an independent `/review-adr`. Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
