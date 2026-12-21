@@ -6510,6 +6510,9 @@ name is resolved in this order:
    chain of renames is followed);
 3. otherwise no class is there: a read answers `[]` / `false` / `nil` and an edit raises
    `class_not_found`. A class removed after the rename is gone.
+   A class object whose class was renamed and then killed while it had no module (a
+   `ClassBuilder` class) reads the same way: the kill removes the class and the rename
+   record that led to it (BT-6559).
 
 Because dispatch always walks the class chain live (ADR 0032 — no flattened
 method-table cache), removing an overriding method instantly re-exposes
