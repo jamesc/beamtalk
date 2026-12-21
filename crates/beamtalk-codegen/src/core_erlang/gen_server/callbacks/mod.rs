@@ -268,25 +268,22 @@ struct LogAndStop<'a> {
 /// arm shared by the generated `init/1`'s uninitialized-field check and its
 /// two `{'error', …}` result clauses.
 fn log_and_stop_arm(arm: LogAndStop<'_>) -> Document<'static> {
-    let mut log_map = vec![
-        Document::Str("~{'class' => "),
-        leaf::var(arm.class_name_var.clone()),
-        Document::Str(", 'reason' => "),
-        arm.reason,
+    let mut log_entries = vec![
+        (leaf::atom("class"), leaf::var(arm.class_name_var.clone())),
+        (leaf::atom("reason"), arm.reason),
     ];
     if let Some(stack) = arm.stacktrace {
-        log_map.push(Document::Str(", 'stacktrace' => "));
-        log_map.push(stack);
+        log_entries.push((leaf::atom("stacktrace"), stack));
     }
-    log_map.push(Document::Str(", 'domain' => ['beamtalk'|['runtime'|[]]]}~"));
+    log_entries.push((
+        leaf::atom("domain"),
+        Document::Str("['beamtalk'|['runtime'|[]]]"),
+    ));
+    let log_map = form::map_literal(log_entries);
     let stop = form::tuple([leaf::atom("stop"), arm.stop_reason, arm.stop_state]);
     let log = bind(
         leaf::var("_"),
-        form::call(
-            "logger",
-            "error",
-            [leaf::var(arm.msg_var.clone()), Document::Vec(log_map)],
-        ),
+        form::call("logger", "error", [leaf::var(arm.msg_var.clone()), log_map]),
         stop,
     );
     let formatted = match arm.formatted_var {

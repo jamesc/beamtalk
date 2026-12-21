@@ -108,3 +108,26 @@ TestCase subclass: DigestTest
   testHmacSha512NonBinaryKeyRaisesTypeError =>
     @expect type
     self should: [Digest hmacSha512: "hello" key: 42] raise: #type_error
+
+  testConstantTimeEqualTrueForEqualInputs =>
+    mac := Digest hmacSha256: "message" key: "secret"
+    self assert: (Digest constantTimeEqual: mac to: (Digest hmacSha256: "message" key: "secret"))
+
+  testConstantTimeEqualFalseForDifferentMac =>
+    mac := Digest hmacSha256: "message" key: "secret"
+    self deny: (Digest constantTimeEqual: mac to: (Digest hmacSha256: "tampered" key: "secret"))
+
+  testConstantTimeEqualFalseForDifferentLength =>
+    self deny: (Digest constantTimeEqual: "abc" to: "abcd")
+    self deny: (Digest constantTimeEqual: "abcd" to: "abc")
+
+  testConstantTimeEqualEmptyInputs =>
+    self assert: (Digest constantTimeEqual: "" to: "")
+
+  testConstantTimeEqualNonBinaryRaisesTypeError =>
+    @expect type
+    self should: [Digest constantTimeEqual: 42 to: "abc"] raise: #type_error
+
+  testConstantTimeEqualNonBinarySecondArgRaisesTypeError =>
+    @expect type
+    self should: [Digest constantTimeEqual: "abc" to: 42] raise: #type_error

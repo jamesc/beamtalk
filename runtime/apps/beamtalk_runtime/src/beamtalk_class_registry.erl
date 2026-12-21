@@ -1913,7 +1913,6 @@ start_restarted_class_1(ClassName, Module, Started, Generation) ->
                 {error, _} = Removing ->
                     Removing;
                 ok ->
-                    ok = beamtalk_class_restart_limit:record(ClassName),
                     log_restarted_class(ClassName, Module, NewPid)
             end;
         {error, {already_started, ExistingPid}} ->
@@ -1921,8 +1920,10 @@ start_restarted_class_1(ClassName, Module, Started, Generation) ->
             %% Return the existing process — no need to log an error. Nothing
             %% was started, so no slot of the restart limit is spent.
             {ok, ExistingPid};
+        {error, {restart_limit, _, _, _}} = Spent ->
+            %% BT-6628: the limit was spent after `restart_compiled_class/5` asked it.
+            Spent;
         {error, Reason} = Err ->
-            ok = beamtalk_class_restart_limit:record(ClassName),
             ?LOG_ERROR(
                 "Failed to restart crashed class process for '~p': ~p",
                 [ClassName, Reason],
@@ -1956,7 +1957,8 @@ log_restarted_class(ClassName, Module, NewPid) ->
 %% Its `init/1` also registered the derived registries (xref, compiler cache,
 %% protocol index) after the removal's own purge ran, and `terminate/2` does not
 %% purge them, so the purge runs again here (idempotent) once nothing holds the
-%% name. A stopped restart spends no slot of the restart limit.
+%% name. The slot of the restart limit a stopped restart spent goes with the class's
+%% history, which its removal forgets.
 %%
 %% Known, narrow window: the check is the removal generation alone. A class the
 %% user redefines in place between the restart's `start/2` registering the name

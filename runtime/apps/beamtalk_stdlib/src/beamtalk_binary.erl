@@ -41,6 +41,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `deserializeWithUsed/1` | binary_to_term with byte count             |
 | `asBase64:/1`         | Standard base64 encode                         |
 | `asBase64Url:/1`      | URL-safe base64 encode                         |
+| `asBase64UrlUnpadded:/1` | URL-safe base64 encode, no `=` padding      |
 | `asHex:/1`            | Lowercase hex encode                           |
 """.
 
@@ -68,7 +69,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 -export_type([binary_or_string/0]).
 
 %% Instance methods — encoding
--export([asBase64/1, asBase64Url/1, asHex/1]).
+-export([asBase64/1, asBase64Url/1, asBase64UrlUnpadded/1, asHex/1]).
 
 %% Instance methods — byte-level substring search (BT-4190)
 -export([includes_substring/2, index_of/2]).
@@ -396,6 +397,17 @@ Encode as a URL-safe (RFC 4648 §5) base64 string, with `=` padding
 asBase64Url(Arg) ->
     Bin = receiver_bytes(Arg, 'asBase64Url:'),
     beamtalk_primitive:string_from_binary(base64:encode(Bin, #{mode => urlsafe})).
+
+-doc """
+Encode as a URL-safe (RFC 4648 §5) base64 string with no `=` padding — the
+form JWT (RFC 7515 §2) uses. `fromBase64Url/1` accepts it back.
+""".
+-spec asBase64UrlUnpadded(binary_or_string()) -> beamtalk_string:t().
+asBase64UrlUnpadded(Arg) ->
+    Bin = receiver_bytes(Arg, 'asBase64UrlUnpadded:'),
+    beamtalk_primitive:string_from_binary(
+        base64:encode(Bin, #{mode => urlsafe, padding => false})
+    ).
 
 -doc "True if Needle occurs as a byte sequence in Bin. Empty needle is found.".
 -spec includes_substring(binary_or_string(), binary_or_string()) -> boolean().

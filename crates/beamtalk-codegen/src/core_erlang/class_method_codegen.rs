@@ -17,6 +17,7 @@ use super::value_type_codegen::VtBodyExprKind;
 use super::{CodeGenContext, CodeGenError, CoreErlangGenerator, Result, threaded_ir};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf::fname;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{
@@ -263,7 +264,7 @@ impl CoreErlangGenerator {
         docs: &mut Vec<super::threaded_ir::ThreadedStmt>,
     ) -> Result<Document<'static>> {
         if pairs.is_empty() {
-            return Ok(Document::Str("~{}~"));
+            return Ok(form::map_literal([]));
         }
 
         // BT-3777: the builder class-method context is entered per literal-block
@@ -315,22 +316,17 @@ impl CoreErlangGenerator {
         let missing_split =
             || CodeGenError::Internal("classMethods: map entry lost a hoisted operand".to_string());
 
-        let mut parts: Vec<Document<'static>> = vec![Document::Str("~{ ")];
-        for (i, inline_key) in inline_keys.into_iter().enumerate() {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
+        let mut entries: Vec<(Document<'static>, Document<'static>)> =
+            Vec::with_capacity(inline_keys.len());
+        for inline_key in inline_keys {
             let key_doc = match inline_key {
                 Some(doc) => doc,
                 None => hoisted.next().ok_or_else(missing_split)?,
             };
             let val_doc = hoisted.next().ok_or_else(missing_split)?;
-            parts.push(key_doc);
-            parts.push(Document::Str(" => "));
-            parts.push(val_doc);
+            entries.push((key_doc, val_doc));
         }
-        parts.push(Document::Str(" }~"));
-        Ok(Document::Vec(parts))
+        Ok(form::map_literal(entries))
     }
 
     /// Lower the block argument of an incremental

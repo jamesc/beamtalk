@@ -1530,10 +1530,13 @@ handle_response(
     %% `DocComment` decodes as the atom `undefined` (Rust's `None`) or a
     %% binary (Rust's `Some(text)`) — passed through as-is. `params` (ADR
     %% 0164) is the declared type parameter names; a compiler that predates
-    %% it sends none, which reads as no parameters.
+    %% it sends none, which reads as no parameters. `recursive` (BT-6625) is
+    %% whether the alias is in a cycle of the alias reference graph, decided by
+    %% the compiler over the turn's registry; absent reads as not recursive.
     {ok, type_alias_definition, #{
         alias_name => AliasName,
         params => maps:get(params, Response, []),
+        recursive => maps:get(recursive, Response, false) =:= true,
         expansion => Expansion,
         doc_comment => DocComment,
         warnings => Warnings

@@ -362,7 +362,7 @@ fn compile_expression_request(
     // entirely at resolution time (ADR 0108 Semantics) and have no runtime
     // representation to compile.
     if !module.type_aliases.is_empty() {
-        return handle_inline_type_alias_definition(&module, &warnings);
+        return handle_inline_type_alias_definition(&module, &warnings, &analysis.alias_registry);
     }
 
     if module.expressions.is_empty() {

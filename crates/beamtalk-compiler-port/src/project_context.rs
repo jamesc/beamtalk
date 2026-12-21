@@ -270,7 +270,7 @@ const MAX_CACHED_PROJECTS: usize = 64;
 /// the size changes (BT-4365). A same-size, same-mtime edit is the accepted
 /// residual: hashing contents would read every source on every verified
 /// compile, which is the cost this memo exists to avoid.
-type Fingerprint = (PathBuf, Option<(SystemTime, u64)>);
+pub(crate) type Fingerprint = (PathBuf, Option<(SystemTime, u64)>);
 
 /// The `(mtime, length)` stamp of a stat result, or `None` when the
 /// platform cannot report an mtime.
@@ -383,7 +383,7 @@ fn extract_aliases(files: &[Utf8PathBuf], package: &str) -> Vec<ProjectAlias> {
 /// comparison is a single `==`). Any add/remove/modify changes it.
 /// Unstatable files are carried as `None` rather than dropped, so a file
 /// flipping between readable and unreadable still re-resolves.
-fn fingerprint(files: &[Utf8PathBuf]) -> Vec<Fingerprint> {
+pub(crate) fn fingerprint(files: &[Utf8PathBuf]) -> Vec<Fingerprint> {
     let mut entries: Vec<Fingerprint> = files
         .iter()
         .map(|f| file_fingerprint(f.as_std_path()))

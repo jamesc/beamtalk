@@ -271,9 +271,10 @@ watch_restarted(ClassName, {ok, Pid}, State) -> do_watch(ClassName, Pid, State);
 watch_restarted(_ClassName, done, State) -> State.
 
 %% Restart a class that died abnormally, until a restart succeeds or the restart limit
-%% is spent (BT-6481). `restart_class/1` checks and records the limit, so this keeps
-%% no count of its own. A failed attempt spent a slot (`record/1` runs after every
-%% start that ran), so the retries end at the limit; `Attempts` is the same limit
+%% is spent (BT-6481). `restart_class/1` checks the limit and the start it makes records
+%% the attempt (`beamtalk_object_class:within_restart_limit/3`), so this keeps no count
+%% of its own. A failed attempt spent a slot (`record/1` runs after every start that
+%% ran), so the retries end at the limit; `Attempts` is the same limit
 %% again, a guard against an answer that spent nothing.
 -spec restart(atom(), term()) -> {ok, pid()} | done.
 restart(ClassName, Reason) ->

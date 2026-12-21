@@ -24,7 +24,7 @@ TestCase subclass: ClassBuilderInheritCompiledTest
           blk value: 2
           blk value: 3
         ]
-      }; register
+      }; classMethods: #{#withAll: => [:_self :l | l]}; register
     self.cls := Beamtalk classNamed: #BT6663Coll
     instance := self.cls new
     self assert: (instance collect: [:x | x * 2]) equals: #(2, 4, 6)
@@ -44,13 +44,15 @@ TestCase subclass: ClassBuilderInheritCompiledTest
     self assert: (instance respondsTo: #noSuchSelectorBT6663) equals: false
 
   // `super` from a builder class method reaches the compiled superclass.
+  // (`Collection class withAll:` is abstract, so a super send to it raises by
+  // design — the compiled superclass here is Object, whose `printString` is concrete.)
   testSuperSendReachesCompiledSuperclass =>
-    Collection classBuilder name: #BT6663ClassSuper;
-      superclass: Collection;
-      classMethods: #{#withAll: => [:self :l | super withAll: l]};
+    Object classBuilder name: #BT6663ClassSuper;
+      superclass: Object;
+      classMethods: #{#describeBT6663 => [:_self | super printString]};
       register
     self.cls := Beamtalk classNamed: #BT6663ClassSuper
-    self assert: (self.cls withAll: #(1, 2)) equals: #(1, 2)
+    self assert: self.cls describeBT6663 equals: "BT6663ClassSuper"
 
   testUnknownSelectorStillRaisesDnu =>
     Object classBuilder name: #BT6663Dnu; superclass: Object; register

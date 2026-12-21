@@ -2456,6 +2456,76 @@ fn e2e_help_covers_alias_from_loaded_file() {
     );
 }
 
+/// BT-6625: a recursive alias typed at the prompt gets the same `Recursive: yes`
+/// marker `:help` shows for a project alias; a plain one does not.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_help_marks_recursive_alias_typed_at_repl() {
+    let manager = ProcessManager::start();
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    client
+        .eval("type ReplTree = Integer | List(ReplTree)")
+        .expect("declare recursive alias");
+    client
+        .eval("type ReplColor = #red | #green")
+        .expect("declare plain alias");
+    let tree = client
+        .eval("Beamtalk help: ReplTree")
+        .expect(":help ReplTree");
+    assert!(tree.contains("Recursive: yes"), "recursive marker: {tree}");
+    let color = client
+        .eval("Beamtalk help: ReplColor")
+        .expect(":help ReplColor");
+    assert!(
+        !color.contains("Recursive"),
+        "a non-recursive alias is not marked: {color}"
+    );
+}
+
+/// BT-6625: a node started outside a project (its cwd holds no `beamtalk.toml`)
+/// finds the project's aliases with `:help` once `load-project` has run.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_help_finds_project_alias_after_load_project_on_projectless_node() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let project = tmp_dir.path();
+    let fixture = workspace_root().join("tests/repl-protocol/fixtures/alias_help_project");
+    fs::copy(fixture.join("beamtalk.toml"), project.join("beamtalk.toml"))
+        .expect("Failed to copy manifest");
+    fs::create_dir_all(project.join("src")).expect("Failed to create src dir");
+    fs::copy(fixture.join("src/types.bt"), project.join("src/types.bt"))
+        .expect("Failed to copy alias source");
+    let manager = ProcessManager::start();
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let before = client
+        .eval("Beamtalk help: LoadedPair")
+        .expect_err(":help before load must not find the alias");
+    assert!(
+        before.contains("not found"),
+        "no project is loaded yet: {before}"
+    );
+    let response = client
+        .send_op(&RequestBuilder::load_project(
+            &project.to_string_lossy(),
+            false,
+        ))
+        .expect("load-project failed");
+    assert!(
+        !response.is_error() && response.errors.is_empty(),
+        "alias project rejected: {:?}",
+        response.errors
+    );
+    let pair = client
+        .eval("Beamtalk help: LoadedPair")
+        .expect(":help LoadedPair");
+    assert!(
+        pair.contains("type LoadedPair(K, V) = Tuple(K, V)"),
+        "help after load-project: {pair}"
+    );
+}
+
 /// BT-4940: a path dependency's beams live under the consumer's
 /// `_build/deps/<name>/ebin` (outside any package) and embed a path relative
 /// to the dependency's own root. `sourceFile` must name the dependency's

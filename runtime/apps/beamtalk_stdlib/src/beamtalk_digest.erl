@@ -22,10 +22,12 @@ digest — callers convert to hex/base64 via `beamtalk_binary`.
 | `md5:`                | MD5 digest (16 bytes) — legacy/non-crypto use |
 | `hmacSha256:key:`     | HMAC-SHA256 MAC (32 bytes)                   |
 | `hmacSha512:key:`     | HMAC-SHA512 MAC (64 bytes)                   |
+| `constantTimeEqual:to:` | Constant-time byte-string equality         |
 """.
 
 %% Class methods
 -export([sha256/1, sha512/1, md5/1, hmacSha256/2, hmacSha512/2]).
+-export([constantTimeEqual/2]).
 
 %%% ============================================================================
 %%% Public API
@@ -76,6 +78,22 @@ hmacSha512(Input, {beamtalk_string, RawKey}) when is_binary(RawKey) ->
     hmacSha512(Input, RawKey);
 hmacSha512(Input, Key) when is_binary(Input), is_binary(Key) ->
     crypto:mac(hmac, sha512, Key, Input).
+
+-doc """
+Constant-time equality of two byte strings (`crypto:hash_equals/2`).
+
+Compare an HMAC or token with this, not `=:=`, so the comparison time does
+not reveal how many leading bytes matched. Different sizes are never equal.
+""".
+-spec constantTimeEqual(beamtalk_binary:binary_or_string(), beamtalk_binary:binary_or_string()) ->
+    boolean().
+constantTimeEqual({beamtalk_string, RawA}, B) when is_binary(RawA) ->
+    constantTimeEqual(RawA, B);
+constantTimeEqual(A, {beamtalk_string, RawB}) when is_binary(RawB) ->
+    constantTimeEqual(A, RawB);
+constantTimeEqual(A, B) when is_binary(A), is_binary(B) ->
+    %% hash_equals/2 requires equal sizes; the length is not secret.
+    byte_size(A) =:= byte_size(B) andalso crypto:hash_equals(A, B).
 
 %%% ============================================================================
 %%% Internal Functions

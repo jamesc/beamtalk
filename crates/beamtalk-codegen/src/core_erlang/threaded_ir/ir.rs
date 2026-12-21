@@ -827,8 +827,9 @@ pub(in crate::core_erlang) enum ThreadedStmt {
         ///   ambient `State`/`StateN` only when `threaded_locals` is empty
         ///   and the method already had a live actor state (never true for a
         ///   class method or `ValueType` method, which pack from a fresh
-        ///   `maps:new()` instead), and a fresh `PackedN`
-        ///   temp whenever any threaded local is packed.
+        ///   one-expression map instead), and a fresh `PackedN`
+        ///   temp whenever any threaded local is packed (a fresh map's temp
+        ///   is `InitMapN`, bound to `~{Key => Local, ...}~`).
         ///
         /// `produces`' own generic (version-0, ambient-context) derivation
         /// can only ever spell the generic-parameter case above, so it is
@@ -841,8 +842,10 @@ pub(in crate::core_erlang) enum ThreadedStmt {
         /// `counted_loops.rs`).
         outer_args: Option<Vec<Document<'static>>>,
         /// Opaque exit arm: pattern + exit value + `"end "` — e.g.
-        /// `"<'false'> when 'true' -> {'nil', _ExitSA8} end "` (built by
-        /// `generate_exit_stateacc`). ORDERING CONSTRAINT (load-bearing for
+        /// `"<'false'> when 'true' -> {'nil', ~{'__local__sum' => Sum@}~} end "`
+        /// in a value-type or class method (a fresh exit map), or
+        /// `"<'false'> when 'true' -> {'nil', _ExitSA8} end "` over an actor
+        /// `State` (built by `generate_exit_stateacc`). ORDERING CONSTRAINT (load-bearing for
         /// byte-identity): must be constructed AFTER `body` is lowered — its
         /// `ExitSA` temps share the SAME module-wide `fresh_temp_var`
         /// counter as `body`'s rebind temps, and legacy mints body temps

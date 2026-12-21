@@ -348,11 +348,16 @@ pub(crate) fn type_alias_definition_ok_response(
     params: &[&str],
     expansion: &str,
     doc_comment: Option<&str>,
+    recursive: bool,
     warnings: &[Warning],
 ) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("kind"), atom("type_alias_definition")),
+        (
+            atom("recursive"),
+            atom(if recursive { "true" } else { "false" }),
+        ),
         (atom("alias_name"), binary(alias_name)),
         (
             atom("params"),
