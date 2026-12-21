@@ -194,7 +194,7 @@ fn annotation_spec(
 ///
 /// A name that erl_lint treats as a built-in type (`Timeout` → `timeout()`)
 /// cannot be redefined, so it gets a `bt_` prefix (`bt_timeout`). Only
-/// clashing names are mangled; every other alias keeps its plain snake_case
+/// clashing names are mangled; every other alias keeps its plain `snake_case`
 /// name. Both the definition and every reference go through this function,
 /// so they always agree.
 fn alias_erlang_type_name(alias_name: &str) -> String {
@@ -1697,7 +1697,7 @@ mod tests {
         let result = render(&type_annotation_to_spec(&ann, Some(&registry), None));
         assert_eq!(
             result,
-            "{'type', 0, 'union', [{'user_type', 0, 'timeout', []}, {'atom', 0, 'nil'}]}"
+            "{'type', 0, 'union', [{'user_type', 0, 'bt_timeout', []}, {'atom', 0, 'nil'}]}"
         );
     }
 
