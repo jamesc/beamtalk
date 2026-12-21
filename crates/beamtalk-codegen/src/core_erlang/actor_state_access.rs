@@ -535,13 +535,24 @@ impl CoreErlangGenerator {
 
     /// A write of field `name` inside an actor closure to the value `value_doc`
     /// evaluates to; the expression's own value is the assigned value.
+    ///
+    /// BT-6639: when `discarded` nobody reads that value, so the write answers
+    /// its `put` result instead. A literal assigned value would otherwise end
+    /// the expression in an ignored position, which erlc reports as "a term is
+    /// constructed, but never used".
     pub(in crate::core_erlang) fn cell_field_write_doc(
         &mut self,
         name: &str,
         value_doc: Document<'static>,
+        discarded: bool,
     ) -> Document<'static> {
         let val_var = self.fresh_temp_var("ASVal");
         let ok_var = self.fresh_temp_var("ASOk");
+        let tail = if discarded {
+            ok_var.clone()
+        } else {
+            val_var.clone()
+        };
         if self.in_method_cell_mode() {
             let cell_var = self.fresh_temp_var("ASCell");
             return docvec![
@@ -577,7 +588,7 @@ impl CoreErlangGenerator {
                         ],
                     ),
                 ),
-                leaf::var(val_var),
+                leaf::var(tail),
             ];
         }
         docvec![
@@ -597,7 +608,7 @@ impl CoreErlangGenerator {
                 ]
             ),
             " in ",
-            leaf::var(val_var)
+            leaf::var(tail)
         ]
     }
 }

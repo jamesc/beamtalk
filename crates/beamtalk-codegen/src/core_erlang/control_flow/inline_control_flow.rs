@@ -206,7 +206,7 @@ impl CoreErlangGenerator {
                     self.repl_adoption_prelude(&carrier, tuple, &cached, adopt, frame, span)?;
                 return Ok(Some(ThreadedValue {
                     prelude,
-                    value: ValueRef::Doc(docvec![CarrierRef::new(carrier).value(),]),
+                    value: ValueRef::CarrierValue(carrier),
                 }));
             }
             let frame = self.current_frame();
