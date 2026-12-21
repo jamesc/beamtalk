@@ -1,0 +1,69 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Step7Quote — MAL step 7: `quote` and `quasiquote`.
+///
+/// A quasiquoted form is rewritten into the calls that build it (`cons`,
+/// `concat`, `vec`), and the rewrite is evaluated in tail position.
+///
+/// ## Examples
+/// ```beamtalk
+/// mal := MalSession of: Step7Quote
+/// mal rep: "(def! xs '(2 3))"        // => "(2 3)"
+/// mal rep: "`(1 ~@xs ~(+ 2 2))"      // => "(1 2 3 4)"
+/// ```
+typed Step6File subclass: Step7Quote
+
+  evalQuote: args :: List(MalValue) in: _env :: MalEnv -> MalValue =>
+    args match: [
+      #(form) -> form;
+      _ -> MalError signal: "quote: expected one form"
+    ]
+
+  evalQuasiquote: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    args match: [
+      #(form) -> self eval: (self quasiquote: form) in: env;
+      _ -> MalError signal: "quasiquote: expected one form"
+    ]
+
+  /// The form that builds `form` with its unquoted parts evaluated.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Step7Quote silent quasiquote: (MalReader read: "(a ~b)")   // => #(MalSymbol(name: "cons"), #(MalSymbol(name: "quote"), MalSymbol(name: "a")), #(MalSymbol(name: "cons"), MalSymbol(name: "b"), #()))
+  /// ```
+  quasiquote: form :: MalValue -> MalValue =>
+    form match: [
+      items :: List -> self quasiquoteList: items;
+      list :: MalList -> self quasiquoteList: list items;
+      vector :: MalVector -> #(MalSymbol name: "vec", self quasiquoteItems: vector items);
+      sym :: MalSymbol -> #(MalSymbol name: "quote", sym);
+      map :: MalMap -> #(MalSymbol name: "quote", map);
+      _ -> form
+    ]
+
+  /// The form that builds the list `items`: for `(unquote form)`, `form`.
+  quasiquoteList: items :: List(MalValue) -> MalValue =>
+    items match: [
+      #(head :: MalSymbol, arg) ->
+        (head name =:= "unquote") ifTrue: [arg] ifFalse: [self quasiquoteItems: items];
+      _ -> self quasiquoteItems: items
+    ]
+
+  /// The form that builds a list of `items`: each is consed on, or, for
+  /// `~@form`, concatenated.
+  quasiquoteItems: items :: List(MalValue) -> MalValue =>
+    items reversed
+      inject: #()
+      into: [:acc :: MalValue :item :: MalValue |
+        item match: [
+          #(head :: MalSymbol, arg) ->
+            (head name =:= "splice-unquote")
+              ifTrue: [#(MalSymbol name: "concat", arg, acc)]
+              ifFalse: [self cons: item onto: acc];
+          _ -> self cons: item onto: acc
+        ]
+      ]
+
+  cons: item :: MalValue onto: acc :: MalValue -> MalValue =>
+    #(MalSymbol name: "cons", self quasiquote: item, acc)

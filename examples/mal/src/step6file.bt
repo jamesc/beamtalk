@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Step6File — MAL step 6: files and `eval`. Adds `eval`, `load-file` and
+/// `*ARGV*`, and runs a file named on the command line instead of the REPL.
+///
+/// ## Examples
+/// ```beamtalk
+/// mal := MalSession of: Step6File
+/// mal rep: "(eval (read-string ""(+ 1 2)""))"   // => "3"
+/// mal rep: "*ARGV*"                             // => "()"
+/// ```
+typed Step5Tco subclass: Step6File
+
+  setUp -> Step0Repl =>
+    evaluator :: Step6File := super setUp
+    replEnv := evaluator env
+    replEnv
+      set: "eval"
+      value: (MalFn builtin: [:args :: List(MalValue) | evaluator eval: args first in: replEnv])
+    replEnv
+      set: "*ARGV*"
+      value: #()
+    evaluator
+      rep: "(def! load-file (fn* (f) (eval (read-string (str ""(do "" (slurp f) ""\\nnil)"")))))"
+    evaluator
+
+  /// With no arguments, run the REPL. Otherwise load the file the first
+  /// argument names, with the rest as `*ARGV*`, and print an error if it
+  /// raises one.
+  start: args :: List(String) -> Boolean =>
+    args isEmpty ifTrue: [^true]
+    self.env set: "*ARGV*" value: (args drop: 1)
+    result := self safeRep: "(load-file " ++ (MalPrinter print: args first readably: true) ++ ")"
+    (result startsWith: "Error: ") ifTrue: [self.writer value: result ++ "\n"]
+    false

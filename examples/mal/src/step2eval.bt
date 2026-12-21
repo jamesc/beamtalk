@@ -1,0 +1,105 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Step2Eval — MAL step 2: evaluate. A symbol is looked up, a list is a
+/// call, and a vector or hash-map evaluates its elements.
+///
+/// `eval:in:` is a `match:` over the shape of the form. A list is a
+/// `List(MalValue)`, so `#(head | args)` takes it apart.
+///
+/// ## Special forms
+///
+/// A list headed by the name of a special form goes to that form's method
+/// (`evalDef:in:`, `evalIf:in:`, …). This step names every special form MAL
+/// will have, and each method here treats the form as an ordinary call; the
+/// step that adds a form overrides its method. So the forms are dispatched
+/// by one `match:` on the name, not by a chain of `super` sends through the
+/// steps, which would cost a `super` send per step on every evaluation
+/// (`super` costs about five times a self-send: BT-6570).
+///
+/// ## Examples
+/// ```beamtalk
+/// Step2Eval silent rep: "(+ 2 (* 3 4))"   // => "14"
+/// ```
+typed Step1ReadPrint subclass: Step2Eval
+  /// The REPL environment: the built-in functions, and what `def!` binds.
+  field: env :: MalEnv = MalEnv bindings: #{}
+
+  setUp -> Step0Repl => self withEnv: (MalEnv bindings: self builtins)
+
+  /// The built-in functions this step's environment starts with.
+  builtins -> Dictionary(String, MalValue) => MalCore numbers
+
+  evalTop: form :: MalValue -> MalValue => self eval: form in: self.env
+
+  eval: form :: MalValue in: env :: MalEnv -> MalValue =>
+    self trace: form in: env
+    form match: [
+      sym :: MalSymbol -> env get: sym name;
+      #() -> form;
+      #(head :: MalSymbol | args) -> self evalForm: head name args: args in: env;
+      #(head | args) -> self call: (self eval: head in: env) args: args in: env;
+      list :: MalList -> self eval: list items in: env;
+      vector :: MalVector -> MalVector items: (self evalAll: vector items in: env);
+      map :: MalMap ->
+        MalMap entries: (map entries collect: [:each :: MalValue | self eval: each in: env]);
+      _ -> form
+    ]
+
+  /// Show `form` before it is evaluated; from step 3, if `DEBUG-EVAL` is
+  /// set.
+  trace: _form :: MalValue in: _env :: MalEnv -> MalValue => nil
+
+  /// A list headed by the symbol `name`.
+  evalForm: name :: String args: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    name match: [
+      "def!" -> self evalDef: args in: env;
+      "let*" -> self evalLet: args in: env;
+      "do" -> self evalDo: args in: env;
+      "if" -> self evalIf: args in: env;
+      "fn*" -> self evalFn: args in: env;
+      "quote" -> self evalQuote: args in: env;
+      "quasiquote" -> self evalQuasiquote: args in: env;
+      "defmacro!" -> self evalDefmacro: args in: env;
+      "try*" -> self evalTry: args in: env;
+      _ -> self call: (env get: name) args: args in: env
+    ]
+
+  // === Special forms, each an ordinary call until its step ===
+  evalDef: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "def!") args: args in: env
+
+  evalLet: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "let*") args: args in: env
+
+  evalDo: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "do") args: args in: env
+
+  evalIf: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "if") args: args in: env
+
+  evalFn: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "fn*") args: args in: env
+
+  evalQuote: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "quote") args: args in: env
+
+  evalQuasiquote: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "quasiquote") args: args in: env
+
+  evalDefmacro: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "defmacro!") args: args in: env
+
+  evalTry: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self call: (env get: "try*") args: args in: env
+
+  // === Calls ===
+
+  /// Call `f` with `args`, which are not evaluated yet.
+  call: f :: MalValue args: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    self apply: (MalCore callable: f) to: (self evalAll: args in: env)
+
+  apply: f :: MalFn to: args :: List(MalValue) -> MalValue => f call: args
+
+  evalAll: forms :: List(MalValue) in: env :: MalEnv -> List(MalValue) =>
+    forms collect: [:each :: MalValue | self eval: each in: env]

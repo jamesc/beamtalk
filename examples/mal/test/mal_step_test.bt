@@ -1,0 +1,167 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// MalStepTest — the upstream MAL test files, run against each step the way
+// the upstream harness (runtest.py) runs them, but in this process.
+//
+// Every form of a file goes to a session through a MalPipe. The transcript
+// is split at each prompt and each piece checked against its test, with
+// runtest.py's rule. Deferrable and optional tests are run too. A file that
+// loads `../tests/…` finds it from upstream/tests, as the harness finds it
+// from impls/beamtalk.
+TestCase subclass: MalStepTest
+
+  // === Each step against its own test file ===
+  testStep0 => self check: "step0_repl" on: Step0Repl
+
+  testStep1 => self check: "step1_read_print" on: Step1ReadPrint
+
+  testStep2 => self check: "step2_eval" on: Step2Eval
+
+  testStep3 => self check: "step3_env" on: Step3Env
+
+  testStep4 => self check: "step4_if_fn_do" on: Step4IfFnDo
+
+  testStep5 => self check: "step5_tco" on: Step5Tco
+
+  testStep6 => self check: "step6_file" on: Step6File
+
+  testStep7 => self check: "step7_quote" on: Step7Quote
+
+  testStep8 => self check: "step8_macros" on: Step8Macros
+
+  testStep9 => self check: "step9_try" on: Step9Try
+
+  testStepA => self check: "stepA_mal" on: StepAMal
+
+  // === MAL's own implementation of MAL, running on StepAMal ===
+  //
+  // As the harness runs it: each step of upstream/mal, the MAL in MAL, is
+  // the file StepAMal runs, against that step's tests. (MAL in MAL has no
+  // step 5 of its own.)
+  testSelfHostedStep0 => self checkSelfHosted: "step0_repl"
+
+  testSelfHostedStep1 => self checkSelfHosted: "step1_read_print"
+
+  testSelfHostedStep2 => self checkSelfHosted: "step2_eval"
+
+  testSelfHostedStep3 => self checkSelfHosted: "step3_env"
+
+  testSelfHostedStep4 => self checkSelfHosted: "step4_if_fn_do"
+
+  testSelfHostedStep6 => self checkSelfHosted: "step6_file"
+
+  testSelfHostedStep7 => self checkSelfHosted: "step7_quote"
+
+  testSelfHostedStep8 => self checkSelfHosted: "step8_macros"
+
+  testSelfHostedStep9 => self checkSelfHosted: "step9_try"
+
+  testSelfHostedStepA => self checkSelfHosted: "stepA_mal"
+
+  // === The runner itself ===
+
+  // As many tests as runtest.py counts in each file.
+  testCaseCounts =>
+    counts := #{
+      "step0_repl" => 24,
+      "step1_read_print" => 121,
+      "step2_eval" => 15,
+      "step3_env" => 38,
+      "step4_if_fn_do" => 199,
+      "step5_tco" => 8,
+      "step6_file" => 71,
+      "step7_quote" => 124,
+      "step8_macros" => 61,
+      "step9_try" => 173,
+      "stepA_mal" => 113
+    }
+    counts keysAndValuesDo: [:step :: String :count :: Integer |
+      self
+        assert: (self casesIn: (File readAll: "upstream/tests/" ++ step ++ ".mal") unwrap) size
+        equals: count
+    ]
+
+  // A step fails the tests of a later one: here step 1 has no `eval`.
+  testRunnerReportsFailures =>
+    failures := self failuresOf: "step2_eval" on: Step1ReadPrint arguments: #()
+    self assert: failures size equals: 10
+    self assert: (failures first startsWith: "line 2: (+ 1 2) got: (+ 1 2)") equals: true
+
+  // === The runner ===
+  check: step :: String on: session :: Step0Repl class =>
+    self assert: (self failuresOf: step on: session arguments: #()) equals: #()
+
+  checkSelfHosted: step :: String =>
+    args := #("../mal/" ++ step ++ ".mal")
+    self assert: (self failuresOf: step on: StepAMal arguments: args) equals: #()
+
+  // The tests of `step`'s file that `session` fails, each with its line,
+  // form and the output it got. `args` are the session's command-line
+  // arguments: none, or a MAL file to run.
+  failuresOf: step :: String
+      on: session :: Step0Repl class
+      arguments: args :: List(String) -> List(String) =>
+    cases := self casesIn: (File readAll: "upstream/tests/" ++ step ++ ".mal") unwrap
+    pipe := MalPipe lines: (cases collect: [:c :: Tuple | c at: 2])
+    (MalSession on: session pipe: pipe directory: "upstream/tests") withTimeout: 600000
+      |> main: args
+    chunks := self chunksOf: pipe output
+    (cases zip: (chunks take: cases size))
+      inject: #()
+      into: [:acc :: List(String) :pair :: List |
+        #(c, chunk) := pair
+        (self case: c passes: chunk)
+          ifTrue: [acc]
+          ifFalse: [acc add: "line {c at: 1}: {c at: 2} got: {chunk}"]
+      ]
+
+  // Does `chunk`, what the session printed from the form to the next
+  // prompt, pass the test `c`? runtest.py's rule: a test that expects
+  // nothing passes; otherwise the chunk, with `.` matching newlines, must
+  // match `.*\n`, then the output pattern, then the value exactly.
+  case: c :: Tuple passes: chunk :: String -> Boolean =>
+    {_, form, out, ret} := c
+    (out isEmpty and: [ret isEmpty]) ifTrue: [^true]
+    // The one test that depends on timing: it expects `(sumdown 10)` to
+    // take at least a millisecond, which here it may not.
+    form =:= "(> (time-ms) start-time)" ifTrue: [^true]
+    chunk matchesRegex: ".*\n" ++ out ++ "\\Q" ++ ret ++ "\\E" options: #(#dotall)
+
+  // The transcript split at every prompt that starts a line, without the
+  // text before the first prompt.
+  chunksOf: transcript :: String -> List(String) =>
+    // A first line of its own, so that the first prompt also follows a
+    // newline and the first piece is never empty.
+    ("transcript\n" ++ transcript) splitRegex: "\n[^\\s()<>]+> " |> drop: 1
+
+  // The tests in a test file, each a tuple of its line number, its form,
+  // the pattern for its output (from `;/` lines) and its value (`;=>`).
+  casesIn: source :: String -> List(Tuple) =>
+    self cases: (source splitRegex: "\n") from: 1
+
+  cases: lines :: List(String) from: number :: Integer -> List(Tuple) =>
+    lines match: [
+      #() -> #();
+      #(line | rest) ->
+        (self isForm: line)
+          ifTrue: [self caseOf: line rest: rest at: number]
+          ifFalse: [self cases: rest from: number + 1]
+    ]
+
+  // A form, then the `;/` lines and the `;=>` line that follow it.
+  caseOf: form :: String rest: rest :: List(String) at: number :: Integer -> List(Tuple) =>
+    outLines := rest takeWhile: [:line :: String | line startsWith: ";/"]
+    afterOut := rest drop: outLines size
+    hasRet := afterOut isNotEmpty and: [afterOut first startsWith: ";=>"]
+    ret := hasRet ifTrue: [afterOut first drop: 3] ifFalse: [""]
+    after := hasRet ifTrue: [afterOut drop: 1] ifFalse: [afterOut]
+    out := (outLines collect: [:line :: String | (line drop: 2) ++ "\n"]) join
+    // With no value expected, the output pattern does not end in a newline.
+    pattern := (ret isEmpty and: [out isNotEmpty]) ifTrue: [out take: out size - 1] ifFalse: [out]
+    next := number + 1 + (rest size - after size)
+    #({number, form, pattern, ret} | (self cases: after from: next))
+
+  // A line the harness sends: anything but a blank line or a comment.
+  isForm: line :: String -> Boolean =>
+    (line matchesRegex: "^\\s*$") not and: [(line startsWith: ";") not]
