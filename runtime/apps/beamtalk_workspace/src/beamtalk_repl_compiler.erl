@@ -48,7 +48,8 @@ Uses the beamtalk_compiler OTP application (ADR 0022) exclusively.
     compile_trailing_expressions/2,
     compile_standard_expression/3,
     compile_file_core/4,
-    format_core_error/1
+    format_core_error/1,
+    type_alias_definition_result/1
 ]).
 
 %% Exported for tests only (BT-4903): no production caller.
@@ -462,6 +463,19 @@ compile_method_reload(ClassSource, MethodSource, Options) ->
 
 %%% Internal functions
 
+-doc """
+The REPL's result for a `type` declaration (ADR 0108 Phase 8): the port's
+alias map with its `warnings` split out. Every other key the port sends is
+kept, `params` (ADR 0164) among them: the session alias table replays each
+declaration to later turns and to the compiler server's ambient cache with
+its parameter list, and a whitelist here once dropped it, turning
+`type Opt(T) = T | Nil` into `type Opt = T | Nil` for every later compile.
+""".
+-spec type_alias_definition_result(map()) -> {ok, type_alias_definition, map(), list()}.
+type_alias_definition_result(AliasInfo) ->
+    {ok, type_alias_definition, maps:remove(warnings, AliasInfo),
+        maps:get(warnings, AliasInfo, [])}.
+
 %% Compile expression via beamtalk_compiler OTP app (port backend).
 compile_expression_via_port(Expression, ModuleName, Bindings) ->
     compile_expression_via_port(Expression, ModuleName, Bindings, []).
@@ -514,16 +528,8 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
                     compile_protocol_definition_result(ProtocolInfo, additive);
                 %% ADR 0108 Phase 8: type alias definition — no
                 %% Core Erlang/bytecode step (aliases erase entirely).
-                %% `params` (ADR 0164) must survive: the session alias
-                %% table replays each declaration to later turns and to
-                %% the compiler server's ambient cache with its parameter
-                %% list, so dropping it here turns `type Opt(T) = T | Nil`
-                %% into `type Opt = T | Nil` for every later compile.
                 {ok, type_alias_definition, AliasInfo} ->
-                    Warnings = maps:get(warnings, AliasInfo, []),
-                    {ok, type_alias_definition,
-                        maps:with([alias_name, params, expansion, doc_comment], AliasInfo),
-                        Warnings};
+                    type_alias_definition_result(AliasInfo);
                 {ok, CoreErlang, Warnings, ExprInfo} ->
                     compile_standard_expression(CoreErlang, Warnings, ExprInfo);
                 {error, Diagnostics} ->
