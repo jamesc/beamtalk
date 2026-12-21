@@ -44,6 +44,7 @@ pub mod proc_stat;
 pub mod spawn_gate;
 pub mod ssh;
 pub mod ssh_run;
+pub mod ssh_stdout_guard;
 pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;
