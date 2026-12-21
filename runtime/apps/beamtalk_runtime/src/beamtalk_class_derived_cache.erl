@@ -192,7 +192,8 @@ per hot key after each invalidation). So no promotion starts within
 project sync) do not alternate with GCs, and a key is promoted by its first
 fetch after the window. Writes that keep coming faster than the window would
 otherwise switch the warm tier off for as long as they last, so one promotion
-still starts when none has for `?PROMOTION_MAX_GAP_MS`. With two processes fetching 50 hot keys in a loop and
+still starts when none has for `?PROMOTION_MAX_GAP_MS`. (In the node's first
+100 ms both times read 0, so promotions wait then too: harmless.) With two processes fetching 50 hot keys in a loop and
 1,000 (50,000) other processes, 200 invalidations 2 ms apart took a median of
 720 us (692 us) each without the window and 598 us (383 us) with it. A write
 that lands after the window can still wait for the one promotion in flight.

@@ -154,7 +154,12 @@ no_promotion_in_quiet_window(0) ->
 no_promotion_in_quiet_window(Attempts) ->
     Key = key(),
     PtKey = {beamtalk_class_derived_cache, warm, Key},
-    %% Start outside any promotion gap, so only the quiet window holds it back.
+    %% The window holds only while a promotion has started within the last
+    %% second (`?PROMOTION_MAX_GAP_MS`): promote a throwaway key first, so the
+    %% test does not depend on what ran before it.
+    Throwaway = key(),
+    _ = beamtalk_class_derived_cache:fetch(Throwaway, fun() -> {cache, t} end),
+    ok = await_warm(Throwaway),
     ok = beamtalk_class_derived_cache:invalidate(),
     T0 = erlang:monotonic_time(millisecond),
     _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, v} end),
