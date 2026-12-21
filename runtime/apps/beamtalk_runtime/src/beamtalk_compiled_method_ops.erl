@@ -91,9 +91,9 @@ builtin_dispatch('argumentCount', [], #{'__method_info__' := Info}) ->
 %% origin => the protocol this method was flattened from, or nil (ADR 0127 §12)
 builtin_dispatch('origin', [], Value) ->
     {ok, origin(Value)};
-%% class => returns 'CompiledMethod'
+%% class => the CompiledMethod class object (BT-6638)
 builtin_dispatch('class', [], _Value) ->
-    {ok, 'CompiledMethod'};
+    {ok, beamtalk_primitive:class_of_object_by_name('CompiledMethod')};
 %% printString => human-readable representation
 builtin_dispatch('printString', [], #{
     '__selector__' := Sel
