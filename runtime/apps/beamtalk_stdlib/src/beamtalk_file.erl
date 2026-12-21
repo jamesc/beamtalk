@@ -87,6 +87,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -export([open/2, handleLines/1]).
 
 -include_lib("kernel/include/logger.hrl").
+-include_lib("kernel/include/file.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 -define(PATH_HINT, <<"Path must be a String">>).
@@ -650,10 +651,17 @@ A path that does not exist yet is fine: the write-capable modes create it.
 """.
 -spec check_regular(string(), atom(), binary()) -> ok | {error, beamtalk_error:error()}.
 check_regular(PathStr, Selector, Path) ->
-    case filelib:is_file(PathStr) andalso not filelib:is_regular(PathStr) of
-        false ->
+    %% read_file_info/1 follows symlinks, so a link to a regular file still opens
+    %% and a link to a FIFO or device is refused. Not filelib:is_file/1: that is
+    %% false for a FIFO or device, so it would let them through.
+    case file:read_file_info(PathStr) of
+        {ok, #file_info{type = regular}} ->
             ok;
-        true ->
+        {error, _} ->
+            %% Missing (the write modes create it) or unreadable: let the
+            %% open itself report it.
+            ok;
+        {ok, #file_info{}} ->
             Error0 = beamtalk_error:new(
                 io_error,
                 'File',
