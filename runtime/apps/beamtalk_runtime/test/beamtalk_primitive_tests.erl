@@ -199,7 +199,7 @@ class_of_unknown_test() ->
 send_to_integer_test() ->
     %% Integer dispatch
     ?assertEqual(50, beamtalk_primitive:send(42, '+', [8])),
-    ?assertEqual('Integer', beamtalk_primitive:send(42, 'class', [])).
+    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Integer'), beamtalk_primitive:send(42, 'class', [])).
 
 send_to_string_test() ->
     %% String dispatch (BT-4173: tagged receiver, tagged result)
@@ -208,12 +208,12 @@ send_to_string_test() ->
         {beamtalk_string, <<"helloworld">>},
         beamtalk_primitive:send(Str, '++', [{beamtalk_string, <<"world">>}])
     ),
-    ?assertEqual('String', beamtalk_primitive:send(Str, 'class', [])),
+    ?assertEqual(beamtalk_primitive:class_of_object_by_name('String'), beamtalk_primitive:send(Str, 'class', [])),
     %% A bare binary is Binary: `++` is String-only, so it DNU.
     ?assertBtError(
         does_not_understand, 'Binary', beamtalk_primitive:send(<<"hello">>, '++', [<<"world">>])
     ),
-    ?assertEqual('Binary', beamtalk_primitive:send(<<"hello">>, 'class', [])).
+    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Binary'), beamtalk_primitive:send(<<"hello">>, 'class', [])).
 
 send_to_float_test() ->
     %% Float dispatch
@@ -221,7 +221,7 @@ send_to_float_test() ->
     ?assert(is_float(Result)),
     % Floating point tolerance
     ?assert(abs(Result - 5.14) < 0.0001),
-    ?assertEqual('Float', beamtalk_primitive:send(3.14, 'class', [])).
+    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Float'), beamtalk_primitive:send(3.14, 'class', [])).
 
 %%% ============================================================================
 %%% responds_to/2 tests
@@ -341,7 +341,9 @@ send_map_size_test() ->
 %% functions. Each stdlib module answers `class` for its receiver directly via dispatch.
 reflection_class_test_() ->
     [
-        {Label, ?_assertEqual(Expected, Mod:dispatch('class', [], Receiver))}
+        {Label, ?_assertEqual(
+            beamtalk_primitive:class_of_object_by_name(Expected), Mod:dispatch('class', [], Receiver)
+        )}
      || {Label, Mod, Receiver, Expected} <- [
             {"Integer 42", 'bt@stdlib@integer', 42, 'Integer'},
             {"Integer -100", 'bt@stdlib@integer', -100, 'Integer'},
@@ -909,8 +911,8 @@ send_boolean_not_test_() ->
             ?assertEqual(no, beamtalk_primitive:send(false, 'ifTrue:ifFalse:', [TBlock, FBlock]))
         end,
         fun() ->
-            ?assertEqual('True', beamtalk_primitive:send(true, 'class', [])),
-            ?assertEqual('False', beamtalk_primitive:send(false, 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('True'), beamtalk_primitive:send(true, 'class', [])),
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('False'), beamtalk_primitive:send(false, 'class', []))
         end,
         %%% ============================================================================
         %%% send/3 — Nil dispatch
@@ -923,7 +925,7 @@ send_boolean_not_test_() ->
             ?assertEqual(found_nil, beamtalk_primitive:send(nil, 'ifNil:', [Block]))
         end,
         fun() ->
-            ?assertEqual('UndefinedObject', beamtalk_primitive:send(nil, 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('UndefinedObject'), beamtalk_primitive:send(nil, 'class', []))
         end
     ]}.
 
@@ -947,14 +949,14 @@ send_block_arity_test_() ->
             ?assertEqual(2, beamtalk_primitive:send(fun(_, _) -> ok end, 'arity', []))
         end,
         fun() ->
-            ?assertEqual('Block', beamtalk_primitive:send(fun() -> ok end, 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('Block'), beamtalk_primitive:send(fun() -> ok end, 'class', []))
         end,
         %%% ============================================================================
         %%% send/3 — Symbol dispatch
         %%% ============================================================================
         fun() ->
-            ?assertEqual('Symbol', beamtalk_primitive:send(hello, 'class', [])),
-            ?assertEqual('Symbol', beamtalk_primitive:send(ok, 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('Symbol'), beamtalk_primitive:send(hello, 'class', [])),
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('Symbol'), beamtalk_primitive:send(ok, 'class', []))
         end,
         fun() ->
             %% Symbol uses =:= (Erlang term equality), not =
@@ -1305,13 +1307,13 @@ responds_to_port_test_() ->
             ?assertEqual(3, beamtalk_primitive:send({a, b, c}, 'size', []))
         end,
         fun() ->
-            ?assertEqual('Tuple', beamtalk_primitive:send({a, b}, 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('Tuple'), beamtalk_primitive:send({a, b}, 'class', []))
         end,
         %%% ============================================================================
         %%% send/3 — Pid dispatch (non-future selectors)
         %%% ============================================================================
         fun() ->
-            ?assertEqual('Pid', beamtalk_primitive:send(self(), 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('Pid'), beamtalk_primitive:send(self(), 'class', []))
         end
     ]}.
 
@@ -1394,7 +1396,7 @@ dispatch_via_module_dnu_test() ->
 send_list_class_test_() ->
     {foreach, fun() -> beamtalk_class_shadow_flags:mark_ready() end, fun(_) -> ok end, [
         fun() ->
-            ?assertEqual('List', beamtalk_primitive:send([1, 2, 3], 'class', []))
+            ?assertEqual(beamtalk_primitive:class_of_object_by_name('List'), beamtalk_primitive:send([1, 2, 3], 'class', []))
         end,
         fun() ->
             ?assertEqual(true, beamtalk_primitive:send([1, 2, 3], 'includes:', [2])),

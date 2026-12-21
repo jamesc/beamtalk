@@ -209,7 +209,10 @@ erlang_proxy_creates_module_proxy_test() ->
 
 erlang_proxy_class_test() ->
     ErlangObj = #{'$beamtalk_class' => 'Erlang'},
-    ?assertEqual('Erlang', beamtalk_primitive:send(ErlangObj, 'class', [])).
+    ?assertEqual(
+        beamtalk_primitive:class_of_object_by_name('Erlang'),
+        beamtalk_primitive:send(ErlangObj, 'class', [])
+    ).
 
 erlang_proxy_print_string_test() ->
     ok = boot_erlang_class(),

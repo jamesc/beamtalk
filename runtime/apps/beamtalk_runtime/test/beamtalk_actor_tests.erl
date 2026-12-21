@@ -868,9 +868,9 @@ object_delegation_zero_state_test_() ->
                     Result = gen_server:call(Counter, {yourself, []}),
                     ?assertMatch({beamtalk_object, 'Counter', counter, _}, Result)
                 end},
-                {"class returns the class atom", fun() ->
+                {"class returns the class object", fun() ->
                     Result = gen_server:call(Counter, {class, []}),
-                    ?assertEqual('Counter', Result)
+                    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Counter'), Result)
                 end}
             ]
         end}.
