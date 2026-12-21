@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::ast::Module;
-use crate::file_walker::FileWalker;
+use crate::file_walker::{FileWalker, SKIPPED_SOURCE_DIRS};
 use crate::source_analysis::Span;
 use crate::source_analysis::method_span::MethodSide;
 
@@ -59,10 +59,13 @@ pub(crate) fn corpus_present() -> bool {
 /// The walker every corpus suite uses: `.bt` files, symlinked `.bt` files
 /// included (symlinked directories are not traversed). `strict` makes an
 /// unreadable subdirectory or a dangling `.bt` symlink an error instead of
-/// skipping it.
+/// skipping it. Dependency checkouts and build output (`_build`, `target`, …;
+/// [`SKIPPED_SOURCE_DIRS`]) are never corpus: a fetched dependency under
+/// `examples/*/_build/deps` is someone else's code (BT-6587).
 pub(crate) fn bt_file_walker(strict: bool) -> FileWalker {
     FileWalker::new()
         .extensions(&["bt"])
+        .exclude_dirs(&SKIPPED_SOURCE_DIRS)
         .skip_symlinks(false)
         .strict_errors(strict)
 }
@@ -135,4 +138,26 @@ pub(crate) fn enumerate_methods(module: &Module) -> Vec<MethodTarget> {
         });
     }
     targets
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn walker_skips_build_dirs_and_dependency_checkouts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for rel in [
+            "app/src/a.bt",
+            "app/_build/deps/dep/src/b.bt",
+            "app/target/c.bt",
+        ] {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x").unwrap();
+        }
+        let found = bt_file_walker(true).walk_pathbuf(root).unwrap();
+        assert_eq!(found, vec![root.join("app/src/a.bt")]);
+    }
 }
