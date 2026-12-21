@@ -1,0 +1,327 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BUnit tests for ConduitDb: the domain operations behind each endpoint,
+// run on the immutable database value without a server.
+
+TestCase subclass: ConduitDbTest
+
+  // === Helpers ===
+
+  /// `db` with a user called `name` registered.
+  register: name in: db =>
+    {next, reply} := db register: #{
+      "username" => name,
+      "email" => name ++ "@example.com",
+      "password" => "password123"
+    }
+    self assert: reply status equals: 201
+    next
+
+  /// A database holding ann and bob.
+  twoUsers => self register: "bob" in: (self register: "ann" in: ConduitDb new)
+
+  idOf: name in: db => (db userNamed: name) id
+
+  /// `db` with an article by `name`; answers `{db, slug}`.
+  post: title by: name in: db => self post: title tags: #() by: name in: db
+
+  post: title tags: tags by: name in: db =>
+    {next, reply} := db
+      createArticle: #{"title" => title, "description" => "d", "body" => "b", "tagList" => tags}
+      by: (self idOf: name in: db)
+    self assert: reply status equals: 201
+    {next, ((reply body at: "article") at: "slug")}
+
+  apply: result =>
+    {next, _reply} := result
+    next
+
+  // === Users ===
+  testRegisterAnswersTheUserAndAToken =>
+    {_db, reply} := ConduitDb new register: #{
+      "username" => "ann",
+      "email" => "ann@example.com",
+      "password" => "password123"
+    }
+    user := reply body at: "user"
+    self assert: (user at: "username") equals: "ann"
+    self assert: (user at: "bio") isNil
+    self assert: (user at: "token") isEmpty not
+
+  testTokenAuthenticatesItsUser =>
+    db := self register: "ann" in: ConduitDb new
+    token := ((db login: #{"email" => "ann@example.com", "password" => "password123"}) body
+      at: "user"
+    ) at: "token"
+    self assert: (db userIdForToken: token) equals: (self idOf: "ann" in: db)
+
+  testTokenFromAnotherSecretIsRejected =>
+    db := self register: "ann" in: ConduitDb new
+    other := db withSecret: "different"
+    token := other tokenFor: (db userNamed: "ann")
+    self assert: (db userIdForToken: token) isNil
+
+  testDuplicateUsernameAndEmailAre409 =>
+    db := self register: "ann" in: ConduitDb new
+    {_db, reply} := db register: #{
+      "username" => "ann",
+      "email" => "ann@example.com",
+      "password" => "password123"
+    }
+    self assert: reply status equals: 409
+    errors := reply body at: "errors"
+    self assert: (errors at: "username") equals: #("has already been taken")
+    self assert: (errors at: "email") equals: #("has already been taken")
+
+  testInvalidRegistrationIs422 =>
+    {_db, reply} := ConduitDb new register: #{
+      "username" => "ann",
+      "email" => "nope",
+      "password" => "password123"
+    }
+    self assert: reply status equals: 422
+
+  testWrongPasswordIs401 =>
+    db := self register: "ann" in: ConduitDb new
+    reply := db login: #{"email" => "ann@example.com", "password" => "wrongpassword"}
+    self assert: reply status equals: 401
+    self assert: ((reply body at: "errors") at: "credentials") equals: #("invalid")
+
+  testUpdateUserChangesOnlyGivenFields =>
+    db := self register: "ann" in: ConduitDb new
+    {db2, reply} := db updateUser: (self idOf: "ann" in: db) with: #{"bio" => "Hello"}
+    self assert: ((reply body at: "user") at: "bio") equals: "Hello"
+    self assert: (db2 userNamed: "ann") email equals: "ann@example.com"
+
+  testEmptyBioClearsIt =>
+    db := self register: "ann" in: ConduitDb new
+    id := self idOf: "ann" in: db
+    db := self apply: (db updateUser: id with: #{"bio" => "Hello"})
+    db := self apply: (db updateUser: id with: #{"bio" => ""})
+    self assert: (db userWithId: id) bio isNil
+
+  testCannotTakeAnotherUsersName =>
+    db := self twoUsers
+    {_db, reply} := db updateUser: (self idOf: "bob" in: db) with: #{"username" => "ann"}
+    self assert: reply status equals: 409
+
+  testKeepingYourOwnNameIsFine =>
+    db := self twoUsers
+    {_db, reply} := db updateUser: (self idOf: "ann" in: db) with: #{"username" => "ann"}
+    self assert: reply status equals: 200
+
+  testNewPasswordWorksForLogin =>
+    db := self register: "ann" in: ConduitDb new
+    db := self apply: (db updateUser: (self idOf: "ann" in: db) with: #{"password" => "bonjour1"})
+    self
+      assert: (db login: #{"email" => "ann@example.com", "password" => "bonjour1"}) status
+      equals: 200
+    self
+      assert: (db login: #{"email" => "ann@example.com", "password" => "password123"}) status
+      equals: 401
+
+  // === Profiles and the feed ===
+  testFollowAndUnfollow =>
+    db := self twoUsers
+    ann := self idOf: "ann" in: db
+    {db2, reply} := db follow: "bob" by: ann
+    self
+      assert: ((reply body at: "profile") at: "following")
+      equals: true
+    self
+      assert: (((db2 profile: "bob" viewer: ann) body at: "profile") at: "following")
+      equals: true
+    self
+      assert: (((db2 profile: "bob" viewer: nil) body at: "profile") at: "following")
+      equals: false
+    {db3, _reply} := db2 unfollow: "bob" by: ann
+    self deny: (db3 isFollowing: (self idOf: "bob" in: db) by: ann)
+
+  testFollowingTwiceCountsOnce =>
+    db := self twoUsers
+    ann := self idOf: "ann" in: db
+    db := self apply: (db follow: "bob" by: ann)
+    db := self apply: (db follow: "bob" by: ann)
+    self assert: (db followedBy: ann) size equals: 1
+
+  testUnknownProfileIs404 =>
+    self assert: (ConduitDb new profile: "nobody" viewer: nil) status equals: 404
+
+  testFeedHasOnlyFollowedAuthorsNewestFirst =>
+    db := self register: "cat" in: self twoUsers
+    ann := self idOf: "ann" in: db
+    {db, _} := self post: "Bob one" by: "bob" in: db
+    {db, _} := self post: "Cat one" by: "cat" in: db
+    {db, _} := self post: "Bob two" by: "bob" in: db
+    self assert: ((db feed: (ArticleQuery new) viewer: ann) body at: "articlesCount") equals: 0
+    db := self apply: (db follow: "bob" by: ann)
+    body := (db feed: ArticleQuery new viewer: ann) body
+    self
+      assert: (body at: "articlesCount")
+      equals: 2
+    self
+      assert: ((body at: "articles") collect: [:a | a at: "title"])
+      equals: #("Bob two", "Bob one")
+    self
+      assert: (((body at: "articles") first at: "author") at: "following")
+      equals: true
+
+  // === Articles ===
+  testCreateAnswersTheFullArticle =>
+    db := self register: "ann" in: ConduitDb new
+    {_db, reply} := db
+      createArticle: #{
+        "title" => "Hi there",
+        "description" => "d",
+        "body" => "b",
+        "tagList" => #("x", "y")
+      }
+      by: (self idOf: "ann" in: db)
+    article := reply body at: "article"
+    self assert: (article at: "slug") equals: "hi-there"
+    self assert: (article at: "tagList") equals: #("x", "y")
+    self assert: (article at: "favoritesCount") equals: 0
+    self assert: (article at: "body") equals: "b"
+    self assert: article size equals: 10
+    self assert: (article at: "createdAt") equals: (article at: "updatedAt")
+
+  testRepeatedTitlesGetDistinctSlugs =>
+    db := self register: "ann" in: ConduitDb new
+    {db, first} := self post: "Same" by: "ann" in: db
+    {db, second} := self post: "Same" by: "ann" in: db
+    self assert: first equals: "same"
+    self assert: second equals: "same-2"
+
+  testListLeavesOutBodies =>
+    db := self register: "ann" in: ConduitDb new
+    {db, _} := self post: "One" by: "ann" in: db
+    article := ((db listArticles: ArticleQuery new viewer: nil) body at: "articles") first
+    self deny: (article includesKey: "body")
+    self assert: article size equals: 9
+
+  testListFiltersByTagAndAuthor =>
+    db := self twoUsers
+    {db, _} := self post: "A1" tags: #("bt") by: "ann" in: db
+    {db, _} := self post: "A2" tags: #() by: "ann" in: db
+    {db, _} := self post: "B1" tags: #("bt") by: "bob" in: db
+    byTag := ArticleQuery fromParams: #{"tag" => "bt"}
+    self assert: ((db listArticles: byTag viewer: nil) body at: "articlesCount") equals: 2
+    byAuthor := ArticleQuery fromParams: #{"author" => "ann"}
+    self assert: ((db listArticles: byAuthor viewer: nil) body at: "articlesCount") equals: 2
+    both := ArticleQuery fromParams: #{"author" => "ann", "tag" => "bt"}
+    self assert: ((db listArticles: both viewer: nil) body at: "articlesCount") equals: 1
+    nobody := ArticleQuery fromParams: #{"author" => "nobody"}
+    self assert: ((db listArticles: nobody viewer: nil) body at: "articlesCount") equals: 0
+
+  testPagingKeepsTheTotalCount =>
+    db := self register: "ann" in: ConduitDb new
+    {db, _} := self post: "One" by: "ann" in: db
+    {db, _} := self post: "Two" by: "ann" in: db
+    body := (db
+      listArticles: (ArticleQuery fromParams: #{"limit" => "1", "offset" => "1"})
+      viewer: nil
+    ) body
+    self assert: (body at: "articlesCount") equals: 2
+    self assert: ((body at: "articles") collect: [:a | a at: "title"]) equals: #("One")
+
+  testOnlyTheAuthorMayUpdateOrDelete =>
+    db := self twoUsers
+    {db, slug} := self post: "Mine" by: "ann" in: db
+    bob := self idOf: "bob" in: db
+    {_db, reply} := db updateArticle: slug with: #{"body" => "hijacked"} by: bob
+    self assert: reply status equals: 403
+    {_db, reply2} := db deleteArticle: slug by: bob
+    self assert: reply2 status equals: 403
+    self assert: ((reply2 body at: "errors") at: "article") equals: #("forbidden")
+
+  testUpdateKeepsTagsAndCreatedAt =>
+    db := self register: "ann" in: ConduitDb new
+    {db, slug} := self post: "Tagged" tags: #("a", "b") by: "ann" in: db
+    before := db articleWithSlug: slug
+    {db2, reply} := db updateArticle: slug with: #{"body" => "new"} by: (self idOf: "ann" in: db)
+    self assert: reply status equals: 200
+    after := db2 articleWithSlug: slug
+    self assert: after tagList equals: #("a", "b")
+    self assert: after createdAt equals: before createdAt
+    self assert: after updatedAt > before updatedAt
+
+  testNewTitleGetsANewSlug =>
+    db := self register: "ann" in: ConduitDb new
+    {db, slug} := self post: "Old title" by: "ann" in: db
+    {db2, reply} := db
+      updateArticle: slug
+      with: #{"title" => "New title"}
+      by: (self idOf: "ann" in: db)
+    self assert: ((reply body at: "article") at: "slug") equals: "new-title"
+    self assert: (db2 articleWithSlug: slug) isNil
+
+  testDeleteRemovesTheArticleAndItsComments =>
+    db := self register: "ann" in: ConduitDb new
+    ann := self idOf: "ann" in: db
+    {db, slug} := self post: "Gone" by: "ann" in: db
+    db := self apply: (db addComment: #{"body" => "hi"} to: slug by: ann)
+    {db2, reply} := db deleteArticle: slug by: ann
+    self assert: reply status equals: 204
+    self assert: (db2 article: slug viewer: nil) status equals: 404
+    self assert: db2 comments isEmpty
+
+  // === Favourites ===
+  testFavouritesCountEachUserOnce =>
+    db := self twoUsers
+    ann := self idOf: "ann" in: db
+    bob := self idOf: "bob" in: db
+    {db, slug} := self post: "Liked" by: "ann" in: db
+    db := self apply: (db favorite: slug by: ann)
+    db := self apply: (db favorite: slug by: ann)
+    {db, reply} := db favorite: slug by: bob
+    article := reply body at: "article"
+    self assert: (article at: "favoritesCount") equals: 2
+    self assert: (article at: "favorited") equals: true
+    {db, reply2} := db unfavorite: slug by: ann
+    self assert: ((reply2 body at: "article") at: "favoritesCount") equals: 1
+    self assert: ((reply2 body at: "article") at: "favorited") equals: false
+
+  testFavoritedFilter =>
+    db := self twoUsers
+    {db, liked} := self post: "Liked" by: "ann" in: db
+    {db, _} := self post: "Ignored" by: "ann" in: db
+    db := self apply: (db favorite: liked by: (self idOf: "bob" in: db))
+    body := (db listArticles: (ArticleQuery fromParams: #{"favorited" => "bob"}) viewer: nil) body
+    self assert: ((body at: "articles") collect: [:a | a at: "slug"]) equals: #("liked")
+
+  testFavouriteOfUnknownArticleIs404 =>
+    db := self register: "ann" in: ConduitDb new
+    {_db, reply} := db favorite: "missing" by: (self idOf: "ann" in: db)
+    self assert: reply status equals: 404
+
+  // === Comments and tags ===
+  testCommentsListOldestFirst =>
+    db := self register: "ann" in: ConduitDb new
+    ann := self idOf: "ann" in: db
+    {db, slug} := self post: "Talk" by: "ann" in: db
+    db := self apply: (db addComment: #{"body" => "first"} to: slug by: ann)
+    db := self apply: (db addComment: #{"body" => "second"} to: slug by: ann)
+    comments := (db comments: slug viewer: nil) body at: "comments"
+    self assert: (comments collect: [:c | c at: "body"]) equals: #("first", "second")
+    self assert: comments first size equals: 5
+
+  testOnlyTheCommentAuthorMayDeleteIt =>
+    db := self twoUsers
+    ann := self idOf: "ann" in: db
+    {db, slug} := self post: "Talk" by: "ann" in: db
+    {db, reply} := db addComment: #{"body" => "mine"} to: slug by: ann
+    id := (reply body at: "comment") at: "id"
+    {_db, denied} := db deleteComment: id from: slug by: (self idOf: "bob" in: db)
+    self assert: denied status equals: 403
+    {_db, missing} := db deleteComment: 99999 from: slug by: ann
+    self assert: ((missing body at: "errors") at: "comment") equals: #("not found")
+    {db2, done} := db deleteComment: id from: slug by: ann
+    self assert: done status equals: 204
+    self assert: ((db2 comments: slug viewer: nil) body at: "comments") isEmpty
+
+  testTagsAreDistinct =>
+    db := self register: "ann" in: ConduitDb new
+    {db, _} := self post: "One" tags: #("b", "a") by: "ann" in: db
+    {db, _} := self post: "Two" tags: #("a", "c") by: "ann" in: db
+    self assert: (db tags body at: "tags") equals: #("a", "b", "c")

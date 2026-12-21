@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Conduit — starts the RealWorld API server.
+///
+/// `beamtalk run Conduit main: 8000` serves the API on port 8000 until the
+/// process is stopped. The JWT signing secret comes from the
+/// `CONDUIT_JWT_SECRET` environment variable when it is set.
+///
+/// ## Examples
+/// ```beamtalk
+/// server := Conduit start: 0
+/// server port > 0   // => true
+/// server stop
+/// ```
+Object subclass: Conduit
+
+  /// Script entry: `beamtalk run Conduit main: [port]` (default 8000).
+  class main: args :: List(String) -> Nil =>
+    // The arguments arrive as Binary, not String (BT-6569), so parse with the BIF.
+    port := args isEmpty ifTrue: [8000] ifFalse: [Erlang erlang binary_to_integer: args first]
+    server := self start: port
+    Console printLine: "Conduit API listening on http://localhost:" ++ server port printString
+      ++ "/api"
+    // The server lives in its own processes; keep the script alive.
+    Erlang timer sleep: #infinity
+    nil
+
+  /// A running server on `port` (0 picks a free port) with an empty store.
+  class start: port :: Integer -> HTTPServer =>
+    store := ConduitStore spawnWith: #{#db => (ConduitDb new withSecret: self secret)}
+    HTTPServer start: port handler: (ConduitApi routerFor: store)
+
+  /// The JWT secret: `CONDUIT_JWT_SECRET`, or a development default.
+  class secret -> String =>
+    System getEnv: "CONDUIT_JWT_SECRET" default: ConduitDb new secret

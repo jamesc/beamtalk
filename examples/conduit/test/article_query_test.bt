@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BUnit tests for ArticleQuery (filters and paging) and Timestamp.
+
+TestCase subclass: ArticleQueryTest
+
+  testDefaults =>
+    q := ArticleQuery fromParams: #{}
+    self assert: q limit equals: 20
+    self assert: q offset equals: 0
+    self assert: q tag isNil
+
+  testReadsFilters =>
+    q := ArticleQuery fromParams: #{"tag" => "bt", "author" => "ann", "favorited" => "bob"}
+    self assert: q tag equals: "bt"
+    self assert: q author equals: "ann"
+    self assert: q favorited equals: "bob"
+
+  testBadNumbersKeepDefaults =>
+    q := ArticleQuery fromParams: #{"limit" => "-1", "offset" => "two"}
+    self assert: q limit equals: 20
+    self assert: q offset equals: 0
+
+  testPageTakesLimitFromOffset =>
+    q := ArticleQuery fromParams: #{"limit" => "2", "offset" => "1"}
+    self assert: (q page: #(1, 2, 3, 4)) equals: #(2, 3)
+
+  testPagePastTheEndIsEmpty =>
+    q := ArticleQuery fromParams: #{"offset" => "10"}
+    self assert: (q page: #(1, 2)) equals: #()
+
+  testTimestampFormatsMilliseconds =>
+    self assert: (Timestamp iso: 1700000000123) equals: "2023-11-14T22:13:20.123Z"
+    self assert: (Timestamp iso: 1700000000000) equals: "2023-11-14T22:13:20.000Z"
+
+  testNowAfterIsStrictlyLater =>
+    future := Timestamp now + 100000
+    self assert: (Timestamp nowAfter: future) equals: future + 1
