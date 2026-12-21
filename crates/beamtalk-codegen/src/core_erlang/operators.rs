@@ -1266,7 +1266,7 @@ impl CoreErlangGenerator {
     /// operand before the first step's check, where nested sends evaluate an
     /// operand after the previous step, so every operand after the second must
     /// be one whose evaluation runs no code and cannot raise
-    /// ([`is_inert_concat_operand`]). An inner send that is not lowered as the
+    /// ([`Self::is_inert_concat_operand`]). An inner send that is not lowered as the
     /// `++` operator (a `super` send, a send that dispatches to `self`) or that
     /// an enclosing sequencer precompiled stays an opaque operand.
     fn concat_chain<'e>(
@@ -1276,7 +1276,7 @@ impl CoreErlangGenerator {
     ) -> (&'e Expression, Vec<(&'e Expression, Option<Span>)>) {
         let mut steps: Vec<(&'e Expression, Option<Span>)> = vec![(right, None)];
         let mut head = left;
-        while steps.iter().all(|(e, _)| is_inert_concat_operand(e)) {
+        while steps.iter().all(|(e, _)| self.is_inert_concat_operand(e)) {
             let Expression::MessageSend {
                 receiver,
                 selector: MessageSelector::Binary(op),
@@ -1304,6 +1304,26 @@ impl CoreErlangGenerator {
         }
         steps.reverse();
         (head, steps)
+    }
+
+    /// BT-6580: whether evaluating `expr` as a `++` operand runs no code and
+    /// cannot raise, so a flattened chain may evaluate it ahead of the earlier
+    /// steps: a literal, a pseudo-variable, a bound local, or `self` where it
+    /// is the method's receiver. Not a class reference (`class_not_found`
+    /// when unregistered), a free name (a REPL session lookup that can raise
+    /// `undefined_variable`), nor anything that sends, assigns or builds a
+    /// block.
+    fn is_inert_concat_operand(&self, expr: &Expression) -> bool {
+        match expr {
+            Expression::Literal(..) => true,
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                Self::pseudo_variable_doc(name).is_some()
+                    || self.lookup_var(name).is_some()
+                    || (name == "self" && self.context != super::CodeGenContext::Repl)
+            }
+            _ => false,
+        }
     }
 
     /// `lower` with the current send span set to `span` (the span of an inner
@@ -1462,17 +1482,6 @@ impl CoreErlangGenerator {
 
         Ok(self.close_prelude(&preamble, call_doc, "ConcatRes"))
     }
-}
-
-/// BT-6580: whether evaluating `expr` as a `++` operand runs no code and
-/// cannot raise, so a flattened chain may evaluate it ahead of the earlier
-/// steps. A literal, a variable read (including `self`) or a class
-/// reference; anything that sends, assigns or builds a block is not.
-fn is_inert_concat_operand(expr: &Expression) -> bool {
-    matches!(
-        expr,
-        Expression::Literal(..) | Expression::Identifier(_) | Expression::ClassReference { .. }
-    )
 }
 
 #[cfg(test)]

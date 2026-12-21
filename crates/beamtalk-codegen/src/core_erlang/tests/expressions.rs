@@ -1369,6 +1369,33 @@ fn test_concat_chain_stops_at_a_super_send() {
 }
 
 #[test]
+fn test_concat_chain_with_a_class_reference_or_free_name_stays_nested() {
+    // A class reference can raise `class_not_found` and a free name
+    // `undefined_variable`, so neither may be evaluated ahead of an earlier
+    // step's check: `"a" ++ x ++ Missing` stays nested.
+    for third in [
+        Expression::ClassReference {
+            name: Identifier {
+                name: "Missing".into(),
+                span: Span::new(10, 17),
+            },
+            package: None,
+            span: Span::new(10, 17),
+        },
+        concat_ident("unbound", 10),
+    ] {
+        let mut generator = CoreErlangGenerator::new("test");
+        let lit = Expression::Literal(Literal::String("a".into()), Span::new(0, 3));
+        let inner = concat_send(lit, concat_ident("x", 7), Span::new(0, 8));
+        let output = generator
+            .generate_binary_op("++", &inner, &[third])
+            .unwrap()
+            .to_pretty_string();
+        assert_eq!(construction_segment_counts(&output), vec![2, 2], "{output}");
+    }
+}
+
+#[test]
 fn test_concat_chain_with_a_send_after_the_second_operand_stays_nested() {
     // BT-6580: `a ++ b ++ c size printString` must check `b` before it
     // evaluates the third operand, so the chain is not flattened.
