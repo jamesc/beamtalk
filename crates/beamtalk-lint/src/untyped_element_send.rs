@@ -236,6 +236,21 @@ mod tests {
     }
 
     #[test]
+    fn fires_on_a_local_assigned_from_a_parenthesised_element() {
+        let source = format!(
+            "{BODY}Object subclass: Sim\n  head: bodies :: List -> Float =>\n    \
+             b := (bodies first)\n    b mass\n"
+        );
+        let diags = lint(&source);
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(
+            diags[0].message.contains("1 send ('mass')"),
+            "{}",
+            diags[0].message
+        );
+    }
+
+    #[test]
     fn fires_on_a_bare_field_and_a_bare_return() {
         let source = format!(
             "{BODY}Value subclass: Sim\n  field: bodies :: List = #()\n\n  \
