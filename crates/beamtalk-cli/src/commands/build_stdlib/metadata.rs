@@ -326,10 +326,10 @@ const TIMER_SPAWN_SELECTORS: &[&str] = &["after:do:", "every:do:"];
 /// `Parallel` class methods that run their blocks in other processes.
 const PARALLEL_SPAWN_SELECTORS: &[&str] = &["all:", "all:timeout:", "any:"];
 
-/// `Collection` instance methods that delegate to `Parallel all:`.
 /// `Block` instance methods that run the *receiver* block in another process.
 const BLOCK_SPAWN_SELECTORS: &[&str] = &["fork"];
 
+/// `Collection` instance methods that delegate to `Parallel all:`.
 const COLLECTION_SPAWN_SELECTORS: &[&str] =
     &["parallelCollect:", "parallelCollect:maxConcurrency:"];
 
@@ -352,17 +352,38 @@ pub(super) fn mark_parallel_spawns(class_methods: &mut [MethodMeta]) -> Result<(
     mark_spawns_for_selectors(class_methods, PARALLEL_SPAWN_SELECTORS, "Parallel")
 }
 
-/// Mark `Collection>>parallelCollect:` and `parallelCollect:maxConcurrency:`
-/// as spawning their block argument — both
-/// delegate to `Parallel all:` under the hood (directly, or via the internal
-/// `runChunked:maxConcurrency:` helper), same rationale as
-/// `mark_parallel_spawns`. The internal `runChunked:...` helpers are not
-/// marked: their own parameter is an already-wrapped `List(Block)`, not the
-/// user's raw block, so the same-actor-deadlock risk this metadata guards
-/// against doesn't apply to their own call sites the way it does to the two
-/// public entry points.
-pub(super) fn mark_parallel_collect_spawns(methods: &mut [MethodMeta]) -> Result<()> {
-    mark_spawns_for_selectors(methods, COLLECTION_SPAWN_SELECTORS, "Collection")
+/// Mark `parallelCollect:` and `parallelCollect:maxConcurrency:` as spawning
+/// their block argument (on `Collection`, and on every class that overrides
+/// them) — both delegate to `Parallel all:` under the hood (via the internal
+/// `parallelValues:` / `runChunked:maxConcurrency:` helpers), same rationale
+/// as `mark_parallel_spawns`. The internal helpers are not marked: they are
+/// `internal` and their only callers forward a `block` parameter, never a
+/// block literal, so the same-actor-deadlock lint has no call site to check
+/// there; the two public entry points are where a user's block literal appears.
+///
+/// The mark is keyed on the selector, not on behaviour: any stdlib class that
+/// defines `parallelCollect:` is marked, so reusing the name for a method that
+/// does not spawn would need an exception here. `Collection` must define both
+/// selectors (the build fails otherwise); an overriding class is marked for
+/// whichever of the two it defines.
+pub(super) fn mark_parallel_collect_spawns(
+    methods: &mut [MethodMeta],
+    class_name: &str,
+) -> Result<()> {
+    if class_name == "Collection" {
+        // The defining class: both selectors must exist.
+        return mark_spawns_for_selectors(methods, COLLECTION_SPAWN_SELECTORS, class_name);
+    }
+    // Any other class that defines one of the selectors overrides it (e.g.
+    // `List`/`Array`/`Interval` for the `R`-typed result), so a lookup through
+    // the receiver class must still find the spawning mark. No list of
+    // classes to keep in sync: whatever defines the selector gets marked.
+    for m in methods.iter_mut() {
+        if COLLECTION_SPAWN_SELECTORS.contains(&m.selector.as_str()) {
+            m.spawns_block = true;
+        }
+    }
+    Ok(())
 }
 
 /// Mark `Block>>fork`, which runs its receiver block in a new process
@@ -762,9 +783,9 @@ pub(super) fn extract_class_metadata(
     if class_name == "Block" {
         mark_block_spawns(&mut methods)?;
     }
-    if class_name == "Collection" {
-        mark_parallel_collect_spawns(&mut methods)?;
-    }
+    // `Collection` defines `parallelCollect:`; any class overriding it needs
+    // the mark too (see `mark_parallel_collect_spawns`).
+    mark_parallel_collect_spawns(&mut methods, &class_name)?;
 
     let type_params = class
         .type_params

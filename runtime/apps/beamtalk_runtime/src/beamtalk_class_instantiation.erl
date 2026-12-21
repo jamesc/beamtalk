@@ -784,8 +784,7 @@ BT-6058: `{fast, Module}` when, as of the current derived-cache generation,
 atom in `Keys` is one of its declared fields (`declared_fields/2`'s walk); else
 `slow`.
 
-Cached per `{ClassName, Keys}`, so a hit is two `persistent_term:get` and one
-`atomics:get`. Every input is written by a path that already invalidates the
+Cached per `{ClassName, Keys}`, so a hit is two `persistent_term:get`. Every input is written by a path that already invalidates the
 cache (see `plain_constructor/1` and the `declared_fields/2` walk), so a hot
 reload or redefinition that removes a key's field makes the next call `slow`,
 and one that adds it makes it `fast`. A class whose declared fields cannot be

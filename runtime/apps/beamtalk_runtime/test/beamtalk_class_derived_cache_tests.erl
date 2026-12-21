@@ -37,6 +37,238 @@ derived_cache_test_() ->
         {"a superclass cycle terminates (BT-4065)", fun superclass_cycle_terminates/0}
     ]}.
 
+%% BT-6629: every tier is tagged with the memo generation, one
+%% `persistent_term:get/2`, so a hit reads no `atomics` counter.
+single_generation_test_() ->
+    {setup, fun setup/0, fun cleanup/1, [
+        {"a warm hit reads the entry and the memo generation, and no atomics",
+            fun warm_hit_reads_one_generation/0},
+        {"an ETS-tier fetch_cold hit reads the memo generation, and no atomics",
+            fun cold_hit_reads_one_generation/0},
+        {"a write in another process is seen by the next fetch_cold/2",
+            fun other_process_write_seen_by_cold/0},
+        {"a write in another process is seen by the next fetch_cold/3",
+            fun other_process_write_seen_by_cold_valid/0},
+        {"a write in another process is seen by the next ETS-tier fetch/2",
+            fun other_process_write_seen_by_ets_tier/0},
+        {"a write in another process is seen by the next warm-tier fetch/2",
+            fun other_process_write_seen_by_warm_tier/0},
+        {"a re-registration in another process is seen by the next fetch_cold/2",
+            fun other_process_reregistration_seen/0},
+        {"no generation: fetch and fetch_cold compute every time and store nothing",
+            fun no_generation_computes_every_time/0},
+        {"a warm entry tagged by an older version is never served, and is replaced",
+            fun older_version_warm_entry_is_not_served/0},
+        {"invalidate/0 still bumps the retired counter an unupgraded caller compares (hot upgrade)",
+            fun invalidate_bumps_retired_counter/0}
+    ]}.
+
+warm_hit_reads_one_generation() ->
+    Key = key(),
+    Warm = ?DERIVED_CACHE_WARM_KEY(Key),
+    ok = promote(Key),
+    ?assertEqual(
+        {[Warm, ?DERIVED_CACHE_GENERATION_KEY], 0},
+        reads(fun() ->
+            beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)
+        end)
+    ).
+
+cold_hit_reads_one_generation() ->
+    Key = key(),
+    _ = beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, a} end),
+    ?assertEqual(
+        {[?DERIVED_CACHE_GENERATION_KEY], 0},
+        reads(fun() ->
+            beamtalk_class_derived_cache:fetch_cold(Key, fun() -> error(recomputed) end)
+        end)
+    ),
+    ?assertEqual(
+        {[?DERIVED_CACHE_GENERATION_KEY], 0},
+        reads(fun() ->
+            beamtalk_class_derived_cache:fetch_cold(
+                Key, fun() -> error(recomputed) end, fun(_) -> true end
+            )
+        end)
+    ).
+
+other_process_write_seen_by_cold() ->
+    Key = key(),
+    ?assertEqual(old, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, old} end)),
+    ?assertEqual(
+        old, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> error(recomputed) end)
+    ),
+    write_in_other_process('DerivedCacheOtherCold'),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, new} end)).
+
+other_process_write_seen_by_cold_valid() ->
+    Key = key(),
+    Valid = fun(_) -> true end,
+    ?assertEqual(
+        old, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, old} end, Valid)
+    ),
+    ?assertEqual(
+        old,
+        beamtalk_class_derived_cache:fetch_cold(Key, fun() -> error(recomputed) end, Valid)
+    ),
+    write_in_other_process('DerivedCacheOtherColdValid'),
+    ?assertEqual(
+        new, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, new} end, Valid)
+    ).
+
+other_process_write_seen_by_ets_tier() ->
+    %% Stored once and hit once (a hit would promote; the quiet window after
+    %% the write below keeps the next fetch on the ETS tier too).
+    Key = key(),
+    ?assertEqual(old, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, old} end)),
+    write_in_other_process('DerivedCacheOtherEts'),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end)).
+
+other_process_write_seen_by_warm_tier() ->
+    Key = key(),
+    ok = promote(Key),
+    write_in_other_process('DerivedCacheOtherWarm'),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end)),
+    ?assertEqual(
+        new,
+        beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end, fun(_) -> true end)
+    ).
+
+other_process_reregistration_seen() ->
+    %% A class registered, memoised, then re-registered (a redefinition) by
+    %% another process.
+    Class = 'DerivedCacheReregistered',
+    ok = beamtalk_test_class_row:insert(Class, rereg_mod1, [], none, false),
+    try
+        Key = key(),
+        Lookup = fun() -> {cache, beamtalk_class_metadata:lookup_module(Class)} end,
+        ?assertEqual({ok, rereg_mod1}, beamtalk_class_derived_cache:fetch_cold(Key, Lookup)),
+        ?assertEqual({ok, rereg_mod1}, beamtalk_class_derived_cache:fetch_cold(Key, Lookup)),
+        in_other_process(fun() ->
+            ok = beamtalk_test_class_row:insert(Class, rereg_mod2, [], none, false)
+        end),
+        ?assertEqual({ok, rereg_mod2}, beamtalk_class_derived_cache:fetch_cold(Key, Lookup))
+    after
+        beamtalk_test_class_row:delete(Class)
+    end.
+
+no_generation_computes_every_time() ->
+    %% The state after a hot upgrade from a version without the memo
+    %% generation, until the next invalidate/0 creates it.
+    Key = key(),
+    Gen = beamtalk_class_derived_cache:generation(),
+    try
+        persistent_term:erase(?DERIVED_CACHE_GENERATION_KEY),
+        ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end)),
+        ?assertEqual(b, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, b} end)),
+        ?assertEqual(c, beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, c} end)),
+        ?assertEqual(
+            d,
+            beamtalk_class_derived_cache:fetch_cold(Key, fun() -> {cache, d} end, fun(_) -> true end)
+        ),
+        ?assertEqual(
+            e, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, e} end, fun(_) -> true end)
+        )
+    after
+        persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Gen),
+        ok = beamtalk_class_derived_cache:invalidate()
+    end,
+    %% Nothing was stored against the missing generation.
+    ?assertEqual(f, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, f} end)).
+
+older_version_warm_entry_is_not_served() ->
+    %% An older version tagged warm entries with its counter, a non-negative
+    %% integer. The current counter value is what its reader would accept.
+    Key = key(),
+    PtKey = ?DERIVED_CACHE_WARM_KEY(Key),
+    Counter = atomics:get(persistent_term:get(?DERIVED_CACHE_GEN_KEY), ?DERIVED_CACHE_GEN_SLOT),
+    ?assert(Counter >= 0),
+    persistent_term:put(PtKey, {Counter, from_older_version}),
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, new} end)),
+    %% The fetch above stored its row in ETS; this hit promotes it, replacing
+    %% the older version's entry (older = a non-negative tag, never `=< Gen`).
+    ?assertEqual(new, beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end)),
+    ok = beamtalk_test_wait:until(fun() ->
+        _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+        persistent_term:get(PtKey) =:= {beamtalk_class_derived_cache:generation(), new}
+    end).
+
+invalidate_bumps_retired_counter() ->
+    %% A caller module not yet upgraded in place inlines the old hit rule,
+    %% which compares a warm entry's tag with slot 1. Until a later release
+    %% drops that slot, every write must still move it.
+    Ref = persistent_term:get(?DERIVED_CACHE_GEN_KEY),
+    Before = atomics:get(Ref, ?DERIVED_CACHE_GEN_SLOT),
+    ok = beamtalk_class_derived_cache:invalidate(),
+    ?assert(atomics:get(Ref, ?DERIVED_CACHE_GEN_SLOT) > Before).
+
+%% Promote `Key` into the warm tier and wait for it.
+promote(Key) ->
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, old} end),
+    PtKey = ?DERIVED_CACHE_WARM_KEY(Key),
+    beamtalk_test_wait:until(fun() ->
+        _ = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+        persistent_term:get(PtKey, undefined) =/= undefined
+    end).
+
+%% A class write made by a process that is gone before the caller's next fetch.
+write_in_other_process(Class) ->
+    in_other_process(fun() ->
+        ok = beamtalk_test_class_row:insert(Class, other_process_mod, [], none, false),
+        ok = beamtalk_test_class_row:delete(Class)
+    end).
+
+in_other_process(Fun) ->
+    {Pid, MRef} = spawn_monitor(Fun),
+    receive
+        {'DOWN', MRef, process, Pid, normal} -> ok;
+        {'DOWN', MRef, process, Pid, Reason} -> erlang:error({other_process_failed, Reason})
+    end.
+
+%% The `persistent_term:get/2` keys read, in order, and the number of
+%% `atomics:get/2` calls, by `Fun` in a fresh process after one warm-up call.
+reads(Fun) ->
+    Self = self(),
+    Worker = spawn_link(fun() ->
+        _ = Fun(),
+        Self ! {warm, self()},
+        receive
+            go -> ok
+        end,
+        _ = Fun(),
+        Self ! {done, self()}
+    end),
+    receive
+        {warm, Worker} -> ok
+    end,
+    Session = trace:session_create(bt6629_reads, self(), []),
+    try
+        1 = trace:process(Session, Worker, true, [call]),
+        _ = trace:function(Session, {persistent_term, get, 2}, true, [local]),
+        _ = trace:function(Session, {atomics, get, 2}, true, [local]),
+        Worker ! go,
+        receive
+            {done, Worker} -> ok
+        end,
+        TraceRef = erlang:trace_delivered(Worker),
+        receive
+            {trace_delivered, Worker, TraceRef} -> ok
+        end
+    after
+        trace:session_destroy(Session)
+    end,
+    collect_reads(Worker, [], 0).
+
+collect_reads(Worker, Keys, Atomics) ->
+    receive
+        {trace, Worker, call, {persistent_term, get, [Key, _Default]}} ->
+            collect_reads(Worker, [Key | Keys], Atomics);
+        {trace, Worker, call, {atomics, get, _}} ->
+            collect_reads(Worker, Keys, Atomics + 1)
+    after 0 ->
+        {lists:reverse(Keys), Atomics}
+    end.
+
 memoises() ->
     Key = key(),
     ?assertEqual(a, beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, a} end)),
