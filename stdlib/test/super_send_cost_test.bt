@@ -36,6 +36,20 @@ TestCase subclass: SuperSendCostTest
     self assert: ([s divide: 0] on: Error do: [:e | e kind]) equals: direct
     self deny: direct isNil
 
+  // A supervisor's `super printString` keeps the ADR 0094 kind-headed label:
+  // the value-context fast path is not taken for a supervisor receiver.
+  testSupervisorSuperPrintStringIsKindHeaded =>
+    sup := Bt6570SuperSupervisor supervise unwrap
+    label := sup printString
+    [sup stop] on: Error do: [:e | nil]
+    self assert: (label startsWith: "App: Supervisor(Bt6570SuperSupervisor, ") equals: true
+
+  // `super` to a method `Object` owns still answers what it did: `Object`'s
+  // `dispatch/4` has state-aware reflection arms, so it keeps that route.
+  testSuperToAnObjectMethodFromAValue =>
+    s := Bt6570SuperSub new
+    self assert: s superPrintString equals: s printString
+
   testSuperSendIsASmallMultipleOfASelfSend =>
     // Under cover instrumentation (the nightly coverage run) the runtime half
     // of a super send is instrumented and a self-send is not: no ratio holds.

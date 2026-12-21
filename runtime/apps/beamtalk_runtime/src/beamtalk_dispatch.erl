@@ -97,6 +97,13 @@ never an `{error, _}` result: it propagates unchanged.
 
 -include_lib("kernel/include/logger.hrl").
 
+%% BT-6570: a supervisor or actor reference, which `invoke_resolved/6` routes
+%% by receiver (`is_supervisor_instance/1`, `is_actor_instance/1`).
+-define(IS_REFERENCE_RECEIVER(Self),
+    (is_tuple(Self) andalso
+        (element(1, Self) =:= beamtalk_supervisor orelse element(1, Self) =:= beamtalk_object))
+).
+
 %%% ============================================================================
 %%% Types
 %%% ============================================================================
@@ -257,9 +264,9 @@ compute_super_target(CurrentClass, Selector) ->
                 {ok, Super} when is_atom(Super), Super =/= none, Super =/= nil ->
                     case resolve_owner(Super, Selector) of
                         {owner, Owner, Module} ->
-                            case owner_convention(Module, Selector) of
-                                value -> {cache, {value, Owner, Module}};
-                                _ -> {cache, {owner, Owner, Module}}
+                            case direct_value_owner(Owner, Module, Selector) of
+                                true -> {cache, {value, Owner, Module}};
+                                false -> {cache, {owner, Owner, Module}}
                             end;
                         _ ->
                             {nocache, walk}
@@ -268,6 +275,19 @@ compute_super_target(CurrentClass, Selector) ->
                     {nocache, walk}
             end
     end.
+
+%% Whether a value-context `super` send may call `Owner`'s `dispatch/3` in
+%% place of its `dispatch/4`: the owner's method takes no actor `State`
+%% (`owner_convention/2`, the rule `inherited_target/2` uses) and its
+%% `dispatch/4` is the plain adapter over `dispatch/3`. `Object`'s is not: it
+%% has state-aware reflection arms (`class`, `printString`, `fieldNames`, ...,
+%% the codegen's `generate_object_dispatch_4`), which a `super` send to an
+%% `Object` method keeps reaching through `invoke_resolved/6`.
+-spec direct_value_owner(class_name(), module(), selector()) -> boolean().
+direct_value_owner('Object', _Module, _Selector) ->
+    false;
+direct_value_owner(_Owner, Module, Selector) ->
+    owner_convention(Module, Selector) =:= value.
 
 -spec super_walk(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 super_walk(Selector, Args, Self, State, CurrentClass) ->
@@ -468,7 +488,7 @@ structured error.
 -spec super_value(selector(), args(), bt_self(), class_name()) -> term().
 super_value(Selector, Args, Self, CurrentClass) ->
     case super_verdict(CurrentClass, Selector) of
-        {value, Owner, Module} ->
+        {value, Owner, Module} when not ?IS_REFERENCE_RECEIVER(Self) ->
             value_owner_call(Owner, Module, Selector, Args, Self);
         _ ->
             {reply, Result, _State} = super_reply(Selector, Args, Self, #{}, CurrentClass),
@@ -478,9 +498,11 @@ super_value(Selector, Args, Self, CurrentClass) ->
 %% BT-6570: a value-context `super` send whose owner takes no actor `State`
 %% calls the owner's `dispatch/3` directly. It answers and raises exactly what
 %% `super_reply/5` would through `invoke_resolved/6` and the owner's
-%% `dispatch/4`: `Self` here is never an actor or supervisor reference (a
-%% value-context method has no `State`), so none of `invoke_resolved/6`'s
-%% display routing applies; an `error` is wrapped as `dispatch/4` wraps it
+%% `dispatch/4`: the owner is not `Object` (`direct_value_owner/3`, so its
+%% `dispatch/4` is the plain adapter) and `super_value/4` sends a supervisor
+%% or actor reference receiver (a `Supervisor subclass:` compiles in value
+%% context) the old way, so none of `invoke_resolved/6`'s display routing is
+%% skipped; an `error` is wrapped as `dispatch/4` wraps it
 %% (with no breadcrumb), and any other exception as `raised/4` treats it (an
 %% NLR or script exit passes through, anything else is wrapped with the
 %% dispatch breadcrumb), then raised as an error, as `super_reply/5` does.
