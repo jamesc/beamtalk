@@ -707,15 +707,15 @@ mod tests {
             !code.contains(", StateAcc) ->"),
             "direct-params: letrec fun must not use StateAcc signature. Got:\n{code}"
         );
-        // At most one maps:put for the local variable (the exit StateAcc rebuild).
-        // Per-iteration maps:put is eliminated.
+        // No maps:put for the local at all: not per iteration, and the exit
+        // hands it back in one map expression (BT-6581).
         assert!(
-            code.match_indices("maps':'put'('__local__sum'").count() == 1,
-            "direct-params: exactly one maps:put for local sum (exit rebuild). Got:\n{code}"
+            !code.contains("maps':'put'('__local__sum'"),
+            "direct-params: no maps:put for local sum. Got:
+{code}"
         );
-        // Rebuild at exit must be present.
         assert!(
-            code.contains("ExitSA"),
+            code.contains("{'nil', ~{'__local__sum' => Sum@}~}"),
             "direct-params: exit StateAcc must be rebuilt before returning. Got:\n{code}"
         );
     }
@@ -734,7 +734,7 @@ mod tests {
             "timesRepeat: direct-params: must not use StateAcc signature. Got:\n{code}"
         );
         assert!(
-            code.contains("ExitSA"),
+            code.contains("{'nil', ~{'__local__sum' => Sum@}~}"),
             "timesRepeat: direct-params: exit StateAcc rebuild expected. Got:\n{code}"
         );
     }
@@ -842,7 +842,7 @@ mod tests {
             "to:by:do: direct-params: must not use StateAcc signature. Got:\n{code}"
         );
         assert!(
-            code.contains("ExitSA"),
+            code.contains("{'nil', ~{'__local__sum' => Sum@}~}"),
             "to:by:do: direct-params: exit StateAcc rebuild expected. Got:\n{code}"
         );
     }
@@ -962,8 +962,7 @@ mod bt2363_nested_counted_loops {
         );
         // `total` is packed/unpacked under the __local__ key throughout.
         assert!(
-            code.contains("maps':'get'('__local__total'")
-                && code.contains("maps':'put'('__local__total'"),
+            code.contains("maps':'get'('__local__total'") && code.contains("'__local__total' => "),
             "nested loop must thread 'total' under the __local__ key. Got:\n{code}"
         );
     }

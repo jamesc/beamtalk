@@ -1598,13 +1598,15 @@ mod tests {
             !code.contains("fun (StateAcc)"),
             "direct-params: whileTrue: fun must not use StateAcc signature. Got:\n{code}"
         );
-        // Exactly one maps:put for exit StateAcc rebuild.
+        // No maps:put for the local: the exit hands it back in one map
+        // expression (BT-6581).
         assert!(
-            code.match_indices("maps':'put'('__local__sum'").count() == 1,
-            "direct-params: whileTrue: at most one maps:put (exit rebuild). Got:\n{code}"
+            !code.contains("maps':'put'('__local__sum'"),
+            "direct-params: whileTrue: no maps:put for local sum. Got:
+{code}"
         );
         assert!(
-            code.contains("ExitSA"),
+            code.contains("{'nil', ~{'__local__sum' => Sum@}~}"),
             "direct-params: whileTrue: exit StateAcc rebuild expected. Got:\n{code}"
         );
     }
@@ -1623,7 +1625,7 @@ mod tests {
             "direct-params: whileFalse: fun must not use StateAcc signature. Got:\n{code}"
         );
         assert!(
-            code.contains("ExitSA"),
+            code.contains("{'nil', ~{'__local__sum' => Sum@}~}"),
             "direct-params: whileFalse: exit StateAcc rebuild expected. Got:\n{code}"
         );
     }
@@ -1836,6 +1838,89 @@ mod bt3419_stateful_condition_tests {
         // default) — `assert_compiles_through_erlc`'s own `module_name` param
         // must match that for `erlc` to accept the file (it checks the
         // `-module` attribute against the source filename).
+        assert_compiles_through_erlc("test", &code);
+    }
+
+    /// The method body of `method` in `code`: from its `'<method>'/` head to
+    /// the next blank line.
+    fn method_body<'a>(code: &'a str, method: &str) -> &'a str {
+        let head = ["\n'", method, "'/"].concat();
+        let start = code
+            .find(&head)
+            .unwrap_or_else(|| panic!("no {method} in:\n{code}"));
+        let rest = &code[start..];
+        &rest[..rest.find("\n\n").unwrap_or(rest.len())]
+    }
+
+    /// BT-6581: the mandelbrot inner loop, an `and:` condition over locals in
+    /// a class method. The direct-params loop hands its three locals back in
+    /// one fresh map expression; before, the exit arm built the map with
+    /// `maps:new()` and a `maps:put` per local, each a remote call in the
+    /// default (`no_ssa_opt`) package build. The `and:` is a `case`, and no
+    /// closure is built for it outside its non-Boolean fallback arm.
+    #[test]
+    fn bt6581_class_method_while_exit_is_one_map_expression() {
+        let src = "Object subclass: Mb\n  class inside: cr im: ci =>\n    r := cr\n    i := ci\n    n := 49\n    [(r * r + (i * i)) <= 4.0 and: [n > 0]] whileTrue: [\n      t := r * r - (i * i) + cr\n      i := 2.0 * r * i + ci\n      r := t\n      n := n - 1\n    ]\n    #[r, i, n]\n";
+        let code = codegen(src);
+        let body = method_body(&code, "class_inside:im:");
+        assert!(
+            body.contains(
+                "{'nil', ~{'__local__i' => I@, '__local__n' => N@, '__local__r' => R@}~}"
+            ),
+            "the loop exit hands its locals back in one map expression. Got:\n{body}"
+        );
+        assert!(
+            !body.contains("'maps':'put'") && !body.contains("'maps':'new'"),
+            "no maps:new/maps:put chain on the loop exit. Got:\n{body}"
+        );
+        assert!(
+            body.contains("fun (I@, N@, R@)"),
+            "the loop threads its locals as fun parameters. Got:\n{body}"
+        );
+        assert_eq!(
+            body.matches("fun ()").count(),
+            1,
+            "the only closure is the `and:` block of the non-Boolean fallback arm. Got:\n{body}"
+        );
+        assert_compiles_through_erlc("test", &code);
+    }
+
+    /// BT-6581: the same exit in a value-type instance method, which also has
+    /// no actor `State` to extend, and in a `whileFalse:`.
+    #[test]
+    fn bt6581_value_type_while_false_exit_is_one_map_expression() {
+        let src = "Value subclass: V\n  run =>\n    i := 0\n    s := 0\n    [i >= 4 and: [s > 0]] whileFalse: [\n      i := i + 1\n      s := s + i\n    ]\n    #[i, s]\n";
+        let code = codegen(src);
+        let body = method_body(&code, "run");
+        assert!(
+            body.contains("{'nil', ~{'__local__i' => I@, '__local__s' => S@}~}"),
+            "the loop exit hands its locals back in one map expression. Got:\n{body}"
+        );
+        assert!(
+            !body.contains("'maps':'put'") && !body.contains("'maps':'new'"),
+            "no maps:new/maps:put chain on the loop exit. Got:\n{body}"
+        );
+        assert_compiles_through_erlc("test", &code);
+    }
+
+    /// BT-6581: the mandelbrot row loop. A conditional in a counted loop body
+    /// that writes three outer locals seeds its scratch map on every
+    /// iteration; the seed is one map expression, not `maps:put` over
+    /// `maps:new()`. The taken arm still steps the map with `maps:put`.
+    #[test]
+    fn bt6581_loop_body_conditional_seed_is_one_map_expression() {
+        let src = "Object subclass: Row\n  class row: n =>\n    bytes := #()\n    bits := 0\n    count := 0\n    0 to: n do: [:x |\n      bits := bits + x\n      count := count + 1\n      count =:= 8 ifTrue: [\n        bytes := #(bits) ++ bytes\n        bits := 0\n        count := 0\n      ]\n    ]\n    #[bytes, bits, count]\n";
+        let code = codegen(src);
+        let body = method_body(&code, "class_row:");
+        assert!(
+            body.contains("~{'__local__bits' => _Bits@")
+                && body.contains("'__local__bytes' => Bytes@, '__local__count' => _Count@"),
+            "the conditional's seed is one map expression. Got:\n{body}"
+        );
+        assert!(
+            !body.contains("'maps':'new'"),
+            "no fresh map is built with maps:new. Got:\n{body}"
+        );
         assert_compiles_through_erlc("test", &code);
     }
 }
