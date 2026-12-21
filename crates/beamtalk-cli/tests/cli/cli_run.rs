@@ -1012,3 +1012,23 @@ fn run_subprocess_open_finds_the_installed_helper_without_path_bt_6159() {
         .success()
         .stdout(contains("spawned: beamtalk"));
 }
+
+/// BT-6569: program arguments reach a `main:` entry as `String`, not a bare
+/// `Binary`, so `args first ++ "/x"` works.
+#[test]
+fn run_main_entry_arguments_are_strings_bt_6569() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "ArgsMain",
+        "Object subclass: ArgsMain\n\n  class main: args :: List(String) -> Nil =>\n    Console printLine: args first class printString\n    Console printLine: args first ++ \"/x\"\n",
+    );
+
+    cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["ArgsMain", "main:", "alice"])
+        .assert()
+        .success()
+        .stdout(contains("String"))
+        .stdout(contains("alice/x"));
+}
