@@ -879,6 +879,11 @@ impl SimpleLanguageService {
         file: &Utf8PathBuf,
         position: Position,
     ) -> bool {
+        // A type alias's own parameter is visible only in its declaration,
+        // so its references are always complete (ADR 0164 §1).
+        if self.alias_param_declaration_at(file, position).is_some() {
+            return false;
+        }
         let Some((ident, _span, ctx)) = self.find_identifier_at_position(file, position) else {
             return false;
         };
@@ -887,6 +892,24 @@ impl SimpleLanguageService {
         }
         ctx == IdentifierContext::TypeReference
             && !self.project_index.hierarchy().has_class(&ident.name)
+    }
+
+    /// The declaration of the type alias parameter at `position`, when the
+    /// cursor is on one of a `type` declaration's own parameters, in its
+    /// parameter list or its right-hand side (ADR 0164 §8). The LSP uses it
+    /// to drop the declaration from a `references` response that excludes
+    /// declarations.
+    #[must_use]
+    pub fn alias_param_declaration_at(
+        &self,
+        file: &Utf8PathBuf,
+        position: Position,
+    ) -> Option<Location> {
+        let file_data = self.files.get(file)?;
+        let offset = position.to_byte_offset(&file_data.source)?;
+        let (_, param) =
+            crate::queries::references_provider::alias_param_at(&file_data.module, offset.get())?;
+        Some(Location::new(file.clone(), param.name.span))
     }
 
     /// Returns the name at `position` when the cursor sits on an identifier in
@@ -1528,7 +1551,15 @@ impl LanguageService for SimpleLanguageService {
             );
         }
 
-        // 3. Try identifier-based go-to-definition (cursor on a name)
+        // 3. A type alias's own parameter (ADR 0164 §8): its declaration
+        //    in the alias's parameter list, never a class of the same name.
+        if let Some((_, param)) =
+            crate::queries::references_provider::alias_param_at(&file_data.module, offset.get())
+        {
+            return Some(Location::new(file.clone(), param.name.span));
+        }
+
+        // 4. Try identifier-based go-to-definition (cursor on a name)
         let (ident, _span, _ctx) = self.find_identifier_at_position(file, position)?;
 
         // Cross-file definition lookup via definition provider
@@ -1577,7 +1608,15 @@ impl LanguageService for SimpleLanguageService {
             );
         }
 
-        // 3. Try identifier-based references (cursor on a name)
+        // 3. A type alias's own parameter (ADR 0164 §8): its declaration
+        //    and its uses, all in that alias's declaration.
+        if let Some((alias, param)) =
+            crate::queries::references_provider::alias_param_at(&file_data.module, offset.get())
+        {
+            return crate::queries::references_provider::alias_param_references(alias, param, file);
+        }
+
+        // 4. Try identifier-based references (cursor on a name)
         let Some((ident, _span, ctx)) = self.find_identifier_at_position(file, position) else {
             return Vec::new();
         };

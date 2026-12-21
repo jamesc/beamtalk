@@ -1,0 +1,43 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalPipe — a session's input and output in memory: what a shell pipe
+/// would carry to and from `run`.
+///
+/// A session (see `Step0Repl`) given a pipe reads and writes it instead of
+/// standard input and output. The pipe is an actor of its own: the session
+/// writes to it from deep inside an evaluation (`prn`, `println`), and the
+/// test reads what was written once the session ends. Only strings cross
+/// between the processes.
+///
+/// It echoes each line it gives the session, as a terminal does, so what it
+/// collects reads like the terminal session the upstream harness sees.
+///
+/// ## Examples
+/// ```beamtalk
+/// pipe := MalPipe lines: #("(+ 1 2)")
+/// (MalSession on: Step2Eval pipe: pipe directory: ".") main: #()
+/// pipe output   // => "user> (+ 1 2)\n3\nuser> "
+/// ```
+typed Actor subclass: MalPipe
+  state: input :: List(String) = #()
+  state: written :: List(String) = #()
+
+  /// A pipe whose input is `lines`.
+  class lines: lines :: List(String) -> MalPipe =>
+    self spawnWith: #{#input => lines}
+
+  readLine: prompt :: String -> String | Nil =>
+    self write: prompt
+    self.input isEmpty ifTrue: [^nil]
+    line := self.input first
+    self.input := self.input rest
+    self write: line ++ "\n"
+    line
+
+  write: text :: String -> Nil =>
+    self.written := #(text | self.written)
+    nil
+
+  /// Everything written so far.
+  output -> String => self.written reversed join

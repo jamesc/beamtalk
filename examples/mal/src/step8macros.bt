@@ -1,0 +1,35 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Step8Macros — MAL step 8: macros. `defmacro!` defines one; a call of a
+/// macro passes it the forms unevaluated and evaluates what it answers.
+///
+/// ## Examples
+/// ```beamtalk
+/// mal := MalSession of: Step8Macros
+/// mal rep: "(defmacro! unless (fn* (c a b) `(if ~c ~b ~a)))"   // => "#<macro>"
+/// mal rep: "(unless false 7 8)"                               // => "7"
+/// mal rep: "(cond false 1 :else 2)"                           // => "2"
+/// ```
+typed Step7Quote subclass: Step8Macros
+
+  setUp -> Step0Repl =>
+    evaluator := super setUp
+    evaluator rep: "(defmacro! cond (fn* (& xs) (if (> (count xs) 0) (list 'if (first xs) (if (> (count xs) 1) (nth xs 1) (throw ""odd number of forms to cond"")) (cons 'cond (rest (rest xs)))))))"
+    evaluator
+
+  evalDefmacro: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    args match: [
+      #(sym :: MalSymbol, form) ->
+        env set: sym name value: (MalCore callable: (self eval: form in: env)) asMacro;
+      _ -> MalError signal: "defmacro!: expected a symbol and a form"
+    ]
+
+  /// Call `f` with the forms `args`. A function gets their values; a macro
+  /// gets the forms as they are, and what it answers is evaluated in its
+  /// place.
+  call: f :: MalValue args: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    fn := MalCore callable: f
+    fn isMacro
+      ifTrue: [self eval: (self apply: fn to: args) in: env]
+      ifFalse: [self apply: fn to: (self evalAll: args in: env)]

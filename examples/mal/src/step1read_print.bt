@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Step1ReadPrint — MAL step 1: read a form and print it back.
+///
+/// ## Examples
+/// ```beamtalk
+/// Step1ReadPrint silent rep: "( + 1   [2 ,3])"   // => "(+ 1 [2 3])"
+/// ```
+typed Step0Repl subclass: Step1ReadPrint
+
+  read: line :: String -> MalValue => MalReader read: line
+
+  print: value :: MalValue -> String => MalPrinter print: value readably: true
