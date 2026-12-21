@@ -862,3 +862,35 @@ fn missing_fields_key_decodes_as_an_unknown_field_set() {
     assert!(without[0].surface_incomplete, "no `fields` key: unknown");
     assert!(!with[0].surface_incomplete, "empty `fields`: known empty");
 }
+
+/// BT-6644: `'has_dynamic_field_writer'` survives the `__beamtalk_meta` wire,
+/// and an artifact without the key decodes as `false`.
+#[test]
+fn has_dynamic_field_writer_survives_the_meta_wire() {
+    let meta = |flag: Option<&str>| {
+        let mut entries: Vec<(Term, Term)> = vec![
+            (atom("class"), atom("dyn")),
+            (atom("superclass"), atom("Actor")),
+            (atom("meta_version"), Term::from(eetf::FixInteger::from(2))),
+            (atom("is_sealed"), atom("false")),
+            (atom("is_abstract"), atom("false")),
+            (atom("is_value"), atom("false")),
+            (atom("is_typed"), atom("false")),
+            (atom("fields"), Term::from(List::from(vec![]))),
+        ];
+        if let Some(f) = flag {
+            entries.push((atom("has_dynamic_field_writer"), atom(f)));
+        }
+        Term::from(Map::from([(
+            atom("dyn"),
+            Term::from(Map::from(
+                entries
+                    .into_iter()
+                    .collect::<std::collections::HashMap<_, _>>(),
+            )),
+        )]))
+    };
+    assert!(parse_class_hierarchy_from_term(&meta(Some("true")))[0].has_dynamic_field_writer);
+    assert!(!parse_class_hierarchy_from_term(&meta(Some("false")))[0].has_dynamic_field_writer);
+    assert!(!parse_class_hierarchy_from_term(&meta(None))[0].has_dynamic_field_writer);
+}

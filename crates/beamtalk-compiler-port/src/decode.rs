@@ -446,6 +446,10 @@ pub(crate) fn parse_class_info_from_meta_term(
             .into_iter()
             .collect();
 
+    let has_dynamic_field_writer = map_get(m, "has_dynamic_field_writer")
+        .and_then(term_to_bool)
+        .unwrap_or(false);
+
     let methods = parse_method_infos_from_map(m, "method_info", class_name);
     let class_methods = parse_method_infos_from_map(m, "class_method_info", class_name);
 
@@ -498,13 +502,10 @@ pub(crate) fn parse_class_info_from_meta_term(
         state_kinds,
         initialize_assigns,
         // BT-1948 (ADR 0124 §6): the `fieldAt:put:`/`perform:` dynamic-writer
-        // scan (`beamtalk_core::semantic_analysis::has_dynamic_field_writer`)
-        // is not part of `__beamtalk_meta`'s wire format — cross-package
-        // construction-site confidence is already the documented gap ADR
-        // 0100 WS3 (cross-package metadata) leaves open. `false` here only
-        // ever costs confidence (Warning where a Hint would be more honest), never correctness —
-        // see `ClassInfo::has_dynamic_field_writer`'s doc.
-        has_dynamic_field_writer: false,
+        // scan result, carried in `__beamtalk_meta` (BT-6644). An artifact
+        // built before the key existed decodes as `false`, so a chain through
+        // one cannot use it to exempt itself from the undeclared-field check.
+        has_dynamic_field_writer,
         methods,
         class_methods,
         type_params,

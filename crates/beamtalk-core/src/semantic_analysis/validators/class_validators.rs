@@ -1310,9 +1310,15 @@ fn class_side_self_field_error(field: &str, span: Span) -> Diagnostic {
 /// Without it the read compiles and fails at run time with "key not found",
 /// the typical cause being `self.msgId` written for the unary send
 /// `self msgId`. Classes whose field set is not fully known here stay exempt:
-/// a chain with a superclass defined in another file, a chain recovered from a
-/// file with parse errors, `TestCase` subclasses (fixture fields are set in `setUp`), `native:` classes, and classes not in the hierarchy
-/// (a standalone method on a class from another file). Class-side methods are
+/// - a chain with a superclass whose definition the compiler cannot see;
+/// - a chain recovered from a file with parse errors;
+/// - `TestCase` subclasses (fixture fields are set in `setUp`);
+/// - `native:` classes;
+/// - a chain with a `fieldAt:put:` / `perform:` sender (it can add a field);
+/// - classes not in the hierarchy (a standalone method on a class from
+///   another file).
+///
+/// Class-side methods are
 /// `check_class_side_self_field_access`'s territory (ADR 0153).
 pub(crate) fn check_undeclared_self_fields(
     module: &Module,
