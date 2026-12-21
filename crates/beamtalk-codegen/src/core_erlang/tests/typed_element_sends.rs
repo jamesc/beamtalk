@@ -27,7 +27,11 @@ fn caller(elem: &str, method: &str) -> String {
 }
 
 const GUARDED: &str = "call 'bt@body':'dispatch'('x'";
+/// The runtime send of the selector `x`, whatever the receiver variable.
+const DYNAMIC_X: &str = ", 'x', [])";
 const DYNAMIC: &str = "beamtalk_message_dispatch':'send'(";
+/// The class-tag guard's arm for the element class.
+const TAG_ARM: &str = "<'Body'> when 'true'";
 
 fn assert_guarded(what: &str, method: &str) {
     let code = codegen(&caller("List(Body)", method));
@@ -39,7 +43,7 @@ fn assert_guarded(what: &str, method: &str) {
     assert_has(
         &format!("{what}: the guard is the class tag."),
         &code,
-        &["maps':'get'('$beamtalk_class'"],
+        &["maps':'get'('$beamtalk_class'", TAG_ARM],
     );
     assert_lacks(
         &format!("{what}: no direct Mod:x/1 call."),
@@ -59,7 +63,17 @@ fn assert_dynamic(what: &str, method: &str) {
     assert_has(
         &format!("{what}: a bare List send stays dynamic."),
         &code,
-        &[DYNAMIC],
+        &[DYNAMIC, DYNAMIC_X],
+    );
+    // The `x` send itself (not only some other send, such as `acc + …`) goes
+    // through the runtime send.
+    let x_sends = code
+        .lines()
+        .filter(|l| l.contains(DYNAMIC) && l.contains(DYNAMIC_X))
+        .count();
+    assert!(
+        x_sends >= 1,
+        "{what}: expected the `x` send on beamtalk_message_dispatch:send. Got:\n{code}"
     );
 }
 

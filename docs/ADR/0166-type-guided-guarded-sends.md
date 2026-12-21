@@ -1,7 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Decision 1 (guarded element sends) is already implemented and pinned by codegen tests (BT-6613, `typed_element_sends.rs`); the rest is not implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
