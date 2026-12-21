@@ -621,8 +621,12 @@ impl CoreErlangGenerator {
         let recv_preamble = self.threaded_prelude_doc(&recv_tv.prelude);
         let recv_val_doc = self.threaded_value_doc(&recv_tv.value);
         let cond_var = self.fresh_temp_var("Cond");
-        let true_doc = self.pure_arm_doc(true_arm, &cond_var)?;
-        let false_doc = self.pure_arm_doc(false_arm, &cond_var)?;
+        // BT-6639: a discarded statement's arms answer `'nil'` after their effects.
+        let discarded = blocks
+            .iter()
+            .all(|b| self.discarded_spans.contains(&b.span));
+        let true_doc = self.pure_arm_doc(true_arm, &cond_var, discarded)?;
+        let false_doc = self.pure_arm_doc(false_arm, &cond_var, discarded)?;
         let provable = self.condition_is_provably_boolean(receiver);
         let no_match = if provable {
             Document::Str("")
@@ -907,7 +911,12 @@ impl CoreErlangGenerator {
     }
 
     /// BT-4070: one arm's document of [`Self::generate_pure_boolean_case`].
-    fn pure_arm_doc(&mut self, arm: PureArm<'_>, cond_var: &str) -> Result<Document<'static>> {
+    fn pure_arm_doc(
+        &mut self,
+        arm: PureArm<'_>,
+        cond_var: &str,
+        discarded: bool,
+    ) -> Result<Document<'static>> {
         match arm {
             PureArm::Inline(block) => {
                 // A `case` arm is a Core Erlang scope of its own, but the
@@ -920,7 +929,11 @@ impl CoreErlangGenerator {
                 // for closed funs only: a pure arm is inlined and shares
                 // the enclosing versioning.
                 self.push_scope();
-                let body = self.generate_block_body(block);
+                let body = if discarded {
+                    self.generate_block_body_discarded(block)
+                } else {
+                    self.generate_block_body(block)
+                };
                 self.pop_scope();
                 body
             }
