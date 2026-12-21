@@ -24,6 +24,7 @@ All methods are class-side — `Console` has no instances.
 | `printLine:`  | Write a value to stdout followed by a newline     |
 | `error:`      | Write a value to stderr (no newline)              |
 | `errorLine:`  | Write a value to stderr followed by a newline     |
+| `writeBytes:` | Write a `Binary` to stdout unchanged (raw bytes)  |
 | `flush`       | Flush buffered output (no-op on the BEAM io layer)|
 | `readLine`    | Read one line from stdin; `nil` at EOF            |
 | `readLine:`   | Write a prompt to stdout, then read one line      |
@@ -34,6 +35,30 @@ All methods are class-side — `Console` has no instances.
 `displayString` protocol (ADR 0094) using `beamtalk_primitive:display_string/1`
 — the same rendering `Transcript show:` uses — so `"abc"` prints as `abc`,
 not `"abc"`.
+
+## Text and bytes (BT-6597)
+
+Text is UTF-8: the node boots with `-kernel standard_io_encoding unicode`
+(BT-6585), so `print:` and friends write a `String` as UTF-8 and `readLine`
+decodes UTF-8. A `Binary` handed to `print:` is *text*, so bytes that are not
+valid UTF-8 cannot go through it. `writeBytes:` is the byte path: it writes a
+`Binary` to stdout unchanged, whatever its bytes. It switches the device to
+latin1 for the one write (a latin1 device passes bytes through), then
+restores the previous encoding. The switch, write and restore run in a helper
+process under a node-local lock (`beamtalk_fifo_lock`), so a caller killed
+mid-write cannot leave the device in latin1 and concurrent `writeBytes:` calls
+take turns. Text another process prints to the same device during the write
+is written as latin1: code points up to U+00FF come out as single non-UTF-8
+bytes, and a code point above U+00FF cannot be encoded, so that other write may
+fail with an `io_error`. The lock is node-wide: a device that never answers
+stalls every `writeBytes:` caller.
+
+## Invalid UTF-8 on stdin
+
+Not detected. In unicode mode the BEAM decodes a stdin line that is not valid
+UTF-8 as latin1 (`0xFF` reads as `ÿ`) before `readLine` sees it, so the
+result is a valid but wrong `String`. Reading raw stdin bytes needs a
+different mechanism than the shared `user` io device; that is future work.
 
 ## Error contract (ADR 0099 §1 Open Questions, resolved here)
 
@@ -68,9 +93,13 @@ Under a detached/persistent workspace these calls reach the *node's* stdio, not
 the connected client's terminal, and `readLine` typically sees a closed stdin
 and returns `nil`. Interactive console I/O is a `beamtalk run` / packaged-script
 story; inside the REPL prefer `Transcript`.
+
+`writeBytes:` needs a device it can switch to latin1. The REPL's capture device
+refuses that (`enotsup`) and re-encodes the bytes as UTF-8, so in the REPL a
+byte above 0x7F is not written unchanged; it is a `beamtalk run` / script feature.
 """.
 
--export([print/1, printLine/1, error/1, errorLine/1]).
+-export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
 -export([flush/0, readLine/0, readLine/1]).
 %% Shared with beamtalk_file (line streams).
 -export([strip_eol/1]).
@@ -103,6 +132,25 @@ error(Value) ->
 -spec errorLine(term()) -> 'nil'.
 errorLine(Value) ->
     write(standard_error, [render(Value), $\n], 'errorLine:').
+
+-doc """
+Write a `Binary` to stdout unchanged. Returns nil.
+
+Unlike `print:`, the bytes are not text: any byte value (including bytes that
+are not valid UTF-8) reaches the device as is. A `String` is a `Binary`, so its
+UTF-8 bytes are written; any other value raises a `type_error`. Closed/absent
+devices drop silently, as for `print:`.
+""".
+-spec writeBytes(term()) -> 'nil'.
+writeBytes(Bytes) when is_binary(Bytes) ->
+    write_bytes(standard_io, Bytes, 'writeBytes:');
+writeBytes({beamtalk_string, Bytes}) when is_binary(Bytes) ->
+    %% A String is a Binary: its UTF-8 bytes go out unchanged.
+    write_bytes(standard_io, Bytes, 'writeBytes:');
+writeBytes(_Other) ->
+    beamtalk_error:raise_type_error(
+        'Console', 'writeBytes:', <<"Argument must be a Binary (use print: for text)">>
+    ).
 
 -doc """
 Flush buffered output. Returns nil.
@@ -191,6 +239,103 @@ read(Prompt, Selector) ->
         %% A dead io-server process surfaces as an exit-class exception — the
         %% closed/absent-stdin case, treated as end-of-input (nil).
         exit:_Reason -> nil
+    end.
+
+-doc """
+Write raw bytes to a device with the same error contract as `write/3`.
+
+A latin1 device passes bytes through untouched, so the device is switched to
+latin1 for the one request and restored afterwards.
+""".
+-spec write_bytes(atom(), binary(), atom()) -> 'nil'.
+write_bytes(Device, Bytes, Selector) ->
+    %% The switch, the write and the restore run in a helper that is not linked
+    %% to the caller: if the caller is killed mid-write (a linked crash, a
+    %% supervisor shutdown) the helper still finishes and restores the encoding,
+    %% so the node's stdout is never left in latin1. The lock makes concurrent
+    %% `writeBytes:` calls take turns (they would otherwise save and restore each
+    %% other's encoding). The helper inherits the caller's group leader.
+    Tag = make_ref(),
+    Caller = self(),
+    {_Pid, MRef} = spawn_monitor(fun() ->
+        Result =
+            try
+                %% Node-wide key: processes with different group leaders (an
+                %% application master forwards to `user`) can share one device
+                %% and one encoding, so the key cannot be the group leader.
+                case
+                    beamtalk_fifo_lock:with_lock(?MODULE, infinity, fun() ->
+                        with_latin1_device(Device, fun() ->
+                            io:request(Device, {put_chars, latin1, Bytes})
+                        end)
+                    end)
+                of
+                    {ok, Written} -> Written;
+                    {error, _} = LockError -> LockError
+                end
+            catch
+                Class:Reason -> {raised, Class, Reason}
+            end,
+        Caller ! {Tag, Result}
+    end),
+    receive
+        {Tag, Result0} ->
+            erlang:demonitor(MRef, [flush]),
+            write_bytes_result(Result0, Selector);
+        %% The helper died without answering: treat as a closed device.
+        {'DOWN', MRef, process, _, _} ->
+            nil
+    end.
+
+-spec write_bytes_result(term(), atom()) -> 'nil'.
+write_bytes_result(ok, _Selector) -> nil;
+write_bytes_result({error, Reason}, Selector) -> handle_io_error(Reason, Selector);
+write_bytes_result({raised, error, Reason}, Selector) -> handle_io_error(Reason, Selector);
+%% A dead io server (exit-class) is the closed-device case, as in write/3.
+write_bytes_result(_Other, _Selector) -> nil.
+
+-doc """
+Run `Fun` with `Device` in latin1 (a byte pass-through), then restore the
+previous encoding even if `Fun` raises. If the device refuses the switch
+(or is gone) `Fun` runs as is.
+""".
+-spec with_latin1_device(atom(), fun(() -> T)) -> T when T :: term().
+with_latin1_device(Device, Fun) ->
+    Previous = device_encoding(Device),
+    Switched = Previous =/= latin1 andalso set_encoding(Device, latin1) =:= ok,
+    try
+        Fun()
+    after
+        case Switched of
+            true ->
+                _ = set_encoding(Device, Previous),
+                ok;
+            false ->
+                ok
+        end
+    end.
+
+-spec device_encoding(atom()) -> latin1 | unicode.
+device_encoding(Device) ->
+    try io:getopts(Device) of
+        Opts when is_list(Opts) ->
+            case proplists:get_value(encoding, Opts, unicode) of
+                latin1 -> latin1;
+                _ -> unicode
+            end;
+        _ ->
+            unicode
+    catch
+        _:_ -> unicode
+    end.
+
+-spec set_encoding(atom(), latin1 | unicode) -> ok | {error, term()}.
+set_encoding(Device, Encoding) ->
+    try io:setopts(Device, [{encoding, Encoding}]) of
+        ok -> ok;
+        Other -> {error, Other}
+    catch
+        _:Reason -> {error, Reason}
     end.
 
 -doc """
