@@ -362,7 +362,7 @@ pub fn start_detached_node(
         cmd,
         startup_log_enabled.then_some(startup_log_path.as_path()),
     )
-    .map_err(|e| miette!("Failed to start detached BEAM node: {e}\nIs Erlang/OTP installed?"))?;
+    .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     // With -detached (Unix) or CREATE_NEW_PROCESS_GROUP (Windows), the spawn() returns
     // immediately and the real BEAM node runs independently. We need to wait for it to start up.

@@ -220,11 +220,23 @@ pub(crate) fn auto_compile_package(
             }
         }
         Err(e) => {
-            eprintln!("Warning: package compilation failed: {e}");
+            eprintln!(
+                "Warning: package compilation failed: {}",
+                error_with_causes(&e)
+            );
             eprintln!("Starting REPL without package classes.");
             Vec::new()
         }
     }
+}
+
+/// `e` and its causes on one line each, outermost first (BT-6617): a wrapped
+/// error otherwise hides why (`erl` not found) behind "Failed to compile".
+fn error_with_causes(e: &miette::Report) -> String {
+    e.chain()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n  caused by: ")
 }
 
 /// Collect hex dep names from the lockfile for a project directory.
@@ -1462,5 +1474,23 @@ mod tests {
         let result = resolve_node_name(&env, Some("clinode@localhost".to_string()));
 
         assert_eq!(result, Some("clinode@localhost".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod error_with_causes_tests {
+    use super::error_with_causes;
+    use miette::WrapErr as _;
+
+    #[test]
+    fn names_the_underlying_cause() {
+        let io = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let e = Err::<(), _>(io)
+            .map_err(|e| miette::miette!("`erlc` was not found on PATH ({e})"))
+            .wrap_err("Failed to compile dependency 'hpack' to BEAM bytecode")
+            .unwrap_err();
+        let m = error_with_causes(&e);
+        assert!(m.starts_with("Failed to compile dependency 'hpack'"), "{m}");
+        assert!(m.contains("`erlc` was not found"), "{m}");
     }
 }

@@ -144,9 +144,9 @@ pub fn run_spawn_orphan(command_line: &[OsString]) -> miette::Result<()> {
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    cmd.spawn().map(drop).map_err(|e| {
-        miette::miette!("Failed to start detached BEAM node: {e}\nIs Erlang/OTP installed?")
-    })
+    cmd.spawn()
+        .map(drop)
+        .map_err(|e| miette::miette!("Failed to start `{}`: {e}", program.to_string_lossy()))
 }
 
 #[cfg(test)]

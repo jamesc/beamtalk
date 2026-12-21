@@ -103,6 +103,51 @@ fn shim_hint_in(path: &OsStr) -> Option<OsString> {
     })
 }
 
+/// Why starting `program` failed, for the user (BT-6617).
+///
+/// A missing program (`ErrorKind::NotFound`) names the program and the `PATH`
+/// that was searched, because "Is Erlang/OTP installed?" sends the user the
+/// wrong way when OTP is installed but this process's `PATH` does not reach
+/// it. Under ssh without a terminal (`SSH_CONNECTION` or `SSH_CLIENT` set, and
+/// `terminal` false) it adds why: a non-interactive ssh login does not read
+/// the files that set `PATH` in an interactive shell. Any other error keeps
+/// the OS error text.
+#[must_use]
+pub fn spawn_failure_message(
+    env: &Env,
+    program: &str,
+    err: &std::io::Error,
+    terminal: bool,
+) -> String {
+    if err.kind() != std::io::ErrorKind::NotFound {
+        return format!("Failed to start `{program}`: {err}");
+    }
+    let searched = env.var_os("PATH").map_or_else(
+        || "(PATH is not set)".to_owned(),
+        |p| p.to_string_lossy().into_owned(),
+    );
+    let mut msg = format!("`{program}` was not found on PATH.\nPATH searched: {searched}");
+    let under_ssh = env.var_os("SSH_CONNECTION").is_some() || env.var_os("SSH_CLIENT").is_some();
+    if under_ssh && !terminal {
+        msg.push_str(
+            "\nThis is a non-interactive ssh login: it does not read ~/.zshrc (or the part of \
+             ~/.bashrc after its interactive check). Set PATH in ~/.zshenv (zsh) or at the top \
+             of ~/.bashrc (bash). See docs/development/remote-access.md.",
+        );
+    } else {
+        msg.push_str("\nInstall Erlang/OTP, or add its bin directory to PATH.");
+    }
+    msg
+}
+
+/// [`spawn_failure_message`] for the current process: `terminal` is whether
+/// stdin is a terminal.
+#[must_use]
+pub fn spawn_failure(env: &Env, program: &str, err: &std::io::Error) -> String {
+    use std::io::IsTerminal as _;
+    spawn_failure_message(env, program, err, std::io::stdin().is_terminal())
+}
+
 /// `name` (with `.exe` on Windows) as the first executable on `path`.
 pub fn find_on_path(path: &OsStr, name: &str) -> Option<PathBuf> {
     let file = if cfg!(windows) {
@@ -186,6 +231,54 @@ fn resolve_erl_program(env: &Env) -> Option<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn not_found() -> std::io::Error {
+        std::io::Error::from(std::io::ErrorKind::NotFound)
+    }
+
+    #[test]
+    fn not_found_names_program_and_path() {
+        let env = Env::from_pairs([("PATH", "/usr/bin:/bin")]);
+        let m = spawn_failure_message(&env, "erl", &not_found(), false);
+        assert!(m.contains("`erl` was not found on PATH"), "{m}");
+        assert!(m.contains("PATH searched: /usr/bin:/bin"), "{m}");
+        assert!(!m.contains("Is Erlang/OTP installed?"), "{m}");
+        assert!(!m.contains("~/.zshenv"), "no ssh hint off ssh: {m}");
+    }
+
+    #[test]
+    fn not_found_under_ssh_without_terminal_adds_hint() {
+        for var in ["SSH_CONNECTION", "SSH_CLIENT"] {
+            let env = Env::from_pairs([("PATH", "/usr/bin"), (var, "1.2.3.4 1 5.6.7.8 22")]);
+            let m = spawn_failure_message(&env, "erlc", &not_found(), false);
+            assert!(m.contains("`erlc` was not found"), "{m}");
+            assert!(m.contains("~/.zshenv"), "{m}");
+            assert!(m.contains("docs/development/remote-access.md"), "{m}");
+        }
+    }
+
+    #[test]
+    fn not_found_under_ssh_with_terminal_has_no_ssh_hint() {
+        let env = Env::from_pairs([("PATH", "/usr/bin"), ("SSH_CONNECTION", "a b c d")]);
+        let m = spawn_failure_message(&env, "erl", &not_found(), true);
+        assert!(!m.contains("~/.zshenv"), "{m}");
+    }
+
+    #[test]
+    fn unset_path_is_said() {
+        let env = Env::from_pairs::<[(&str, &str); 0], _, _>([]);
+        let m = spawn_failure_message(&env, "erl", &not_found(), false);
+        assert!(m.contains("PATH is not set"), "{m}");
+    }
+
+    #[test]
+    fn other_errors_keep_os_text() {
+        let env = Env::from_pairs([("PATH", "/usr/bin")]);
+        let err = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let m = spawn_failure_message(&env, "erl", &err, false);
+        assert!(m.starts_with("Failed to start `erl`"), "{m}");
+        assert!(!m.contains("PATH searched"), "{m}");
+    }
 
     /// A non-executable `erl` earlier on `PATH` is skipped, as the OS skips
     /// it when running a bare `erl`, so both pick the same installation.

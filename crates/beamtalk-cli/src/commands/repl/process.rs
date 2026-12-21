@@ -165,7 +165,7 @@ pub(crate) fn start_beam_node(
 
     let child = cmd
         .spawn()
-        .map_err(|e| miette!("Failed to start BEAM node: {e}\nIs Erlang/OTP installed?"))?;
+        .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     Ok(ForegroundNode {
         child,
