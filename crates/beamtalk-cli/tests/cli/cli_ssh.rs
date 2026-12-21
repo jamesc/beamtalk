@@ -505,11 +505,10 @@ impl PrivateSshd {
         Ok(sshd)
     }
 
-    /// Start it, with `set_env` given to every session (sshd hands a session
-    /// a fresh environment). `Err` (a reason to skip) when sshd run as root
-    /// finds no privilege separation directory, which only a package's
-    /// service setup creates, or (off Linux) exits before it listens.
-    fn start(sshd: &Path, set_env: &[(&str, OsString)]) -> Result<Self, String> {
+    /// Start it. `Err` (a reason to skip) when sshd run as root finds no
+    /// privilege separation directory, which only a package's service setup
+    /// creates, or (off Linux) exits before it listens.
+    fn start(sshd: &Path) -> Result<Self, String> {
         let dir = tempfile::tempdir().expect("tempdir");
         let d = dir.path();
         for key in ["host_key", "client_key"] {
@@ -526,16 +525,13 @@ impl PrivateSshd {
             .and_then(|l| l.local_addr())
             .expect("pick a free port")
             .port();
-        let mut config = format!(
+        let config = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {d}/host_key\n\
              AuthorizedKeysFile {d}/authorized_keys\nPidFile {d}/sshd.pid\n\
              UsePAM no\nStrictModes no\nPasswordAuthentication no\n\
              KbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\n",
             d = d.display()
         );
-        for (name, value) in set_env {
-            let _ = writeln!(config, "SetEnv \"{name}={}\"", value.to_string_lossy());
-        }
         std::fs::write(d.join("sshd_config"), config).expect("write sshd_config");
         let mut child = std::process::Command::new(sshd)
             .args(["-D", "-e", "-f"])
@@ -575,6 +571,24 @@ impl PrivateSshd {
         )
     }
 
+    /// A remote program that sets `env` and then runs `program`. A session's
+    /// environment is sshd's and the login shell's (`PATH` from its rc files,
+    /// not the runner's, so no `erl` from `setup-beam`), so the test
+    /// environment travels in the program rather than through sshd.
+    fn remote_program(&self, program: &Path, env: &[(&str, OsString)]) -> PathBuf {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+        let mut script = String::from("#!/bin/sh\n");
+        for (name, value) in env {
+            let _ = writeln!(script, "export {name}={}", quote(&value.to_string_lossy()));
+        }
+        let _ = writeln!(script, "exec {} \"$@\"", quote(&program.to_string_lossy()));
+        let path = self.dir.path().join("remote-beamtalk");
+        std::fs::write(&path, script).expect("write the remote program");
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod the remote program");
+        path
+    }
+
     fn log(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("sshd.log")).unwrap_or_default()
     }
@@ -604,14 +618,7 @@ fn repl_over_a_real_sshd_on_localhost() {
         project_dir: project.path().to_path_buf(),
         name: None,
     };
-    // The session gets the test environment and this PATH (for `erl`):
-    // sshd gives a session a fresh environment of its own.
-    let mut set_env: Vec<(&str, OsString)> = cli_common::test_env();
-    set_env.push(("PATH", std::env::var_os("PATH").unwrap_or_default()));
-    if let Some(home) = std::env::var_os("HOME") {
-        set_env.push(("HOME", home));
-    }
-    let server = match PrivateSshd::start(&sshd, &set_env) {
+    let server = match PrivateSshd::start(&sshd) {
         Ok(server) => server,
         Err(why) => {
             eprintln!("SKIPPED repl_over_a_real_sshd_on_localhost: {why}");
@@ -624,6 +631,19 @@ fn repl_over_a_real_sshd_on_localhost() {
         .output()
         .expect("run id -un");
     let user = String::from_utf8_lossy(&id.stdout).trim().to_string();
+    assert!(
+        id.status.success() && !user.is_empty(),
+        "`id -un` gave no user name: {}",
+        stderr_of(&id)
+    );
+    // The remote `beamtalk` runs with the test environment and this `PATH`
+    // (for `erl`), as the stub-run tests' remote side does.
+    let mut env: Vec<(&str, OsString)> = cli_common::test_env();
+    env.push(("PATH", std::env::var_os("PATH").unwrap_or_default()));
+    if let Some(home) = std::env::var_os("HOME") {
+        env.push(("HOME", home));
+    }
+    let remote = server.remote_program(&cli_common::beamtalk_binary(), &env);
     let address = format!(
         "ssh://{user}@127.0.0.1:{}/{}",
         server.port,
@@ -632,7 +652,7 @@ fn repl_over_a_real_sshd_on_localhost() {
     let out = cli_common::beamtalk()
         .env("BEAMTALK_SSH_COMMAND", server.ssh_command())
         .args(["repl", &address, "--remote-command"])
-        .arg(cli_common::beamtalk_binary())
+        .arg(&remote)
         .write_stdin(PIPED_KEYSTROKES)
         .timeout(Duration::from_mins(4))
         .output()
