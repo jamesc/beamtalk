@@ -25,6 +25,7 @@ Tests cover:
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("kernel/include/file.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 %%% ============================================================================
@@ -2023,24 +2024,46 @@ open_mode_rejects_fifo_test() ->
         {unix, _} ->
             Fifo = bt_path("test_open_mode_fifo"),
             file:delete(Fifo),
-            os:cmd("mkfifo " ++ Fifo),
+            %% No silent skip: mkfifo must work on Linux and macOS.
+            ?assertEqual("", os:cmd("mkfifo " ++ Fifo ++ " 2>&1")),
             try
-                case filelib:is_file(Fifo) andalso not filelib:is_regular(Fifo) of
-                    true ->
-                        R = beamtalk_file:'open:mode:'(list_to_binary(Fifo), read),
-                        ?assertMatch(
-                            #{'$beamtalk_class' := 'Result', 'isOk' := false}, R
-                        );
-                    false ->
-                        %% mkfifo unavailable in this sandbox — nothing to assert.
-                        ok
-                end
+                ?assertMatch({ok, #file_info{type = other}}, file:read_file_info(Fifo)),
+                assert_not_regular_error(beamtalk_file:'open:mode:'(list_to_binary(Fifo), read))
             after
                 file:delete(Fifo)
             end;
         _ ->
+            %% mkfifo does not exist on Windows, so there is no FIFO to open.
+            ?debugMsg("open_mode_rejects_fifo_test skipped: no mkfifo on Windows"),
             ok
     end.
+
+open_mode_rejects_device_test() ->
+    case os:type() of
+        {unix, _} ->
+            ?assertMatch({ok, #file_info{type = device}}, file:read_file_info("/dev/null")),
+            assert_not_regular_error(beamtalk_file:'open:mode:'(<<"/dev/null">>, read));
+        _ ->
+            ?debugMsg("open_mode_rejects_device_test skipped: no /dev/null on Windows"),
+            ok
+    end.
+
+assert_not_regular_error(R) ->
+    ?assertMatch(
+        #{
+            '$beamtalk_class' := 'Result',
+            'isOk' := false,
+            'errReason' := #{
+                error := #beamtalk_error{
+                    kind = io_error,
+                    class = 'File',
+                    selector = 'open:mode:',
+                    message = {beamtalk_string, <<"FileHandle path is not a regular file">>}
+                }
+            }
+        },
+        R
+    ).
 
 open_mode_still_creates_missing_regular_file_test() ->
     %% The guard must not block the write modes' create-if-absent behaviour.
