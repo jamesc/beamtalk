@@ -102,16 +102,17 @@ filed as BT-6580, BT-6581 and BT-6582 and are not fixed here.
    closure calls and 575,000 map updates for 90,000 pixels, 70% of the run.
 6. **`String size` is O(n)** (it counts grapheme clusters), so
    `[offset < s size] whileTrue: [...]` is quadratic. That is the documented
-   Unicode behaviour, not a bug, so hoist `size` out of loops; it cost reverse-complement 88% until `size` was hoisted out
-   of the loop. `part:size:` on a String is O(1), which k-nucleotide relies on.
+   Unicode behaviour, not a bug, so hoist `size` out of loops. Doing that took 88%
+   off reverse-complement. `part:size:` on a String is O(1), which k-nucleotide
+   relies on.
 
 fannkuch-redux (20x) is dominated by `take:` / `drop:` on lists
 (`lists:sublist/2`, 17%) and the list dispatch of hot spot 3; the Game's Erlang
 program flips with pattern matching on the first twelve list elements and an
 unrolled `flip/2`, which the Beamtalk port has no equivalent of.
 Spectral-norm (2.5x), regex-redux (2.2x; 62% of it is the native `re` module) and
-pidigits (faster than the Game's Erlang program here, and slower than the
-Beamtalk and Erlang are the same speed; not investigated) are within 3x and were not profiled.
+pidigits (0.8x, so faster than the Game's Erlang program; not investigated) are
+within 3x and were not profiled.
 
 ## Gotchas found while porting
 
