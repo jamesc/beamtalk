@@ -15,6 +15,7 @@
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
 use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
@@ -129,8 +130,10 @@ impl TypeChecker {
         selector: Option<WellKnownSelector>,
         receiver_ty: &InferredType,
     ) -> bool {
+        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
+        // threads one in when `non_nil_type` starts unfolding).
         selector == Some(WellKnownSelector::OnDo)
-            && match Self::non_nil_type(receiver_ty) {
+            && match Self::non_nil_type(receiver_ty, &TypeCx::structural()) {
                 InferredType::Dynamic(_) => true,
                 InferredType::Known { class_name, .. } => class_name == "Block",
                 _ => false,
@@ -140,8 +143,10 @@ impl TypeChecker {
     /// Whether `receiver_ty` is statically a `Block`, possibly nilable
     /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
     fn is_block_receiver(receiver_ty: &InferredType) -> bool {
+        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
+        // threads one in when `non_nil_type` starts unfolding).
         matches!(
-            Self::non_nil_type(receiver_ty),
+            Self::non_nil_type(receiver_ty, &TypeCx::structural()),
             InferredType::Known { class_name, .. } if class_name == "Block"
         )
     }
@@ -253,7 +258,7 @@ impl TypeChecker {
         // Compute the non-nil branch type once. `non_nil_type` strips
         // `UndefinedObject` / `Nil` from a union and returns other types
         // unchanged (matches the `isNil ifFalse:` narrowing).
-        let non_nil_ty = Self::non_nil_type(receiver_ty);
+        let non_nil_ty = Self::non_nil_type(receiver_ty, &self.structural_cx());
 
         // Positions of the `ifNotNil:` block in the argument list per selector.
         let not_nil_index: Option<usize> = match WellKnownSelector::from_name(selector_name) {
@@ -606,7 +611,9 @@ impl TypeChecker {
         if !has_nil {
             return None;
         }
-        let non_nil_ty = Self::non_nil_type(receiver_ty);
+        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
+        // threads one in when `non_nil_type` starts unfolding).
+        let non_nil_ty = Self::non_nil_type(receiver_ty, &TypeCx::structural());
         if matches!(non_nil_ty, InferredType::Dynamic(_)) {
             return None;
         }
@@ -1555,8 +1562,13 @@ impl TypeChecker {
     ) -> Vec<InferredType> {
         // Only propagate DynamicReceiver when the receiver actually is Dynamic.
         // For Never / Union / other shapes, fall back to the plain walk so we
-        // don't mask unrelated root causes.
-        let propagate_dynamic = matches!(receiver_ty, InferredType::Dynamic(_));
+        // don't mask unrelated root causes. An unexpanded recursive alias
+        // (`AliasRef`, ADR 0164) resolves no selector here either, so the send
+        // is `Dynamic(DynamicReceiver)` and its block parameters follow it.
+        let propagate_dynamic = matches!(
+            receiver_ty,
+            InferredType::Dynamic(_) | InferredType::AliasRef { .. }
+        );
 
         arguments
             .iter()

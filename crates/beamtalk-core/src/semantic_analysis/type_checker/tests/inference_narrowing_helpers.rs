@@ -333,14 +333,14 @@ fn refine_result_narrowing_non_result_disables() {
 #[test]
 fn non_nil_type_removes_nil_from_union() {
     let ty = InferredType::simple_union(&["String", "nil"]);
-    let result = TypeChecker::non_nil_type(&ty);
+    let result = TypeChecker::non_nil_type(&ty, &TypeCx::structural());
     assert_eq!(result, InferredType::known("String"));
 }
 
 #[test]
 fn non_nil_type_preserves_non_nil_union() {
     let ty = InferredType::simple_union(&["String", "Integer"]);
-    let result = TypeChecker::non_nil_type(&ty);
+    let result = TypeChecker::non_nil_type(&ty, &TypeCx::structural());
     assert_eq!(result, ty);
 }
 
@@ -351,27 +351,30 @@ fn non_nil_type_all_nil_becomes_dynamic() {
         members: vec![InferredType::known("UndefinedObject")],
         provenance: crate::semantic_analysis::TypeProvenance::Inferred(span()),
     };
-    let result = TypeChecker::non_nil_type(&ty);
+    let result = TypeChecker::non_nil_type(&ty, &TypeCx::structural());
     assert_eq!(result, InferredType::Dynamic(DynamicReason::Unknown));
 }
 
 #[test]
 fn non_nil_type_known_type_unchanged() {
     let ty = InferredType::known("Integer");
-    let result = TypeChecker::non_nil_type(&ty);
+    let result = TypeChecker::non_nil_type(&ty, &TypeCx::structural());
     assert_eq!(result, InferredType::known("Integer"));
 }
 
 #[test]
 fn non_nil_type_dynamic_unchanged() {
-    let result = TypeChecker::non_nil_type(&InferredType::Dynamic(DynamicReason::Unknown));
+    let result = TypeChecker::non_nil_type(
+        &InferredType::Dynamic(DynamicReason::Unknown),
+        &TypeCx::structural(),
+    );
     assert_eq!(result, InferredType::Dynamic(DynamicReason::Unknown));
 }
 
 #[test]
 fn non_nil_type_three_member_union() {
     let ty = InferredType::simple_union(&["String", "Integer", "nil"]);
-    let result = TypeChecker::non_nil_type(&ty);
+    let result = TypeChecker::non_nil_type(&ty, &TypeCx::structural());
     match result {
         InferredType::Union { members, .. } => {
             assert_eq!(members.len(), 2);

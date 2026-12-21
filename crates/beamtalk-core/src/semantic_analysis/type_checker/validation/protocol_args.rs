@@ -321,6 +321,8 @@ impl TypeChecker {
             // argument expression itself inside a `typed` class (BT-5345; not
             // for an explicit `Dynamic` annotation, nor outside `typed` classes).
             // A symbol singleton is no class with selectors to conform by.
+            // A recursive alias reference conforms through its unfolding
+            // (ADR 0164 phase 5); until then it is skipped like `Dynamic`.
             InferredType::TypeVar { .. }
             | InferredType::Singleton { .. }
             | InferredType::Dynamic(_)
@@ -328,7 +330,8 @@ impl TypeChecker {
             | InferredType::ProtocolMeta { .. }
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
-            | InferredType::Shape { .. } => {}
+            | InferredType::Shape { .. }
+            | InferredType::AliasRef { .. } => {}
         }
     }
 

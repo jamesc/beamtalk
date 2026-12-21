@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, InferredType, TypeChecker, TypeProvenance, TypeStringContext,
@@ -378,7 +379,8 @@ impl TypeChecker {
                 // shape that previously fell through to Dynamic.
                 let stripped;
                 let effective_arg = if matches!(arg_ty, InferredType::Union { .. }) {
-                    stripped = Self::non_nil_type(arg_ty);
+                    stripped =
+                        Self::non_nil_type(arg_ty, &TypeCx::structural().with_aliases(aliases));
                     &stripped
                 } else {
                     arg_ty
@@ -515,7 +517,7 @@ impl TypeChecker {
             arg_ty,
             &others_ty,
             TypeProvenance::Inferred(Span::default()),
-            Some(hierarchy),
+            &TypeCx::new(hierarchy, None),
         );
         if Self::is_concrete_binding(&bound) {
             Self::merge_method_local_binding(method_subst, var.clone(), bound);

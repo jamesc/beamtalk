@@ -1050,7 +1050,11 @@ fn receiver_side_of_type(ty: &InferredType) -> Option<ReceiverSide> {
         | InferredType::Negation { .. }
         // Nor does an `Intersection` (`P1 & P2`, ADR 0102) — it has no
         // single class name to dispatch instance/class-side completions from.
-        | InferredType::Intersection { .. } => None,
+        | InferredType::Intersection { .. }
+        // A recursive alias reference completes through its head-normal form
+        // (ADR 0164 phase 5); until then, like the union it usually is, no
+        // single receiver side.
+        | InferredType::AliasRef { .. } => None,
     }
 }
 

@@ -15,6 +15,7 @@ use super::super::*;
 use super::common::*;
 
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::type_checker::TypeCx;
 use proptest::prelude::*;
 
 // ── Fixtures ────────────────────────────────────────────────────────────
@@ -65,18 +66,21 @@ fn hierarchy() -> ClassHierarchy {
 #[test]
 fn intersect_same_type_is_identity() {
     let t = InferredType::known("Integer");
-    assert_eq!(InferredType::intersect(&t, &t, prov(), None, None), t);
+    assert_eq!(
+        InferredType::intersect(&t, &t, prov(), &TypeCx::structural()),
+        t
+    );
 }
 
 #[test]
 fn intersect_with_never_is_never() {
     let t = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&t, &InferredType::Never, prov(), None, None),
+        InferredType::intersect(&t, &InferredType::Never, prov(), &TypeCx::structural()),
         InferredType::Never
     );
     assert_eq!(
-        InferredType::intersect(&InferredType::Never, &t, prov(), None, None),
+        InferredType::intersect(&InferredType::Never, &t, prov(), &TypeCx::structural()),
         InferredType::Never
     );
 }
@@ -85,11 +89,11 @@ fn intersect_with_never_is_never() {
 fn intersect_with_object_is_identity() {
     let t = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&t, &object(), prov(), None, None),
+        InferredType::intersect(&t, &object(), prov(), &TypeCx::structural()),
         t
     );
     assert_eq!(
-        InferredType::intersect(&object(), &t, prov(), None, None),
+        InferredType::intersect(&object(), &t, prov(), &TypeCx::structural()),
         t
     );
 }
@@ -102,8 +106,7 @@ fn intersect_distinct_concrete_types_are_disjoint() {
             &InferredType::known("Integer"),
             &singleton("#infinity"),
             prov(),
-            None,
-            None
+            &TypeCx::structural(),
         ),
         InferredType::Never
     );
@@ -114,7 +117,8 @@ fn intersect_lhs_union_distributes_to_bare_singleton() {
     // ADR 0102 §1: `intersect(Integer | #infinity, #infinity)` normalises to
     // the *bare* singleton `#infinity`, never a stored wrapper.
     let lhs = InferredType::union_of(&[InferredType::known("Integer"), singleton("#infinity")]);
-    let result = InferredType::intersect(&lhs, &singleton("#infinity"), prov(), None, None);
+    let result =
+        InferredType::intersect(&lhs, &singleton("#infinity"), prov(), &TypeCx::structural());
     assert_eq!(result, singleton("#infinity"));
     assert!(
         matches!(result, InferredType::Singleton { .. }),
@@ -127,7 +131,7 @@ fn intersect_rhs_union_folds() {
     // `intersect(T, A | B) = union_of(intersect(T,A), intersect(T,B))`.
     let t = InferredType::union_of(&[InferredType::known("Integer"), singleton("#a")]);
     let rhs = InferredType::union_of(&[singleton("#a"), singleton("#b")]);
-    let result = InferredType::intersect(&t, &rhs, prov(), None, None);
+    let result = InferredType::intersect(&t, &rhs, prov(), &TypeCx::structural());
     // `#a` survives (present on both sides); `#b`/`Integer` are disjoint → gone.
     assert_eq!(result, singleton("#a"));
 }
@@ -142,11 +146,11 @@ fn intersect_nominal_subclass_reduces_to_subclass() {
     let number = InferredType::known("Number");
     let integer = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&number, &integer, prov(), Some(&h), None),
+        InferredType::intersect(&number, &integer, prov(), &TypeCx::new(&h, None)),
         integer
     );
     assert_eq!(
-        InferredType::intersect(&integer, &number, prov(), Some(&h), None),
+        InferredType::intersect(&integer, &number, prov(), &TypeCx::new(&h, None)),
         integer
     );
 }
@@ -159,11 +163,11 @@ fn intersect_nominal_unrelated_is_never() {
     let integer = InferredType::known("Integer");
     let string = InferredType::known("String");
     assert_eq!(
-        InferredType::intersect(&integer, &string, prov(), Some(&h), None),
+        InferredType::intersect(&integer, &string, prov(), &TypeCx::new(&h, None)),
         InferredType::Never
     );
     assert_eq!(
-        InferredType::intersect(&integer, &singleton("#foo"), prov(), Some(&h), None),
+        InferredType::intersect(&integer, &singleton("#foo"), prov(), &TypeCx::new(&h, None)),
         InferredType::Never
     );
 }
@@ -174,11 +178,21 @@ fn intersect_symbol_singleton_preserved_with_hierarchy() {
     // singletons are not hierarchy entries, so the explicit symbol arms win.
     let h = hierarchy();
     assert_eq!(
-        InferredType::intersect(&symbol(), &singleton("#foo"), prov(), Some(&h), None),
+        InferredType::intersect(
+            &symbol(),
+            &singleton("#foo"),
+            prov(),
+            &TypeCx::new(&h, None)
+        ),
         singleton("#foo")
     );
     assert_eq!(
-        InferredType::intersect(&singleton("#foo"), &symbol(), prov(), Some(&h), None),
+        InferredType::intersect(
+            &singleton("#foo"),
+            &symbol(),
+            prov(),
+            &TypeCx::new(&h, None)
+        ),
         singleton("#foo")
     );
 }
@@ -190,7 +204,7 @@ fn intersect_without_hierarchy_keeps_distinct_classes_disjoint() {
     let number = InferredType::known("Number");
     let integer = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&number, &integer, prov(), None, None),
+        InferredType::intersect(&number, &integer, prov(), &TypeCx::structural()),
         InferredType::Never
     );
 }
@@ -202,11 +216,11 @@ fn intersect_dynamic_is_checked_before_object() {
     // Gap 1: the `Dynamic` arm must win over the generic `T ∩ Object = T`
     // identity — `intersect(Dynamic, Object)` refines to `Object`, not `Dynamic`.
     assert_eq!(
-        InferredType::intersect(&dynamic(), &object(), prov(), None, None),
+        InferredType::intersect(&dynamic(), &object(), prov(), &TypeCx::structural()),
         object()
     );
     assert_eq!(
-        InferredType::intersect(&object(), &dynamic(), prov(), None, None),
+        InferredType::intersect(&object(), &dynamic(), prov(), &TypeCx::structural()),
         object()
     );
 }
@@ -218,11 +232,11 @@ fn intersect_symbol_with_singleton_keeps_singleton() {
     // A symbol singleton is a subtype of `Symbol`, so the narrower singleton
     // is kept in both orders.
     assert_eq!(
-        InferredType::intersect(&symbol(), &singleton("#foo"), prov(), None, None),
+        InferredType::intersect(&symbol(), &singleton("#foo"), prov(), &TypeCx::structural()),
         singleton("#foo")
     );
     assert_eq!(
-        InferredType::intersect(&singleton("#foo"), &symbol(), prov(), None, None),
+        InferredType::intersect(&singleton("#foo"), &symbol(), prov(), &TypeCx::structural()),
         singleton("#foo")
     );
 }
@@ -231,7 +245,12 @@ fn intersect_symbol_with_singleton_keeps_singleton() {
 fn intersect_distinct_singletons_are_disjoint() {
     // Distinct singleton disjointness is preserved.
     assert_eq!(
-        InferredType::intersect(&singleton("#foo"), &singleton("#bar"), prov(), None, None),
+        InferredType::intersect(
+            &singleton("#foo"),
+            &singleton("#bar"),
+            prov(),
+            &TypeCx::structural()
+        ),
         InferredType::Never
     );
 }
@@ -247,11 +266,11 @@ fn intersect_symbol_supertype_with_singleton_keeps_singleton() {
     let h = hierarchy();
     let proto = InferredType::known("ProtoObject");
     assert_eq!(
-        InferredType::intersect(&proto, &singleton("#foo"), prov(), Some(&h), None),
+        InferredType::intersect(&proto, &singleton("#foo"), prov(), &TypeCx::new(&h, None)),
         singleton("#foo")
     );
     assert_eq!(
-        InferredType::intersect(&singleton("#foo"), &proto, prov(), Some(&h), None),
+        InferredType::intersect(&singleton("#foo"), &proto, prov(), &TypeCx::new(&h, None)),
         singleton("#foo")
     );
 }
@@ -264,7 +283,7 @@ fn intersect_symbol_supertype_with_singleton_keeps_singleton() {
 fn intersect_symbol_supertype_with_singleton_without_hierarchy_is_never() {
     let proto = InferredType::known("ProtoObject");
     assert_eq!(
-        InferredType::intersect(&proto, &singleton("#foo"), prov(), None, None),
+        InferredType::intersect(&proto, &singleton("#foo"), prov(), &TypeCx::structural()),
         InferredType::Never
     );
 }
@@ -280,8 +299,7 @@ fn intersect_non_symbol_supertype_with_singleton_stays_never() {
             &InferredType::known("Integer"),
             &singleton("#foo"),
             prov(),
-            Some(&h),
-            None
+            &TypeCx::new(&h, None),
         ),
         InferredType::Never
     );
@@ -294,7 +312,7 @@ fn intersect_complement_keeps_unexcluded_singleton() {
     // `intersect(Symbol \ #foo, #bar) = #bar` (#bar is a symbol, not excluded).
     let neg = negation(singleton("#foo"));
     assert_eq!(
-        InferredType::intersect(&neg, &singleton("#bar"), prov(), None, None),
+        InferredType::intersect(&neg, &singleton("#bar"), prov(), &TypeCx::structural()),
         singleton("#bar")
     );
 }
@@ -304,7 +322,7 @@ fn intersect_complement_excludes_matching_singleton() {
     // `intersect(Symbol \ #foo, #foo) = Never` (#foo is excluded).
     let neg = negation(singleton("#foo"));
     assert_eq!(
-        InferredType::intersect(&neg, &singleton("#foo"), prov(), None, None),
+        InferredType::intersect(&neg, &singleton("#foo"), prov(), &TypeCx::structural()),
         InferredType::Never
     );
 }
@@ -314,7 +332,7 @@ fn intersect_complement_with_union() {
     // `intersect(Symbol \ #foo, #foo | #bar | #baz) = #bar | #baz`.
     let neg = negation(singleton("#foo"));
     let rhs = InferredType::union_of(&[singleton("#foo"), singleton("#bar"), singleton("#baz")]);
-    let result = InferredType::intersect(&neg, &rhs, prov(), None, None);
+    let result = InferredType::intersect(&neg, &rhs, prov(), &TypeCx::structural());
     assert_eq!(
         result,
         InferredType::union_of(&[singleton("#bar"), singleton("#baz")])
@@ -326,7 +344,7 @@ fn intersect_complement_lhs_is_symmetric() {
     // `intersect(#bar, Symbol \ #foo) = #bar` — Negation on the RHS too.
     let neg = negation(singleton("#foo"));
     assert_eq!(
-        InferredType::intersect(&singleton("#bar"), &neg, prov(), None, None),
+        InferredType::intersect(&singleton("#bar"), &neg, prov(), &TypeCx::structural()),
         singleton("#bar")
     );
 }
@@ -338,8 +356,7 @@ fn intersect_two_complements_same_base() {
         &negation(singleton("#a")),
         &negation(singleton("#b")),
         prov(),
-        None,
-        None,
+        &TypeCx::structural(),
     );
     let expected = negation(InferredType::union_of(&[singleton("#a"), singleton("#b")]));
     assert_eq!(result, expected);
@@ -350,7 +367,12 @@ fn intersect_two_complements_same_base() {
 #[test]
 fn difference_from_never_is_never() {
     assert_eq!(
-        InferredType::difference(&InferredType::Never, &singleton("#a"), prov(), None),
+        InferredType::difference(
+            &InferredType::Never,
+            &singleton("#a"),
+            prov(),
+            &TypeCx::structural()
+        ),
         InferredType::Never
     );
 }
@@ -359,7 +381,7 @@ fn difference_from_never_is_never() {
 fn difference_by_never_is_identity() {
     let t = InferredType::known("Integer");
     assert_eq!(
-        InferredType::difference(&t, &InferredType::Never, prov(), None),
+        InferredType::difference(&t, &InferredType::Never, prov(), &TypeCx::structural()),
         t
     );
 }
@@ -372,19 +394,22 @@ fn dynamic_asymmetry_regression() {
     //   difference(T, Dynamic) = T
     let p = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&dynamic(), &p, prov(), None, None),
+        InferredType::intersect(&dynamic(), &p, prov(), &TypeCx::structural()),
         p
     );
     assert_eq!(
-        InferredType::intersect(&p, &dynamic(), prov(), None, None),
+        InferredType::intersect(&p, &dynamic(), prov(), &TypeCx::structural()),
         p
     );
     assert_eq!(
-        InferredType::difference(&dynamic(), &p, prov(), None),
+        InferredType::difference(&dynamic(), &p, prov(), &TypeCx::structural()),
         dynamic(),
         "Dynamic never narrows under difference"
     );
-    assert_eq!(InferredType::difference(&p, &dynamic(), prov(), None), p);
+    assert_eq!(
+        InferredType::difference(&p, &dynamic(), prov(), &TypeCx::structural()),
+        p
+    );
 }
 
 #[test]
@@ -394,11 +419,11 @@ fn intersect_dynamic_identity_both_sides_with_hierarchy() {
     let h = hierarchy();
     let p = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&dynamic(), &p, prov(), Some(&h), None),
+        InferredType::intersect(&dynamic(), &p, prov(), &TypeCx::new(&h, None)),
         p
     );
     assert_eq!(
-        InferredType::intersect(&p, &dynamic(), prov(), Some(&h), None),
+        InferredType::intersect(&p, &dynamic(), prov(), &TypeCx::new(&h, None)),
         p
     );
 }
@@ -408,7 +433,8 @@ fn intersect_dynamic_identity_both_sides_with_hierarchy() {
 #[test]
 fn difference_drops_union_member() {
     let t = InferredType::union_of(&[InferredType::known("Integer"), singleton("#infinity")]);
-    let result = InferredType::difference(&t, &singleton("#infinity"), prov(), None);
+    let result =
+        InferredType::difference(&t, &singleton("#infinity"), prov(), &TypeCx::structural());
     assert_eq!(result, InferredType::known("Integer"));
 }
 
@@ -420,8 +446,12 @@ fn difference_generics_compare_exactly() {
         list_of(InferredType::known("Integer")),
         list_of(InferredType::known("Symbol")),
     ]);
-    let result =
-        InferredType::difference(&t, &list_of(InferredType::known("Integer")), prov(), None);
+    let result = InferredType::difference(
+        &t,
+        &list_of(InferredType::known("Integer")),
+        prov(),
+        &TypeCx::structural(),
+    );
     assert_eq!(result, list_of(InferredType::known("Symbol")));
 }
 
@@ -432,8 +462,12 @@ fn difference_generics_different_args_is_noop() {
         list_of(InferredType::known("Integer")),
         list_of(InferredType::known("Symbol")),
     ]);
-    let result =
-        InferredType::difference(&t, &list_of(InferredType::known("String")), prov(), None);
+    let result = InferredType::difference(
+        &t,
+        &list_of(InferredType::known("String")),
+        prov(),
+        &TypeCx::structural(),
+    );
     assert_eq!(result, t);
 }
 
@@ -441,7 +475,8 @@ fn difference_generics_different_args_is_noop() {
 
 #[test]
 fn difference_symbol_minus_singleton_makes_negation() {
-    let result = InferredType::difference(&symbol(), &singleton("#foo"), prov(), None);
+    let result =
+        InferredType::difference(&symbol(), &singleton("#foo"), prov(), &TypeCx::structural());
     assert_eq!(result, negation(singleton("#foo")));
 }
 
@@ -450,7 +485,7 @@ fn difference_symbol_minus_singleton_union_negates_the_union() {
     // `excluded` is an InferredType: `difference(Symbol, #a | #b)` =
     // `Negation{Symbol, #a | #b}` (via the RHS-union fold + same-base flatten).
     let removed = InferredType::union_of(&[singleton("#a"), singleton("#b")]);
-    let result = InferredType::difference(&symbol(), &removed, prov(), None);
+    let result = InferredType::difference(&symbol(), &removed, prov(), &TypeCx::structural());
     assert_eq!(result, negation(removed));
 }
 
@@ -458,8 +493,9 @@ fn difference_symbol_minus_singleton_union_negates_the_union() {
 fn difference_same_base_flattens_nested_negation() {
     // `difference(Negation{Symbol, #a}, #b) = Negation{Symbol, #a | #b}` —
     // nested negation never escapes normal form.
-    let neg_a = InferredType::difference(&symbol(), &singleton("#a"), prov(), None);
-    let result = InferredType::difference(&neg_a, &singleton("#b"), prov(), None);
+    let neg_a =
+        InferredType::difference(&symbol(), &singleton("#a"), prov(), &TypeCx::structural());
+    let result = InferredType::difference(&neg_a, &singleton("#b"), prov(), &TypeCx::structural());
     let expected = negation(InferredType::union_of(&[singleton("#a"), singleton("#b")]));
     assert_eq!(result, expected);
 
@@ -481,7 +517,7 @@ fn difference_same_base_flattens_nested_negation() {
 fn difference_meta_is_opaque_to_negation() {
     // `Meta` never becomes a Negation base; subtracting a singleton is a no-op.
     let meta = InferredType::meta("Symbol");
-    let result = InferredType::difference(&meta, &singleton("#foo"), prov(), None);
+    let result = InferredType::difference(&meta, &singleton("#foo"), prov(), &TypeCx::structural());
     assert_eq!(result, meta);
 }
 
@@ -490,12 +526,12 @@ fn difference_rhs_union_folds_left() {
     // `difference(T, A | B) = difference(difference(T, A), B)`.
     let removed = InferredType::union_of(&[singleton("#a"), singleton("#b")]);
     let folded = InferredType::difference(
-        &InferredType::difference(&symbol(), &singleton("#a"), prov(), None),
+        &InferredType::difference(&symbol(), &singleton("#a"), prov(), &TypeCx::structural()),
         &singleton("#b"),
         prov(),
-        None,
+        &TypeCx::structural(),
     );
-    let direct = InferredType::difference(&symbol(), &removed, prov(), None);
+    let direct = InferredType::difference(&symbol(), &removed, prov(), &TypeCx::structural());
     assert_eq!(direct, folded);
 }
 
@@ -509,7 +545,7 @@ fn difference_nominal_subclass_makes_negation() {
     let h = hierarchy();
     let number = InferredType::known("Number");
     let integer = InferredType::known("Integer");
-    let result = InferredType::difference(&number, &integer, prov(), Some(&h));
+    let result = InferredType::difference(&number, &integer, prov(), &TypeCx::new(&h, None));
     assert_eq!(
         result,
         InferredType::Negation {
@@ -528,7 +564,7 @@ fn difference_nominal_supertype_is_never() {
     let integer = InferredType::known("Integer");
     let number = InferredType::known("Number");
     assert_eq!(
-        InferredType::difference(&integer, &number, prov(), Some(&h)),
+        InferredType::difference(&integer, &number, prov(), &TypeCx::new(&h, None)),
         InferredType::Never
     );
 }
@@ -540,7 +576,7 @@ fn difference_nominal_equal_class_is_never() {
     let h = hierarchy();
     let integer = InferredType::known("Integer");
     assert_eq!(
-        InferredType::difference(&integer, &integer.clone(), prov(), Some(&h)),
+        InferredType::difference(&integer, &integer.clone(), prov(), &TypeCx::new(&h, None)),
         InferredType::Never
     );
 }
@@ -552,7 +588,7 @@ fn difference_nominal_unrelated_is_noop() {
     let integer = InferredType::known("Integer");
     let string = InferredType::known("String");
     assert_eq!(
-        InferredType::difference(&integer, &string, prov(), Some(&h)),
+        InferredType::difference(&integer, &string, prov(), &TypeCx::new(&h, None)),
         integer
     );
 }
@@ -564,7 +600,7 @@ fn difference_nominal_without_hierarchy_is_noop() {
     let number = InferredType::known("Number");
     let integer = InferredType::known("Integer");
     assert_eq!(
-        InferredType::difference(&number, &integer, prov(), None),
+        InferredType::difference(&number, &integer, prov(), &TypeCx::structural()),
         number
     );
 }
@@ -575,7 +611,12 @@ fn difference_nominal_singletons_excluded_from_nominal_arm() {
     // fire for them even with a hierarchy present; the dedicated `Symbol \
     // #foo` arm above still handles `Symbol \ #foo` correctly.
     let h = hierarchy();
-    let result = InferredType::difference(&symbol(), &singleton("#foo"), prov(), Some(&h));
+    let result = InferredType::difference(
+        &symbol(),
+        &singleton("#foo"),
+        prov(),
+        &TypeCx::new(&h, None),
+    );
     assert_eq!(result, negation(singleton("#foo")));
 }
 
@@ -584,7 +625,7 @@ fn difference_nominal_negation_displays_as_backslash() {
     let h = hierarchy();
     let number = InferredType::known("Number");
     let integer = InferredType::known("Integer");
-    let result = InferredType::difference(&number, &integer, prov(), Some(&h));
+    let result = InferredType::difference(&number, &integer, prov(), &TypeCx::new(&h, None));
     assert_eq!(
         result.display_for_diagnostic().unwrap(),
         "Number \\ Integer"
@@ -604,10 +645,14 @@ fn intersect_through_nominal_complement_reduces() {
         &InferredType::known("Number"),
         &InferredType::known("Integer"),
         prov(),
-        Some(&h),
+        &TypeCx::new(&h, None),
     );
-    let result =
-        InferredType::intersect(&neg, &InferredType::known("Float"), prov(), Some(&h), None);
+    let result = InferredType::intersect(
+        &neg,
+        &InferredType::known("Float"),
+        prov(),
+        &TypeCx::new(&h, None),
+    );
     assert_eq!(result, InferredType::known("Float"));
 }
 
@@ -619,10 +664,10 @@ fn negation_excluded_is_canonically_sorted_ascending() {
     // is sorted ascending by `class_name` — deterministic serialisation.
     // Build in reverse order (#b then #a) and assert the stored order is #a,#b.
     let neg = InferredType::difference(
-        &InferredType::difference(&symbol(), &singleton("#b"), prov(), None),
+        &InferredType::difference(&symbol(), &singleton("#b"), prov(), &TypeCx::structural()),
         &singleton("#a"),
         prov(),
-        None,
+        &TypeCx::structural(),
     );
     let InferredType::Negation { excluded, .. } = &neg else {
         panic!("expected a Negation, got {neg:?}");
@@ -649,7 +694,8 @@ fn negation_excluded_is_canonically_sorted_ascending() {
 #[test]
 fn union_absorbs_negation_and_singleton() {
     // ADR 0102 §1: `(Symbol \ #foo) | #foo ⇒ Symbol`.
-    let neg = InferredType::difference(&symbol(), &singleton("#foo"), prov(), None);
+    let neg =
+        InferredType::difference(&symbol(), &singleton("#foo"), prov(), &TypeCx::structural());
     assert_eq!(
         InferredType::union_of(&[neg.clone(), singleton("#foo")]),
         symbol()
@@ -723,7 +769,12 @@ fn negation_display_parenthesises_excluded_union() {
 #[test]
 fn difference_threads_provenance_into_negation() {
     let declared = TypeProvenance::Declared(Span::new(3, 9));
-    let result = InferredType::difference(&symbol(), &singleton("#foo"), declared.clone(), None);
+    let result = InferredType::difference(
+        &symbol(),
+        &singleton("#foo"),
+        declared.clone(),
+        &TypeCx::structural(),
+    );
     assert_eq!(result.provenance(), Some(declared));
 }
 
@@ -786,8 +837,7 @@ fn intersect_class_and_protocol_produces_stored_intersection() {
         &InferredType::known("Collection"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let InferredType::Intersection { members, .. } = result else {
         panic!("expected Intersection, got {result:?}");
@@ -805,8 +855,7 @@ fn intersect_protocol_and_protocol_produces_stored_intersection() {
         &InferredType::known("Printable"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     assert!(matches!(result, InferredType::Intersection { .. }));
 }
@@ -819,8 +868,7 @@ fn intersect_class_and_protocol_without_registry_falls_back_to_never() {
         &InferredType::known("Collection"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        None,
+        &TypeCx::structural(),
     );
     assert_eq!(result, InferredType::Never);
 }
@@ -835,7 +883,7 @@ fn intersect_class_and_class_still_reduces_with_hierarchy_even_with_registry() {
     let number = InferredType::known("Number");
     let integer = InferredType::known("Integer");
     assert_eq!(
-        InferredType::intersect(&number, &integer, prov(), Some(&h), Some(&registry)),
+        InferredType::intersect(&number, &integer, prov(), &TypeCx::new(&h, Some(&registry))),
         integer
     );
 }
@@ -849,8 +897,7 @@ fn intersect_unrelated_classes_is_never_the_adr_headline_example() {
         &InferredType::known("Integer"),
         &InferredType::known("String"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     assert_eq!(result, InferredType::Never);
 }
@@ -862,15 +909,13 @@ fn intersect_equality_is_order_independent() {
         &InferredType::known("Printable"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let ba = InferredType::intersect(
         &InferredType::known("Comparable"),
         &InferredType::known("Printable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     assert_eq!(ab, ba);
 }
@@ -887,15 +932,13 @@ fn intersect_flattens_three_way_chain() {
         &InferredType::known("A"),
         &InferredType::known("B"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let abc = InferredType::intersect(
         &ab,
         &InferredType::known("C"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let InferredType::Intersection { members, .. } = &abc else {
         panic!("expected Intersection, got {abc:?}");
@@ -925,15 +968,13 @@ fn intersect_flattening_dedups_repeated_member() {
         &InferredType::known("A"),
         &InferredType::known("B"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let result = InferredType::intersect(
         &ab,
         &InferredType::known("B"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let InferredType::Intersection { members, .. } = &result else {
         panic!("expected Intersection, got {result:?}");
@@ -952,8 +993,7 @@ fn intersect_display_renders_ampersand() {
         &InferredType::known("Printable"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     let rendered = result.display_for_diagnostic().unwrap();
     assert!(
@@ -969,8 +1009,7 @@ fn intersection_is_not_known() {
         &InferredType::known("Printable"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     assert!(result.as_known().is_none());
 }
@@ -983,8 +1022,7 @@ fn intersection_provenance_accessor() {
         &InferredType::known("Printable"),
         &InferredType::known("Comparable"),
         declared.clone(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     assert_eq!(result.provenance(), Some(declared));
 }
@@ -998,8 +1036,7 @@ fn union_of_treats_intersection_as_opaque_member() {
         &InferredType::known("Printable"),
         &InferredType::known("Comparable"),
         prov(),
-        None,
-        Some(&registry),
+        &TypeCx::of(None, Some(&registry)),
     );
     // Dedup: unioning with itself yields the same Intersection, not a Union.
     assert_eq!(
@@ -1048,8 +1085,8 @@ fn intersect_commutes_on_windows_ci_counterexample() {
     let h = hierarchy();
     let a = InferredType::union_of(&[singleton("#a"), symbol()]);
     let b = InferredType::union_of(&[negation(singleton("#a")), object()]);
-    let ab = InferredType::intersect(&a, &b, prov(), Some(&h), None);
-    let ba = InferredType::intersect(&b, &a, prov(), Some(&h), None);
+    let ab = InferredType::intersect(&a, &b, prov(), &TypeCx::new(&h, None));
+    let ba = InferredType::intersect(&b, &a, prov(), &TypeCx::new(&h, None));
     assert_eq!(ab, ba, "intersect must commute: {ab:?} vs {ba:?}");
     assert_eq!(ab, symbol());
 }
@@ -1102,7 +1139,7 @@ proptest! {
     /// Absorption: `(Symbol \ s) | s = Symbol` for any singleton `s`, order-independent.
     #[test]
     fn prop_absorption(s in singleton_strat()) {
-        let neg = InferredType::difference(&symbol(), &s, prov(), None);
+        let neg = InferredType::difference(&symbol(), &s, prov(), &TypeCx::structural());
         prop_assert_eq!(InferredType::union_of(&[neg.clone(), s.clone()]), symbol());
         prop_assert_eq!(InferredType::union_of(&[s, neg]), symbol());
     }
@@ -1114,10 +1151,10 @@ proptest! {
         b in concrete_leaf(),
         p in concrete_leaf(),
     ) {
-        let lhs = InferredType::intersect(&InferredType::union_of(&[a.clone(), b.clone()]), &p, prov(), None, None);
+        let lhs = InferredType::intersect(&InferredType::union_of(&[a.clone(), b.clone()]), &p, prov(), &TypeCx::structural());
         let rhs = InferredType::union_of(&[
-            InferredType::intersect(&a, &p, prov(), None, None),
-            InferredType::intersect(&b, &p, prov(), None, None),
+            InferredType::intersect(&a, &p, prov(), &TypeCx::structural()),
+            InferredType::intersect(&b, &p, prov(), &TypeCx::structural()),
         ]);
         prop_assert_eq!(lhs, rhs);
     }
@@ -1131,12 +1168,12 @@ proptest! {
         b in singleton_strat(),
     ) {
         let removed = InferredType::union_of(&[a.clone(), b.clone()]);
-        let direct = InferredType::difference(&t, &removed, prov(), None);
+        let direct = InferredType::difference(&t, &removed, prov(), &TypeCx::structural());
         let folded = InferredType::difference(
-            &InferredType::difference(&t, &a, prov(), None),
+            &InferredType::difference(&t, &a, prov(), &TypeCx::structural()),
             &b,
             prov(),
-            None,
+            &TypeCx::structural(),
         );
         prop_assert_eq!(direct, folded);
     }
@@ -1146,16 +1183,16 @@ proptest! {
     #[test]
     fn prop_same_base_flatten(a in singleton_strat(), b in singleton_strat()) {
         let step = InferredType::difference(
-            &InferredType::difference(&symbol(), &a, prov(), None),
+            &InferredType::difference(&symbol(), &a, prov(), &TypeCx::structural()),
             &b,
             prov(),
-            None,
+            &TypeCx::structural(),
         );
         let direct = InferredType::difference(
             &symbol(),
             &InferredType::union_of(&[a, b]),
             prov(),
-            None,
+            &TypeCx::structural(),
         );
         prop_assert_eq!(&step, &direct);
         if let InferredType::Negation { excluded, .. } = &step {
@@ -1174,10 +1211,10 @@ proptest! {
     #[test]
     fn prop_operators_terminate(a in any_type(), b in any_type()) {
         let h = hierarchy();
-        let _ = InferredType::intersect(&a, &b, prov(), Some(&h), None);
-        let _ = InferredType::intersect(&a, &b, prov(), None, None);
-        let _ = InferredType::difference(&a, &b, prov(), None);
-        let _ = InferredType::difference(&a, &b, prov(), Some(&h));
+        let _ = InferredType::intersect(&a, &b, prov(), &TypeCx::new(&h, None));
+        let _ = InferredType::intersect(&a, &b, prov(), &TypeCx::structural());
+        let _ = InferredType::difference(&a, &b, prov(), &TypeCx::structural());
+        let _ = InferredType::difference(&a, &b, prov(), &TypeCx::new(&h, None));
     }
 
     /// GAP 3: commutativity — `intersect(a, b) == intersect(b, a)` across the
@@ -1187,17 +1224,17 @@ proptest! {
     fn prop_intersect_commutes(a in any_type(), b in any_type()) {
         let h = hierarchy();
         prop_assert_eq!(
-            InferredType::intersect(&a, &b, prov(), Some(&h), None),
-            InferredType::intersect(&b, &a, prov(), Some(&h), None),
+            InferredType::intersect(&a, &b, prov(), &TypeCx::new(&h, None)),
+            InferredType::intersect(&b, &a, prov(), &TypeCx::new(&h, None)),
         );
     }
 
     /// Dynamic asymmetry holds for any concrete `P`.
     #[test]
     fn prop_dynamic_asymmetry(p in concrete_leaf()) {
-        prop_assert_eq!(InferredType::intersect(&dynamic(), &p, prov(), None, None), p.clone());
-        prop_assert_eq!(InferredType::difference(&dynamic(), &p, prov(), None), dynamic());
-        prop_assert_eq!(InferredType::difference(&p, &dynamic(), prov(), None), p);
+        prop_assert_eq!(InferredType::intersect(&dynamic(), &p, prov(), &TypeCx::structural()), p.clone());
+        prop_assert_eq!(InferredType::difference(&dynamic(), &p, prov(), &TypeCx::structural()), dynamic());
+        prop_assert_eq!(InferredType::difference(&p, &dynamic(), prov(), &TypeCx::structural()), p);
     }
 
     /// Intersect-through-a-complement singleton case:
@@ -1206,7 +1243,7 @@ proptest! {
     #[test]
     fn prop_intersect_complement(s in singleton_strat(), p in singleton_strat()) {
         let neg = negation(s.clone());
-        let result = InferredType::intersect(&neg, &p, prov(), None, None);
+        let result = InferredType::intersect(&neg, &p, prov(), &TypeCx::structural());
         if p == s {
             prop_assert_eq!(result, InferredType::Never);
         } else {
@@ -1227,8 +1264,7 @@ fn intersect_intersection_with_disjoint_class_reduces_to_never() {
         &InferredType::known("Printable"),
         &InferredType::known("Integer"),
         prov(),
-        Some(&h),
-        Some(&registry),
+        &TypeCx::new(&h, Some(&registry)),
     );
     assert!(
         matches!(step1, InferredType::Intersection { .. }),
@@ -1238,16 +1274,14 @@ fn intersect_intersection_with_disjoint_class_reduces_to_never() {
         &step1,
         &InferredType::known("String"),
         prov(),
-        Some(&h),
-        Some(&registry),
+        &TypeCx::new(&h, Some(&registry)),
     );
     assert_eq!(left, InferredType::Never);
     let right = InferredType::intersect(
         &InferredType::known("String"),
         &step1,
         prov(),
-        Some(&h),
-        Some(&registry),
+        &TypeCx::new(&h, Some(&registry)),
     );
     assert_eq!(right, InferredType::Never);
 }
@@ -1272,11 +1306,11 @@ fn intersect_parameterized_with_bare_same_class_keeps_the_instantiation() {
     let bare = InferredType::known("Result");
     for hierarchy in [None, Some(&h)] {
         assert_eq!(
-            InferredType::intersect(&parameterized, &bare, prov(), hierarchy, None),
+            InferredType::intersect(&parameterized, &bare, prov(), &TypeCx::of(hierarchy, None)),
             parameterized
         );
         assert_eq!(
-            InferredType::intersect(&bare, &parameterized, prov(), hierarchy, None),
+            InferredType::intersect(&bare, &parameterized, prov(), &TypeCx::of(hierarchy, None)),
             parameterized
         );
     }
@@ -1290,8 +1324,7 @@ fn intersect_distinct_instantiations_stay_disjoint() {
             &list_of(InferredType::known("Integer")),
             &list_of(InferredType::known("String")),
             prov(),
-            Some(&hierarchy()),
-            None
+            &TypeCx::new(&hierarchy(), None),
         ),
         InferredType::Never
     );
@@ -1302,18 +1335,28 @@ fn difference_parameterized_minus_bare_same_class_is_never() {
     let h = hierarchy();
     let bare = InferredType::known("Result");
     assert_eq!(
-        InferredType::difference(&result_of_string_error(), &bare, prov(), Some(&h)),
+        InferredType::difference(
+            &result_of_string_error(),
+            &bare,
+            prov(),
+            &TypeCx::new(&h, None)
+        ),
         InferredType::Never
     );
     // In a union, only the matching class's member goes.
     let t = InferredType::union_of(&[result_of_string_error(), InferredType::known("Integer")]);
     assert_eq!(
-        InferredType::difference(&t, &bare, prov(), Some(&h)),
+        InferredType::difference(&t, &bare, prov(), &TypeCx::new(&h, None)),
         InferredType::known("Integer")
     );
     // The converse is not representable: no-op.
     assert_eq!(
-        InferredType::difference(&bare, &result_of_string_error(), prov(), Some(&h)),
+        InferredType::difference(
+            &bare,
+            &result_of_string_error(),
+            prov(),
+            &TypeCx::new(&h, None)
+        ),
         bare
     );
 }
@@ -1331,7 +1374,12 @@ fn is_kind_of_bare_generic_narrows_to_the_instantiation() {
         result_of_string_error()
     );
     assert_eq!(
-        InferredType::difference(&current, &InferredType::known("Result"), prov(), Some(&h)),
+        InferredType::difference(
+            &current,
+            &InferredType::known("Result"),
+            prov(),
+            &TypeCx::new(&h, None)
+        ),
         InferredType::known("Integer")
     );
 }
@@ -1346,15 +1394,13 @@ fn stored_intersection_drops_a_bare_member_subsumed_by_an_instantiation() {
         &InferredType::known("Printable"),
         &result_of_string_error(),
         prov(),
-        Some(&h),
-        Some(&registry),
+        &TypeCx::new(&h, Some(&registry)),
     );
     let narrowed = InferredType::intersect(
         &stored,
         &InferredType::known("Result"),
         prov(),
-        Some(&h),
-        Some(&registry),
+        &TypeCx::new(&h, Some(&registry)),
     );
     assert_eq!(narrowed, stored);
 }

@@ -24,6 +24,7 @@ use ecow::EcoString;
 use super::super::well_known::WellKnownClass;
 use super::super::{EnvKey, InferredType, TypeChecker, TypeEnv, TypeProvenance};
 use super::{ClassTestInfo, ClassTestKind, NarrowingInfo};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 impl TypeChecker {
     /// Detect control-flow narrowing from the receiver of `ifTrue:`/`ifFalse:`.
@@ -112,7 +113,10 @@ impl TypeChecker {
         );
         info.false_type = Some(std::mem::replace(
             &mut info.true_type,
-            Self::non_nil_type(&current_ty),
+            Self::non_nil_type(
+                &current_ty,
+                &TypeCx::structural().with_aliases(aliases.alias_registry()),
+            ),
         ));
         info
     }
@@ -328,10 +332,14 @@ impl TypeChecker {
             &current_ty,
             &matched,
             provenance.clone(),
-            Some(hierarchy),
-            None,
+            &TypeCx::new(hierarchy, None),
         );
-        let removed = InferredType::difference(&current_ty, &matched, provenance, Some(hierarchy));
+        let removed = InferredType::difference(
+            &current_ty,
+            &matched,
+            provenance,
+            &TypeCx::new(hierarchy, None),
+        );
         if eq.negated {
             // `x /= #foo`: the true branch removes the singleton; the false
             // branch is the singleton.
@@ -447,7 +455,7 @@ impl TypeChecker {
                 current_ty,
                 &pattern,
                 TypeProvenance::Inferred(Span::default()),
-                Some(hierarchy),
+                &TypeCx::new(hierarchy, None),
             ));
         }
         info
@@ -473,8 +481,7 @@ impl TypeChecker {
             current_ty,
             &pattern,
             provenance,
-            Some(hierarchy),
-            protocol_registry,
+            &TypeCx::new(hierarchy, protocol_registry),
         );
         if matches!(refined, InferredType::Intersection { .. }) {
             pattern

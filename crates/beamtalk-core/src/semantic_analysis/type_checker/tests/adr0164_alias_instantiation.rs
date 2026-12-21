@@ -280,6 +280,35 @@ fn method_local_param_is_inferred_through_an_alias() {
 }
 
 #[test]
+fn method_local_param_is_inferred_through_a_hand_written_nullable_union() {
+    // The same binding as through `Option(T)`, written out as `T | Nil`
+    // with no alias: the `Nil` member of the argument is stripped first.
+    let method = method_info("foo:", vec![Some("T | Nil")], Some("T"));
+    let hierarchy = ClassHierarchy::with_builtins();
+    for arg in [
+        InferredType::known("Integer"),
+        InferredType::union_of(&[
+            InferredType::known("Integer"),
+            InferredType::known("UndefinedObject"),
+        ]),
+    ] {
+        let subst = TypeChecker::infer_method_local_params(
+            &method,
+            std::slice::from_ref(&arg),
+            &HashMap::new(),
+            &hierarchy,
+            "TestCase",
+            None,
+        );
+        assert_eq!(
+            subst.get("T").map(InferredType::display_annotation),
+            Some("Integer".into()),
+            "{arg:?}"
+        );
+    }
+}
+
+#[test]
 fn a_union_with_two_type_variables_binds_neither() {
     let method = method_info("foo:", vec![Some("A | B")], Some("A"));
     let hierarchy = ClassHierarchy::with_builtins();

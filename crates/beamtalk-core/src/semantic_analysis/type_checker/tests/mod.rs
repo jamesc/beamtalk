@@ -14,6 +14,7 @@ mod adr0147_shape_assignability;
 mod adr0147_shape_keyed;
 mod adr0147_shape_types;
 mod adr0164_alias_instantiation;
+mod adr0164_alias_ref;
 mod adr_0104_integration;
 mod arg_return_checking;
 mod argument_check_matrix;

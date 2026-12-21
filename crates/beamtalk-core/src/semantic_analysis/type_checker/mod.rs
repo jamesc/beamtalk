@@ -83,6 +83,7 @@ pub mod sendability;
 #[cfg(test)]
 mod tests;
 mod type_algebra;
+mod type_context;
 mod type_resolver;
 mod types;
 mod validation;
@@ -108,6 +109,7 @@ pub use types::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance};
 
 pub(crate) use env_key::EnvKey;
 pub(crate) use inference::TypeStringContext;
+pub(crate) use type_context::TypeCx;
 
 /// Map of expression spans to their inferred types.
 ///

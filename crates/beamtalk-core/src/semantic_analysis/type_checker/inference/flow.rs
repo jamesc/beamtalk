@@ -16,6 +16,7 @@ use crate::ast::{
 };
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::narrowing::NarrowingInfo;
 use crate::semantic_analysis::type_checker::narrowing::extract::extract_variable_name;
 use crate::semantic_analysis::type_checker::narrowing::facts::{Facts, FactsCtx};
@@ -100,9 +101,10 @@ impl TypeChecker {
         env: &mut TypeEnv,
     ) {
         let positions = match pattern {
-            Pattern::Tuple { elements, .. } => {
-                Self::tuple_positions(&Self::non_nil_type(value_ty), elements.len())
-            }
+            Pattern::Tuple { elements, .. } => Self::tuple_positions(
+                &Self::non_nil_type(value_ty, &self.structural_cx()),
+                elements.len(),
+            ),
             _ => None,
         };
         let mut annotated: Vec<(
@@ -322,8 +324,12 @@ impl TypeChecker {
                 self.narrow_type_pattern(binding, class, position, hierarchy, env);
             }
             Pattern::Tuple { elements, .. } => {
-                let positions = position
-                    .and_then(|p| Self::tuple_positions(&Self::non_nil_type(p), elements.len()));
+                let positions = position.and_then(|p| {
+                    Self::tuple_positions(
+                        &Self::non_nil_type(p, &self.structural_cx()),
+                        elements.len(),
+                    )
+                });
                 for (i, e) in elements.iter().enumerate() {
                     let pos = positions.as_ref().and_then(|p| p.get(i));
                     self.narrow_in_position(e, pos, narrow_types, hierarchy, env);
@@ -343,10 +349,12 @@ impl TypeChecker {
             // BT-5301: over a `List(T)` an element is a `T` and the tail a
             // `List(T)`.
             Pattern::List { elements, tail, .. } => {
-                let list = position.map(Self::non_nil_type).filter(|p| {
-                    matches!(p, InferredType::Known { class_name, type_args, .. }
+                let list = position
+                    .map(|p| Self::non_nil_type(p, &self.structural_cx()))
+                    .filter(|p| {
+                        matches!(p, InferredType::Known { class_name, type_args, .. }
                         if WellKnownClass::List.is(class_name) && type_args.len() == 1)
-                });
+                    });
                 let element = match &list {
                     Some(InferredType::Known { type_args, .. }) => type_args.first(),
                     _ => None,
@@ -391,7 +399,7 @@ impl TypeChecker {
                 class, keywords, ..
             } => {
                 // `Result(T, E)` payload slots: `ok:` is `T`, `error:` is `E`.
-                let scrutinee = position.map(Self::non_nil_type);
+                let scrutinee = position.map(|p| Self::non_nil_type(p, &self.structural_cx()));
                 let args = scrutinee
                     .as_ref()
                     .filter(|_| class.name == "Result")
@@ -635,8 +643,13 @@ impl TypeChecker {
     /// - **Non-union pass-through.** A non-union type is returned unchanged (we
     ///   cannot make a non-union "more non-nil"), rather than subtracting nil —
     ///   which would turn a bare `UndefinedObject` receiver into `Never`.
+    ///
+    /// Takes the judgement's context (ADR 0164 §4), whose alias table will
+    /// unfold a recursive alias reference; a reference is not a union at its
+    /// head, so until then it passes through unchanged.
     pub(in crate::semantic_analysis::type_checker) fn non_nil_type(
         ty: &InferredType,
+        cx: &TypeCx<'_>,
     ) -> InferredType {
         match ty {
             InferredType::Union { .. } => {
@@ -646,8 +659,9 @@ impl TypeChecker {
                 // `P = UndefinedObject | Nil` (both nil spellings).
                 let nil = InferredType::simple_union(&["nil", "Nil"]);
                 // `nil`/`Nil` are matched by exact equality, not subclassing,
-                // so no hierarchy is needed here.
-                let stripped = InferredType::difference(ty, &nil, provenance, None);
+                // so the subtraction stays structural (no hierarchy).
+                let stripped =
+                    InferredType::difference(ty, &nil, provenance, &cx.without_hierarchy());
                 // Nil-only union collapses to `Never`; soften to `Dynamic`.
                 if matches!(stripped, InferredType::Never) {
                     InferredType::Dynamic(DynamicReason::Unknown)
@@ -878,7 +892,10 @@ impl TypeChecker {
                 aliases,
                 protocol_registry,
             );
-            Some(Self::non_nil_type(&current_ty))
+            Some(Self::non_nil_type(
+                &current_ty,
+                &TypeCx::structural().with_aliases(aliases.alias_registry()),
+            ))
         } else {
             None
         }
@@ -1034,7 +1051,8 @@ impl TypeChecker {
                 );
                 if arm.guard.is_none() {
                     if matches!(arm.pattern, Pattern::Nil(_)) {
-                        residual_scrutinee_ty = Self::non_nil_type(&residual_scrutinee_ty);
+                        residual_scrutinee_ty =
+                            Self::non_nil_type(&residual_scrutinee_ty, &self.structural_cx());
                     } else if let Pattern::Type { class, .. } = &arm.pattern {
                         // Unguarded `Type` arm guarantees coverage of
                         // `ClassName` — subsequent arms see the
@@ -1047,7 +1065,7 @@ impl TypeChecker {
                             crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
                                 Span::default(),
                             ),
-                            Some(hierarchy),
+                            &TypeCx::new(hierarchy, None),
                         );
                     }
                 }

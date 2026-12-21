@@ -38,6 +38,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// The kind of a sequence-like value a destructuring pattern can read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,7 +250,7 @@ fn type_kind(ty: &InferredType) -> Option<Kind> {
 /// `value_ty`: a literal first, then its type.
 fn known_source(value: &Expression, value_ty: &InferredType) -> Option<KnownSource> {
     literal_source(value).or_else(|| {
-        let ty = TypeChecker::non_nil_type(value_ty);
+        let ty = TypeChecker::non_nil_type(value_ty, &TypeCx::structural());
         let kind = type_kind(&ty)?;
         let len = match kind {
             Kind::Tuple => TypeChecker::tuple_arity(&ty),

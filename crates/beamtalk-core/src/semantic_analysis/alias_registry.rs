@@ -87,6 +87,35 @@ pub struct SeededDiagnostic {
     pub alias: Option<EcoString>,
 }
 
+/// The identity of one alias declaration (ADR 0164 §4, §7): what an
+/// [`InferredType::AliasRef`](crate::semantic_analysis::type_checker::InferredType::AliasRef)
+/// names besides the alias's name.
+///
+/// It shares the registry's own [`AliasInfo`], so equality is "the same
+/// declaration": the same name, parameters, body, file, span and package. Two
+/// declarations of one name (a REPL turn redefining it, a file edited) are
+/// never equal, which is what lets a stale reference be told apart from the
+/// current one. Nothing resolved is stored here (ADR 0108): the body is the
+/// declared annotation, re-resolved on every unfold.
+#[derive(Debug, Clone)]
+pub struct AliasDecl(Arc<AliasInfo>);
+
+impl AliasDecl {
+    /// The declaration this identifies.
+    #[must_use]
+    pub fn info(&self) -> &AliasInfo {
+        &self.0
+    }
+}
+
+impl PartialEq for AliasDecl {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl Eq for AliasDecl {}
+
 /// Information about a type alias in the registry.
 ///
 /// **DDD Context:** Semantic Analysis — Value Object
@@ -211,8 +240,10 @@ impl AliasInfo {
 }
 
 /// `body` with `args` substituted for `params`, simultaneously (ADR 0164
-/// §5): a missing argument is `Dynamic` and an extra one is ignored. The one
-/// rule for binding an alias's arguments, shared by
+/// §5): a missing argument is `Dynamic` and an extra one is ignored. A union
+/// an argument brings into a union is flattened into it and a member it
+/// repeats is dropped, so `Opt(Nil)` of `type Opt(T) = T | Nil` reads `Nil`,
+/// not `Nil | Nil`. The one rule for binding an alias's arguments, shared by
 /// [`AliasInfo::instantiate`] and the export-time internal-alias expander.
 #[must_use]
 pub fn substitute_params(
@@ -231,7 +262,47 @@ pub fn substitute_params(
             (p.clone(), arg)
         })
         .collect();
-    body.substitute(&bindings)
+    flatten_unions(body.substitute(&bindings))
+}
+
+/// `ty` with every union's nested unions flattened into it and its repeated
+/// members dropped; a union left with one member is that member.
+fn flatten_unions(ty: DeclaredType) -> DeclaredType {
+    match ty {
+        DeclaredType::Union(members) => {
+            let mut flat: Vec<DeclaredType> = Vec::with_capacity(members.len());
+            for member in members {
+                let member = flatten_unions(member);
+                let parts = match member {
+                    DeclaredType::Union(inner) => inner,
+                    other => vec![other],
+                };
+                for part in parts {
+                    if !flat.contains(&part) {
+                        flat.push(part);
+                    }
+                }
+            }
+            if flat.len() == 1 {
+                flat.pop().unwrap_or(DeclaredType::Union(Vec::new()))
+            } else {
+                DeclaredType::Union(flat)
+            }
+        }
+        DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
+            base,
+            parameters: parameters.into_iter().map(flatten_unions).collect(),
+        },
+        DeclaredType::Difference { base, excluded } => DeclaredType::Difference {
+            base: Box::new(flatten_unions(*base)),
+            excluded: Box::new(flatten_unions(*excluded)),
+        },
+        DeclaredType::Intersection { left, right } => DeclaredType::Intersection {
+            left: Box::new(flatten_unions(*left)),
+            right: Box::new(flatten_unions(*right)),
+        },
+        other => other,
+    }
 }
 
 /// Registry of type alias declarations for compile-time annotation
@@ -909,6 +980,14 @@ impl AliasRegistry {
         self.aliases.get(name).map(|a| &**a)
     }
 
+    /// The declaration identity of alias `name` (ADR 0164 §4), recorded as
+    /// consulted like [`Self::get`].
+    #[must_use]
+    pub fn decl(&self, name: &str) -> Option<AliasDecl> {
+        crate::semantic_analysis::consulted::record_name(name);
+        self.aliases.get(name).cloned().map(AliasDecl)
+    }
+
     /// The alias `ty` references and its instantiated right-hand side (ADR
     /// 0164 §5), or `None` when `ty` references no alias. A bare name
     /// (`Option`) instantiates with every parameter `Dynamic`; a parametric
@@ -939,8 +1018,10 @@ impl AliasRegistry {
     /// that are type variables of the signature being read, never looked up
     /// as aliases (the resolver substitutes type parameters before it
     /// consults the alias table). `on_expand` sees each alias expanded. Any
-    /// other node (`\`, `&`, a shape) is left as written. Bounded: an alias
-    /// cycle is a reported error, and the bound keeps this finite on one.
+    /// other node (`\`, `&`, a shape) is left as written. A reference to a
+    /// recursive alias (ADR 0164 §4) is not expanded: it stays as written, and
+    /// the resolver reads it as the alias's lazy reference. The depth bound is
+    /// a backstop only.
     ///
     /// The one structural expander for a callee's declared types: the block
     /// parameter push-down and method-local type-parameter inference (ADR
@@ -971,6 +1052,9 @@ impl AliasRegistry {
         }
         if let Some((info, body)) = self.instantiation(ty) {
             on_expand(&info.name);
+            if self.is_recursive(&info.name) {
+                return ty.clone();
+            }
             return self.expand_structural_bounded(&body, is_type_var, on_expand, depth - 1);
         }
         match ty {

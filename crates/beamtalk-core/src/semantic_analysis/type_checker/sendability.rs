@@ -292,6 +292,10 @@ fn tier_of_depth(
         InferredType::Negation { base, .. } => {
             tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps)
         }
+        // A recursive alias reference (ADR 0164 §4) is graded through its
+        // unfolding, each body once (phase 5); until then there is no
+        // knowledge to grade on.
+        InferredType::AliasRef { .. } => Tier::Unknown,
     }
 }
 

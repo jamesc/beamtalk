@@ -16,6 +16,7 @@ use ecow::EcoString;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{DynamicReason, InferredType, TypeChecker};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// How a send resolves on a protocol-typed receiver — see
 /// [`TypeChecker::protocol_send_resolution`].
@@ -373,7 +374,7 @@ impl TypeChecker {
         // the optional-collection shape still composes.
         let stripped;
         let effective_arg = if matches!(arg_ty, InferredType::Union { .. }) {
-            stripped = super::super::TypeChecker::non_nil_type(arg_ty);
+            stripped = super::super::TypeChecker::non_nil_type(arg_ty, &TypeCx::structural());
             &stripped
         } else {
             arg_ty
