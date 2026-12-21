@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalFn — a MAL function or macro.
+///
+/// `run` calls it with evaluated arguments, which is how built-ins and
+/// `apply`, `map` and `swap!` call any function. A function made by
+/// `fn*` also keeps its `lambda`, so the evaluator can run its body in
+/// tail position instead of through `run`.
+///
+/// ## Examples
+/// ```beamtalk
+/// inc := MalFn builtin: [:args :: List(MalValue) | args first + 1]
+/// inc call: #(41)   // => 42
+/// ```
+typed Value subclass: MalFn
+  field: run :: MalBlock
+  field: lambda :: MalLambda | Nil = nil
+  field: isMacro :: Boolean = false
+  field: meta :: MalValue = nil
+
+  /// A built-in function whose body is `block`.
+  class builtin: block :: MalBlock -> MalFn => MalFn new: #{#run => block}
+
+  /// Call this function with `args`.
+  call: args :: List(MalValue) -> MalValue => self.run value: args
+
+  /// This function as a macro (`defmacro!`); the original is unchanged.
+  asMacro -> MalFn => self withIsMacro: true

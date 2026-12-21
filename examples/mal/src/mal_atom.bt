@@ -1,0 +1,38 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalAtom — a MAL atom: a mutable reference (`atom`, `deref`, `reset!`,
+/// `swap!`).
+///
+/// The atom's value lives in the process dictionary of the evaluating
+/// process, under the atom's own key, like what `def!` binds (see
+/// `MalEnv`). Two atoms are equal only if they are the same atom.
+///
+/// Atoms are not actors. MAL written in MAL keeps every environment in an
+/// atom, so a `deref` is as common as a variable lookup, and a message to an
+/// actor would copy the environment's closures on every one.
+///
+/// ## Examples
+/// ```beamtalk
+/// [a := MalAtom holding: 1. a reset: 2. a deref] value   // => 2
+/// ```
+typed Value subclass: MalAtom
+  field: key :: Reference
+
+  /// A new atom holding `value`.
+  class holding: value :: MalValue -> MalAtom =>
+    atom := MalAtom key: Reference new
+    atom reset: value
+    atom
+
+  /// The value this atom holds.
+  deref -> MalValue =>
+    // Stored in a one-element list, so a nil value is not taken for an
+    // absent one.
+    cell :: List(MalValue) := ProcessDictionary at: self.key ifAbsent: [#(nil)]
+    cell first
+
+  /// Make this atom hold `value`; answers `value`.
+  reset: value :: MalValue -> MalValue =>
+    ProcessDictionary at: self.key put: #(value)
+    value

@@ -1,0 +1,78 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Step4IfFnDo — MAL step 4: `if`, `fn*` and `do`, and the core functions.
+///
+/// A function made by `fn*` keeps its parameters, body and environment
+/// (`MalLambda`). Applying it evaluates the body in a new frame, and that
+/// evaluation is the last thing `apply:to:` does: a tail call.
+///
+/// ## Examples
+/// ```beamtalk
+/// mal := MalSession of: Step4IfFnDo
+/// mal rep: "( (fn* (a & more) (count more)) 1 2 3)"   // => "2"
+/// mal rep: "(if (not nil) :yes :no)"                  // => ":yes"
+/// ```
+typed Step3Env subclass: Step4IfFnDo
+
+  setUp -> Step0Repl =>
+    evaluator := super setUp
+    evaluator rep: "(def! not (fn* (a) (if a false true)))"
+    evaluator
+
+  builtins -> Dictionary(String, MalValue) =>
+    MalCore namespaceWriting: self.writer reading: self.reader directory: self.directory
+
+  /// Evaluate the forms in order and answer the last value; the last form
+  /// is evaluated in tail position.
+  evalDo: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    args isEmpty ifTrue: [^nil]
+    (args take: args size - 1) do: [:form :: MalValue | self eval: form in: env]
+    self eval: args last in: env
+
+  evalIf: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    args match: [
+      #(test, then) -> self if: test then: then else: nil in: env;
+      #(test, then, else) -> self if: test then: then else: else in: env;
+      _ -> MalError signal: "if: expected a test and one or two branches"
+    ]
+
+  if: test :: MalValue
+      then: then :: MalValue
+      else: else :: MalValue
+      in: env :: MalEnv -> MalValue =>
+    (MalCore isTruthy: (self eval: test in: env))
+      ifTrue: [self eval: then in: env]
+      ifFalse: [self eval: else in: env]
+
+  evalFn: args :: List(MalValue) in: env :: MalEnv -> MalValue =>
+    args match: [
+      #(params, body) -> self lambda: (MalCore itemsOf: params) body: body in: env;
+      _ -> MalError signal: "fn*: expected parameters and a body"
+    ]
+
+  /// The function `(fn* params body)` makes, closing over `env`.
+  lambda: params :: List(MalValue) body: body :: MalValue in: env :: MalEnv -> MalFn =>
+    names := params collect: [:p :: MalValue |
+      p match: [
+        sym :: MalSymbol -> sym name;
+        other ->
+          MalError signal: "fn*: not a parameter: " ++ (MalPrinter print: other readably: true)
+      ]
+    ]
+    amp := names indexOf: "&"
+    lambda := amp
+      ifNil: [MalLambda params: names rest: nil body: body env: env]
+      ifNotNil: [:i :: Integer |
+        MalLambda params: (names take: i - 1) rest: (names at: i + 1) body: body env: env
+      ]
+    MalFn new: #{
+      #run => [:args :: List(MalValue) | self eval: lambda body in: (lambda bind: args)],
+      #lambda => lambda
+    }
+
+  /// Apply `f`: a `fn*` function's body is evaluated here, in tail position.
+  apply: f :: MalFn to: args :: List(MalValue) -> MalValue =>
+    f lambda
+      ifNil: [f call: args]
+      ifNotNil: [:lambda :: MalLambda | self eval: lambda body in: (lambda bind: args)]

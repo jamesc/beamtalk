@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalThrown — a MAL value raised by `throw`.
+///
+/// The value travels as the exception's `reason`, so `catch*` binds the
+/// value itself, not its printed form.
+///
+/// ## Examples
+/// ```beamtalk
+/// [MalThrown throw: 42] on: MalThrown do: [:e | e reason]   // => 42
+/// ```
+typed Error subclass: MalThrown
+
+  /// Raise `value` as a MAL exception.
+  class throw: value :: MalValue -> Never =>
+    self signal: (MalPrinter print: value readably: true) reason: value
