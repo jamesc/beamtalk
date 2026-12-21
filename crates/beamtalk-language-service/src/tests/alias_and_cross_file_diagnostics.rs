@@ -717,6 +717,26 @@ fn moving_dependency_alias_is_not_an_alias_change() {
     assert!(!before.is_empty());
 }
 
+/// ADR 0164: giving a dependency's internal alias parameters changes what
+/// its body means (`Key` becomes `Dynamic`) and how `Box(Integer)` reads,
+/// even though the body's text is unchanged: it is an alias change, so the
+/// siblings' exported signatures are re-expanded.
+#[test]
+fn adding_dependency_alias_parameters_is_an_alias_change() {
+    let types = Utf8PathBuf::from("_build/deps/vault/src/Types.bt");
+    let mut service = SimpleLanguageService::new();
+    service.update_file(
+        types.clone(),
+        "internal type Box = Array(Key)\n".to_string(),
+    );
+    let before = service.project_index.internal_aliases_of(&types);
+    service.update_file(
+        types.clone(),
+        "internal type Box(Key) = Array(Key)\n".to_string(),
+    );
+    assert_ne!(before, service.project_index.internal_aliases_of(&types));
+}
+
 /// A workspace preload indexes the files as a batch ([`SimpleLanguageService::update_files`]):
 /// the result matches indexing them one at a time, whatever the order.
 #[test]

@@ -158,7 +158,7 @@ struct InterfaceView<'a> {
 /// changes what a name in the body means (`Key` becomes the parameter, not
 /// a class) and how `Box(Integer)` resolves elsewhere, even when the body's
 /// text does not change.
-type AliasShape = (Vec<EcoString>, DeclaredType);
+pub type AliasShape = (Vec<EcoString>, DeclaredType);
 
 /// `ProtocolInfo` equality ignoring where the protocol is declared: moving a
 /// declaration does not change what other files see. Destructured
@@ -674,17 +674,24 @@ impl ProjectIndex {
             .collect()
     }
 
-    /// `file`'s currently indexed `internal` aliases as `(name, expansion)`.
-    /// `DeclaredType` carries no spans, so moving an alias without changing
-    /// it is not a change. Used for detecting a change that makes its siblings'
-    /// exported signatures stale (BT-4778).
-    pub fn internal_aliases_of(&self, file: &Utf8PathBuf) -> Vec<(EcoString, DeclaredType)> {
+    /// `file`'s currently indexed `internal` aliases as `(name, (params,
+    /// expansion))` (see [`AliasShape`]: adding a parameter changes the
+    /// expansion even when the body's text does not). `DeclaredType` carries
+    /// no spans, so moving an alias without changing it is not a change. Used
+    /// for detecting a change that makes its siblings' exported signatures
+    /// stale (BT-4778).
+    pub fn internal_aliases_of(&self, file: &Utf8PathBuf) -> Vec<(EcoString, AliasShape)> {
         self.file_aliases
             .get(file)
             .map(|v| {
                 v.iter()
                     .filter(|i| i.is_internal)
-                    .map(|i| (i.name.clone(), (&i.annotation).into()))
+                    .map(|i| {
+                        (
+                            i.name.clone(),
+                            (i.params.clone(), DeclaredType::from(&i.annotation)),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default()
