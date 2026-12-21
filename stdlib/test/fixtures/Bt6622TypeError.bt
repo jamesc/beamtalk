@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6622: a user subclass of TypeError. See exception_kind_class_test.bt.
+
+TypeError subclass: Bt6622TypeError
