@@ -7,7 +7,9 @@
 
 Every number is wall-clock for one OS process with its stdout discarded, minus
 the wall-clock of a do-nothing program started the same way (VM start-up and
-code loading), best of N runs. Nothing here runs in CI.
+code loading), best of N runs. Beamtalk is built and run with `--optimize`
+(release-speed code), as the Erlang programs are, so the comparison is
+like for like. Nothing here runs in CI.
 """
 import argparse
 import os
@@ -69,11 +71,11 @@ def main():
 
     ebin = WORK / "erlang"
     ebin.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["beamtalk", "build"], cwd=PKG, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["beamtalk", "build", "--optimize"], cwd=PKG, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["erlc", "-o", str(ebin), *map(str, (PKG / "reference/erlang").glob("*.erl"))],
                    check=True, stderr=subprocess.DEVNULL)
 
-    base_bt = best(["beamtalk", "run", "Baseline", "main:"], args.runs)
+    base_bt = best(["beamtalk", "run", "--optimize", "Baseline", "main:"], args.runs)
     base_erl = best(["erl", "-noshell", "-pa", str(ebin), "-eval", "halt()."], args.runs)
 
     otp = subprocess.run(["erl", "-noshell", "-eval",
@@ -84,6 +86,7 @@ def main():
         cpu = next(l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
     except (OSError, StopIteration):
         pass
+    print(f"Beamtalk profile: --optimize")
     print(f"Machine: {cpu}, {os.cpu_count()} cores, {platform.system()} {platform.release()}; OTP {otp}")
     print(f"Start-up subtracted: Beamtalk {base_bt:.2f}s, Erlang {base_erl:.2f}s\n")
     print("| Program | Input | Beamtalk | Erlang | Beamtalk / Erlang |")
@@ -99,7 +102,7 @@ def main():
                 with open(stdin_path, "wb") as f:
                     subprocess.run(["erl", "-noshell", "-pa", str(ebin), "-eval",
                                     f'fasta:main(["{n}"]), halt().'], stdout=f, check=True)
-            bt = best(["beamtalk", "run", cls, "main:", str(n)], args.runs, stdin_path) - base_bt
+            bt = best(["beamtalk", "run", "--optimize", cls, "main:", str(n)], args.runs, stdin_path) - base_bt
             earg = '["x"]' if emod == "revcomp" else ('[]' if wants_stdin else f'["{n}"]')
             er = best(["erl", "-noshell", "-pa", str(ebin), "-eval", f"{emod}:main({earg}), halt()."],
                       args.runs, stdin_path) - base_erl
