@@ -12,6 +12,7 @@
 //! method is inherited from a superclass.
 
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::semantic_analysis::alias_registry::AliasRegistry;
@@ -283,6 +284,7 @@ impl TypeChecker {
     /// other members (`Integer | Nil` against `T | Nil` binds `T := Integer`).
     ///
     /// [`AliasRegistry::expand_structural`]: crate::semantic_analysis::alias_registry::AliasRegistry::expand_structural
+    #[allow(clippy::too_many_lines)] // one pass per parameter shape: bare, union, `Block`, generic
     pub(in crate::semantic_analysis::type_checker) fn infer_method_local_params(
         method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
         arg_types: &[InferredType],
@@ -313,6 +315,13 @@ impl TypeChecker {
             .chain(class_subst.keys())
             .collect();
 
+        let is_method_local = |name: &EcoString| {
+            matches!(
+                type_resolver::resolve_bare_declared_name(name, hierarchy),
+                InferredType::TypeVar { .. }
+            ) && !class_type_params.contains(name)
+        };
+
         for (i, param_type_opt) in method.param_types.iter().enumerate() {
             let Some(param_type) = param_type_opt else {
                 continue;
@@ -320,35 +329,14 @@ impl TypeChecker {
             let Some(arg_ty) = arg_types.get(i) else {
                 continue;
             };
-            let expanded;
-            let param_type = match aliases {
-                Some(registry) => {
-                    expanded = registry.expand_structural(
-                        param_type,
-                        &|name| type_resolver::names_type_var(name, Some(hierarchy)),
-                        &mut |_| {},
-                    );
-                    &expanded
-                }
-                None => param_type,
-            };
-            let is_method_local = |name: &EcoString| {
-                matches!(
-                    type_resolver::resolve_bare_declared_name(name, hierarchy),
-                    InferredType::TypeVar { .. }
-                ) && !class_type_params.contains(name)
-            };
-
-            // A union with one type-variable member, method-local (`T | Nil`,
-            // from `x :: Option(T)`): the variable is the argument less the
-            // union's other members.
-            if let DeclaredType::Union(members) = param_type
-                && let Some(bound) =
-                    Self::bind_union_type_var(members, arg_ty, hierarchy, &is_method_local)
-            {
-                let (name, ty) = bound;
-                Self::merge_method_local_binding(&mut method_subst, name, ty);
-            }
+            let param_type = &*Self::expand_param_aliases(param_type, aliases, hierarchy);
+            Self::bind_union_type_var(
+                param_type,
+                arg_ty,
+                hierarchy,
+                &is_method_local,
+                &mut method_subst,
+            );
 
             // Handle plain (non-parametric) type param parameters.
             // e.g., `inject: initial :: A` — if A is method-local, map it to the arg type.
@@ -466,27 +454,48 @@ impl TypeChecker {
         method_subst
     }
 
-    /// The binding a union-typed parameter (`T | Nil`) gives its one type
-    /// variable, when that variable is method-local: the argument less the
-    /// union's other members, through the shared `difference` (ADR 0164 §5).
-    /// `None` when the union has no type variable or more than one, or the
-    /// argument leaves no concrete type for it.
+    /// `param_type` with its aliases expanded (ADR 0164 §5), so `x ::
+    /// Option(T)` is matched as `T | Nil`; unchanged without an alias table.
+    fn expand_param_aliases<'a>(
+        param_type: &'a DeclaredType,
+        aliases: Option<&AliasRegistry>,
+        hierarchy: &ClassHierarchy,
+    ) -> Cow<'a, DeclaredType> {
+        match aliases {
+            Some(registry) => Cow::Owned(registry.expand_structural(
+                param_type,
+                &|name| type_resolver::names_type_var(name, Some(hierarchy)),
+                &mut |_| {},
+            )),
+            None => Cow::Borrowed(param_type),
+        }
+    }
+
+    /// Binds the one type variable of a union-typed parameter (`T | Nil`,
+    /// from `x :: Option(T)`), when it is method-local, to the argument less
+    /// the union's other members, through the shared `difference` (ADR 0164
+    /// §5). Nothing when `param_type` is no union, the union has no type
+    /// variable or more than one, or the argument leaves no concrete type.
     fn bind_union_type_var(
-        members: &[DeclaredType],
+        param_type: &DeclaredType,
         arg_ty: &InferredType,
         hierarchy: &ClassHierarchy,
         is_method_local: &dyn Fn(&EcoString) -> bool,
-    ) -> Option<(EcoString, InferredType)> {
+        method_subst: &mut HashMap<EcoString, InferredType>,
+    ) {
+        let DeclaredType::Union(members) = param_type else {
+            return;
+        };
         let is_type_var = |m: &DeclaredType| match m {
             DeclaredType::Simple(name) => type_resolver::names_type_var(name, Some(hierarchy)),
             _ => false,
         };
         let mut vars = members.iter().filter(|m| is_type_var(m));
         let (Some(DeclaredType::Simple(var)), None) = (vars.next(), vars.next()) else {
-            return None;
+            return;
         };
         if !is_method_local(var) {
-            return None;
+            return;
         }
         let others: Vec<DeclaredType> = members
             .iter()
@@ -508,7 +517,9 @@ impl TypeChecker {
             TypeProvenance::Inferred(Span::default()),
             Some(hierarchy),
         );
-        Self::is_concrete_binding(&bound).then(|| (var.clone(), bound))
+        if Self::is_concrete_binding(&bound) {
+            Self::merge_method_local_binding(method_subst, var.clone(), bound);
+        }
     }
 
     /// Split an argument passed to a `Block(...)` param into its parameter

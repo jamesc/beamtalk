@@ -1027,21 +1027,20 @@ impl AliasRegistry {
     #[must_use]
     pub fn resolve_display_name(&self, name: &str) -> Option<EcoString> {
         crate::semantic_analysis::consulted::record_name(name);
-        let reference = match self.aliases.get(name) {
-            Some(info) => TypeAnnotation::Simple(Identifier {
+        let reference = if let Some(info) = self.aliases.get(name) {
+            TypeAnnotation::Simple(Identifier {
                 name: info.name.clone(),
                 span: info.span,
-            }),
+            })
+        } else {
             // ADR 0164 §5: an instantiation of a parametric alias
             // (`Option(Integer)`) displays as `Option(Integer) (Integer | Nil)`.
-            None => {
-                let declared = DeclaredType::parse(name);
-                let DeclaredType::Generic { base, .. } = &declared else {
-                    return None;
-                };
-                let info = self.get(base).filter(|info| info.is_parametric())?;
-                declared.to_annotation(info.span)
-            }
+            let declared = DeclaredType::parse(name);
+            let DeclaredType::Generic { base, .. } = &declared else {
+                return None;
+            };
+            let info = self.get(base).filter(|info| info.is_parametric())?;
+            declared.to_annotation(info.span)
         };
         let resolved = resolve_type_annotation(&reference, &HashMap::new(), None, Some(self));
         resolved.display_for_diagnostic()

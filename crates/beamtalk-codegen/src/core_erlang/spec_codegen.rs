@@ -2337,7 +2337,7 @@ mod tests {
         assert!(lint_accepts_types(&terms), "{terms:?}");
         let unprefixed = terms[2].replace("'_V'", "'V'");
         assert!(
-            !lint_accepts_types(&[unprefixed.clone()]),
+            !lint_accepts_types(std::slice::from_ref(&unprefixed)),
             "the linter should reject the unused `V`: {unprefixed}"
         );
     }
