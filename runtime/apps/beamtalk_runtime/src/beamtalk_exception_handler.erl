@@ -254,19 +254,31 @@ wrap(#beamtalk_error{} = Error) ->
 wrap(Other) ->
     wrap_raw(Other).
 
-%% The `$beamtalk_class` a `#beamtalk_error{}` is wrapped as: its own class when
-%% that is an exception class, else the class for its kind. A does-not-understand
-%% is the exception: its `class` is the *receiver's* class (an `Error` that was
-%% sent an unknown message), not the class of the error, so it is always the
-%% kind's class (BT-6586).
+%% The `$beamtalk_class` a `#beamtalk_error{}` is wrapped as.
+%%
+%% The record's `class` field is the error's own class only for kinds produced by
+%% signalling: `signal` (any exception class, user subclasses included) and the
+%% kinds `class_to_kind/1` produces, where it must be a subclass of the kind's
+%% class. For every other kind it is the class the error was raised *on* (the
+%% receiver), which may itself be an exception (`does_not_understand`,
+%% `immutable_value`, `arity_mismatch`, ... sent to an `Error`), so the class is
+%% derived from the kind (BT-6586, BT-6598).
 -spec exception_class(#beamtalk_error{}) -> atom().
-exception_class(#beamtalk_error{kind = does_not_understand}) ->
-    kind_to_class(does_not_understand);
-exception_class(#beamtalk_error{kind = Kind, class = ErrorClass}) ->
+exception_class(#beamtalk_error{kind = signal, class = ErrorClass} = Error) ->
     case is_exception_class(ErrorClass) of
         true -> ErrorClass;
-        false -> kind_to_class(Kind)
-    end.
+        false -> kind_to_class(Error#beamtalk_error.kind)
+    end;
+exception_class(#beamtalk_error{kind = Kind, class = ErrorClass}) when
+    Kind =:= type_error; Kind =:= instantiation_error
+->
+    KindClass = kind_to_class(Kind),
+    case beamtalk_class_registry:inherits_from(ErrorClass, KindClass) of
+        true -> ErrorClass;
+        false -> KindClass
+    end;
+exception_class(#beamtalk_error{kind = Kind}) ->
+    kind_to_class(Kind).
 
 -doc """
 Map a raw Erlang error reason to its Beamtalk error kind.
