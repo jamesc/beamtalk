@@ -1125,7 +1125,7 @@ True for selectors where `String` and `Binary` behave identically.
 Derived from `binary.bt`'s own instance methods that `string.bt` does *not*
 redefine — per ADR 0086's method override table, these are the byte-level
 primitives String inherits unchanged (`byteAt:`, `part:size:`, `concat:`,
-`toBytes`, `asStringUnchecked`, `asBase64`, `asBase64Url`,
+`toBytes`, `asStringUnchecked`, `asBase64`, `asBase64Url`, `asBase64UrlUnpadded`,
 `asHex`, `bitSize`).
 Every other Binary-defined selector (`size`, `at:`, `do:`,
 `printString`, `asString`) is overridden by `String` with grapheme-aware
@@ -1163,6 +1163,7 @@ is_string_binary_shared_selector(toBytes) -> true;
 is_string_binary_shared_selector(asStringUnchecked) -> true;
 is_string_binary_shared_selector(asBase64) -> true;
 is_string_binary_shared_selector(asBase64Url) -> true;
+is_string_binary_shared_selector(asBase64UrlUnpadded) -> true;
 is_string_binary_shared_selector(asHex) -> true;
 is_string_binary_shared_selector(bitSize) -> true;
 is_string_binary_shared_selector(_) -> false.
@@ -1465,20 +1466,39 @@ value_type_send(Self, Class, Module, Selector, Args) ->
                         {ok, Fun} ->
                             erlang:apply(Fun, [Self | Args]);
                         none ->
-                            case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
-                                {ok, Result} ->
-                                    Result;
-                                false ->
-                                    beamtalk_error:raise(
-                                        beamtalk_error:new(
-                                            does_not_understand,
-                                            Class,
-                                            Selector,
-                                            <<"Value type does not understand this message">>
-                                        )
-                                    )
-                            end
+                            module_less_inherited_send(Self, Class, Selector, Args)
                     end
+            end
+    end.
+
+-doc """
+A send to a module-less (builder-built) instance whose class holds no fun for
+`Selector` (BT-6663): resolve it up the superclass chain exactly as a compiled
+subclass would (`beamtalk_dispatch:lookup/5`, so a compiled superclass's method
+is found, and found in its current loaded code, which keeps hot reload of the
+superclass working). The Object protocol still answers first (as before); a chain miss is the `does_not_understand` for the receiver's class.
+""".
+-spec module_less_inherited_send(map(), atom(), atom(), list()) -> term().
+module_less_inherited_send(Self, Class, Selector, Args) ->
+    case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
+        {ok, Result} ->
+            Result;
+        false ->
+            case beamtalk_dispatch:lookup(Selector, Args, Self, Self, Class) of
+                {reply, Result, _State} ->
+                    Result;
+                {error, #beamtalk_error{}} ->
+                    %% A walk miss (no definer, or an unregistered class).
+                    beamtalk_error:raise(
+                        beamtalk_error:new(
+                            does_not_understand,
+                            Class,
+                            Selector,
+                            <<"Value type does not understand this message">>
+                        )
+                    );
+                {error, Error} ->
+                    beamtalk_exception_handler:reraise(Error)
             end
     end.
 
@@ -1622,6 +1642,8 @@ value_type_responds_to(Class, Module, Selector) ->
                 %% Module-less classes report their fun-backed instance
                 %% methods (and inherited ones) as understood.
                 runtime_instance_method(Class, Selector) =/= none orelse
+                %% ... and those a compiled superclass defines (BT-6663).
+                beamtalk_dispatch:responds_to(Selector, Class) orelse
                 beamtalk_object_ops:has_method(Selector)
     end.
 

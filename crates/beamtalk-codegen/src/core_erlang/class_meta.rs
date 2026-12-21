@@ -20,6 +20,7 @@ use super::CoreErlangGenerator;
 use super::gen_server::extract_package_from_module_name;
 use super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, leaf};
 use beamtalk_core::ast::{
     ClassDefinition, ClassKind, MethodDefinition, Module, SlotKind, StateDeclaration,
@@ -464,6 +465,13 @@ impl CoreErlangGenerator {
             field_kinds_doc,
             ",\n      'initialize_assigns' => ",
             initialize_assigns_doc,
+            // BT-6644: whether a method on this class sends `fieldAt:put:` /
+            // `perform:` (can add a field at run time). Cross-package readers
+            // need it for the undeclared-field check.
+            ",\n      'has_dynamic_field_writer' => ",
+            Self::meta_bool(beamtalk_core::semantic_analysis::has_dynamic_field_writer(
+                &class.methods,
+            )),
             ",\n      'method_info' => ",
             method_info_doc,
             ",\n      'class_method_info' => ",
@@ -526,21 +534,13 @@ impl CoreErlangGenerator {
             return Document::Nil;
         }
 
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        parts.push(Document::Str("~{"));
-        for (i, (version, selector)) in migrations.into_iter().enumerate() {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
-            parts.push(docvec![
+        let map = form::map_literal(migrations.into_iter().map(|(version, selector)| {
+            (
                 leaf::int_lit(i64::from(version)),
-                " => ",
                 leaf::atom(selector.to_string()),
-            ]);
-        }
-        parts.push(Document::Str("}~"));
-
-        docvec![",\n      'shape_migrations' => ", Document::Vec(parts)]
+            )
+        }));
+        docvec![",\n      'shape_migrations' => ", map]
     }
 
     /// ADR 0142 §1 rule 3 (BT-4299): `'process_bound_class_selectors' =>
@@ -577,7 +577,7 @@ impl CoreErlangGenerator {
     /// so only `Exception` changes.
     fn meta_caller_safe_class_primitives_entry(class: &ClassDefinition) -> Document<'static> {
         let class_name = class.name.name.as_str();
-        let mut parts: Vec<Document<'static>> = Vec::new();
+        let mut entries = Vec::new();
         for method in &class.class_methods {
             let Some(primitive) = method
                 .quoted_primitive_name()
@@ -585,22 +585,17 @@ impl CoreErlangGenerator {
             else {
                 continue;
             };
-            if !parts.is_empty() {
-                parts.push(Document::Str(", "));
-            }
-            parts.push(docvec![
+            entries.push((
                 leaf::atom(method.selector.name().to_string()),
-                " => ",
                 leaf::atom(primitive.to_string()),
-            ]);
+            ));
         }
-        if parts.is_empty() {
+        if entries.is_empty() {
             return Document::Nil;
         }
         docvec![
-            ",\n      'caller_safe_class_primitives' => ~{",
-            Document::Vec(parts),
-            "}~"
+            ",\n      'caller_safe_class_primitives' => ",
+            form::map_literal(entries)
         ]
     }
 
@@ -615,27 +610,22 @@ impl CoreErlangGenerator {
     /// this entry on registration and reload, maps the selector to that same
     /// value, so a reload that changes or drops the body ends the inlining. Omitted when the class has none.
     fn meta_constant_class_methods_entry(class: &ClassDefinition) -> Document<'static> {
-        let mut parts: Vec<Document<'static>> = Vec::new();
+        let mut entries = Vec::new();
         for method in &class.class_methods {
             let Some(value) = method.literal_constant_body() else {
                 continue;
             };
-            if !parts.is_empty() {
-                parts.push(Document::Str(", "));
-            }
-            parts.push(docvec![
+            entries.push((
                 leaf::atom(method.selector.name().to_string()),
-                " => ",
                 Self::constant_value_doc(&value),
-            ]);
+            ));
         }
-        if parts.is_empty() {
+        if entries.is_empty() {
             return Document::Nil;
         }
         docvec![
-            ",\n      'constant_class_methods' => ~{",
-            Document::Vec(parts),
-            "}~"
+            ",\n      'constant_class_methods' => ",
+            form::map_literal(entries)
         ]
     }
 
@@ -723,24 +713,14 @@ impl CoreErlangGenerator {
     /// Cross-file consumers read this to identify typed-no-default fields when
     /// the class's AST is not in the current compilation unit.
     pub(super) fn meta_field_has_default_map(state: &[StateDeclaration]) -> Document<'static> {
-        if state.is_empty() {
-            return Document::Str("~{}~");
-        }
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        parts.push(Document::Str("~{"));
-        for (i, s) in state.iter().enumerate() {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
+        form::map_literal(state.iter().map(|s| {
             let flag = if s.default_value.is_some() {
                 Document::Str("'true'")
             } else {
                 Document::Str("'false'")
             };
-            parts.push(docvec![leaf::atom(s.name.name.to_string()), " => ", flag,]);
-        }
-        parts.push(Document::Str("}~"));
-        Document::Vec(parts)
+            (leaf::atom(s.name.name.to_string()), flag)
+        }))
     }
 
     /// Builds the `'field_kinds'` map for `__beamtalk_meta/0` (ADR 0124 §1):
@@ -750,27 +730,13 @@ impl CoreErlangGenerator {
     /// Example: `[StateDecl{name: "proc", slot_kind: Late}]` → `~{'proc' => 'late'}~`
     /// Empty slice → `~{}~`
     pub(super) fn meta_field_kinds_map(state: &[StateDeclaration]) -> Document<'static> {
-        if state.is_empty() {
-            return Document::Str("~{}~");
-        }
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        parts.push(Document::Str("~{"));
-        for (i, s) in state.iter().enumerate() {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
+        form::map_literal(state.iter().map(|s| {
             let kind_doc: Document<'static> = match s.slot_kind {
                 SlotKind::Eager => Document::Str("'eager'"),
                 SlotKind::Late => Document::Str("'late'"),
             };
-            parts.push(docvec![
-                leaf::atom(s.name.name.to_string()),
-                " => ",
-                kind_doc,
-            ]);
-        }
-        parts.push(Document::Str("}~"));
-        Document::Vec(parts)
+            (leaf::atom(s.name.name.to_string()), kind_doc)
+        }))
     }
 
     /// Builds the `'initialize_assigns'` list for `__beamtalk_meta/0` (ADR
@@ -807,15 +773,7 @@ impl CoreErlangGenerator {
     /// Example: `[StateDecl{name: "value", type: Integer}]` → `~{'value' => 'Integer'}~`
     /// Empty slice → `~{}~`
     pub(super) fn meta_field_types_map(state: &[StateDeclaration]) -> Document<'static> {
-        if state.is_empty() {
-            return Document::Str("~{}~");
-        }
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        parts.push(Document::Str("~{"));
-        for (i, s) in state.iter().enumerate() {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
+        form::map_literal(state.iter().map(|s| {
             let type_doc = match &s.type_annotation {
                 // Go through `DeclaredType` like method signatures do, with
                 // map shapes (ADR 0147) erased to `Dictionary`: a shape lists
@@ -823,14 +781,8 @@ impl CoreErlangGenerator {
                 Some(ta) => leaf::atom(DeclaredType::from(ta).erase_shapes().to_string()),
                 None => Document::Str("'none'"),
             };
-            parts.push(docvec![
-                leaf::atom(s.name.name.to_string()),
-                " => ",
-                type_doc,
-            ]);
-        }
-        parts.push(Document::Str("}~"));
-        Document::Vec(parts)
+            (leaf::atom(s.name.name.to_string()), type_doc)
+        }))
     }
 
     pub(super) fn meta_instance_method_entries(
@@ -1178,55 +1130,43 @@ impl CoreErlangGenerator {
     ///
     /// ADR 0068: `return_type` and `param_types` can now be tagged tuples for generic types.
     pub(super) fn meta_method_info_map(methods: &[MethodInfoEntry]) -> Document<'static> {
-        if methods.is_empty() {
-            return Document::Str("~{}~");
-        }
-        let mut parts: Vec<Document<'static>> = Vec::new();
-        parts.push(Document::Str("~{"));
-        for (i, (sel, arity, return_type, param_types, is_sealed, is_internal)) in
-            methods.iter().enumerate()
-        {
-            if i > 0 {
-                parts.push(Document::Str(", "));
-            }
-            let param_types_doc = if param_types.is_empty() {
-                Document::Str("[]")
-            } else {
-                let mut pts: Vec<Document<'static>> = Vec::new();
-                pts.push(Document::Str("["));
-                for (j, pt) in param_types.iter().enumerate() {
-                    if j > 0 {
-                        pts.push(Document::Str(", "));
+        form::map_literal(methods.iter().map(
+            |(sel, arity, return_type, param_types, is_sealed, is_internal)| {
+                let param_types_doc = if param_types.is_empty() {
+                    Document::Str("[]")
+                } else {
+                    let mut pts: Vec<Document<'static>> = Vec::new();
+                    pts.push(Document::Str("["));
+                    for (j, pt) in param_types.iter().enumerate() {
+                        if j > 0 {
+                            pts.push(Document::Str(", "));
+                        }
+                        pts.push(Self::meta_type_repr_doc(pt));
                     }
-                    pts.push(Self::meta_type_repr_doc(pt));
-                }
-                pts.push(Document::Str("]"));
-                Document::Vec(pts)
-            };
-            let return_type_doc = Self::meta_type_repr_doc(return_type);
-            let is_sealed_doc: Document<'static> = Self::meta_bool(*is_sealed);
-            let visibility_doc: Document<'static> = if *is_internal {
-                Document::Str("'internal'")
-            } else {
-                Document::Str("'public'")
-            };
-            parts.push(docvec![
-                leaf::atom(sel.clone()),
-                " => ~{'arity' => ",
-                leaf::int_lit(i64::try_from(*arity).unwrap_or(0)),
-                ", 'param_types' => ",
-                param_types_doc,
-                ", 'return_type' => ",
-                return_type_doc,
-                ", 'is_sealed' => ",
-                is_sealed_doc,
-                ", 'visibility' => ",
-                visibility_doc,
-                "}~",
-            ]);
-        }
-        parts.push(Document::Str("}~"));
-        Document::Vec(parts)
+                    pts.push(Document::Str("]"));
+                    Document::Vec(pts)
+                };
+                let visibility_doc: Document<'static> = if *is_internal {
+                    Document::Str("'internal'")
+                } else {
+                    Document::Str("'public'")
+                };
+                let info = form::map_literal([
+                    (
+                        leaf::atom("arity"),
+                        leaf::int_lit(i64::try_from(*arity).unwrap_or(0)),
+                    ),
+                    (leaf::atom("param_types"), param_types_doc),
+                    (
+                        leaf::atom("return_type"),
+                        Self::meta_type_repr_doc(return_type),
+                    ),
+                    (leaf::atom("is_sealed"), Self::meta_bool(*is_sealed)),
+                    (leaf::atom("visibility"), visibility_doc),
+                ]);
+                (leaf::atom(sel.clone()), info)
+            },
+        ))
     }
 }
 

@@ -118,7 +118,7 @@ compile_expression_empty() ->
 
 compile_file_succeeds() ->
     Source =
-        <<"Actor subclass: TestCounter\n  count => self.count\n  increment => self.count := self.count + 1">>,
+        <<"Actor subclass: TestCounter\n  state: count = 0\n  count => self.count\n  increment => self.count := self.count + 1">>,
     {ok, Result} = beamtalk_compiler:compile(Source, #{}),
     ?assert(is_map(Result)),
     ?assert(is_binary(maps:get(core_erlang, Result))),

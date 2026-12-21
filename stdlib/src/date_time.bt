@@ -3,6 +3,10 @@
 
 /// DateTime — UTC or fixed-offset date and time via Erlang calendar/os modules.
 ///
+/// Resolution is one millisecond: `millisecond` is the 0-999 sub-second
+/// part. A whole-second DateTime prints exactly as before; a non-zero
+/// millisecond adds `.fff` (e.g. `2026-02-18T10:30:00.123Z`).
+///
 /// Provides class-side constructors for creating datetime values and
 /// instance methods for access, arithmetic, comparison, pattern-based
 /// formatting/parsing, and fixed UTC-offset conversion.
@@ -108,6 +112,33 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
       offsetMinutes: off :: Integer -> DateTime =>
     self delegate
 
+  /// Construct from year, month, day, hour, minute, second, millisecond
+  /// (0-999) and a fixed UTC offset in minutes.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 0 millisecond: 123 offsetMinutes: 0
+  /// // => DateTime(2026-02-18T10:30:00.123Z)
+  /// ```
+  class year: y :: Integer
+      month: m :: Integer
+      day: d :: Integer
+      hour: h :: Integer
+      minute: mi :: Integer
+      second: s :: Integer
+      millisecond: ms :: Integer
+      offsetMinutes: off :: Integer -> DateTime =>
+    self delegate
+
+  /// Construct from Unix epoch timestamp in milliseconds. Result is UTC.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// DateTime fromTimestampMillis: 1500
+  /// // => DateTime(1970-01-01T00:00:01.500Z)
+  /// ```
+  class fromTimestampMillis: ms :: Integer -> DateTime => self delegate
+
   /// Construct from Unix epoch timestamp (seconds). Result is UTC (offsetMinutes 0).
   ///
   /// ## Examples
@@ -117,7 +148,8 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// ```
   class fromTimestamp: ts :: Integer -> DateTime => self delegate
 
-  /// Parse a strict ISO 8601 string, including an optional UTC offset
+  /// Parse a strict ISO 8601 string, including an optional fractional
+  /// second (truncated to milliseconds) and an optional UTC offset
   /// suffix (`Z`, or `+hh:mm`/`-hh:mm`). Raises `#type_error` if the string
   /// doesn't match.
   ///
@@ -127,6 +159,8 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// // => DateTime(2026-02-18T10:30:00Z)
   /// DateTime fromString: "2026-07-25T14:30:00+02:00"
   /// // => DateTime(2026-07-25T14:30:00+02:00)
+  /// (DateTime fromString: "2026-02-18T10:30:00.123456Z") millisecond
+  /// // => 123
   /// ```
   class fromString: str :: String | Binary -> DateTime => self delegate
 
@@ -179,6 +213,15 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// Second component (0-59).
   second -> Integer => self delegate
 
+  /// Millisecond component (0-999); 0 for a whole-second DateTime.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (DateTime fromString: "2026-02-18T10:30:00.042Z") millisecond   // => 42
+  /// (DateTime year: 2026 month: 2 day: 18) millisecond              // => 0
+  /// ```
+  millisecond -> Integer => self delegate
+
   /// UTC offset (minutes) that the wall-clock fields are expressed in (0 for UTC).
   ///
   /// ## Examples
@@ -192,7 +235,16 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// Convert to Unix epoch timestamp (seconds) — the instant, honoring offsetMinutes.
   asTimestamp -> Integer => self delegate
 
+  /// Convert to Unix epoch timestamp in milliseconds — the instant, honoring offsetMinutes.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (DateTime fromTimestampMillis: 1500) asTimestampMillis   // => 1500
+  /// ```
+  asTimestampMillis -> Integer => self delegate
+
   /// Format as ISO 8601 string: `Z` suffix for UTC, `+hh:mm`/`-hh:mm` otherwise.
+  /// A non-zero millisecond part is printed as `.fff` after the seconds.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -257,6 +309,15 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// ```
   addSeconds: secs :: Integer -> DateTime => self delegate
 
+  /// Add milliseconds, return new DateTime.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (DateTime year: 2026 month: 1 day: 1) addMilliseconds: 1250
+  /// // => DateTime(2026-01-01T00:00:01.250Z)
+  /// ```
+  addMilliseconds: ms :: Integer -> DateTime => self delegate
+
   /// Add days, return new DateTime.
   ///
   /// ## Examples
@@ -268,8 +329,7 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
 
   /// Add a Duration, return a new DateTime.
   ///
-  /// DateTime has second resolution; any sub-second milliseconds in the
-  /// Duration are truncated toward zero.
+  /// The Duration's milliseconds are added exactly.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -278,7 +338,18 @@ sealed typed Value subclass: DateTime native: beamtalk_datetime
   /// ```
   addDuration: d :: Duration -> DateTime => self delegate
 
-  /// Difference in seconds between this and another DateTime.
+  /// Difference in milliseconds between this and another DateTime.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// a := DateTime fromTimestampMillis: 2500
+  /// b := DateTime fromTimestampMillis: 1000
+  /// a diffMilliseconds: b                          // => 1500
+  /// ```
+  diffMilliseconds: other :: DateTime -> Integer => self delegate
+
+  /// Difference in whole seconds between this and another DateTime
+  /// (sub-second remainder truncated toward zero).
   ///
   /// ## Examples
   /// ```beamtalk

@@ -124,6 +124,48 @@ init_state_test() ->
     {ok, _State} = beamtalk_workspace_meta:init(InitMeta),
     ok.
 
+%%% Project root on load-project (BT-6625)
+
+project_root_adopts_loaded_project_when_current_root_is_not_a_project_test() ->
+    stop_if_running(),
+    NotProject = filename:absname(beamtalk_test_fs:tmp_dir("bt6625_cwd")),
+    Project = filename:absname(beamtalk_test_fs:tmp_dir("bt6625_proj")),
+    ok = file:write_file(filename:join(Project, "beamtalk.toml"), <<"[package]\nname = \"p\"\n">>),
+    {ok, Pid} = beamtalk_workspace_meta:start_link(
+        (test_metadata())#{project_path => list_to_binary(NotProject)}
+    ),
+    try
+        ok = beamtalk_workspace_meta:set_project_root_if_not_project(list_to_binary(Project)),
+        {ok, #{project_path := Root}} = beamtalk_workspace_meta:get_metadata(),
+        ?assertEqual(list_to_binary(Project), Root),
+        %% A root that is a project is not replaced by a second load.
+        Other = filename:absname(beamtalk_test_fs:tmp_dir("bt6625_other")),
+        ok = file:write_file(
+            filename:join(Other, "beamtalk.toml"), <<"[package]\nname = \"o\"\n">>
+        ),
+        ok = beamtalk_workspace_meta:set_project_root_if_not_project(list_to_binary(Other)),
+        {ok, #{project_path := Root2}} = beamtalk_workspace_meta:get_metadata(),
+        ?assertEqual(list_to_binary(Project), Root2),
+        beamtalk_test_fs:rm_rf(Other)
+    after
+        gen_server:stop(Pid),
+        beamtalk_test_fs:rm_rf(NotProject),
+        beamtalk_test_fs:rm_rf(Project)
+    end.
+
+project_root_is_set_when_workspace_has_none_test() ->
+    stop_if_running(),
+    Project = filename:absname(beamtalk_test_fs:tmp_dir("bt6625_none")),
+    ok = file:write_file(filename:join(Project, "beamtalk.toml"), <<"[package]\nname = \"p\"\n">>),
+    {ok, Pid} = beamtalk_workspace_meta:start_link((test_metadata())#{project_path => undefined}),
+    try
+        ok = beamtalk_workspace_meta:set_project_root_if_not_project(list_to_binary(Project)),
+        ?assertEqual({ok, list_to_binary(Project)}, beamtalk_repl_paths:project_root())
+    after
+        gen_server:stop(Pid),
+        beamtalk_test_fs:rm_rf(Project)
+    end.
+
 %%% Activity tracking tests
 
 update_activity_updates_timestamp_test() ->

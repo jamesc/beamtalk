@@ -25,6 +25,7 @@ use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{
     CascadeMessage, ConstantValue, Expression, Identifier, Literal, MapPair, MessageSelector,
@@ -452,7 +453,7 @@ impl CoreErlangGenerator {
     /// ```
     pub(super) fn generate_map_literal(&mut self, pairs: &[MapPair]) -> Result<Document<'static>> {
         if pairs.is_empty() {
-            return Ok(Document::Str("~{}~"));
+            return Ok(form::map_literal([]));
         }
 
         // Capture all keys and values as one ordered sequence so
@@ -470,13 +471,14 @@ impl CoreErlangGenerator {
         // helper (sequencing.rs) instead of hand-rolling the same separator
         // loop `generate_list_literal`/`generate_array_literal` use.
         let mut docs_iter = docs.drain(..);
-        let mut pair_docs: Vec<Document<'static>> = Vec::with_capacity(pairs.len());
+        let mut entries: Vec<(Document<'static>, Document<'static>)> =
+            Vec::with_capacity(pairs.len());
         for _ in pairs {
             let key_doc = docs_iter.next().expect("key doc");
             let val_doc = docs_iter.next().expect("value doc");
-            pair_docs.push(docvec![key_doc, " => ", val_doc]);
+            entries.push((key_doc, val_doc));
         }
-        let literal_doc = docvec!["~{ ", Self::join_docs_with_commas(pair_docs), " }~"];
+        let literal_doc = form::map_literal(entries);
         Ok(self.close_prelude(&preamble, literal_doc, "MapLit"))
     }
 

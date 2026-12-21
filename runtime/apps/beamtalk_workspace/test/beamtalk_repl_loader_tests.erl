@@ -2309,10 +2309,10 @@ t_reload_method_definition_success(Proj) ->
     MethodInfo = #{
         class_name => <<"LoaderMethod">>,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     Result = beamtalk_repl_loader:reload_method_definition(
-        MethodInfo, [], "LoaderMethod >> doubled => self.v * 2", State1
+        MethodInfo, [], "LoaderMethod >> doubled => self v * 2", State1
     ),
     {ok, Display, EmptyBin, _Warnings, _NewState} = Result,
     ?assertEqual(<<"LoaderMethod>>doubled">>, Display),
@@ -2424,11 +2424,11 @@ t_kill_job_before_load_discards(Proj) ->
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     kill_at(before_load, job, NameBin, NameAtom, fun() ->
         beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
         )
     end),
     ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
@@ -2438,7 +2438,7 @@ t_kill_job_before_load_discards(Proj) ->
     ?assertEqual([], beamtalk_workspace_install_journal:entries()),
     %% The class still takes the next edit.
     {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
-        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+        NameBin, <<"tripled">>, <<"tripled => self v * 3">>, durable, <<"test">>, human, [], State1
     ),
     ?assert(
         beamtalk_object_class:has_method_local(
@@ -2654,11 +2654,11 @@ kill_mid_install(Proj, Point, Victim) ->
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     kill_at(Point, Victim, NameBin, NameAtom, fun() ->
         beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+            MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
         )
     end),
     ClassPid = beamtalk_class_registry:whereis_class(NameAtom),
@@ -2672,7 +2672,7 @@ kill_mid_install(Proj, Point, Victim) ->
     %% The next save of another method merges into the stored source and keeps
     %% the method the killed caller installed.
     {ok, _, _, _, _} = beamtalk_repl_loader_methods:install_method(
-        NameBin, <<"tripled">>, <<"tripled => self.v * 3">>, durable, <<"test">>, human, [], State1
+        NameBin, <<"tripled">>, <<"tripled => self v * 3">>, durable, <<"test">>, human, [], State1
     ),
     ClassPid2 = beamtalk_class_registry:whereis_class(NameAtom),
     ?assert(beamtalk_object_class:has_method_local(ClassPid2, tripled)),
@@ -2871,7 +2871,7 @@ interrupt_install(Proj, Point) ->
     MethodInfo = #{
         class_name => NameBin,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.v * 2">>
+        method_source => <<"doubled => self v * 2">>
     },
     Test = self(),
     Armed = atomics:new(1, []),
@@ -2913,7 +2913,7 @@ interrupt_install(Proj, Point) ->
         end,
         Worker = spawn(fun() ->
             _ = beamtalk_repl_loader:reload_method_definition(
-                MethodInfo, [], Name ++ " >> doubled => self.v * 2", State1
+                MethodInfo, [], Name ++ " >> doubled => self v * 2", State1
             ),
             receive
                 done -> ok
@@ -3056,10 +3056,10 @@ t_reload_method_definition_caller_author(Proj) ->
             #{
                 class_name => NameBin,
                 selector => Selector,
-                method_source => <<Selector/binary, " => self.v * 2">>
+                method_source => <<Selector/binary, " => self v * 2">>
             },
             [],
-            Name ++ " >> " ++ binary_to_list(Selector) ++ " => self.v * 2",
+            Name ++ " >> " ++ binary_to_list(Selector) ++ " => self v * 2",
             State
         )
     end,
@@ -3742,7 +3742,7 @@ t_reload_method_definition_existing(_Proj) ->
     Path = write_bt(
         Proj,
         "LoaderExisting.bt",
-        <<"Object subclass: LoaderExisting\n  value => 1\n  doubled => self.value * 2\n">>
+        <<"Object subclass: LoaderExisting\n  value => 1\n  doubled => self value * 2\n">>
     ),
     State0 = beamtalk_repl_state:new(),
     {ok, _, State1} = beamtalk_repl_loader:handle_load(
@@ -3751,10 +3751,10 @@ t_reload_method_definition_existing(_Proj) ->
     MethodInfo = #{
         class_name => <<"LoaderExisting">>,
         selector => <<"doubled">>,
-        method_source => <<"doubled => self.value * 3">>
+        method_source => <<"doubled => self value * 3">>
     },
     Result = beamtalk_repl_loader:reload_method_definition(
-        MethodInfo, [], "LoaderExisting >> doubled => self.value * 3", State1
+        MethodInfo, [], "LoaderExisting >> doubled => self value * 3", State1
     ),
     ?assertMatch({ok, <<"LoaderExisting>>doubled">>, <<>>, _, _}, Result).
 
@@ -3773,10 +3773,10 @@ t_reload_method_definition_autoflush(Proj) ->
         MethodInfo = #{
             class_name => <<"LoaderFlush">>,
             selector => <<"tripled">>,
-            method_source => <<"tripled => self.value * 3">>
+            method_source => <<"tripled => self value * 3">>
         },
         Result = beamtalk_repl_loader:reload_method_definition(
-            MethodInfo, [], "LoaderFlush >> tripled => self.value * 3", State1
+            MethodInfo, [], "LoaderFlush >> tripled => self value * 3", State1
         ),
         ?assertMatch({ok, <<"LoaderFlush>>tripled">>, <<>>, _, _}, Result)
     after
