@@ -167,6 +167,8 @@ write(Device, Data, Selector) ->
     %% `exit`-class exception (a graceful/`noproc` shutdown mid-write) is likewise
     %% the closed/absent-device case and drops (symmetric with read/2).
     try
+        %% Text is Unicode chardata; the node boots with a UTF-8 `standard_io`
+        %% (`-kernel standard_io_encoding unicode`, set by every launcher, BT-6585).
         io:put_chars(Device, Data),
         nil
     catch
