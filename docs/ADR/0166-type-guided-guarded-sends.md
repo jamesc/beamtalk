@@ -1,13 +1,13 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Decision 1 (guarded element sends) is already implemented and pinned by codegen tests (BT-6613, `typed_element_sends.rs`); the rest is not implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
 ### The problem
 
-Six of the ten Benchmarks Game ports (`examples/benchmarks-game`, BT-6575) run 10–21x slower than the Game's Erlang programs (the README's table, built with the dev profile; BT-6601 moves `bench.py` to `--optimize`). Profiling them with `tprof` found three dispatch costs in the hot loops (BT-6582):
+Six of the ten Benchmarks Game ports ([`benchmarks-game`](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game), BT-6575) run 10–21x slower than the Game's Erlang programs (the README's table, built with the dev profile; BT-6601 moves `bench.py` to `--optimize`). Profiling them with `tprof` found three dispatch costs in the hot loops (BT-6582):
 
 1. **Class-side self-sends check the shadow flags on every call.** In binary-trees, `self bottomUp: depth - 1` and `self check: x` (6.4 million calls) spend about 45% of the run in `beamtalk_class_dispatch:class_self_direct_ok/4`, `beamtalk_class_shadow_flags:shadow_free/2`, `direct_call_ok/2`, `body_route/2` and `persistent_term:get/2`. Spectral-norm and mandelbrot show the same shape.
 2. **Sends on untyped receivers go through the dynamic path.** `Tuple at:`, `List first`/`rest` and `Dictionary at:put:` on a block parameter or an `at:` result go through `beamtalk_message_dispatch:send/3` → `beamtalk_primitive:send/3` → `<class>:dispatch/3` (fasta, k-nucleotide, fannkuch-redux).
@@ -308,7 +308,7 @@ The only measurable gain is the third row, and it is exactly R2 (Decision 5). R2
 Each implementation issue reports, on its PR, the same numbers before and after:
 
 1. **Micro:** `just bench-dispatch time 9` rows p1–p6, c1–c3, and a new row **x1** (a class-side self-send in an open class), added to `benchmarks/dispatch-overhead` with Decision 4.
-2. **Benchmarks Game:** `examples/benchmarks-game` `just bench` for n-body, fasta, k-nucleotide, binary-trees and spectral-norm, plus mandelbrot for Decision 4. Built with `--optimize` (required: the dev profile compiles with `no_ssa_opt`, BT-6099, BT-6601), and timed in-process as well, since VM start-up (0.9 s) is a large share of the smaller inputs.
+2. **Benchmarks Game:** [`benchmarks-game`](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game) `just bench` for n-body, fasta, k-nucleotide, binary-trees and spectral-norm, plus mandelbrot for Decision 4. Built with `--optimize` (required: the dev profile compiles with `no_ssa_opt`, BT-6099, BT-6601), and timed in-process as well, since VM start-up (0.9 s) is a large share of the smaller inputs.
 3. **Coverage:** the dynamic-site report's count per reason for the ports and for Buccaneer, before and after.
 4. **Buccaneer:** `bench/run.sh bench_profile --impl buccaneer --row get_c10|h2_get_10x10 --type call_count` (as in `profile-real-workloads.md`), and request latency from `bench/run.sh` on the same machine before and after Decision 4. This needs Buccaneer's bench client and a second VM; it was not run for this ADR.
 
@@ -447,4 +447,4 @@ The PR that turns the lint on also clears every finding it raises in `stdlib/src
 - Related issues: BT-6582 (this decision), BT-6575 (the Benchmarks Game ports), BT-5268 (read-free class sends, parked), BT-3690 (class self-send cost, closed), BT-6570 (super sends), BT-4069, BT-4291, BT-4292, BT-4294, BT-4486, BT-4595 (guarded typed sends), BT-4442 (static call keys), BT-3700 (derived shadow flag), BT-6239 (Erlang install API removed)
 - Related ADRs: [ADR 0025](0025-gradual-typing-and-protocols.md) (2026-10-29 amendment: the guard is the contract), [ADR 0084](0084-class-side-runtime-method-fun-dispatch.md) (runtime class-method funs), [ADR 0125](0125-otp-releases-and-upgrade-compatibility.md) (no compiler in releases), [ADR 0142](0142-class-process-owns-only-class-state.md) (static class sends), [ADR 0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) (live edits), [ADR 0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) (model tests)
 - Evidence: [ADR 0166 Evidence](0166-guarded-sends-evidence.md)
-- Documentation: `benchmarks/dispatch-overhead/README.md`, `benchmarks/vs-elixir/results/profile-real-workloads.md`, `examples/benchmarks-game/README.md`
+- Documentation: `benchmarks/dispatch-overhead/README.md`, `benchmarks/vs-elixir/results/profile-real-workloads.md`, [`benchmarks-game/README.md`](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game/README.md)
