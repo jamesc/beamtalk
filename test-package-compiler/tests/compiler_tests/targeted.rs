@@ -2025,6 +2025,8 @@ fn user_exports(core: &Core) -> Vec<String> {
                     "'__beamtalk_meta'",
                     "'module_info'",
                     "'__is_slot'",
+                    // ADR 0166 §6a: every class module has it.
+                    "'$handle_undefined_function'",
                 ]
                 .iter()
                 .any(|b| e.starts_with(b))
