@@ -370,17 +370,17 @@ fn compile_expression_request(
     }
 
     // Generate Core Erlang for all expressions (multi-statement support)
-    // BT-6640: from the analysed (prepared) tree, which carries the marks
-    // semantic analysis made on sends of a Block-intrinsic selector to a
-    // receiver that can never be a Block; the written tree has none, so the
-    // REPL would lower the intrinsic where a compiled file calls the user's
-    // method.
-    let expressions: Vec<_> = analysis
-        .module
+    let mut expressions: Vec<_> = module
         .expressions
         .iter()
         .map(|s| s.expression.clone())
         .collect();
+    // BT-6640: carry over the marks semantic analysis made on sends of a
+    // Block-intrinsic selector to a receiver that can never be a Block;
+    // otherwise the REPL would lower the intrinsic where a compiled file calls
+    // the user's method. The statements stay as written, so the record of
+    // removed operand parentheses is still built from them.
+    beamtalk_core::semantic_analysis::copy_ordinary_send_marks(&analysis.module, &mut expressions);
     // What the workspace needs about each top-level statement, in order, the
     // same for both modes: the variable it assigns (BT-4911; announced as
     // `BindingChanged`, BT-5833) and the static class of its value (for

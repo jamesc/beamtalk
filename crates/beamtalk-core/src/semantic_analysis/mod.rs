@@ -45,6 +45,7 @@ pub mod name_resolver;
 mod namespace_collision;
 pub mod number_coercion;
 pub(crate) mod ordinary_block_sends;
+pub use ordinary_block_sends::copy_marks_to as copy_ordinary_send_marks;
 pub mod package_context;
 pub(crate) mod pattern_bindings;
 pub mod primitive_validator;

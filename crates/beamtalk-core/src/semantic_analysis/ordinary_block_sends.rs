@@ -55,6 +55,40 @@ pub(crate) fn mark_ordinary_block_sends(
     });
 }
 
+/// Copies the marks [`mark_ordinary_block_sends`] made on `analysed`'s
+/// top-level expressions onto `expressions`, the same statements as written,
+/// matching sends by span.
+///
+/// For the REPL, which compiles the written statements (so the record of
+/// removed operand parentheses it builds, and the method source it reflects,
+/// stay as written) yet must lower a send the way a compiled file does.
+pub fn copy_marks_to(analysed: &Module, expressions: &mut [Expression]) {
+    let mut marked = std::collections::HashSet::new();
+    for stmt in &analysed.expressions {
+        crate::ast_walker::walk_expression(&stmt.expression, &mut |e| {
+            if let Expression::MessageSend { selector, span, .. } = e
+                && selector.is_ordinary_send()
+            {
+                marked.insert(*span);
+            }
+        });
+    }
+    if marked.is_empty() {
+        return;
+    }
+    for expression in expressions {
+        walk_expression_mut(expression, &mut |e| {
+            if let Expression::MessageSend { selector, span, .. } = e
+                && marked.contains(span)
+                && let MessageSelector::Keyword(parts) = selector
+                && let Some(first) = parts.first_mut()
+            {
+                first.receiver_not_block = true;
+            }
+        });
+    }
+}
+
 fn is_block_intrinsic_selector(selector: &MessageSelector) -> bool {
     matches!(
         selector.well_known(),
@@ -175,6 +209,31 @@ mod tests {
         // BT-6664: untyped receivers keep the intrinsic.
         let src = format!("{REG}  probe: r =>\n    r ensure: [1]\n");
         assert_eq!(flags(&src, "ensure:"), [false]);
+    }
+
+    #[test]
+    fn copy_marks_to_marks_the_written_statements_by_span() {
+        let src = format!("{REG}\nr := Reg spawn\nr ensure: [1]\n");
+        let written = parse_ok(&src);
+        let analysed = analyse_full(&written, AnalysisContext::default());
+        let mut target: Vec<Expression> = written
+            .expressions
+            .iter()
+            .map(|s| s.expression.clone())
+            .collect();
+        assert!(
+            !is_marked(target.last().expect("a statement")),
+            "the written tree is unmarked"
+        );
+        super::copy_marks_to(&analysed.module, &mut target);
+        assert!(is_marked(target.last().expect("a statement")));
+    }
+
+    fn is_marked(expr: &Expression) -> bool {
+        matches!(
+            expr,
+            Expression::MessageSend { selector, .. } if selector.is_ordinary_send()
+        )
     }
 
     #[test]
