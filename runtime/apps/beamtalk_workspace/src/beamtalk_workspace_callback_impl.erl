@@ -35,7 +35,7 @@ removal) forward there.
     emit_remove_class_change_entry/4,
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
-    with_free_class_edit_lock/2,
+    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -180,10 +180,18 @@ with_class_edit_lock(ClassName, Fun) ->
 %% try again"), removed from the queue in the same step (BT-5844). It is excluded
 %% from a rename or removal of its class or superclass because both are edits of
 %% the same single writer (BT-5850); sibling registrations under one superclass
-%% simply queue behind each other (BT-5858).
--spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
-with_free_class_edit_lock(ClassNames, Fun) ->
-    Edit = #{keys => ClassNames, wait => {deadline, registration_deadline()}},
+%% simply queue behind each other (BT-5858). The deadline counts from `StartedAt`,
+%% when the registration began, so the time it already spent waiting for a rename
+%% of its superclass (BT-6558) comes off it; with none left it does not queue.
+-spec with_free_class_edit_lock([atom()], fun(() -> T), integer()) -> T.
+with_free_class_edit_lock(ClassNames, Fun, StartedAt) ->
+    Left = registration_deadline() - (erlang:monotonic_time(millisecond) - StartedAt),
+    Wait =
+        case Left > 0 of
+            true -> {deadline, Left};
+            false -> no_wait
+        end,
+    Edit = #{keys => ClassNames, wait => Wait},
     case beamtalk_workspace_edit_executor:run(Edit, Fun) of
         {ok, Result} -> Result;
         {error, Refusal} -> beamtalk_error:raise(Refusal)

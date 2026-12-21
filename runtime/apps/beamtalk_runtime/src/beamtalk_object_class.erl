@@ -431,8 +431,12 @@ All of it is done inside the class's own `{rename_class, _}` handler, so by the 
   (`beamtalk_class_metadata:reparent/3`), and the subclass's process is told by a cast
   so its own later publishes keep `NewName`. The rows are re-pointed before `OldName`'s
   row is dropped, so a walk up from a subclass finds a row at one name or the other.
-  A subclass defined while the rename runs is re-pointed by a second pass after the
-  drop; one defined after the drop names `OldName`, as a define after the rename would.
+  A ClassBuilder define of a subclass whose superclass is named `OldName` waits for the
+  rename and then names `NewName` (BT-6558, `beamtalk_class_builder:register/1`). A
+  subclass whose row landed inside the rename by another path (one that resolved its
+  superclass before the rename marked the class) is re-pointed by a second pass after
+  the drop. Such a row that lands after the second pass still names `OldName`: its
+  define read the superclass before the rename began, and its publish carries that read.
   A walk that read `OldName` from a subclass just before and looks it up just after
   the drop follows the rename record (`beamtalk_behaviour_intrinsics:walk_step/5`).
 
@@ -1399,10 +1403,10 @@ call_rename_class(
             %% BT-4808: only this class's own row and dependents; a class that
             %% registered `OldName` since the unregister keeps its own.
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),
-            %% A subclass defined meanwhile (a define of it does not wait for the rename) is
-            %% re-pointed too: one whose row landed before the drop above is found now; one
-            %% defined after it names a superclass no class holds, as a define after the
-            %% rename would.
+            %% A subclass whose row landed meanwhile is re-pointed too: one whose define
+            %% resolved its superclass before this rename's mark (a ClassBuilder define
+            %% that sees the mark waits for the rename, BT-6558) and landed before the
+            %% drop above is found now.
             ok = reparent_subclasses(
                 beamtalk_class_metadata:match_subclasses(OldName) -- Subclasses, OldName, NewName
             ),

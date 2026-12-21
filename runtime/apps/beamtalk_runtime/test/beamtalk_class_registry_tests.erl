@@ -3336,9 +3336,11 @@ bt6544_class(Name, Super, Methods) ->
     ok = beamtalk_class_monitor:unwatch(Name),
     Pid.
 
-%% BT-6544 (review on #6808): a subclass of `Old` defined while the rename is moving the class
-%% (after the rename read `Old`'s subclasses, before it dropped `Old`'s row) is re-pointed too.
-%% The define is made while the renaming class is parked at `publish_class`.
+%% BT-6544 (review on #6808): a subclass of `Old` whose row lands while the rename is moving
+%% the class (after the rename read `Old`'s subclasses, before it dropped `Old`'s row) is
+%% re-pointed too. The row is published while the renaming class is parked at `publish_class`,
+%% by a start that names its superclass directly (`start_or_update/2`): a ClassBuilder define
+%% would wait for the rename instead (BT-6558, below).
 bt6544_subclass_defined_inside_the_rename_is_reparented_test() ->
     Old = 'BT6544InsideOld',
     New = 'BT6544InsideNew',
@@ -3366,7 +3368,10 @@ bt6544_subclass_defined_inside_the_rename_is_reparented_test() ->
                     ?awaitMessage({bt6544_parked, P}),
                     P
                 end,
-            Defined = bt6544_class(Sub, Old, #{}),
+            {ok, Defined} = beamtalk_class_builder:start_or_update(Sub, #{
+                superclass => Old, instance_methods => #{}, class_methods => #{}
+            }),
+            ok = beamtalk_class_monitor:unwatch(Sub),
             Parked ! bt6544_go,
             ?awaitMessage({bt6544_renamed, Result}),
             ?assertEqual({ok, Pid}, Result),
@@ -3384,3 +3389,81 @@ bt6544_subclass_defined_inside_the_rename_is_reparented_test() ->
     after
         lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Pid])
     end.
+
+%% BT-6558: a ClassBuilder define whose `superclassRef:` names a class being renamed waits for
+%% the rename, then names the renamed class. The rename is parked after its second re-point
+%% pass (at the class monitor's `unwatch/1` of the old name), and `Sub` is defined meanwhile.
+%% Before the fix the define did not wait: `Sub`'s row landed after both passes naming `Old`,
+%% and the unrelated `Old` defined next became its superclass.
+bt6558_subclass_define_waits_for_superclass_rename_test() ->
+    Old = 'BT6558Old',
+    New = 'BT6558New',
+    Sub = 'BT6558Sub',
+    Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
+    Test = self(),
+    ok = meck:new(beamtalk_class_monitor, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_monitor, unwatch, fun(Name) ->
+        case Name =:= Old andalso self() =:= Pid of
+            true ->
+                Test ! {bt6558_parked, self()},
+                ?awaitMessage(bt6558_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Name])
+    end),
+    SubPid =
+        try
+            _Renamer = spawn_link(fun() ->
+                Test ! {bt6558_renamed, beamtalk_object_class:rename(Old, New)}
+            end),
+            Parked =
+                begin
+                    ?awaitMessage({bt6558_parked, P}),
+                    P
+                end,
+            Definer = spawn_link(fun() ->
+                Test !
+                    {bt6558_defined,
+                        beamtalk_class_builder:register(#{
+                            className => Sub,
+                            superclassRef => Old,
+                            fieldSpecs => #{},
+                            methodSpecs => #{}
+                        })}
+            end),
+            %% The define is waiting for the rename (it registered with the rename's waiters),
+            %% or, before the fix, it has already answered.
+            beamtalk_test_wait:until(fun() ->
+                not is_process_alive(Definer) orelse bt6558_waits_for_rename(Old, Definer)
+            end),
+            Parked ! bt6558_go,
+            ?awaitMessage({bt6558_renamed, Renamed}),
+            ?assertEqual({ok, Pid}, Renamed),
+            ?awaitMessage({bt6558_defined, Defined}),
+            {ok, Defined1} = Defined,
+            Defined1
+        after
+            meck:unload(beamtalk_class_monitor)
+        end,
+    ok = beamtalk_class_monitor:unwatch(Sub),
+    %% An unrelated class takes the old name after the rename.
+    Unrelated = bt6544_class(Old, 'Object', #{}),
+    try
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
+        ?assertEqual(New, beamtalk_object_class:superclass(SubPid)),
+        ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
+        ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
+        %% `ping` is defined only on the renamed class.
+        ?assertMatch({reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6558_self, #{}, Sub))
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Unrelated, Pid])
+    end.
+
+%% Whether `Waiter` waits for a rename of `Name` (`beamtalk_class_removal:await_mark/3`).
+bt6558_waits_for_rename(Name, Waiter) ->
+    %% White-box: the rename's waiters table is the only sign a define is parked in its wait.
+    ets:whereis(beamtalk_class_removal_waiters) =/= undefined andalso
+        lists:keymember(
+            Waiter, 2, ets:lookup(beamtalk_class_removal_waiters, {rename, Name})
+        ).
