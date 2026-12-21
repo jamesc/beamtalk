@@ -304,3 +304,31 @@ fn project_alias_declarations_lists_parameters_recursion_and_doc() {
     assert_eq!(map_get(row("Tree"), "recursive"), Some(&atom("true")));
     assert!(map_get(row("Tree"), "doc").is_none());
 }
+
+/// BT-6625: the REPL turn reply says whether the alias is recursive, so the
+/// session can show the marker `:help` and LiveView show for project aliases.
+#[test]
+fn type_alias_declaration_reports_recursion() {
+    let flag = |source: &str| {
+        let response = handle_compile_expression(&compile_expression_request(source));
+        assert_eq!(
+            response_status(&response).as_deref(),
+            Some("ok"),
+            "resp: {response:?}"
+        );
+        let Term::Map(m) = &response else {
+            panic!("expected a map response, got: {response:?}");
+        };
+        map_get(m, "recursive").cloned()
+    };
+    assert_eq!(
+        flag("type Tree = Integer | Array(Tree)"),
+        Some(atom("true")),
+        "a self-referencing alias is recursive"
+    );
+    assert_eq!(
+        flag("type Plain = Integer | String"),
+        Some(atom("false")),
+        "a non-recursive alias says so"
+    );
+}
