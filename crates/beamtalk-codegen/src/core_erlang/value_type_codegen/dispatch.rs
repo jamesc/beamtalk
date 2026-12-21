@@ -177,7 +177,8 @@ impl CoreErlangGenerator {
             ])
         };
 
-        let (reflection_head, reflection_perform) = Self::split_value_reflection_arms(&mod_name);
+        let (reflection_head, reflection_perform) =
+            Self::split_value_reflection_arms(&class_name, &mod_name);
 
         let doc = docvec![
             "'dispatch'/3 = fun (Selector, Args, Self) ->\n",
@@ -246,9 +247,10 @@ impl CoreErlangGenerator {
     /// reflection arms the primitive dispatch puts between them: `class` and
     /// `respondsTo:`, then `perform:` and `perform:withArguments:`.
     fn split_value_reflection_arms(
+        class_name: &str,
         mod_name: &str,
     ) -> (Vec<Document<'static>>, Vec<Document<'static>>) {
-        let mut arms = dispatch_spec::value_core_reflection_arms(mod_name);
+        let mut arms = dispatch_spec::value_core_reflection_arms(class_name, mod_name);
         let split = arms
             .iter()
             .position(|(selector, _)| *selector == "perform:")
@@ -688,15 +690,7 @@ impl CoreErlangGenerator {
 
         let arms = vec![
             // --- class ---
-            // BT-6588: a class object, as `x class` answers, not the bare name atom.
-            arm(
-                "class",
-                reply(form::call(
-                    "beamtalk_primitive",
-                    "class_of_object",
-                    [var("State")],
-                )),
-            ),
+            arm("class", reply(state_class())),
             // --- respondsTo: ---
             arm(
                 "respondsTo:",
@@ -1143,7 +1137,7 @@ impl CoreErlangGenerator {
             "    case Selector of\n",
             // class, respondsTo:, perform:, perform:withArguments:
             Document::Vec(
-                dispatch_spec::value_core_reflection_arms(&mod_name)
+                dispatch_spec::value_core_reflection_arms(&class_name, &mod_name)
                     .into_iter()
                     .map(|(_, arm)| arm)
                     .collect()
@@ -1199,7 +1193,7 @@ mod reflection_tests {
 
     #[test]
     fn value_core_reflection_selectors_are_the_emitted_arm_heads() {
-        let arms = dispatch_spec::value_core_reflection_arms("bt@cls");
+        let arms = dispatch_spec::value_core_reflection_arms("Cls", "bt@cls");
         for (selector, arm) in &arms {
             let text = arm.to_pretty_string();
             assert!(
