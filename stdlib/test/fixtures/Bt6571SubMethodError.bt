@@ -5,4 +5,5 @@
 // adds one, used by bt6571error_subclass_methods_test.bt.
 
 Bt6571MethodError subclass: Bt6571SubMethodError
+
   own => #sub

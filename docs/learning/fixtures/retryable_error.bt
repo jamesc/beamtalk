@@ -5,5 +5,7 @@
 // docs/learning/12-error-handling.md
 
 Error subclass: RetryableError
+
   retryAfter => 5
+
   message => "retryable: " ++ super message

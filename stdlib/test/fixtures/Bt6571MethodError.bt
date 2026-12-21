@@ -5,6 +5,7 @@
 // Exception methods, used by bt6571error_subclass_methods_test.bt.
 
 Error subclass: Bt6571MethodError
+
   extra => 42
 
   doubled: n => n * 2

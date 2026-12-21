@@ -8,23 +8,33 @@
 TestCase subclass: Bt6571ErrorSubclassMethodsTest
 
   testCaughtExceptionAnswersItsClass =>
-    self assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e class])
+    self
+      assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e class])
       equals: Bt6571MethodError
 
   testCaughtExceptionRespondsToOwnMethod =>
-    self assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e respondsTo: #extra])
+    self assert: ([Bt6571MethodError signal: "x"]
+      on: Bt6571MethodError
+      do: [:e | e respondsTo: #extra]
+    )
 
   testOwnUnaryMethod =>
-    self assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e extra]) equals: 42
+    self
+      assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e extra])
+      equals: 42
 
   testOwnKeywordMethod =>
-    self assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e doubled: 21]) equals: 42
+    self
+      assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e doubled: 21])
+      equals: 42
 
   testOwnMethodAfterBareSignal =>
     self assert: ([Bt6571MethodError signal] on: Bt6571MethodError do: [:e | e extra]) equals: 42
 
   testOwnMethodAfterSignalReason =>
-    self assert: ([Bt6571MethodError signal: "x" reason: #r] on: Bt6571MethodError do: [:e | e extra]) equals: 42
+    self
+      assert: ([Bt6571MethodError signal: "x" reason: #r] on: Bt6571MethodError do: [:e | e extra])
+      equals: 42
 
   testOwnMethodWhenCaughtAsException =>
     // `e` is typed as the `on:` class; the send is resolved at run time.
@@ -32,38 +42,57 @@ TestCase subclass: Bt6571ErrorSubclassMethodsTest
     self assert: ([Bt6571MethodError signal: "x"] on: Exception do: [:e | e extra]) equals: 42
 
   testOwnMethodThroughEnsure =>
-    self assert: ([[Bt6571MethodError signal: "x"] ensure: [nil]] on: Bt6571MethodError do: [:e | e extra])
+    self
+      assert: ([[Bt6571MethodError signal: "x"] ensure: [nil]]
+        on: Bt6571MethodError
+        do: [:e | e extra]
+      )
       equals: 42
 
   testOwnMethodAfterPass =>
-    self assert: ([[Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e pass]]
-        on: Bt6571MethodError do: [:e | e extra])
+    self
+      assert: ([[Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e pass]]
+        on: Bt6571MethodError
+        do: [:e | e extra]
+      )
       equals: 42
 
   testOwnMethodAfterResignal =>
-    self assert: ([[Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e signal: "y"]]
-        on: Bt6571MethodError do: [:e | e extra])
+    self
+      assert: ([[Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e signal: "y"]]
+        on: Bt6571MethodError
+        do: [:e | e extra]
+      )
       equals: 42
 
   testOwnMethodByPerform =>
-    self assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e perform: #extra]) equals: 42
+    self
+      assert: ([Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e perform: #extra])
+      equals: 42
 
   testOverrideOfMessageIsUsed =>
-    self assert: ([Bt6571MethodError signal: "boom"] on: Bt6571MethodError do: [:e | e message])
+    self
+      assert: ([Bt6571MethodError signal: "boom"] on: Bt6571MethodError do: [:e | e message])
       equals: "overridden: boom"
 
   testOverrideOfPrintStringIsUsed =>
-    self assert: ([Bt6571MethodError signal: "boom"] on: Bt6571MethodError do: [:e | e printString])
+    self
+      assert: ([Bt6571MethodError signal: "boom"] on: Bt6571MethodError do: [:e | e printString])
       equals: "a Bt6571MethodError"
 
   testInheritedExceptionMethodsStillWork =>
-    self assert: ([Bt6571MethodError signal: "boom"] on: Bt6571MethodError do: [:e | e kind]) equals: #signal
+    self
+      assert: ([Bt6571MethodError signal: "boom"] on: Bt6571MethodError do: [:e | e kind])
+      equals: #signal
 
   testSubclassInheritsUserMethod =>
-    self assert: ([Bt6571SubMethodError signal: "x"] on: Bt6571MethodError do: [:e | e extra]) equals: 42
+    self
+      assert: ([Bt6571SubMethodError signal: "x"] on: Bt6571MethodError do: [:e | e extra])
+      equals: 42
 
   testSubclassInheritsUserOverride =>
-    self assert: ([Bt6571SubMethodError signal: "boom"] on: Bt6571MethodError do: [:e | e message])
+    self
+      assert: ([Bt6571SubMethodError signal: "boom"] on: Bt6571MethodError do: [:e | e message])
       equals: "overridden: boom"
 
   testSubclassOwnMethod =>
@@ -72,10 +101,13 @@ TestCase subclass: Bt6571ErrorSubclassMethodsTest
     self assert: ([Bt6571SubMethodError signal: "x"] on: Error do: [:e | e own]) equals: #sub
 
   testSubclassAnswersItsClass =>
-    self assert: ([Bt6571SubMethodError signal: "x"] on: Error do: [:e | e class]) equals: Bt6571SubMethodError
+    self
+      assert: ([Bt6571SubMethodError signal: "x"] on: Error do: [:e | e class])
+      equals: Bt6571SubMethodError
 
   testUnknownSelectorStillDoesNotUnderstand =>
     @expect dnu
     result := [[Bt6571MethodError signal: "x"] on: Bt6571MethodError do: [:e | e noSuchThing]]
-      on: Exception do: [:e | e kind]
+      on: Exception
+      do: [:e | e kind]
     self assert: result equals: #does_not_understand
