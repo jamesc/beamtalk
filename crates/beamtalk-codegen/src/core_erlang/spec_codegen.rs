@@ -191,9 +191,68 @@ fn annotation_spec(
 /// `RestartStrategy` → `restart_strategy`) so the emitted `-type` reads as
 /// idiomatic Erlang, matching the ADR 0108 goal of a more idiomatic FFI
 /// boundary for Erlang/Elixir consumers.
+///
+/// A name that `erl_lint` treats as a built-in type (`Timeout` → `timeout()`)
+/// cannot be redefined, so it gets a `bt__` prefix (`bt__timeout`). Only
+/// clashing names are mangled; every other alias keeps its plain `snake_case`
+/// name. Both the definition and every reference go through this function,
+/// so they always agree.
 fn alias_erlang_type_name(alias_name: &str) -> String {
-    to_module_name(alias_name)
+    let name = to_module_name(alias_name);
+    if ERLANG_BUILTIN_TYPE_NAMES.contains(&name.as_str()) {
+        format!("bt__{name}")
+    } else {
+        name
+    }
 }
+
+/// Names (any arity) of Erlang's built-in types, which `-type` may not
+/// redefine (`erl_internal:is_type/2` plus the type-system keywords).
+const ERLANG_BUILTIN_TYPE_NAMES: &[&str] = &[
+    "any",
+    "arity",
+    "atom",
+    "binary",
+    "bitstring",
+    "bool",
+    "boolean",
+    "byte",
+    "char",
+    "dynamic",
+    "float",
+    "fun",
+    "function",
+    "identifier",
+    "integer",
+    "iodata",
+    "iolist",
+    "list",
+    "map",
+    "maybe_improper_list",
+    "mfa",
+    "module",
+    "neg_integer",
+    "nil",
+    "no_return",
+    "node",
+    "non_neg_integer",
+    "none",
+    "nonempty_binary",
+    "nonempty_bitstring",
+    "nonempty_improper_list",
+    "nonempty_list",
+    "nonempty_maybe_improper_list",
+    "nonempty_string",
+    "number",
+    "pid",
+    "port",
+    "pos_integer",
+    "reference",
+    "string",
+    "term",
+    "timeout",
+    "tuple",
+];
 
 /// Builds a `user_type` reference to a named alias `-type` (e.g.
 /// `{'user_type', 0, 'restart_strategy', []}`), for use at annotation sites
@@ -1639,7 +1698,7 @@ mod tests {
         let result = render(&type_annotation_to_spec(&ann, Some(&registry), None));
         assert_eq!(
             result,
-            "{'type', 0, 'union', [{'user_type', 0, 'timeout', []}, {'atom', 0, 'nil'}]}"
+            "{'type', 0, 'union', [{'user_type', 0, 'bt__timeout', []}, {'atom', 0, 'nil'}]}"
         );
     }
 
@@ -2366,6 +2425,123 @@ mod tests {
 
     const JSON_VALUE: &str = "type JsonValue = Nil | Boolean | Integer | Float | String \
                               | List(JsonValue) | Dictionary(String, JsonValue)";
+
+    /// An alias whose `snake_case` name is an Erlang built-in type is
+    /// mangled (`bt__` prefix) in its definition and every reference, and
+    /// `erl_lint` accepts the result; non-clashing names are unchanged.
+    #[test]
+    fn builtin_clashing_alias_names_are_mangled() {
+        use beamtalk_core::test_helpers::test_support::erlang_available;
+        assert_eq!(alias_erlang_type_name("Timeout"), "bt__timeout");
+        assert_eq!(alias_erlang_type_name("Node"), "bt__node");
+        assert_eq!(alias_erlang_type_name("Iodata"), "bt__iodata");
+        assert_eq!(
+            alias_erlang_type_name("RestartStrategy"),
+            "restart_strategy"
+        );
+        let terms = alias_type_terms(
+            &[
+                "type Timeout = Integer | Symbol",
+                "type Wait = Timeout | Nil",
+            ],
+            &["Wait"],
+        );
+        assert!(terms[0].starts_with("{'bt__timeout', "), "{terms:?}");
+        assert!(
+            terms[1].contains("{'user_type', 0, 'bt__timeout', []}"),
+            "{terms:?}"
+        );
+        assert!(terms[1].starts_with("{'wait', "), "{terms:?}");
+        if erlang_available() {
+            assert!(lint_accepts_types(&terms));
+        }
+    }
+
+    /// Conformance with OTP: every name in `ERLANG_BUILTIN_TYPE_NAMES` is a
+    /// built-in to `erl_internal:is_type/2` (no bogus entries), and every
+    /// built-in type OTP documents is in the list.
+    #[test]
+    fn builtin_type_names_conform_to_erl_internal() {
+        use beamtalk_core::test_helpers::test_support::erlang_available;
+        if !erlang_available() {
+            return;
+        }
+        let quoted = |names: &[&str]| {
+            names
+                .iter()
+                .map(|n| format!("'{n}'"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let eval = format!(
+            "Is = fun(N) -> lists:any(fun(A) -> erl_internal:is_type(N, A) end, \
+                                      lists:seq(0, 3)) end, \
+             Ours = [{ours}], Documented = [{documented}], \
+             Bogus = [N || N <- Ours, N =/= 'fun', not Is(N)], \
+             Missing = [N || N <- Documented, Is(N), not lists:member(N, Ours)], \
+             io:format(\"~p ~p\", [Bogus, Missing]), halt().",
+            ours = quoted(ERLANG_BUILTIN_TYPE_NAMES),
+            documented = quoted(&[
+                "any",
+                "arity",
+                "atom",
+                "binary",
+                "bitstring",
+                "bool",
+                "boolean",
+                "byte",
+                "char",
+                "dynamic",
+                "float",
+                "fun",
+                "function",
+                "identifier",
+                "integer",
+                "iodata",
+                "iolist",
+                "list",
+                "map",
+                "maybe_improper_list",
+                "mfa",
+                "module",
+                "neg_integer",
+                "nil",
+                "no_return",
+                "node",
+                "non_neg_integer",
+                "none",
+                "nonempty_binary",
+                "nonempty_bitstring",
+                "nonempty_improper_list",
+                "nonempty_list",
+                "nonempty_maybe_improper_list",
+                "nonempty_string",
+                "number",
+                "pid",
+                "port",
+                "pos_integer",
+                "reference",
+                "string",
+                "term",
+                "timeout",
+                "tuple",
+            ]),
+        );
+        let out = std::process::Command::new("erl")
+            .args(["-noshell", "-eval", &eval])
+            .output()
+            .expect("run erl");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "[] []");
+    }
+
+    /// `Timeout` and a user alias spelled `BtTimeout` must not collide.
+    #[test]
+    fn mangled_alias_name_cannot_collide_with_a_user_alias() {
+        assert_ne!(
+            alias_erlang_type_name("Timeout"),
+            alias_erlang_type_name("BtTimeout")
+        );
+    }
 
     /// ADR 0164 §6: a recursive alias emits a recursive `-type`: its own
     /// reference is a `user_type` of itself, and a mutually recursive pair

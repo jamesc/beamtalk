@@ -2854,7 +2854,7 @@ Generates:
 -spec run(restart_strategy()) -> any().
 ```
 
-The `-type` name is the alias name in `snake_case`, the same convention as module names. (The bare `(restart_strategy())` form omits the parameter name — both it and the named form `(S :: restart_strategy())` are valid Erlang specs; codegen emits the bare form, matching typical `erlc` output.) Only aliases that some spec in the module refers to are emitted.
+The `-type` name is the alias name in `snake_case`, the same convention as module names, except that a name Erlang already defines as a built-in type gets a `bt__` prefix (`Timeout` → `bt__timeout()`), since `erl_lint` refuses to redefine one. (The bare `(restart_strategy())` form omits the parameter name — both it and the named form `(S :: restart_strategy())` are valid Erlang specs; codegen emits the bare form, matching typical `erlc` output.) Only aliases that some spec in the module refers to are emitted.
 
 **Parametric and recursive aliases** (ADR 0164 §6). A parametric alias becomes a parametric `-type`, and a reference passes its arguments. A parameter the Erlang body does not use is written `_V`, because `Dictionary(K, V)` maps to `map()` and loses `V`. A recursive alias becomes a recursive `-type`:
 
