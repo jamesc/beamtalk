@@ -304,9 +304,11 @@ fn tier_of_depth(
             tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps, seen)
         }
         // A recursive alias reference (ADR 0164 §4) is graded through its
-        // unfolding, each body once per walk: a reference met again is
-        // assumed `Sendable`, the identity of `join`, so the tier is the
-        // join over every member the alias can reach.
+        // unfolding. A reference met again on the current path is assumed
+        // `Sendable`, the identity of `join`, so the tier is the join over
+        // every member the alias can reach. The assumption is scoped to the
+        // path: a body cut short by `MAX_COMPOSE_DEPTH` must not answer a
+        // shallower visit elsewhere in the walk, which grades it in full.
         InferredType::AliasRef {
             name, args, decl, ..
         } => {
@@ -325,7 +327,9 @@ fn tier_of_depth(
             alias_deps.insert(name.clone());
             let body =
                 type_resolver::resolve_alias_body(decl.info(), aliases, None, Some(hierarchy));
-            tier_of_depth(&body, hierarchy, depth, alias_registry, alias_deps, seen)
+            let tier = tier_of_depth(&body, hierarchy, depth, alias_registry, alias_deps, seen);
+            seen.borrow_mut().pop();
+            tier
         }
     }
 }
@@ -735,6 +739,34 @@ mod tests {
                 "Doc"
             ),
             Tier::Sendable
+        );
+    }
+
+    /// A visit whose body the depth cap cut short does not answer a later,
+    /// shallower visit to the same alias: the assumption is per path.
+    #[test]
+    fn a_deep_visit_does_not_hide_the_hazard_of_a_shallow_one() {
+        // `Wire` first at depth 11 (ten `List`s under a union member), where
+        // its `Port` member falls past the cap, then directly at depth 1.
+        let deep = format!("{}Wire{}", "List(".repeat(10), ")".repeat(10));
+        let mut registry = AliasRegistry::new();
+        registry.register_test_alias(
+            AliasRegistry::from_source_text("type Wire = Port | List(Wire)").expect("an alias"),
+        );
+        let reference = AliasRegistry::from_source_text(&format!("type Probe = {deep} | Wire"))
+            .expect("an annotation")
+            .annotation;
+        let ty = type_resolver::resolve_type_annotation_with_alias_deps_in(
+            &reference,
+            &std::collections::HashMap::new(),
+            None,
+            Some(&registry),
+            None,
+        )
+        .0;
+        assert_eq!(
+            tier_of(&ty, &hierarchy(), Some(&registry)),
+            Tier::HandleScoped(HandleScope::Process)
         );
     }
 
