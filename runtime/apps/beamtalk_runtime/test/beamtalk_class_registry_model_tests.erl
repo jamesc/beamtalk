@@ -78,7 +78,9 @@ of `beamtalk_class_renames`): its held name first, when a class holds it, else t
 by hop, and nothing when the chain ends at no class. A `define` of the old name that overlaps
 the rename answers after it (BT-6520): its first start waits for the rename before it
 publishes. A `define` of a name drops the record
-that leaves it; a `remove` drops the records that lead to it (`forget_renames_to/1`). The
+that leaves it; a `remove` drops the records that lead to it (`forget_renames_to/1`), and so
+does a `kill` of a module-less class, which the kill removes (BT-6559): a held class object
+whose class was renamed and then killed while module-less reads as not found. The
 old name answers `undefined`, `false` and `[]` until another class takes it.
 
 ## Forms
@@ -308,6 +310,21 @@ held_object_follows_name() ->
     ?assertEqual({ok, [beta, gamma]}, class_local_methods(Held)),
     ?assertEqual({ok, false}, class_includes(Held, alpha)),
     ?assertEqual({ok, true}, class_includes(Held, beta)).
+
+%% BT-6559: a kill of a renamed module-less class removes the class and the rename record
+%% that leads to it, so a held object that followed the rename answers `class_not_found`,
+%% until a define of the name gives it a class again (seed `1797,811643,35787531`).
+held_read_after_kill_of_a_renamed_module_less_class_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegD', [alpha]),
+        Held = resolve('BT0162RegD'),
+        ok = rename('BT0162RegD', 'BT0162RegE'),
+        ?assertEqual({ok, [alpha]}, class_methods(Held)),
+        ok = kill('BT0162RegE'),
+        ?assertEqual(class_not_found, class_methods(Held)),
+        ok = define('BT0162RegE', [beta, gamma]),
+        ?assertEqual({ok, false}, class_includes(Held, alpha))
+    end).
 
 %% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
 %% as through `held/5`: define, resolve, remove, then `class_methods` of the held object.
@@ -2198,7 +2215,7 @@ next_state_up(
         handles := Hs
     };
 next_state_up(
-    S = #{classes := C, kills := K, stale := St, handles := Hs, patched := P0},
+    S = #{classes := C, kills := K, stale := St, handles := Hs, patched := P0, renames := Rn},
     _R,
     {call, _, kill, [N]}
 ) ->
@@ -2218,7 +2235,14 @@ next_state_up(
             },
             case backed(N) of
                 true -> S1#{classes := C#{N => maps:get(N, ?COMPILED)}};
-                false -> S1#{classes := maps:remove(N, C)}
+                %% BT-6559: a module-less class has nothing to restart from, so the kill
+                %% removes it, and with it the records that lead to its name: a held
+                %% object that followed a rename to it reads `class_not_found`.
+                false ->
+                    S1#{
+                        classes := maps:remove(N, C),
+                        renames := maps:filter(fun(_, T) -> T =/= N end, Rn)
+                    }
             end;
         _ ->
             S
