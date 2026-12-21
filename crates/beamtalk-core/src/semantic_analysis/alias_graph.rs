@@ -619,15 +619,15 @@ impl<'a> PositionWalk<'a, '_> {
         let Some(body) = self.ctx.bodies.get(name) else {
             return;
         };
+        if self.depth >= EXPANSION_DEPTH_LIMIT {
+            self.exhausted = true;
+            return;
+        }
         let frame = Rc::new(Frame {
             params: &info.params,
             args,
             env: env.clone(),
         });
-        if self.depth >= EXPANSION_DEPTH_LIMIT {
-            self.exhausted = true;
-            return;
-        }
         self.depth += 1;
         self.via.push(name.clone());
         self.walk(body, &Some(frame), at);
@@ -735,7 +735,9 @@ pub enum AliasProblem {
     /// 3c: `alias`'s body has `Self`.
     SelfType { alias: EcoString },
     /// Expanding the aliases the component's bodies use took more than
-    /// [`EXPANSION_BUDGET`] steps, so the checks could not see all of it.
+    /// [`EXPANSION_BUDGET`] steps, or nested more than
+    /// [`EXPANSION_DEPTH_LIMIT`] aliases deep, so the checks could not see
+    /// all of it.
     /// `alias` is the component's smallest member.
     TooLarge { alias: EcoString },
 }
@@ -987,11 +989,12 @@ fn problem_diagnostic(
         AliasProblem::TooLarge { alias } => (
             format!(
                 "recursive type alias `{alias}` is too large to check: expanding the aliases \
-                 it uses takes more than {EXPANSION_BUDGET} steps"
+                 it uses takes more than {EXPANSION_BUDGET} steps or nests more than \
+                 {EXPANSION_DEPTH_LIMIT} aliases deep"
             ),
             Some(
                 "simplify the non-recursive aliases it refers to, for example by naming a \
-                 repeated part once"
+                 repeated part once or shortening a long chain of aliases"
                     .to_string(),
             ),
         ),
@@ -1209,15 +1212,15 @@ impl<'a> RegularityWalk<'a, '_> {
         let Some(body) = self.ctx.bodies.get(name) else {
             return;
         };
+        if self.depth >= EXPANSION_DEPTH_LIMIT {
+            self.exhausted = true;
+            return;
+        }
         let frame = Rc::new(Frame {
             params: &info.params,
             args,
             env: env.clone(),
         });
-        if self.depth >= EXPANSION_DEPTH_LIMIT {
-            self.exhausted = true;
-            return;
-        }
         self.depth += 1;
         self.walk(body, &Some(frame));
         self.depth -= 1;
@@ -1250,15 +1253,15 @@ impl<'a> RegularityWalk<'a, '_> {
                 let Some(body) = self.ctx.bodies.get(name) else {
                     return false;
                 };
+                if self.depth >= EXPANSION_DEPTH_LIMIT {
+                    self.exhausted = true;
+                    return false;
+                }
                 let frame = Rc::new(Frame {
                     params: &info.params,
                     args,
                     env: env.clone(),
                 });
-                if self.depth >= EXPANSION_DEPTH_LIMIT {
-                    self.exhausted = true;
-                    return false;
-                }
                 self.depth += 1;
                 let bare = self.is_bare(body, &Some(frame));
                 self.depth -= 1;
