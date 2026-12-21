@@ -1873,6 +1873,59 @@ held_object_follows_a_rename_past_a_killed_define_test_() ->
         ?assertEqual({ok, true}, class_includes(Held, beta))
     end).
 
+%% BT-6628: a restart that passed `check/1` while the class still had a slot, and starts
+%% after the class is down, starts nothing. A reader (`method_at` during `exhaust`) is held
+%% between its check and its start while another restart spends the last slot and that
+%% process is killed. It used to bring the class back, so `redefine` answered `ok`, not
+%% `down`. The limit is checked again, and the attempt recorded, where the starts are
+%% serialised (`beamtalk_class_sup`).
+restart_checked_before_the_class_went_down_starts_nothing_test_() ->
+    down_case(fun() ->
+        Name = 'BT0162RegA',
+        ok = define(Name, [alpha]),
+        %% Only the callers here restart the class, until the first restart watches it again.
+        ok = beamtalk_class_monitor:unwatch(Name),
+        ok = beamtalk_class_restart_limit:record(Name),
+        ok = beamtalk_class_restart_limit:record(Name),
+        ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
+        ok = meck:new(beamtalk_class_removal, [passthrough]),
+        try
+            ok = meck:expect(beamtalk_class_removal, with_restart_lock, fun(N, Fun) ->
+                case erlang:erase(park_restart) of
+                    undefined ->
+                        ok;
+                    Parent ->
+                        Parent ! {parked, self()},
+                        %% sleep: bounded, under EUnit's 5 s case timeout.
+                        receive
+                            go -> ok
+                        after 4000 -> ok
+                        end
+                end,
+                meck:passthrough([N, Fun])
+            end),
+            Parent = self(),
+            Late = spawn_link(fun() ->
+                erlang:put(park_restart, Parent),
+                Parent ! {answered, self(), beamtalk_class_registry:recover_class(Name)}
+            end),
+            receive
+                {parked, Late} -> ok
+            after 4000 -> error(not_parked)
+            end,
+            ?assertEqual(ok, recover(Name)),
+            ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
+            beamtalk_test_wait:sync(beamtalk_class_monitor),
+            ?assertEqual(down, recover(Name)),
+            Late ! go,
+            ?assertMatch({error, {restart_limit, Name, _, _}}, await_answer(answered, Late)),
+            ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+            ?assertEqual(down, redefine(Name, [alpha]))
+        after
+            ok = meck:unload(beamtalk_class_removal)
+        end
+    end).
+
 recovery_window_case(Fun) ->
     {setup, fun() -> setup(recovery_window) end, fun teardown/1, fun() -> around_case(Fun) end}.
 
