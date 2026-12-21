@@ -44,9 +44,10 @@ decodes UTF-8. A `Binary` handed to `print:` is *text*, so bytes that are not
 valid UTF-8 cannot go through it. `writeBytes:` is the byte path: it writes a
 `Binary` to stdout unchanged, whatever its bytes. It switches the device to
 latin1 for the one write (a latin1 device passes bytes through), then
-restores the previous encoding. Other writers to the same device during
-that window are written as latin1, so use `writeBytes:` from one process at a
-time.
+restores the previous encoding. The switch, write and restore run in a helper
+process under a node-local lock, so a caller killed mid-write cannot leave the
+device in latin1 and concurrent `writeBytes:` calls take turns. Text another
+process prints to the same device during the write is still written as latin1.
 
 ## Invalid UTF-8 on stdin
 
@@ -88,6 +89,10 @@ Under a detached/persistent workspace these calls reach the *node's* stdio, not
 the connected client's terminal, and `readLine` typically sees a closed stdin
 and returns `nil`. Interactive console I/O is a `beamtalk run` / packaged-script
 story; inside the REPL prefer `Transcript`.
+
+`writeBytes:` needs a device it can switch to latin1. The REPL's capture device
+refuses that (`enotsup`) and re-encodes the bytes as UTF-8, so in the REPL a
+byte above 0x7F is not written unchanged; it is a `beamtalk run` / script feature.
 """.
 
 -export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
@@ -128,8 +133,9 @@ errorLine(Value) ->
 Write a `Binary` to stdout unchanged. Returns nil.
 
 Unlike `print:`, the bytes are not text: any byte value (including bytes that
-are not valid UTF-8) reaches the device as is. A `String` is a `Binary`, so its UTF-8 bytes are written; any other
-value raises a `type_error`. Closed/absent devices drop silently, as for `print:`.
+are not valid UTF-8) reaches the device as is. A `String` is a `Binary`, so its
+UTF-8 bytes are written; any other value raises a `type_error`. Closed/absent
+devices drop silently, as for `print:`.
 """.
 -spec writeBytes(term()) -> 'nil'.
 writeBytes(Bytes) when is_binary(Bytes) ->
@@ -239,16 +245,41 @@ latin1 for the one request and restored afterwards.
 """.
 -spec write_bytes(atom(), binary(), atom()) -> 'nil'.
 write_bytes(Device, Bytes, Selector) ->
-    try
-        case
-            with_latin1_device(Device, fun() -> io:request(Device, {put_chars, latin1, Bytes}) end)
-        of
-            ok -> nil;
-            {error, WriteReason} -> handle_io_error(WriteReason, Selector)
-        end
-    catch
-        error:Reason -> handle_io_error(Reason, Selector);
-        exit:_Reason -> nil
+    %% The switch, the write and the restore run in a helper that is not linked
+    %% to the caller: if the caller is killed mid-write (a linked crash, a
+    %% supervisor shutdown) the helper still finishes and restores the encoding,
+    %% so the node's stdout is never left in latin1. The lock makes concurrent
+    %% `writeBytes:` calls take turns (they would otherwise save and restore each
+    %% other's encoding). The helper inherits the caller's group leader.
+    Tag = make_ref(),
+    {Pid, MRef} = spawn_monitor(fun() ->
+        Result =
+            try
+                global:trans(
+                    {{?MODULE, Device}, self()},
+                    fun() ->
+                        with_latin1_device(Device, fun() ->
+                            io:request(Device, {put_chars, latin1, Bytes})
+                        end)
+                    end,
+                    [node()],
+                    infinity
+                )
+            catch
+                Class:Reason -> {raised, Class, Reason}
+            end,
+        exit({Tag, Result})
+    end),
+    receive
+        {'DOWN', MRef, process, Pid, {Tag, ok}} ->
+            nil;
+        {'DOWN', MRef, process, Pid, {Tag, {error, WriteReason}}} ->
+            handle_io_error(WriteReason, Selector);
+        {'DOWN', MRef, process, Pid, {Tag, {raised, error, Reason}}} ->
+            handle_io_error(Reason, Selector);
+        %% A dead io server (exit-class) is the closed-device case, as in write/3.
+        {'DOWN', MRef, process, Pid, _Other} ->
+            nil
     end.
 
 -doc """

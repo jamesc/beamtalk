@@ -7291,7 +7291,7 @@ Console writeBytes: (Binary fromBytes: #(104, 105, 10))
 // => nil
 ```
 
-`writeBytes:` switches the device to latin1 (a byte pass-through) for the one write and then restores the previous encoding. Another process printing text to stdout during that window is written as latin1, so keep byte output to one process at a time.
+`writeBytes:` switches the device to latin1 (a byte pass-through) for the one write and then restores the previous encoding. The switch, write and restore run in a helper process under a node-local lock, so a caller that is killed mid-write cannot leave stdout in latin1 and concurrent `writeBytes:` calls take turns. Text another process prints during the write is still written as latin1. In the REPL the capture device refuses the switch and re-encodes as UTF-8, so a byte above 0x7F is not written unchanged there: use `writeBytes:` from `beamtalk run` programs and scripts.
 
 **Invalid UTF-8 on input.** Not detected yet. When a stdin line is not valid UTF-8 the BEAM decodes it as latin1 before `Console readLine` sees it, so `0xFF` reads as `ÿ` and the result is a valid but wrong `String`. Strict and lossy decoding of raw input is future work; it needs the raw bytes, which the shared `user` io device does not give. Until then, read input that may not be UTF-8 from a file with `File readBinary:`, where the decode is explicit (`Binary asString` answers an error `Result` naming the bad offset).
 

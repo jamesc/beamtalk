@@ -208,6 +208,79 @@ write_bytes_accepts_string_test() ->
         ?assert(lists:member({put_chars, latin1, <<"café"/utf8>>}, drain_mock_requests()))
     end).
 
+write_bytes_caller_killed_mid_write_still_restores_encoding_test() ->
+    %% A mock device that holds back its put_chars reply until released. The
+    %% caller is killed while the write is pending; the helper must still
+    %% restore the previous encoding once the device answers.
+    Test = self(),
+    Dev = spawn(fun() -> held_device(Test) end),
+    Caller = spawn(fun() ->
+        group_leader(Dev, self()),
+        beamtalk_console:writeBytes(<<128, 255>>)
+    end),
+    receive
+        {held, put_chars} -> ok
+    after 5000 -> error(put_chars_never_arrived)
+    end,
+    exit(Caller, kill),
+    Dev ! release,
+    receive
+        {held, {setopts, [{encoding, unicode}]}} -> ok
+    after 5000 -> error(encoding_never_restored)
+    end,
+    exit(Dev, kill).
+
+%% Answers getopts/setopts at once; reports put_chars and holds its reply.
+held_device(Test) ->
+    receive
+        {io_request, From, ReplyAs, Req} ->
+            Reply =
+                case Req of
+                    getopts ->
+                        [{encoding, unicode}];
+                    {setopts, _} ->
+                        Test ! {held, Req},
+                        ok;
+                    {put_chars, latin1, _} ->
+                        Test ! {held, put_chars},
+                        receive
+                            release -> ok
+                        end
+                end,
+            From ! {io_reply, ReplyAs, Reply},
+            held_device(Test)
+    end.
+
+write_bytes_concurrent_writes_take_turns_test() ->
+    %% Two writers at once: each request pair is switch / write / restore, never
+    %% interleaved.
+    with_mock_gl(eof, fun() ->
+        Self = self(),
+        GL = group_leader(),
+        [
+            spawn(fun() ->
+                group_leader(GL, self()),
+                beamtalk_console:writeBytes(<<128>>),
+                Self ! done
+            end)
+         || _ <- [1, 2]
+        ],
+        [
+            receive
+                done -> ok
+            after 5000 -> error(writer_timeout)
+            end
+         || _ <- [1, 2]
+        ],
+        Seen = [R || R <- drain_mock_requests(), R =/= getopts, element(1, R) =/= get_line],
+        Turn = [
+            {setopts, [{encoding, latin1}]},
+            {put_chars, latin1, <<128>>},
+            {setopts, [{encoding, unicode}]}
+        ],
+        ?assertEqual(Turn ++ Turn, Seen)
+    end).
+
 write_bytes_non_binary_raises_type_error_test() ->
     ?assertBtError(type_error, beamtalk_console:writeBytes(42)),
     ?assertBtError(type_error, beamtalk_console:writeBytes([1, 2])).
