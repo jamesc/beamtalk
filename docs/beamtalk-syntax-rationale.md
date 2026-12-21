@@ -1,6 +1,6 @@
 # Beamtalk Syntax Rationale
 
-**Status:** Complete — Syntax design decisions finalized. Updated 2026-07-16 to reflect ADR 0041 (universal block mutations), ADR 0036 (metaclass tower), ADR 0059 (supervision), REPL inline class support, and ADR 0108 (named type alias `type Name = ...` declarations).
+**Status:** Complete — Syntax design decisions finalized. Updated 2026-07-16 to reflect ADR 0041 (universal block mutations), ADR 0036 (metaclass tower), ADR 0059 (supervision), REPL inline class support, ADR 0108 (named type alias `type Name = ...` declarations), and ADR 0164 (alias parameters and recursive aliases).
 
 > **tl;dr** — Beamtalk is Smalltalk-**like**, not Smalltalk-**compatible**. We use Smalltalk's message-passing syntax with modern pragmatic improvements: `//` comments, standard math precedence, optional statement terminators, field access, and string interpolation. This makes Beamtalk familiar to Smalltalkers while removing friction for modern developers.
 
@@ -360,6 +360,21 @@ The keyword-message form has a real uniformity argument behind it: `subclass:` a
 A dedicated `type` form also wins on the feature's own terms: the whole point of naming a union is to make repeating it *cheap* — `Type define: X as: ...` is three keywords longer for zero expressive gain, working against the ergonomics the feature exists to deliver. And every language a newcomer might arrive from spells an alias this way — Erlang `-type restart() :: ... .`, Gleam `type X = ...`, TypeScript `type X = ...`, Elixir `@type` — so `type Name = ...` is guessable cold, with no Beamtalk-specific lookup required.
 
 **Parsing cost is bounded.** `type` becomes a contextual keyword only in top-level declaration position (`type` + uppercase identifier + `=`, a three-token lookahead) — it stays a legal identifier everywhere else (`type := 5`, `foo type`, `type printString`), so no reserved word is added and no existing code can break. See ADR 0108's Decision section and Rejected B for the full steelman on both sides.
+
+### Type Alias Parameters and Recursion (ADR 0164)
+
+**The question:** how should an alias take type parameters, and how should an alias that refers to itself be marked?
+
+```beamtalk
+type Maybe(T) = T | Nil
+// => "Maybe"
+type Nested = Integer | String | List(Nested)
+// => "Nested"
+```
+
+- **Parameters in parentheses, like a generic class.** `type Maybe(T) = …` is written the way `Value subclass: Collection(E)` declares its parameters, and a use, `Maybe(Integer)`, looks like `List(Integer)`. A reader who knows generic classes already reads both. Angle brackets or a `forall` would add a second spelling of the same idea. The contextual-keyword lookahead grows by one token (`type` + uppercase identifier + `=` or `(`), so `type` still never reserves a word.
+- **No marker for recursion.** Whether an alias is recursive is a fact about its reference graph, which the checker computes. A marker such as `rec type` could only agree with the graph or disagree with it, and an error for a missing one would tell the author nothing new.
+- **`|` does not guard a cycle.** `type Loop = Loop | Integer` would mean just `Integer`, which is almost always a mistake. A cycle must pass through a type constructor (`List(…)`, `Block(…)`, a shape field), the same rule Erlang's `-type json() :: … | [json()]` follows.
 
 ### Shape Types: `?#k => T` and Trailing `...` (ADR 0147)
 
