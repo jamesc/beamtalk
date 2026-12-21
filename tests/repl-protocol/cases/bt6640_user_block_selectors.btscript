@@ -1,0 +1,25 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6640: a user-defined on:do: / ensure: on a receiver whose static class is
+// not Block is an ordinary send in the REPL too, as in a compiled file.
+
+Value subclass: Bt6640ReplOnDo
+  on: name :: String do: block :: Block(Integer, Integer) -> Integer => block value: name size
+// => "Bt6640ReplOnDo"
+
+Value subclass: Bt6640ReplEnsure
+  ensure: block :: Block(Integer) -> Integer => block value + 100
+// => "Bt6640ReplEnsure"
+
+// The receiver is typed within the statement (`Foo new` answers a Foo). A
+// variable bound by an earlier line is untyped, so it keeps the Block intrinsic
+// (BT-6664).
+Bt6640ReplOnDo new on: "abc" do: [:n :: Integer | n * 2]
+// => 6
+
+Bt6640ReplEnsure new ensure: [1]
+// => 101
+
+[1 / 0] on: Error do: [:e | 7]
+// => 7

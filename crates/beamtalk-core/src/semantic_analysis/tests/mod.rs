@@ -69,6 +69,7 @@ mod bt5025_cascade_later_messages;
 mod bt5026_state_defaults_and_protocol_bodies;
 mod bt6367_untracked_alias_passes;
 mod bt6602_alias_erlang_type_name_collision;
+mod bt6644_undeclared_self_field;
 mod class_hierarchy_and_method_validators;
 mod class_state_removed;
 mod dead_code_super_and_shadowing;

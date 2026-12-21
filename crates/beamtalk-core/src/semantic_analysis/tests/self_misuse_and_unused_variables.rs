@@ -171,6 +171,7 @@ fn test_unused_parameter_emits_warning() {
             MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                 keyword: "setValue:".into(),
                 span: test_span(),
+                receiver_not_block: false,
             }]),
             vec![crate::ast::ParameterDefinition {
                 recovered: false,
@@ -205,6 +206,7 @@ fn test_unused_parameter_underscore_suppresses_warning() {
             MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                 keyword: "setValue:".into(),
                 span: test_span(),
+                receiver_not_block: false,
             }]),
             vec![crate::ast::ParameterDefinition {
                 recovered: false,
@@ -237,6 +239,7 @@ fn test_used_parameter_no_warning() {
             MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                 keyword: "process:".into(),
                 span: test_span(),
+                receiver_not_block: false,
             }]),
             vec![crate::ast::ParameterDefinition {
                 recovered: false,
@@ -273,6 +276,7 @@ fn test_unused_parameter_primitive_body_no_warning() {
             MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                 keyword: "at:".into(),
                 span: test_span(),
+                receiver_not_block: false,
             }]),
             vec![crate::ast::ParameterDefinition {
                 recovered: false,
@@ -314,6 +318,7 @@ fn test_unused_parameter_intrinsic_body_no_warning() {
             MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                 keyword: "spawnWith:".into(),
                 span: test_span(),
+                receiver_not_block: false,
             }]),
             vec![crate::ast::ParameterDefinition {
                 recovered: false,

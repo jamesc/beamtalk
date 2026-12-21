@@ -1004,6 +1004,50 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "ok:Binary"
     self assert: out equals: expected
 
+  /// Digest class `constantTimeEqual:to:`, parameter `a` :: `Binary`, passed a Binary: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP1WithBinary =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `a` :: `Binary`, passed a String: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP1WithString =>
+    recv := self id: Digest
+    x0 := self id: "ab"
+    x1 := self id: (Binary fromBytes: #(1))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `b` :: `Binary`, passed a Binary: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP2WithBinary =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
+  /// Digest class `constantTimeEqual:to:`, parameter `b` :: `Binary`, passed a String: must keep
+  /// returning what it returns today.
+  testDigestClassConstantTimeEqualToP2WithString =>
+    recv := self id: Digest
+    x0 := self id: (Binary fromBytes: #(1))
+    x1 := self id: "ab"
+    call := [recv constantTimeEqual: x0 to: x1]
+    out := self describeValue: call
+    expected := "ok:False=false"
+    self assert: out equals: expected
+
   /// False `ifTrue:ifFalse:`, parameter `_trueBlock` :: `Block(R)`, passed a user object
   /// implementing value: must keep returning what it returns today.
   testFalseIfTrueIfFalseP1WithUserObjectImpl =>

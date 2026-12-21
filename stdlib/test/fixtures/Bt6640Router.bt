@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6640: fixture for bt6640user_block_selectors_test.bt.
+
+Value subclass: Bt6640Router
+
+  on: name :: String do: block :: Block(Integer, Integer) -> Integer =>
+    block value: name size
+
+  ensure: b :: Block(Integer) -> Integer => b value + 100
+
+  whileTrue: b :: Block(Integer) -> Integer => b value + 200
+
+  whileFalse: b :: Block(Integer) -> Integer => b value + 300

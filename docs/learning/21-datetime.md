@@ -151,14 +151,15 @@ DateTime year: y month: m day: d
 DateTime year: y month: m day: d hour: h minute: min second: s
 DateTime fromString: "2026-01-01T00:00:00Z"
 DateTime fromTimestamp: unixSeconds
+DateTime fromTimestampMillis: unixMillis
 DateTime now
 ```
 
-**Accessors:** `year`, `month`, `day`, `hour`, `minute`, `second`
+**Accessors:** `year`, `month`, `day`, `hour`, `minute`, `second`, `millisecond`
 
-**Conversion:** `asString` (ISO 8601), `asTimestamp` (Unix seconds)
+**Conversion:** `asString` (ISO 8601), `asTimestamp` (Unix seconds), `asTimestampMillis`
 
-**Arithmetic:** `addSeconds:`, `addDays:`, `diffSeconds:`
+**Arithmetic:** `addSeconds:`, `addMilliseconds:`, `addDays:`, `diffSeconds:`, `diffMilliseconds:`
 
 **Comparisons:** `<`, `>`, `<=`, `>=`, `=:=`, `/=`
 

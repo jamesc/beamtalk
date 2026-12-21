@@ -360,7 +360,7 @@ mod tests {
         // A field-stored block with BOTH a field write and a captured-local
         // mutation produces exactly ONE diagnostic: the captured local is the
         // problem (ADR 0137 made the field write legal).
-        let src = "Actor subclass: Ctr\n  state: total = 0\n\n  setup =>\n    count := 0\n    self.callback := [:n | self.total := n. count := count + n]\n";
+        let src = "Actor subclass: Ctr\n  state: total = 0\n  state: callback = nil\n\n  setup =>\n    count := 0\n    self.callback := [:n | self.total := n. count := count + n]\n";
         let module = parse_bt(src);
         let result = analyse(&module);
         assert_eq!(
