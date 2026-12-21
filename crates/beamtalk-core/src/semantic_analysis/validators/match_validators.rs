@@ -8,11 +8,11 @@
 //! Validates pattern match exhaustiveness for sealed types.
 
 use super::structural_validators::unresolved_class_diagnostic;
-use crate::ast::guard_operator_bif;
 use crate::ast::{
     Expression, ExpressionStatement, Identifier, MatchArm, MessageSelector, MethodDefinition,
     Module, Pattern,
 };
+use crate::ast::{first_invalid_guard_expr, is_guard_operator};
 use crate::ast_walker::{walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
@@ -66,34 +66,24 @@ pub(crate) fn check_match_guard_expressions(module: &Module, diagnostics: &mut V
 
 /// The diagnostic for the first sub-expression of `expr` a guard cannot hold.
 fn guard_diagnostic(expr: &Expression) -> Option<Diagnostic> {
-    match expr {
-        Expression::Literal(..) | Expression::Identifier(_) => None,
-        Expression::Parenthesized { expression, .. } => guard_diagnostic(expression),
-        Expression::MessageSend {
-            receiver,
-            selector: MessageSelector::Binary(op),
-            arguments,
-            ..
-        } if guard_operator_bif(op).is_some() => {
-            guard_diagnostic(receiver).or_else(|| arguments.first().and_then(guard_diagnostic))
-        }
+    let bad = first_invalid_guard_expr(expr, is_guard_operator)?;
+    Some(match bad {
         Expression::MessageSend {
             selector: MessageSelector::Binary(op),
             span,
             ..
-        } => Some(guard_error(
+        } => guard_error(
             format!("Operator `{op}` is not allowed in a `when:` guard."),
             *span,
-        )),
-        Expression::MessageSend { span, .. } => Some(guard_error(
-            "A `when:` guard cannot send a message.".to_string(),
-            *span,
-        )),
-        other => Some(guard_error(
+        ),
+        Expression::MessageSend { span, .. } => {
+            guard_error("A `when:` guard cannot send a message.".to_string(), *span)
+        }
+        other => guard_error(
             "This expression is not allowed in a `when:` guard.".to_string(),
             other.span(),
-        )),
-    }
+        ),
+    })
 }
 
 fn guard_error(message: String, span: crate::source_analysis::Span) -> Diagnostic {
@@ -742,6 +732,15 @@ mod tests {
             assert!(diags[0].hint.is_some(), "{src}");
             assert!(diags[0].span.end() > diags[0].span.start(), "{src}");
         }
+    }
+
+    #[test]
+    fn parse_error_node_in_guard_adds_no_second_diagnostic() {
+        let error = Expression::Error {
+            message: "bad".into(),
+            span: crate::source_analysis::Span::new(0, 1),
+        };
+        assert!(guard_diagnostic(&error).is_none());
     }
 
     #[test]
