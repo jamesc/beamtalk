@@ -105,7 +105,20 @@ sync_project(Path, Options) ->
                     <<"Provide a directory path containing beamtalk.toml">>
                 )};
         true ->
-            do_sync_project(AbsPath, IncludeTests, Force, SessionPid, PackageName)
+            Result = do_sync_project(AbsPath, IncludeTests, Force, SessionPid, PackageName),
+            %% BT-6625: a node started outside a project learns its root from
+            %% the first project it loads, so `:help <ProjectAlias>` finds the
+            %% project's aliases. Every caller (the `load-project` op, the
+            %% `Workspace` primitives) goes through here.
+            case Result of
+                {ok, _} ->
+                    ok = beamtalk_workspace_meta:set_project_root_if_not_project(
+                        unicode:characters_to_binary(AbsPath)
+                    );
+                _ ->
+                    ok
+            end,
+            Result
     end.
 
 -doc "Core sync logic, called after validating beamtalk.toml exists.".

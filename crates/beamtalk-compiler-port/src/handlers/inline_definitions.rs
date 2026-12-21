@@ -290,6 +290,7 @@ pub(crate) fn handle_inline_protocol_definition(
 pub(crate) fn handle_inline_type_alias_definition(
     module: &beamtalk_core::ast::Module,
     warnings: &[Warning],
+    registry: &beamtalk_core::semantic_analysis::AliasRegistry,
 ) -> Term {
     if module.type_aliases.len() > 1 {
         return error_response(&[
@@ -314,6 +315,9 @@ pub(crate) fn handle_inline_type_alias_definition(
         &params,
         &expansion,
         alias.doc_comment.as_deref(),
+        // ADR 0164: decided over the registry this turn's analysis built, which
+        // carries the aliases of earlier turns, so a cycle through them counts.
+        registry.is_recursive(&alias.name.name),
         warnings,
     )
 }
