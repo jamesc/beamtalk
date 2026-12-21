@@ -102,8 +102,12 @@ TestCase subclass: BinaryEncodingTest
 
   // ===== asBase64UrlUnpadded (BT-6590) =====
   testAsBase64UrlUnpaddedDropsPadding =>
-    self assert: (Binary fromBytes: #(251, 239)) asBase64UrlUnpadded equals: "--8"
-    self assert: (Binary fromBytes: #(104, 101, 108, 108, 111)) asBase64UrlUnpadded equals: "aGVsbG8"
+    self
+      assert: (Binary fromBytes: #(251, 239)) asBase64UrlUnpadded
+      equals: "--8"
+    self
+      assert: (Binary fromBytes: #(104, 101, 108, 108, 111)) asBase64UrlUnpadded
+      equals: "aGVsbG8"
 
   testAsBase64UrlUnpaddedMatchesPaddedWhenNoPaddingNeeded =>
     bin := Binary fromBytes: #(1, 2, 3)

@@ -53,7 +53,9 @@ adopted.
 -export([parse/2]).
 
 %% Instance methods
--export([year/1, month/1, day/1, weekday/1, hour/1, minute/1, second/1, millisecond/1, 'offsetMinutes'/1]).
+-export([
+    year/1, month/1, day/1, weekday/1, hour/1, minute/1, second/1, millisecond/1, 'offsetMinutes'/1
+]).
 -export(['asTimestamp'/1, 'asTimestampMillis'/1, 'asString'/1, 'printString'/1]).
 -export([addSeconds/2, addMilliseconds/2, addDays/2, addDuration/2, diffSeconds/2]).
 -export([diffMilliseconds/2]).
@@ -582,7 +584,12 @@ from_timestamp_with_offset(Ts, OffsetMinutes, Selector) ->
 -spec from_timestamp_millis_with_offset(integer(), integer(), atom()) -> t().
 from_timestamp_millis_with_offset(TsMs, OffsetMinutes, Selector) ->
     %% Floor division, so a pre-epoch instant keeps a non-negative millisecond.
-    Secs = TsMs div 1000 - case TsMs rem 1000 < 0 of true -> 1; false -> 0 end,
+    Secs =
+        TsMs div 1000 -
+            case TsMs rem 1000 < 0 of
+                true -> 1;
+                false -> 0
+            end,
     Dt = from_timestamp_with_offset(Secs, OffsetMinutes, Selector),
     Dt#{millisecond := TsMs - Secs * 1000}.
 

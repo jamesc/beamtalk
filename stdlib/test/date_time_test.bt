@@ -470,7 +470,6 @@ TestCase subclass: DateTimeTest
       equals: #addDuration:
 
   // ===== Millisecond precision (BT-6590) =====
-
   testMillisecondDefaultsToZero =>
     self assert: (DateTime year: 2026 month: 2 day: 18) millisecond equals: 0
 
@@ -478,13 +477,45 @@ TestCase subclass: DateTimeTest
     self assert: (DateTime year: 2026 month: 2 day: 18) asString equals: "2026-02-18T00:00:00Z"
 
   testConstructWithMillisecond =>
-    dt := DateTime year: 2026 month: 2 day: 18 hour: 10 minute: 30 second: 5 millisecond: 7 offsetMinutes: 0
+    dt := DateTime
+      year: 2026
+      month: 2
+      day: 18
+      hour: 10
+      minute: 30
+      second: 5
+      millisecond: 7
+      offsetMinutes: 0
     self assert: dt millisecond equals: 7
     self assert: dt asString equals: "2026-02-18T10:30:05.007Z"
 
   testConstructMillisecondOutOfRangeRaises =>
-    self should: [DateTime year: 2026 month: 2 day: 18 hour: 0 minute: 0 second: 0 millisecond: 1000 offsetMinutes: 0] raise: #type_error
-    self should: [DateTime year: 2026 month: 2 day: 18 hour: 0 minute: 0 second: 0 millisecond: -1 offsetMinutes: 0] raise: #type_error
+    self
+      should: [
+        DateTime
+          year: 2026
+          month: 2
+          day: 18
+          hour: 0
+          minute: 0
+          second: 0
+          millisecond: 1000
+          offsetMinutes: 0
+      ]
+      raise: #type_error
+    self
+      should: [
+        DateTime
+          year: 2026
+          month: 2
+          day: 18
+          hour: 0
+          minute: 0
+          second: 0
+          millisecond: -1
+          offsetMinutes: 0
+      ]
+      raise: #type_error
 
   testFromStringParsesFraction =>
     self assert: (DateTime fromString: "2026-02-18T10:30:00.123Z") millisecond equals: 123
@@ -493,9 +524,15 @@ TestCase subclass: DateTimeTest
     self assert: (DateTime fromString: "2026-02-18T10:30:00.042") millisecond equals: 42
 
   testFromStringFractionRoundTrips =>
-    self assert: (DateTime fromString: "2026-02-18T10:30:00.123Z") asString equals: "2026-02-18T10:30:00.123Z"
-    self assert: (DateTime fromString: "2026-02-18T10:30:00.250+02:00") asString equals: "2026-02-18T10:30:00.250+02:00"
-    self assert: (DateTime fromString: "2026-02-18T10:30:00.000Z") asString equals: "2026-02-18T10:30:00Z"
+    self
+      assert: (DateTime fromString: "2026-02-18T10:30:00.123Z") asString
+      equals: "2026-02-18T10:30:00.123Z"
+    self
+      assert: (DateTime fromString: "2026-02-18T10:30:00.250+02:00") asString
+      equals: "2026-02-18T10:30:00.250+02:00"
+    self
+      assert: (DateTime fromString: "2026-02-18T10:30:00.000Z") asString
+      equals: "2026-02-18T10:30:00Z"
 
   testFromStringRejectsEmptyFraction =>
     self should: [DateTime fromString: "2026-02-18T10:30:00.Z"] raise: #type_error
@@ -517,9 +554,15 @@ TestCase subclass: DateTimeTest
 
   testAddMilliseconds =>
     dt := (DateTime year: 2026 month: 1 day: 1) addMilliseconds: 1250
-    self assert: dt asString equals: "2026-01-01T00:00:01.250Z"
-    self assert: (dt addMilliseconds: -250) asString equals: "2026-01-01T00:00:01Z"
-    self assert: ((DateTime year: 2026 month: 1 day: 1) addMilliseconds: -1) asString equals: "2025-12-31T23:59:59.999Z"
+    self
+      assert: dt asString
+      equals: "2026-01-01T00:00:01.250Z"
+    self
+      assert: (dt addMilliseconds: -250) asString
+      equals: "2026-01-01T00:00:01Z"
+    self
+      assert: ((DateTime year: 2026 month: 1 day: 1) addMilliseconds: -1) asString
+      equals: "2025-12-31T23:59:59.999Z"
 
   testAddDurationKeepsMilliseconds =>
     dt := (DateTime year: 2026 month: 1 day: 1) addDuration: (Duration milliseconds: 1500)
