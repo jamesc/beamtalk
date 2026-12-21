@@ -28,6 +28,7 @@ immediate `halt_node/1`.
 -export([
     dispatch/3,
     dispatch/4,
+    entry_args/1,
     stop_node/1,
     halt_node/1,
     halt_unless_stopping/1,
@@ -44,6 +45,43 @@ immediate `halt_node/1`.
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
+
+-doc """
+Construct the declared `List(String)` for a `main:` entry's method arguments (BT-6569).
+
+Program arguments reach a launcher as bare UTF-8 binaries, and a bare binary is
+a `Binary`, not a `String` (see `beamtalk_primitive:class_of/1`). Every launcher
+that dispatches an entry — `beamtalk run`, an escript, `run-entry` and a
+release's `eval`/`rpc` — builds `DispatchArgs` as `[Argv]` for the arity-1
+keyword form and `[]` for a unary entry, then passes it through here, so the
+wrapping happens once, at the boundary, as `Console readLine` does (BT-6389).
+
+An argument that is not valid UTF-8 cannot be a `String`: it raises
+`#beamtalk_error{kind = invalid_argument}` instead of building a mis-tagged one.
+Anything that is not `[[binary()]]` is returned unchanged.
+""".
+-spec entry_args(list()) -> list().
+entry_args([Argv]) when is_list(Argv) ->
+    [[arg_to_string(A) || A <- Argv]];
+entry_args(Args) ->
+    Args.
+
+-spec arg_to_string(term()) -> term().
+arg_to_string(Bin) when is_binary(Bin) ->
+    case beamtalk_primitive:is_utf8(Bin) of
+        true ->
+            beamtalk_primitive:string_from_binary(Bin);
+        false ->
+            Err = beamtalk_error:new(
+                invalid_argument,
+                'Program',
+                'main:',
+                <<"Program argument is not valid UTF-8, so it cannot be a String">>
+            ),
+            beamtalk_error:raise(Err)
+    end;
+arg_to_string(Other) ->
+    Other.
 
 -doc """
 Dispatch the entry method and halt with the implicit exit status.
@@ -67,7 +105,7 @@ nothing is written to the application environment.
 """.
 -spec dispatch(pid(), atom(), list(), map()) -> no_return().
 dispatch(ClassPid, Selector, Args, Opts) ->
-    try beamtalk_class_dispatch:class_send(ClassPid, Selector, Args) of
+    try beamtalk_class_dispatch:class_send(ClassPid, Selector, entry_args(Args)) of
         _Result -> halt_unless_stopping(0)
     catch
         throw:{beamtalk_script_exit, Code} ->
