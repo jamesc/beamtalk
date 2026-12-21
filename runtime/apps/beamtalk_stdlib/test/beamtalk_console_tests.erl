@@ -64,6 +64,7 @@ mock_gl_loop(Response) ->
 %% Run Fun with a mock group_leader that replies with Response to all io requests.
 with_mock_gl(Response, Fun) ->
     OldGL = group_leader(),
+    ok = beamtalk_fifo_lock:ensure_table(),
     _ = drain_mock_requests(),
     persistent_term:put({?MODULE, owner}, self()),
     MockGL = mock_gl(Response),
@@ -212,23 +213,31 @@ write_bytes_caller_killed_mid_write_still_restores_encoding_test() ->
     %% A mock device that holds back its put_chars reply until released. The
     %% caller is killed while the write is pending; the helper must still
     %% restore the previous encoding once the device answers.
+    ok = beamtalk_fifo_lock:ensure_table(),
     Test = self(),
     Dev = spawn(fun() -> held_device(Test) end),
     Caller = spawn(fun() ->
         group_leader(Dev, self()),
         beamtalk_console:writeBytes(<<128, 255>>)
     end),
-    receive
-        {held, put_chars} -> ok
-    after 5000 -> error(put_chars_never_arrived)
-    end,
-    exit(Caller, kill),
-    Dev ! release,
-    receive
-        {held, {setopts, [{encoding, unicode}]}} -> ok
-    after 5000 -> error(encoding_never_restored)
-    end,
-    exit(Dev, kill).
+    try
+        receive
+            {held, {setopts, [{encoding, latin1}]}} -> ok
+        after 5000 -> error(encoding_never_switched)
+        end,
+        receive
+            {held, put_chars} -> ok
+        after 5000 -> error(put_chars_never_arrived)
+        end,
+        exit(Caller, kill),
+        Dev ! release,
+        receive
+            {held, {setopts, [{encoding, unicode}]}} -> ok
+        after 5000 -> error(encoding_never_restored)
+        end
+    after
+        exit(Dev, kill)
+    end.
 
 %% Answers getopts/setopts at once; reports put_chars and holds its reply.
 held_device(Test) ->
@@ -286,6 +295,7 @@ write_bytes_non_binary_raises_type_error_test() ->
     ?assertBtError(type_error, beamtalk_console:writeBytes([1, 2])).
 
 write_bytes_to_dying_device_returns_nil_test() ->
+    ok = beamtalk_fifo_lock:ensure_table(),
     with_dying_gl(fun() ->
         ?assertEqual(nil, beamtalk_console:writeBytes(<<128, 255>>))
     end).

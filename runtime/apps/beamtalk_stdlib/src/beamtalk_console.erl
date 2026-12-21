@@ -45,7 +45,7 @@ valid UTF-8 cannot go through it. `writeBytes:` is the byte path: it writes a
 `Binary` to stdout unchanged, whatever its bytes. It switches the device to
 latin1 for the one write (a latin1 device passes bytes through), then
 restores the previous encoding. The switch, write and restore run in a helper
-process under a node-local lock, so a caller killed mid-write cannot leave the
+process under a node-local lock (`beamtalk_fifo_lock`), so a caller killed mid-write cannot leave the
 device in latin1 and concurrent `writeBytes:` calls take turns. Text another
 process prints to the same device during the write is still written as latin1.
 
@@ -256,16 +256,18 @@ write_bytes(Device, Bytes, Selector) ->
     {_Pid, MRef} = spawn_monitor(fun() ->
         Result =
             try
-                global:trans(
-                    {{?MODULE, Device}, self()},
-                    fun() ->
+                %% Keyed on the resolved device: devices do not share encoding
+                %% state, so a stuck device blocks only its own writers.
+                case
+                    beamtalk_fifo_lock:with_lock({?MODULE, group_leader()}, infinity, fun() ->
                         with_latin1_device(Device, fun() ->
                             io:request(Device, {put_chars, latin1, Bytes})
                         end)
-                    end,
-                    [node()],
-                    infinity
-                )
+                    end)
+                of
+                    {ok, Written} -> Written;
+                    {error, _} = LockError -> LockError
+                end
             catch
                 Class:Reason -> {raised, Class, Reason}
             end,
