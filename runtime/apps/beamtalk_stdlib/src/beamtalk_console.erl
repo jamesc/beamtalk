@@ -47,8 +47,11 @@ latin1 for the one write (a latin1 device passes bytes through), then
 restores the previous encoding. The switch, write and restore run in a helper
 process under a node-local lock (`beamtalk_fifo_lock`), so a caller killed
 mid-write cannot leave the device in latin1 and concurrent `writeBytes:` calls
-take turns. Text another process prints to the same device during the write is
-still written as latin1.
+take turns. Text another process prints to the same device during the write
+is written as latin1: code points up to U+00FF come out as single non-UTF-8
+bytes, and a code point above U+00FF cannot be encoded, so that other write may
+fail with an `io_error`. The lock is node-wide: a device that never answers
+stalls every `writeBytes:` caller.
 
 ## Invalid UTF-8 on stdin
 
