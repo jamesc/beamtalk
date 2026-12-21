@@ -280,6 +280,7 @@ impl TypeChecker {
                 let others: Vec<InferredType> = split.others.iter().map(|m| (*m).clone()).collect();
                 parts.push(self.infer_union_message_send(
                     &others,
+                    None,
                     selector_name,
                     arguments,
                     arg_types,
@@ -344,6 +345,7 @@ impl TypeChecker {
             let others: Vec<InferredType> = split.others.iter().map(|m| (*m).clone()).collect();
             parts.push(self.infer_union_message_send(
                 &others,
+                None,
                 selector_name,
                 arguments,
                 arg_types,

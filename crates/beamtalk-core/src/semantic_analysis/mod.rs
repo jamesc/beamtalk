@@ -1959,7 +1959,6 @@ fn run_visibility_validators(
         &result.class_hierarchy,
         &result.alias_registry,
         cx.current_package,
-        cx.provision_packages,
         &mut result.diagnostics,
     );
     // ADR 0127 §3 "Name resolution": flattened provisions are checked

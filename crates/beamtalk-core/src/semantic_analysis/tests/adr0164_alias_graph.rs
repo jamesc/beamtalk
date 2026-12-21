@@ -1097,7 +1097,6 @@ mod generated {
             &hierarchy,
             &registry,
             Some("pkg"),
-            &std::collections::HashMap::new(),
             &mut diags,
         );
         check_alias_leaked_visibility(&module, &hierarchy, &registry, Some("pkg"), &mut diags);
@@ -1123,4 +1122,28 @@ mod generated {
             check(&graph)?;
         }
     }
+}
+
+/// ADR 0164 §4: a protocol's provided method that names an internal
+/// recursive alias is reported once, at the protocol, even when a class of
+/// the same file and package flattens it in (`uses:`): the flattened copy
+/// is the same method, not a second exported signature.
+#[test]
+fn a_provision_naming_an_internal_recursive_alias_is_reported_once() {
+    let src = "internal type Tree = Integer | List(Tree)\n\n\
+               Protocol define: Walkable\n  size -> Integer\n  walk: t :: Tree => nil\n\n\
+               internal Object subclass: Walker\n  uses: Walkable\n  size => 0\n";
+    let ctx = crate::semantic_analysis::AnalysisContext::default().with_current_package("pkg");
+    let messages: Vec<String> = crate::semantic_analysis::analyse_full(&parse_module(src), ctx)
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("Internal recursive type alias"))
+        .map(|d| d.message.to_string())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Internal recursive type alias 'Tree' appears in the exported signature of 'Walkable >> walk:'"
+        ]
+    );
 }

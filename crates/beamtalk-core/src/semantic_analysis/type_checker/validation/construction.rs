@@ -38,6 +38,10 @@ impl TypeChecker {
         let Some(declared_type) = hierarchy.state_field_type(&class_name, &field.name) else {
             return; // No type annotation on this field
         };
+        // ADR 0164 §4: a value headed by a recursive alias reference is
+        // judged by its head-normal form, which carries the alias's name.
+        let normal_value = self.cx(hierarchy).head_normal_if_alias(value_ty);
+        let value_ty = normal_value.as_ref().unwrap_or(value_ty);
         // `expand_alias_structural` / `resolve_display_name` below
         // key an alias lookup by exact bare name — only a `DeclaredType::
         // Simple` could ever be a registered alias reference to begin with,
@@ -244,9 +248,8 @@ impl TypeChecker {
             // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
-            // A recursive alias reference (ADR 0164 §4) as the value's own
-            // type is skipped like `Dynamic`; judging it by its unfolding
-            // here is left to phase 5.
+            // A recursive alias reference (ADR 0164 §4) was head-normalised
+            // above, so none reaches here.
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
             | InferredType::Never

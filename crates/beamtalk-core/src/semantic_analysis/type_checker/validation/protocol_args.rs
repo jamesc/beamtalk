@@ -215,6 +215,20 @@ impl TypeChecker {
         // base: `Enumerable`, not `Enumerable(T)`).
         let base_protocol = expected_protocol;
 
+        // ADR 0164 §4: an argument headed by a recursive alias reference
+        // conforms through its head-normal form, as the spelled-out union
+        // would; the diagnostic names the alias.
+        if let Some(normal) = self.cx(hierarchy).head_normal_if_alias(arg_type) {
+            self.check_protocol_argument_conformance(
+                &normal,
+                expected_protocol,
+                span,
+                hierarchy,
+                protocol_registry,
+            );
+            return;
+        }
+
         match arg_type {
             InferredType::Known { class_name, .. } => {
                 let Some(_protocol) = protocol_registry.get(base_protocol) else {
@@ -318,8 +332,9 @@ impl TypeChecker {
             // argument expression itself inside a `typed` class (BT-5345; not
             // for an explicit `Dynamic` annotation, nor outside `typed` classes).
             // A symbol singleton is no class with selectors to conform by.
-            // A recursive alias reference conforms through its unfolding
-            // (ADR 0164 phase 5); until then it is skipped like `Dynamic`.
+            // A recursive alias reference was head-normalised above (ADR
+            // 0164 §4); an unfolding that is still a reference (a stale
+            // declaration unfolds to `Dynamic`) cannot reach here.
             InferredType::TypeVar { .. }
             | InferredType::Singleton { .. }
             | InferredType::Dynamic(_)

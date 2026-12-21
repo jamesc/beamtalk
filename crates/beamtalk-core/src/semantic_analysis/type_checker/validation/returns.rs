@@ -152,6 +152,11 @@ impl TypeChecker {
 
         let parts = self.cx_parts();
         let cx = parts.cx(hierarchy, None);
+        // ADR 0164 §4: a body headed by a recursive alias reference is judged
+        // by its head-normal form, which carries the alias's name for the
+        // diagnostic.
+        let normal_body = cx.head_normal_if_alias(body_type);
+        let body_type = normal_body.as_ref().unwrap_or(body_type);
         // ADR 0147: a shape in the body or the declared return type is judged
         // structurally. A `Dynamic` body keeps its dedicated hint path.
         if !matches!(body_type, InferredType::Dynamic(_))
@@ -212,9 +217,8 @@ impl TypeChecker {
                 | InferredType::Intersection { .. }
                 // A shape body is judged before this match (ADR 0147).
                 | InferredType::Shape { .. }
-                // A recursive alias reference as the body type bails
-                // silently; judging it by its unfolding here is left to
-                // ADR 0164 phase 5. (A declared one is judged below.)
+                // A recursive alias reference body was head-normalised
+                // above (ADR 0164 §4), so none reaches here.
                 | InferredType::AliasRef { .. }
                 | InferredType::Singleton { .. }
                 | InferredType::Known { .. } => {}

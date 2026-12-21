@@ -855,7 +855,8 @@ impl InferredType {
     ///
     /// Scoped to `type_checker` (not merely `pub(crate)`): the "structurally
     /// identical" guarantee only holds because [`tag_alias_expansion`]'s only
-    /// caller is `type_resolver.rs`'s own alias-expansion point — a caller
+    /// callers are the resolver's alias-expansion point and the unfolding of
+    /// a recursive alias reference — a caller
     /// outside this module has no way to uphold that invariant.
     ///
     /// [`tag_alias_expansion`]: Self::tag_alias_expansion
@@ -913,18 +914,20 @@ impl InferredType {
 
     /// Rewrites this type's top-level provenance to
     /// [`TypeProvenance::Aliased`] (ADR 0108) — the single
-    /// construction path for that provenance variant, called exactly once,
-    /// at the point [`resolve_type_annotation`](super::resolve_type_annotation)
-    /// finishes eagerly expanding a `Simple` annotation that names a
-    /// registered alias. A no-op for [`Dynamic`](Self::Dynamic) and
+    /// construction path for that provenance variant, called at the two
+    /// points that produce an alias's exact expansion:
+    /// [`resolve_type_annotation`](super::resolve_type_annotation) finishing
+    /// eagerly expanding a `Simple` annotation that names a registered alias,
+    /// and `TypeCx::unfold` unfolding a recursive alias reference one level
+    /// (ADR 0164 §4). A no-op for [`Dynamic`](Self::Dynamic) and
     /// [`Never`](Self::Never), which carry no provenance slot.
     ///
     /// Callers **must** only call this with `self` already equal to the
     /// exact expansion `name` resolves to — the display layer trusts the tag
     /// unconditionally (see `alias_display_name`'s doc), so tagging an
     /// unrelated value would silently produce a false `Name (…)` diagnostic.
-    /// Kept out of `pub(crate)` for this reason: `type_resolver.rs` is the
-    /// only call site able to uphold the invariant.
+    /// Kept out of `pub(crate)` for this reason: `type_resolver.rs` and
+    /// `type_context.rs` are the only call sites able to uphold the invariant.
     #[must_use]
     pub(in crate::semantic_analysis::type_checker) fn tag_alias_expansion(
         self,
@@ -1130,6 +1133,28 @@ impl InferredType {
             return Some(eco_format!("{alias_name} ({structural})"));
         }
         Some(structural)
+    }
+
+    /// [`Self::display_for_diagnostic`] for hover (ADR 0164 §8): a recursive
+    /// alias reference shows its name and exactly one level of its
+    /// unfolding, the inner references by name
+    /// (`Tree (Nil | Integer | List(Tree))`). Every other type, and a
+    /// reference that cannot be unfolded against `aliases` (no table, or a
+    /// stale declaration), displays as [`Self::display_for_diagnostic`] does.
+    #[must_use]
+    pub fn display_for_hover(
+        &self,
+        aliases: Option<&crate::semantic_analysis::alias_registry::AliasRegistry>,
+        hierarchy: Option<&crate::semantic_analysis::class_hierarchy::ClassHierarchy>,
+    ) -> Option<EcoString> {
+        if let Self::AliasRef { name, .. } = self
+            && let Some(aliases) = aliases
+            && let Some(unfolded) = super::TypeCx::detached(hierarchy, Some(aliases)).unfold(self)
+            && unfolded.alias_display_name() == Some(name)
+        {
+            return unfolded.display_for_diagnostic();
+        }
+        self.display_for_diagnostic()
     }
 
     /// `Name` or `Name(Arg, …)`: an alias reference's text (ADR 0164 §4).

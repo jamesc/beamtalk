@@ -1021,7 +1021,9 @@ fn identifier_hover_info(ident: &Identifier, env: &HoverEnv<'_>) -> HoverInfo {
     }
     // Show inferred type if available
     let inferred = env.type_map.get(ident.span);
-    let type_info = inferred.and_then(InferredType::display_for_diagnostic);
+    // ADR 0164 §8: a recursive alias shows its name and one level.
+    let type_info =
+        inferred.and_then(|ty| ty.display_for_hover(env.alias_registry, Some(env.hierarchy)));
     let mut contents = if let Some(ty) = type_info {
         format!("Identifier: `{}` — Type: {ty}", ident.name)
     } else {
@@ -3269,6 +3271,36 @@ mod tests {
                 .contents
                 .contains("RestartStrategy (#temporary | #transient | #permanent)"),
             "Alias-typed value should show `AliasName (expansion)`. Got: {}",
+            hover.contents
+        );
+    }
+
+    #[test]
+    fn hover_on_a_recursive_alias_shows_its_name_and_one_level() {
+        // ADR 0164 §8: the name, then exactly one unfolding; the inner
+        // reference prints by name.
+        let source = "type Tree = Nil | Integer | List(Tree)\n\n\
+                       Object subclass: Probe\n  run: t :: Tree => t\n";
+        let tokens = lex_with_eof(source);
+        let (module, _) = parse(tokens);
+        let hierarchy = ClassHierarchy::build(&module).0;
+        let alias_registry = alias_registry_for(&module, &hierarchy);
+        let offset = source.rfind("=> t").unwrap() + "=> ".len();
+        let hover = compute_hover(
+            &module,
+            source,
+            pos_at(source, offset),
+            &hierarchy,
+            None,
+            Some(&std::sync::Arc::new(alias_registry)),
+            None,
+        )
+        .expect("hover on a recursive-alias-typed value");
+        assert!(
+            hover
+                .contents
+                .contains("Type: Tree (Nil | Integer | List(Tree))"),
+            "{}",
             hover.contents
         );
     }
