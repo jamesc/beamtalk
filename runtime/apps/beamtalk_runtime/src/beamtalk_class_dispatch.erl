@@ -39,6 +39,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_self_send/3,
     class_self_direct_ok/4,
     class_self_dispatch_local/4,
+    undefined_class_function/4,
     metaclass_send/4,
     unwrap_class_call/1,
     class_method_fun_name/1,
@@ -1095,6 +1096,18 @@ class_self_dispatch_local(ClassName, Selector, Args, ClassSelf) when
     is_list(Args)
 ->
     beamtalk_class_dispatch_self:class_self_dispatch_local(ClassName, Selector, Args, ClassSelf).
+
+-doc """
+ADR 0166 §6a: what every compiled class module's
+`'$handle_undefined_function'/2` calls with its own `Module` and `ClassName`.
+A call to a `class_<sel>` the module no longer exports (a reload removed the
+class method while older code still self-sends it) becomes the class-side send
+it stood for; anything else raises `undef` as before. See
+`beamtalk_class_dispatch_self:undefined_class_function/4`.
+""".
+-spec undefined_class_function(module(), class_name(), atom(), list()) -> term() | no_return().
+undefined_class_function(Module, ClassName, FunName, Args) ->
+    beamtalk_class_dispatch_self:undefined_class_function(Module, ClassName, FunName, Args).
 
 -doc """
 Dispatch a class method call (the main logic for the catch-all clause).

@@ -26,6 +26,10 @@ use beamtalk_core::ast::{
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
 
+/// The function `error_handler` calls on a miss in a module that exports it
+/// (ADR 0166 §6a). Every class module exports it.
+pub(in crate::core_erlang) const UNDEFINED_FUNCTION_HANDLER: &str = "$handle_undefined_function";
+
 impl CoreErlangGenerator {
     /// Generates standalone function bodies for class-side methods.
     ///
@@ -145,7 +149,51 @@ impl CoreErlangGenerator {
         }
         self.class_method_selectors_mut().clear();
         self.set_class_slot_constructor_selector(None);
+        docs.push(self.undefined_class_function_handler_doc(class));
         Ok(Document::Vec(docs))
+    }
+
+    /// ADR 0166 §6a: `'$handle_undefined_function'/2`, emitted in every class
+    /// module (exported by [`Self::build_class_method_export_doc`]).
+    ///
+    /// Code of an older version of this module can still be running a class
+    /// method whose guarded direct call `Mod:class_<sel>(ClassSelf, ...)`
+    /// names a class method a reload removed. `error_handler` calls this on
+    /// that miss, and the runtime turns the call into the class-side send it
+    /// stood for (`beamtalk_class_dispatch:undefined_class_function/4`):
+    /// an inherited method or `does_not_understand`, never `undef`. Any other
+    /// undefined function, and a hashed `class_kw_<hash>` name, still raises
+    /// `undef`. It costs nothing on a hit: the error handler runs only after
+    /// a miss.
+    ///
+    /// ```erlang
+    /// '$handle_undefined_function'/2 = fun (FunName, Args) ->
+    ///     call 'beamtalk_class_dispatch':'undefined_class_function'(
+    ///         'bt@counter', 'Counter', FunName, Args)
+    /// ```
+    fn undefined_class_function_handler_doc(&self, class: &ClassDefinition) -> Document<'static> {
+        docvec![
+            "\n",
+            fname(UNDEFINED_FUNCTION_HANDLER, 2),
+            " = fun (FunName, Args) ->",
+            nest(
+                INDENT,
+                docvec![
+                    line(),
+                    beamtalk_cerl_doc::form::call(
+                        "beamtalk_class_dispatch",
+                        "undefined_class_function",
+                        [
+                            leaf::atom(self.module_name.clone()),
+                            leaf::atom(class.name.name.to_string()),
+                            leaf::var("FunName"),
+                            leaf::var("Args"),
+                        ],
+                    ),
+                ]
+            ),
+            "\n",
+        ]
     }
 
     /// ADR 0084: Lower the `classMethods:` argument of a programmatic
