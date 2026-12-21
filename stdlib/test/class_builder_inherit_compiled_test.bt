@@ -34,8 +34,7 @@ TestCase subclass: ClassBuilderInheritCompiledTest
       superclass: Collection;
       methods: #{
         #size => [:inst | 0],
-        #do: => [:inst :blk | nil],
-        #isEmpty => [:inst | inst size == 0]
+        #do: => [:inst :blk | nil]
       };
       register
     self.cls := Beamtalk classNamed: #BT6663Super

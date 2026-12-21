@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6693: `super` in a ClassBuilder instance-method block starts above the
+// built class, not above the class the block is written in.
+
+TestCase subclass: ClassBuilderSuperInstanceTest
+  field: cls = nil
+
+  tearDown => self.cls isNil ifFalse: [self.cls removeFromSystem]
+
+  testSuperReachesCompiledSuperclass =>
+    Collection classBuilder name: #BT6693Coll; superclass: Collection; methods: #{
+        #size => [:inst | 0],
+        #do: => [:inst :blk | nil],
+        #isEmpty => [:inst | (super isEmpty) not]
+      }; register
+    self.cls := Beamtalk classNamed: #BT6693Coll
+    self assert: self.cls new isEmpty equals: false
+
+  testSuperWithArgumentsFromNestedBlock =>
+    Collection classBuilder name: #BT6693Nested; superclass: Collection; methods: #{
+        #size => [:inst | 2],
+        #do: => [:inst :blk |
+          blk value: 1
+          blk value: 2
+        ],
+        #collect: => [:inst :blk | #(0) collect: [:each | super collect: blk]]
+      };
+      classMethods: #{#withAll: => [:self :list | list]};
+      register
+    self.cls := Beamtalk classNamed: #BT6693Nested
+    self
+      assert: (self.cls new collect: [:x | x * 10])
+      equals: #(#(10, 20))
+
+  testSuperInAddMethodBlock =>
+    Collection classBuilder name: #BT6693Add;
+      superclass: Collection;
+      addMethod: #size body: [:inst | 0];
+      addMethod: #do: body: [:inst :blk | nil];
+      addMethod: #isEmpty body: [:inst | (super isEmpty) not];
+      register
+    self.cls := Beamtalk classNamed: #BT6693Add
+    self assert: self.cls new isEmpty equals: false
+
+  testSuperClassAnswersTheReceiversClass =>
+    Object classBuilder name: #BT6693Class; superclass: Object; methods: #{
+        #kind => [:inst | super class]
+      }; register
+    self.cls := Beamtalk classNamed: #BT6693Class
+    self assert: self.cls new kind equals: self.cls
+
+  testSuperIntoBuilderSuperclass =>
+    Object classBuilder name: #BT6693Base; superclass: Object; methods: #{
+        #greet => [:inst | "base"]
+      }; register
+    base := Beamtalk classNamed: #BT6693Base
+    Object classBuilder name: #BT6693Sub; superclass: base; methods: #{
+        #greet => [:inst | (super greet) ++ "-sub"]
+      }; register
+    self.cls := Beamtalk classNamed: #BT6693Sub
+    self assert: self.cls new greet equals: "base-sub"
+    self.cls removeFromSystem
+    self.cls := base

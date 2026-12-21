@@ -20,9 +20,10 @@ use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf::fname;
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{
-    Block, ClassDefinition, Expression, Identifier, Literal, MapPair, MessageSelector,
-    MethodDefinition, ParameterDefinition,
+    Block, BuilderCascade, CascadeMessage, ClassDefinition, Expression, Identifier, Literal,
+    MapPair, MessageSelector, MethodDefinition, ParameterDefinition,
 };
+use beamtalk_core::ast_walker::walk_expression;
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
 
@@ -200,6 +201,48 @@ impl CoreErlangGenerator {
         ]
     }
 
+    /// Records the instance-method blocks of a `ClassBuilder` construction
+    /// cascade so `super` in them starts above the built class.
+    ///
+    /// A `super` in such a block of a class whose `name:` is computed has no
+    /// class to start above at compile time, and is an error.
+    pub(in crate::core_erlang) fn register_builder_instance_blocks(
+        &mut self,
+        receiver: &Expression,
+        messages: &[CascadeMessage],
+    ) -> Result<()> {
+        let Some(cascade) = BuilderCascade::read(receiver, messages) else {
+            return Ok(());
+        };
+        let blocks = cascade.instance_method_blocks;
+        let Some(class_name) = cascade.class_name else {
+            for block in blocks {
+                let mut super_span = None;
+                for stmt in &block.body {
+                    walk_expression(&stmt.expression, &mut |expr| {
+                        if let Expression::Super(span) = expr {
+                            super_span.get_or_insert(*span);
+                        }
+                    });
+                }
+                if let Some(span) = super_span {
+                    return Err(CodeGenError::UnsupportedFeature {
+                        feature: "`super` in a ClassBuilder instance-method block needs a \
+                                  literal `name:` symbol in the same cascade"
+                            .to_string(),
+                        span: Some(span),
+                    });
+                }
+            }
+            return Ok(());
+        };
+        for block in blocks {
+            self.builder_instance_blocks
+                .insert(block.span, class_name.clone());
+        }
+        Ok(())
+    }
+
     /// ADR 0084: Lower the `classMethods:` argument of a programmatic
     /// `ClassBuilder` cascade — a map literal whose values are class-method block
     /// literals — into a Core Erlang map whose values are class-method funs.
@@ -332,7 +375,7 @@ impl CoreErlangGenerator {
         class_name: &str,
     ) -> Result<Document<'static>> {
         if let Expression::Literal(Literal::Symbol(sym), _) = key
-            && let Some(selector) = super::class_builder_source::selector_from_symbol(sym)
+            && let Some(selector) = MessageSelector::from_symbol(sym)
             && let Expression::Block(block) = value
         {
             // A class-method block declares `self` plus one parameter per

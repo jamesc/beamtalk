@@ -1,0 +1,56 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6700: what a ClassBuilder class inherits from a compiled superclass
+// follows a hot reload of the superclass's module. It needs a live workspace.
+
+Object subclass: CbrBase
+  printString -> String => "one"
+  greet => "hi one"
+// => "CbrBase"
+
+CbrBase classBuilder name: #CbrBuilt; superclass: CbrBase; methods: #{#shout => [:inst | super greet]}; register
+// => _
+
+built := CbrBuilt new
+// => _
+
+built printString
+// => "one"
+
+built displayString
+// => "one"
+
+built greet
+// => "hi one"
+
+built shout
+// => "hi one"
+
+Object subclass: CbrBase
+  printString -> String => "two"
+  greet => "hi two"
+// => "CbrBase"
+
+built printString
+// => "two"
+
+built displayString
+// => "two"
+
+built greet
+// => "hi two"
+
+built shout
+// => "hi two"
+
+// A reload that drops the override gives the Object protocol back.
+Object subclass: CbrBase
+  greet => "hi three"
+// => "CbrBase"
+
+built printString
+// => "CbrBuilt"
+
+built shout
+// => "hi three"
