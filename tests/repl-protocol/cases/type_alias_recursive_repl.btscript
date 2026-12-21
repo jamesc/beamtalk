@@ -1,0 +1,82 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0164 §7 and §8 at the REPL: recursive type aliases declared at the
+// prompt, used by later turns, and redefined live.
+
+// ===========================================================================
+// A recursive alias declared at the prompt echoes its name, and a later turn
+// holds nested values in it.
+// ===========================================================================
+
+type HrJson = Nil | Integer | String | List(HrJson)
+// => "HrJson"
+
+doc :: HrJson := #(1, nil, #("two", #(3)))
+// => _
+
+doc size
+// => 3
+
+// An unguarded cycle is still rejected, with the hint.
+type HrLoop = HrLoop | Integer
+// => ERROR: is not guarded by a type constructor
+
+// A rejected redefinition leaves the table unchanged: `HrJson` still holds
+// nested lists afterwards.
+type HrJson = HrJson | Integer
+// => ERROR: is not guarded by a type constructor
+
+again :: HrJson := #(#(#(1)))
+// => _
+
+again size
+// => 1
+
+// ===========================================================================
+// Hot reload through the reference closure (ADR 0164 §7): the fixture class
+// names only `HrTree`, but its annotation records `HrTree`'s whole closure,
+// so redefining `HrLeaf` re-checks it. The `matchExhaustive:` that covered
+// `Integer | Float` is non-exhaustive once `HrLeaf` gains `Boolean`.
+// ===========================================================================
+
+type HrLeaf = Integer | Float
+// => "HrLeaf"
+
+type HrTree = HrLeaf | List(HrTree)
+// => "HrTree"
+
+:load tests/repl-protocol/fixtures/hot_reload_recursive_alias.bt
+// => Loaded: HotReloadTreeWalker
+
+((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadTreeWalker") isEmpty
+// => true
+
+type HrLeaf = Integer | Float | Boolean
+// => "HrLeaf"
+
+// Poll until the asynchronous re-check worker posts the finding (capped at
+// ~30s; the loop exits as soon as it lands).
+_hrtPoll := 0. [((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadTreeWalker") isEmpty and: [_hrtPoll < 1500]] whileTrue: [Timer sleep: 20. _hrtPoll := _hrtPoll + 1]. ((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadTreeWalker") anySatisfy: [:f | ((Erlang maps) get: #message with: f) includesSubstring: "Boolean"]
+// => true
+
+// ===========================================================================
+// An arity change reaches its use sites (ADR 0164 §7): `HrOpt(T)` becomes
+// `HrOpt(T, E)`, and the loaded class that gives it one argument is
+// re-checked and warned.
+// ===========================================================================
+
+type HrOpt(T) = T | Nil
+// => "HrOpt"
+
+:load tests/repl-protocol/fixtures/hot_reload_alias_arity.bt
+// => Loaded: HotReloadOptUser
+
+((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadOptUser") isEmpty
+// => true
+
+type HrOpt(T, E) = T | E | Nil
+// => "HrOpt"
+
+_hroPoll := 0. [((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadOptUser") isEmpty and: [_hroPoll < 1500]] whileTrue: [Timer sleep: 20. _hroPoll := _hroPoll + 1]. ((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloadOptUser") anySatisfy: [:f | ((Erlang maps) get: #message with: f) includesSubstring: "takes 2 type arguments but was given 1"]
+// => true

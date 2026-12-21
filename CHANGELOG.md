@@ -29,6 +29,8 @@
 
 ### Tooling
 
+- **A parametric type alias declared at the REPL keeps its parameters in later turns (ADR 0164).** `type Opt(T) = T | Nil` was replayed to later turns, `:load`ed files and the live re-check as `type Opt = T | Nil`, so `Opt(Integer)` was never instantiated and a class using it recorded no dependency on `Opt`. A live arity change (`Opt(T)` to `Opt(T, E)`) now re-checks such a class and reports the count warning. A new REPL end-to-end case also covers recursive aliases: declaring and using one, a rejected redefinition leaving the old declaration, and the re-check through the alias's whole reference closure (BT-6542).
+
 - **MCP `save_method` and `try_method` take an optional `side` (`instance` or `class`),** and `compile:source:` / `tryCompile:source:` sent to a metaclass (`Counter class compile: #sel source: "..."`) install a class-side method (BT-5165, #6676).
 - **Property options on every test surface (ADR 0163, BT-6453, BT-6454).** `beamtalk test` takes `--property-seed N|random`, `--property-cases N`, `--property-replay TOKEN` and `--property-timeout-cap S` (variables `BEAMTALK_PROPERTY_SEED`, `BEAMTALK_PROPERTY_CASES`). The `test` operation and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`, and `TestCase class run:replay:` replays a token from Beamtalk. `--format json` carries `property_seed` and, for a failing property, a `property` object with its `token`. A property test's deadline is extended while it makes progress, and a timeout names the case reached.
 - **Nightly property soak (BT-6456).** A scheduled CI job runs the property tests with a random seed and a large case count (`just test-properties-soak`; see `docs/development/testing-strategy.md`).

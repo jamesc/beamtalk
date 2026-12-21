@@ -514,10 +514,16 @@ compile_expression_via_port(Mode, Expression, ModuleName, Bindings, KnownTypeAli
                     compile_protocol_definition_result(ProtocolInfo, additive);
                 %% ADR 0108 Phase 8: type alias definition — no
                 %% Core Erlang/bytecode step (aliases erase entirely).
+                %% `params` (ADR 0164) must survive: the session alias
+                %% table replays each declaration to later turns and to
+                %% the compiler server's ambient cache with its parameter
+                %% list, so dropping it here turns `type Opt(T) = T | Nil`
+                %% into `type Opt = T | Nil` for every later compile.
                 {ok, type_alias_definition, AliasInfo} ->
                     Warnings = maps:get(warnings, AliasInfo, []),
                     {ok, type_alias_definition,
-                        maps:with([alias_name, expansion, doc_comment], AliasInfo), Warnings};
+                        maps:with([alias_name, params, expansion, doc_comment], AliasInfo),
+                        Warnings};
                 {ok, CoreErlang, Warnings, ExprInfo} ->
                     compile_standard_expression(CoreErlang, Warnings, ExprInfo);
                 {error, Diagnostics} ->
