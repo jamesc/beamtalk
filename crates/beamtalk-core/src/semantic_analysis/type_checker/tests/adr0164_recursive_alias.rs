@@ -199,3 +199,26 @@ Object subclass: Probe
 ";
     assert_eq!(messages(source), Vec::<String>::new());
 }
+
+#[test]
+fn a_slot_typed_with_a_nilable_recursive_alias_needs_no_value() {
+    let source = r"
+type Tree = Nil | Integer | List(Tree)
+type Rows = Integer | List(Rows)
+
+Value subclass: Holder
+  field: doc :: Tree
+  field: rows :: Rows
+
+Object subclass: Probe
+  run => Holder new
+";
+    let msgs: Vec<String> = analyse_diags(source)
+        .into_iter()
+        .map(|d| d.message.to_string())
+        .filter(|m| m.contains("`doc`") || m.contains("`rows`"))
+        .collect();
+    // Only the slot whose alias has no `Nil` must be supplied.
+    assert!(msgs.iter().all(|m| !m.contains("`doc`")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("`rows`")), "{msgs:?}");
+}

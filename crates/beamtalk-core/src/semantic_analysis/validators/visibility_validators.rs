@@ -166,8 +166,9 @@ pub fn check_class_visibility(
 
 /// E0402 (ADR 0164 §4) over every signature of `module` that
 /// [`check_class_visibility`]'s public-signature check leaves alone: the
-/// state and methods of an internal class, an internal method, and a
-/// standalone method on an internal or unknown class. Like that check, it
+/// state and methods of an internal class, an internal method, a
+/// standalone method on an internal or unknown class, and every protocol
+/// signature and provided method. Like that check, it
 /// runs only for a package (`current_package`), and skips a provision
 /// flattened in from another package's protocol.
 pub fn check_internal_recursive_alias_exports(
@@ -213,6 +214,9 @@ pub fn check_internal_recursive_alias_exports(
             }
         }
     }
+    for protocol in &module.protocols {
+        check_protocol_internal_recursive_alias_exports(protocol, alias_registry, diagnostics);
+    }
     for method_def in &module.method_definitions {
         let public_target = hierarchy
             .get_class(&method_def.class_name.name)
@@ -224,6 +228,68 @@ pub fn check_internal_recursive_alias_exports(
                 alias_registry,
                 diagnostics,
             );
+        }
+    }
+}
+
+/// [`check_internal_recursive_alias_exports`] over one protocol: its
+/// signatures and provided methods, typed locals and block parameters in
+/// their bodies included, are exported whole and inlined the same way
+/// (`InternalAliasExpander::expand_protocol_definition`).
+fn check_protocol_internal_recursive_alias_exports(
+    protocol: &crate::ast::ProtocolDefinition,
+    alias_registry: &AliasRegistry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let name = &protocol.name.name;
+    for sig in protocol
+        .method_signatures
+        .iter()
+        .chain(&protocol.class_method_signatures)
+    {
+        let selector = sig.selector.name();
+        let annotations = sig
+            .parameters
+            .iter()
+            .filter_map(|p| p.type_annotation.as_ref())
+            .chain(sig.return_type.as_ref());
+        for ty in annotations {
+            check_internal_recursive_alias_export(
+                ty,
+                name,
+                Some(&selector),
+                alias_registry,
+                diagnostics,
+            );
+        }
+    }
+    for method in &protocol.provided_methods {
+        check_method_internal_recursive_alias_export(method, name, alias_registry, diagnostics);
+        let selector = method.selector.name();
+        for stmt in &method.body {
+            walk_expression(&stmt.expression, &mut |expr| {
+                let annotations: Vec<&TypeAnnotation> = match expr {
+                    Expression::Assignment {
+                        type_annotation: Some(ty),
+                        ..
+                    } => vec![ty],
+                    Expression::Block(block) => block
+                        .parameters
+                        .iter()
+                        .filter_map(|p| p.type_annotation.as_ref())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for ty in annotations {
+                    check_internal_recursive_alias_export(
+                        ty,
+                        name,
+                        Some(&selector),
+                        alias_registry,
+                        diagnostics,
+                    );
+                }
+            });
         }
     }
 }
@@ -1875,6 +1941,27 @@ mod tests {
             vec![
                 "Internal recursive type alias 'Tree' appears in the exported signature of 'Parser >> walk:'"
             ]
+        );
+    }
+
+    #[test]
+    fn internal_recursive_alias_in_a_protocol_is_an_error() {
+        let tree = "internal type Tree = Integer | List(Tree)\n\n";
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}Protocol define: Walkable\n  walk: t :: Tree"
+            )),
+            vec![
+                "Internal recursive type alias 'Tree' appears in the exported signature of 'Walkable >> walk:'"
+            ]
+        );
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}Protocol define: Walkable\n  size -> Integer\n  first => \
+                 t :: Tree := 1.\n    [:x :: Tree | x] value: t"
+            ))
+            .len(),
+            2
         );
     }
 
