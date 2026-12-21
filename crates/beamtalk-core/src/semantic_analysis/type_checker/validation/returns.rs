@@ -14,7 +14,6 @@ use super::super::assignability::{Mode, assignable};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{DynamicReason, InferredType, TypeChecker};
-use crate::semantic_analysis::type_checker::TypeCx;
 
 /// Where a checked return value comes from: the method's tail expression
 /// (anchored on the method, "body returns") or an early `^` (BT-5292:
@@ -151,8 +150,8 @@ impl TypeChecker {
             return;
         }
 
-        let aliases = self.alias_registry.clone();
-        let cx = TypeCx::new(hierarchy, None).with_aliases(aliases.as_deref());
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
         // ADR 0147: a shape in the body or the declared return type is judged
         // structurally. A `Dynamic` body keeps its dedicated hint path.
         if !matches!(body_type, InferredType::Dynamic(_))
@@ -416,8 +415,7 @@ impl TypeChecker {
         if Self::metatype_assignable(
             body_type,
             expected,
-            hierarchy,
-            self.protocol_registry.as_deref(),
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             Mode::Lenient,
         ) {
             return;

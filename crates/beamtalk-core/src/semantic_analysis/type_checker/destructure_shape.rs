@@ -248,9 +248,13 @@ fn type_kind(ty: &InferredType) -> Option<Kind> {
 
 /// What is statically known about a right-hand side `value` of type
 /// `value_ty`: a literal first, then its type.
-fn known_source(value: &Expression, value_ty: &InferredType) -> Option<KnownSource> {
+fn known_source(
+    value: &Expression,
+    value_ty: &InferredType,
+    cx: &TypeCx<'_>,
+) -> Option<KnownSource> {
     literal_source(value).or_else(|| {
-        let ty = TypeChecker::non_nil_type(value_ty, &TypeCx::structural());
+        let ty = TypeChecker::non_nil_type(value_ty, cx);
         let kind = type_kind(&ty)?;
         let len = match kind {
             Kind::Tuple => TypeChecker::tuple_arity(&ty),
@@ -270,9 +274,10 @@ fn detect_destructure_mismatch(
     pattern: &Pattern,
     value: &Expression,
     value_ty: &InferredType,
+    cx: &TypeCx<'_>,
 ) -> Option<DestructureMismatch> {
     let (form, needed) = PatternForm::of(pattern)?;
-    let source = known_source(value, value_ty)?;
+    let source = known_source(value, value_ty, cx)?;
     if !form.kinds().contains(&source.kind) {
         return Some(DestructureMismatch::Kind {
             form,
@@ -311,7 +316,9 @@ impl TypeChecker {
         value_ty: &InferredType,
         span: Span,
     ) {
-        let Some(mismatch) = detect_destructure_mismatch(pattern, value, value_ty) else {
+        let Some(mismatch) =
+            detect_destructure_mismatch(pattern, value, value_ty, &self.structural_cx())
+        else {
             return;
         };
         let diagnostic = match mismatch {

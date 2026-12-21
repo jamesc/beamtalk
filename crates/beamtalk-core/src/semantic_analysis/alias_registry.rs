@@ -333,7 +333,81 @@ pub struct AliasRegistry {
     /// not silently suppress a later `register_module` call that
     /// reintroduces it from scratch.
     reported_components: std::collections::HashSet<Vec<EcoString>>,
+    /// What [`is_recursive`](Self::is_recursive) has decided for this table
+    /// (see [`RecursionCache`]). Cleared by every change to `aliases`.
+    recursion: RecursionCache,
 }
+
+/// The answers [`AliasRegistry::is_recursive`] has computed for one alias
+/// table, each with the names deciding it read.
+///
+/// Deciding whether an alias is recursive builds its reference graph, which
+/// reads its whole reference closure; asked once per expansion step, that is
+/// quadratic. The answer depends on the table alone, so it is kept with the
+/// table and dropped whenever the table changes. What the decision read
+/// depends on nothing else either, so a cached answer replays exactly those
+/// names as consulted (ADR 0164 §7): every analysis that asks records the
+/// same dependencies, whether it computed the answer or found it here.
+///
+/// Not part of the registry's value: a clone starts empty and equality
+/// ignores it.
+#[derive(Debug, Default)]
+struct RecursionCache(std::sync::Mutex<HashMap<EcoString, Arc<RecursionFact>>>);
+
+/// One cached answer of [`AliasRegistry::is_recursive`].
+#[derive(Debug)]
+struct RecursionFact {
+    recursive: bool,
+    /// Every name the decision recorded as consulted.
+    consulted: Vec<EcoString>,
+}
+
+impl RecursionCache {
+    fn clear(&mut self) {
+        self.0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    /// The fact for `name`, computed by `decide` (which returns the answer
+    /// and the names it consulted) on a miss.
+    fn get_or_insert(
+        &self,
+        name: &str,
+        decide: impl FnOnce() -> RecursionFact,
+    ) -> Arc<RecursionFact> {
+        let cached = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(name)
+            .cloned();
+        if let Some(fact) = cached {
+            return fact;
+        }
+        let fact = Arc::new(decide());
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(EcoString::from(name), Arc::clone(&fact));
+        fact
+    }
+}
+
+impl Clone for RecursionCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for RecursionCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RecursionCache {}
 
 impl AliasRegistry {
     /// Creates an empty alias registry.
@@ -342,6 +416,7 @@ impl AliasRegistry {
         Self {
             aliases: HashMap::new(),
             reported_components: std::collections::HashSet::new(),
+            recursion: RecursionCache::default(),
         }
     }
 
@@ -424,6 +499,7 @@ impl AliasRegistry {
                 name.clone(),
                 Arc::new(AliasInfo::from_definition(alias_def)),
             );
+            self.recursion.clear();
             registered.push(alias_def);
         }
 
@@ -554,6 +630,7 @@ impl AliasRegistry {
             .any(|d| d.severity == crate::source_analysis::Severity::Error)
         {
             self.aliases = candidate;
+            self.recursion.clear();
             // A successful commit means the check above rejected nothing —
             // the new table has no rejected recursive alias.
             // `self.reported_components` may still hold keys for components
@@ -596,6 +673,7 @@ impl AliasRegistry {
         Self {
             aliases,
             reported_components: std::collections::HashSet::new(),
+            recursion: RecursionCache::default(),
         }
     }
 
@@ -919,6 +997,7 @@ impl AliasRegistry {
             }
 
             self.aliases.entry(info.name.clone()).or_insert(info);
+            self.recursion.clear();
         }
 
         // ADR 0164 §3: the component analysis over the whole accumulated
@@ -1191,7 +1270,21 @@ impl AliasRegistry {
     /// being, changes every file that asked.
     #[must_use]
     pub fn is_recursive(&self, name: &str) -> bool {
-        AliasGraph::build(&self.aliases, Some(vec![EcoString::from(name)]), true).is_recursive(name)
+        let fact = self.recursion.get_or_insert(name, || {
+            let scope = crate::semantic_analysis::consulted::ConsultedScope::begin();
+            let recursive =
+                AliasGraph::build(&self.aliases, Some(vec![EcoString::from(name)]), true)
+                    .is_recursive(name);
+            let consulted = scope.finish().names.into_iter().collect();
+            RecursionFact {
+                recursive,
+                consulted,
+            }
+        });
+        for consulted in &fact.consulted {
+            crate::semantic_analysis::consulted::record_name(consulted);
+        }
+        fact.recursive
     }
 
     /// Whether the registry holds no alias at all.
@@ -1245,6 +1338,7 @@ impl AliasRegistry {
     #[cfg(any(test, feature = "test"))]
     pub fn register_test_alias(&mut self, info: AliasInfo) {
         self.aliases.insert(info.name.clone(), Arc::new(info));
+        self.recursion.clear();
     }
 }
 

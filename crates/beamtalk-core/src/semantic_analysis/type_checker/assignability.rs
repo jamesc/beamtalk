@@ -146,7 +146,7 @@ pub(super) fn assignable(
     hierarchy: &ClassHierarchy,
     mode: Mode,
 ) -> bool {
-    assignable_in(actual, expected, &TypeCx::new(hierarchy, None), mode)
+    assignable_in(actual, expected, &TypeCx::alias_free(hierarchy, None), mode)
 }
 
 /// [`assignable`] with the registries in a [`TypeCx`].

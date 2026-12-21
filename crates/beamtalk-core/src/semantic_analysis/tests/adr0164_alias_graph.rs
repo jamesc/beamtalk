@@ -412,6 +412,33 @@ fn deciding_recursion_records_the_whole_reference_closure() {
 }
 
 #[test]
+fn a_cached_recursion_answer_records_the_same_closure() {
+    // The answer is computed once per table (handover: building the graph
+    // on every expansion step was quadratic), but every analysis that asks
+    // must still record the closure the decision read.
+    let mut registry = AliasRegistry::new();
+    for src in [
+        "type Ax = Bx | Integer",
+        "type Bx = List(Cx)",
+        "type Cx = Integer",
+    ] {
+        registry.register_test_alias(alias_info(src));
+    }
+    let first = ConsultedScope::begin();
+    assert!(!registry.is_recursive("Ax"));
+    let first = first.finish();
+    let second = ConsultedScope::begin();
+    assert!(!registry.is_recursive("Ax"));
+    let second = second.finish();
+    assert_eq!(first.names, second.names);
+    assert!(second.names.contains("Cx"), "{:?}", second.names);
+
+    // A change to the table drops the cached answer.
+    registry.register_test_alias(alias_info("type Cx = List(Ax)"));
+    assert!(registry.is_recursive("Ax"));
+}
+
+#[test]
 fn an_expansion_too_large_to_check_is_rejected_not_passed() {
     // `Dn` names `Dn-1` twice, so expanding `D17` visits 2^17 references:
     // past the walk's budget. The unguarded `Rx` cycle sits behind it, so a

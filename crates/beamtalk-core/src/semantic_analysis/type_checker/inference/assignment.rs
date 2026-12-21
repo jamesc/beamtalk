@@ -13,7 +13,7 @@ use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::TypeCx;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
 use crate::semantic_analysis::type_checker::binary_string_compare;
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
     AssignmentTypeMismatch, ClassObjectType, CrossObjectFieldMutation,
@@ -114,18 +114,13 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn detect_assignment_type_mismatch(
         inferred_ty: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> Option<AssignmentTypeMismatch> {
+        let (hierarchy, protocol_registry) = (cx.hierarchy(), cx.protocols());
         if Self::assignment_unjudged(inferred_ty, declared) {
             return None;
         }
-        let set_operator_verdict = Self::set_operator_assignment_verdict(
-            inferred_ty,
-            declared,
-            hierarchy,
-            protocol_registry,
-        );
+        let set_operator_verdict = Self::set_operator_assignment_verdict(inferred_ty, declared, cx);
         if set_operator_verdict == Some(true) {
             return None;
         }
@@ -140,13 +135,8 @@ impl TypeChecker {
         let declared_members = Self::union_members(declared);
         let has_class_object =
             |members: &[InferredType]| members.iter().any(|m| ClassObjectType::of(m).is_some());
-        let refused_class_object = Self::refused_class_object(
-            inferred_members,
-            declared,
-            hierarchy,
-            protocol_registry,
-            Mode::Strict,
-        );
+        let refused_class_object =
+            Self::refused_class_object(inferred_members, declared, cx, Mode::Strict);
         let assignable = if let Some(verdict) = set_operator_verdict {
             verdict
         } else if has_class_object(inferred_members) || has_class_object(declared_members) {
@@ -159,33 +149,23 @@ impl TypeChecker {
                 .then(|| InferredType::union_of(&inferred_instances));
             // Widening: every member of the value fits the declared type.
             let widening = refused_class_object.is_none()
-                && Self::instances_widen(
-                    &inferred_instances,
-                    declared,
-                    hierarchy,
-                    protocol_registry,
-                );
+                && Self::instances_widen(&inferred_instances, declared, cx);
             // Narrowing escape hatch: every member of the declared type fits
             // some member of the value.
             let narrowing =
                 declared_members
                     .iter()
                     .all(|member| match ClassObjectType::of(member) {
-                        Some(_) => inferred_members.iter().any(|value| {
-                            Self::class_object_narrows_into(
-                                member,
-                                value,
-                                hierarchy,
-                                protocol_registry,
-                            )
-                        }),
+                        Some(_) => inferred_members
+                            .iter()
+                            .any(|value| Self::class_object_narrows_into(member, value, cx)),
                         None => inferred_rest
                             .as_ref()
-                            .is_some_and(|rest| nominal_strict(member, rest, hierarchy)),
+                            .is_some_and(|rest| nominal_strict(member, rest, cx)),
                     });
             widening || narrowing
         } else {
-            Self::instance_assignable(inferred_ty, declared, hierarchy, protocol_registry)
+            Self::instance_assignable(inferred_ty, declared, cx)
         };
         if assignable {
             return None;
@@ -212,8 +192,7 @@ impl TypeChecker {
                 .unwrap_or_else(|| inferred_ty.display_name()),
         };
         // ADR 0147: when a map shape is involved, say which key is at fault.
-        let shape_mismatch =
-            Self::shape_mismatch_of(inferred_ty, declared, &TypeCx::new(hierarchy, None));
+        let shape_mismatch = Self::shape_mismatch_of(inferred_ty, declared, cx);
         Some(AssignmentTypeMismatch {
             shape_mismatch,
             declared_display: declared
@@ -255,28 +234,20 @@ impl TypeChecker {
     fn set_operator_assignment_verdict(
         inferred_ty: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> Option<bool> {
         match declared {
             InferredType::Negation { .. } => {
-                (Self::set_operator_accepts(inferred_ty, declared, hierarchy, protocol_registry)
-                    == Some(true))
-                .then_some(true)
+                (Self::set_operator_accepts(inferred_ty, declared, cx) == Some(true))
+                    .then_some(true)
             }
             InferredType::Union { .. } => {
-                let fits = Self::set_operator_accepts(
-                    inferred_ty,
-                    declared,
-                    hierarchy,
-                    protocol_registry,
-                )?;
+                let fits = Self::set_operator_accepts(inferred_ty, declared, cx)?;
                 Some(
                     fits || Self::set_operator_union_narrows(
                         declared,
                         Self::union_members(inferred_ty),
-                        hierarchy,
-                        protocol_registry,
+                        cx,
                     ),
                 )
             }
@@ -293,8 +264,7 @@ impl TypeChecker {
     fn set_operator_union_narrows(
         declared: &InferredType,
         value_members: &[InferredType],
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> bool {
         Self::union_members(declared).iter().all(|member| {
             let (member, strictly) = match member {
@@ -303,12 +273,7 @@ impl TypeChecker {
             };
             value_members.iter().any(|value| {
                 !(strictly && value.display_name() == member.display_name())
-                    && Self::union_accepts(
-                        member,
-                        std::slice::from_ref(value),
-                        hierarchy,
-                        protocol_registry,
-                    ) == Some(true)
+                    && Self::union_accepts(member, std::slice::from_ref(value), cx) == Some(true)
             })
         })
     }
@@ -321,22 +286,15 @@ impl TypeChecker {
     fn instances_widen(
         instances: &[InferredType],
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> bool {
         let value = InferredType::union_of(instances);
         // As in `instance_assignable`: where a protocol is involved, the
         // nominal rule's unknown-class leniency must not decide.
-        let protocol_involved =
-            Self::protocol_involved(&value, declared, hierarchy, protocol_registry);
+        let protocol_involved = Self::protocol_involved(&value, declared, cx);
         instances.is_empty()
-            || (!protocol_involved && nominal_strict(&value, declared, hierarchy))
-            || Self::members_conform_structurally(
-                instances,
-                Self::union_members(declared),
-                hierarchy,
-                protocol_registry,
-            )
+            || (!protocol_involved && nominal_strict(&value, declared, cx))
+            || Self::members_conform_structurally(instances, Self::union_members(declared), cx)
     }
 
     /// ADR 0147: when a map shape is involved, why the value is not
@@ -382,8 +340,7 @@ impl TypeChecker {
     fn instance_assignable(
         inferred_ty: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> bool {
         // ADR 0147: a map shape is judged structurally, never by display
         // name (a shape has no class name to compare). Each member of the
@@ -393,15 +350,14 @@ impl TypeChecker {
         // not silently narrowed); any other member (a typed `Dictionary`,
         // `Object`) may also go the other way, because an annotated local is
         // the narrowing cast (ADR 0147 § `Dictionary` to shape).
-        let cx = TypeCx::new(hierarchy, None);
-        if inferred_ty.contains_shape(&cx) || declared.contains_shape(&cx) {
+        if inferred_ty.contains_shape(cx) || declared.contains_shape(cx) {
             return Self::union_members(inferred_ty)
                 .iter()
-                .all(|member| Self::shape_member_ok(member, declared, &cx));
+                .all(|member| Self::shape_member_ok(member, declared, cx));
         }
         let inferred_members = Self::union_members(inferred_ty);
         let declared_members = Self::union_members(declared);
-        if !Self::protocol_involved(inferred_ty, declared, hierarchy, protocol_registry) {
+        if !Self::protocol_involved(inferred_ty, declared, cx) {
             // The narrowing cast (declared into inferred) does not apply to a
             // set operator: a plain `Symbol` is not `Symbol \ #north` until a
             // guard narrows it (BT-5360), whatever the type algebra says of
@@ -409,20 +365,11 @@ impl TypeChecker {
             let narrows = !matches!(
                 declared,
                 InferredType::Negation { .. } | InferredType::Intersection { .. }
-            ) && nominal_strict(declared, inferred_ty, hierarchy);
-            return nominal_strict(inferred_ty, declared, hierarchy) || narrows;
+            ) && nominal_strict(declared, inferred_ty, cx);
+            return nominal_strict(inferred_ty, declared, cx) || narrows;
         }
-        Self::members_conform_structurally(
-            inferred_members,
-            declared_members,
-            hierarchy,
-            protocol_registry,
-        ) || Self::members_conform_structurally(
-            declared_members,
-            inferred_members,
-            hierarchy,
-            protocol_registry,
-        )
+        Self::members_conform_structurally(inferred_members, declared_members, cx)
+            || Self::members_conform_structurally(declared_members, inferred_members, cx)
     }
 
     /// Whether either side of an assignment names a protocol type (as a
@@ -430,12 +377,8 @@ impl TypeChecker {
     /// unknown-class leniency must not decide and structural conformance
     /// ([`Self::members_conform_structurally`]) does instead. `false`
     /// without a registry.
-    fn protocol_involved(
-        value: &InferredType,
-        declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
-    ) -> bool {
+    fn protocol_involved(value: &InferredType, declared: &InferredType, cx: &TypeCx<'_>) -> bool {
+        let (hierarchy, protocol_registry) = (cx.hierarchy(), cx.protocols());
         protocol_registry.is_some_and(|registry| {
             Self::mentions_protocol(value, hierarchy, registry)
                 || Self::mentions_protocol(declared, hierarchy, registry)
@@ -454,25 +397,17 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn slot_accepts(
         value: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> bool {
         // ADR 0102 (BT-5360, BT-5363): the same type-algebra verdict as for
         // an annotated local.
-        if let Some(verdict) =
-            Self::set_operator_assignment_verdict(value, declared, hierarchy, protocol_registry)
-        {
+        if let Some(verdict) = Self::set_operator_assignment_verdict(value, declared, cx) {
             return verdict;
         }
-        if Self::protocol_involved(value, declared, hierarchy, protocol_registry) {
-            Self::instances_widen(
-                std::slice::from_ref(value),
-                declared,
-                hierarchy,
-                protocol_registry,
-            )
+        if Self::protocol_involved(value, declared, cx) {
+            Self::instances_widen(std::slice::from_ref(value), declared, cx)
         } else {
-            nominal_strict(value, declared, hierarchy)
+            nominal_strict(value, declared, cx)
         }
     }
 
@@ -489,9 +424,9 @@ impl TypeChecker {
     fn members_conform_structurally(
         values: &[InferredType],
         declared: &[InferredType],
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> bool {
+        let protocol_registry = cx.protocols();
         let Some(registry) = protocol_registry else {
             return false;
         };
@@ -500,7 +435,7 @@ impl TypeChecker {
             && values.iter().all(|value| {
                 matches!(value, InferredType::Dynamic(_) | InferredType::Never)
                     || declared.iter().any(|member| {
-                        Self::conforms_structurally(value, member, union, hierarchy, registry)
+                        Self::conforms_structurally(value, member, union, cx, registry)
                     })
             })
     }
@@ -534,18 +469,19 @@ impl TypeChecker {
         value: &InferredType,
         declared: &InferredType,
         union: bool,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
         registry: &ProtocolRegistry,
     ) -> bool {
+        let hierarchy = cx.hierarchy();
         if let InferredType::Intersection { members, .. } = declared {
             return members
                 .iter()
-                .all(|part| Self::conforms_structurally(value, part, false, hierarchy, registry));
+                .all(|part| Self::conforms_structurally(value, part, false, cx, registry));
         }
         if let InferredType::Intersection { members, .. } = value {
-            return members.iter().any(|part| {
-                Self::conforms_structurally(part, declared, union, hierarchy, registry)
-            });
+            return members
+                .iter()
+                .any(|part| Self::conforms_structurally(part, declared, union, cx, registry));
         }
         match (value, declared) {
             (
@@ -596,11 +532,12 @@ impl TypeChecker {
             (InferredType::Known { class_name, .. }, _)
                 if Self::is_protocol_type(class_name, hierarchy, registry) =>
             {
-                nominal_strict(&InferredType::known("Object"), declared, hierarchy)
+                nominal_strict(&InferredType::known("Object"), declared, cx)
             }
             _ => {
-                nominal_strict(value, declared, hierarchy)
-                    || (union && assignable(value, declared, hierarchy, Mode::Lenient))
+                nominal_strict(value, declared, cx)
+                    || (union
+                        && assignable_in(value, declared, &cx.without_protocols(), Mode::Lenient))
             }
         }
     }
@@ -624,22 +561,16 @@ impl TypeChecker {
     fn class_object_narrows_into(
         declared: &InferredType,
         value: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> bool {
+        let protocol_registry = cx.protocols();
         match ClassObjectType::of(value) {
             Some(ClassObjectType::Class(name))
                 if protocol_registry.is_some_and(|r| r.has_protocol(name)) =>
             {
                 false
             }
-            Some(_) => Self::metatype_assignable(
-                declared,
-                value,
-                hierarchy,
-                protocol_registry,
-                Mode::Strict,
-            ),
+            Some(_) => Self::metatype_assignable(declared, value, cx, Mode::Strict),
             None => false,
         }
     }
@@ -727,8 +658,7 @@ impl TypeChecker {
             if let Some(mismatch) = Self::detect_assignment_type_mismatch(
                 &inferred_ty,
                 &declared,
-                hierarchy,
-                self.protocol_registry.as_deref(),
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             ) {
                 // ADR 0147: a literal value points at the offending key.
                 let span = mismatch
@@ -832,10 +762,6 @@ impl TypeChecker {
 /// The nominal slot rule: [`assignable`] in [`Mode::Strict`] with no protocol
 /// registry, so a protocol name is judged as a class name and structural
 /// conformance stays with the explicit protocol arms of this file.
-fn nominal_strict(
-    actual: &InferredType,
-    expected: &InferredType,
-    hierarchy: &ClassHierarchy,
-) -> bool {
-    assignable(actual, expected, hierarchy, Mode::Strict)
+fn nominal_strict(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>) -> bool {
+    assignable_in(actual, expected, &cx.without_protocols(), Mode::Strict)
 }

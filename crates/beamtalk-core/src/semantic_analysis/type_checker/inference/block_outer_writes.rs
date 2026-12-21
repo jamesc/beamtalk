@@ -299,8 +299,7 @@ impl TypeChecker {
                     if let Some(mismatch) = Self::detect_assignment_type_mismatch(
                         &pushed_ty,
                         &declared,
-                        hierarchy,
-                        self.protocol_registry.as_deref(),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     ) {
                         self.emit_assignment_type_mismatch(&mismatch, param.span);
                     }
@@ -368,8 +367,7 @@ impl TypeChecker {
             if let Some(mismatch) = Self::detect_assignment_type_mismatch(
                 arg_ty,
                 declared,
-                hierarchy,
-                self.protocol_registry.as_deref(),
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             ) {
                 self.emit_assignment_type_mismatch(&mismatch, arg.span());
             }

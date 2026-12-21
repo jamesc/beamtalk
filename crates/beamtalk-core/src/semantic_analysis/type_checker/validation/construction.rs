@@ -102,8 +102,7 @@ impl TypeChecker {
                 if !Self::slot_accepts(
                     &class_only(value_ty),
                     &declared_resolved,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 ) {
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let declared_display = declared_display.clone();
@@ -173,8 +172,7 @@ impl TypeChecker {
                         Self::slot_accepts(
                             member,
                             &declared_resolved,
-                            hierarchy,
-                            self.protocol_registry.as_deref(),
+                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                         )
                     })
                 else {
@@ -222,8 +220,7 @@ impl TypeChecker {
                 if !Self::metatype_assignable(
                     value_ty,
                     &declared_resolved,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     Mode::Strict,
                 ) {
                     let declared_display = declared_display.clone();
@@ -966,8 +963,7 @@ impl TypeChecker {
                     if !Self::slot_accepts(
                         &class_only(&inferred),
                         &resolved_declared,
-                        hierarchy,
-                        self.protocol_registry.as_deref(),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     ) =>
                 {
                     let value_type = value_type_text.clone().unwrap_or_default();
@@ -1021,8 +1017,10 @@ impl TypeChecker {
                             Self::slot_accepts(
                                 member,
                                 &resolved_declared,
-                                hierarchy,
-                                self.protocol_registry.as_deref(),
+                                &self.cx_with_protocols(
+                                    hierarchy,
+                                    self.protocol_registry.as_deref(),
+                                ),
                             )
                         })
                     else {
@@ -1078,8 +1076,7 @@ impl TypeChecker {
                     if Self::metatype_assignable(
                         &inferred,
                         &resolved_declared,
-                        hierarchy,
-                        self.protocol_registry.as_deref(),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                         Mode::Strict,
                     ) {
                         continue;

@@ -113,7 +113,7 @@ impl TypeChecker {
                 self.infer_expr(handler_arg, hierarchy, env, in_abstract_method)
             };
 
-        if Self::is_block_receiver(receiver_ty) {
+        if Self::is_block_receiver(receiver_ty, &self.structural_cx()) {
             let expected = exception_ty.unwrap_or_else(|| InferredType::known("Exception"));
             self.check_on_do_handler_param(handler_arg, &handler_ty, &expected, hierarchy);
         }
@@ -127,13 +127,12 @@ impl TypeChecker {
     /// subscription API on a user class) is an ordinary send typed from its
     /// declared signature (BT-6554).
     pub(in crate::semantic_analysis::type_checker) fn is_exception_on_do(
+        &self,
         selector: Option<WellKnownSelector>,
         receiver_ty: &InferredType,
     ) -> bool {
-        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
-        // threads one in when `non_nil_type` starts unfolding).
         selector == Some(WellKnownSelector::OnDo)
-            && match Self::non_nil_type(receiver_ty, &TypeCx::structural()) {
+            && match Self::non_nil_type(receiver_ty, &self.structural_cx()) {
                 InferredType::Dynamic(_) => true,
                 InferredType::Known { class_name, .. } => class_name == "Block",
                 _ => false,
@@ -142,11 +141,9 @@ impl TypeChecker {
 
     /// Whether `receiver_ty` is statically a `Block`, possibly nilable
     /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
-    fn is_block_receiver(receiver_ty: &InferredType) -> bool {
-        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
-        // threads one in when `non_nil_type` starts unfolding).
+    fn is_block_receiver(receiver_ty: &InferredType, cx: &TypeCx<'_>) -> bool {
         matches!(
-            Self::non_nil_type(receiver_ty, &TypeCx::structural()),
+            Self::non_nil_type(receiver_ty, cx),
             InferredType::Known { class_name, .. } if class_name == "Block"
         )
     }
@@ -599,6 +596,7 @@ impl TypeChecker {
         arguments: &[Expression],
         arg_types: &[InferredType],
         hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Option<InferredType> {
         let InferredType::Union { members, .. } = receiver_ty else {
             return None;
@@ -611,9 +609,7 @@ impl TypeChecker {
         if !has_nil {
             return None;
         }
-        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
-        // threads one in when `non_nil_type` starts unfolding).
-        let non_nil_ty = Self::non_nil_type(receiver_ty, &TypeCx::structural());
+        let non_nil_ty = Self::non_nil_type(receiver_ty, cx);
         if matches!(non_nil_ty, InferredType::Dynamic(_)) {
             return None;
         }

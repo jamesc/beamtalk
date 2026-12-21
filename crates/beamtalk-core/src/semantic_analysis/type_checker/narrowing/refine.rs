@@ -79,8 +79,7 @@ impl TypeChecker {
                     Self::compute_class_narrowing(
                         info,
                         &current_ty,
-                        hierarchy,
-                        self.protocol_registry.as_deref(),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     )
                 }
                 None => info,
@@ -113,10 +112,7 @@ impl TypeChecker {
         );
         info.false_type = Some(std::mem::replace(
             &mut info.true_type,
-            Self::non_nil_type(
-                &current_ty,
-                &TypeCx::structural().with_aliases(aliases.alias_registry()),
-            ),
+            Self::non_nil_type(&current_ty, &aliases.cx(None, None)),
         ));
         info
     }
@@ -332,13 +328,13 @@ impl TypeChecker {
             &current_ty,
             &matched,
             provenance.clone(),
-            &TypeCx::new(hierarchy, None),
+            &aliases.cx(Some(hierarchy), None),
         );
         let removed = InferredType::difference(
             &current_ty,
             &matched,
             provenance,
-            &TypeCx::new(hierarchy, None),
+            &aliases.cx(Some(hierarchy), None),
         );
         if eq.negated {
             // `x /= #foo`: the true branch removes the singleton; the false
@@ -379,8 +375,7 @@ impl TypeChecker {
         let refined_info = Self::compute_class_narrowing(
             info,
             &current_ty,
-            hierarchy,
-            self.protocol_registry.as_deref(),
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
         );
         self.check_impossible_class_comparison(
             &current_ty,
@@ -433,15 +428,13 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn compute_class_narrowing(
         mut info: NarrowingInfo,
         current_ty: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&crate::semantic_analysis::protocol_registry::ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> NarrowingInfo {
         let Some(ClassTestInfo { class_name, kind }) = info.class_test.clone() else {
             return info;
         };
         let pattern = InferredType::known(class_name.clone());
-        info.true_type =
-            Self::intersect_with_class(current_ty, &class_name, hierarchy, protocol_registry);
+        info.true_type = Self::intersect_with_class(current_ty, &class_name, cx);
         // Only `isKindOf:`'s false branch can be narrowed via
         // nominal-class `difference` — `Negation{base, excluded}` always
         // excludes `excluded`'s *entire* subtree, which matches `isKindOf:`'s
@@ -455,7 +448,7 @@ impl TypeChecker {
                 current_ty,
                 &pattern,
                 TypeProvenance::Inferred(Span::default()),
-                &TypeCx::new(hierarchy, None),
+                &cx.without_protocols(),
             ));
         }
         info
@@ -472,17 +465,11 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn intersect_with_class(
         current_ty: &InferredType,
         class_name: &EcoString,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&crate::semantic_analysis::protocol_registry::ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> InferredType {
         let pattern = InferredType::known(class_name.clone());
         let provenance = TypeProvenance::Inferred(Span::default());
-        let refined = InferredType::intersect(
-            current_ty,
-            &pattern,
-            provenance,
-            &TypeCx::new(hierarchy, protocol_registry),
-        );
+        let refined = InferredType::intersect(current_ty, &pattern, provenance, cx);
         if matches!(refined, InferredType::Intersection { .. }) {
             pattern
         } else {

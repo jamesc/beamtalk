@@ -440,7 +440,13 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
             ) = (fa, fe)
                 && TypeChecker::names_protocol(protocol, h, Some(registry))
             {
-                let rule = TypeChecker::conforms_structurally(fa, fe, false, h, registry);
+                let rule = TypeChecker::conforms_structurally(
+                    fa,
+                    fe,
+                    false,
+                    &TypeCx::new(h, None),
+                    registry,
+                );
                 let ours = assignable_in(fa, fe, &full, Mode::Lenient);
                 if rule != ours {
                     note(
@@ -506,8 +512,7 @@ fn set_operator_groups(world: &World, entries: &[Item], pass: char, table: &mut 
     for (name, declared) in set_operator_types(world) {
         for a in entries.iter().filter(|a| !a.full.contains_shape(&full)) {
             pairs += 1;
-            let rule =
-                TypeChecker::set_operator_accepts(&a.full, &declared, h, Some(&world.protocols));
+            let rule = TypeChecker::set_operator_accepts(&a.full, &declared, &full);
             let ours = assignable_in(&a.full, &declared, &full, Mode::Lenient);
             if let Some(rule) = rule
                 && rule != ours
@@ -524,8 +529,7 @@ fn set_operator_groups(world: &World, entries: &[Item], pass: char, table: &mut 
                 );
             }
             if let InferredType::Union { members, .. } = &declared
-                && let Some(rule) =
-                    TypeChecker::union_accepts(&a.full, members, h, Some(&world.protocols))
+                && let Some(rule) = TypeChecker::union_accepts(&a.full, members, &full)
                 && rule != ours
             {
                 tally(

@@ -619,7 +619,7 @@ impl TypeChecker {
                 env,
                 in_abstract_method,
             )
-        } else if Self::is_exception_on_do(selector.well_known(), receiver_ty) {
+        } else if self.is_exception_on_do(selector.well_known(), receiver_ty) {
             // `[...] on: SomeException do: [:e | ...]`: `e :: SomeException`.
             // A user class's own `on:do:` takes the generic path (BT-6554).
             self.infer_args_for_on_do(arguments, receiver_ty, hierarchy, env, in_abstract_method)
@@ -885,6 +885,7 @@ impl TypeChecker {
                     arguments,
                     arg_types,
                     hierarchy,
+                    &self.structural_cx(),
                 ) {
                     return Some(ty);
                 }

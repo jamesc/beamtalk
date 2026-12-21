@@ -67,7 +67,7 @@ impl TypeChecker {
         return_refinement(
             &read(actual),
             &read(expected),
-            &TypeCx::new(hierarchy, None),
+            &TypeCx::alias_free(hierarchy, None),
         )
     }
 
@@ -125,17 +125,10 @@ impl TypeChecker {
     pub(in super::super) fn metatype_assignable(
         value: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
         mode: Mode,
     ) -> bool {
-        ClassObjectType::of(value).is_some()
-            && assignable_in(
-                value,
-                declared,
-                &TypeCx::new(hierarchy, protocol_registry),
-                mode,
-            )
+        ClassObjectType::of(value).is_some() && assignable_in(value, declared, cx, mode)
     }
 
     /// ADR 0144: when a class object `C class` fails
@@ -471,15 +464,14 @@ impl TypeChecker {
     pub(in super::super) fn set_operator_accepts(
         value: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> Option<bool> {
-        let cx = TypeCx::new(hierarchy, protocol_registry);
+        let (hierarchy, protocol_registry) = (cx.hierarchy(), cx.protocols());
         // The gradual rules first, as for a union ([`Self::union_accepts`]).
         let fits_any = Self::fits_any_slot(value, hierarchy);
         match declared {
             InferredType::Negation { .. } => {
-                Some(fits_any || assignable_in(value, declared, &cx, Mode::Lenient))
+                Some(fits_any || assignable_in(value, declared, cx, Mode::Lenient))
             }
             // A metatype intersection (`P class & Q class`, ADR 0144) keeps
             // its own slot rule (`metatype_assignable`).
@@ -493,7 +485,7 @@ impl TypeChecker {
                 Some(
                     fits_any
                         || Self::intersection_classes(members, hierarchy, protocol_registry)
-                            .all(|class| assignable_in(value, class, &cx, Mode::Lenient)),
+                            .all(|class| assignable_in(value, class, cx, Mode::Lenient)),
                 )
             }
             // BT-5363: a union with a `\` / `&` member (`(Symbol \ #north) |
@@ -501,7 +493,7 @@ impl TypeChecker {
             InferredType::Union { members, .. }
                 if members.iter().any(Self::is_set_operator_member) =>
             {
-                Self::union_accepts(value, members, hierarchy, protocol_registry)
+                Self::union_accepts(value, members, cx)
             }
             _ => None,
         }
@@ -586,16 +578,15 @@ impl TypeChecker {
     pub(in super::super) fn union_accepts(
         value: &InferredType,
         members: &[InferredType],
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> Option<bool> {
+        let hierarchy = cx.hierarchy();
         let value_members: &[InferredType] = match value {
             InferredType::Union { members, .. } => members,
             other => std::slice::from_ref(other),
         };
-        let cx = TypeCx::new(hierarchy, protocol_registry);
-        if members.iter().any(|m| m.contains_shape(&cx))
-            || value_members.iter().any(|m| m.contains_shape(&cx))
+        if members.iter().any(|m| m.contains_shape(cx))
+            || value_members.iter().any(|m| m.contains_shape(cx))
         {
             return None;
         }
@@ -611,7 +602,7 @@ impl TypeChecker {
                     }
                     other => other,
                 };
-                assignable_in(v, d, &cx, Mode::Lenient)
+                assignable_in(v, d, cx, Mode::Lenient)
             })
         }))
     }
@@ -625,9 +616,9 @@ impl TypeChecker {
     pub(in super::super) fn collapsed_operator_accepts(
         value: &InferredType,
         resolved: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> Option<bool> {
+        let (hierarchy, protocol_registry) = (cx.hierarchy(), cx.protocols());
         let fits_any = Self::fits_any_slot(value, hierarchy);
         match resolved {
             InferredType::Never => Some(fits_any),
@@ -636,30 +627,14 @@ impl TypeChecker {
             InferredType::Known { class_name, .. }
                 if !Self::names_protocol(class_name, hierarchy, protocol_registry) =>
             {
-                Some(
-                    fits_any
-                        || assignable_in(
-                            value,
-                            resolved,
-                            &TypeCx::new(hierarchy, protocol_registry),
-                            Mode::Lenient,
-                        ),
-                )
+                Some(fits_any || assignable_in(value, resolved, cx, Mode::Lenient))
             }
-            InferredType::Singleton { .. } => Some(
-                fits_any
-                    || assignable_in(
-                        value,
-                        resolved,
-                        &TypeCx::new(hierarchy, protocol_registry),
-                        Mode::Lenient,
-                    ),
-            ),
+            InferredType::Singleton { .. } => {
+                Some(fits_any || assignable_in(value, resolved, cx, Mode::Lenient))
+            }
             // A spelled union whose `&` / `\` members all collapsed
             // (`(Animal & Dog) | Nil` to `Dog | Nil`, BT-5363).
-            InferredType::Union { members, .. } => {
-                Self::union_accepts(value, members, hierarchy, protocol_registry)
-            }
+            InferredType::Union { members, .. } => Self::union_accepts(value, members, cx),
             _ => None,
         }
     }
