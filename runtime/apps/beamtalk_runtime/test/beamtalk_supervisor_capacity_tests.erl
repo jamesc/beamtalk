@@ -210,3 +210,30 @@ child_capacity_monitor_ignores_unknown_messages_test() ->
     end,
     exit(MonPid, kill),
     ets:delete(Tid).
+
+%%% -----------------------------------------------------------------------
+%%% release_child_capacity/2 — monitor already took the row (BT-6594)
+%%% -----------------------------------------------------------------------
+
+%% The monitor's DOWN handler `ets:take`s the child row, then decrements the
+%% count. A `terminateChild:` that lands between the two sees no row; it must
+%% not return until the monitor has finished, or the next `startChild` sees a
+%% stale count and is refused. The stand-in monitor holds a decrement it owes
+%% (row already taken) and pays it before it answers the sync message, so the
+%% count is only 1 on return if the caller waited on the monitor.
+release_child_capacity_waits_for_monitor_mid_release_test() ->
+    Tid = ets:new(beamtalk_sup_child_capacity, [public, set]),
+    true = ets:insert(Tid, {count, 2}),
+    ChildPid = spawn(fun() -> ok end),
+    MonPid = spawn(fun() ->
+        receive
+            {beamtalk_sup_sync, From, Ref} ->
+                ets:update_counter(Tid, count, -1),
+                From ! {Ref, synced}
+        end
+    end),
+    %% White-box: plants the `?MAX_CHILDREN_STATE_KEY` entry `child_capacity_state/1` reads.
+    put(?MAX_CHILDREN_STATE_KEY, {Tid, MonPid}),
+    ok = beamtalk_supervisor_capacity:release_child_capacity(self(), ChildPid),
+    ?assertEqual(1, count_of(Tid)),
+    ets:delete(Tid).
