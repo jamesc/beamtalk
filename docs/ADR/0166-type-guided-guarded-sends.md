@@ -1,9 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Proposed (2026-12-21)
-
-Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Accepted (2026-12-21). The maintainer took the recommendation on each open question; the decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
@@ -150,7 +148,7 @@ warning[untyped-element-send]: 'mass' on an element of `bodies :: List` is a dyn
    = help: declare `bodies :: List(Body)` to compile sends on its elements to guarded direct calls
 ```
 
-- It is a lint, not a compiler warning. `beamtalk build` stays quiet, and annotations stay optional (ADR 0025).
+- It is a lint, not a compiler warning: on by default in `beamtalk lint` at lint severity (so `--warnings-as-errors` fails on it), never reported by `beamtalk build`. Annotations stay optional (ADR 0025).
 - It reuses the dynamic-site report's reasons (`StaysDynamic` and the type map); it does not re-derive why a send is dynamic.
 - It runs in the shared `beamtalk-package` lint pipeline, so the CLI and MCP `lint` give the same answer. `docs/development/surface-parity.md` gets a row.
 - It reports each annotation once, with the count of sends it affects, so one bare `List` does not produce thirty findings.
@@ -194,9 +192,9 @@ Static class sends (`Foo bar`) already read one key (BT-4442) and are not change
 
 Instance-side typed sends need no shadowing rule. They call `dispatch/3`, the target the dynamic path reaches, so whatever `dispatch/3` does (extensions, superclass delegation, `doesNotUnderstand:`) is preserved. The rule only matters on the class side, where an ADR 0084 runtime class-method fun can shadow a compiled `class_<sel>` export.
 
-**Decided: keep the `runtime_fun` flag (Decision 4's one read).** It is correct today and needs no new mechanism.
+**Decided: keep the `runtime_fun` flag (R1, Decision 4's one read) now.** It is correct today and needs no new mechanism.
 
-**Open for the owner: whether to go read-free (R2 below).** The floor (no guard) would take binary-trees from 0.53 s to 0.36 s, another −32% on top of Decision 4. The options:
+**Decided: go read-free (R2) only if a survey finds no package relying on a `ClassBuilder` fun that shadows a compiled class selector.** The floor (no guard) would take binary-trees from 0.53 s to 0.36 s, another −32% on top of Decision 4. The options:
 
 | | What | Read per send | Cost |
 |---|---|---|---|
@@ -224,11 +222,11 @@ Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a re
 
 **6a. A removed class method must not raise `undef`.** Today the derived key does not protect against this: `derive/1` reads readiness and the `runtime_fun` flag only, so after the reload's erase the next send re-derives `true` and calls the export that is gone. The window is small (old code still running a class method across a reload that removed a selector it self-sends) but it is a real gap, found by reading the code and not reproduced. Every compiled class module gets a `'$handle_undefined_function'/2` export: a call to an undefined `class_<sel>` with `[ClassSelf | Args]` becomes `beamtalk_class_dispatch:class_self_send(ClassSelf, Sel, Args)`, which finds the inherited method or raises `does_not_understand`. Any other undefined function raises `undef` as before. It costs nothing on the hit path; the error handler calls it only after a miss. A reload test with a loop running across the swap pins it.
 
-### 7. Interaction with ADR 0162, the derived cache and the shadow flags
+### 7. Interaction with the derived cache, the shadow flags and ADR 0162's model tests
 
 - **The derived cache** (`beamtalk_class_derived_cache`) is what the *dynamic* path pays for. Typed sends never read it. Decision 3 lowers how often it is read; it does not change it.
 - **The shadow flags** keep their protocol. Decision 4 moves one read inline and keeps the miss path; R2 would make the flag unnecessary for compiled self-sends; `body_route/2`'s other caller (the in-caller class send in `beamtalk_class_dispatch`) and the static call keys would keep it.
-- **ADR 0162** is the model-test ADR, not a reload ADR. Its class-registry model is where the class-side rule should be proved. Add the property: "for every interleaving of register, reload, `ClassBuilder` install, class-side `removeSelector:`, row removal and kill, when the derived key reads `true`, the walk (`class_self_dispatch_local/4`) resolves to the class's own compiled method". Under R2, add: "no reachable state has a runtime fun for a selector the class's current module exports". A failure is replayed and classified as AGENTS.md requires.
+- **ADR 0162's class-registry model** is where the class-side rule should be proved. (Reload and redefinition are ADR 0025 amendment §2's subject and Decision 6's, not ADR 0162's.) Add the property: "for every interleaving of register, reload, `ClassBuilder` install, class-side `removeSelector:`, row removal and kill, when the derived key reads `true`, the walk (`class_self_dispatch_local/4`) resolves to the class's own compiled method". Under R2, add: "no reachable state has a runtime fun for a selector the class's current module exports". A failure is replayed and classified as AGENTS.md requires.
 
 ### 8. Code size
 
@@ -264,14 +262,15 @@ Each implementation issue reports, on its PR, the same numbers before and after:
 3. **Coverage:** the dynamic-site report's count per reason for the ports and for Buccaneer, before and after.
 4. **Buccaneer:** `bench/run.sh bench_profile --impl buccaneer --row get_c10|h2_get_10x10 --type call_count` (as in `profile-real-workloads.md`), and request latency from `bench/run.sh` on the same machine before and after Decision 4. This needs Buccaneer's bench client and a second VM; it was not run for this ADR.
 
-### Open questions for the maintainer
+### Maintainer decisions (2026-12-21)
 
-1. **R1 or R2 for runtime-fun shadowing (Decision 5)?** Recommendation: land R1 now as Decision 4. Then take R2 if the survey finds nothing that relies on shadowing a compiled class selector with a `ClassBuilder` fun: it is worth another −32% on binary-trees.
-2. **How loud should the lint be (Decision 3a)?** Recommendation: on by default in `beamtalk lint` at lint severity, so `--warnings-as-errors` fails on it, and never in `beamtalk build`.
-3. **The selector guess ([Alternatives](#guess-the-class-from-the-selector)): defer or try?** Recommendation: defer. First extend the dynamic-site report to count untyped sends whose selector has one implementor in scope, on the ports and Buccaneer. That static count says whether a guess would hit often enough to pay for about 85 bytes per site.
-4. **The dynamic path's generation read** (about 41 of 86 ns of every untyped Value send): file it as its own runtime issue? Recommendation: yes, before the selector guess, since it speeds up every untyped send without touching codegen.
-5. **A closed-world release mode (Decision 9)?** Recommendation: drop it. Its only measurable gain is R2's, which R2 gets in every mode without code that differs between a release and the REPL.
-6. **ADR 0162.** The issue names ADR 0162 for "hot reload and redefinition", but ADR 0162 is the model-test ADR. Decision 6 covers reload and redefinition (ADR 0025 amendment §2), and Decision 7 covers ADR 0162 as the place to prove the class-side rule. If another ADR was meant, say which.
+1. **Runtime-fun shadowing (Decision 5):** land R1 now. Take R2 only if a survey finds no package relying on a `ClassBuilder` fun that shadows a compiled class selector.
+2. **The lint (Decision 3a):** on by default in `beamtalk lint` at lint severity, never in `beamtalk build`.
+3. **The selector guess ([Alternatives](#guess-the-class-from-the-selector)):** deferred until a static count (the dynamic-site report extended to untyped sends whose selector has one implementor in scope, on the ports and Buccaneer) shows how often it would hit.
+4. **The dynamic path's generation read** (about 41 of 86 ns of every untyped Value send): filed as its own runtime issue, ahead of the selector-guess count.
+5. **Reload and redefinition** are referenced to ADR 0025's 2026-10-29 amendment. ADR 0162 appears only as the place its model tests prove the class-side rule (Decision 7).
+
+The closed-world release mode (Decision 9) was not adopted; the recommendation to drop it stands.
 
 ## Prior Art
 
@@ -286,7 +285,7 @@ Adopted: guards from static facts with a generic fallback, the export table for 
 ## User Impact
 
 - **Newcomer:** nothing changes unless they run `beamtalk lint`, which tells them that `List(Body)` makes the loop faster and why. Untyped code keeps working as before.
-- **Smalltalk developer:** message sends keep their meaning: overrides, `doesNotUnderstand:` and live redefinition behave the same. Only R2 changes semantics (a `ClassBuilder` class method could no longer shadow a compiled one), which is why it is left to the owner.
+- **Smalltalk developer:** message sends keep their meaning: overrides, `doesNotUnderstand:` and live redefinition behave the same. Only R2 changes semantics (a `ClassBuilder` class method could no longer shadow a compiled one), which is why it is gated on a survey of existing uses.
 - **Erlang/BEAM developer:** the generated code stays readable: a `case` on the receiver and a remote call. Typed sends remain visible in `.core` and in `observer`/`recon` as calls to `Mod:dispatch/3`.
 - **Production operator:** hot code loading keeps working in every mode, releases included, and a removed class method no longer risks an `undef` in code still running (Decision 6a). There is no second release mode to choose (Decision 9). Programs with class-side self-sends in hot loops get faster (Buccaneer saves an estimated 0.35 µs per HTTP/1 request). No new runtime machinery, no compiler in releases.
 - **Tooling developer:** the lint is one more `beamtalk lint` rule through the shared pipeline, so the MCP `lint` and LSP see it too.
@@ -301,12 +300,12 @@ Adopted: guards from static facts with a generic fallback, the export table for 
 ### "Guess the class from the selector, so no annotation is needed" (see Alternatives)
 - **Newcomer:** "I should not have to type `List(Body)` to get a fast n-body. If only `Body` defines `mass`, the compiler can guess it."
 - **Smalltalk purist:** "This is what class hierarchy analysis in Smalltalk JITs did: types are an implementation detail."
-- Answer: the strongest of the rejected options, deferred rather than rejected. See open question 3.
+- Answer: the strongest of the rejected options, deferred rather than rejected (maintainer decision 3).
 
 ### "Go read-free now (R2)"
 - **Production operator:** "Another 32% on binary-trees. Shadowing a compiled class method with a builder fun is a development trick, not something production code does."
 - **Smalltalk purist (against):** "Any method can be replaced at run time; forbidding one kind of replacement is a step away from a live system."
-- That tension is why R2 is the owner's call.
+- That tension is why R2 is gated on a survey (maintainer decision 1).
 
 ### Tension points
 - Newcomers and the language designer want speed without annotations (the selector guess); operators and the BEAM veteran want predictable code with no guessing. Decision 3 picks predictability now.
@@ -325,7 +324,7 @@ When an untyped receiver gets a selector that exactly one class in scope defines
 
 - For: no annotation needed. n-body's `mass`, `vx`, `vy` and `vz` have one implementor each in the package.
 - Against: the implementor set is open (the REPL, other packages, stdlib selectors with many implementors, such as `x`, `size`, `at:`). Every untyped send with a unique-looking selector grows by about 85 bytes whether it hits or not. The hit rate is unknown until measured on real code.
-- Deferred, not rejected: open question 3.
+- Deferred, not rejected (maintainer decision 3).
 
 ### Guard actor sends
 Rejected: about 1% of a 1.5 µs `gen_server:call`.
@@ -361,7 +360,7 @@ In order of value for risk:
 3. **Annotate the Benchmarks Game ports** (S; `List(Body)`, `List(Tuple)`; re-run the README table).
 4. **The `untyped-element-send` lint** (M; `beamtalk-core` lint validators reading the type map and the dynamic-site reasons, shared pipeline, surface-parity row).
 5. **The ADR 0162 class-registry properties** for the class-side guard (M; once that model exists).
-6. **If the owner picks R2:** survey of `ClassBuilder` class methods over compiled classes, the structured error, read-free self-sends, and the R2 property (M).
+6. **R2, gated on its survey:** survey of `ClassBuilder` class methods over compiled classes, the structured error, read-free self-sends, and the R2 property (M).
 
 Separate issues, not part of this ADR's decision:
 
