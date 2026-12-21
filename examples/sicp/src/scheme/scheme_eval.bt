@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /// A built-in procedure: it takes the evaluated argument list and answers
-/// the result.
-type SchemePrimitive = Block(List, Object)
+/// the result. `SchemePrimitive` and `SchemeValue` refer to each other; the
+/// cycle passes through `Block`, so the aliases are accepted (ADR 0164).
+type SchemePrimitive = Block(List(SchemeValue), SchemeValue)
 
 /// Any value a Scheme expression can evaluate to: an expression value (a
-/// literal), a ref to a heap object (a pair made at run time, a procedure
-/// or a promise) or a built-in procedure.
-type SchemeValue = SchemeExpr | SchemeRef | SchemePrimitive
+/// literal), a number an arithmetic primitive answers, a list of values, a
+/// ref to a heap object (a pair made at run time, a procedure or a promise)
+/// or a built-in procedure.
+type SchemeValue = SchemeExpr | Number | List(SchemeValue) | SchemeRef | SchemePrimitive
 
 /// SchemeEval — the metacircular evaluator.
 ///
@@ -131,8 +133,8 @@ typed Object subclass: SchemeEval
     self error: "Bad syntax: " ++ (SchemePrinter print: #(SchemeSymbol withName: form | args))
 
   /// Evaluate each expression in `exprs`, in order, and answer the values.
-  class evalAll: exprs :: List in: env :: SchemeScope -> List(SchemeValue) =>
-    exprs collect: [:each :: SchemeExpr | self eval: each in: env]
+  class evalAll: exprs :: List(SchemeExpr) in: env :: SchemeScope -> List(SchemeValue) =>
+    exprs collect: [:each | self eval: each in: env]
 
   /// Evaluate a body (`begin`, or a procedure's, `let`'s or `cond` clause's
   /// expressions) in order and answer the last value; nil if it is empty.
@@ -410,9 +412,9 @@ typed Object subclass: SchemeEval
 
   /// `(and expr ...)`: answer `false` at the first falsy value, otherwise
   /// the last value (`true` for no expressions).
-  class evalAnd: exprs :: List in: env :: SchemeScope -> SchemeValue =>
+  class evalAnd: exprs :: List(SchemeExpr) in: env :: SchemeScope -> SchemeValue =>
     result := true
-    exprs do: [:expr :: SchemeExpr |
+    exprs do: [:expr |
       result := self eval: expr in: env
       (self isFalsy: result) ifTrue: [^false]
     ]
@@ -420,8 +422,8 @@ typed Object subclass: SchemeEval
 
   /// `(or expr ...)`: answer the first truthy value, or `false` if there
   /// is none.
-  class evalOr: exprs :: List in: env :: SchemeScope -> SchemeValue =>
-    exprs do: [:expr :: SchemeExpr |
+  class evalOr: exprs :: List(SchemeExpr) in: env :: SchemeScope -> SchemeValue =>
+    exprs do: [:expr |
       val := self eval: expr in: env
       (self isFalsy: val) ifFalse: [^val]
     ]
@@ -541,12 +543,9 @@ typed Object subclass: SchemeEval
     args size < n ifTrue: [^self arityMismatchAtLeast: n given: args]
     {params ++ #(rest), (args take: n) ++ #(heap listFrom: (args drop: n))}
 
-  /// Call a built-in primitive. Primitives answer Scheme values, but
-  /// `SchemePrimitive` cannot say so without a recursive alias, so the
-  /// result is cast here.
-  class call: prim :: SchemePrimitive args: args :: List -> SchemeValue =>
-    result :: SchemeValue := prim value: args
-    result
+  /// Call a built-in primitive on the evaluated argument list.
+  class call: prim :: SchemePrimitive args: args :: List(SchemeValue) -> SchemeValue =>
+    prim value: args
 
   /// Return true if `val` is Scheme-falsy (i.e. `false` or `nil`).
   class isFalsy: val :: SchemeValue -> Boolean => val =:= false or: [val isNil]

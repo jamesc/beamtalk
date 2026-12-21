@@ -1,11 +1,17 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// A parsed Scheme expression, as `SchemeReader` produces it.
-///
-/// A `List` holds nested expressions. Its elements stay untyped because a
-/// recursive alias (`List(SchemeExpr)`) is not supported yet.
-type SchemeExpr = SchemeSymbol | List | SchemePair | Integer | Float | Boolean | String | Nil
+/// A parsed Scheme expression, as `SchemeReader` produces it. A list holds
+/// nested expressions, so the alias is recursive (ADR 0164).
+type SchemeExpr =
+  | SchemeSymbol
+  | List(SchemeExpr)
+  | SchemePair
+  | Integer
+  | Float
+  | Boolean
+  | String
+  | Nil
 
 /// SchemeReader — reads Scheme source text into Beamtalk values.
 ///

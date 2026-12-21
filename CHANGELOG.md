@@ -21,6 +21,7 @@
 ### Standard Library
 
 - **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.
+- **`JsonValue` is recursive (ADR 0164).** `type JsonValue = Nil | Boolean | Integer | Float | String | List(JsonValue) | Dictionary(String, JsonValue)`: the elements of a JSON array and the values of a JSON object are `JsonValue`s instead of `Dynamic`, so a send no JSON value understands on one now warns. No new diagnostics in the stdlib, the examples, the learning guide or the ten package repositories (BT-6542).
 - **`Queue` is a `Collection`.** It answers `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:`, `includes:` and `do:` front first, plus `asList` and `Queue withAll:`. `collect:`, `select:` and `reject:` answer a new `Queue` (BT-6407, #6670).
 - **`SelectorAudit` and `SystemNavigation` helper methods are marked `internal`,** so `:help` shows them as `[internal]`; the documented API is unchanged (BT-6408, #6669).
 - **`Integer asInteger` and `Float asFloat`** answer the receiver, so a `Number` can be normalised with either conversion (BT-6405).
@@ -36,11 +37,13 @@
 
 ### Tooling
 
+- **Editor navigation for type alias parameters (ADR 0164).** In `type Table(K, V) = Dictionary(K, List(V))`, go-to-definition on a `K` or `V` in the right-hand side jumps to its parameter, find-references lists the parameter and its uses, and completion inside the right-hand side offers the alias's own parameters.
 - **`ssh://` remote workspaces (ADR 0165, #6804, #6807, #6809).** `beamtalk repl ssh://[user@]host[:port]/<dir>`, `beamtalk workspace attach ssh://...` and `beamtalk-mcp --remote ssh://...` run the remote `beamtalk` over the system `ssh`; the cookie stays on the host. `--remote-command` / `BEAMTALK_REMOTE_COMMAND` name the remote program. See `docs/development/remote-access.md`.
 - **`beamtalk -C <dir>` and `beamtalk-mcp -C <dir>`** run as if started in that directory, like `git -C` (#6801).
 - **Fix: `beamtalk check` on a source directory with no `beamtalk.toml` no longer creates `build/` inside it (BT-6555, #6805).**
 - **Fix: the `load_project` summary counts only loaded files (#6792).** A failed file now reads "Reloaded 1 of 2 files (1 failed)" instead of counting as reloaded.
 - **Workspace: the first `sync` after start reloads only files edited since the build (#6788).** It used to recompile every project file.
+- **A parametric type alias declared at the REPL keeps its parameters in later turns (ADR 0164).** `type Opt(T) = T | Nil` was replayed to later turns, `:load`ed files and the live re-check as `type Opt = T | Nil`, so `Opt(Integer)` was never instantiated and a class using it recorded no dependency on `Opt`. A live arity change (`Opt(T)` to `Opt(T, E)`) now re-checks such a class and reports the count warning. A new REPL end-to-end case also covers recursive aliases: declaring and using one, a rejected redefinition leaving the old declaration, and the re-check through the alias's whole reference closure (BT-6542).
 - **MCP `save_method` and `try_method` take an optional `side` (`instance` or `class`),** and `compile:source:` / `tryCompile:source:` sent to a metaclass (`Counter class compile: #sel source: "..."`) install a class-side method (BT-5165, #6676).
 - **Property options on every test surface (ADR 0163, BT-6453, BT-6454).** `beamtalk test` takes `--property-seed N|random`, `--property-cases N`, `--property-replay TOKEN` and `--property-timeout-cap S` (variables `BEAMTALK_PROPERTY_SEED`, `BEAMTALK_PROPERTY_CASES`). The `test` operation and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`, and `TestCase class run:replay:` replays a token from Beamtalk. `--format json` carries `property_seed` and, for a failing property, a `property` object with its `token`. A property test's deadline is extended while it makes progress, and a timeout names the case reached.
 - **Nightly property soak (BT-6456).** A scheduled CI job runs the property tests with a random seed and a large case count (`just test-properties-soak`; see `docs/development/testing-strategy.md`).
