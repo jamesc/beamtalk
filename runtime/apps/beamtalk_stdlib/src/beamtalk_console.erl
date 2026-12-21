@@ -252,7 +252,8 @@ write_bytes(Device, Bytes, Selector) ->
     %% `writeBytes:` calls take turns (they would otherwise save and restore each
     %% other's encoding). The helper inherits the caller's group leader.
     Tag = make_ref(),
-    {Pid, MRef} = spawn_monitor(fun() ->
+    Caller = self(),
+    {_Pid, MRef} = spawn_monitor(fun() ->
         Result =
             try
                 global:trans(
@@ -268,19 +269,23 @@ write_bytes(Device, Bytes, Selector) ->
             catch
                 Class:Reason -> {raised, Class, Reason}
             end,
-        exit({Tag, Result})
+        Caller ! {Tag, Result}
     end),
     receive
-        {'DOWN', MRef, process, Pid, {Tag, ok}} ->
-            nil;
-        {'DOWN', MRef, process, Pid, {Tag, {error, WriteReason}}} ->
-            handle_io_error(WriteReason, Selector);
-        {'DOWN', MRef, process, Pid, {Tag, {raised, error, Reason}}} ->
-            handle_io_error(Reason, Selector);
-        %% A dead io server (exit-class) is the closed-device case, as in write/3.
-        {'DOWN', MRef, process, Pid, _Other} ->
+        {Tag, Result0} ->
+            erlang:demonitor(MRef, [flush]),
+            write_bytes_result(Result0, Selector);
+        %% The helper died without answering: treat as a closed device.
+        {'DOWN', MRef, process, _, _} ->
             nil
     end.
+
+-spec write_bytes_result(term(), atom()) -> 'nil'.
+write_bytes_result(ok, _Selector) -> nil;
+write_bytes_result({error, Reason}, Selector) -> handle_io_error(Reason, Selector);
+write_bytes_result({raised, error, Reason}, Selector) -> handle_io_error(Reason, Selector);
+%% A dead io server (exit-class) is the closed-device case, as in write/3.
+write_bytes_result(_Other, _Selector) -> nil.
 
 -doc """
 Run `Fun` with `Device` in latin1 (a byte pass-through), then restore the
