@@ -1201,3 +1201,123 @@ bt3278_drain_revert_call_order(Acc) ->
     after 200 ->
         lists:reverse(Acc)
     end.
+
+%%====================================================================
+%% BT-6544: what names the renamed class follows it. After `renameTo:` the
+%% class's subclasses (direct and transitive), its `uses:` list and each
+%% subclass's superclass answer for the new name, for an ordinary (compiled,
+%% in-project) class and for a dynamic (`ClassBuilder`) one. All three
+%% user-facing flows (the REPL `:rename-class` command, LSP rename and the MCP
+%% rename tool) send the workspace's `rename-class` op, which is
+%% `classRenameTo/2`, so these two cases cover them.
+%%====================================================================
+
+bt6544_base_source() ->
+    <<
+        "Value subclass: Bt6544Base\n"
+        "  uses: Comparable\n"
+        "  field: level :: Integer = 0\n\n"
+        "  < other -> Boolean => self.level < other level"
+    >>.
+
+bt6544_mid_source() ->
+    <<"Bt6544Base subclass: Bt6544Mid\n  extra -> Integer => 1">>.
+
+bt6544_leaf_source() ->
+    <<"Bt6544Mid subclass: Bt6544Leaf\n  more -> Integer => 2">>.
+
+setup_bt6544_ordinary() ->
+    ok = beamtalk_capability:set(#{mode => workspace, include_compiler => true}),
+    ok = beamtalk_workspace_callback:register(beamtalk_workspace_callback_impl),
+    beamtalk_test_boot:compiler(),
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    ProjDir = filename:join(beamtalk_test_fs:base_dir(), "bt-6544-" ++ beamtalk_test_unique:id()),
+    ok = filelib:ensure_path(ProjDir),
+    {ok, _} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => <<"bt6544_ordinary_ws">>,
+        project_path => list_to_binary(ProjDir),
+        created_at => erlang:system_time(second),
+        mode => run
+    }),
+    beamtalk_compiler_server:clear_classes(),
+    lists:foreach(
+        fun({File, Source}) ->
+            Path = filename:join(ProjDir, File),
+            ok = file:write_file(Path, Source),
+            {ok, _, _} = beamtalk_repl_loader:handle_load(
+                Path, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+            )
+        end,
+        [
+            {"bt6544_base.bt", bt6544_base_source()},
+            {"bt6544_mid.bt", bt6544_mid_source()},
+            {"bt6544_leaf.bt", bt6544_leaf_source()}
+        ]
+    ),
+    #{proj_dir => ProjDir}.
+
+setup_bt6544_dynamic() ->
+    Fixture = setup_dynamic_with_reference(),
+    {ok, _} = beamtalk_class_builder:start_or_update('Bt6544DynMid', #{
+        superclass => 'Bt3278DynSource', instance_methods => #{}
+    }),
+    {ok, _} = beamtalk_class_builder:start_or_update('Bt6544DynLeaf', #{
+        superclass => 'Bt6544DynMid', instance_methods => #{}
+    }),
+    %% A dynamic class's `uses:` list, as a define that carries one registers it.
+    ok = beamtalk_protocol_registry:register_uses('Bt3278DynSource', ['Comparable']),
+    Fixture.
+
+teardown_bt6544(Fixture) ->
+    lists:foreach(fun stop_class/1, [
+        'Bt6544Leaf',
+        'Bt6544Mid',
+        'Bt6544Base',
+        'Bt6544Renamed',
+        'Bt6544DynLeaf',
+        'Bt6544DynMid'
+    ]),
+    lists:foreach(fun beamtalk_protocol_registry:unregister_uses/1, [
+        'Bt6544Base', 'Bt6544Renamed', 'Bt3278DynSource', 'Bt3278DynRenamed'
+    ]),
+    case Fixture of
+        #{class_obj := _} ->
+            teardown_dynamic_with_reference(Fixture);
+        _ ->
+            ok = beamtalk_workspace_callback:unregister(),
+            ok = beamtalk_capability:clear(),
+            beamtalk_test_proc:stop_registered(beamtalk_workspace_meta)
+    end.
+
+bt6544_ordinary_rename_carries_subclasses_and_uses_test_() ->
+    {setup, fun setup_bt6544_ordinary/0, fun teardown_bt6544/1, fun(_) ->
+        Base = beamtalk_class_registry:class_object_from_pid(
+            beamtalk_class_registry:whereis_class('Bt6544Base')
+        ),
+        Renamed = beamtalk_class_refactor:classRenameTo(Base, 'Bt6544Renamed'),
+        bt6544_follows('Bt6544Base', 'Bt6544Renamed', Renamed, 'Bt6544Mid', 'Bt6544Leaf')
+    end}.
+
+bt6544_dynamic_rename_carries_subclasses_and_uses_test_() ->
+    {setup, fun setup_bt6544_dynamic/0, fun teardown_bt6544/1, fun(#{class_obj := ClassObj}) ->
+        Renamed = beamtalk_class_refactor:classRenameTo(ClassObj, 'Bt3278DynRenamed'),
+        bt6544_follows(
+            'Bt3278DynSource', 'Bt3278DynRenamed', Renamed, 'Bt6544DynMid', 'Bt6544DynLeaf'
+        )
+    end}.
+
+bt6544_follows(Old, New, Renamed, Mid, Leaf) ->
+    Names = fun(Objs) -> lists:sort([beamtalk_class_object:name(O) || O <- Objs]) end,
+    MidPid = beamtalk_class_registry:whereis_class(Mid),
+    [
+        ?_assertMatch({?BT_CLASS_OBJECT_TAG, New, _}, Renamed),
+        ?_assertEqual([Mid], Names(beamtalk_behaviour_intrinsics:classSubclasses(Renamed))),
+        ?_assertEqual(
+            [Leaf, Mid], Names(beamtalk_behaviour_intrinsics:classAllSubclasses(Renamed))
+        ),
+        ?_assertEqual(['Comparable'], beamtalk_behaviour_intrinsics:classUsedProtocols(Renamed)),
+        ?_assertEqual([], beamtalk_protocol_registry:used_protocols(Old)),
+        ?_assertEqual(New, beamtalk_object_class_read:superclass_safe(MidPid)),
+        ?_assert(beamtalk_class_registry:inherits_from(Leaf, New))
+    ].
