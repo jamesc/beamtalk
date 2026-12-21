@@ -322,7 +322,8 @@ reports the name as unknown, as before.
     {ok, beamtalk_repl_state:alias_entry()} | error.
 lookup_alias(Name, State) ->
     case maps:find(Name, beamtalk_repl_state:get_alias_table(State)) of
-        {ok, _} = Found -> Found;
+        {ok, _} = Found ->
+            Found;
         error ->
             %% A loaded class is never an alias (the compiler rejects the
             %% clash), so skip the project scan for the common `:help <Class>`.
