@@ -525,6 +525,7 @@ pub(crate) fn make_value_subclass_point() -> Module {
     }
 }
 
+mod abstract_method_raise;
 mod actor_cell_mode;
 mod actor_cell_mode_reduced;
 mod actor_warnings_as_errors;

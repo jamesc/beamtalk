@@ -3017,8 +3017,13 @@ is_kind_of_named_test_() ->
             end),
             ?_test(begin
                 %% The override flag set: the send runs, so an override takes
-                %% effect (and the flag-set branch is the plain send).
-                {Grand, _} = register_class('BT4757Grand', #{}, #{}),
+                %% effect (and the flag-set branch is the plain send). The class
+                %% defines its own `isKindOf:` (a fun), so the send is told apart
+                %% from the name-only answer; a class with none inherits `Object`'s
+                %% (BT-6663), whose send also answers true.
+                {Grand, _} = register_class(
+                    'BT4757Grand', #{}, #{'isKindOf:' => fun(_Self, _Class) -> false end}
+                ),
                 Value = #{'$beamtalk_class' => 'BT4757Grand'},
                 %% Raise the node-wide flag as a user override would
                 %% (`note_override/2`; it is never lowered, which only sends more).

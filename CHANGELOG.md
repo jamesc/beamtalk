@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- **A `Collection` subclass must define `class withAll:`.** `Collection class withAll:` used to answer its argument as is, so a subclass without its own builder got a `List` (or `Array`, `Interval`, `Set`) back from `collect:`, `select:` and `reject:`, which are typed `-> Self`. It is now `self subclassResponsibility`, and the compiler warns about a concrete class that inherits an abstract method (a body of exactly `self subclassResponsibility`, either side) without defining it; `--warnings-as-errors` makes it an error. Migration: add one line, `class withAll: list :: List -> MyCollection => self new: #{#items => list}`, or make it an `Object` or `Value` that `uses: Enumerable` and defines `elements` if it only needs iteration (the derived methods answer a `List`). `Dictionary withAll:` now builds from a `Dictionary` or key-value pairs, `Dictionary parallelCollect:` keeps the keys (it answered a `List`), and `Interval withAll:` raises (BT-6635).
 - **`Float isNaN`, `Float isInfinite` and `Float infinity` are removed.** The BEAM has neither NaN nor infinity, so `isNaN` and `isInfinite` always answered `false` and `Float infinity` always raised. A call is now a does-not-understand error; delete it (`x isNaN` is always `false`, `x isInfinite` is always `false`). The language reference now says `Float` has no NaN or infinity (BT-6405).
 
 ### Language

@@ -196,10 +196,6 @@ TestCase subclass: Adr0160UncheckedForwardingTest
     self
       assert: e message
       equals: "Argument 1 of 'new:' on List class expects Collection, got Integer"
-    e := self errorOf: [Collection withAll: (self id: 42)]
-    self
-      assert: e message
-      equals: "Argument 1 of 'withAll:' on Collection class expects Collection, got Integer"
     e := self errorOf: [Bag withAll: (self id: 42)]
     self
       assert: e message

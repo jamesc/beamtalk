@@ -9,8 +9,10 @@
 
 use super::structural_validators::unresolved_class_diagnostic;
 use crate::ast::{
-    Expression, ExpressionStatement, Identifier, MatchArm, MethodDefinition, Module, Pattern,
+    Expression, ExpressionStatement, Identifier, MatchArm, MessageSelector, MethodDefinition,
+    Module, Pattern,
 };
+use crate::ast::{first_invalid_guard_expr, is_guard_operator};
 use crate::ast_walker::{walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
@@ -43,6 +45,54 @@ pub(crate) fn check_match_exhaustiveness(module: &Module, diagnostics: &mut Vec<
     walk_module(module, &mut |expr| {
         visit_match_exhaustiveness(expr, diagnostics);
     });
+}
+
+/// A `when:` guard compiles to a BEAM guard, which can only hold literals,
+/// variables, parentheses and the comparison/arithmetic operators of
+/// [`guard_operator_bif`]. Reject anything else here, with the span of the
+/// offending sub-expression, so code generation never has to (BT-6659).
+pub(crate) fn check_match_guard_expressions(module: &Module, diagnostics: &mut Vec<Diagnostic>) {
+    walk_module(module, &mut |expr| {
+        let Expression::Match { arms, .. } = expr else {
+            return;
+        };
+        for guard in arms.iter().filter_map(|arm| arm.guard.as_ref()) {
+            if let Some(diag) = guard_diagnostic(guard) {
+                diagnostics.push(diag);
+            }
+        }
+    });
+}
+
+/// The diagnostic for the first sub-expression of `expr` a guard cannot hold.
+fn guard_diagnostic(expr: &Expression) -> Option<Diagnostic> {
+    let bad = first_invalid_guard_expr(expr, is_guard_operator)?;
+    Some(match bad {
+        Expression::MessageSend {
+            selector: MessageSelector::Binary(op),
+            span,
+            ..
+        } => guard_error(
+            format!("Operator `{op}` is not allowed in a `when:` guard."),
+            *span,
+        ),
+        Expression::MessageSend { span, .. } => {
+            guard_error("A `when:` guard cannot send a message.".to_string(), *span)
+        }
+        other => guard_error(
+            "This expression is not allowed in a `when:` guard.".to_string(),
+            other.span(),
+        ),
+    })
+}
+
+fn guard_error(message: String, span: crate::source_analysis::Span) -> Diagnostic {
+    Diagnostic::error(message, span).with_hint(
+        "A guard compiles to a BEAM guard: only literals, variables and comparison/arithmetic \
+         operators (`>`, `<`, `>=`, `<=`, `=:=`, `/=`, `=/=`, `+`, `-`, `*`, `/`) are allowed. \
+         Move the test into the arm body, or bind the value before `match:`."
+            .to_string(),
+    )
 }
 
 /// Returns all constructor selectors for a sealed stdlib type, or `None` if the
@@ -665,6 +715,40 @@ fn validate_type_pattern_class(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn guard_diags(src: &str) -> Vec<Diagnostic> {
+        let module = parse_ok(src);
+        let mut diagnostics = Vec::new();
+        check_match_guard_expressions(&module, &mut diagnostics);
+        diagnostics
+    }
+
+    #[test]
+    fn guard_with_send_is_a_spanned_diagnostic() {
+        for guard in ["m type =:= \"b\"", "m isNil", "m at: 1 put: 2", "m foo > 1"] {
+            let src = format!("x match: [m when: [{guard}] -> 1; _ -> 0]");
+            let diags = guard_diags(&src);
+            assert_eq!(diags.len(), 1, "{src}: {diags:?}");
+            assert!(diags[0].hint.is_some(), "{src}");
+            assert!(diags[0].span.end() > diags[0].span.start(), "{src}");
+        }
+    }
+
+    #[test]
+    fn parse_error_node_in_guard_adds_no_second_diagnostic() {
+        let error = Expression::Error {
+            message: "bad".into(),
+            span: crate::source_analysis::Span::new(0, 1),
+        };
+        assert!(guard_diagnostic(&error).is_none());
+    }
+
+    #[test]
+    fn comparison_and_arithmetic_guards_are_accepted() {
+        let src = "x match: [n when: [(n + 1) > 2] -> 1; n when: [n =:= 3] -> 2; _ -> 0]";
+        assert!(guard_diags(src).is_empty());
+    }
+
     use crate::source_analysis::Severity;
     use crate::source_analysis::lex_with_eof;
     use crate::source_analysis::parse;

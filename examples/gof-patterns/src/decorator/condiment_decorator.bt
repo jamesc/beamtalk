@@ -4,7 +4,7 @@
 /// Decorator Pattern — CondimentDecorator (abstract decorator)
 /// Wraps any beverage object. Concrete subclasses override description and cost to
 /// add their own contribution on top of the wrapped drink's values.
-Beverage subclass: CondimentDecorator
+abstract Beverage subclass: CondimentDecorator
   field: beverage = nil
 
   /// Wrap aBeverage so this condiment's description and cost are layered on top.

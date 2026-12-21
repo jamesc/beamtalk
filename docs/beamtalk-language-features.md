@@ -1495,6 +1495,8 @@ processPayment => self notImplemented
 
 Both methods raise a runtime error with a clear message. The distinction is intent: `subclassResponsibility` signals an interface contract, while `notImplemented` marks incomplete work.
 
+**Abstract methods are checked at compile time (BT-6635).** A method whose whole body is `self subclassResponsibility` (or `^ self subclassResponsibility`) is abstract. A class that is not marked `abstract` and inherits an abstract method, instance or class side, without defining it gets a warning naming the method and the class that declared it, for a `Basket` with no builder: "`Basket` does not define `class withAll:`, which `Collection` declares abstract". Define the method, or mark the class `abstract` if it is only a base for others. The warning is in the `inheritance` category, so `--warnings-as-errors` (and the stdlib build) makes it an error. A method that raises `subclassResponsibility` only on some paths has a real default and is not abstract.
+
 ### Class-Side Methods (ADR 0048)
 
 Methods prefixed with `class` belong to the class itself, not to instances. They are called on the class name directly.
@@ -3247,6 +3249,29 @@ whether the receiver is a `Value` or an `Actor`.
 asList` so every `List`, `Set`, `Array`, … **conforms** to `Enumerable`
 structurally, with no `uses:` needed.
 
+**Subclassing `Collection` or using `Enumerable`.** A `Collection` subclass
+must define `size`, `do:`, `printString` and the class-side builder
+`class withAll:`, which takes a `List` of elements and answers an instance of
+the class. `collect:`, `select:`, `reject:` and `parallelCollect:` answer the
+receiver's own class by sending `self species withAll:`, so a class that
+cannot be built from a list of elements must override all of them (as
+`Interval` and `Dictionary` do). There is no default builder: the compiler
+warns about a concrete `Collection` subclass with no `class withAll:`, and if
+one reaches run time anyway, `collect:` raises `subclassResponsibility`
+(BT-6635). A class that only wants iteration, with derived results as a plain
+`List`, should `uses: Enumerable` and define `elements` instead.
+
+```beamtalk
+Collection subclass: Basket
+  field: items :: List = #()
+  class withAll: list :: List -> Basket => self new: #{#items => list}
+  size -> Integer => self.items size
+  do: block :: Block -> Nil => self.items do: block
+  printString -> String => "Basket"
+
+((Basket withAll: #(1, 2, 3)) collect: [:x | x * 2]) class  // => Basket
+```
+
 Provisions are **instance-side only** in v1 (`class sel … =>` in a protocol
 is rejected). An `Object subclass:` (no instances) that composes a trait is
 not an error, but gets nothing useful from it: the provisions flatten onto a
@@ -4562,11 +4587,14 @@ Object subclass: Driver
 
 Collection subclass: Batch
   field: items :: List = #()
+  class withAll: list :: List -> Batch => self new: #{#items => list}
   size -> Integer => self.items size
 
   do: block :: Block -> Nil =>
     Driver run: block over: self.items
     nil
+
+  printString -> String => "Batch"
 ```
 
 **When there is a hop.** Only a process-bound selector (`new`, `new:`, `spawn`, `startLink`, ...) runs in the class object's gen_server process; a class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
@@ -5819,7 +5847,7 @@ ex match: [
 ]
 ```
 
-Two things to know. A class with no visible subclass tests its exact class first and, only for an instance of a different user class, falls back to the same runtime lookup — so a subclass declared in another package or loaded later by hot reload still matches, without changing the arm. And `when:` guards stay comparison/arithmetic-only: `_ when: [e isKindOf: HTTPError] -> …` is rejected ("complex guard expression"), so use the type pattern instead. A `{beamtalk_future, _}` handle from FFI never matches a user-class arm (it is not awaited). An `abstract` class with no subclass visible to the compiling package is still rejected ("is abstract; type patterns require a concrete subclass"), even if its concrete subclasses live in a downstream package.
+Two things to know. A class with no visible subclass tests its exact class first and, only for an instance of a different user class, falls back to the same runtime lookup — so a subclass declared in another package or loaded later by hot reload still matches, without changing the arm. And `when:` guards stay comparison/arithmetic-only (they compile to BEAM guards): a guard may hold only literals, variables, parentheses and the operators `>`, `<`, `>=`, `<=`, `=:=`, `/=`, `=/=`, `+`, `-`, `*`, `/`. A guard that sends any other message, such as `_ when: [e isKindOf: HTTPError] -> …` or `m when: [m type =:= "broadcast"] -> …`, is a compile error that points at the send; use the type pattern, test inside the arm body, or bind the value before `match:`. A `{beamtalk_future, _}` handle from FFI never matches a user-class arm (it is not awaited). An `abstract` class with no subclass visible to the compiling package is still rejected ("is abstract; type patterns require a concrete subclass"), even if its concrete subclasses live in a downstream package.
 
 **`Binary` was the first subclass-aware pattern (BT-4228).** `Binary` is `sealed` and `String` is its only subclass, so `b :: Binary` is accepted and compiles to a closed, constant-time *subclass-aware* test: it matches a bare binary (valid UTF-8 or not) **or** a `String`, agreeing with `isKindOf: Binary`. To tell bytes from text, put the `String` arm first:
 

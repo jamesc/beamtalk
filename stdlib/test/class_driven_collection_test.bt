@@ -65,15 +65,15 @@ TestCase subclass: ClassDrivenCollectionTest
   // --- the fold-based inherited methods -----------------------------------
   testClassDrivenCollect =>
     c := ClassDrivenCollection of: #(1, 2, 3)
-    self assert: (c collect: [:x | x * 2]) equals: #(2, 4, 6)
+    self assert: (c collect: [:x | x * 2]) asList equals: #(2, 4, 6)
 
   testClassDrivenSelect =>
     c := ClassDrivenCollection of: #(1, 2, 3, 4)
-    self assert: (c select: [:x | x isEven]) equals: #(2, 4)
+    self assert: (c select: [:x | x isEven]) asList equals: #(2, 4)
 
   testClassDrivenReject =>
     c := ClassDrivenCollection of: #(1, 2, 3, 4)
-    self assert: (c reject: [:x | x isEven]) equals: #(1, 3)
+    self assert: (c reject: [:x | x isEven]) asList equals: #(1, 3)
 
   // --- iteration started from inside another class process ----------------
   testAsListFromInsideAClassMethod =>
@@ -96,7 +96,7 @@ TestCase subclass: ClassDrivenCollectionTest
   testSequentialClassDrivenIteration =>
     outer := ClassDrivenCollection of: #(1, 2)
     self
-      assert: (outer collect: [:x | (ClassDrivenCollection of: #(x, x)) asList])
+      assert: (outer collect: [:x | (ClassDrivenCollection of: #(x, x)) asList]) asList
       equals: #(#(1, 1), #(2, 2))
 
   testSequentialClassDrivenInjectAcrossProcesses =>
