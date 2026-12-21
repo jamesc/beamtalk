@@ -59,7 +59,7 @@ fn test_value_type_field_write_in_to_do_threads_self_through_tail_call() {
         "the recursive tail call must carry the body's own mutated Self1 forward. Got:\n{code}"
     );
     assert!(
-        code.contains("{'nil', _ExitSA@20, Self}"),
+        code.contains("{'nil', ~{'__local__seen' => Seen@}~, Self}"),
         "the exit arm must return the fun's own incoming Self in the trailing slot. Got:\n{code}"
     );
     assert!(
@@ -98,7 +98,7 @@ fn test_value_type_field_only_loop_packs_from_fresh_map_not_state() {
         .expect("a field-write-only value-type loop must compile");
 
     assert!(
-        code.contains("call 'maps':'new'()"),
+        code.contains("{'nil', ~{}~, Self}"),
         "a value-type loop must pack its accumulator from a fresh map. Got:\n{code}"
     );
     assert!(
