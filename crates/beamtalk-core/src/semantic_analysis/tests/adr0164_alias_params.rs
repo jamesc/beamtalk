@@ -402,6 +402,14 @@ fn an_argument_repeating_a_union_member_is_not_exported_twice() {
     assert_eq!(expand("Opt(Nil)"), "Nil");
     assert_eq!(expand("Opt(Integer | Nil)"), "Integer | Nil");
     assert_eq!(expand("List(Opt(Nil))"), "List(Nil)");
+    // Under a difference or an intersection too.
+    let module = parse_module("internal type Bare(T) = (T | Nil) \\ #x\n");
+    let expander =
+        InternalAliasExpander::from_alias_infos(&AliasRegistry::extract_alias_infos(&module));
+    let bare_nil = expander
+        .expand(&DeclaredType::parse("Bare(Nil)"))
+        .to_string();
+    assert!(!bare_nil.contains("Nil | Nil"), "{bare_nil}");
     // The instantiation the resolver reads is flattened the same way.
     let registry = alias_table(&["type Opt(T) = T | Nil"]);
     let (_, body) = registry

@@ -130,6 +130,8 @@ impl TypeChecker {
         selector: Option<WellKnownSelector>,
         receiver_ty: &InferredType,
     ) -> bool {
+        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
+        // threads one in when `non_nil_type` starts unfolding).
         selector == Some(WellKnownSelector::OnDo)
             && match Self::non_nil_type(receiver_ty, &TypeCx::structural()) {
                 InferredType::Dynamic(_) => true,
@@ -141,6 +143,8 @@ impl TypeChecker {
     /// Whether `receiver_ty` is statically a `Block`, possibly nilable
     /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
     fn is_block_receiver(receiver_ty: &InferredType) -> bool {
+        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
+        // threads one in when `non_nil_type` starts unfolding).
         matches!(
             Self::non_nil_type(receiver_ty, &TypeCx::structural()),
             InferredType::Known { class_name, .. } if class_name == "Block"
@@ -607,6 +611,8 @@ impl TypeChecker {
         if !has_nil {
             return None;
         }
+        // A static fn: no checker, so no alias table (ADR 0164 phase 4b
+        // threads one in when `non_nil_type` starts unfolding).
         let non_nil_ty = Self::non_nil_type(receiver_ty, &TypeCx::structural());
         if matches!(non_nil_ty, InferredType::Dynamic(_)) {
             return None;

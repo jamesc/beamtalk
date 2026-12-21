@@ -293,6 +293,14 @@ fn flatten_unions(ty: DeclaredType) -> DeclaredType {
             base,
             parameters: parameters.into_iter().map(flatten_unions).collect(),
         },
+        DeclaredType::Difference { base, excluded } => DeclaredType::Difference {
+            base: Box::new(flatten_unions(*base)),
+            excluded: Box::new(flatten_unions(*excluded)),
+        },
+        DeclaredType::Intersection { left, right } => DeclaredType::Intersection {
+            left: Box::new(flatten_unions(*left)),
+            right: Box::new(flatten_unions(*right)),
+        },
         other => other,
     }
 }
