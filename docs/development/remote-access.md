@@ -78,6 +78,20 @@ Fix it on the remote host: put the `PATH` line that reaches your Erlang (the ver
 
 MCP speaks over ssh's stdout. Anything the remote login writes there (`echo` in `.bashrc` or `.profile`, a banner script) reaches the MCP host before the first message. Output without a trailing newline corrupts the `initialize` reply. This is the same rule git and rsync impose: send such output to stderr, or only when the shell is interactive.
 
+`beamtalk-mcp --remote` watches for this until the server's first message starts (a `{` at the start of a line):
+
+- **A whole line** of output (`echo hello`, ending in a newline) is skipped, with a `Warning: skipped a line the remote login printed to stdout: "hello\n"` on stderr, and the connection goes on.
+- **Output with no trailing newline** (`printf hello`) is glued to the front of the server's first message, which can then not be read. `beamtalk-mcp` stops `ssh` at once and exits with status 1, printing the first bytes seen (escaped and cut at 64 characters), the likely culprits (`~/.zshenv`, `~/.zprofile`, `~/.bashrc`, `~/.profile`, an ssh banner script) and a link to this section:
+
+  ```text
+  Error: the remote login printed to stdout without a trailing newline, in front of the server's first message, which can no longer be read.
+    First bytes seen: "hello{\"jsonrpc\":\"2.0\", ..."
+  ```
+
+- **Output with no trailing newline and no message after it** for 10 seconds gets the same error, instead of a hang. A remote that has printed nothing is never failed: a slow `--start` just waits.
+
+The error goes to stderr (Claude Code and other MCP hosts show a failed server's stderr). Fix the remote login script as above; `ssh host true` printing anything shows the problem.
+
 ### Exit statuses
 
 The command exits with ssh's status, and adds a hint after ssh's own message for two of them:

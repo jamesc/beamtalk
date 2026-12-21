@@ -28,11 +28,14 @@
 
 use crate::exit_code::shell_exit_code;
 use crate::ssh::{self, RemoteProgram, SSH_COMMAND_VAR, SshAddress, SshError, SshMode};
+use crate::ssh_stdout_guard::{Fed, JUNK_TIMEOUT, LoginOutput, StdoutGuard};
 use beamtalk_env::Env;
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 /// Exit status for an address or remote program refused before `ssh` runs:
 /// the usage-error status clap uses for a bad argument.
@@ -40,6 +43,18 @@ pub const EXIT_USAGE: i32 = 2;
 
 /// Exit status when the local `ssh` program could not be started.
 pub const EXIT_SSH_NOT_STARTED: i32 = 1;
+
+/// Exit status when the remote login wrote to stdout in front of the MCP
+/// server's first message (see [`StdoutGuard`]).
+pub const EXIT_LOGIN_OUTPUT: i32 = 1;
+
+/// How a spawned `ssh` ended.
+enum Waited {
+    /// It exited with this status; whether Ctrl-C arrived meanwhile.
+    Exited(i32, bool),
+    /// It was stopped because the remote login printed to stdout.
+    LoginOutput(LoginOutput),
+}
 
 /// What to run remotely: the address as the user wrote it, the
 /// `--remote-command` flag, the default remote program name and the mode.
@@ -95,8 +110,18 @@ pub fn run_remote(
         }
     };
     tracing::debug!(?argv, "running ssh");
-    let (status, interrupted) = match spawn_and_wait(&argv) {
-        Ok(waited) => waited,
+    let guard = run.mode == SshMode::Stdio;
+    let waited = if guard {
+        spawn_and_wait_guarded(&argv, JUNK_TIMEOUT)
+    } else {
+        spawn_and_wait(&argv)
+    };
+    let (status, interrupted) = match waited {
+        Ok(Waited::Exited(status, interrupted)) => (status, interrupted),
+        Ok(Waited::LoginOutput(output)) => {
+            eprintln!("{}", output.message());
+            return EXIT_LOGIN_OUTPUT;
+        }
         Err(e) => {
             let program_name = argv[0].to_string_lossy();
             let (error, hint) = spawn_failure_message(&program_name, &e, env);
@@ -133,7 +158,7 @@ fn spawn_failure_message(program: &str, e: &io::Error, env: &Env) -> (String, St
 /// Spawn `argv` with this process's stdio handed over explicitly, and wait
 /// for it with Ctrl-C caught (and only recorded) in this process. Returns
 /// the child's status and whether Ctrl-C arrived meanwhile.
-fn spawn_and_wait(argv: &[OsString]) -> io::Result<(i32, bool)> {
+fn spawn_and_wait(argv: &[OsString]) -> io::Result<Waited> {
     let (program, rest) = argv
         .split_first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty ssh command"))?;
@@ -146,7 +171,84 @@ fn spawn_and_wait(argv: &[OsString]) -> io::Result<(i32, bool)> {
     let watch = InterruptWatch::install();
     let mut child = crate::spawn_gate::spawn(&mut command)?;
     let status = child.wait()?;
-    Ok((shell_exit_code(status), watch.interrupted()))
+    Ok(Waited::Exited(shell_exit_code(status), watch.interrupted()))
+}
+
+/// Like [`spawn_and_wait`], but `ssh`'s stdout goes through a [`StdoutGuard`]
+/// until the remote's first MCP message starts: whole junk lines are skipped
+/// with a warning, and junk that corrupts or delays the first message stops
+/// `ssh` and is reported. Stdin and stderr are handed over as they are.
+fn spawn_and_wait_guarded(argv: &[OsString], junk_timeout: Duration) -> io::Result<Waited> {
+    let (program, rest) = argv
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty ssh command"))?;
+    let mut command = Command::new(program);
+    command
+        .args(rest)
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    let watch = InterruptWatch::install();
+    let mut child = crate::spawn_gate::spawn(&mut command)?;
+    let mut remote_out = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "ssh stdout was not captured"))?;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let reader = std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match remote_out.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if tx.send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    let mut guard = StdoutGuard::new();
+    let mut stdout = io::stdout();
+    let mut failure = None;
+    loop {
+        let now = Instant::now();
+        let next = match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(chunk) => guard.feed(&chunk, now),
+            Err(RecvTimeoutError::Timeout) => guard
+                .check_timeout(now, junk_timeout)
+                .map(|()| Fed::default()),
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        match next {
+            Ok(fed) => {
+                for warning in &fed.warnings {
+                    eprintln!("{warning}");
+                }
+                if !fed.forward.is_empty()
+                    && (stdout.write_all(&fed.forward).is_err() || stdout.flush().is_err())
+                {
+                    // The MCP client went away: end ssh like a closed pipe would.
+                    let _ = child.kill();
+                    break;
+                }
+            }
+            Err(output) => {
+                failure = Some(output);
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    let status = child.wait()?;
+    // Not joined: a descendant of a killed ssh (a ProxyCommand) can hold the
+    // pipe open, and the reader ends on its own once `rx` is gone.
+    drop(rx);
+    drop(reader);
+    Ok(match failure {
+        Some(output) => Waited::LoginOutput(output),
+        None => Waited::Exited(shell_exit_code(status), watch.interrupted()),
+    })
 }
 
 /// Set by the Ctrl-C handler [`InterruptWatch`] installs.
@@ -310,5 +412,71 @@ mod tests {
             |a| Ok(change_dir_args(a)),
         );
         assert_eq!(code, 7);
+    }
+
+    /// A stub `ssh` that runs `body` as a shell script, ignoring ssh's args.
+    #[cfg(unix)]
+    fn stub_ssh(dir: &tempfile::TempDir, body: &str) -> Env {
+        let path = dir.path().join("stub.sh");
+        std::fs::write(&path, body).unwrap();
+        Env::default().with(SSH_COMMAND_VAR, format!("sh {}", path.display()))
+    }
+
+    #[cfg(unix)]
+    fn run_stub(env: &Env) -> i32 {
+        run_remote(
+            env,
+            RemoteRun {
+                address: "ssh://h/a",
+                remote_command: None,
+                default_program: "beamtalk-mcp",
+                mode: SshMode::Stdio,
+            },
+            |a| Ok(change_dir_args(a)),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_output_without_a_newline_fails_fast_instead_of_hanging() {
+        // `printf hello` in a login script: glued to the server's first
+        // message. The stub would then sleep, as a server awaiting input does.
+        let dir = tempfile::tempdir().unwrap();
+        let env = stub_ssh(
+            &dir,
+            "printf hello\nprintf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n'\nsleep 60\n",
+        );
+        let started = Instant::now();
+        assert_eq!(run_stub(&env), EXIT_LOGIN_OUTPUT);
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unterminated_login_output_with_no_message_times_out_with_the_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = stub_ssh(&dir, "printf hello\nsleep 60\n");
+        let argv: Vec<OsString> = vec!["sh".into(), dir.path().join("stub.sh").into()];
+        drop(env);
+        let started = Instant::now();
+        let waited = spawn_and_wait_guarded(&argv, Duration::from_millis(300)).unwrap();
+        match waited {
+            Waited::LoginOutput(output) => assert_eq!(output.first_bytes, "hello"),
+            Waited::Exited(..) => panic!("expected the login output to be reported"),
+        }
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn login_output_with_a_newline_is_skipped_and_the_session_runs() {
+        // `echo hello`: documented behaviour is to skip the line with a
+        // warning and connect; the stub then exits 0 like a finished server.
+        let dir = tempfile::tempdir().unwrap();
+        let env = stub_ssh(
+            &dir,
+            "echo hello\nprintf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n'\n",
+        );
+        assert_eq!(run_stub(&env), 0);
     }
 }
