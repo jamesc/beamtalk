@@ -1,0 +1,93 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6581: the answers of `whileTrue:`/`whileFalse:` loops with `and:`/`or:`
+// conditions (short-circuiting, a non-literal block argument, a carried
+// condition, zero iterations, locals read after the loop) and of a loop-body
+// conditional that threads three locals, in class methods, value-type
+// methods and actor methods. The loops' exit maps and the conditional's seed
+// map are built in one map expression since BT-6581. Fixtures:
+// stdlib/test/fixtures/bt6581loop_exit_{class,value,actor}.bt.
+
+TestCase subclass: Bt6581LoopExitTest
+
+  testClassEscapeInside =>
+    self assert: (Bt6581loopExitClass escape: -0.5 im: 0.0) equals: #[0, true]
+
+  testClassEscapeOutside =>
+    self assert: (Bt6581loopExitClass escape: 1.0 im: 1.0) equals: #[48, false]
+
+  testClassOrCondition =>
+    self assert: (Bt6581loopExitClass) orCondition equals: #[3, 6]
+
+  testClassAndShortCircuits =>
+    self assert: (Bt6581loopExitClass) andShortCircuits equals: #[5, 5]
+
+  testClassOrShortCircuits =>
+    self assert: (Bt6581loopExitClass) orShortCircuits equals: #[5, 3]
+
+  testClassNonLiteralAndArgument =>
+    self assert: (Bt6581loopExitClass) nonLiteralAndArgument equals: 4
+
+  testClassWhileFalseAnd =>
+    self assert: (Bt6581loopExitClass) whileFalseAnd equals: #[4, 10]
+
+  testClassZeroIterations =>
+    self assert: (Bt6581loopExitClass) zeroIterations equals: #[7, 1]
+
+  testClassRowBits =>
+    self assert: (Bt6581loopExitClass) rowBits equals: #[#(85, 85), 2, 3]
+
+  testValueEscapeInside =>
+    self assert: ((Bt6581loopExitValue new) escape: -0.5 im: 0.0) equals: #[0, true]
+
+  testValueEscapeOutside =>
+    self assert: ((Bt6581loopExitValue new) escape: 1.0 im: 1.0) equals: #[48, false]
+
+  testValueOrCondition =>
+    self assert: (Bt6581loopExitValue new) orCondition equals: #[3, 6]
+
+  testValueAndShortCircuits =>
+    self assert: (Bt6581loopExitValue new) andShortCircuits equals: #[5, 5]
+
+  testValueOrShortCircuits =>
+    self assert: (Bt6581loopExitValue new) orShortCircuits equals: #[5, 3]
+
+  testValueNonLiteralAndArgument =>
+    self assert: (Bt6581loopExitValue new) nonLiteralAndArgument equals: 4
+
+  testValueWhileFalseAnd =>
+    self assert: (Bt6581loopExitValue new) whileFalseAnd equals: #[4, 10]
+
+  testValueZeroIterations =>
+    self assert: (Bt6581loopExitValue new) zeroIterations equals: #[7, 1]
+
+  testValueRowBits =>
+    self assert: (Bt6581loopExitValue new) rowBits equals: #[#(85, 85), 2, 3]
+
+  testActorEscapeInside =>
+    self assert: ((Bt6581loopExitActor spawn) escape: -0.5 im: 0.0) equals: #[0, true]
+
+  testActorEscapeOutside =>
+    self assert: ((Bt6581loopExitActor spawn) escape: 1.0 im: 1.0) equals: #[48, false]
+
+  testActorOrCondition =>
+    self assert: (Bt6581loopExitActor spawn) orCondition equals: #[3, 6]
+
+  testActorAndShortCircuits =>
+    self assert: (Bt6581loopExitActor spawn) andShortCircuits equals: #[5, 5]
+
+  testActorOrShortCircuits =>
+    self assert: (Bt6581loopExitActor spawn) orShortCircuits equals: #[5, 3]
+
+  testActorNonLiteralAndArgument =>
+    self assert: (Bt6581loopExitActor spawn) nonLiteralAndArgument equals: 4
+
+  testActorWhileFalseAnd =>
+    self assert: (Bt6581loopExitActor spawn) whileFalseAnd equals: #[4, 10]
+
+  testActorZeroIterations =>
+    self assert: (Bt6581loopExitActor spawn) zeroIterations equals: #[7, 1]
+
+  testActorRowBits =>
+    self assert: (Bt6581loopExitActor spawn) rowBits equals: #[#(85, 85), 2, 3]

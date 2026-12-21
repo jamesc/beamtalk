@@ -92,7 +92,8 @@ what round-trips through `known_type_alias_sources/1` as a reparseable
 declaration had no `///` doc comment. `params` are the declared type
 parameter names (ADR 0164), resent as the reparseable line's parameter
 list; an entry without the key (one stored before parameters existed)
-has none.
+has none. `recursive` (ADR 0164) is true for an alias in a cycle of its
+reference graph and shown by `:help`; absent reads as not recursive.
 
 `declared_in` is `:help`'s provenance line (`format_alias_help/2` in
 `beamtalk_repl_eval.erl`): `<<"REPL">>` for a `type Name = ...` this
@@ -104,6 +105,7 @@ or a `::` annotation to resolve it.
 """.
 -type alias_entry() :: #{
     params => [binary()],
+    recursive => boolean(),
     expansion := binary(),
     doc_comment := binary() | undefined,
     declared_in := binary()
@@ -373,7 +375,8 @@ stdlib_alias_fold(#{name := Name, expansion := Expansion} = Entry, Acc) ->
                         expansion => app_env_binary(Expansion),
                         doc_comment => app_env_doc(maps:get(doc, Entry, undefined)),
                         declared_in => <<"stdlib">>,
-                        params => [app_env_binary(P) || P <- maps:get(params, Entry, [])]
+                        params => [app_env_binary(P) || P <- maps:get(params, Entry, [])],
+                        recursive => maps:get(recursive, Entry, false) =:= true
                     }
                 }
             catch

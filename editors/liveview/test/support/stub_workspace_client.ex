@@ -1205,6 +1205,18 @@ defmodule BtAttachWeb.StubWorkspaceClient do
          "internal" => false,
          "package" => "stdlib",
          "source_origin" => "stdlib"
+       },
+       # ADR 0164: a parametric, recursive alias (`params` + `recursive`).
+       %{
+         "name" => "Tree",
+         "params" => ["T"],
+         "recursive" => true,
+         "expansion" => "T | List(Tree(T))",
+         "doc" => :null,
+         "source_file" => "src/tree.bt",
+         "internal" => false,
+         "package" => "my_app",
+         "source_origin" => "project"
        }
      ]}
   end

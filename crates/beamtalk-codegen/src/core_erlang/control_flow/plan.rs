@@ -947,20 +947,27 @@ impl ThreadingPlan {
                 generator,
             );
         }
+        // BT-6581: value-type and class methods have no actor `State` to
+        // rebuild from, so the exit map is a fresh one, built in one map
+        // expression (`~{Key => Param, ...}~`) rather than a `maps:new()`
+        // and `maps:put` chain: the chain is a remote call per local on
+        // every loop exit when `erlc` skips the SSA optimiser (the default
+        // package build, BT-5993).
+        if starts_from_fresh_map {
+            let entries =
+                self.threaded_locals
+                    .iter()
+                    .zip(param_names.iter())
+                    .map(|(var_name, param)| {
+                        (
+                            leaf::atom(self.state_key(var_name)),
+                            leaf::var(param.clone()),
+                        )
+                    });
+            return with_families(docvec!["{'nil', ", form::map_literal(entries)], generator);
+        }
         let mut docs: Vec<Document<'static>> = Vec::new();
-        // Value-type methods and class methods have no actor State
-        // to rebuild from — start from a fresh empty map instead.
-        let mut current = if starts_from_fresh_map {
-            let exit_var = generator.fresh_temp_var("ExitSA");
-            docs.push(docvec![
-                "let ",
-                leaf::var(exit_var.clone()),
-                " = call 'maps':'new'() in ",
-            ]);
-            exit_var
-        } else {
-            self.initial_state_var.clone()
-        };
+        let mut current = self.initial_state_var.clone();
         for (var_name, param) in self.threaded_locals.iter().zip(param_names.iter()) {
             let key = self.state_key(var_name);
             let next_var = generator.fresh_temp_var("ExitSA");

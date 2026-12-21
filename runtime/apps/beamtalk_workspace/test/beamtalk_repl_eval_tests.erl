@@ -1486,6 +1486,43 @@ format_alias_help_without_doc_comment_test() ->
         Result
     ).
 
+-doc "A session alias is answered from the session table, without a project scan (BT-6589).".
+help_for_alias_prefers_session_table_test() ->
+    State = beamtalk_repl_state:put_alias(
+        <<"Shadowed">>,
+        #{
+            params => [],
+            expansion => <<"Integer">>,
+            doc_comment => undefined,
+            declared_in => <<"REPL">>
+        },
+        beamtalk_repl_state:new()
+    ),
+    ?assertEqual(
+        {ok, <<"type Shadowed = Integer\n\nDeclared in: REPL">>},
+        beamtalk_repl_eval:maybe_help_for_alias("Beamtalk help: Shadowed", State)
+    ).
+
+-doc "format_alias_help/2 marks a recursive alias above `Declared in:` (ADR 0164).".
+format_alias_help_marks_recursive_alias_test() ->
+    Entry = #{
+        params => [],
+        recursive => true,
+        expansion => <<"Integer | List(Tree)">>,
+        doc_comment => undefined,
+        declared_in => <<"src/tree.bt">>
+    },
+    ?assertEqual(
+        <<"type Tree = Integer | List(Tree)\n\nRecursive: yes\n\nDeclared in: src/tree.bt">>,
+        beamtalk_repl_eval:format_alias_help(<<"Tree">>, Entry)
+    ),
+    ?assertEqual(
+        <<"type Tree = Integer\n\nDeclared in: src/tree.bt">>,
+        beamtalk_repl_eval:format_alias_help(
+            <<"Tree">>, Entry#{recursive := false, expansion := <<"Integer">>}
+        )
+    ).
+
 -doc "format_alias_help/2 renders the indented doc comment block when present.".
 format_alias_help_with_doc_comment_test() ->
     Entry = #{

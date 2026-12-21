@@ -543,6 +543,19 @@ assert_command_recognized(<<"scan_source_dependencies">>) ->
         {ok, #{classes := [#{name := <<"Bt4861Target">>}], native_refs := []}},
         beamtalk_compiler:scan_source_dependencies(<<"Object subclass: Bt4861Target\n">>)
     );
+assert_command_recognized(<<"project_alias_declarations">>) ->
+    %% An empty project root: no source files, so no aliases.
+    {ok, Cwd} = file:get_cwd(),
+    Root = filename:join(Cwd, "bt6589_alias_root"),
+    ok = filelib:ensure_path(filename:join(Root, "src")),
+    try
+        ?assertEqual(
+            {ok, []},
+            beamtalk_compiler:project_alias_declarations(unicode:characters_to_binary(Root))
+        )
+    after
+        file:del_dir_r(Root)
+    end;
 assert_command_recognized(Command) ->
     %% A corpus entry with no dispatch clause is a test-authoring gap, not a
     %% vocabulary mismatch — fail loudly rather than silently skipping it.
