@@ -285,7 +285,7 @@ process that created them (BEAM file handles are process-local).
 -spec lines(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 lines(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'lines:', ?PATH_HINT),
-    case file:open(unicode:characters_to_list(Path), [read, binary]) of
+    case open_read(unicode:characters_to_list(Path)) of
         {ok, Fd} ->
             beamtalk_result:from_tagged_tuple({ok, make_line_stream(Fd, Path)});
         {error, Reason} ->
@@ -313,7 +313,7 @@ Returns a Result ok map with the result of the block.
 
 -spec open_do(binary(), fun((map()) -> term())) -> beamtalk_result:t().
 open_do(Path, Block) ->
-    case file:open(unicode:characters_to_list(Path), [read, binary]) of
+    case open_read(unicode:characters_to_list(Path)) of
         {ok, Fd} ->
             Handle = beamtalk_file_handle:new(Fd, read, Path),
             try
@@ -326,6 +326,24 @@ open_do(Path, Block) ->
             file_error_result(
                 'open:do:', path_detail(Path), Reason, read_failures(), undefined
             )
+    end.
+
+-doc """
+Open a path for reading in the calling process, for `lines:` and `open:do:`.
+
+A FIFO or character device (`/dev/stdin` under a pipe, a terminal) goes through
+`beamtalk_file_stream_reader`, which answers each line as it arrives. A plain
+`file:open/2` descriptor would answer nothing until the writer closed the pipe
+or filled a whole read-ahead chunk, because the `prim_file` read fills its
+request before returning (BT-6643). Everything else is a binary
+`file:open/2` descriptor. Both are processes that close when the caller
+exits, and both speak the I/O protocol `file:read_line/1` uses.
+""".
+-spec open_read(string()) -> {ok, pid()} | {error, term()}.
+open_read(PathStr) ->
+    case beamtalk_file_stream_reader:wants_stream_reader(PathStr) of
+        true -> beamtalk_file_stream_reader:open(PathStr);
+        false -> file:open(PathStr, [read, binary])
     end.
 
 %%% ============================================================================
