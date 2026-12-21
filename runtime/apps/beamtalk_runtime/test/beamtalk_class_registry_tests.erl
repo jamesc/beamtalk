@@ -1319,7 +1319,9 @@ class_name_for_pid_test_() ->
 %% (a local pid number could be one a dead class process once held).
 remote_pid() ->
     NodeAtom = <<"bt6618_absent@nowhere">>,
-    Bin = <<131, 88, 119, (byte_size(NodeAtom)), NodeAtom/binary, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1>>,
+    Bin =
+        <<131, 88, 119, (byte_size(NodeAtom)), NodeAtom/binary, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+            1>>,
     binary_to_term(Bin).
 
 %%% ============================================================================
