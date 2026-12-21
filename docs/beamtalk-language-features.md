@@ -2841,20 +2841,42 @@ Unresolved type parameters map to `any()` in Dialyzer specs.
 
 <!-- btskip: sketch with `...` placeholders instead of method bodies -->
 ```beamtalk
-type Timeout = Integer | #infinity
+type RestartStrategy = #temporary | #transient | #permanent
 
 Actor subclass: Worker
-  run: t :: Timeout => // ...
+  run: s :: RestartStrategy => // ...
 ```
 
 Generates:
 
 ```erlang
--type 'Timeout'() :: integer() | 'infinity'.
--spec run('Timeout'()) -> any().
+-type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.
+-spec run(restart_strategy()) -> any().
 ```
 
-(The bare `('Timeout'())` form omits the parameter name — both it and the named form `(T :: 'Timeout'())` are valid Erlang specs; codegen emits the bare form, matching typical `erlc` output.)
+The `-type` name is the alias name in `snake_case`, the same convention as module names. (The bare `(restart_strategy())` form omits the parameter name — both it and the named form `(S :: restart_strategy())` are valid Erlang specs; codegen emits the bare form, matching typical `erlc` output.) Only aliases that some spec in the module refers to are emitted.
+
+**Parametric and recursive aliases** (ADR 0164 §6). A parametric alias becomes a parametric `-type`, and a reference passes its arguments. A parameter the Erlang body does not use is written `_V`, because `Dictionary(K, V)` maps to `map()` and loses `V`. A recursive alias becomes a recursive `-type`:
+
+```beamtalk
+type Table(V) = Dictionary(String, V)
+// => "Table"
+type Nested = Integer | String | List(Nested)
+// => "Nested"
+
+Object subclass: Shapes
+  count: t :: Table(Integer) -> Integer => t size
+  flat: n :: Nested -> Nested => n
+```
+
+Generates:
+
+```erlang
+-type table(_V) :: map().
+-type nested() :: integer() | binary() | [nested()].
+-spec 'count:'(table(integer())) -> integer().
+-spec 'flat:'(nested()) -> nested().
+```
 
 Cross-package alias references (an annotation referencing an alias exported by a dependency) are not yet resolved in codegen — they still fall through to `any()`.
 
@@ -3629,7 +3651,7 @@ type Pub = Priv | String
 - Alias names share the class/protocol namespace: declaring an alias with the same name as an existing class or protocol (or vice versa) is a compile error.
 - The RHS accepts any type annotation: unions (`|`), singletons (`#foo`), generics (`List(Integer)`), difference (`\`), intersection (`&`), and combinations of these.
 - Aliases may reference other aliases. An alias whose references lead back to itself, directly or through other aliases (in other files too), is *recursive*, and is checked at declaration time (ADR 0164 §3): every cycle must pass through a type constructor such as `List(…)`, `Block(…)` or a map-shape field (`type Loop = Loop | Integer` → ``type alias cycle: `Loop` → `Loop` is not guarded by a type constructor``; `|`, `&`, `\` and other aliases do not guard); a recursive reference passes the referring alias's own parameters, written bare (`Tree(T)`, not `Tree(List(T))` or a bare `Tree`); nothing recursive may appear on the right of `\` or as a direct operand of `&` or `\`; and a recursive body cannot use `Self`.
-- A parametric alias declares its parameters like a class does: `type Option(T) = T | Nil`, `type Table(V) = Dictionary(String, V)` (ADR 0164). The declaration is checked: a duplicate parameter, a parameter with the name of a class, protocol or alias, and a parameter given type arguments (`type Apply(F, T) = F(T)`) are errors, and a parameter the right-hand side never uses is a warning. A reference substitutes its arguments into the body: `Option(Integer)` means `Integer | Nil`. A bare `Option`, or a missing argument, makes the parameter `Dynamic`, so a bare `Option` means `Dynamic | Nil`; an extra argument is ignored. A missing or an extra argument is a warning (``type alias `Option` takes 1 type argument but was given 2``); a bare `Option` is not.
+- A parametric alias declares its parameters like a class does: `type Option(T) = T | Nil`, `type Table(V) = Dictionary(String, V)` (ADR 0164). A parameter starts with an uppercase letter (`type Box(t) = …` is an error: ``type parameter `t` of `Box` must start with an uppercase letter``), and a list must name at least one (`type Foo() = …` is an error; write `type Foo = …`). The declaration is checked: a duplicate parameter, a parameter with the name of a class, protocol or alias, and a parameter given type arguments (`type Apply(F, T) = F(T)`) are errors, and a parameter the right-hand side never uses is a warning. A reference substitutes its arguments into the body: `Option(Integer)` means `Integer | Nil`. A bare `Option`, or a missing argument, makes the parameter `Dynamic`, so a bare `Option` means `Dynamic | Nil`; an extra argument is ignored. A missing or an extra argument is a warning (``type alias `Option` takes 1 type argument but was given 2``); a bare `Option` is not.
 - A recursive alias without parameters is supported (ADR 0164 §4): `type Nested = Integer | String | List(Nested)`. A reference to one is resolved lazily, and the checker unfolds it one level at a time where it needs to look inside, so `#(1, #("two"))` is a `Nested` and `#(#sym)` is not. A value of a recursive alias behaves as its one-level unfolding everywhere else too: a send to it is checked against every member (`n size` warns that `Integer` does not understand `size`), `isNil`, `isKindOf:`, `match:` and `matchExhaustive:` narrow it (an `l :: List` arm binds `l` as `List(Nested)`, and `l first` answers `Nested`), and it is checked when passed as an argument, returned, stored in a slot or passed where a protocol is expected. Diagnostics name the alias with its one level (`Nested (Integer | String | List(Nested))`), and so does hover. When every arm of a `match:` or `matchExhaustive:` is a `nil`, `x :: C`, `_` or variable pattern, an `x :: C` arm covers a member `C(…)` whatever its type arguments; an arm that destructures (`#(h | t)`, `Result ok: v`) leaves a generic member to the `List` and `Result` checks instead. The Dialyzer `-type` of a recursive alias is recursive too (`-type nested() :: integer() | binary() | [nested()]`). Two recursive aliases with the same structure are interchangeable even when declared independently. A recursive alias *with* parameters (`type Tree(T) = T | List(Tree(T))`) is not supported yet, and is rejected with ``type alias cycle: `Tree` → `Tree`: recursive type aliases with parameters are not supported yet``. An `internal` recursive alias cannot appear in any signature the package exports (an internal class's or an internal method's included): an exported signature spells out internal aliases, and a recursive one has no finite spelling. Make the alias public instead.
 
 ```beamtalk
@@ -3641,7 +3663,7 @@ n :: Nested := #(1, #("two"))
 
 - Doc comments (`///`) above a `type` declaration are preserved and shown by `Beamtalk help: <Alias>` and LSP hover.
 
-**Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type 'Timeout'() :: integer() | 'infinity'.`). See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
+**Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type restart_strategy() :: 'temporary' | 'transient' | 'permanent'.`), parametric and recursive ones included. See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
 
 **REPL echo.** Declaring an alias at the REPL echoes its name as a String. An alias has no runtime value, so there is nothing else to show:
 
@@ -3650,7 +3672,9 @@ type Direction = #north | #south | #east | #west
 // => "Direction"
 ```
 
-**Tooling.** The LSP offers completions, go-to-definition, find-references, and hover for alias names in `.bt` files. In the REPL, `type` declarations are accepted as input and persist for the rest of the session; declaring `type Direction = ...` at the prompt echoes the declared name as a String (`"Direction"`) — an alias is erased at compile time and has no runtime value, so the REPL echoes its name (a class definition, by contrast, echoes the class itself); `:help <Alias>` and `Beamtalk help: <Alias>` render the declaration, its expansion, and any doc comment. Stdlib-declared type aliases (e.g. `RestartStrategy`, `Timeout`) are available automatically in a fresh REPL session — `::` typed locals referencing them resolve without a prior declaration, and `Beamtalk help: RestartStrategy` ends with `Declared in: stdlib`. A session-declared `type` with the same name shadows the stdlib alias. The System Browser and the VS Code Workspace Explorer sidebar list declared aliases in a "Type Aliases" section alongside Classes and Protocols. See [`docs/development/surface-parity.md`](development/surface-parity.md) for the full cross-surface matrix.
+**Redefining an alias.** Declaring an alias again at the REPL replaces it, after the same declaration checks a new alias gets: a redefinition that would make an unguarded cycle (`type Nested = Nested | Integer`) is rejected and the old definition stays. A loaded class that uses the alias, directly or through another alias, is checked again against the new definition, and any new warning shows up with the workspace's other findings. That includes a change of parameter count: after `type Opt(T) = T | Nil` becomes `type Opt(T, E) = T | E | Nil`, a method annotated `Opt(Integer)` warns that `Opt` takes 2 type arguments but was given 1. A reference the checker resolved against the old definition is never mixed with the new one: it reads as `Dynamic` ("type alias redefined") until the code that holds it is compiled again.
+
+**Tooling.** The LSP offers completions, go-to-definition, find-references, and hover for alias names in `.bt` files, a recursive alias's references to itself included. Inside a parametric alias's declaration it does the same for the parameters: go-to-definition on the `V` in `Dictionary(String, V)` reaches the `V` of `type Table(V)`, and completion offers `V`. Hover, completion and `:help` show an alias's head with its parameters (`type Table(V) = Dictionary(String, V)`). In the REPL, `type` declarations are accepted as input and persist for the rest of the session; declaring `type Direction = ...` at the prompt echoes the declared name as a String (`"Direction"`) — an alias is erased at compile time and has no runtime value, so the REPL echoes its name (a class definition, by contrast, echoes the class itself); `:help <Alias>` and `Beamtalk help: <Alias>` render the declaration, its expansion, and any doc comment. Stdlib-declared type aliases (e.g. `RestartStrategy`, `Timeout`) are available automatically in a fresh REPL session — `::` typed locals referencing them resolve without a prior declaration, and `Beamtalk help: RestartStrategy` ends with `Declared in: stdlib`. A session-declared `type` with the same name shadows the stdlib alias. The System Browser and the VS Code Workspace Explorer sidebar list declared aliases in a "Type Aliases" section alongside Classes and Protocols; the sidebar shows a parametric alias as `Table(V)` and marks a recursive one. `browse-type-aliases` rows carry `params` and `recursive` for the same purpose. See [`docs/development/surface-parity.md`](development/surface-parity.md) for the full cross-surface matrix.
 
 ### Shape Types (ADR 0147)
 

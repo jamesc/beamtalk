@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6571: an Error subclass with methods of its own and overrides of
+// Exception methods, used by bt6571error_subclass_methods_test.bt.
+
+Error subclass: Bt6571MethodError
+
+  extra => 42
+
+  doubled: n => n * 2
+
+  message => "overridden: " ++ super message
+
+  printString => "a Bt6571MethodError"

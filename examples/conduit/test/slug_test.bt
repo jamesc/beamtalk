@@ -1,0 +1,34 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BUnit tests for Slug: title to slug, and numbering repeated titles.
+
+TestCase subclass: SlugTest
+
+  testLowercasesAndDashesWords =>
+    self assert: (Slug fromTitle: "How to Train Your Dragon") equals: "how-to-train-your-dragon"
+
+  testCollapsesPunctuationRuns =>
+    self assert: (Slug fromTitle: "Hello, World -- again!") equals: "hello-world-again"
+
+  testTrimsLeadingAndTrailingDashes =>
+    self assert: (Slug fromTitle: "  ...Edges...  ") equals: "edges"
+
+  testKeepsDigits =>
+    self assert: (Slug fromTitle: "Top 10 of 2026") equals: "top-10-of-2026"
+
+  testNonAsciiBecomesDashes =>
+    self assert: (Slug fromTitle: "Café olé") equals: "caf-ol"
+
+  testNothingLeftFallsBack =>
+    self assert: (Slug fromTitle: "???") equals: "article"
+
+  testUniqueKeepsAFreeSlug =>
+    self assert: (Slug unique: "post" taken: [:s | false]) equals: "post"
+
+  testUniqueNumbersATakenSlug =>
+    self assert: (Slug unique: "post" taken: [:s | s =:= "post"]) equals: "post-2"
+
+  testUniqueSkipsEveryTakenNumber =>
+    taken := #("post", "post-2", "post-3")
+    self assert: (Slug unique: "post" taken: [:s | taken includes: s]) equals: "post-4"

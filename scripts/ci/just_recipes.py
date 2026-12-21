@@ -40,6 +40,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -790,8 +791,28 @@ def cmd_run_lang(args):
     return rc
 
 
+def has_dependencies(package):
+    """Whether a package's `beamtalk.toml` declares `[dependencies]`: building it fetches them."""
+    manifest = tomllib.loads((package / "beamtalk.toml").read_text(encoding="utf-8"))
+    return bool(manifest.get("dependencies"))
+
+
 def example_dirs(need):
-    return sorted(d for d in (ROOT / "examples").iterdir() if (d / need).exists())
+    """The example packages `run-*-examples` covers. A package with dependencies is left out: they are
+    fetched from GitHub, and these recipes stay offline. Such a package has its own recipe
+    (examples/conduit: `just test-conduit`)."""
+    return sorted(d for d in (ROOT / "examples").iterdir()
+                  if (d / need).exists() and (d / "beamtalk.toml").is_file() and not has_dependencies(d))
+
+
+def run_example_package(exe, d):
+    """Build and test one example package, as `run-*-examples` would (`--package`: the ones it skips)."""
+    out(f"🧪 Building and testing {d.name}...")
+    rc = run([exe, "build", "--warnings-as-errors", str(d)], env=beamtalk_env())
+    if rc == 0:
+        rc = run([exe, "test", "--warnings-as-errors"], cwd=d, env=beamtalk_env())
+    out(f"✅ {d.name} passed" if rc == 0 else f"❌ {d.name} failed")
+    return rc
 
 
 def cmd_run_examples(args):
@@ -800,6 +821,8 @@ def cmd_run_examples(args):
     if not require_build(recipe):
         return 1
     exe = str(beamtalk_exe())
+    if args.package:
+        return run_example_package(exe, ROOT / "examples" / args.package)
     if args.build:
         out("🔨 Building examples...")
         # Each example is its own package: build per package so cross-file class
@@ -1353,6 +1376,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_run_lang)
     s = sub.add_parser("run-examples")
     s.add_argument("--build", action="store_true")
+    s.add_argument("--package", default="")
     s.set_defaults(fn=cmd_run_examples)
     s = sub.add_parser("doctests")
     s.add_argument("--shard", default="")

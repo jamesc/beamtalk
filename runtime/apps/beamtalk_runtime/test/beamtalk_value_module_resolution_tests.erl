@@ -126,7 +126,9 @@ untyped_value_send_test_() ->
         {"BT-5988: a warm untyped Value send probes function_exported/3 not at all",
             fun fast_warm_send_makes_no_function_exported_probe/0},
         {"BT-5988: unloading a warm class module and bumping the generation re-resolves",
-            fun fast_unload_then_invalidate_is_seen_by_next_send/0}
+            fun fast_unload_then_invalidate_is_seen_by_next_send/0},
+        {"BT-6571: an exception class's own dispatch/3 answers its sends",
+            fun fast_exception_class_dispatches_through_own_module/0}
     ]}.
 
 package_value_send_makes_no_code_server_call() ->
@@ -517,7 +519,9 @@ memo_follows_reregistration() ->
 
 memo_follows_ancestor_reparent() ->
     %% Reparenting an ancestor into Exception makes an already-memoised
-    %% subclass an Exception too; it must resolve to `exception`.
+    %% subclass an Exception too; it must resolve as one. ?MOD has no
+    %% `dispatch/3`, so it falls back to bt@stdlib@exception, and that
+    %% fallback is not memoised (the module may be mid-`on_load`, BT-6571).
     Parent = beamtalk_test_class:start('ZzMemoParent', class_info(undefined, 'Object')),
     Child = beamtalk_test_class:start(?CLASS, class_info(?MOD, 'ZzMemoParent')),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
@@ -530,7 +534,7 @@ memo_follows_ancestor_reparent() ->
         ?assertEqual(
             {module, 'bt@stdlib@exception'}, beamtalk_primitive:tagged_map_dispatch(Self)
         ),
-        ?assertMatch({_, exception}, memo(?CLASS))
+        ?assertEqual(undefined, memo(?CLASS))
     after
         beamtalk_test_proc:stop(Child),
         beamtalk_test_proc:stop(Parent)
@@ -626,6 +630,24 @@ fast_reload_is_seen_by_next_send() ->
         beamtalk_test_proc:stop(Pid)
     end.
 
+fast_exception_class_dispatches_through_own_module() ->
+    %% BT-6571: an Exception subclass whose module exports `dispatch/3` (every
+    %% compiled one) is dispatched by that module, so its own methods are
+    %% understood, and the answer is memoised like any settled one.
+    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD, 'Error')),
+    Self = #{'$beamtalk_class' => ?FCLASS},
+    try
+        ok = fast_load(?FMOD, ?FCLASS, v1, [extra], 'bt@stdlib@error'),
+        ?assert(beamtalk_exception_handler:is_exception_class(?FCLASS)),
+        ?assertEqual({module, ?FMOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
+        ?assertMatch({_, {exception, ?FMOD}}, memo(?FCLASS)),
+        ?assertEqual({v1, extra}, fast_send(Self, extra)),
+        %% A selector it does not define reaches Object through the chain.
+        ?assertEqual(false, fast_send(Self, isNil))
+    after
+        beamtalk_test_proc:stop(Pid)
+    end.
+
 fast_reregistration_is_seen_by_next_send() ->
     Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
     Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
@@ -660,11 +682,14 @@ fast_inherited_follows_superclass_reload() ->
             {bt_error, does_not_understand, ?FPARENT, base, _}, fast_outcome(Self, base)
         ),
         ?assertEqual({v1, x}, fast_send(Self, x)),
-        %% the superclass becomes an Exception: the subclass follows it
+        %% the superclass becomes an Exception: the subclass follows it, still
+        %% dispatched by its own module (BT-6571)
+        ?assertMatch({_, {value, ?FMOD}}, memo(?FCLASS)),
         ok = beamtalk_test_class_row:merge_identity(
             ?FPARENT, ?FPARENT, [], 'Exception', false
         ),
-        ?assertEqual({module, 'bt@stdlib@exception'}, beamtalk_primitive:tagged_map_dispatch(Self))
+        ?assertEqual({module, ?FMOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
+        ?assertMatch({_, {exception, ?FMOD}}, memo(?FCLASS))
     after
         beamtalk_test_proc:stop(CPid),
         beamtalk_test_proc:stop(PPid)

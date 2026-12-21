@@ -1,6 +1,7 @@
 <!-- btfixture: fixtures/parser.bt -->
 <!-- btfixture: fixtures/validator.bt -->
 <!-- btfixture: fixtures/validation_error.bt -->
+<!-- btfixture: fixtures/retryable_error.bt -->
 
 ## Error Handling
 
@@ -105,6 +106,28 @@ TestCase subclass: Ch12CustomErrors
       ValidationError signal: "test"
     ] on: Exception do: [:e | e class]
     self assert: result equals: ValidationError
+```
+
+A custom exception class can define methods of its own. The exception it
+signals understands them, as do exceptions of its subclasses, and an override
+of an `Exception` method such as `message` is used:
+
+```beamtalk
+Error subclass: RetryableError
+  retryAfter => 5
+  message => "retryable: " ++ super message
+```
+
+```beamtalk
+TestCase subclass: Ch12ErrorMethods
+
+  testOwnMethod =>
+    result := [RetryableError signal: "busy"] on: RetryableError do: [:e | e retryAfter]
+    self assert: result equals: 5
+
+  testOverriddenMessage =>
+    result := [RetryableError signal: "busy"] on: Error do: [:e | e message]
+    self assert: result equals: "retryable: busy"
 ```
 
 ### ensure: — guaranteed cleanup

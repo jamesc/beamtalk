@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Custom error class with methods of its own, fixture for
+// docs/learning/12-error-handling.md
+
+Error subclass: RetryableError
+
+  retryAfter => 5
+
+  message => "retryable: " ++ super message

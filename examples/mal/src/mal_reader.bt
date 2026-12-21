@@ -1,0 +1,143 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalReader — reads MAL source text into MAL values (`read-string`).
+///
+/// It works in two steps, as the MAL guide describes. `tokens:` splits the
+/// text with one regular expression: `~@`, a bracket or quote character, a
+/// string literal, a comment, or an atom (anything else up to a delimiter).
+/// Commas are whitespace. The parser then matches list patterns over the
+/// tokens; each parse method answers the value it read and the tokens left.
+///
+/// ## Examples
+/// ```beamtalk
+/// MalReader read: "(+ 1 2)"    // => #(MalSymbol(name: "+"), 1, 2)
+/// MalReader read: "[1 :a]"     // => MalVector(items: #(1, MalKeyword(name: "a")), meta: nil)
+/// MalReader read: "nil"        // => nil
+/// ```
+typed Object subclass: MalReader
+
+  /// The first form in `source`; nil if there is none (only whitespace
+  /// and comments).
+  class read: source :: String -> MalValue =>
+    tokens := self tokens: source
+    tokens isEmpty ifTrue: [^nil]
+    {form, _} := self parseForm: tokens
+    form
+
+  /// The tokens of `source`, comments left out.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// MalReader tokens: "(f, 'x ~@ys) ; done"   // => #("(", "f", "'", "x", "~@", "ys", ")")
+  /// ```
+  class tokens: source :: String -> List(String) =>
+    (source allMatches: self tokenPattern) reject: [:token :: String | token startsWith: ";"]
+
+  /// One token: `~@`; one of `[]{}()'``~^@`; a string literal, closed or
+  /// not; a comment; or an atom, which runs to the next whitespace,
+  /// bracket, quote character, comma or `;`.
+  class tokenPattern -> String =>
+    "~@|[\\[\\]\{}()'`~^@]|" ++ self stringLiteral ++ "|;[^\\n]*|[^\\s\\[\\]\{}('""`,;)]+"
+
+  /// A string literal: a `"`, then escaped characters or anything but `"`
+  /// and `\`, then the closing `"` if there is one. `*+` keeps the regex
+  /// from backtracking.
+  class stringLiteral -> String => """(?:\\\\.|[^\\\\""])*+""?"
+
+  /// Read one form from the front of `tokens`.
+  class parseForm: tokens :: List(String) -> Tuple(MalValue, List(String)) =>
+    tokens match: [
+      #() -> MalError signal: "unexpected EOF";
+      #("(" | rest) -> self parseList: rest;
+      #("[" | rest) -> self parseVector: rest;
+      #("\{" | rest) -> self parseMap: rest;
+      #(")" | _) -> MalError signal: "unexpected ')'";
+      #("]" | _) -> MalError signal: "unexpected ']'";
+      #("}" | _) -> MalError signal: "unexpected '}'";
+      #("'" | rest) -> self parse: "quote" of: rest;
+      #("`" | rest) -> self parse: "quasiquote" of: rest;
+      #("~" | rest) -> self parse: "unquote" of: rest;
+      #("~@" | rest) -> self parse: "splice-unquote" of: rest;
+      #("@" | rest) -> self parse: "deref" of: rest;
+      #("^" | rest) -> self parseMeta: rest;
+      #(token | rest) -> {self atom: token, rest}
+    ]
+
+  /// The forms up to `close`, and the tokens after it.
+  class parseSeq: tokens :: List(String)
+      to: close :: String -> Tuple(List(MalValue), List(String)) =>
+    tokens match: [
+      #() -> MalError signal: "expected '" ++ close ++ "', got EOF";
+      #(token | rest) when: [token =:= close] -> {#(), rest};
+      _ -> self parseElement: tokens to: close
+    ]
+
+  /// One form, then the rest of the sequence up to `close`.
+  class parseElement: tokens :: List(String)
+      to: close :: String -> Tuple(List(MalValue), List(String)) =>
+    {form, afterForm} := self parseForm: tokens
+    {forms, afterSeq} := self parseSeq: afterForm to: close
+    {#(form | forms), afterSeq}
+
+  class parseList: tokens :: List(String) -> Tuple(MalValue, List(String)) =>
+    self parseSeq: tokens to: ")"
+
+  class parseVector: tokens :: List(String) -> Tuple(MalValue, List(String)) =>
+    {items, rest} := self parseSeq: tokens to: "]"
+    {MalVector items: items, rest}
+
+  class parseMap: tokens :: List(String) -> Tuple(MalValue, List(String)) =>
+    {items, rest} := self parseSeq: tokens to: "}"
+    {MalCore hashMap: items, rest}
+
+  /// `'form`, `` `form ``, `~form`, `~@form` or `@form`, after the mark:
+  /// read as `(<name> form)`.
+  class parse: name :: String of: tokens :: List(String) -> Tuple(MalValue, List(String)) =>
+    {form, rest} := self parseForm: tokens
+    {#(MalSymbol name: name, form), rest}
+
+  /// `^meta form` reads as `(with-meta form meta)`.
+  class parseMeta: tokens :: List(String) -> Tuple(MalValue, List(String)) =>
+    {meta, afterMeta} := self parseForm: tokens
+    {form, rest} := self parseForm: afterMeta
+    {#(MalSymbol name: "with-meta", form, meta), rest}
+
+  /// The value an atom token stands for.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// MalReader atom: "-12"       // => -12
+  /// MalReader atom: ":kw"       // => MalKeyword(name: "kw")
+  /// MalReader atom: "true"      // => true
+  /// MalReader atom: "abc"       // => MalSymbol(name: "abc")
+  /// MalReader atom: """a\\nb"""   // => "a\nb"
+  /// ```
+  class atom: token :: String -> MalValue =>
+    (token startsWith: """") ifTrue: [^self stringFrom: token]
+    (token startsWith: ":") ifTrue: [^MalKeyword name: (token drop: 1)]
+    (token matchesRegex: "^-?[0-9]+$") ifTrue: [^token asInteger]
+    token match: [
+      "nil" -> nil;
+      "true" -> true;
+      "false" -> false;
+      _ -> MalSymbol name: token
+    ]
+
+  /// The text of a string literal token: without its quotes, and with the
+  /// escapes `\\`, `\"` and `\n` replaced by what they stand for.
+  class stringFrom: token :: String -> String =>
+    (token matchesRegex: "^""(?:\\\\.|[^\\\\""])*+""$")
+      ifFalse: [^MalError signal: "expected '""', got EOF"]
+    body := (token drop: 1) take: token size - 2
+    (body allMatches: "\\\\.|[^\\\\]+")
+      inject: ""
+      into: [:acc :: String :part :: String |
+        acc ++ (part match: [
+            "\\n" -> "\n";
+            "\\\\" -> "\\";
+            "\\""" -> """";
+            _ -> part
+          ]
+          )
+      ]

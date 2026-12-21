@@ -367,6 +367,27 @@ describe("WorkspaceClient.typeAliases()", () => {
     client.dispose();
   });
 
+  it("maps params and recursive (ADR 0164)", async () => {
+    const { client, ws } = makeConnectedClient();
+    const promise = client.typeAliases();
+    respondTo(ws, {
+      value: [
+        {
+          name: "Tree",
+          params: ["T"],
+          recursive: true,
+          expansion: "T | List(Tree(T))",
+          source_file: "src/tree.bt",
+          internal: false,
+        },
+      ],
+    });
+    const [tree] = await promise;
+    expect(tree.params).toEqual(["T"]);
+    expect(tree.recursive).toBe(true);
+    client.dispose();
+  });
+
   it("returns [] when value field is absent", async () => {
     const { client, ws } = makeConnectedClient();
     const promise = client.typeAliases();

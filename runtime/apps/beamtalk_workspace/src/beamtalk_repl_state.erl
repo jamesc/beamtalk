@@ -29,7 +29,8 @@ for manipulating state during REPL sessions.
     %% ADR 0108 Phase 8: session-local type alias table.
     get_alias_table/1,
     put_alias/3,
-    known_type_alias_sources/1
+    known_type_alias_sources/1,
+    alias_declaration/2
 ]).
 -ifdef(TEST).
 -export([
@@ -273,11 +274,19 @@ profiling shows this path is actually hot.
 """.
 -spec known_type_alias_sources(state()) -> [binary()].
 known_type_alias_sources(#state{alias_table = AliasTable}) ->
-    [
-        <<"type ", Name/binary, (alias_params_source(maps:get(params, Entry, [])))/binary, " = ",
-            (maps:get(expansion, Entry))/binary>>
-     || {Name, Entry} <- maps:to_list(AliasTable)
-    ].
+    [alias_declaration(Name, Entry) || {Name, Entry} <- maps:to_list(AliasTable)].
+
+-doc """
+The one-line declaration of the alias `Name` as written, parameters
+included: `type Table(K, V) = Dictionary(K, V)` (ADR 0164). The replay
+source the compiler reparses (`known_type_alias_sources/1`) and the first
+line of `:help` (`beamtalk_repl_eval:format_alias_help/2`) are both this
+line, so they cannot disagree on the parameter list.
+""".
+-spec alias_declaration(binary(), alias_entry()) -> binary().
+alias_declaration(Name, Entry) ->
+    <<"type ", Name/binary, (alias_params_source(maps:get(params, Entry, [])))/binary, " = ",
+        (maps:get(expansion, Entry))/binary>>.
 
 %% A declaration's parameter list as written, `(K, V)`; empty when it has
 %% none (ADR 0164).

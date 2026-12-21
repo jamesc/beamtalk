@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// User — a registered Conduit user.
+///
+/// `bio` and `image` are nil until set; the API writes them as JSON null.
+///
+/// ## Examples
+/// ```beamtalk
+/// ann := User new: #{#id => 1, #username => "ann", #email => "ann@x.io"}
+/// (ann profileJson: false) at: "following"     // => false
+/// (ann asJsonWithToken: "t") at: "bio"         // => nil
+/// ```
+Value subclass: User
+  field: id :: Integer = 0
+  field: username :: String = ""
+  field: email :: String = ""
+  field: passwordHash :: String = ""
+  field: bio :: String | Nil = nil
+  field: image :: String | Nil = nil
+
+  /// The `user` object of the authentication endpoints.
+  asJsonWithToken: token :: String -> Dictionary =>
+    #{
+      "email" => self.email,
+      "token" => token,
+      "username" => self.username,
+      "bio" => self.bio,
+      "image" => self.image
+    }
+
+  /// The `profile` object, as seen by a viewer who does or does not follow
+  /// this user.
+  profileJson: following :: Boolean -> Dictionary =>
+    #{
+      "username" => self.username,
+      "bio" => self.bio,
+      "image" => self.image,
+      "following" => following
+    }

@@ -190,6 +190,33 @@ describe("WorkspaceTreeDataProvider — Type Aliases section (ADR 0108 Phase 8, 
     client.dispose();
   });
 
+  // ADR 0164: a parametric alias is labelled with its parameter list, and a
+  // recursive alias says so in its tooltip.
+  it("an alias item shows its parameters and whether it is recursive", async () => {
+    const { client, ws } = makeConnectedClient();
+    provider.setClient(client);
+    await respondToInitialFetch(ws, [
+      {
+        name: "Tree",
+        params: ["T"],
+        recursive: true,
+        expansion: "T | List(Tree(T))",
+        source_file: "src/tree.bt",
+      },
+    ]);
+
+    const [aliasNode] = await provider.getChildren({ kind: "type-aliases-section" });
+    const item = provider.getTreeItem(aliasNode);
+
+    expect(item.label).toBe("Tree(T)");
+    expect(item.description).toBe("= T | List(Tree(T))");
+    const tooltip = (item.tooltip as { value: string }).value;
+    expect(tooltip).toContain("**type Tree(T)** = `T | List(Tree(T))`");
+    expect(tooltip).toContain("_recursive_");
+
+    client.dispose();
+  });
+
   it("an alias item with a source file wires up Go to Definition", async () => {
     const { client, ws } = makeConnectedClient();
     provider.setClient(client);

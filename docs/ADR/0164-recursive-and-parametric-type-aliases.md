@@ -123,7 +123,8 @@ type Tree(T) = T | List(Tree(T))
 ```
 
 * Parameters follow the class rule (ADR 0068): uppercase identifiers, conventionally one letter, separated by
-  commas, no bounds. A parameter is in scope only on its alias's right-hand side.
+  commas, no bounds. A parameter is in scope only on its alias's right-hand side. A lowercase parameter and an
+  empty list (`type Foo() = …`) are errors (decided questions 11 and 12).
 * `type` stays a contextual keyword. The lookahead becomes `type` + uppercase identifier + (`=` or `(`).
 * A recursive alias needs no marker. Recursion is a property of the reference graph, which the checker computes.
 * Uses look like generic class uses: `x :: Option(Integer)`, `-> Tree(String)`, `List(Option(Symbol))`.
@@ -683,7 +684,7 @@ lands before recursive aliases are accepted (phase 3), not after.
 | 3 | Alias graph and the termination proof: strongly connected components, the §3 checks after non-recursive expansion, replacing `find_cycles` in batch, seeding and redefinition, consulted recording of closures. A property test generates random alias graphs (guarded and not, regular and not, with and without parameters) and checks that §3 accepts exactly the guarded, regular ones (bare parameters, any order, repeats allowed). Recursive components are still rejected at the end of this phase, with the new messages. | `alias_registry.rs`, tests | M |
 | 4 | Non-parametric recursive aliases: `InferredType::AliasRef` (with an always-empty `args`), `decl` ids, the context struct and unfold memo, `unfold`/`head_normal`, path-scoped coinductive `assignable`, `difference`/`intersect`/`contains_shape`/narrowing/write-back taking the context, equality, `union_of`, the other expanders stopping at recursive aliases, the `internal` recursive leakage error, and the audit of every `InferredType` match, `if let`, `matches!` and `_ =>` site. The phase-3 property test is extended to check that `head_normal`, `assignable`, display, sendability and the leakage walk terminate on every accepted graph and stay within the computed bound. Recursive aliases without parameters are accepted from here. | `type_checker`, `alias_expansion.rs` | L |
 | 5 | Consumers and specs: narrowing, `match:`/`matchExhaustive:`, sends on an `AliasRef` receiver, sendability, type coverage, protocol conformance, diagnostic display; recursive `-type` emission, `erlc +warnings_as_errors` and Dialyzer test. | `type_checker`, `spec_codegen.rs` | M |
-| 6 | Hot reload, tooling and docs: closure dependency edges, `decl`-checked stale references, §3 on redefinition, arity re-checks; hover, `:help`/`Beamtalk help:`, REPL echo (after confirmation), LSP definition/references/completion/semantic tokens, `browse-type-aliases` fields, VS Code sidebar, `surface-parity.md`; `beamtalk-language-features.md` § Named Type Aliases and `beamtalk-syntax-rationale.md`; recursive `JsonValue` and the SICP follow-through; E2E btscript. | runtime re-check trigger, language service, REPL, MCP, docs, stdlib, examples | M |
+| 6 | Hot reload, tooling and docs: closure dependency edges, `decl`-checked stale references, §3 on redefinition, arity re-checks; hover, `:help`/`Beamtalk help:`, REPL echo, LSP definition/references/completion/semantic tokens, `browse-type-aliases` fields, VS Code sidebar, `surface-parity.md`; `beamtalk-language-features.md` § Named Type Aliases and `beamtalk-syntax-rationale.md`; recursive `JsonValue` and the SICP follow-through; E2E btscript. | runtime re-check trigger, language service, REPL, MCP, docs, stdlib, examples | M |
 | 7 | Recursive aliases with parameters (`Tree(T)`): §3b enforced instead of "cannot take parameters yet", `AliasRef` arguments, generic substitution into them, `(decl, args)` memo keys, same-declaration method-local inference, the property test extended to parametric graphs. Held until a real user appears (decided question 9). | `type_checker` | M |
 
 Phases 1–2 deliver parametric aliases on their own. Phases 3–6 deliver recursive aliases without parameters, which
@@ -729,8 +730,12 @@ recommendation. They are kept here with their answers.
 10. **Argument-count warning for generic classes.** *Decided:* yes, as its own small issue with the alias wording,
     gated by measuring how many new warnings it adds. As for aliases, it applies only when one or more arguments
     are given: a bare generic with no arguments (`Result`, `Tree`) stays silent.
+11. **An empty parameter list** (`type Foo() = …`). *Decided (2026-12-21):* a parse error, "empty type parameter
+    list; write `type Foo = …`". The same question for classes is a separate issue.
+12. **Lowercase parameter names** (`type Box(t) = …`). *Decided (2026-12-21):* an error, "type parameter `t` of
+    `Box` must start with an uppercase letter".
 
-**Open questions:** none. All ten were decided on 2026-12-20.
+**Open questions:** none. The first ten were decided on 2026-12-20, and 11 and 12 on 2026-12-21.
 
 ## Implementation Tracking
 
