@@ -12,7 +12,7 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable, class_only};
+use super::super::assignability::{Mode, assignable_in, class_only};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
@@ -38,6 +38,10 @@ impl TypeChecker {
         let Some(declared_type) = hierarchy.state_field_type(&class_name, &field.name) else {
             return; // No type annotation on this field
         };
+        // ADR 0164 §4: a value headed by a recursive alias reference is
+        // judged by its head-normal form, which carries the alias's name.
+        let normal_value = self.cx(hierarchy).head_normal_if_alias(value_ty);
+        let value_ty = normal_value.as_ref().unwrap_or(value_ty);
         // `expand_alias_structural` / `resolve_display_name` below
         // key an alias lookup by exact bare name — only a `DeclaredType::
         // Simple` could ever be a registered alias reference to begin with,
@@ -102,8 +106,7 @@ impl TypeChecker {
                 if !Self::slot_accepts(
                     &class_only(value_ty),
                     &declared_resolved,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 ) {
                     // Render `UndefinedObject` as `Nil` in user-facing messages.
                     let declared_display = declared_display.clone();
@@ -173,8 +176,7 @@ impl TypeChecker {
                         Self::slot_accepts(
                             member,
                             &declared_resolved,
-                            hierarchy,
-                            self.protocol_registry.as_deref(),
+                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                         )
                     })
                 else {
@@ -222,8 +224,7 @@ impl TypeChecker {
                 if !Self::metatype_assignable(
                     value_ty,
                     &declared_resolved,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     Mode::Strict,
                 ) {
                     let declared_display = declared_display.clone();
@@ -247,12 +248,15 @@ impl TypeChecker {
             // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
+            // A recursive alias reference (ADR 0164 §4) was head-normalised
+            // above, so none reaches here.
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
-            | InferredType::Shape { .. } => {}
+            | InferredType::Shape { .. }
+            | InferredType::AliasRef { .. } => {}
         }
     }
 
@@ -772,10 +776,10 @@ impl TypeChecker {
         let value_type_text = value_ty.source_name();
         match &value_ty {
             InferredType::Known { .. } | InferredType::Singleton { .. }
-                if !assignable(
+                if !assignable_in(
                     &class_only(&value_ty),
                     &declared_resolved,
-                    hierarchy,
+                    &self.cx(hierarchy),
                     Mode::Strict,
                 ) =>
             {
@@ -798,7 +802,12 @@ impl TypeChecker {
             InferredType::Union { members, .. } => {
                 let Some((compat, total, incompatible)) =
                     Self::classify_union_members_with(members, |member, _| {
-                        assignable(member, &declared_resolved, hierarchy, Mode::Strict)
+                        assignable_in(
+                            member,
+                            &declared_resolved,
+                            &self.cx(hierarchy),
+                            Mode::Strict,
+                        )
                     })
                 else {
                     return; // Contains Dynamic — skip.
@@ -963,8 +972,7 @@ impl TypeChecker {
                     if !Self::slot_accepts(
                         &class_only(&inferred),
                         &resolved_declared,
-                        hierarchy,
-                        self.protocol_registry.as_deref(),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                     ) =>
                 {
                     let value_type = value_type_text.clone().unwrap_or_default();
@@ -1018,8 +1026,10 @@ impl TypeChecker {
                             Self::slot_accepts(
                                 member,
                                 &resolved_declared,
-                                hierarchy,
-                                self.protocol_registry.as_deref(),
+                                &self.cx_with_protocols(
+                                    hierarchy,
+                                    self.protocol_registry.as_deref(),
+                                ),
                             )
                         })
                     else {
@@ -1075,8 +1085,7 @@ impl TypeChecker {
                     if Self::metatype_assignable(
                         &inferred,
                         &resolved_declared,
-                        hierarchy,
-                        self.protocol_registry.as_deref(),
+                        &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                         Mode::Strict,
                     ) {
                         continue;

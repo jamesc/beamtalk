@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6313 (ADR 0161 step 2, re-baselined by step 5): [`assignable`] against
+//! BT-6313 (ADR 0161 step 2, re-baselined by step 5): [`assignable_alias_free`] against
 //! the independent structured reference (`ref_assignable`, in
 //! `bt6064_compat_differential.rs`) and the production rules that still judge
 //! a pair on their own, over a **fixed, checked-in universe**.
@@ -53,8 +53,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::super::assignability::{
-    Judge, Mode, assignable, assignable_in, assignable_with_variance, resolve_declared_boundary,
-    return_refinement,
+    Mode, assignable_alias_free, assignable_in, assignable_with_variance,
+    resolve_declared_boundary, return_refinement,
 };
 use super::bt6064_compat_differential::{
     CLASS_OBJECTS, SEEDS, collect_builtin_types, kind, ref_assignable, ref_class_object,
@@ -64,6 +64,7 @@ use super::common::*;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::source_analysis::{lex_with_eof, parse};
 
 /// `B` = a builtin signature type, `S` = a seed, `BS` = both; a tab, then the
@@ -247,7 +248,8 @@ fn bt6313_regenerate_universe() {
     );
     for (text, (b, s)) in by_text {
         if !is_boundary_text(&text)
-            || (text.starts_with("#{") && !to_structured(&text, &h).contains_shape())
+            || (text.starts_with("#{")
+                && !to_structured(&text, &h).contains_shape(&TypeCx::new(&h, None)))
         {
             continue;
         }
@@ -271,7 +273,8 @@ fn has_arm_type(ty: &InferredType) -> bool {
         | InferredType::ProtocolMeta { .. }
         | InferredType::Negation { .. }
         | InferredType::Intersection { .. }
-        | InferredType::Shape { .. } => true,
+        | InferredType::Shape { .. }
+        | InferredType::AliasRef { .. } => true,
         InferredType::Known { type_args, .. } => type_args.iter().any(has_arm_type),
         InferredType::Union { members, .. } => members.iter().any(has_arm_type),
         InferredType::Dynamic(_)
@@ -285,7 +288,7 @@ fn has_arm_type(ty: &InferredType) -> bool {
 fn assignable_agrees_with_the_reference() {
     let world = world();
     let h = &world.hierarchy;
-    let plain = Judge::new(h, None);
+    let plain = TypeCx::new(h, None);
     let entries = items(&world, false);
     let types: Vec<InferredType> = entries.iter().map(|e| to_structured(&e.text, h)).collect();
     let (mut compared, mut skipped) = (0, 0);
@@ -300,12 +303,12 @@ fn assignable_agrees_with_the_reference() {
             let checks = [
                 (
                     "lenient",
-                    assignable(a, e, h, Mode::Lenient),
+                    assignable_alias_free(a, e, h, Mode::Lenient),
                     ref_assignable(a, e, h, true),
                 ),
                 (
                     "strict",
-                    assignable(a, e, h, Mode::Strict),
+                    assignable_alias_free(a, e, h, Mode::Strict),
                     ref_assignable(a, e, h, false),
                 ),
                 (
@@ -388,8 +391,8 @@ fn render_with_examples(table: &Table) -> String {
 fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
     let h = &world.hierarchy;
     let registry = &world.protocols;
-    let plain = Judge::new(h, None);
-    let full = Judge::new(h, Some(registry));
+    let plain = TypeCx::new(h, None);
+    let full = TypeCx::new(h, Some(registry));
     let entries = items(world, pass == 'B');
     let mut pairs = 0;
     let note =
@@ -413,8 +416,8 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
                     (&a.text, &e.text),
                 );
             }
-            if sa.contains_shape() || se.contains_shape() {
-                let rule = TypeChecker::shape_assignable(sa, se, h).is_ok();
+            if sa.contains_shape(&plain) || se.contains_shape(&plain) {
+                let rule = TypeChecker::shape_assignable(sa, se, &plain).is_ok();
                 let ours = assignable_in(sa, se, &plain, Mode::Lenient);
                 if rule != ours {
                     note(
@@ -437,7 +440,13 @@ fn rule_groups(world: &World, pass: char, table: &mut Table) -> usize {
             ) = (fa, fe)
                 && TypeChecker::names_protocol(protocol, h, Some(registry))
             {
-                let rule = TypeChecker::conforms_structurally(fa, fe, false, h, registry);
+                let rule = TypeChecker::conforms_structurally(
+                    fa,
+                    fe,
+                    false,
+                    &TypeCx::new(h, None),
+                    registry,
+                );
                 let ours = assignable_in(fa, fe, &full, Mode::Lenient);
                 if rule != ours {
                     note(
@@ -466,9 +475,11 @@ fn set_operator_types(world: &World) -> Vec<(String, InferredType)> {
         Some(symbol) => InferredType::singleton(symbol),
         None => InferredType::known(name),
     };
-    let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
+    let neg = |a: InferredType, b: InferredType| {
+        InferredType::difference(&a, &b, prov(), &TypeCx::new(h, None))
+    };
     let inter = |a: InferredType, b: InferredType| {
-        InferredType::intersect(&a, &b, prov(), Some(h), Some(&world.protocols))
+        InferredType::intersect(&a, &b, prov(), &TypeCx::new(h, Some(&world.protocols)))
     };
     let mut out = set_operator_declared(h);
     out.extend([
@@ -496,13 +507,12 @@ fn set_operator_types(world: &World) -> Vec<(String, InferredType)> {
 /// `set_operator_accepts` and `union_accepts` against the set-operator arm.
 fn set_operator_groups(world: &World, entries: &[Item], pass: char, table: &mut Table) -> usize {
     let h = &world.hierarchy;
-    let full = Judge::new(h, Some(&world.protocols));
+    let full = TypeCx::new(h, Some(&world.protocols));
     let mut pairs = 0;
     for (name, declared) in set_operator_types(world) {
-        for a in entries.iter().filter(|a| !a.full.contains_shape()) {
+        for a in entries.iter().filter(|a| !a.full.contains_shape(&full)) {
             pairs += 1;
-            let rule =
-                TypeChecker::set_operator_accepts(&a.full, &declared, h, Some(&world.protocols));
+            let rule = TypeChecker::set_operator_accepts(&a.full, &declared, &full);
             let ours = assignable_in(&a.full, &declared, &full, Mode::Lenient);
             if let Some(rule) = rule
                 && rule != ours
@@ -519,8 +529,7 @@ fn set_operator_groups(world: &World, entries: &[Item], pass: char, table: &mut 
                 );
             }
             if let InferredType::Union { members, .. } = &declared
-                && let Some(rule) =
-                    TypeChecker::union_accepts(&a.full, members, h, Some(&world.protocols))
+                && let Some(rule) = TypeChecker::union_accepts(&a.full, members, &full)
                 && rule != ours
             {
                 tally(
@@ -704,7 +713,7 @@ fn assignable_vs_the_reference_arms() {
     // promoted arms differ from it.
     let world = world();
     let h = &world.hierarchy;
-    let plain = Judge::new(h, None);
+    let plain = TypeCx::new(h, None);
     let entries = items(&world, false);
     let types: Vec<InferredType> = entries.iter().map(|e| to_structured(&e.text, h)).collect();
     let mut class_object = Table::new();

@@ -35,9 +35,12 @@ use crate::source_analysis::Span;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::string_utils::edit_distance;
 
-use super::assignability::{Judge, argument_slot_assignable, class_slot_assignable};
+use super::assignability::{argument_slot_assignable, class_slot_assignable};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
+use crate::semantic_analysis::alias_registry::AliasDecl;
+use crate::semantic_analysis::type_checker::TypeCx;
+use crate::semantic_analysis::type_checker::type_context::{Assumed, Judgement};
 
 /// Why a value is not assignable to a shape-bearing type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,15 +194,38 @@ impl ShapeMismatch {
 
 impl InferredType {
     /// `true` when a map shape (ADR 0147) appears anywhere in this type.
-    pub(super) fn contains_shape(&self) -> bool {
+    ///
+    /// Takes the judgement's context (ADR 0164 §4): whether a shape hides
+    /// inside a recursive alias is decided by its body, which only the alias
+    /// table can unfold.
+    pub(super) fn contains_shape(&self, cx: &TypeCx<'_>) -> bool {
+        self.contains_shape_seen(cx, &mut Vec::new())
+    }
+
+    /// [`Self::contains_shape`], with the alias references whose bodies this
+    /// walk has entered: each body is walked once (ADR 0164 §4).
+    fn contains_shape_seen(&self, cx: &TypeCx<'_>, seen: &mut Vec<AliasDecl>) -> bool {
         match self {
             Self::Shape { .. } => true,
-            Self::Known { type_args, .. } => type_args.iter().any(Self::contains_shape),
+            Self::Known { type_args, .. } => {
+                type_args.iter().any(|a| a.contains_shape_seen(cx, seen))
+            }
             Self::Union { members, .. } | Self::Intersection { members, .. } => {
-                members.iter().any(Self::contains_shape)
+                members.iter().any(|m| m.contains_shape_seen(cx, seen))
             }
             Self::Negation { base, excluded, .. } => {
-                base.contains_shape() || excluded.contains_shape()
+                base.contains_shape_seen(cx, seen) || excluded.contains_shape_seen(cx, seen)
+            }
+            Self::AliasRef { args, decl, .. } => {
+                if args.iter().any(|a| a.contains_shape_seen(cx, seen)) {
+                    return true;
+                }
+                if seen.contains(decl) {
+                    return false;
+                }
+                seen.push(decl.clone());
+                cx.unfold(self)
+                    .is_some_and(|body| body.contains_shape_seen(cx, seen))
             }
             Self::TypeVar { .. }
             | Self::Singleton { .. }
@@ -216,6 +242,29 @@ fn is_dictionary(name: &str) -> bool {
 }
 
 impl TypeChecker {
+    /// The coinductive step of [`Self::shape_assignable`] for a pair with an
+    /// alias reference on either side (ADR 0164 §4): the same assumption
+    /// stack `assignable_in` uses, under its own key.
+    fn shape_alias_arm(
+        actual: &InferredType,
+        expected: &InferredType,
+        cx: &TypeCx<'_>,
+    ) -> Result<(), ShapeMismatch> {
+        if actual == expected {
+            return Ok(());
+        }
+        match cx.assume(actual, expected, Judgement::Shape) {
+            Assumed::Holds => Ok(()),
+            Assumed::Refuted => Err(ShapeMismatch::Incompatible),
+            Assumed::Pushed => {
+                let verdict =
+                    Self::shape_assignable(&cx.head_normal(actual), &cx.head_normal(expected), cx);
+                cx.discharge(verdict.is_ok());
+                verdict
+            }
+        }
+    }
+
     /// Is `actual` assignable to `expected`, where a shape appears in either?
     ///
     /// `Ok(())` when it is — also (conservatively) for anything this function
@@ -223,17 +272,23 @@ impl TypeChecker {
     pub(super) fn shape_assignable(
         actual: &InferredType,
         expected: &InferredType,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Result<(), ShapeMismatch> {
         match (actual, expected) {
             (InferredType::Dynamic(_) | InferredType::Never, _) | (_, InferredType::Dynamic(_)) => {
                 Ok(())
             }
+            // ADR 0164 §4: a recursive alias reference is judged by its
+            // head-normal form, under the assumptions of the derivation path,
+            // as `assignable_in` judges it.
+            (InferredType::AliasRef { .. }, _) | (_, InferredType::AliasRef { .. }) => {
+                Self::shape_alias_arm(actual, expected, cx)
+            }
             (_, InferredType::Never) => Err(ShapeMismatch::Incompatible),
             // Every member of a union actual must fit.
             (InferredType::Union { members, .. }, _) => members
                 .iter()
-                .try_for_each(|m| Self::shape_assignable(m, expected, hierarchy)),
+                .try_for_each(|m| Self::shape_assignable(m, expected, cx)),
             // Some member of a union expected must accept it. A single
             // candidate shape explains itself; otherwise there is nothing
             // better to say than "incompatible".
@@ -243,7 +298,7 @@ impl TypeChecker {
                 let mut shape_err = None;
                 let mut shape_members = 0;
                 for member in members {
-                    match Self::shape_assignable(actual, member, hierarchy) {
+                    match Self::shape_assignable(actual, member, cx) {
                         Ok(()) => return Ok(()),
                         Err(e) => {
                             if matches!(member, InferredType::Shape { .. }) {
@@ -270,7 +325,7 @@ impl TypeChecker {
                 }
             }
             (InferredType::Singleton { .. }, InferredType::Known { .. }) => {
-                Self::known_assignable(&InferredType::known("Symbol"), expected, hierarchy)
+                Self::known_assignable(&InferredType::known("Symbol"), expected, cx)
             }
             (
                 InferredType::Shape {
@@ -283,18 +338,18 @@ impl TypeChecker {
                     open: eopen,
                     ..
                 },
-            ) => Self::shape_to_shape(afields, *aopen, efields, *eopen, hierarchy),
+            ) => Self::shape_to_shape(afields, *aopen, efields, *eopen, cx),
             // Shape to a class: the shape behaves as its `Dictionary(K, V)`.
             (InferredType::Shape { .. }, InferredType::Known { .. }) => {
                 let view = actual
                     .dictionary_view()
                     .ok_or(ShapeMismatch::Incompatible)?;
-                Self::known_assignable(&view, expected, hierarchy)
+                Self::known_assignable(&view, expected, cx)
             }
             (
                 InferredType::Known { .. },
                 InferredType::Shape { .. } | InferredType::Known { .. },
-            ) => Self::known_assignable(actual, expected, hierarchy),
+            ) => Self::known_assignable(actual, expected, cx),
             // A shape against a class object / protocol metatype is a
             // mismatch; the reverse is judged by the callers' metatype paths.
             (InferredType::Shape { .. }, _)
@@ -312,10 +367,10 @@ impl TypeChecker {
         aopen: bool,
         efields: &[super::ShapeFieldType],
         eopen: bool,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Result<(), ShapeMismatch> {
         Self::shape_to_shape_by(afields, aopen, efields, eopen, &|a, e| {
-            Self::shape_assignable(a, e, hierarchy)
+            Self::shape_assignable(a, e, cx)
         })
     }
 
@@ -408,7 +463,7 @@ impl TypeChecker {
     fn known_assignable(
         actual: &InferredType,
         expected: &InferredType,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Result<(), ShapeMismatch> {
         let (
             InferredType::Known {
@@ -423,9 +478,9 @@ impl TypeChecker {
         };
         // Against a shape: only a `Dictionary` (gradually) can stand in.
         if matches!(expected, InferredType::Shape { .. }) {
-            if !class_slot_assignable(aname, "Dictionary", hierarchy)
-                || (!is_dictionary(aname) && hierarchy.has_class(aname))
-                    && !hierarchy.is_subclass_of(aname, "Dictionary")
+            if !class_slot_assignable(aname, "Dictionary", cx.hierarchy())
+                || (!is_dictionary(aname) && cx.hierarchy().has_class(aname))
+                    && !cx.hierarchy().is_subclass_of(aname, "Dictionary")
             {
                 return Err(ShapeMismatch::Incompatible);
             }
@@ -451,10 +506,10 @@ impl TypeChecker {
         };
         // Protocol conformance is structural, not nominal: leave it to the
         // protocol-conformance checks, as the non-shape paths do.
-        if hierarchy.is_protocol_class(ename) {
+        if cx.hierarchy().is_protocol_class(ename) {
             return Ok(());
         }
-        if !class_slot_assignable(aname, ename, hierarchy) {
+        if !class_slot_assignable(aname, ename, cx.hierarchy()) {
             return Err(ShapeMismatch::Incompatible);
         }
         // A union slot of a typed `Dictionary` is left unjudged (BT-6355);
@@ -478,14 +533,13 @@ impl TypeChecker {
             .try_for_each(|(i, (a, e))| {
                 // Only shape-bearing slots: a non-shape slot keeps the
                 // pre-existing (covariant) rule exactly as before.
-                if is_block && i < last && (a.contains_shape() || e.contains_shape()) {
+                if is_block && i < last && (a.contains_shape(cx) || e.contains_shape(cx)) {
                     // The mismatch is about the *actual* block needing more
                     // than callers supply, so the detail would point the
                     // wrong way.
-                    Self::arg_assignable(e, a, hierarchy, false)
-                        .map_err(|_| ShapeMismatch::Incompatible)
+                    Self::arg_assignable(e, a, cx, false).map_err(|_| ShapeMismatch::Incompatible)
                 } else {
-                    Self::arg_assignable(a, e, hierarchy, typed_dictionary)
+                    Self::arg_assignable(a, e, cx, typed_dictionary)
                 }
             })
     }
@@ -495,11 +549,11 @@ impl TypeChecker {
     fn arg_assignable(
         actual: &InferredType,
         expected: &InferredType,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
         skip_union_slot: bool,
     ) -> Result<(), ShapeMismatch> {
-        if actual.contains_shape() || expected.contains_shape() {
-            return Self::shape_assignable(actual, expected, hierarchy);
+        if actual.contains_shape(cx) || expected.contains_shape(cx) {
+            return Self::shape_assignable(actual, expected, cx);
         }
         // A union in an expected slot is not judged where a shape is being
         // compared with a typed `Dictionary` (`Dictionary(Symbol, A | B)` is
@@ -508,7 +562,7 @@ impl TypeChecker {
         if skip_union_slot && matches!(expected, InferredType::Union { .. }) {
             return Ok(());
         }
-        if argument_slot_assignable(actual, expected, &Judge::new(hierarchy, None)) {
+        if argument_slot_assignable(actual, expected, cx) {
             Ok(())
         } else {
             Err(ShapeMismatch::Incompatible)
@@ -570,10 +624,12 @@ impl TypeChecker {
         value_expr: Option<&Expression>,
         headline: impl FnOnce(&str, &str) -> String,
     ) -> bool {
-        if !(expected.contains_shape() || actual.contains_shape()) {
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
+        if !(expected.contains_shape(&cx) || actual.contains_shape(&cx)) {
             return false;
         }
-        if let Err(mismatch) = Self::shape_assignable(actual, expected, hierarchy) {
+        if let Err(mismatch) = Self::shape_assignable(actual, expected, &cx) {
             let show = |t: &InferredType| {
                 t.display_for_diagnostic()
                     .unwrap_or_else(|| EcoString::from("Dynamic"))

@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
+use crate::semantic_analysis::alias_registry::AliasDecl;
 use crate::source_analysis::Span;
 use ecow::{EcoString, eco_format};
 
@@ -74,6 +75,11 @@ pub enum DynamicReason {
     /// can tell "opaque `Self`" from "no information" without re-reading
     /// the annotation.
     SelfUnresolved,
+    /// A recursive alias reference (ADR 0164 §7) whose declaration is no
+    /// longer the current one: the alias was removed or redeclared (a later
+    /// REPL turn) after the reference was made. It unfolds to `Dynamic` until
+    /// the hot-reload re-check replaces it.
+    AliasRedefined,
     /// Fallback — no specific reason available.
     Unknown,
 }
@@ -93,6 +99,7 @@ impl DynamicReason {
             Self::ExplicitDynamic => Some("explicitly declared Dynamic"),
             Self::DynamicBranch => Some("dynamic branch"),
             Self::UnresolvedSelector => Some("unresolved selector"),
+            Self::AliasRedefined => Some("type alias redefined"),
             Self::SelfUnresolved | Self::Unknown => None,
         }
     }
@@ -433,6 +440,38 @@ pub enum InferredType {
         /// a `type` alias, ADR 0108).
         provenance: TypeProvenance,
     },
+    /// A lazy reference to a recursive type alias (ADR 0164 §4): the type
+    /// `name(args)`, unfolded on demand instead of expanded at resolution
+    /// (a recursive alias has no finite expansion).
+    ///
+    /// Only a recursive alias becomes an `AliasRef`; every other alias is
+    /// still expanded eagerly and tagged [`TypeProvenance::Aliased`]. The
+    /// resolver produces one for a reference to a recursive alias without
+    /// parameters; `TypeCx::unfold` reads its body.
+    ///
+    /// **Equality** compares `decl`, `name` and `args`, never the unfolded
+    /// body: two `AliasRef`s are equal only when they name the same
+    /// declaration with the same arguments. **Display** prints the name
+    /// (with its arguments, when there are any), never the body.
+    ///
+    /// **Code that inspects types.** The entry points (`assignable`,
+    /// `shape_assignable`, `difference`, `intersect`, `contains_shape`,
+    /// `non_nil_type`) head-normalise an `AliasRef` through
+    /// `TypeCx::head_normal`. A site that matches particular variants and
+    /// lets the rest fall through sees one as an opaque type it knows
+    /// nothing about, which is the gradual answer.
+    AliasRef {
+        /// The alias name (`JsonValue`).
+        name: EcoString,
+        /// The type arguments. Always empty until recursive aliases take
+        /// parameters (ADR 0164 phase 7).
+        args: Vec<InferredType>,
+        /// The declaration this names: a redefinition under the same name is
+        /// a different declaration (ADR 0164 §7).
+        decl: AliasDecl,
+        /// Where this reference came from.
+        provenance: TypeProvenance,
+    },
 }
 
 /// One field of an [`InferredType::Shape`] (ADR 0147).
@@ -509,6 +548,20 @@ impl PartialEq for InferredType {
                 // every field of `a` found identically in `b` is equality.
                 oa == ob && fa.len() == fb.len() && fa.iter().all(|f| fb.iter().any(|g| f == g))
             }
+            (
+                Self::AliasRef {
+                    name: na,
+                    args: aa,
+                    decl: da,
+                    ..
+                },
+                Self::AliasRef {
+                    name: nb,
+                    args: ab,
+                    decl: db,
+                    ..
+                },
+            ) => na == nb && aa == ab && da == db,
             (Self::Dynamic(_), Self::Dynamic(_)) | (Self::Never, Self::Never) => true,
             _ => false,
         }
@@ -767,7 +820,10 @@ impl InferredType {
             // A shape is a structural map type, not a nominal class; callers
             // that want the `Dictionary` it behaves as use
             // [`dictionary_view`](Self::dictionary_view).
-            | Self::Shape { .. } => None,
+            | Self::Shape { .. }
+            // A recursive alias names a type whose head-normal form is
+            // usually a union, never a single class by its name (ADR 0164).
+            | Self::AliasRef { .. } => None,
         }
     }
 
@@ -785,7 +841,8 @@ impl InferredType {
             | Self::ProtocolMeta { provenance, .. }
             | Self::Negation { provenance, .. }
             | Self::Intersection { provenance, .. }
-            | Self::Shape { provenance, .. } => Some(provenance.clone()),
+            | Self::Shape { provenance, .. }
+            | Self::AliasRef { provenance, .. } => Some(provenance.clone()),
             Self::Dynamic(_) | Self::Never => None,
         }
     }
@@ -798,7 +855,8 @@ impl InferredType {
     ///
     /// Scoped to `type_checker` (not merely `pub(crate)`): the "structurally
     /// identical" guarantee only holds because [`tag_alias_expansion`]'s only
-    /// caller is `type_resolver.rs`'s own alias-expansion point — a caller
+    /// callers are the resolver's alias-expansion point and the unfolding of
+    /// a recursive alias reference — a caller
     /// outside this module has no way to uphold that invariant.
     ///
     /// [`tag_alias_expansion`]: Self::tag_alias_expansion
@@ -843,6 +901,10 @@ impl InferredType {
                 | Self::TypeVar {
                     provenance: TypeProvenance::Aliased { name, .. },
                     ..
+                }
+                | Self::AliasRef {
+                    provenance: TypeProvenance::Aliased { name, .. },
+                    ..
                 } => Some(name),
                 _ => None,
             },
@@ -852,18 +914,20 @@ impl InferredType {
 
     /// Rewrites this type's top-level provenance to
     /// [`TypeProvenance::Aliased`] (ADR 0108) — the single
-    /// construction path for that provenance variant, called exactly once,
-    /// at the point [`resolve_type_annotation`](super::resolve_type_annotation)
-    /// finishes eagerly expanding a `Simple` annotation that names a
-    /// registered alias. A no-op for [`Dynamic`](Self::Dynamic) and
+    /// construction path for that provenance variant, called at the two
+    /// points that produce an alias's exact expansion:
+    /// [`resolve_type_annotation`](super::resolve_type_annotation) finishing
+    /// eagerly expanding a `Simple` annotation that names a registered alias,
+    /// and `TypeCx::unfold` unfolding a recursive alias reference one level
+    /// (ADR 0164 §4). A no-op for [`Dynamic`](Self::Dynamic) and
     /// [`Never`](Self::Never), which carry no provenance slot.
     ///
     /// Callers **must** only call this with `self` already equal to the
     /// exact expansion `name` resolves to — the display layer trusts the tag
     /// unconditionally (see `alias_display_name`'s doc), so tagging an
     /// unrelated value would silently produce a false `Name (…)` diagnostic.
-    /// Kept out of `pub(crate)` for this reason: `type_resolver.rs` is the
-    /// only call site able to uphold the invariant.
+    /// Kept out of `pub(crate)` for this reason: `type_resolver.rs` and
+    /// `type_context.rs` are the only call sites able to uphold the invariant.
     #[must_use]
     pub(in crate::semantic_analysis::type_checker) fn tag_alias_expansion(
         self,
@@ -913,6 +977,16 @@ impl InferredType {
             Self::Shape { fields, open, .. } => Self::Shape {
                 fields,
                 open,
+                provenance: aliased,
+            },
+            // `type A = B` with `B` recursive: `A` is not recursive, so it
+            // expands eagerly to `B`'s reference and displays `A (B)`.
+            Self::AliasRef {
+                name, args, decl, ..
+            } => Self::AliasRef {
+                name,
+                args,
+                decl,
                 provenance: aliased,
             },
             other @ (Self::Dynamic(_) | Self::Never) => other,
@@ -1047,13 +1121,52 @@ impl InferredType {
             // ADR 0147: a shape alias is a field list too long to repeat in
             // every diagnostic, so it prints as the alias name alone
             // (`WebSocketOptions`, not the expansion); `:help` shows the
-            // expansion.
-            if matches!(self, Self::Shape { .. }) {
+            // expansion. An unexpanded recursive alias (`AliasRef`) already
+            // displays as its own name, so a tag naming that same alias would
+            // print `Json (Json)`; a different outer alias still shows both
+            // (`Doc (Json)`).
+            if matches!(self, Self::Shape { .. })
+                || matches!(self, Self::AliasRef { name, .. } if name == alias_name)
+            {
                 return Some(alias_name.clone());
             }
             return Some(eco_format!("{alias_name} ({structural})"));
         }
         Some(structural)
+    }
+
+    /// [`Self::display_for_diagnostic`] for hover (ADR 0164 §8): a recursive
+    /// alias reference shows its name and exactly one level of its
+    /// unfolding, the inner references by name
+    /// (`Tree (Nil | Integer | List(Tree))`). Every other type, and a
+    /// reference that cannot be unfolded against `aliases` (no table, or a
+    /// stale declaration), displays as [`Self::display_for_diagnostic`] does.
+    #[must_use]
+    pub fn display_for_hover(
+        &self,
+        aliases: Option<&crate::semantic_analysis::alias_registry::AliasRegistry>,
+        hierarchy: Option<&crate::semantic_analysis::class_hierarchy::ClassHierarchy>,
+    ) -> Option<EcoString> {
+        if let Self::AliasRef { name, .. } = self
+            && let Some(aliases) = aliases
+            && let Some(unfolded) = super::TypeCx::detached(hierarchy, Some(aliases)).unfold(self)
+            && unfolded.alias_display_name() == Some(name)
+        {
+            return unfolded.display_for_diagnostic();
+        }
+        self.display_for_diagnostic()
+    }
+
+    /// `Name` or `Name(Arg, …)`: an alias reference's text (ADR 0164 §4).
+    fn display_alias_ref(name: &EcoString, args: &[Self], opts: DisplayOptions) -> EcoString {
+        if args.is_empty() {
+            return name.clone();
+        }
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.display_with_options(opts).to_string())
+            .collect();
+        EcoString::from(format!("{}({})", name, args.join(", ")))
     }
 
     fn display_with_options(&self, opts: DisplayOptions) -> EcoString {
@@ -1114,6 +1227,9 @@ impl InferredType {
                 EcoString::from("Dynamic")
             }
             Self::Never => EcoString::from("Never"),
+            // ADR 0164 §4: an alias reference prints as the name, never the
+            // body (a recursive body has no finite text).
+            Self::AliasRef { name, args, .. } => Self::display_alias_ref(name, args, opts),
             Self::Negation { base, excluded, .. } => {
                 let base_str = base.display_with_options(opts);
                 let excluded_str = excluded.display_with_options(opts);
@@ -1182,6 +1298,7 @@ mod display_tests {
     //! source-sympathetic `Nil` spelling for user-facing messages.
 
     use super::*;
+    use crate::semantic_analysis::type_checker::TypeCx;
 
     #[test]
     fn display_name_keeps_canonical_undefined_object() {
@@ -1424,7 +1541,7 @@ mod display_tests {
             &aliased,
             &InferredType::singleton("temporary"),
             TypeProvenance::Inferred(Span::default()),
-            None,
+            &TypeCx::structural(),
         );
         assert_eq!(residual.alias_display_name(), None);
         let rendered = residual.display_for_diagnostic().unwrap();
@@ -1448,14 +1565,14 @@ mod display_tests {
             &InferredType::known("Symbol"),
             &InferredType::singleton("internal"),
             TypeProvenance::Inferred(Span::default()),
-            None,
+            &TypeCx::structural(),
         );
         let aliased = base_negation.tag_alias_expansion("PublicTag".into(), Span::new(0, 1));
         let residual = InferredType::difference(
             &aliased,
             &InferredType::singleton("other"),
             TypeProvenance::Inferred(Span::default()),
-            None,
+            &TypeCx::structural(),
         );
         assert_eq!(residual.alias_display_name(), None);
         let rendered = residual.display_for_diagnostic().unwrap();

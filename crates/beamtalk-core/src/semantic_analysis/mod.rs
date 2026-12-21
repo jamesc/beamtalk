@@ -24,6 +24,7 @@ use trait_expansion::ProtocolDefMap;
 pub mod actor_secrets;
 pub mod actor_spawn;
 pub mod alias_expansion;
+pub mod alias_graph;
 pub mod alias_registry;
 mod analysed_module;
 mod block_analyzer;
@@ -83,7 +84,7 @@ pub mod test_helpers;
 /// naming the project's real package (BT-3684).
 pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
-pub use alias_registry::{AliasInfo, AliasRegistry, SeededDiagnostic};
+pub use alias_registry::{AliasDecl, AliasInfo, AliasRegistry, SeededDiagnostic};
 pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
 pub use block_facts::analyze_block;
@@ -1949,6 +1950,15 @@ fn run_visibility_validators(
         &result.alias_registry,
         cx.current_package,
         cx.provision_packages,
+        &mut result.diagnostics,
+    );
+    // E0402 (ADR 0164 §4): an internal recursive alias in any exported
+    // signature, which cannot be inlined there.
+    validators::check_internal_recursive_alias_exports(
+        module,
+        &result.class_hierarchy,
+        &result.alias_registry,
+        cx.current_package,
         &mut result.diagnostics,
     );
     // ADR 0127 §3 "Name resolution": flattened provisions are checked

@@ -164,6 +164,235 @@ pub fn check_class_visibility(
     }
 }
 
+/// E0402 (ADR 0164 §4) over every signature of `module` that
+/// [`check_class_visibility`]'s public-signature check leaves alone: the
+/// state and methods of an internal class, an internal method, a
+/// standalone method on an internal or unknown class, and every protocol
+/// signature and provided method. Like that check, it
+/// runs only for a package (`current_package`). A method flattened into a
+/// class from a protocol (`uses:`) is skipped in the class: it is the
+/// protocol's provided method, checked once with the protocol, in the
+/// protocol's own file (and not at all when the protocol is another
+/// package's).
+pub fn check_internal_recursive_alias_exports(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    alias_registry: &AliasRegistry,
+    current_package: Option<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if current_package.is_none() {
+        return;
+    }
+    let is_provision = |class: &crate::ast::ClassDefinition, method: &MethodDefinition| {
+        provision_origin(class, method, hierarchy).is_some()
+    };
+    for class in &module.classes {
+        let class_name = &class.name.name;
+        if class.is_internal {
+            for ty in class
+                .state
+                .iter()
+                .filter_map(|s| s.type_annotation.as_ref())
+            {
+                check_internal_recursive_alias_export(
+                    ty,
+                    class_name,
+                    None,
+                    alias_registry,
+                    diagnostics,
+                );
+            }
+        }
+        for method in class.methods.iter().chain(class.class_methods.iter()) {
+            if (class.is_internal || method.is_internal) && !is_provision(class, method) {
+                check_method_internal_recursive_alias_export(
+                    method,
+                    class_name,
+                    alias_registry,
+                    diagnostics,
+                );
+            }
+        }
+    }
+    for protocol in &module.protocols {
+        check_protocol_internal_recursive_alias_exports(protocol, alias_registry, diagnostics);
+    }
+    for method_def in &module.method_definitions {
+        let public_target = hierarchy
+            .get_class(&method_def.class_name.name)
+            .is_some_and(|info| !info.is_internal);
+        if !public_target || method_def.method.is_internal {
+            check_method_internal_recursive_alias_export(
+                &method_def.method,
+                &method_def.class_name.name,
+                alias_registry,
+                diagnostics,
+            );
+        }
+    }
+}
+
+/// [`check_internal_recursive_alias_exports`] over one protocol: its
+/// signatures and provided methods, typed locals and block parameters in
+/// their bodies included, are exported whole and inlined the same way
+/// (`InternalAliasExpander::expand_protocol_definition`).
+fn check_protocol_internal_recursive_alias_exports(
+    protocol: &crate::ast::ProtocolDefinition,
+    alias_registry: &AliasRegistry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let name = &protocol.name.name;
+    for sig in protocol
+        .method_signatures
+        .iter()
+        .chain(&protocol.class_method_signatures)
+    {
+        let selector = sig.selector.name();
+        let annotations = sig
+            .parameters
+            .iter()
+            .filter_map(|p| p.type_annotation.as_ref())
+            .chain(sig.return_type.as_ref());
+        for ty in annotations {
+            check_internal_recursive_alias_export(
+                ty,
+                name,
+                Some(&selector),
+                alias_registry,
+                diagnostics,
+            );
+        }
+    }
+    for method in &protocol.provided_methods {
+        check_method_internal_recursive_alias_export(method, name, alias_registry, diagnostics);
+        let selector = method.selector.name();
+        for stmt in &method.body {
+            walk_expression(&stmt.expression, &mut |expr| {
+                let annotations: Vec<&TypeAnnotation> = match expr {
+                    Expression::Assignment {
+                        type_annotation: Some(ty),
+                        ..
+                    } => vec![ty],
+                    Expression::Block(block) => block
+                        .parameters
+                        .iter()
+                        .filter_map(|p| p.type_annotation.as_ref())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for ty in annotations {
+                    check_internal_recursive_alias_export(
+                        ty,
+                        name,
+                        Some(&selector),
+                        alias_registry,
+                        diagnostics,
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// [`check_internal_recursive_alias_export`] over one method's parameter and
+/// return types.
+fn check_method_internal_recursive_alias_export(
+    method: &MethodDefinition,
+    class_name: &EcoString,
+    alias_registry: &AliasRegistry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let selector = method.selector.name();
+    let annotations = method
+        .parameters
+        .iter()
+        .filter_map(|p| p.type_annotation.as_ref())
+        .chain(method.return_type.as_ref());
+    for ty in annotations {
+        check_internal_recursive_alias_export(
+            ty,
+            class_name,
+            Some(&selector),
+            alias_registry,
+            diagnostics,
+        );
+    }
+}
+
+/// E0402 (ADR 0164 §4): an `internal` recursive alias in a signature the
+/// package exports, reached directly or through other internal aliases.
+///
+/// Exported signatures inline the package's internal aliases
+/// ([`InternalAliasExpander`](crate::semantic_analysis::alias_expansion::InternalAliasExpander)),
+/// and a recursive alias has no finite text to inline, so a consumer would
+/// read a bare internal name as an unknown class. Runs over the signatures
+/// [`check_leaked_ref`] leaves alone (internal classes and internal
+/// methods), where an internal alias is otherwise fine; in a public
+/// signature that check already reports the internal alias the walk starts
+/// from. Each alias's right-hand side is walked once.
+fn check_internal_recursive_alias_export(
+    ty: &TypeAnnotation,
+    class_name: &EcoString,
+    method_selector: Option<&EcoString>,
+    alias_registry: &AliasRegistry,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut found: Vec<EcoString> = Vec::new();
+    collect_internal_recursive_aliases(ty, alias_registry, &mut HashSet::new(), &mut found);
+    if found.is_empty() {
+        return;
+    }
+    let location = if let Some(sel) = method_selector {
+        format!("{class_name} >> {sel}")
+    } else {
+        format!("{class_name}")
+    };
+    for name in found {
+        diagnostics.push(
+            Diagnostic::error(
+                format!(
+                    "Internal recursive type alias '{name}' appears in the exported signature of '{location}'"
+                ),
+                ty.span(),
+            )
+            .with_hint(format!(
+                "a recursive alias cannot be inlined into an exported signature — make '{name}' public"
+            ))
+            .with_category(DiagnosticCategory::Visibility),
+        );
+    }
+}
+
+/// The internal recursive aliases `ty` reaches through internal aliases, in
+/// the order met. `visited` holds the internal aliases already walked.
+fn collect_internal_recursive_aliases(
+    ty: &TypeAnnotation,
+    alias_registry: &AliasRegistry,
+    visited: &mut HashSet<EcoString>,
+    found: &mut Vec<EcoString>,
+) {
+    let name = match ty {
+        TypeAnnotation::Simple(id) => Some(&id.name),
+        TypeAnnotation::Generic { base, .. } => Some(&base.name),
+        _ => None,
+    };
+    if let Some(name) = name
+        && let Some(info) = alias_registry.get(name)
+        && info.is_internal
+        && visited.insert(name.clone())
+    {
+        if alias_registry.is_recursive(name) {
+            found.push(name.clone());
+        } else {
+            collect_internal_recursive_aliases(&info.annotation, alias_registry, visited, found);
+        }
+    }
+    for_each_type_child(ty, &mut |child| {
+        collect_internal_recursive_aliases(child, alias_registry, visited, found);
+    });
+}
+
 /// E0402 for a standalone `Foo >> sel` method (BT-4923): the extension is a
 /// method of its target class, so an internal class in its signature leaks
 /// exactly as it would inline. All methods of an internal class are internal,
@@ -199,20 +428,30 @@ fn foreign_provision_package<'a>(
     provision_packages: &'a HashMap<EcoString, EcoString>,
     current_pkg: &str,
 ) -> Option<&'a EcoString> {
+    let origin = provision_origin(class, method, hierarchy)?;
+    provision_packages
+        .get(&origin)
+        .filter(|pkg| pkg.as_str() != current_pkg)
+}
+
+/// The protocol `method` of `class` was flattened in from (ADR 0127), when
+/// it is a provision rather than a method the class declares.
+fn provision_origin(
+    class: &crate::ast::ClassDefinition,
+    method: &MethodDefinition,
+    hierarchy: &ClassHierarchy,
+) -> Option<EcoString> {
     if method.is_class_method {
         return None;
     }
     let selector = method.selector.name();
-    let origin = hierarchy
+    hierarchy
         .get_class(&class.name.name)?
         .methods
         .iter()
         .find(|m| m.selector == selector)?
         .origin
-        .as_ref()?;
-    provision_packages
-        .get(origin)
-        .filter(|pkg| pkg.as_str() != current_pkg)
+        .clone()
 }
 
 /// E0401 for flattened provisions: their references are checked against the
@@ -1659,6 +1898,100 @@ mod tests {
         assert!(
             leaked.is_empty(),
             "Expected no leaked visibility error for internal method referencing internal alias, got: {leaked:?}"
+        );
+    }
+
+    /// The ADR 0164 §4 errors `check_class_visibility` reports for `src`.
+    fn recursive_alias_exports(src: &str) -> Vec<String> {
+        let module = parse_bt(src);
+        let (h, alias_registry) = build_hierarchy_and_aliases(&module, "json");
+        let mut diags = Vec::new();
+        check_internal_recursive_alias_exports(
+            &module,
+            &h,
+            &alias_registry,
+            Some("json"),
+            &mut diags,
+        );
+        diags
+            .iter()
+            .filter(|d| d.message.contains("Internal recursive type alias"))
+            .inspect(|d| assert_eq!(d.severity, Severity::Error))
+            .map(|d| d.message.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn internal_recursive_alias_in_an_exported_signature_is_an_error() {
+        // ADR 0164 §4: an exported signature inlines internal aliases, and a
+        // recursive one has no finite text, so even an internal method or an
+        // internal class cannot carry one.
+        let tree = "internal type Tree = Integer | List(Tree)\n\n";
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}Object subclass: Parser\n  internal walk: t :: Tree => nil"
+            )),
+            vec![
+                "Internal recursive type alias 'Tree' appears in the exported signature of 'Parser >> walk:'"
+            ]
+        );
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}internal Object subclass: Walker\n  state: root :: Tree = nil\n  walk -> Tree => nil"
+            ))
+            .len(),
+            2
+        );
+        // Reached through a non-recursive internal alias.
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}internal type Forest = List(Tree) | Nil\n\n\
+                 Object subclass: Parser\n  internal walk: f :: Forest => nil"
+            )),
+            vec![
+                "Internal recursive type alias 'Tree' appears in the exported signature of 'Parser >> walk:'"
+            ]
+        );
+    }
+
+    #[test]
+    fn internal_recursive_alias_in_a_protocol_is_an_error() {
+        let tree = "internal type Tree = Integer | List(Tree)\n\n";
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}Protocol define: Walkable\n  walk: t :: Tree"
+            )),
+            vec![
+                "Internal recursive type alias 'Tree' appears in the exported signature of 'Walkable >> walk:'"
+            ]
+        );
+        assert_eq!(
+            recursive_alias_exports(&format!(
+                "{tree}Protocol define: Walkable\n  size -> Integer\n  first => \
+                 t :: Tree := 1.\n    [:x :: Tree | x] value: t"
+            ))
+            .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_public_or_non_recursive_alias_in_an_internal_signature_is_fine() {
+        assert!(
+            recursive_alias_exports(
+                "type Tree = Integer | List(Tree)\ninternal type Slot = Integer\n\n\
+                 Object subclass: Parser\n  internal walk: t :: Tree at: p :: Slot => nil"
+            )
+            .is_empty()
+        );
+        // In a public signature the existing check reports the internal
+        // alias; this one adds nothing.
+        assert!(
+            recursive_alias_exports(
+                "internal type Tree = Integer | List(Tree)\n\n\
+                 Object subclass: Parser\n  walk: t :: Tree => nil"
+            )
+            .is_empty()
         );
     }
 

@@ -162,14 +162,19 @@ fn unbound_parameter_message_keeps_the_declared_parameters() {
 }
 
 #[test]
-fn recursive_aliases_stay_rejected() {
+fn recursive_aliases_with_parameters_stay_rejected() {
+    // ADR 0164 phase 4b accepts a recursive alias without parameters; one
+    // with parameters waits for phase 7.
     let errs = errors("type Tree(T) = T | List(Tree(T))\n");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].starts_with("type alias cycle"), "{errs:?}");
+    assert!(
+        errs[0].ends_with("with parameters are not supported yet"),
+        "{errs:?}"
+    );
 
     let errs = errors("type JsonTree = Nil | Integer | List(JsonTree)\n");
-    assert_eq!(errs.len(), 1, "{errs:?}");
-    assert!(errs[0].starts_with("type alias cycle"), "{errs:?}");
+    assert!(errs.is_empty(), "{errs:?}");
 }
 
 #[test]
@@ -290,6 +295,7 @@ fn leaks(ty: &InferredType, name: &str) -> bool {
         }
         InferredType::Negation { base, excluded, .. } => leaks(base, name) || leaks(excluded, name),
         InferredType::Shape { fields, .. } => fields.iter().any(|f| leaks(&f.value, name)),
+        InferredType::AliasRef { args, .. } => any(args),
         InferredType::Singleton { .. }
         | InferredType::ProtocolMeta { .. }
         | InferredType::Dynamic(_)
@@ -386,6 +392,35 @@ fn internal_parametric_alias_with_arguments_is_expanded_for_export() {
             .to_string(),
         "Plain(Integer)"
     );
+}
+
+#[test]
+fn an_argument_repeating_a_union_member_is_not_exported_twice() {
+    // `Opt(Nil)` of `Opt(T) = T | Nil` is `Nil`, not `Nil | Nil`; a union
+    // argument is flattened into the body's union.
+    use crate::semantic_analysis::alias_expansion::InternalAliasExpander;
+    use crate::semantic_analysis::class_hierarchy::DeclaredType;
+    let module = parse_module("internal type Opt(T) = T | Nil\n");
+    let expander =
+        InternalAliasExpander::from_alias_infos(&AliasRegistry::extract_alias_infos(&module));
+    let expand = |text: &str| expander.expand(&DeclaredType::parse(text)).to_string();
+    assert_eq!(expand("Opt(Nil)"), "Nil");
+    assert_eq!(expand("Opt(Integer | Nil)"), "Integer | Nil");
+    assert_eq!(expand("List(Opt(Nil))"), "List(Nil)");
+    // Under a difference or an intersection too.
+    let module = parse_module("internal type Bare(T) = (T | Nil) \\ #x\n");
+    let expander =
+        InternalAliasExpander::from_alias_infos(&AliasRegistry::extract_alias_infos(&module));
+    let bare_nil = expander
+        .expand(&DeclaredType::parse("Bare(Nil)"))
+        .to_string();
+    assert!(!bare_nil.contains("Nil | Nil"), "{bare_nil}");
+    // The instantiation the resolver reads is flattened the same way.
+    let registry = alias_table(&["type Opt(T) = T | Nil"]);
+    let (_, body) = registry
+        .instantiation(&DeclaredType::parse("Opt(String | Nil)"))
+        .expect("an instantiation");
+    assert_eq!(body.to_string(), "String | Nil");
 }
 
 #[test]

@@ -33,7 +33,7 @@ Tests:
 -include("beamtalk.hrl").
 
 %% Stub workspace callback (BT-5850).
--export([with_free_class_edit_lock/2]).
+-export([with_free_class_edit_lock/3]).
 
 %%====================================================================
 %% Setup / Teardown
@@ -1060,11 +1060,12 @@ classbuilder_methods_appear_in_xref_test_() ->
 %% BT-5850: the superclass is resolved again inside the registration edit
 %%====================================================================
 
-%% `with_free_class_edit_lock/2` of the stub workspace callback below: the
+%% `with_free_class_edit_lock/3` of the stub workspace callback below: the
 %% superclass is removed after `register/1` resolved it and before the
 %% registration runs, as a `removeFromSystem` of the superclass would.
-with_free_class_edit_lock(ClassNames, Fun) ->
+with_free_class_edit_lock(ClassNames, Fun, StartedAt) ->
     persistent_term:put({?MODULE, bt5850_locked}, ClassNames),
+    persistent_term:put({?MODULE, bt6558_started_at}, StartedAt),
     case persistent_term:get({?MODULE, bt5956_refuse}, undefined) of
         undefined -> ok;
         Refusal -> beamtalk_error:raise(Refusal)

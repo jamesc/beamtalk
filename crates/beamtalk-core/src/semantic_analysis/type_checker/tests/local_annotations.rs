@@ -498,7 +498,7 @@ Object subclass: Caller
 fn non_nil_type_strips_capital_nil_from_union() {
     // Union containing "Nil" (capital, as parser might produce from type annotations)
     let union_with_nil = InferredType::simple_union(&["Integer", "Nil"]);
-    let narrowed = TypeChecker::non_nil_type(&union_with_nil);
+    let narrowed = TypeChecker::non_nil_type(&union_with_nil, &TypeCx::structural());
     assert_eq!(
         narrowed,
         InferredType::known("Integer"),
@@ -518,7 +518,7 @@ fn non_nil_type_strips_both_nil_variants() {
         ],
         provenance: TypeProvenance::Inferred(span()),
     };
-    let narrowed = TypeChecker::non_nil_type(&union);
+    let narrowed = TypeChecker::non_nil_type(&union, &TypeCx::structural());
     assert_eq!(
         narrowed,
         InferredType::known("Integer"),

@@ -24,6 +24,7 @@ use std::collections::BTreeSet;
 
 use super::common::*;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::type_checker::TypeCx;
 
 // ── the structured reference ────────────────────────────────────────────────
 
@@ -36,11 +37,16 @@ pub(super) fn ref_assignable(
     lenient: bool,
 ) -> bool {
     use InferredType::{
-        Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Singleton, TypeVar,
-        Union,
+        AliasRef, Dynamic, Intersection, Known, Meta, Negation, Never, ProtocolMeta, Singleton,
+        TypeVar, Union,
     };
     match (actual, expected) {
-        (Dynamic(_), _) | (_, Dynamic(_)) | (Never, _) => true,
+        // The reference predates recursive aliases (ADR 0164): gradual.
+        (Dynamic(_), _)
+        | (_, Dynamic(_))
+        | (Never, _)
+        | (AliasRef { .. }, _)
+        | (_, AliasRef { .. }) => true,
         (_, Never) => false,
         (Union { members, .. }, _) => members
             .iter()
@@ -48,8 +54,10 @@ pub(super) fn ref_assignable(
         (_, Union { members, .. }) => members
             .iter()
             .any(|m| ref_assignable(actual, m, h, lenient)),
-        _ if actual.contains_shape() || expected.contains_shape() => {
-            TypeChecker::shape_assignable(actual, expected, h).is_ok()
+        _ if actual.contains_shape(&TypeCx::new(h, None))
+            || expected.contains_shape(&TypeCx::new(h, None)) =>
+        {
+            TypeChecker::shape_assignable(actual, expected, &TypeCx::new(h, None)).is_ok()
         }
         (Negation { .. } | Intersection { .. }, _) | (_, Negation { .. } | Intersection { .. }) => {
             true // judged by `set_operator_accepts`, not by name rules
@@ -327,6 +335,7 @@ pub(super) fn kind(t: &InferredType, h: &ClassHierarchy) -> &'static str {
         InferredType::Never => "never",
         InferredType::Negation { .. } => "negation",
         InferredType::Intersection { .. } => "intersection",
+        InferredType::AliasRef { .. } => "alias-ref",
     }
 }
 
@@ -482,9 +491,12 @@ pub(super) fn set_operator_declared(h: &ClassHierarchy) -> Vec<(String, Inferred
         Some(symbol) => InferredType::singleton(symbol),
         None => InferredType::known(name),
     };
-    let neg = |a: InferredType, b: InferredType| InferredType::difference(&a, &b, prov(), Some(h));
-    let inter =
-        |a: InferredType, b: InferredType| InferredType::intersect(&a, &b, prov(), Some(h), None);
+    let neg = |a: InferredType, b: InferredType| {
+        InferredType::difference(&a, &b, prov(), &TypeCx::new(h, None))
+    };
+    let inter = |a: InferredType, b: InferredType| {
+        InferredType::intersect(&a, &b, prov(), &TypeCx::new(h, None))
+    };
     let mut out = vec![
         (
             "Symbol \\ #north".to_string(),

@@ -15,7 +15,8 @@
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
+use crate::semantic_analysis::type_checker::TypeCx;
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
 use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
 use crate::semantic_analysis::type_checker::narrowing::visitors::{
@@ -112,7 +113,7 @@ impl TypeChecker {
                 self.infer_expr(handler_arg, hierarchy, env, in_abstract_method)
             };
 
-        if Self::is_block_receiver(receiver_ty) {
+        if Self::is_block_receiver(receiver_ty, &self.structural_cx()) {
             let expected = exception_ty.unwrap_or_else(|| InferredType::known("Exception"));
             self.check_on_do_handler_param(handler_arg, &handler_ty, &expected, hierarchy);
         }
@@ -126,11 +127,12 @@ impl TypeChecker {
     /// subscription API on a user class) is an ordinary send typed from its
     /// declared signature (BT-6554).
     pub(in crate::semantic_analysis::type_checker) fn is_exception_on_do(
+        &self,
         selector: Option<WellKnownSelector>,
         receiver_ty: &InferredType,
     ) -> bool {
         selector == Some(WellKnownSelector::OnDo)
-            && match Self::non_nil_type(receiver_ty) {
+            && match Self::non_nil_type(receiver_ty, &self.structural_cx()) {
                 InferredType::Dynamic(_) => true,
                 InferredType::Known { class_name, .. } => class_name == "Block",
                 _ => false,
@@ -139,9 +141,9 @@ impl TypeChecker {
 
     /// Whether `receiver_ty` is statically a `Block`, possibly nilable
     /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
-    fn is_block_receiver(receiver_ty: &InferredType) -> bool {
+    fn is_block_receiver(receiver_ty: &InferredType, cx: &TypeCx<'_>) -> bool {
         matches!(
-            Self::non_nil_type(receiver_ty),
+            Self::non_nil_type(receiver_ty, cx),
             InferredType::Known { class_name, .. } if class_name == "Block"
         )
     }
@@ -194,8 +196,8 @@ impl TypeChecker {
         if matches!(param_ty, InferredType::Dynamic(_)) {
             return;
         }
-        let related = assignable(param_ty, expected, hierarchy, Mode::Lenient)
-            || assignable(expected, param_ty, hierarchy, Mode::Lenient);
+        let related = assignable_in(param_ty, expected, &self.cx(hierarchy), Mode::Lenient)
+            || assignable_in(expected, param_ty, &self.cx(hierarchy), Mode::Lenient);
         if related {
             return;
         }
@@ -253,7 +255,7 @@ impl TypeChecker {
         // Compute the non-nil branch type once. `non_nil_type` strips
         // `UndefinedObject` / `Nil` from a union and returns other types
         // unchanged (matches the `isNil ifFalse:` narrowing).
-        let non_nil_ty = Self::non_nil_type(receiver_ty);
+        let non_nil_ty = Self::non_nil_type(receiver_ty, &self.structural_cx());
 
         // Positions of the `ifNotNil:` block in the argument list per selector.
         let not_nil_index: Option<usize> = match WellKnownSelector::from_name(selector_name) {
@@ -594,6 +596,7 @@ impl TypeChecker {
         arguments: &[Expression],
         arg_types: &[InferredType],
         hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Option<InferredType> {
         let InferredType::Union { members, .. } = receiver_ty else {
             return None;
@@ -606,7 +609,7 @@ impl TypeChecker {
         if !has_nil {
             return None;
         }
-        let non_nil_ty = Self::non_nil_type(receiver_ty);
+        let non_nil_ty = Self::non_nil_type(receiver_ty, cx);
         if matches!(non_nil_ty, InferredType::Dynamic(_)) {
             return None;
         }
@@ -1555,8 +1558,13 @@ impl TypeChecker {
     ) -> Vec<InferredType> {
         // Only propagate DynamicReceiver when the receiver actually is Dynamic.
         // For Never / Union / other shapes, fall back to the plain walk so we
-        // don't mask unrelated root causes.
-        let propagate_dynamic = matches!(receiver_ty, InferredType::Dynamic(_));
+        // don't mask unrelated root causes. An unexpanded recursive alias
+        // (`AliasRef`, ADR 0164) resolves no selector here either, so the send
+        // is `Dynamic(DynamicReceiver)` and its block parameters follow it.
+        let propagate_dynamic = matches!(
+            receiver_ty,
+            InferredType::Dynamic(_) | InferredType::AliasRef { .. }
+        );
 
         arguments
             .iter()

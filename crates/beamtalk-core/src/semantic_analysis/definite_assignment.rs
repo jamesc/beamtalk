@@ -72,7 +72,7 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
-    AliasDeps, InferredType, ResolutionContext, TypeStringContext,
+    AliasDeps, InferredType, ResolutionContext, TypeCx, TypeStringContext,
 };
 use ecow::EcoString;
 use std::collections::HashMap;
@@ -328,12 +328,16 @@ fn resolve_for_nil_admission(
     protocols: Option<&ProtocolRegistry>,
     deps: &AliasDeps,
 ) -> InferredType {
-    ResolutionContext::new(Some(aliases), deps, None).resolve_declared_type(
+    let resolved = ResolutionContext::new(Some(aliases), deps, None).resolve_declared_type(
         dt,
         &HashMap::new(),
         protocols,
         TypeStringContext::Declared,
-    )
+    );
+    // A recursive alias resolves to a lazy reference (ADR 0164 §4): judge
+    // its unfolding, so `type Json = Nil | … | List(Json)` admits `nil`.
+    // The resolver already recorded the alias's whole component as deps.
+    TypeCx::for_resolution(protocols, Some(aliases)).head_normal(&resolved)
 }
 
 /// Shared resolution step for [`is_nilable_type_annotation`] and
@@ -451,7 +455,10 @@ fn inferred_admits_nil(
             inferred_admits_nil(base, known_admits_nil, dynamic_admits_nil)
                 && !inferred_admits_nil(excluded, known_admits_nil, dynamic_admits_nil)
         }
-        InferredType::Dynamic(_) => dynamic_admits_nil,
+        // A recursive alias reference (ADR 0164 §4) is head-normalised by
+        // `resolve_for_nil_admission`; one nested where `head_normal` does
+        // not reach answers as `Dynamic` does.
+        InferredType::Dynamic(_) | InferredType::AliasRef { .. } => dynamic_admits_nil,
         // A map shape (ADR 0147) is a dictionary, never `nil`.
         // Unknown names admit nothing, and a type variable is unknown here.
         InferredType::TypeVar { .. }
@@ -569,6 +576,33 @@ mod tests {
     fn alias_to_nilable_union_is_nilable() {
         let registry = alias_registry_with("JsonValue", union(&["Nil", "Boolean", "Integer"]));
         assert!(is_nilable_type_annotation(&simple("JsonValue"), &registry));
+    }
+
+    #[test]
+    fn recursive_alias_admits_nil_only_through_its_unfolding() {
+        let mut registry = AliasRegistry::new();
+        for decl in [
+            "type Tree = Nil | Integer | List(Tree)",
+            "type Rows = Integer | List(Rows)",
+        ] {
+            registry.register_test_alias(AliasRegistry::from_source_text(decl).expect("an alias"));
+        }
+        assert!(is_nilable_type_annotation(&simple("Tree"), &registry));
+        assert!(!is_nilable_type_annotation(&simple("Rows"), &registry));
+        let hierarchy = ClassHierarchy::with_builtins();
+        let protocols = ProtocolRegistry::new();
+        assert!(admits_nil_type_annotation(
+            &simple("Tree"),
+            &registry,
+            &hierarchy,
+            &protocols
+        ));
+        assert!(!admits_nil_type_annotation(
+            &simple("Rows"),
+            &registry,
+            &hierarchy,
+            &protocols
+        ));
     }
 
     #[test]

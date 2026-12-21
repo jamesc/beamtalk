@@ -10,10 +10,10 @@ use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable};
+use super::super::assignability::{Mode, assignable_in};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
-use super::super::{DynamicReason, InferredType, TypeChecker};
+use super::super::{DynamicReason, InferredType, TypeChecker, TypeCx};
 
 /// Where a checked return value comes from: the method's tail expression
 /// (anchored on the method, "body returns") or an early `^` (BT-5292:
@@ -150,12 +150,19 @@ impl TypeChecker {
             return;
         }
 
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
+        // ADR 0164 §4: a body headed by a recursive alias reference is judged
+        // by its head-normal form, which carries the alias's name for the
+        // diagnostic.
+        let normal_body = cx.head_normal_if_alias(body_type);
+        let body_type = normal_body.as_ref().unwrap_or(body_type);
         // ADR 0147: a shape in the body or the declared return type is judged
         // structurally. A `Dynamic` body keeps its dedicated hint path.
         if !matches!(body_type, InferredType::Dynamic(_))
-            && (expected.contains_shape() || body_type.contains_shape())
+            && (expected.contains_shape(&cx) || body_type.contains_shape(&cx))
         {
-            if let Err(mismatch) = Self::shape_assignable(body_type, &expected, hierarchy) {
+            if let Err(mismatch) = Self::shape_assignable(body_type, &expected, &cx) {
                 let show = |t: &InferredType| {
                     t.display_for_diagnostic()
                         .unwrap_or_else(|| EcoString::from("Dynamic"))
@@ -210,6 +217,9 @@ impl TypeChecker {
                 | InferredType::Intersection { .. }
                 // A shape body is judged before this match (ADR 0147).
                 | InferredType::Shape { .. }
+                // A recursive alias reference body was head-normalised
+                // above (ADR 0164 §4), so none reaches here.
+                | InferredType::AliasRef { .. }
                 | InferredType::Singleton { .. }
                 | InferredType::Known { .. } => {}
             }
@@ -235,17 +245,21 @@ impl TypeChecker {
             _ => None,
         };
         match &expected {
-            InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                let Some((expected_ty, _)) = expected_nominal else {
-                    return;
-                };
+            // A recursive alias reference is judged by its unfolding (ADR
+            // 0164 §4) and shown by its name.
+            InferredType::Known { .. }
+            | InferredType::Singleton { .. }
+            | InferredType::AliasRef { .. } => {
                 // One structured judgement: the base class and, where both
                 // sides carry them, the type arguments (`Result(Array(Integer),
                 // Error)` against `Result(Array(String), Error)`, a positional
                 // tuple of another arity).
-                if !assignable(body_type, &expected, hierarchy, Mode::Lenient) {
+                if !assignable_in(body_type, &expected, &self.cx(hierarchy), Mode::Lenient) {
                     let expected_display = expected.display_for_diagnostic().unwrap_or_else(|| {
-                        InferredType::class_name_for_diagnostic(expected_ty.as_str())
+                        expected_nominal.map_or_else(
+                            || EcoString::from("Dynamic"),
+                            |(name, _)| InferredType::class_name_for_diagnostic(name.as_str()),
+                        )
                     });
                     let actual_display = body_type.display_for_diagnostic().unwrap_or_else(|| {
                         InferredType::class_name_for_diagnostic(actual_ty.as_str())
@@ -270,7 +284,7 @@ impl TypeChecker {
                 // `Result` base class matches.
                 let compatible = members
                     .iter()
-                    .any(|member| Self::body_fits_union_member(body_type, member, hierarchy));
+                    .any(|member| Self::body_fits_union_member(body_type, member, &self.cx(hierarchy)));
                 if !compatible {
                     let selector = method.selector.name();
                     let union_display = expected
@@ -407,8 +421,7 @@ impl TypeChecker {
         if Self::metatype_assignable(
             body_type,
             expected,
-            hierarchy,
-            self.protocol_registry.as_deref(),
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             Mode::Lenient,
         ) {
             return;
@@ -446,15 +459,20 @@ impl TypeChecker {
     pub(in crate::semantic_analysis::type_checker) fn body_fits_expected(
         body: &InferredType,
         expected: &InferredType,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> bool {
         match expected {
             InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                assignable(body, expected, hierarchy, Mode::Lenient)
+                assignable_in(body, expected, cx, Mode::Lenient)
             }
             InferredType::Union { members, .. } => members
                 .iter()
-                .any(|member| Self::body_fits_union_member(body, member, hierarchy)),
+                .any(|member| Self::body_fits_union_member(body, member, cx)),
+            // A recursive alias reference is judged by its unfolding (ADR
+            // 0164 §4), which has no reference at its top.
+            InferredType::AliasRef { .. } => {
+                Self::body_fits_expected(body, &cx.head_normal(expected), cx)
+            }
             InferredType::Never => false,
             InferredType::TypeVar { .. }
             | InferredType::Meta { .. }
@@ -472,14 +490,10 @@ impl TypeChecker {
     /// so `Result(Integer, Error)` does not fit `Result(String, Error) | Nil`
     /// merely by base class), and compatible for any other member, which
     /// can't be reasoned about precisely enough to warn.
-    fn body_fits_union_member(
-        body: &InferredType,
-        member: &InferredType,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
+    fn body_fits_union_member(body: &InferredType, member: &InferredType, cx: &TypeCx<'_>) -> bool {
         match member {
             InferredType::Known { .. } | InferredType::Singleton { .. } => {
-                assignable(body, member, hierarchy, Mode::Lenient)
+                assignable_in(body, member, cx, Mode::Lenient)
             }
             _ => true,
         }
@@ -574,7 +588,7 @@ impl TypeChecker {
         }
         let all_compatible = members
             .iter()
-            .all(|member| Self::body_fits_expected(member, expected, hierarchy));
+            .all(|member| Self::body_fits_expected(member, expected, &self.cx(hierarchy)));
         if all_compatible {
             return;
         }

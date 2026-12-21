@@ -16,6 +16,7 @@ use ecow::EcoString;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
 use super::super::{DynamicReason, InferredType, TypeChecker};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// How a send resolves on a protocol-typed receiver — see
 /// [`TypeChecker::protocol_send_resolution`].
@@ -105,7 +106,13 @@ impl TypeChecker {
             // receiver `Meta{C} basicNew` infers an instance of `C` (with the
             // abstract-class guard inside `infer_constructor_type`).
             _ if ConstructorSelectors::Constructing.contains(selector) => {
-                Self::infer_constructor_type(class_name, hierarchy, selector, arg_types)
+                Self::infer_constructor_type(
+                    class_name,
+                    hierarchy,
+                    selector,
+                    arg_types,
+                    &self.structural_cx(),
+                )
             }
             _ => {
                 if let Some(method) = hierarchy.find_class_method(class_name, selector)
@@ -115,7 +122,11 @@ impl TypeChecker {
                     // with constructor inference for generic classes (ADR 0068 Phase 1c)
                     if matches!(ret_ty, DeclaredType::SelfType) {
                         return Self::infer_constructor_type(
-                            class_name, hierarchy, selector, arg_types,
+                            class_name,
+                            hierarchy,
+                            selector,
+                            arg_types,
+                            &self.structural_cx(),
                         );
                     }
                     // Parse parameterised return types like
@@ -132,8 +143,13 @@ impl TypeChecker {
                     // Build the class-level substitution map (for generic
                     // class methods like `class wrap: v :: T -> Box(T)`)
                     // by mapping declared param types to argument types.
-                    let class_subst =
-                        Self::class_method_substitution(class_name, hierarchy, method, arg_types);
+                    let class_subst = Self::class_method_substitution(
+                        class_name,
+                        hierarchy,
+                        method,
+                        arg_types,
+                        &self.structural_cx(),
+                    );
                     // Method-local type params (`inject: initial :: A
                     // into: Block(A, E, A) -> A`) bind from the arguments
                     // exactly as on the instance side (BT-4110).
@@ -317,6 +333,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
         arg_types: &[InferredType],
+        cx: &TypeCx<'_>,
     ) -> HashMap<EcoString, InferredType> {
         let mut subst: HashMap<EcoString, InferredType> = HashMap::new();
         let Some(class_info) = hierarchy.get_class(class_name) else {
@@ -341,7 +358,7 @@ impl TypeChecker {
             // matching-base `Known` argument (e.g. `List(Integer)` ⇒
             // `E -> Integer`). Only fills params not already bound by an exact
             // match, so a direct `T` parameter still wins.
-            Self::unify_nested_class_params(param_ty, arg_ty, class_info, &mut subst);
+            Self::unify_nested_class_params(param_ty, arg_ty, class_info, &mut subst, cx);
         }
         subst
     }
@@ -361,6 +378,7 @@ impl TypeChecker {
         arg_ty: &InferredType,
         class_info: &crate::semantic_analysis::class_hierarchy::ClassInfo,
         subst: &mut HashMap<EcoString, InferredType>,
+        cx: &TypeCx<'_>,
     ) {
         let DeclaredType::Generic {
             base: declared_base,
@@ -373,7 +391,7 @@ impl TypeChecker {
         // the optional-collection shape still composes.
         let stripped;
         let effective_arg = if matches!(arg_ty, InferredType::Union { .. }) {
-            stripped = super::super::TypeChecker::non_nil_type(arg_ty);
+            stripped = super::super::TypeChecker::non_nil_type(arg_ty, cx);
             &stripped
         } else {
             arg_ty
@@ -408,7 +426,7 @@ impl TypeChecker {
                 }
             } else {
                 // Recurse into deeper nesting (`Pair(K, List(V))`).
-                Self::unify_nested_class_params(declared_param, actual, class_info, subst);
+                Self::unify_nested_class_params(declared_param, actual, class_info, subst, cx);
             }
         }
     }
@@ -434,6 +452,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         selector: &str,
         arg_types: &[InferredType],
+        cx: &TypeCx<'_>,
     ) -> InferredType {
         // ADR 0083: guard abstract-class instantiation. `new`/`new:`/`basicNew`
         // on an abstract class does not yield a concrete instance.
@@ -453,7 +472,7 @@ impl TypeChecker {
         // Build inference map from class method param types → argument types
         // (shared with non-`Self` returns via `class_method_substitution`).
         let mut inferred = if let Some(method) = hierarchy.find_class_method(class_name, selector) {
-            Self::class_method_substitution(class_name, hierarchy, method, arg_types)
+            Self::class_method_substitution(class_name, hierarchy, method, arg_types, cx)
         } else {
             HashMap::new()
         };

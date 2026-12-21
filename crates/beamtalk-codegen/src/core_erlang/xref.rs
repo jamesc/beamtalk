@@ -109,10 +109,13 @@ fn project_recv_type(ty: &InferredType) -> RecvType {
         }
         // A `P class` receiver (ADR 0144) is the class object of *some*
         // conforming class — no single class to key on.
+        // A recursive alias name (ADR 0164) has no `beamtalk_class_metadata`
+        // row either, as an `Aliased` name has none: coarsen it.
         InferredType::Dynamic(_)
         | InferredType::Never
         | InferredType::Negation { .. }
-        | InferredType::ProtocolMeta { .. } => RecvType::Dynamic,
+        | InferredType::ProtocolMeta { .. }
+        | InferredType::AliasRef { .. } => RecvType::Dynamic,
     }
 }
 

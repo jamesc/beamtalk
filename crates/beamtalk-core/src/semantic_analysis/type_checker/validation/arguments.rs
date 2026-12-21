@@ -15,8 +15,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_oper
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Judge, Mode, assignable, assignable_in, class_only, classify_union_arg_assignable_each,
-    resolve_declared_boundary, widen_symbol_literal_slots,
+    Mode, assignable_in, class_only, classify_union_arg_assignable_each, resolve_declared_boundary,
+    widen_symbol_literal_slots,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -598,7 +598,7 @@ impl TypeChecker {
             // alias — this reuses the existing, tested `Known`/`Union`
             // compatibility and diagnostic paths unchanged rather than
             // special-casing alias names here.
-            let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty);
+            let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty, hierarchy);
             let arg_ty = resolved_arg_ty.as_ref().unwrap_or(arg_ty);
             match arg_ty {
                 InferredType::Known { .. } | InferredType::Singleton { .. } => self
@@ -635,12 +635,15 @@ impl TypeChecker {
                 // A shape argument was replaced by the `Dictionary` stand-in
                 // above, so it is unreachable here.
                 // An unbound type variable accepts any argument (BT-6314).
+                // A recursive alias reference (ADR 0164 §4) was head-normalised
+                // by `resolve_alias_named_arg` above, so none reaches here.
                 InferredType::TypeVar { .. }
                 | InferredType::Dynamic(_)
                 | InferredType::Never
                 | InferredType::Negation { .. }
                 | InferredType::Intersection { .. }
-                | InferredType::Shape { .. } => {}
+                | InferredType::Shape { .. }
+                | InferredType::AliasRef { .. } => {}
             }
         }
     }
@@ -659,11 +662,13 @@ impl TypeChecker {
     ) -> bool {
         // ADR 0147: a shape on either side (an alias to one included) is
         // judged structurally; the nominal rules know no `#{...}` class.
-        let expected_resolved = (arg_ty.contains_shape()
-            || class_subst.values().any(InferredType::contains_shape)
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
+        let expected_resolved = (arg_ty.contains_shape(&cx)
+            || class_subst.values().any(|t| t.contains_shape(&cx))
             || self.declared_may_be_shape(expected_declared))
         .then(|| self.resolve_declared_recording_aliases(expected_declared, class_subst))
-        .filter(|resolved| resolved.contains_shape() || arg_ty.contains_shape());
+        .filter(|resolved| resolved.contains_shape(&cx) || arg_ty.contains_shape(&cx));
         // `handled`: the shape or set-operator rules took the argument;
         // `set_operator_verdict`: `union_accepts` judged it, protocols
         // included.
@@ -750,41 +755,28 @@ impl TypeChecker {
         // `(A | B) & P`) distributes, so the conformance pass cannot split
         // its protocols out and leaves it alone; judge them here. Any other
         // `&` keeps its protocol operands for that pass (BT-5360).
-        let distributed_intersection =
-            if self.intersection_has_union_operand(expected_declared, &mut Vec::new()) {
-                let protocol_registry = self.protocol_registry.as_deref();
-                match &expected_resolved {
-                    InferredType::Union { members, .. } => {
-                        Self::union_accepts(arg_ty, members, hierarchy, protocol_registry)
-                    }
-                    resolved @ (InferredType::Known { .. }
-                    | InferredType::TypeVar { .. }
-                    | InferredType::Intersection { .. }) => Self::union_accepts(
-                        arg_ty,
-                        std::slice::from_ref(resolved),
-                        hierarchy,
-                        protocol_registry,
-                    ),
-                    _ => None,
+        let distributed_intersection = if self
+            .intersection_has_union_operand(expected_declared, &mut Vec::new())
+        {
+            let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
+            match &expected_resolved {
+                InferredType::Union { members, .. } => Self::union_accepts(arg_ty, members, &cx),
+                resolved @ (InferredType::Known { .. }
+                | InferredType::TypeVar { .. }
+                | InferredType::Intersection { .. }) => {
+                    Self::union_accepts(arg_ty, std::slice::from_ref(resolved), &cx)
                 }
-            } else {
-                None
-            };
-        let protocol_registry = self.protocol_registry.as_deref();
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
         let Some(fits) = distributed_intersection
-            .or_else(|| {
-                Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
-            })
+            .or_else(|| Self::set_operator_accepts(arg_ty, &expected_resolved, &cx))
             .or_else(|| {
                 spelled
-                    .then(|| {
-                        Self::collapsed_operator_accepts(
-                            arg_ty,
-                            &expected_resolved,
-                            hierarchy,
-                            protocol_registry,
-                        )
-                    })
+                    .then(|| Self::collapsed_operator_accepts(arg_ty, &expected_resolved, &cx))
                     .flatten()
             })
         else {
@@ -876,14 +868,13 @@ impl TypeChecker {
                     &left,
                     &right,
                     provenance,
-                    Some(hierarchy),
-                    protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, protocol_registry.as_deref()),
                 )
             }
             DeclaredType::Difference { base, excluded } => {
                 let base = self.resolve_set_operator_operands(base, class_subst, hierarchy);
                 let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
-                InferredType::difference(&base, &excluded, provenance, Some(hierarchy))
+                InferredType::difference(&base, &excluded, provenance, &self.cx(hierarchy))
             }
             DeclaredType::Union(members) => {
                 let members: Vec<InferredType> = members
@@ -951,9 +942,19 @@ impl TypeChecker {
     }
 
     /// When `arg_ty` is a bare `Known` type naming a registered alias,
-    /// the alias's expansion; `None` otherwise. Records the alias
-    /// dependencies the expansion touched.
-    fn resolve_alias_named_arg(&mut self, arg_ty: &InferredType) -> Option<InferredType> {
+    /// the alias's expansion; when it is headed by a recursive alias
+    /// reference, its head-normal form (ADR 0164 §4); `None` otherwise.
+    /// Records the alias dependencies the expansion touched.
+    fn resolve_alias_named_arg(
+        &mut self,
+        arg_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<InferredType> {
+        // A recursive alias reference (ADR 0164 §4) is judged by its
+        // head-normal form, tagged with the alias's name for the diagnostic.
+        if let Some(normal) = self.cx(hierarchy).head_normal_if_alias(arg_ty) {
+            return Some(normal);
+        }
         match arg_ty {
             InferredType::Known { class_name, .. } => self
                 .alias_registry
@@ -997,7 +998,9 @@ impl TypeChecker {
             arg_exprs,
             ..
         } = *site;
-        if let Err(mismatch) = Self::shape_assignable(arg_ty, expected_resolved, hierarchy) {
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
+        if let Err(mismatch) = Self::shape_assignable(arg_ty, expected_resolved, &cx) {
             let param_pos = i + 1;
             let actual_display = arg_ty
                 .display_for_diagnostic()
@@ -1077,7 +1080,8 @@ impl TypeChecker {
             arg_ty,
             InferredType::Known { type_args, .. } if !type_args.is_empty()
         );
-        let judge = Judge::new(
+        let parts = self.cx_parts();
+        let judge = parts.cx(
             hierarchy,
             self.protocol_registry.as_deref().filter(|_| has_type_args),
         );
@@ -1102,10 +1106,10 @@ impl TypeChecker {
                 expected,
                 hierarchy,
                 self.protocol_registry.as_deref(),
-            ) || assignable(
+            ) || assignable_in(
                 &InferredType::meta(actual_ty.clone()),
                 expected,
-                hierarchy,
+                &self.cx(hierarchy),
                 Mode::Lenient,
             ));
         if !instance_compat && !class_literal_compat {
@@ -1180,8 +1184,7 @@ impl TypeChecker {
         let compat = Self::metatype_assignable(
             arg_ty,
             expected,
-            hierarchy,
-            self.protocol_registry.as_deref(),
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             Mode::Lenient,
         );
         // A class whose superclass chain leaves the hierarchy cannot be shown to
@@ -1270,7 +1273,7 @@ impl TypeChecker {
         let (compat, incompatible) = match classify_union_arg_assignable_each(
             &instance_members,
             |member| widen_symbol_literal_slots(expected, &[member]),
-            &Judge::new(hierarchy, None),
+            &self.cx(hierarchy),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
             UnionArgCompat::SomeIncompatible {
@@ -1433,6 +1436,9 @@ impl TypeChecker {
             InferredType::Shape { fields, .. } => fields
                 .iter()
                 .any(|f| Self::element_type_is_unjudged(&f.value)),
+            // A recursive alias reference is judged (by `assignable`, which
+            // unfolds it, ADR 0164 §4) unless an argument is unjudged.
+            InferredType::AliasRef { args, .. } => args.iter().any(Self::element_type_is_unjudged),
             InferredType::Singleton { .. }
             | InferredType::Meta { .. }
             | InferredType::ProtocolMeta { .. }
@@ -1493,8 +1499,7 @@ impl TypeChecker {
             let Some(mismatch) = Self::detect_assignment_type_mismatch(
                 &element_ty,
                 element_declared,
-                hierarchy,
-                self.protocol_registry.as_deref(),
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             ) else {
                 continue;
             };

@@ -158,6 +158,14 @@ impl TypeChecker {
         env: &mut TypeEnv,
         in_abstract_method: bool,
     ) -> InferredType {
+        // ADR 0164 §4: a send to a recursive alias reference resolves against
+        // its head-normal form, as a send to the spelled-out union would; the
+        // members keep their inner references (`List(Tree) first` answers
+        // `Tree`, by name).
+        let receiver_ty = self
+            .cx(hierarchy)
+            .head_normal_if_alias(&receiver_ty)
+            .unwrap_or(receiver_ty);
         // BT-4991: normalisation rewrote `c ifFalse: [a] ifTrue: [b]` to
         // `ifTrue:ifFalse:`. A receiver that is not a Boolean is sent
         // `ifFalse:ifTrue:` as written (codegen's fallback does), so resolve
@@ -331,6 +339,7 @@ impl TypeChecker {
         if let InferredType::Union { ref members, .. } = receiver_ty {
             return self.infer_union_message_send(
                 members,
+                receiver_ty.alias_display_name(),
                 &selector_name,
                 arguments,
                 &arg_types,
@@ -619,7 +628,7 @@ impl TypeChecker {
                 env,
                 in_abstract_method,
             )
-        } else if Self::is_exception_on_do(selector.well_known(), receiver_ty) {
+        } else if self.is_exception_on_do(selector.well_known(), receiver_ty) {
             // `[...] on: SomeException do: [:e | ...]`: `e :: SomeException`.
             // A user class's own `on:do:` takes the generic path (BT-6554).
             self.infer_args_for_on_do(arguments, receiver_ty, hierarchy, env, in_abstract_method)
@@ -885,6 +894,7 @@ impl TypeChecker {
                     arguments,
                     arg_types,
                     hierarchy,
+                    &self.structural_cx(),
                 ) {
                     return Some(ty);
                 }
@@ -2071,10 +2081,15 @@ impl TypeChecker {
     /// here — an intentional tradeoff matching the non-union `Meta` path, since
     /// these operators are part of the universal `Object`/`ProtoObject`
     /// protocol and are not modelled as per-class hierarchy methods.
+    ///
+    /// `union_alias` is the alias the union is the expansion of, if any; the
+    /// DNU names it (ADR 0108, ADR 0164 §8).
     #[allow(clippy::too_many_lines)] // one block per kind of union member
+    #[allow(clippy::too_many_arguments)] // the union's members and its alias name travel together
     pub(in crate::semantic_analysis::type_checker) fn infer_union_message_send(
         &mut self,
         members: &[InferredType],
+        union_alias: Option<&EcoString>,
         selector: &str,
         arguments: &[Expression],
         arg_types: &[InferredType],
@@ -2293,7 +2308,7 @@ impl TypeChecker {
                 Severity::Hint
             };
             self.report_union_dnu(
-                members,
+                &Self::union_dnu_display(members, union_alias),
                 &missing_members,
                 severity,
                 selector,
@@ -2399,28 +2414,36 @@ impl TypeChecker {
         )
     }
 
+    /// The union a DNU names: every member, `UndefinedObject` rendered as
+    /// `Nil`, and, for a union that is an alias's expansion (a recursive
+    /// alias's unfolding, ADR 0164 §8, or a non-recursive alias, ADR 0108),
+    /// the alias's name: `Tree (Nil | Integer | List(Tree))`. Every union
+    /// DNU, single- or multi-culprit, names the full union it was sent to,
+    /// not just the non-responding member(s).
+    fn union_dnu_display(members: &[InferredType], union_alias: Option<&EcoString>) -> String {
+        let members_display = members
+            .iter()
+            .filter_map(|m| m.display_for_diagnostic().map(|n| n.to_string()))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        match union_alias {
+            Some(name) => format!("{name} ({members_display})"),
+            None => members_display,
+        }
+    }
+
     /// Reports the union DNU for `missing_members`: the one-culprit shape
     /// reuses the bare receiver's diagnostic, several culprits a combined
     /// message. `severity` comes from the per-member classification counts.
     fn report_union_dnu(
         &mut self,
-        members: &[InferredType],
+        union_display: &str,
         missing_members: &[&InferredType],
         severity: Severity,
         selector: &str,
         span: Span,
         hierarchy: &ClassHierarchy,
     ) {
-        // Render `UndefinedObject` as `Nil` for the union
-        // display, shared by both branches below — every union DNU,
-        // single- or multi-culprit, names the full union it was sent
-        // to, not just the non-responding member(s).
-        let member_names: Vec<String> = members
-            .iter()
-            .filter_map(|m| m.display_for_diagnostic().map(|n| n.to_string()))
-            .collect();
-        let union_display = member_names.join(" | ");
-
         if let [only_missing] = missing_members {
             // The common one-culprit shape reuses the same
             // diagnostic builder a bare receiver's DNU uses

@@ -26,7 +26,8 @@ shared_superclass_test_() ->
         fun sibling_registrations_do_not_refuse_each_other/0,
         fun registration_refused_while_superclass_held_exclusively/0,
         fun superclass_edit_waits_for_registration/0,
-        fun registration_refused_when_the_executor_stays_busy/0
+        fun registration_refused_when_the_executor_stays_busy/0,
+        fun registration_deadline_counts_from_its_start/0
     ]}.
 
 setup() ->
@@ -160,8 +161,28 @@ registration_refused_when_the_executor_stays_busy() ->
     ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
     Holder ! release.
 
+%% BT-6558: the registration's deadline counts from when the registration began
+%% (`StartedAt`), so time it already spent (waiting for a rename of its superclass)
+%% comes off it and the whole registration stays inside the builder's 5 s call. One
+%% that has spent its whole budget does not queue: behind a running edit it is
+%% refused at once with the busy error, not after another full deadline.
+registration_deadline_counts_from_its_start() ->
+    Holder = hold_registration(<<"BT5858ChildA">>, <<"BT5858Super">>),
+    Spent = erlang:monotonic_time(millisecond) - 10000,
+    Before = erlang:monotonic_time(millisecond),
+    ?assertError(
+        #{error := #beamtalk_error{kind = load_error}},
+        beamtalk_workspace_callback:with_free_class_edit_lock(
+            ['BT5858ChildB'], fun() -> error(ran_after_its_deadline) end, Spent
+        )
+    ),
+    %% Refused without queueing (the default deadline is 4500 ms).
+    ?assert(erlang:monotonic_time(millisecond) - Before < 2000),
+    ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
+    Holder ! release.
+
 %% A registration in flight: the executor edit a `ClassBuilder` registration
-%% runs (`with_free_class_edit_lock/2`), parked inside its body until released.
+%% runs (`with_free_class_edit_lock/3`), parked inside its body until released.
 %% The edit runs in an install job, so the pid returned is the job's: send it
 %% `release`.
 hold_registration(ClassKey, _SuperKey) ->

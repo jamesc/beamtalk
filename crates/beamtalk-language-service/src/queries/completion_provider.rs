@@ -289,6 +289,7 @@ pub(crate) fn compute_completions_with_analysis(
     if let Some(alias_registry) = alias_registry {
         add_alias_name_completions(module, alias_registry, current_package, &mut completions);
     }
+    add_alias_param_completions(module, offset, &mut completions);
     // Add message completions from class hierarchy (context-aware, type-filtered)
     add_hierarchy_completions(
         module,
@@ -802,6 +803,25 @@ fn add_alias_name_completions(
     }
 }
 
+/// Inside a `type` declaration, its own type parameters (ADR 0164 §8): a
+/// parameter is in scope only on its alias's right-hand side, so it is
+/// offered there and nowhere else.
+fn add_alias_param_completions(module: &Module, offset: u32, completions: &mut Vec<Completion>) {
+    let Some(alias) = module
+        .type_aliases
+        .iter()
+        .find(|alias| offset >= alias.name.span.end() && offset <= alias.span.end())
+    else {
+        return;
+    };
+    for param in &alias.params {
+        completions.push(
+            Completion::new(param.name.name.as_str(), CompletionKind::Class)
+                .with_detail(format!("type parameter of `{}`", alias.name.name)),
+        );
+    }
+}
+
 /// Returns `true` if the alias is internal and belongs to a different
 /// package than `current_package` (ADR 0071/0108) — the alias-namespace
 /// counterpart to [`is_cross_package_internal_class`], with identical
@@ -1050,7 +1070,11 @@ fn receiver_side_of_type(ty: &InferredType) -> Option<ReceiverSide> {
         | InferredType::Negation { .. }
         // Nor does an `Intersection` (`P1 & P2`, ADR 0102) — it has no
         // single class name to dispatch instance/class-side completions from.
-        | InferredType::Intersection { .. } => None,
+        | InferredType::Intersection { .. }
+        // A recursive alias reference completes through its head-normal form
+        // (ADR 0164 phase 5); until then, like the union it usually is, no
+        // single receiver side.
+        | InferredType::AliasRef { .. } => None,
     }
 }
 

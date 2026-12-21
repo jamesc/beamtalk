@@ -1,16 +1,18 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6313 (ADR 0161 step 2): [`assignable`] pins each owner decision D1–D10
+//! BT-6313 (ADR 0161 step 2): [`assignable_alias_free`] pins each owner decision D1–D10
 //! with the smallest pair that shows it, and the boundary function's alias
 //! dependencies.
 
 use super::super::assignability::{
-    Judge, Mode, assignable, assignable_with_variance, resolve_declared_boundary, return_refinement,
+    Mode, assignable_alias_free, assignable_with_variance, resolve_declared_boundary,
+    return_refinement,
 };
 use super::common::*;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::type_checker::TypeCx;
 
 fn h() -> ClassHierarchy {
     ClassHierarchy::with_builtins()
@@ -21,11 +23,11 @@ fn ty(text: &str) -> InferredType {
 }
 
 fn lenient(actual: &str, expected: &str) -> bool {
-    assignable(&ty(actual), &ty(expected), &h(), Mode::Lenient)
+    assignable_alias_free(&ty(actual), &ty(expected), &h(), Mode::Lenient)
 }
 
 fn strict(actual: &str, expected: &str) -> bool {
-    assignable(&ty(actual), &ty(expected), &h(), Mode::Strict)
+    assignable_alias_free(&ty(actual), &ty(expected), &h(), Mode::Strict)
 }
 
 #[test]
@@ -150,7 +152,7 @@ fn generic_arguments_and_positional_tuples() {
 fn variance_follows_the_class_not_the_mode() {
     let h = h();
     let covariant =
-        |a: &str, e: &str| assignable_with_variance(&ty(a), &ty(e), &Judge::new(&h, None));
+        |a: &str, e: &str| assignable_with_variance(&ty(a), &ty(e), &TypeCx::new(&h, None));
     // An unsealed or mutable class falls back to the strict rule.
     assert_eq!(
         covariant("Array(Integer)", "Array(Number)"),
@@ -162,7 +164,7 @@ fn variance_follows_the_class_not_the_mode() {
 #[test]
 fn return_refinement_is_conservative_for_opaque_types() {
     let h = h();
-    let refines = |a: &str, e: &str| return_refinement(&ty(a), &ty(e), &Judge::new(&h, None));
+    let refines = |a: &str, e: &str| return_refinement(&ty(a), &ty(e), &TypeCx::new(&h, None));
     assert!(refines("Integer", "Number"));
     assert!(!refines("String | Result(String, Error)", "String"));
     assert!(refines("Integer", "Self"));
@@ -189,8 +191,18 @@ fn the_boundary_returns_the_aliases_it_expanded() {
         deps,
         vec![EcoString::from("Pace"), EcoString::from("Speed")]
     );
-    assert!(assignable(&ty("#slow"), &resolved, &h, Mode::Strict));
-    assert!(!assignable(&ty("#other"), &resolved, &h, Mode::Strict));
+    assert!(assignable_alias_free(
+        &ty("#slow"),
+        &resolved,
+        &h,
+        Mode::Strict
+    ));
+    assert!(!assignable_alias_free(
+        &ty("#other"),
+        &resolved,
+        &h,
+        Mode::Strict
+    ));
     let (plain, no_deps) = resolve_declared_boundary(
         &DeclaredType::parse("Integer"),
         &h,
@@ -226,7 +238,7 @@ mod arms {
         assignable_in(
             actual,
             expected,
-            &Judge::new(&w.hierarchy, Some(&w.protocols)),
+            &TypeCx::new(&w.hierarchy, Some(&w.protocols)),
             mode,
         )
     }
@@ -262,7 +274,7 @@ mod arms {
             &spelled(base),
             &spelled(excluded),
             TypeProvenance::Inferred(Span::default()),
-            Some(&w.hierarchy),
+            &TypeCx::new(&w.hierarchy, None),
         )
     }
 
@@ -271,8 +283,7 @@ mod arms {
             &InferredType::known(a),
             &InferredType::known(b),
             TypeProvenance::Inferred(Span::default()),
-            Some(&w.hierarchy),
-            Some(&w.protocols),
+            &TypeCx::new(&w.hierarchy, Some(&w.protocols)),
         )
     }
 
@@ -292,7 +303,7 @@ mod arms {
         // A singleton conforms through `Symbol`.
         assert!(!accepts(&w, "#ok", "Speaker"));
         // Without a registry the protocol is a class like any other.
-        assert!(!assignable(
+        assert!(!assignable_alias_free(
             &resolved(&w, "Dog"),
             &resolved(&w, "Weighable"),
             &w.hierarchy,
@@ -558,7 +569,7 @@ mod arms {
     fn classifying_a_union_counts_the_members_that_fit() {
         use super::super::super::assignability::classify_union_members_assignable;
         let w = world();
-        let judge = Judge::new(&w.hierarchy, Some(&w.protocols));
+        let judge = TypeCx::new(&w.hierarchy, Some(&w.protocols));
         let union = resolved(&w, "Dog | Stone | Nil");
         let InferredType::Union { members, .. } = &union else {
             panic!("a union: {union:?}");

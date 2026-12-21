@@ -31,6 +31,7 @@ use crate::source_analysis::Span;
 use super::is_generic_type_param;
 use super::well_known::WellKnownClass;
 use super::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance, TypeStringContext};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// Substitution map from a generic type parameter name to its concrete
 /// [`InferredType`].
@@ -273,6 +274,7 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
         .memo
         .into_keys()
         .chain(walk.instance_memo.into_values().map(|(name, _)| name))
+        .chain(walk.closure_deps)
         .collect();
     touched.sort();
     touched.dedup();
@@ -300,6 +302,10 @@ pub(in crate::semantic_analysis) struct ResolutionContext<'a> {
     /// The class hierarchy, so a bare single-capital name is a type variable
     /// only when no class has that name (BT-6314). `None` decides by shape.
     hierarchy: Option<&'a ClassHierarchy>,
+    /// The unfold memo the judgements made over what this context resolved
+    /// share (ADR 0164 §4): the checker's own, or a fresh one for a pass
+    /// outside the checker.
+    unfold: std::rc::Rc<super::type_context::UnfoldMemo>,
 }
 
 /// The accumulating `referenced_aliases` set (ADR 0108 hot-reload re-check
@@ -351,7 +357,32 @@ impl<'a> ResolutionContext<'a> {
             alias_registry,
             referenced_aliases,
             hierarchy,
+            unfold: std::rc::Rc::default(),
         }
+    }
+
+    /// This context sharing the unfold memo `unfold` (the checker's).
+    pub(in crate::semantic_analysis) fn with_unfold_memo(
+        mut self,
+        unfold: std::rc::Rc<super::type_context::UnfoldMemo>,
+    ) -> Self {
+        self.unfold = unfold;
+        self
+    }
+
+    /// The context of a judgement over what this context resolved: its alias
+    /// table and unfold memo, with `hierarchy` and `protocols` (ADR 0164 §4).
+    pub(in crate::semantic_analysis) fn cx<'b>(
+        &'b self,
+        hierarchy: Option<&'b ClassHierarchy>,
+        protocols: Option<&'b ProtocolRegistry>,
+    ) -> TypeCx<'b> {
+        TypeCx::with(
+            hierarchy,
+            protocols,
+            self.alias_registry,
+            std::rc::Rc::clone(&self.unfold),
+        )
     }
 
     /// [`resolve_type_annotation`], recording every alias name touched into
@@ -479,6 +510,28 @@ fn resolve_declared_type_in(
     Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy).resolve(dt)
 }
 
+/// The declared right-hand side of the alias `info`, resolved through the
+/// ordinary resolver with `aliases` (ADR 0164 §4): what unfolding a recursive
+/// alias reference without arguments answers. References in the body to
+/// recursive aliases come back as lazy `AliasRef`s, so this resolves one
+/// level. Records nothing: the reference being unfolded already recorded its
+/// whole reference closure when it was resolved.
+pub(super) fn resolve_alias_body(
+    info: &AliasInfo,
+    aliases: &AliasRegistry,
+    protocols: Option<&ProtocolRegistry>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> InferredType {
+    resolve_declared_type_in(
+        &info.declared_body(),
+        &SubstitutionMap::new(),
+        protocols,
+        Some(aliases),
+        TypeStringContext::Declared,
+        hierarchy,
+    )
+}
+
 /// [`resolve_declared_type_in`] for a call site that has no alias registry
 /// at all, so there is no alias to expand and no dependency to record.
 ///
@@ -513,6 +566,11 @@ struct Resolver<'a> {
     /// for dependency recording (ADR 0164 §5). Kept apart from `memo`, whose
     /// keys are alias names.
     instance_memo: HashMap<EcoString, (EcoString, InferredType)>,
+    /// The reference closures of the recursive aliases resolved to a lazy
+    /// `AliasRef` in this call (ADR 0164 §7): an annotation that resolves to,
+    /// or through, one depends on its whole closure, not only on the names
+    /// its resolution happened to expand.
+    closure_deps: Vec<EcoString>,
 }
 
 impl<'a> Resolver<'a> {
@@ -532,6 +590,7 @@ impl<'a> Resolver<'a> {
             expanding: Vec::new(),
             memo: HashMap::new(),
             instance_memo: HashMap::new(),
+            closure_deps: Vec::new(),
         }
     }
 }
@@ -699,6 +758,22 @@ impl Resolver<'_> {
                     if let Some(cached) = self.memo.get(name) {
                         return cached.clone();
                     }
+                    // ADR 0164 §2: a reference to an accepted recursive alias
+                    // is a lazy named reference, unfolded on demand by the
+                    // judgements (`TypeCx::unfold`), never here.
+                    if let Some(closure) = registry.lazy_reference(name)
+                        && let Some(decl) = registry.decl(name)
+                    {
+                        self.closure_deps.extend(closure);
+                        let reference = InferredType::AliasRef {
+                            name: name.clone(),
+                            args: Vec::new(),
+                            decl,
+                            provenance: declared_type_provenance(self.ctx),
+                        };
+                        self.memo.insert(name.clone(), reference.clone());
+                        return reference;
+                    }
                     if self.expanding.contains(name) {
                         // A cycle slipped through declaration-time checking
                         // (e.g. a live redefinition that bypassed
@@ -769,7 +844,7 @@ impl Resolver<'_> {
                     &base_ty,
                     &excluded_ty,
                     declared_type_provenance(self.ctx),
-                    None,
+                    &TypeCx::for_resolution(None, self.alias_registry),
                 )
             }
             DeclaredType::Intersection { left, right } => {
@@ -784,8 +859,7 @@ impl Resolver<'_> {
                     &left_ty,
                     &right_ty,
                     declared_type_provenance(self.ctx),
-                    None,
-                    self.protocol_registry,
+                    &TypeCx::for_resolution(self.protocol_registry, self.alias_registry),
                 )
             }
             DeclaredType::ClassOf(class_name)
