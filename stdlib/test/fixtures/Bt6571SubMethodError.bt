@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6571: a subclass of a user Error subclass that inherits its methods and
+// adds one, used by bt6571error_subclass_methods_test.bt.
+
+Bt6571MethodError subclass: Bt6571SubMethodError
+  own => #sub

@@ -227,7 +227,7 @@ fn unsealed_exception_subclass_reports_exception() {
         "frobnicate",
     );
     assert!(
-        hint.contains("reason: exception — AppError dispatches through bt@stdlib@exception"),
+        hint.contains("reason: exception — AppError is dispatched by the runtime's exception path"),
         "{hint}"
     );
 }

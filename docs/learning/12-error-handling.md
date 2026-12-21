@@ -107,6 +107,28 @@ TestCase subclass: Ch12CustomErrors
     self assert: result equals: ValidationError
 ```
 
+A custom exception class can define methods of its own. The exception it
+signals understands them, as do exceptions of its subclasses, and an override
+of an `Exception` method such as `message` is used:
+
+```beamtalk
+Error subclass: RetryableError
+  retryAfter => 5
+  message => "retryable: " ++ super message
+```
+
+```beamtalk
+TestCase subclass: Ch12ErrorMethods
+
+  testOwnMethod =>
+    result := [RetryableError signal: "busy"] on: RetryableError do: [:e | e retryAfter]
+    self assert: result equals: 5
+
+  testOverriddenMessage =>
+    result := [RetryableError signal: "busy"] on: Error do: [:e | e message]
+    self assert: result equals: "retryable: busy"
+```
+
 ### ensure: — guaranteed cleanup
 
 `ensure:` runs its block whether the protected code succeeds or raises

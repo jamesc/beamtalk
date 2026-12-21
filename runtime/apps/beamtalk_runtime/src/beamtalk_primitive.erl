@@ -631,17 +631,11 @@ print_string_map(X) ->
             ),
             SortedPairs = lists:sort(Pairs),
             iolist_to_binary([<<"#{">>, lists:join(<<", ">>, SortedPairs), <<"}">>]);
-        Class ->
-            case beamtalk_exception_handler:is_exception_class(Class) of
-                true ->
-                    beamtalk_text:to_binary(
-                        beamtalk_exception_handler:dispatch('printString', [], X)
-                    );
-                false ->
-                    %% Dispatch printString to the value class so user-defined
-                    %% printString methods are honoured (e.g. Package>>printString).
-                    beamtalk_text:to_binary(send_map(X, 'printString', []))
-            end
+        _Class ->
+            %% Dispatch printString to the value class so user-defined
+            %% printString methods are honoured (e.g. Package>>printString,
+            %% or an Error subclass's override, BT-6571).
+            beamtalk_text:to_binary(send_map(X, 'printString', []))
     end.
 
 -doc """
@@ -927,7 +921,7 @@ does no probe (see `send_value_memo_miss/5`).
 `erlang:function_exported(Module, dispatch, 3)` is true only for a module with
 current code, so it also answers `resolved_module_loaded/2`, which the slow
 path asks first. Whatever is not that one case runs `send_map/3` unchanged: no
-memo or a stale one, an `exception` or `{stdlib, _}` answer, a module without
+memo or a stale one, an `{exception, _}` or `{stdlib, _}` answer, a module without
 `dispatch/3` (purged, module-less, no compiled dispatch). The caller's clause
 guard has already sent `fieldAt:put:` and proxy-routed classes there too.
 """.
@@ -1227,7 +1221,7 @@ tagged_map_dispatch(X) ->
             {module, map_get(Class, ?PROXY_ROUTES)};
         Class ->
             case tagged_class_dispatch(Class) of
-                exception -> {module, 'bt@stdlib@exception'};
+                {exception, Mod} -> {module, Mod};
                 {stdlib, Mod} -> {module, Mod};
                 {value, Module} -> {value, Class, Module}
             end
@@ -1241,8 +1235,12 @@ proxy_routes() -> ?PROXY_ROUTES.
 -doc """
 How instances of the tagged-map class `Class` are dispatched:
 
-* `exception` — `Class` is `Exception` or a subclass; dispatched by
-  `bt@stdlib@exception`.
+* `{exception, Mod}` — `Class` is `Exception` or a subclass; dispatched by
+  its own compiled module, so methods it defines or overrides (and those of
+  every user class between it and `Exception`) are understood by the
+  exceptions it signals (BT-6571). The module chains unhandled selectors up
+  to `bt@stdlib@exception`. A module-less (builder-built) exception class
+  has no `dispatch/3`, so it falls back to `bt@stdlib@exception`.
 * `{stdlib, Mod}` — a stdlib class with its own `bt@stdlib@…` module.
 * `{value, Module}` — any other Value class (package, workspace, module-less
   builder class); `Module` is `class_name_to_module/1`'s answer.
@@ -1286,7 +1284,7 @@ erased after the fetch.
 A memo hit for a `{value, Module}` answer is also read directly by
 `send_value_memoised/4` (BT-4984), under the same generation test.
 """.
--spec tagged_class_dispatch(atom()) -> exception | {stdlib, atom()} | {value, atom()}.
+-spec tagged_class_dispatch(atom()) -> {exception, atom()} | {stdlib, atom()} | {value, atom()}.
 tagged_class_dispatch(Class) ->
     Gen = beamtalk_class_derived_cache:generation(),
     MemoKey = ?TAGGED_CLASS_MEMO_KEY(Class),
@@ -1303,7 +1301,7 @@ tagged_class_dispatch(Class) ->
 %% The memo miss of tagged_class_dispatch/1: fetch through the derived cache,
 %% then memoise the answer unless Compute ran and declined to cache it.
 -spec fetch_tagged_class_dispatch(atom(), integer() | undefined, term()) ->
-    exception | {stdlib, atom()} | {value, atom()}.
+    {exception, atom()} | {stdlib, atom()} | {value, atom()}.
 fetch_tagged_class_dispatch(Class, Gen, MemoKey) ->
     Resolved = beamtalk_class_derived_cache:fetch(
         {tagged_class_dispatch, Class},
@@ -1326,36 +1324,58 @@ fetch_tagged_class_dispatch(Class, Gen, MemoKey) ->
 
 -doc "Uncached derivation behind `tagged_class_dispatch/1`.".
 -spec resolve_tagged_class_dispatch(atom()) ->
-    {cache | nocache, exception | {stdlib, atom()} | {value, atom()}}.
+    {cache | nocache, {exception, atom()} | {stdlib, atom()} | {value, atom()}}.
 resolve_tagged_class_dispatch(Class) ->
     %% Read before deriving, like the cache's generation (see
     %% tagged_class_dispatch/1 for what is cacheable).
     Registered = beamtalk_class_metadata:lookup_module(Class) =/= not_found,
-    Resolved =
+    {Settled, Resolved} =
         case beamtalk_exception_handler:is_exception_class(Class) of
             true ->
-                exception;
+                exception_dispatch(Class);
             false ->
                 case stdlib_module_for_tagged_class(Class) of
-                    undefined -> {value, class_name_to_module(Class)};
-                    Mod -> {stdlib, Mod}
+                    undefined -> {true, {value, class_name_to_module(Class)}};
+                    Mod -> {true, {stdlib, Mod}}
                 end
         end,
     Cacheable =
-        case Registered andalso resolved_module_loaded(Class, Resolved) of
+        case Settled andalso Registered andalso resolved_module_loaded(Class, Resolved) of
             true -> cache;
             false -> nocache
         end,
     {Cacheable, Resolved}.
 
 -doc """
+The dispatch module of an exception class (BT-6571): the class's own module
+(stdlib `bt@stdlib@…` or compiled package/workspace class) when it exports
+`dispatch/3`, else `bt@stdlib@exception`.
+
+The first element says whether the answer is settled enough to cache. A
+fallback is settled only for a module-less class (its registered "module" is
+its own name and never gains a `dispatch/3`); a real module without
+`dispatch/3` may be mid-`on_load` (the class registers itself from there,
+before the module counts as loaded), so that fallback is not kept.
+""".
+-spec exception_dispatch(atom()) -> {boolean(), {exception, atom()}}.
+exception_dispatch(Class) ->
+    Own =
+        case stdlib_module_for_tagged_class(Class) of
+            undefined -> class_name_to_module(Class);
+            StdlibMod -> StdlibMod
+        end,
+    case erlang:function_exported(Own, dispatch, 3) of
+        true -> {true, {exception, Own}};
+        false -> {Own =:= Class, {exception, 'bt@stdlib@exception'}}
+    end.
+
+-doc """
 Whether a (possibly cached) `tagged_class_dispatch/1` answer still names a
 loaded module. A module-less class's "module" is its own class name, which
 is never loaded and needs no check.
 """.
--spec resolved_module_loaded(atom(), exception | {stdlib, atom()} | {value, atom()}) ->
+-spec resolved_module_loaded(atom(), {exception, atom()} | {stdlib, atom()} | {value, atom()}) ->
     boolean().
-resolved_module_loaded(_Class, exception) -> true;
 resolved_module_loaded(Class, {value, Class}) -> true;
 resolved_module_loaded(_Class, {_, Module}) -> erlang:module_loaded(Module).
 
