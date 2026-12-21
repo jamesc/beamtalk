@@ -38,6 +38,7 @@ The compiler generates inline Core Erlang try/catch for `on:do:` and
 helpers called by that generated code: `wrap/1` and `matches_class/2`.
 """.
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 %% BT-4115: the class-name atom a class-literal send (`Error signal: m`) passes
 %% in place of the class object, on the hit path of its caller-safe raise key
@@ -79,6 +80,17 @@ helpers called by that generated code: `wrap/1` and `matches_class/2`.
     contains_calling_self/1,
     is_exception_class/1
 ]).
+
+%% Small helpers of the caught-raise path (BT-6688).
+-compile(
+    {inline, [
+        is_exception_class/1,
+        signal_exception_class/1,
+        matches_class_name/2,
+        signal_matches/2,
+        drop_legacy_stacktrace/1
+    ]}
+).
 
 -doc """
 Map an error kind atom to the appropriate exception class name.
@@ -190,10 +202,11 @@ Check if a class name belongs to the exception hierarchy.
 Delegates to the class system's superclass chain.
 Returns true if ClassName is 'Exception' or any subclass of 'Exception'.
 Returns false if class is not registered (safe during bootstrap).
+Memoised in `beamtalk_class_derived_cache`, so it follows every class write.
 """.
 -spec is_exception_class(atom()) -> boolean().
 is_exception_class(ClassName) ->
-    beamtalk_class_registry:inherits_from(ClassName, 'Exception').
+    beamtalk_class_derived_cache:inherits_from(ClassName, 'Exception').
 
 -doc """
 Check if an error matches the requested exception class.
@@ -211,6 +224,8 @@ typically wrapped maps.
 -spec matches_class(term(), term()) -> boolean().
 matches_class(nil, _Error) ->
     true;
+matches_class(ClassName, #{?BT_CLASS_TAG_KEY := _, error := Error}) when is_atom(ClassName) ->
+    matches_class_name(ClassName, Error);
 matches_class(Filter, #{?BT_CLASS_TAG_KEY := _, error := Error}) ->
     matches_class(Filter, Error);
 matches_class({?BT_CLASS_OBJECT_TAG, ClassName, _Pid}, Error) ->
@@ -235,14 +250,45 @@ of kind_to_class (see exception_class/1).
 Raw Erlang errors (not #beamtalk_error{}) are wrapped first.
 """.
 -spec matches_class_name(atom(), term()) -> boolean().
+matches_class_name(ClassName, #beamtalk_error{kind = signal, class = ErrorClass}) ->
+    signal_matches(ErrorClass, ClassName);
 matches_class_name(ClassName, #beamtalk_error{} = Error) ->
-    beamtalk_class_registry:inherits_from(exception_class(Error), ClassName);
+    beamtalk_class_derived_cache:inherits_from(exception_class(Error), ClassName);
 matches_class_name(ClassName, RawError) when not is_map(RawError) ->
     %% Raw Erlang error (e.g. badarith) — wrap to get a kind, then match
     #{?BT_CLASS_TAG_KEY := _, error := Inner} = wrap(RawError),
     matches_class_name(ClassName, Inner);
 matches_class_name(_ClassName, _Other) ->
     false.
+
+%% Does a `signal` error of `ErrorClass` match the filter `ClassName`? One warm
+%% cache read (BT-6688) for the two chain walks behind it: is `ErrorClass` an
+%% exception class (`exception_class/1`), and does the class that answers
+%% inherit from the filter. The verdict is asked of the class table at match
+%% time, never taken from the map's class tag: the class may have been removed
+%% or redefined since the raise, or not exist on this node.
+-spec signal_matches(atom(), atom()) -> boolean().
+signal_matches(ErrorClass, ClassName) ->
+    ?DERIVED_CACHE_WARM(
+        {signal_match, ErrorClass, ClassName},
+        Verdict,
+        Verdict,
+        signal_matches_slow(ErrorClass, ClassName)
+    ).
+
+-spec signal_matches_slow(atom(), atom()) -> boolean().
+signal_matches_slow(ErrorClass, ClassName) ->
+    beamtalk_class_derived_cache:fetch({signal_match, ErrorClass, ClassName}, fun() ->
+        %% As `beamtalk_class_derived_cache:inherits_from/2`: only a registered
+        %% class is cached, so arbitrary names cannot grow the table.
+        Cacheable =
+            case beamtalk_class_metadata:lookup_superclass(ErrorClass) of
+                {ok, _} -> cache;
+                not_found -> nocache
+            end,
+        Class = signal_exception_class(ErrorClass),
+        {Cacheable, beamtalk_class_registry:inherits_from(Class, ClassName)}
+    end).
 
 -doc """
 Wrap a `#beamtalk_error{}` record as an Exception tagged map.
@@ -268,10 +314,7 @@ wrap(Other) ->
 %% derived from the kind (BT-6586, BT-6598).
 -spec exception_class(#beamtalk_error{}) -> atom().
 exception_class(#beamtalk_error{kind = signal, class = ErrorClass}) ->
-    case is_exception_class(ErrorClass) of
-        true -> ErrorClass;
-        false -> kind_to_class(signal)
-    end;
+    signal_exception_class(ErrorClass);
 exception_class(#beamtalk_error{kind = Kind, class = ErrorClass, details = Details}) ->
     %% `signal_message/3` and `signal_from_class/1` mark the errors they build
     %% (`signalled_class`): only then is `class` the signalled class rather than
@@ -282,10 +325,19 @@ exception_class(#beamtalk_error{kind = Kind, class = ErrorClass, details = Detai
     case
         is_map(Details) andalso maps:get(signalled_class, Details, false) andalso
             class_to_kind(KindClass) =:= Kind andalso
-            beamtalk_class_registry:inherits_from(ErrorClass, KindClass)
+            beamtalk_class_derived_cache:inherits_from(ErrorClass, KindClass)
     of
         true -> ErrorClass;
         false -> KindClass
+    end.
+
+%% The class a `signal` error is wrapped as: its own when that is an exception
+%% class, else the kind's.
+-spec signal_exception_class(atom()) -> atom().
+signal_exception_class(ErrorClass) ->
+    case is_exception_class(ErrorClass) of
+        true -> ErrorClass;
+        false -> kind_to_class(signal)
     end.
 
 -doc """
@@ -800,11 +852,16 @@ path is untouched.
 """.
 -spec keep_innermost_stacktrace(map(), list()) -> map().
 keep_innermost_stacktrace(#{raw_stacktrace := [_ | _]} = Already, _Stacktrace) ->
-    maps:remove(stacktrace, Already);
+    drop_legacy_stacktrace(Already);
 keep_innermost_stacktrace(Already, Stacktrace) ->
     %% None captured (or only a legacy `stacktrace`, which the raw capture replaces
     %% so the map keeps one stacktrace source).
-    maps:remove(stacktrace, Already#{raw_stacktrace => capture_stacktrace(Stacktrace)}).
+    drop_legacy_stacktrace(Already#{raw_stacktrace => capture_stacktrace(Stacktrace)}).
+
+%% Remove the `stacktrace` key only an older node or code version writes.
+-spec drop_legacy_stacktrace(map()) -> map().
+drop_legacy_stacktrace(#{stacktrace := _} = Exception) -> maps:remove(stacktrace, Exception);
+drop_legacy_stacktrace(Exception) -> Exception.
 
 -doc """
 Idempotent exception wrapper with Erlang exception type.
@@ -1066,12 +1123,35 @@ A frame whose third element is the argument list (the top frame of a
 pids, large binaries) are retained or shipped across processes or nodes, just
 as the StackFrame objects built from it never carried them. Everything else is
 kept as caught, so `pass` can re-raise it directly.
+
+This runs on every caught raise, and almost no stacktrace holds arguments, so
+the list is copied only when one does; otherwise it is answered as it is
+(BT-6688). It cannot be left for the first read: until then the exception would
+keep the arguments alive, and carry them when it is sent or logged. Every
+frame is checked, not only the top one: `erlang:raise/3` accepts any list.
 """.
 -spec capture_stacktrace(term()) -> list().
 capture_stacktrace(Stacktrace) when is_list(Stacktrace) ->
-    [drop_frame_args(Frame) || Frame <- Stacktrace];
+    case has_frame_args(Stacktrace) of
+        true -> [drop_frame_args(Frame) || Frame <- Stacktrace];
+        false -> Stacktrace
+    end;
 capture_stacktrace(_) ->
     [].
+
+%% Does any frame hold an argument list? The first clause only makes the common
+%% case cheap: it passes four argument-free frames per call.
+-spec has_frame_args(list()) -> boolean().
+has_frame_args([{_, _, A1, _}, {_, _, A2, _}, {_, _, A3, _}, {_, _, A4, _} | Rest]) when
+    is_integer(A1), is_integer(A2), is_integer(A3), is_integer(A4)
+->
+    has_frame_args(Rest);
+has_frame_args([{_, _, Args, _} | _]) when is_list(Args) ->
+    true;
+has_frame_args([_ | Rest]) ->
+    has_frame_args(Rest);
+has_frame_args([]) ->
+    false.
 
 -spec drop_frame_args(term()) -> term().
 drop_frame_args({M, F, Args, Location}) when is_list(Args) ->

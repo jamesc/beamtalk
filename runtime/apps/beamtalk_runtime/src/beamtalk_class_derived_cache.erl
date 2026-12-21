@@ -34,7 +34,9 @@ ETS read.
 Keys are caller-chosen terms; namespace them with a leading tag
 (`{inherits_from, Class, Ancestor}`, `{tagged_class_dispatch, Class}`,
 `{instance_method_info, Class, Selector}`, `{class_object, Class}`,
-`{defining_method, Class, Selector}`, `{is_kind_of, Class, Behaviour}`,
+`{defining_method, Class, Selector}`, `{signal_match, ErrorClass, Filter}`
+(whether a signalled `ErrorClass` is caught by `on: Filter do:`,
+`beamtalk_exception_handler:matches_class/2`, BT-6688), `{is_kind_of, Class, Behaviour}`,
 `{ClassPid, Selector}` (the in-caller class-method owner memo: the one key
 whose first element is a pid rather than a tag, so it collides with no tagged
 key; every class send held in a variable builds and copies it, and a tag
@@ -679,6 +681,13 @@ metadata row) are cached, so probing arbitrary names cannot grow the table.
 """.
 -spec inherits_from(atom(), atom()) -> boolean().
 inherits_from(Class, Ancestor) ->
+    %% The warm hit is inline, so it builds no fun (BT-6688: every raise asks).
+    ?DERIVED_CACHE_WARM(
+        {inherits_from, Class, Ancestor}, Value, Value, inherits_from_slow(Class, Ancestor)
+    ).
+
+-spec inherits_from_slow(atom(), atom()) -> boolean().
+inherits_from_slow(Class, Ancestor) ->
     fetch({inherits_from, Class, Ancestor}, fun() ->
         Cacheable =
             case beamtalk_class_metadata:lookup_superclass(Class) of
