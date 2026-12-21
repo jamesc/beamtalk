@@ -76,6 +76,74 @@ with_dying_gl(Fun) ->
         group_leader(OldGL, self())
     end.
 
+%% An io server that behaves like a real device: it starts on latin1 (the OTP
+%% default off a terminal), honours `setopts` encoding, and records the bytes it
+%% would write. Reports them to Parent on a `{get_bytes, From}` request.
+encoding_gl(Parent) ->
+    spawn(fun() -> encoding_gl_loop(Parent, latin1, <<>>) end).
+
+encoding_gl_loop(Parent, Enc, Acc) ->
+    receive
+        {io_request, From, ReplyAs, {setopts, Opts}} ->
+            NewEnc = proplists:get_value(encoding, Opts, Enc),
+            NewEnc1 =
+                case NewEnc of
+                    unicode -> unicode;
+                    utf8 -> unicode;
+                    _ -> latin1
+                end,
+            From ! {io_reply, ReplyAs, ok},
+            encoding_gl_loop(Parent, NewEnc1, Acc);
+        {io_request, From, ReplyAs, {put_chars, unicode, Chars}} ->
+            Bytes =
+                case unicode:characters_to_binary(Chars, unicode, Enc) of
+                    B when is_binary(B) -> B;
+                    _ -> <<"?">>
+                end,
+            From ! {io_reply, ReplyAs, ok},
+            encoding_gl_loop(Parent, Enc, <<Acc/binary, Bytes/binary>>);
+        {io_request, From, ReplyAs, _Other} ->
+            From ! {io_reply, ReplyAs, ok},
+            encoding_gl_loop(Parent, Enc, Acc);
+        {get_bytes, Ref} ->
+            Parent ! {Ref, Acc},
+            encoding_gl_loop(Parent, Enc, Acc)
+    end.
+
+%% Run Fun against a latin1-default device; return the bytes it wrote.
+bytes_written(Fun) ->
+    OldGL = group_leader(),
+    GL = encoding_gl(self()),
+    group_leader(GL, self()),
+    try
+        Fun(),
+        Ref = make_ref(),
+        GL ! {get_bytes, Ref},
+        receive
+            {Ref, Bytes} -> Bytes
+        after 5000 -> error(no_bytes)
+        end
+    after
+        group_leader(OldGL, self()),
+        exit(GL, kill)
+    end.
+
+%%% ============================================================================
+%%% Non-ASCII output is UTF-8 (BT-6585)
+%%% ============================================================================
+
+print_line_non_ascii_writes_utf8_bytes_test() ->
+    Bytes = bytes_written(fun() -> beamtalk_console:printLine(<<"café"/utf8>>) end),
+    ?assertEqual(<<16#63, 16#61, 16#66, 16#C3, 16#A9, $\n>>, Bytes).
+
+print_non_ascii_writes_utf8_bytes_test() ->
+    Bytes = bytes_written(fun() -> beamtalk_console:print(<<"日本"/utf8>>) end),
+    ?assertEqual(<<"日本"/utf8>>, Bytes).
+
+print_line_ascii_unchanged_test() ->
+    Bytes = bytes_written(fun() -> beamtalk_console:printLine(<<"hello">>) end),
+    ?assertEqual(<<"hello\n">>, Bytes).
+
 %%% ============================================================================
 %%% flush/0
 %%% ============================================================================
