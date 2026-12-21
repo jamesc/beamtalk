@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: `Bt6570LiveSub` redefined under another superclass.
+
+Bt6570LiveOther subclass: Bt6570LiveSub
+
+  greet -> Symbol => super greet

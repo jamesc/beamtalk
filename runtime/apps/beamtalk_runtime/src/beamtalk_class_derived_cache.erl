@@ -39,7 +39,7 @@ Keys are caller-chosen terms; namespace them with a leading tag
 whose first element is a pid rather than a tag, so it collides with no tagged
 key; every class send held in a variable builds and copies it, and a tag
 would cost two heap words per send, BT-5267),
-`{inherited_target, Class, Selector}`, `{declared_fields, Class}`, `{declared_fast, Class, Keys}` (BT-6058),
+`{inherited_target, Class, Selector}`, `{super_owner, Class, Selector}`, `{declared_fields, Class}`, `{declared_fast, Class, Keys}` (BT-6058),
 `{chain_has_user_new1, Class}`, `{chain_has_user_new0, Class}`,
 `module_to_class_map` (a bare atom: the whole module -> class-name map),
 `{module_class, Module}` (one module's `{ok, Class} | not_found` answer behind
@@ -81,6 +81,11 @@ or `respondsTo:` probe), so the table holds up to one row per class and
 selector atom sent through that path; selectors are existing atoms, and the
 next class write flushes them all. The `defining_method` key caches hits
 only; a miss re-walks so errors keep their exact shape.
+`super_owner` (BT-6570) is the owner a `super` send of `Selector` from
+`Class` reaches (`beamtalk_dispatch:super_target/2`), tagged `value` when a
+value-context send may call its state-less `dispatch/3` directly; like
+`defining_method` it caches hits only and re-checks the owner's `dispatch/4`
+export on a hit.
 `inherited_target` (BT-4280, BT-4260) is the verdict a compiled class's
 default dispatch arm asks first (`beamtalk_dispatch:inherited_target/2`):
 `{compiled, Owner, Module}` when an inherited send may call the owner's
