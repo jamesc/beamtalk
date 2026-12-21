@@ -282,6 +282,30 @@ impl MethodDefinition {
         }
     }
 
+    /// Whether the method body is exactly `self subclassResponsibility` (or
+    /// `^ self subclassResponsibility`): an abstract method every concrete
+    /// subclass must define (BT-6635). Recorded as
+    /// `MethodInfo::is_abstract`, which the inherited-abstract-method check
+    /// reads.
+    #[must_use]
+    pub fn is_abstract_body(&self) -> bool {
+        fn is_subclass_responsibility(expr: &Expression) -> bool {
+            match expr {
+                Expression::MessageSend {
+                    receiver,
+                    selector: super::MessageSelector::Unary(sel),
+                    ..
+                } => receiver.is_self() && sel.as_str() == "subclassResponsibility",
+                Expression::Return { value, .. } => is_subclass_responsibility(value),
+                _ => false,
+            }
+        }
+        match self.body.as_slice() {
+            [stmt] => is_subclass_responsibility(&stmt.expression),
+            _ => false,
+        }
+    }
+
     /// The literal when the method body is exactly one literal of a kind
     /// [`ConstantValue`] covers (the named-constant idiom, `class
     /// protocolError => 1`, `class tag => #tag`, `class name => "x"`), else

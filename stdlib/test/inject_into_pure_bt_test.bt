@@ -123,53 +123,54 @@ TestCase subclass: InjectIntoPureBtTest
 
   // =========================================================================
   // collect: on NumberList — calls inject:into: internally (regression)
-  // After removing @primitive from inject:into:, collect: must still work
+  // After removing @primitive from inject:into:, collect: must still work.
+  // collect:/select:/reject: answer a NumberList (its `class withAll:`, BT-6635).
   // =========================================================================
   testNumberListCollect =>
     col := NumberList new: #{#items => #(1, 2, 3)}
-    self assert: (col collect: [:x | x * 2]) equals: #(2, 4, 6)
+    self assert: (col collect: [:x | x * 2]) asList equals: #(2, 4, 6)
 
   testNumberListCollectEmpty =>
     col := NumberList new: #{#items => #()}
-    self assert: (col collect: [:x | x * 2]) equals: #()
+    self assert: (col collect: [:x | x * 2]) asList equals: #()
 
   testNumberListCollectSingle =>
     col := NumberList new: #{#items => #(5)}
-    self assert: (col collect: [:x | x * x]) equals: #(25)
+    self assert: (col collect: [:x | x * x]) asList equals: #(25)
 
   testNumberListCollectPreservesOrder =>
     col := NumberList new: #{#items => #(3, 1, 4, 1, 5)}
-    self assert: (col collect: [:x | x + 10]) equals: #(13, 11, 14, 11, 15)
+    self assert: (col collect: [:x | x + 10]) asList equals: #(13, 11, 14, 11, 15)
 
   // =========================================================================
   // select: on NumberList — calls inject:into: internally (regression)
   // =========================================================================
   testNumberListSelect =>
     col := NumberList new: #{#items => #(1, 2, 3, 4, 5)}
-    self assert: (col select: [:x | x > 2]) equals: #(3, 4, 5)
+    self assert: (col select: [:x | x > 2]) asList equals: #(3, 4, 5)
 
   testNumberListSelectEmpty =>
     col := NumberList new: #{#items => #()}
-    self assert: (col select: [:x | x > 0]) equals: #()
+    self assert: (col select: [:x | x > 0]) asList equals: #()
 
   testNumberListSelectNoneMatch =>
     col := NumberList new: #{#items => #(1, 2, 3)}
-    self assert: (col select: [:x | x > 10]) equals: #()
+    self assert: (col select: [:x | x > 10]) asList equals: #()
 
   testNumberListSelectAllMatch =>
     col := NumberList new: #{#items => #(1, 2, 3)}
-    self assert: (col select: [:x | x > 0]) equals: #(1, 2, 3)
+    self assert: (col select: [:x | x > 0]) asList equals: #(1, 2, 3)
 
   // =========================================================================
   // reject: on NumberList — calls inject:into: internally (regression)
   // =========================================================================
   testNumberListReject =>
     col := NumberList new: #{#items => #(1, 2, 3, 4, 5)}
-    self assert: (col reject: [:x | x > 3]) equals: #(1, 2, 3)
+    self assert: (col reject: [:x | x > 3]) asList equals: #(1, 2, 3)
 
   testNumberListRejectEmpty =>
     col := NumberList new: #{#items => #()}
-    self assert: (col reject: [:x | x > 0]) equals: #()
+    self assert: (col reject: [:x | x > 0]) asList equals: #()
 
   // =========================================================================
   // Chained inject:into: invocations — verifies no state leaks between calls

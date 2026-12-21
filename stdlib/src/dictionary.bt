@@ -31,6 +31,36 @@
 /// ```
 sealed typed Collection(V) subclass: Dictionary(K, V)
 
+  /// Build a Dictionary from another `Dictionary` (answered as is) or from a
+  /// collection of two-element key-value pairs (`List` or `Tuple`).
+  ///
+  /// Takes key-value pairs rather than `Collection class>>withAll:`'s list of
+  /// elements: a Dictionary iterates its values, and values alone cannot
+  /// rebuild its keys. So every inherited method that builds through
+  /// `self species withAll:` is overridden here to keep the keys (`collect:`,
+  /// `select:`, both `parallelCollect:` forms; `reject:` runs through
+  /// `select:`), and this method is the builder for callers that have pairs.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Dictionary withAll: #(#(#a, 1), #(#b, 2))   // => #{#a => 1, #b => 2}
+  /// Dictionary withAll: #{#a => 1}              // => #{#a => 1}
+  /// ```
+  class withAll: source :: Collection -> Dictionary(K, V) =>
+    source match: [
+      dict :: Dictionary -> dict;
+      pairs :: Collection ->
+        pairs inject: #{} into: [:acc :pair :: List | acc at: (pair at: 1) put: (pair at: 2)];
+      other :: Object ->
+        (self
+          rejectArgument: source
+          selector: #withAll:
+          position: 1
+          parameter: #source
+          expected: #Collection
+        )
+    ]
+
   /// Number of key-value pairs.
   ///
   /// ## Examples
@@ -170,6 +200,35 @@ sealed typed Collection(V) subclass: Dictionary(K, V)
   collect: block :: Block(V, R) -> Dictionary(K, R) =>
     dict := self
     self keys inject: #{} into: [:acc :k | acc at: k put: (block value: (dict at: k))]
+
+  /// Like `collect:`, but evaluates `block` for every value concurrently.
+  ///
+  /// Overrides `Collection>>parallelCollect:` so the result keeps the keys,
+  /// as `collect:` does.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// #{#a => 1, #b => 2} parallelCollect: [:v | v * 10]  // => #{#a => 10, #b => 20}
+  /// ```
+  parallelCollect: block :: Block(V, R) -> Dictionary(K, R) =>
+    dict := self
+    keys := self keys
+    Dictionary withAll: (keys zip: (keys parallelCollect: [:k | block value: (dict at: k)]))
+
+  /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// #{#a => 1, #b => 2} parallelCollect: [:v | v * 10] maxConcurrency: 1
+  ///   // => #{#a => 10, #b => 20}
+  /// ```
+  parallelCollect: block :: Block(V, R)
+      maxConcurrency: maxConcurrency :: Integer -> Dictionary(K, R) =>
+    dict := self
+    keys := self keys
+    Dictionary withAll: (keys
+      zip: (keys parallelCollect: [:k | block value: (dict at: k)] maxConcurrency: maxConcurrency)
+    )
 
   /// Keep the entries whose value satisfies `block`, answering a Dictionary
   /// with the keys preserved. `block` receives the value, as in `collect:`.

@@ -481,16 +481,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed Integer 42.
-  testCollectionClassWithAllP1 =>
-    recv := self id: Collection
-    x0 := self id: 42
-    call := [recv withAll: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Collection `do:`, parameter `_block` :: `Block(E, Object)`, passed Integer 42.
   testCollectionDoP1 =>
     recv := self id: #(1, 2, 3)
@@ -1318,6 +1308,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Dictionary class `withAll:`, parameter `source` :: `Collection`, passed Integer 42.
+  testDictionaryClassWithAllP1 =>
+    recv := self id: Dictionary
+    x0 := self id: 42
+    call := [recv withAll: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Dictionary `at:ifAbsent:`, parameter `block` :: `Block(T)`, passed Integer 42.
   testDictionaryAtIfAbsentP2 =>
     recv := self id: #{#a => 1, #b => 2}
@@ -1390,6 +1390,40 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: #{#a => 1, #b => 2}
     x0 := self id: 42
     call := [recv collect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `parallelCollect:`, parameter `block` :: `Block(V, R)`, passed Integer 42.
+  testDictionaryParallelCollectP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    call := [recv parallelCollect: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(V, R)`, passed
+  /// Integer 42.
+  testDictionaryParallelCollectMaxConcurrencyP1 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: 42
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Dictionary `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed
+  /// String "bad".
+  testDictionaryParallelCollectMaxConcurrencyP2 =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: [:a0 | a0]
+    x1 := self id: "bad"
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call

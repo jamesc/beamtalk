@@ -2348,7 +2348,7 @@
   {
     "name": "Collection",
     "superclass": "Value",
-    "doc": "Collection — Abstract superclass for all collections.\n\nProvides the shared iteration and query protocol for List, Set,\nDictionary, Tuple, and String. Cannot be instantiated directly.\n\nSubclasses must implement `size` and `do:` at minimum.\nAll other iteration methods have default implementations built\nin pure Beamtalk on those two primitives.\n\n## Protocol\n```beamtalk\n#(1, 2, 3) isEmpty           // => false\n#(1, 2, 3) includes: 2       // => true\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```",
+    "doc": "Collection — Abstract superclass for all collections.\n\nProvides the shared iteration and query protocol for List, Set,\nDictionary, Tuple, and String. Cannot be instantiated directly.\n\nSubclasses must implement `size`, `do:`, `printString` and `class withAll:`.\nAll other iteration methods have default implementations built\nin pure Beamtalk on those. `collect:`, `select:` and `reject:` answer the\nreceiver's own class via `self species withAll:`; a class that only needs\niteration, with derived results as a `List`, `uses: Enumerable`\ninstead.\n\n## Protocol\n```beamtalk\n#(1, 2, 3) isEmpty           // => false\n#(1, 2, 3) includes: 2       // => true\n#(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)\n```",
     "methods": [
       "size",
       "do:",
@@ -2547,8 +2547,8 @@
       },
       {
         "selector": "withAll:",
-        "signature": "withAll: list",
-        "doc": "Factory method — create a collection of this type from a list.\n\nDefault implementation returns the list as-is, giving `List` results\nfor custom user-defined Collection subclasses. Sealed built-in types\n(List, Set, Array, Tuple, String) override this to produce their own type.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```\nunchecked(list): the declared `List(E)` is narrower than the contract: this default has always\nanswered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard\nwould reject. The body checks for a `Collection` by hand, in the one wording, so\n`Collection withAll: 42` raises.",
+        "signature": "withAll: _list",
+        "doc": "Factory method — build a collection of the receiver's class from a list.\n\nRequired: every concrete `Collection` subclass defines `class withAll:`,\nbecause `collect:`, `select:` and `reject:` answer the receiver's own\nclass through `self species withAll:`. The compiler warns about a\nconcrete subclass that does not define it. A class that only needs\niteration `uses: Enumerable` instead, whose derived methods answer a\n`List`.\n\n## Examples\n```beamtalk\nList withAll: #(1, 2, 3)         // => #(1, 2, 3)\nArray withAll: #(1, 2, 3)        // => #[1, 2, 3]\n```",
         "class_side": true
       }
     ],
@@ -2945,10 +2945,13 @@
       "includes:",
       "do:",
       "collect:",
+      "parallelCollect:",
+      "parallelCollect:maxConcurrency:",
       "select:",
       "doWithKey:",
       "keysAndValuesDo:",
-      "printString"
+      "printString",
+      "withAll:"
     ],
     "method_details": [
       {
@@ -3022,6 +3025,16 @@
         "doc": "Map `block` over each value, returning a new Dictionary with the\nsame keys and transformed values.\n\nOverrides `Collection>>collect:` — for a Dictionary, the result\npreserves keys rather than collecting values into a list.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} collect: [:v | v * 10]  // => #{#a => 10, #b => 20}\n```"
       },
       {
+        "selector": "parallelCollect:",
+        "signature": "parallelCollect: block",
+        "doc": "Like `collect:`, but evaluates `block` for every value concurrently.\n\nOverrides `Collection>>parallelCollect:` so the result keeps the keys,\nas `collect:` does.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} parallelCollect: [:v | v * 10]  // => #{#a => 10, #b => 20}\n```"
+      },
+      {
+        "selector": "parallelCollect:maxConcurrency:",
+        "signature": "parallelCollect: block maxConcurrency: maxConcurrency",
+        "doc": "Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} parallelCollect: [:v | v * 10] maxConcurrency: 1\n  // => #{#a => 10, #b => 20}\n```"
+      },
+      {
         "selector": "select:",
         "signature": "select: block",
         "doc": "Keep the entries whose value satisfies `block`, answering a Dictionary\nwith the keys preserved. `block` receives the value, as in `collect:`.\n\n## Examples\n```beamtalk\n#{#a => 1, #b => 2} select: [:v | v > 1]   // => #{#b => 2}\n#{#a => 1} select: [:v | v > 5]            // => #{}\n```"
@@ -3040,6 +3053,12 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a string representation using Beamtalk syntax.\n\n## Examples\n```beamtalk\n#{#a => 1} printString                     // => \"#\\{#a => 1}\"\n```"
+      },
+      {
+        "selector": "withAll:",
+        "signature": "withAll: source",
+        "doc": "Build a Dictionary from another `Dictionary` (answered as is) or from a\ncollection of two-element key-value pairs (`List` or `Tuple`).\n\nTakes key-value pairs rather than `Collection class>>withAll:`'s list of\nelements: a Dictionary iterates its values, and values alone cannot\nrebuild its keys. So every inherited method that builds through\n`self species withAll:` is overridden here to keep the keys (`collect:`,\n`select:`, both `parallelCollect:` forms; `reject:` runs through\n`select:`), and this method is the builder for callers that have pairs.\n\n## Examples\n```beamtalk\nDictionary withAll: #(#(#a, 1), #(#b, 2))   // => #{#a => 1, #b => 2}\nDictionary withAll: #{#a => 1}              // => #{#a => 1}\n```",
+        "class_side": true
       }
     ],
     "is_sealed": true,
@@ -4827,7 +4846,8 @@
       "parallelCollect:maxConcurrency:",
       "select:",
       "reject:",
-      "printString"
+      "printString",
+      "withAll:"
     ],
     "method_details": [
       {
@@ -4889,6 +4909,12 @@
         "selector": "printString",
         "signature": "printString",
         "doc": "Return a developer-readable string representation.\n\n## Examples\n```beamtalk\n(1 to: 10) printString          // => \"(1 to: 10)\"\n(1 to: 10 by: 2) printString   // => \"(1 to: 10 by: 2)\"\n```"
+      },
+      {
+        "selector": "withAll:",
+        "signature": "withAll: _list",
+        "doc": "Refuses to build: an Interval is an arithmetic progression, so it cannot\nbe built from arbitrary elements. Every inherited method that would build\none through `self species withAll:` (`collect:`, `select:`, `reject:`,\nboth `parallelCollect:` forms) is overridden to answer a `List`. Use\n`List withAll:`, or `to:` / `to:by:` for a range, instead.\n\n## Examples\n```beamtalk\nInterval withAll: #(1, 2, 3)   // => ERROR: an Interval cannot be built from arbitrary elements\n```",
+        "class_side": true
       }
     ],
     "is_sealed": false,

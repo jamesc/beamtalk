@@ -862,3 +862,38 @@ raise_arg_type_formats_the_one_wording_for_every_surface_test() ->
         nomatch,
         binary:match(Formatted, <<"Argument 1 of 'at:' on List expects Integer, got String">>)
     ).
+
+%%% ---------------------------------------------------------------------------
+%%% raise_subclass_responsibility/4 (BT-6635)
+%%% ---------------------------------------------------------------------------
+
+raised_subclass_responsibility(Receiver, Declaring, ClassSide, Selector) ->
+    try
+        beamtalk_error:raise_subclass_responsibility(Receiver, Declaring, ClassSide, Selector),
+        no_error_raised
+    catch
+        error:Wrapped -> beamtalk_error:extract_beamtalk_error(Wrapped, 3)
+    end.
+
+%% An instance-side abstract method names itself and the receiver's class.
+raise_subclass_responsibility_instance_side_test() ->
+    Error = raised_subclass_responsibility(42, 'Number', false, '+'),
+    ?assertEqual(user_error, Error#beamtalk_error.kind),
+    ?assertEqual('Integer', Error#beamtalk_error.class),
+    ?assertEqual('+', Error#beamtalk_error.selector),
+    ?assertEqual(
+        {beamtalk_string, <<"`+` is abstract in Number: Integer must define it">>},
+        Error#beamtalk_error.message
+    ).
+
+%% A class-side one names the declaring metaclass and the receiving class object.
+raise_subclass_responsibility_class_side_test() ->
+    MyBag = {?BT_CLASS_OBJECT_TAG, 'MyBag', self()},
+    Error = raised_subclass_responsibility(MyBag, 'Collection', true, 'withAll:'),
+    ?assertEqual('MyBag class', Error#beamtalk_error.class),
+    ?assertEqual('withAll:', Error#beamtalk_error.selector),
+    ?assertEqual(
+        {beamtalk_string,
+            <<"`withAll:` is abstract in Collection class: MyBag class must define it">>},
+        Error#beamtalk_error.message
+    ).

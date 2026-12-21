@@ -393,6 +393,7 @@ fn test_generate_method_list_emits_return_type() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        is_abstract: false,
         param_names: vec![],
         unchecked_params: vec![],
     }];
@@ -422,6 +423,7 @@ fn test_generate_method_list_emits_none_return_type() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        is_abstract: false,
         param_names: vec![],
         unchecked_params: vec![],
     }];
@@ -451,6 +453,7 @@ fn test_generate_method_list_emits_spawns_block_true() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        is_abstract: false,
         param_names: vec![],
         unchecked_params: vec![],
     }];
@@ -479,6 +482,7 @@ fn test_generate_method_list_emits_is_internal_true() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        is_abstract: false,
         param_names: vec![],
         unchecked_params: vec![],
     }];
@@ -662,6 +666,7 @@ fn test_generate_method_list_escapes_doc_special_characters() {
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        is_abstract: false,
         param_names: vec![],
         unchecked_params: vec![],
     }];

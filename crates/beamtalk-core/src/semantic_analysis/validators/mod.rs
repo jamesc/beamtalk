@@ -61,9 +61,9 @@ pub(crate) use class_validators::stdlib_protocol_reservation_diagnostic;
 pub(crate) use class_validators::{
     check_abstract_instantiation, check_actor_new_usage, check_cast_on_value_type,
     check_class_side_self_field_access, check_data_keyword_class_kind,
-    check_handle_scope_on_object, check_new_field_names, check_object_new_usage,
-    check_shape_version_and_migrations, check_value_nil_return, check_value_slot_assignment,
-    check_value_slot_case_collision,
+    check_handle_scope_on_object, check_inherited_abstract_methods, check_new_field_names,
+    check_object_new_usage, check_shape_version_and_migrations, check_value_nil_return,
+    check_value_slot_assignment, check_value_slot_case_collision,
 };
 pub use class_validators::{check_stdlib_name_shadowing, check_stdlib_protocol_reservation};
 pub(crate) use handleinfo_catch_all_validators::check_handle_info_catch_all;
@@ -84,9 +84,9 @@ pub(crate) use lint_validators::{
 pub(crate) use match_arm_block_validators::check_match_arm_block;
 pub use match_validators::STATIC_ONLY_HANDLE_CLASSES;
 pub(crate) use match_validators::{
-    ConstructorArmCoverage, check_match_exhaustiveness, check_type_pattern_classes,
-    constructor_arm_coverage, has_unguarded_catch_all, is_concrete_leaf_class,
-    sealed_type_all_constructors, warn_assignment_in_match_arms,
+    ConstructorArmCoverage, check_match_exhaustiveness, check_match_guard_expressions,
+    check_type_pattern_classes, constructor_arm_coverage, has_unguarded_catch_all,
+    is_concrete_leaf_class, sealed_type_all_constructors, warn_assignment_in_match_arms,
 };
 pub(crate) use native_validators::{
     check_native_actor_instance_method_bodies, check_native_delegate_reserved_word,

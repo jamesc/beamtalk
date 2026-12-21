@@ -63,6 +63,8 @@ pub(in crate::core_erlang) enum MethodBoundary {
 pub(in crate::core_erlang) struct MethodFrame<'a> {
     generator: &'a mut CoreErlangGenerator,
     prev_selector: Option<String>,
+    /// `current_method_is_abstract` before `enter` (BT-6635).
+    prev_is_abstract: bool,
     /// The method span current before `enter` (BT-4059 peel scope).
     prev_method_span: Option<beamtalk_core::source_analysis::Span>,
     /// The `|>` record current before `enter` (ADR 0145).
@@ -120,6 +122,10 @@ impl<'a> MethodFrame<'a> {
         let prev_selector = generator
             .current_method_selector
             .replace(selector_name.to_string());
+        let prev_is_abstract = std::mem::replace(
+            &mut generator.current_method_is_abstract,
+            method.is_abstract_body(),
+        );
         let prev_method_span = generator.current_method_span.replace(method.span);
         let prev_pipeline_sends = std::mem::replace(
             &mut generator.current_pipeline_sends,
@@ -192,6 +198,7 @@ impl<'a> MethodFrame<'a> {
             Self {
                 generator,
                 prev_selector,
+                prev_is_abstract,
                 prev_method_span,
                 prev_pipeline_sends,
                 prev_literal_comments,
@@ -233,6 +240,7 @@ impl Drop for MethodFrame<'_> {
             self.generator.set_in_class_method(false);
         }
         self.generator.current_method_selector = self.prev_selector.take();
+        self.generator.current_method_is_abstract = self.prev_is_abstract;
         self.generator.current_method_span = self.prev_method_span.take();
         self.generator.current_pipeline_sends = std::mem::take(&mut self.prev_pipeline_sends);
         self.generator.current_literal_comments = std::mem::take(&mut self.prev_literal_comments);

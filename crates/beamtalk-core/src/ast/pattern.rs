@@ -406,18 +406,44 @@ pub fn is_pattern_size_operator(op: &str) -> bool {
 /// diagnostic.
 #[must_use]
 pub fn first_invalid_pattern_size_expr(size: &Expression) -> Option<&Expression> {
-    match size {
+    first_invalid_guard_expr(size, is_pattern_size_operator)
+}
+
+/// The first sub-expression of a guard-style expression that a BEAM guard
+/// cannot hold (BT-6659), or `None` when it is valid: literals, variables and
+/// the operators accepted by `operator_ok` over them, through any
+/// parentheses. The one recursion behind both a `when:` guard (every
+/// [`guard_operator_bif`] operator) and a binary segment size
+/// ([`is_pattern_size_operator`]). A parse error node is skipped: it already
+/// has its diagnostic.
+#[must_use]
+pub fn first_invalid_guard_expr(
+    expr: &Expression,
+    operator_ok: fn(&str) -> bool,
+) -> Option<&Expression> {
+    match expr {
         Expression::Literal(..) | Expression::Identifier(_) | Expression::Error { .. } => None,
-        Expression::Parenthesized { expression, .. } => first_invalid_pattern_size_expr(expression),
+        Expression::Parenthesized { expression, .. } => {
+            first_invalid_guard_expr(expression, operator_ok)
+        }
         Expression::MessageSend {
             receiver,
             selector: super::MessageSelector::Binary(op),
             arguments,
             ..
-        } if is_pattern_size_operator(op) => first_invalid_pattern_size_expr(receiver)
-            .or_else(|| arguments.iter().find_map(first_invalid_pattern_size_expr)),
+        } if operator_ok(op) => first_invalid_guard_expr(receiver, operator_ok).or_else(|| {
+            arguments
+                .iter()
+                .find_map(|arg| first_invalid_guard_expr(arg, operator_ok))
+        }),
         other => Some(other),
     }
+}
+
+/// Whether `op` is an operator a `when:` guard may hold.
+#[must_use]
+pub fn is_guard_operator(op: &str) -> bool {
+    guard_operator_bif(op).is_some()
 }
 
 /// Every variable named in a binary segment size expression, in source

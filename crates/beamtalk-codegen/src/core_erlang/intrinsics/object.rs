@@ -219,6 +219,9 @@ impl CoreErlangGenerator {
         if let Some(doc) = self.try_generate_nil_protocol(receiver, selector, arguments)? {
             return Ok(Some(doc));
         }
+        if let Some(doc) = self.try_generate_abstract_method_raise(receiver, selector, arguments)? {
+            return Ok(Some(Lowered::Value(doc)));
+        }
         if let Some(doc) = self.try_generate_error_signaling(receiver, selector, arguments)? {
             return Ok(Some(Lowered::Value(doc)));
         }
@@ -985,6 +988,46 @@ impl CoreErlangGenerator {
             body_doc,
         ];
         Ok(Some(seq.close(self, call_doc, "ErrRes")))
+    }
+
+    /// BT-6635: `self subclassResponsibility` as the whole body of an abstract
+    /// method ([`MethodDefinition::is_abstract_body`](beamtalk_core::ast::MethodDefinition::is_abstract_body))
+    /// raises naming that method: `beamtalk_error:raise_subclass_responsibility(Self,
+    /// DeclaringClass, ClassSide, Selector)` sets the error's `selector` and
+    /// says which class must define it. Anywhere else the send is the ordinary
+    /// `Object>>subclassResponsibility`, which cannot know its caller's selector.
+    fn try_generate_abstract_method_raise(
+        &mut self,
+        receiver: &Expression,
+        selector: &MessageSelector,
+        arguments: &[Expression],
+    ) -> Result<Option<Document<'static>>> {
+        let is_subclass_responsibility = matches!(
+            selector,
+            MessageSelector::Unary(name) if name.as_str() == "subclassResponsibility"
+        );
+        if !is_subclass_responsibility
+            || !arguments.is_empty()
+            || !receiver.is_self()
+            || !self.current_method_is_abstract
+        {
+            return Ok(None);
+        }
+        let Some(method_selector) = self.current_method_selector.clone() else {
+            return Ok(None);
+        };
+        let recv_doc = self.expression_doc(receiver)?;
+        let class_side = self.in_class_method();
+        Ok(Some(form::call(
+            "beamtalk_error",
+            "raise_subclass_responsibility",
+            [
+                recv_doc,
+                leaf::atom(self.class_name()),
+                leaf::atom(if class_side { "true" } else { "false" }),
+                leaf::atom(method_selector),
+            ],
+        )))
     }
 
     /// The `Object>>error:` raise: a `user_error` naming the receiver's class,

@@ -287,21 +287,6 @@
    "display": "true",
    "status": "ok"
   },
-  "Collection class>>withAll: #0 on Collection ~ Array": {
-   "class": "Array",
-   "display": "#[1, 2]",
-   "status": "ok"
-  },
-  "Collection class>>withAll: #0 on Collection ~ Interval": {
-   "class": "Interval",
-   "display": "(1 to: 3)",
-   "status": "ok"
-  },
-  "Collection class>>withAll: #0 on Collection ~ Set": {
-   "class": "Set",
-   "display": "Set(1, 2)",
-   "status": "ok"
-  },
   "Collection>>allSatisfy: #0 on #(1, 2, 3) ~ user object implementing value": {
    "form": "arg",
    "kind": "#type_error",
@@ -471,6 +456,16 @@
    "class": "ArgRatchetRecord",
    "display": "ArgRatchetRecord(a: 1, b: 2, key: 1)",
    "status": "ok"
+  },
+  "Dictionary>>parallelCollect: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>parallelCollect:maxConcurrency: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
   },
   "Dictionary>>select: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {
    "form": "arg",
@@ -795,6 +790,21 @@
   "Integer>>truncateTo: #0 on 5 ~ user numeric type with the ADR 0116 hooks": {
    "form": "arg",
    "kind": "#type_error",
+   "status": "error"
+  },
+  "Interval class>>withAll: #0 on Interval ~ Array": {
+   "form": "other",
+   "kind": "#user_error",
+   "status": "error"
+  },
+  "Interval class>>withAll: #0 on Interval ~ Interval": {
+   "form": "other",
+   "kind": "#user_error",
+   "status": "error"
+  },
+  "Interval class>>withAll: #0 on Interval ~ Set": {
+   "form": "other",
+   "kind": "#user_error",
    "status": "error"
   },
   "Interval>>collect: #0 on 1 to: 5 ~ user object implementing value": {
@@ -1779,11 +1789,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "Collection class>>withAll: #0 on Collection": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
   "Collection>>allSatisfy: #0 on #(1, 2, 3)": {
    "form": "arg",
    "kind": "#type_error",
@@ -2079,6 +2084,11 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Dictionary class>>withAll: #0 on Dictionary": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Dictionary>>at:ifAbsent: #1 on #{#a => 1, #b => 2}": {
    "form": "arg",
    "kind": "#type_error",
@@ -2120,6 +2130,21 @@
    "status": "error"
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2}": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>parallelCollect: #0 on #{#a => 1, #b => 2}": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>parallelCollect:maxConcurrency: #0 on #{#a => 1, #b => 2}": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Dictionary>>parallelCollect:maxConcurrency: #1 on #{#a => 1, #b => 2}": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -2472,6 +2497,11 @@
   "Integer>>truncateTo: #0 on 5": {
    "form": "arg",
    "kind": "#type_error",
+   "status": "error"
+  },
+  "Interval class>>withAll: #0 on Interval": {
+   "form": "other",
+   "kind": "#user_error",
    "status": "error"
   },
   "Interval>>at: #0 on 1 to: 5": {

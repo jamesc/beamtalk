@@ -180,6 +180,8 @@ def build_cases(methods, known):
             why = "`,` cannot be written as a send in source (parse error)"
         elif m.internal:
             why = "internal (not user-callable)"
+        elif m.class_side and m.abstract:
+            why = "abstract class-side method (`self subclassResponsibility`): the declaring class cannot answer it (BT-6635)"
         elif m.class_side and m.cls not in SAFE_CLASS_SIDE:
             why = "class-side method of a class not on the safe list"
         elif not m.class_side and m.cls not in FIXTURES_INSTANCE:

@@ -112,6 +112,12 @@ pub struct MethodInfo {
     /// `discarded-update` lint stays silent on a call to such a method.
     #[cfg_attr(feature = "serde", serde(default))]
     pub answers_receiver: bool,
+    /// Whether the method's body is exactly `self subclassResponsibility`
+    /// ([`MethodDefinition::is_abstract_body`], BT-6635): an abstract method
+    /// a concrete subclass must define. The inherited-abstract-method check
+    /// reports a concrete class that inherits one without defining it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub is_abstract: bool,
 }
 
 impl MethodInfo {
@@ -147,6 +153,7 @@ impl MethodInfo {
             primitive: m.quoted_primitive_name().cloned(),
             constant_value: Self::recorded_constant(m, class_side),
             answers_receiver: m.answers_receiver(),
+            is_abstract: m.is_abstract_body(),
         }
     }
 
@@ -184,6 +191,7 @@ impl MethodInfo {
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
         }
     }
 
