@@ -551,7 +551,8 @@ impl<'a> PositionWalk<'a, '_> {
             } else {
                 self.via.push(name.clone());
             }
-            if self.ctx.unsummarised.contains(name) {
+            // Only a reference with arguments reads the summary.
+            if !args.is_empty() && self.ctx.unsummarised.contains(name) {
                 self.exhausted = true;
                 return;
             }
@@ -714,7 +715,10 @@ impl ComponentReport {
     }
 
     /// [`Self::diagnostics`], each with the one alias it is about: `None` for
-    /// a cycle (guarded or not), which names several aliases.
+    /// a cycle (guarded or not), which names several aliases. A
+    /// [`AliasProblem::TooLarge`] is about the whole component too, but it is
+    /// reported at its smallest member's declaration, so it carries that
+    /// member, whose file its span lies in.
     pub(crate) fn attributed_diagnostics(
         &self,
         aliases: &AliasTable,

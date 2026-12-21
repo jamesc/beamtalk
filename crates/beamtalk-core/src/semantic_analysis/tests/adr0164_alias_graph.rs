@@ -462,6 +462,33 @@ fn a_component_reading_an_unfinished_summary_is_too_large_too() {
 }
 
 #[test]
+fn naming_an_unfinished_alias_without_arguments_keeps_the_real_verdict() {
+    // `Big` takes no parameters, so `Node` never reads its unfinished
+    // summary: `Node` gets its own verdict (accepted by §3), not TooLarge.
+    let mut infos = vec![alias_info("type D0 = Integer")];
+    for i in 1..=17 {
+        infos.push(alias_info(&format!(
+            "type D{i} = D{} | List(D{})",
+            i - 1,
+            i - 1
+        )));
+    }
+    infos.push(alias_info("type Big = D17 | List(Big)"));
+    infos.push(alias_info("type Node2 = Integer | List(Node2) | Big"));
+    let (_, reports) = check_alias_infos(&infos);
+    let problems: Vec<_> = reports.iter().map(|r| r.problems.clone()).collect();
+    assert_eq!(
+        problems,
+        vec![
+            vec![AliasProblem::TooLarge {
+                alias: "Big".into()
+            }],
+            vec![]
+        ]
+    );
+}
+
+#[test]
 fn non_recursive_aliases_are_untouched() {
     assert_eq!(
         errors(
