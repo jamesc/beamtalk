@@ -870,7 +870,7 @@ object_delegation_zero_state_test_() ->
                 end},
                 {"class returns the class object", fun() ->
                     Result = gen_server:call(Counter, {class, []}),
-                    ?assertEqual(beamtalk_primitive:class_of_object_by_name('Counter'), Result)
+                    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Counter', _}, Result)
                 end}
             ]
         end}.

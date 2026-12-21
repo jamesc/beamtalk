@@ -204,35 +204,30 @@ send_to_integer_test() ->
     ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, beamtalk_primitive:send(42, 'class', [])).
 
 send_to_string_test() ->
+    ok = beamtalk_test_boot:boot_real_stdlib('String'),
     %% String dispatch (BT-4173: tagged receiver, tagged result)
     Str = {beamtalk_string, <<"hello">>},
     ?assertEqual(
         {beamtalk_string, <<"helloworld">>},
         beamtalk_primitive:send(Str, '++', [{beamtalk_string, <<"world">>}])
     ),
-    ?assertEqual(
-        beamtalk_primitive:class_of_object_by_name('String'),
-        beamtalk_primitive:send(Str, 'class', [])
-    ),
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'String', _}, beamtalk_primitive:send(Str, 'class', [])),
     %% A bare binary is Binary: `++` is String-only, so it DNU.
     ?assertBtError(
         does_not_understand, 'Binary', beamtalk_primitive:send(<<"hello">>, '++', [<<"world">>])
     ),
-    ?assertEqual(
-        beamtalk_primitive:class_of_object_by_name('Binary'),
-        beamtalk_primitive:send(<<"hello">>, 'class', [])
+    ?assertMatch(
+        {?BT_CLASS_OBJECT_TAG, 'Binary', _}, beamtalk_primitive:send(<<"hello">>, 'class', [])
     ).
 
 send_to_float_test() ->
+    ok = beamtalk_test_boot:boot_real_stdlib('Float'),
     %% Float dispatch
     Result = beamtalk_primitive:send(3.14, '+', [2.0]),
     ?assert(is_float(Result)),
     % Floating point tolerance
     ?assert(abs(Result - 5.14) < 0.0001),
-    ?assertEqual(
-        beamtalk_primitive:class_of_object_by_name('Float'),
-        beamtalk_primitive:send(3.14, 'class', [])
-    ).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Float', _}, beamtalk_primitive:send(3.14, 'class', [])).
 
 %%% ============================================================================
 %%% responds_to/2 tests
@@ -353,10 +348,13 @@ send_map_size_test() ->
 reflection_class_test_() ->
     [
         {Label,
-            ?_assertEqual(
-                beamtalk_primitive:class_of_object_by_name(Expected),
-                Mod:dispatch('class', [], Receiver)
-            )}
+            ?_test(begin
+                %% BT-6604: a class object, which needs the class registered.
+                ok = beamtalk_test_boot:boot_real_stdlib(Expected),
+                ?assertMatch(
+                    {?BT_CLASS_OBJECT_TAG, Expected, _}, Mod:dispatch('class', [], Receiver)
+                )
+            end)}
      || {Label, Mod, Receiver, Expected} <- [
             {"Integer 42", 'bt@stdlib@integer', 42, 'Integer'},
             {"Integer -100", 'bt@stdlib@integer', -100, 'Integer'},
@@ -924,13 +922,11 @@ send_boolean_not_test_() ->
             ?assertEqual(no, beamtalk_primitive:send(false, 'ifTrue:ifFalse:', [TBlock, FBlock]))
         end,
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('True'),
-                beamtalk_primitive:send(true, 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'True', _}, beamtalk_primitive:send(true, 'class', [])
             ),
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('False'),
-                beamtalk_primitive:send(false, 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'False', _}, beamtalk_primitive:send(false, 'class', [])
             )
         end,
         %%% ============================================================================
@@ -944,8 +940,8 @@ send_boolean_not_test_() ->
             ?assertEqual(found_nil, beamtalk_primitive:send(nil, 'ifNil:', [Block]))
         end,
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('UndefinedObject'),
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'UndefinedObject', _},
                 beamtalk_primitive:send(nil, 'class', [])
             )
         end
@@ -971,8 +967,8 @@ send_block_arity_test_() ->
             ?assertEqual(2, beamtalk_primitive:send(fun(_, _) -> ok end, 'arity', []))
         end,
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('Block'),
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'Block', _},
                 beamtalk_primitive:send(fun() -> ok end, 'class', [])
             )
         end,
@@ -980,13 +976,11 @@ send_block_arity_test_() ->
         %%% send/3 — Symbol dispatch
         %%% ============================================================================
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('Symbol'),
-                beamtalk_primitive:send(hello, 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'Symbol', _}, beamtalk_primitive:send(hello, 'class', [])
             ),
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('Symbol'),
-                beamtalk_primitive:send(ok, 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'Symbol', _}, beamtalk_primitive:send(ok, 'class', [])
             )
         end,
         fun() ->
@@ -1338,18 +1332,16 @@ responds_to_port_test_() ->
             ?assertEqual(3, beamtalk_primitive:send({a, b, c}, 'size', []))
         end,
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('Tuple'),
-                beamtalk_primitive:send({a, b}, 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'Tuple', _}, beamtalk_primitive:send({a, b}, 'class', [])
             )
         end,
         %%% ============================================================================
         %%% send/3 — Pid dispatch (non-future selectors)
         %%% ============================================================================
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('Pid'),
-                beamtalk_primitive:send(self(), 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'Pid', _}, beamtalk_primitive:send(self(), 'class', [])
             )
         end
     ]}.
@@ -1433,9 +1425,8 @@ dispatch_via_module_dnu_test() ->
 send_list_class_test_() ->
     {foreach, fun() -> beamtalk_class_shadow_flags:mark_ready() end, fun(_) -> ok end, [
         fun() ->
-            ?assertEqual(
-                beamtalk_primitive:class_of_object_by_name('List'),
-                beamtalk_primitive:send([1, 2, 3], 'class', [])
+            ?assertMatch(
+                {?BT_CLASS_OBJECT_TAG, 'List', _}, beamtalk_primitive:send([1, 2, 3], 'class', [])
             )
         end,
         fun() ->
