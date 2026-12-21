@@ -6,7 +6,6 @@
 use crate::ast::{
     CommentAttachment, Identifier, MethodDefinition, NativeDeclaration, ParameterDefinition,
     ProtocolDefinition, ProtocolMethodSignature, TypeAliasDefinition, TypeAnnotation,
-    TypeParamDecl,
 };
 use crate::source_analysis::{Span, Token, TokenKind};
 
@@ -16,38 +15,6 @@ use super::declarations::{
 use super::{Diagnostic, Parser};
 
 impl Parser {
-    /// ADR 0164 §1 spelling rules for an alias's parameter list (decided
-    /// 2026-12-21): an empty list (`type Foo() = …`) is an error, since it
-    /// means nothing a bare `type Foo = …` does not; and a parameter must be
-    /// an uppercase identifier, like a class's (`type Box(t) = …` is an
-    /// error). Both are reported and the declaration still parses.
-    fn check_alias_param_spelling(
-        &mut self,
-        name: &Identifier,
-        has_param_list: bool,
-        params_start: Span,
-        params: &[TypeParamDecl],
-    ) {
-        if has_param_list && params.is_empty() {
-            self.diagnostics.push(Diagnostic::error(
-                format!("empty type parameter list; write `type {} = …`", name.name),
-                params_start.merge(self.previous_token_span()),
-            ));
-        }
-        for param in params {
-            let first = param.name.name.chars().next();
-            if first.is_some_and(char::is_lowercase) {
-                self.diagnostics.push(Diagnostic::error(
-                    format!(
-                        "type parameter `{}` of `{}` must start with an uppercase letter",
-                        param.name.name, name.name
-                    ),
-                    param.name.span,
-                ));
-            }
-        }
-    }
-
     /// Parses a type alias definition: `type Name = <TypeAnnotation>`,
     /// `internal type Name = <TypeAnnotation>` (ADR 0071, ADR 0108 Phase 5),
     /// or a parametric `type Name(T, ...) = <TypeAnnotation>` (ADR 0164 §1).
@@ -102,10 +69,8 @@ impl Parser {
 
         // ADR 0164 §1: `type Option(T) = ...` declares parameters the way a
         // class does (`Actor subclass: Cache(K, V)`), through the same parser.
-        let params_start = self.current_token().span();
-        let has_param_list = matches!(self.current_kind(), TokenKind::LeftParen);
-        let params = self.parse_optional_type_params();
-        self.check_alias_param_spelling(&name, has_param_list, params_start, &params);
+        let bare_form = format!("type {} = …", name.name);
+        let params = self.parse_optional_type_params(&name, &bare_form);
 
         if !matches!(self.current_kind(), TokenKind::BinarySelector(op) if op == "=") {
             self.error("Expected '=' after type alias name in 'type' declaration");
@@ -191,7 +156,7 @@ impl Parser {
         let name = self.parse_identifier("Expected protocol name after 'Protocol define:'");
 
         // Parse optional type parameters: `Collection(E)`, `Mapping(K, V)`
-        let type_params = self.parse_optional_type_params();
+        let type_params = self.parse_optional_type_params(&name, &name.name);
 
         // Collect a trailing end-of-line comment on the declaration header
         // line (e.g. `Protocol define: Sortable // comment`), mirroring the
