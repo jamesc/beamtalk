@@ -336,7 +336,7 @@ impl Parser {
         let name = self.parse_identifier("Expected class name");
 
         // Parse optional type parameters: `ClassName(T, E)`
-        let type_params = self.parse_optional_type_params();
+        let type_params = self.parse_optional_type_params(&name, &name.name);
 
         // Parse optional `native: module_name` (ADR 0056)
         let backing_module = if matches!(self.current_kind(), TokenKind::Keyword(k) if k == "native:")
@@ -587,13 +587,23 @@ impl Parser {
         Some(ShapeVersionDeclaration { version, span })
     }
 
-    /// Parses optional type parameters: `(T, E)`.
+    /// Parses optional type parameters: `(T, E)`, for the declaration `name`.
     ///
-    /// Returns an empty `Vec` if no `(` follows the current position.
-    pub(super) fn parse_optional_type_params(&mut self) -> Vec<TypeParamDecl> {
+    /// Returns an empty `Vec` if no `(` follows the current position. The
+    /// spelling rules are shared by classes, protocols and aliases (ADR 0164
+    /// §1): an empty list `()` is an error, since it means nothing the bare
+    /// name does not (`bare_form` is the suggested spelling), and a parameter
+    /// must start with an uppercase letter. Both are reported and the
+    /// declaration still parses.
+    pub(super) fn parse_optional_type_params(
+        &mut self,
+        name: &Identifier,
+        bare_form: &str,
+    ) -> Vec<TypeParamDecl> {
         if !matches!(self.current_kind(), TokenKind::LeftParen) {
             return Vec::new();
         }
+        let list_start = self.current_token().span();
         self.advance(); // consume `(`
         let mut params = Vec::new();
         if !matches!(self.current_kind(), TokenKind::RightParen) {
@@ -607,6 +617,29 @@ impl Parser {
             self.advance(); // consume `)`
         } else {
             self.error("Expected ')' after type parameters");
+        }
+        if params.is_empty() {
+            self.diagnostics.push(Diagnostic::error(
+                format!("empty type parameter list; write `{bare_form}`"),
+                list_start.merge(self.previous_token_span()),
+            ));
+        }
+        for param in &params {
+            if param
+                .name
+                .name
+                .chars()
+                .next()
+                .is_some_and(char::is_lowercase)
+            {
+                self.diagnostics.push(Diagnostic::error(
+                    format!(
+                        "type parameter `{}` of `{}` must start with an uppercase letter",
+                        param.name.name, name.name
+                    ),
+                    param.name.span,
+                ));
+            }
         }
         params
     }

@@ -2710,7 +2710,7 @@ Beamtalk supports **declaration-site parametric types** (generics) with compile-
 
 ### Declaring a Generic Class
 
-Classes declare type parameters in parentheses after the class name:
+Classes declare type parameters in parentheses after the class name. The list must name at least one parameter, and each starts with an uppercase letter: `Object subclass: Foo()` is a parse error (``empty type parameter list; write `Foo` ``), as is `Box(t)`. Protocols follow the same rule (`Protocol define: Greeter()`).
 
 <!-- btskip: re-declares a stdlib class for illustration -->
 ```beamtalk
