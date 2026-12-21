@@ -409,6 +409,12 @@ pub(crate) fn parse_class_info_from_meta_term(
         .and_then(term_to_bool)
         .unwrap_or(false);
 
+    // BT-6644: a real class metadata map (one carrying `meta_version`) with no
+    // `fields` key is an older `.beam` artifact: its field set is unknown, not
+    // empty. `ClassInfo::surface_incomplete` below keeps the undeclared-field
+    // check from reading `[]` as "no fields". A bare runtime-seeded entry (a
+    // protocol stub: no `meta_version`) is not that case and decodes as before.
+    let fields_known = map_get(m, "fields").is_some() || map_get(m, "meta_version").is_none();
     let state = map_get(m, "fields")
         .map(term_to_atom_list)
         .unwrap_or_default();
@@ -481,7 +487,7 @@ pub(crate) fn parse_class_info_from_meta_term(
             .map(ecow::EcoString::from),
         // BEAM metadata comes from successfully-compiled modules, whose
         // surfaces are complete by construction.
-        surface_incomplete: false,
+        surface_incomplete: !fields_known,
         // Not carried in BEAM metadata: conservatively runs in the class process.
         in_caller_new1: false,
         is_module_less,

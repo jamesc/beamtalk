@@ -829,3 +829,36 @@ fn generic_class_params_and_superclass_args_survive_etf_meta() {
             .is_empty()
     );
 }
+
+/// BT-6644: a `.beam` artifact with no `fields` key has an *unknown* field
+/// set, not an empty one. It decodes with `surface_incomplete` so the
+/// undeclared-field check does not read `state: []` as "no fields declared".
+#[test]
+fn missing_fields_key_decodes_as_an_unknown_field_set() {
+    let meta = |with_fields: bool| {
+        let mut entries = vec![
+            (atom("class"), atom("old_counter")),
+            (atom("superclass"), atom("Actor")),
+            (atom("meta_version"), Term::from(eetf::FixInteger::from(2))),
+            (atom("is_sealed"), atom("false")),
+            (atom("is_abstract"), atom("false")),
+            (atom("is_value"), atom("false")),
+            (atom("is_typed"), atom("false")),
+        ];
+        if with_fields {
+            entries.push((atom("fields"), Term::from(List::from(vec![]))));
+        }
+        Term::from(Map::from([(
+            atom("old_counter"),
+            Term::from(Map::from(
+                entries
+                    .into_iter()
+                    .collect::<std::collections::HashMap<_, _>>(),
+            )),
+        )]))
+    };
+    let without = parse_class_hierarchy_from_term(&meta(false));
+    let with = parse_class_hierarchy_from_term(&meta(true));
+    assert!(without[0].surface_incomplete, "no `fields` key: unknown");
+    assert!(!with[0].surface_incomplete, "empty `fields`: known empty");
+}

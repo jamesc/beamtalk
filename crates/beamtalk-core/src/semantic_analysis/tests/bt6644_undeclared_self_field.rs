@@ -104,3 +104,28 @@ fn value_write_of_undeclared_field_draws_only_the_unknown_field_error() {
     .count();
     assert_eq!(n, 1);
 }
+
+#[test]
+fn field_added_by_field_at_put_is_not_reported() {
+    let hits = unknown_fields(
+        "Actor subclass: Dyn\n  state: n :: Integer = 0\n  setup => self fieldAt: #extra put: 1\n  extra => self.extra",
+    );
+    assert!(hits.is_empty(), "{hits:?}");
+}
+
+#[test]
+fn self_rebinding_block_in_value_method_keeps_the_slot_error() {
+    // `[:self | …]` rebinds `self`, so the undeclared-field check skips it and
+    // the value-slot check still owns the write, as it did before BT-6644.
+    let diags = analyse(&parse_bt(
+        "Value subclass: Point\n  field: x :: Integer = 0\n  bad => [:self | self.y := 1]",
+    ))
+    .result
+    .diagnostics;
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.message.contains("Cannot assign to slot `y`")),
+        "{diags:?}"
+    );
+}
