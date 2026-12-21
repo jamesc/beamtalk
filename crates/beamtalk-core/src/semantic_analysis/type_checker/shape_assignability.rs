@@ -38,7 +38,9 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use super::assignability::{argument_slot_assignable, class_slot_assignable};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
+use crate::semantic_analysis::alias_registry::AliasDecl;
 use crate::semantic_analysis::type_checker::TypeCx;
+use crate::semantic_analysis::type_checker::type_context::{Assumed, Judgement};
 
 /// Why a value is not assignable to a shape-bearing type.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,23 +198,35 @@ impl InferredType {
     /// Takes the judgement's context (ADR 0164 §4): whether a shape hides
     /// inside a recursive alias is decided by its body, which only the alias
     /// table can unfold.
-    #[expect(
-        clippy::only_used_in_recursion,
-        reason = "ADR 0164 phase 4b unfolds an AliasRef through `cx`; the parameter is the seam"
-    )]
     pub(super) fn contains_shape(&self, cx: &TypeCx<'_>) -> bool {
+        self.contains_shape_seen(cx, &mut Vec::new())
+    }
+
+    /// [`Self::contains_shape`], with the alias references whose bodies this
+    /// walk has entered: each body is walked once (ADR 0164 §4).
+    fn contains_shape_seen(&self, cx: &TypeCx<'_>, seen: &mut Vec<AliasDecl>) -> bool {
         match self {
             Self::Shape { .. } => true,
-            Self::Known { type_args, .. } => type_args.iter().any(|a| a.contains_shape(cx)),
+            Self::Known { type_args, .. } => {
+                type_args.iter().any(|a| a.contains_shape_seen(cx, seen))
+            }
             Self::Union { members, .. } | Self::Intersection { members, .. } => {
-                members.iter().any(|m| m.contains_shape(cx))
+                members.iter().any(|m| m.contains_shape_seen(cx, seen))
             }
             Self::Negation { base, excluded, .. } => {
-                base.contains_shape(cx) || excluded.contains_shape(cx)
+                base.contains_shape_seen(cx, seen) || excluded.contains_shape_seen(cx, seen)
             }
-            // The arguments only, until unfolding exists (ADR 0164 phase 4b
-            // walks the body once per `(decl, args)`, with a visited set).
-            Self::AliasRef { args, .. } => args.iter().any(|a| a.contains_shape(cx)),
+            Self::AliasRef { args, decl, .. } => {
+                if args.iter().any(|a| a.contains_shape_seen(cx, seen)) {
+                    return true;
+                }
+                if seen.contains(decl) {
+                    return false;
+                }
+                seen.push(decl.clone());
+                cx.unfold(self)
+                    .is_some_and(|body| body.contains_shape_seen(cx, seen))
+            }
             Self::TypeVar { .. }
             | Self::Singleton { .. }
             | Self::Meta { .. }
@@ -228,6 +242,29 @@ fn is_dictionary(name: &str) -> bool {
 }
 
 impl TypeChecker {
+    /// The coinductive step of [`Self::shape_assignable`] for a pair with an
+    /// alias reference on either side (ADR 0164 §4): the same assumption
+    /// stack `assignable_in` uses, under its own key.
+    fn shape_alias_arm(
+        actual: &InferredType,
+        expected: &InferredType,
+        cx: &TypeCx<'_>,
+    ) -> Result<(), ShapeMismatch> {
+        if actual == expected {
+            return Ok(());
+        }
+        match cx.assume(actual, expected, Judgement::Shape) {
+            Assumed::Holds => Ok(()),
+            Assumed::Refuted => Err(ShapeMismatch::Incompatible),
+            Assumed::Pushed => {
+                let verdict =
+                    Self::shape_assignable(&cx.head_normal(actual), &cx.head_normal(expected), cx);
+                cx.discharge(verdict.is_ok());
+                verdict
+            }
+        }
+    }
+
     /// Is `actual` assignable to `expected`, where a shape appears in either?
     ///
     /// `Ok(())` when it is — also (conservatively) for anything this function
@@ -241,9 +278,12 @@ impl TypeChecker {
             (InferredType::Dynamic(_) | InferredType::Never, _) | (_, InferredType::Dynamic(_)) => {
                 Ok(())
             }
-            // ADR 0164 §4: a recursive alias reference is gradual until
-            // unfolding exists (phase 4b head-normalises it here).
-            (InferredType::AliasRef { .. }, _) | (_, InferredType::AliasRef { .. }) => Ok(()),
+            // ADR 0164 §4: a recursive alias reference is judged by its
+            // head-normal form, under the assumptions of the derivation path,
+            // as `assignable_in` judges it.
+            (InferredType::AliasRef { .. }, _) | (_, InferredType::AliasRef { .. }) => {
+                Self::shape_alias_arm(actual, expected, cx)
+            }
             (_, InferredType::Never) => Err(ShapeMismatch::Incompatible),
             // Every member of a union actual must fit.
             (InferredType::Union { members, .. }, _) => members

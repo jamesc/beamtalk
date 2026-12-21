@@ -1952,6 +1952,16 @@ fn run_visibility_validators(
         cx.provision_packages,
         &mut result.diagnostics,
     );
+    // E0402 (ADR 0164 §4): an internal recursive alias in any exported
+    // signature, which cannot be inlined there.
+    validators::check_internal_recursive_alias_exports(
+        module,
+        &result.class_hierarchy,
+        &result.alias_registry,
+        cx.current_package,
+        cx.provision_packages,
+        &mut result.diagnostics,
+    );
     // ADR 0127 §3 "Name resolution": flattened provisions are checked
     // against their protocol's package instead.
     validators::check_provision_visibility(

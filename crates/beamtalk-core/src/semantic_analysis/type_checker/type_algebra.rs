@@ -513,10 +513,13 @@ impl InferredType {
             // Never annihilates.
             (Self::Never, _) | (_, Self::Never) => Self::Never,
             // ADR 0164 §4: a recursive alias reference is head-normalised
-            // before the arms run once unfolding exists (phase 4b). Until
-            // then it refines like the unknown it is: the other operand.
-            (Self::AliasRef { .. }, _) => b.clone(),
-            (_, Self::AliasRef { .. }) => a.clone(),
+            // before the arms below run, unless both are the same reference.
+            // A head-normal form has no alias reference at its top (one the
+            // context cannot unfold is `Dynamic`), so this recurses once.
+            (Self::AliasRef { .. }, _) if a == b => a.clone(),
+            (Self::AliasRef { .. }, _) | (_, Self::AliasRef { .. }) => {
+                Self::intersect(&cx.head_normal(a), &cx.head_normal(b), provenance, cx)
+            }
             // Object (top) is the identity: `T ∩ Object = T`.
             (_, other) if Self::is_object(other) => a.clone(),
             (other, _) if Self::is_object(other) => b.clone(),
@@ -789,6 +792,12 @@ impl InferredType {
             (Self::Dynamic(_), _) | (_, Self::Dynamic(_) | Self::Never) => a.clone(),
             // Boundary: `Never \ P = Never`.
             (Self::Never, _) => Self::Never,
+            // ADR 0164 §4: a recursive alias reference is head-normalised
+            // first, as in `intersect`. Equal references subtract to `Never`.
+            _ if a == b => Self::Never,
+            (Self::AliasRef { .. }, _) | (_, Self::AliasRef { .. }) => {
+                Self::difference(&cx.head_normal(a), &cx.head_normal(b), provenance, cx)
+            }
             // RHS-union fold: subtract each removed member in turn.
             (_, Self::Union { members, .. }) => members.iter().fold(a.clone(), |acc, m| {
                 Self::difference(&acc, m, provenance.clone(), cx)
@@ -853,10 +862,7 @@ impl InferredType {
             }
             // Nothing structurally removable — no-op (no hierarchy supplied,
             // or hierarchy-unrelated nominal classes; `Meta`/`Dynamic` are
-            // opaque to `Negation`). A recursive alias reference on either
-            // side lands here too (ADR 0164 §4): until phase 4b
-            // head-normalises it before these arms, nothing is removed from
-            // it and nothing it names is removed, the conservative answer.
+            // opaque to `Negation`).
             _ => a.clone(),
         }
     }

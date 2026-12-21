@@ -74,6 +74,8 @@ mod narrowing;
 pub mod native_type_registry;
 pub mod native_types;
 mod protocol;
+#[cfg(test)]
+pub(crate) mod recursive_alias_probe;
 mod shape_assignability;
 mod shape_keyed;
 // `pub`, not `pub(crate)` (ADR 0117 Decision step 5) —

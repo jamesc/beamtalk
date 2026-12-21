@@ -33,9 +33,10 @@
 //! its parameters occurs, so an argument such as the `A` of `type A =
 //! Other(A)` is judged where `Other`'s body puts it.
 //!
-//! Until ADR 0164 phase 4b accepts recursive aliases, a recursive component
-//! the checks accept is still rejected, with "recursive type aliases are not
-//! supported yet" ([`ComponentReport::diagnostics`]).
+//! A recursive component the checks accept is accepted when none of its
+//! aliases has parameters (ADR 0164 phase 4b); one with parameters is still
+//! rejected, with "recursive type aliases with parameters are not supported
+//! yet", until phase 7 ([`ComponentReport::diagnostics`]).
 //!
 //! **References:** `docs/ADR/0164-recursive-and-parametric-type-aliases.md`
 //! §2, §3, § Error examples; `docs/ADR/0108-named-union-type-aliases.md`
@@ -126,6 +127,14 @@ impl AliasGraph {
     #[cfg(test)]
     pub(crate) fn components(&self) -> &[AliasComponent] {
         &self.components
+    }
+
+    /// Every alias the graph reached: the reference closure of its roots,
+    /// sorted.
+    pub(crate) fn closure(&self) -> Vec<EcoString> {
+        let mut names: Vec<EcoString> = self.edges.keys().cloned().collect();
+        names.sort();
+        names
     }
 
     /// Whether `name` is in a recursive component of this graph.
@@ -755,9 +764,10 @@ pub struct ComponentReport {
 }
 
 impl ComponentReport {
-    /// The errors to report for the component: one per problem, or, when §3
-    /// accepts it, the one error saying recursive aliases are not supported
-    /// yet (ADR 0164 phase 4b lifts it).
+    /// The errors to report for the component: one per problem. When §3
+    /// accepts it, nothing, unless an alias of the component has parameters:
+    /// then the one error saying recursive aliases with parameters are not
+    /// supported yet (ADR 0164 phase 7 lifts it).
     pub(crate) fn diagnostics(&self, aliases: &AliasTable) -> Vec<Diagnostic> {
         self.attributed_diagnostics(aliases)
             .into_iter()
@@ -776,18 +786,26 @@ impl ComponentReport {
     ) -> Vec<(Option<EcoString>, Diagnostic)> {
         let span_of = |name: &EcoString| aliases.get(name).map(|i| i.span).unwrap_or_default();
         if self.problems.is_empty() {
+            let parametric = self
+                .members
+                .iter()
+                .any(|m| aliases.get(m).is_some_and(|i| !i.params.is_empty()));
+            if !parametric {
+                return Vec::new();
+            }
             return vec![(
                 None,
                 Diagnostic::error(
                     format!(
-                        "type alias cycle: {}: recursive type aliases are not supported yet",
+                        "type alias cycle: {}: recursive type aliases with parameters are not \
+                         supported yet",
                         chain(&self.cycle)
                     ),
                     span_of(&self.cycle[0]),
                 )
                 .with_hint(
-                    "Break the cycle by removing or redirecting one of the alias references \
-                     (ADR 0164 adds recursive aliases)",
+                    "Break the cycle, or drop the type parameters: a recursive alias without \
+                     parameters is supported",
                 )
                 .with_category(DiagnosticCategory::Type),
             )];

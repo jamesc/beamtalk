@@ -16,7 +16,7 @@ use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
 use crate::semantic_analysis::type_checker::TypeCx;
-use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
 use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
 use crate::semantic_analysis::type_checker::narrowing::visitors::{
@@ -196,8 +196,8 @@ impl TypeChecker {
         if matches!(param_ty, InferredType::Dynamic(_)) {
             return;
         }
-        let related = assignable(param_ty, expected, hierarchy, Mode::Lenient)
-            || assignable(expected, param_ty, hierarchy, Mode::Lenient);
+        let related = assignable_in(param_ty, expected, &self.cx(hierarchy), Mode::Lenient)
+            || assignable_in(expected, param_ty, &self.cx(hierarchy), Mode::Lenient);
         if related {
             return;
         }

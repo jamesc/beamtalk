@@ -40,8 +40,8 @@
 //! strongly connected components of the alias reference graph — edges are
 //! RHS references to other registered alias names — and run the §3 checks
 //! (guardedness, regularity, restricted operators) on every recursive one
-//! ([`AliasGraph`]). Until ADR 0164 phase 4b, a recursive alias the checks
-//! accept is still rejected. A batch-time rejection (via `register_module`
+//! ([`AliasGraph`]). A recursive alias the checks accept is rejected only
+//! when its component has parameters (ADR 0164 phase 7). A batch-time rejection (via `register_module`
 //! or `add_pre_loaded`) is a non-fatal diagnostic (the alias still
 //! registers); a live redefinition that would introduce one is rejected
 //! outright, leaving the alias table unchanged.
@@ -354,10 +354,19 @@ pub struct AliasRegistry {
 #[derive(Debug, Default)]
 struct RecursionCache(std::sync::Mutex<HashMap<EcoString, Arc<RecursionFact>>>);
 
-/// One cached answer of [`AliasRegistry::is_recursive`].
+/// One cached answer of [`AliasRegistry::is_recursive`] and
+/// [`AliasRegistry::lazy_reference`].
 #[derive(Debug)]
 struct RecursionFact {
     recursive: bool,
+    /// The alias is recursive, its component passes ADR 0164 §3, and no
+    /// member of the component has parameters: a reference to it resolves
+    /// to a lazy `AliasRef` (phase 4b accepts these; recursive aliases with
+    /// parameters wait for phase 7).
+    lazy: bool,
+    /// The alias's reference closure, sorted: what a reference to it depends
+    /// on (ADR 0164 §7).
+    closure: Vec<EcoString>,
     /// Every name the decision recorded as consulted.
     consulted: Vec<EcoString>,
 }
@@ -1270,21 +1279,62 @@ impl AliasRegistry {
     /// being, changes every file that asked.
     #[must_use]
     pub fn is_recursive(&self, name: &str) -> bool {
+        self.recursion_fact(name).recursive
+    }
+
+    /// The reference closure of `name` when a reference to it resolves to a
+    /// lazy [`InferredType::AliasRef`] (ADR 0164 §2): `name` is recursive,
+    /// its component passes the §3 checks, and no alias of the component has
+    /// parameters (those wait for ADR 0164 phase 7). `None` for every other
+    /// alias, which expands eagerly. Records the closure as consulted, like
+    /// [`Self::is_recursive`].
+    #[must_use]
+    pub fn lazy_reference(&self, name: &str) -> Option<Vec<EcoString>> {
+        let fact = self.recursion_fact(name);
+        fact.lazy.then(|| fact.closure.clone())
+    }
+
+    /// The cached [`RecursionFact`] for `name`, its consulted names
+    /// replayed.
+    fn recursion_fact(&self, name: &str) -> Arc<RecursionFact> {
         let fact = self.recursion.get_or_insert(name, || {
             let scope = crate::semantic_analysis::consulted::ConsultedScope::begin();
-            let recursive =
-                AliasGraph::build(&self.aliases, Some(vec![EcoString::from(name)]), true)
-                    .is_recursive(name);
+            let graph = AliasGraph::build(&self.aliases, Some(vec![EcoString::from(name)]), true);
             let consulted = scope.finish().names.into_iter().collect();
+            let recursive = graph.is_recursive(name);
+            let lazy = recursive
+                && graph
+                    .check(&self.aliases)
+                    .iter()
+                    .find(|report| report.members.iter().any(|m| m == name))
+                    .is_some_and(|report| {
+                        report.problems.is_empty()
+                            && report
+                                .members
+                                .iter()
+                                .all(|m| self.aliases.get(m).is_some_and(|i| i.params.is_empty()))
+                    });
             RecursionFact {
                 recursive,
+                lazy,
+                closure: graph.closure(),
                 consulted,
             }
         });
         for consulted in &fact.consulted {
             crate::semantic_analysis::consulted::record_name(consulted);
         }
-        fact.recursive
+        fact
+    }
+
+    /// The number of aliases in the table: the bound on how many distinct
+    /// recursive aliases one analysis can unfold (ADR 0164 §4). A recursive
+    /// alias without parameters has one unfolding, and every reference
+    /// closure lies inside the table. Not recorded as consulted: a size says
+    /// nothing about any one name.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.aliases.len()
     }
 
     /// Whether the registry holds no alias at all.

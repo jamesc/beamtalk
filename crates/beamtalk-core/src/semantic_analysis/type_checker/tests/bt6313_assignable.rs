@@ -1,12 +1,13 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6313 (ADR 0161 step 2): [`assignable`] pins each owner decision D1–D10
+//! BT-6313 (ADR 0161 step 2): [`assignable_alias_free`] pins each owner decision D1–D10
 //! with the smallest pair that shows it, and the boundary function's alias
 //! dependencies.
 
 use super::super::assignability::{
-    Mode, assignable, assignable_with_variance, resolve_declared_boundary, return_refinement,
+    Mode, assignable_alias_free, assignable_with_variance, resolve_declared_boundary,
+    return_refinement,
 };
 use super::common::*;
 use crate::semantic_analysis::alias_registry::AliasRegistry;
@@ -22,11 +23,11 @@ fn ty(text: &str) -> InferredType {
 }
 
 fn lenient(actual: &str, expected: &str) -> bool {
-    assignable(&ty(actual), &ty(expected), &h(), Mode::Lenient)
+    assignable_alias_free(&ty(actual), &ty(expected), &h(), Mode::Lenient)
 }
 
 fn strict(actual: &str, expected: &str) -> bool {
-    assignable(&ty(actual), &ty(expected), &h(), Mode::Strict)
+    assignable_alias_free(&ty(actual), &ty(expected), &h(), Mode::Strict)
 }
 
 #[test]
@@ -190,8 +191,18 @@ fn the_boundary_returns_the_aliases_it_expanded() {
         deps,
         vec![EcoString::from("Pace"), EcoString::from("Speed")]
     );
-    assert!(assignable(&ty("#slow"), &resolved, &h, Mode::Strict));
-    assert!(!assignable(&ty("#other"), &resolved, &h, Mode::Strict));
+    assert!(assignable_alias_free(
+        &ty("#slow"),
+        &resolved,
+        &h,
+        Mode::Strict
+    ));
+    assert!(!assignable_alias_free(
+        &ty("#other"),
+        &resolved,
+        &h,
+        Mode::Strict
+    ));
     let (plain, no_deps) = resolve_declared_boundary(
         &DeclaredType::parse("Integer"),
         &h,
@@ -292,7 +303,7 @@ mod arms {
         // A singleton conforms through `Symbol`.
         assert!(!accepts(&w, "#ok", "Speaker"));
         // Without a registry the protocol is a class like any other.
-        assert!(!assignable(
+        assert!(!assignable_alias_free(
             &resolved(&w, "Dog"),
             &resolved(&w, "Weighable"),
             &w.hierarchy,

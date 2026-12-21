@@ -3,8 +3,9 @@
 
 //! ADR 0164 phase 3: the alias reference graph's components and the §3
 //! checks on recursive aliases (guardedness, regularity, restricted
-//! operators), with the messages of § Error examples. Recursive aliases the
-//! checks accept are still rejected until phase 4b.
+//! operators), with the messages of § Error examples. Since phase 4b, a
+//! recursive alias the checks accept is accepted unless its component has
+//! parameters (phase 7).
 //!
 //! The property test at the end generates random alias graphs and checks the
 //! verdicts against an oracle that does not share the checker's code: it
@@ -12,7 +13,7 @@
 //! regularity on the written references.
 
 use super::*;
-use crate::semantic_analysis::alias_graph::{AliasProblem, check_alias_infos};
+use crate::semantic_analysis::alias_graph::{AliasGraph, AliasProblem, check_alias_infos};
 use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::consulted::ConsultedScope;
@@ -35,7 +36,7 @@ fn errors(src: &str) -> Vec<String> {
         .collect()
 }
 
-const NOT_YET: &str = "recursive type aliases are not supported yet";
+const NOT_YET: &str = "recursive type aliases with parameters are not supported yet";
 
 fn not_yet(chain: &str) -> String {
     format!("type alias cycle: {chain}: {NOT_YET}")
@@ -90,32 +91,20 @@ fn checks_run_after_non_recursive_expansion() {
     // A non-recursive alias whose body is a constructor does guard.
     assert_eq!(
         errors("type Wrap(T) = List(T)\ntype Ax = Integer | Wrap(Ax)\n"),
-        vec![not_yet("`Ax` \u{2192} `Ax`")]
+        Vec::<String>::new()
     );
 }
 
 #[test]
-fn guarded_recursion_reaches_only_the_not_yet_error() {
-    for (src, chain) in [
-        ("type Ok = Integer | List(Ok)\n", "`Ok` \u{2192} `Ok`"),
-        (
-            "type JsonTree = Nil | Integer | List(JsonTree) | Dictionary(String, JsonTree)\n",
-            "`JsonTree` \u{2192} `JsonTree`",
-        ),
-        (
-            "type Tnode = #{#children => List(Tnode)}\n",
-            "`Tnode` \u{2192} `Tnode`",
-        ),
-        (
-            "type Linked = #{#next => Linked | Nil}\n",
-            "`Linked` \u{2192} `Linked`",
-        ),
-        (
-            "type Kx = Integer | (List(Kx) & Printable)\n",
-            "`Kx` \u{2192} `Kx`",
-        ),
+fn guarded_recursion_without_parameters_is_accepted() {
+    for src in [
+        "type Ok = Integer | List(Ok)\n",
+        "type JsonTree = Nil | Integer | List(JsonTree) | Dictionary(String, JsonTree)\n",
+        "type Tnode = #{#children => List(Tnode)}\n",
+        "type Linked = #{#next => Linked | Nil}\n",
+        "type Kx = Integer | (List(Kx) & Printable)\n",
     ] {
-        assert_eq!(errors(src), vec![not_yet(chain)], "{src}");
+        assert_eq!(errors(src), Vec::<String>::new(), "{src}");
     }
 }
 
@@ -125,13 +114,7 @@ fn recursion_through_block_is_guarded() {
     let src = "type SchemeExpr = Symbol | List(SchemeExpr) | Integer | Nil\n\
                type SchemePrimitive = Block(List(SchemeValue), SchemeValue)\n\
                type SchemeValue = SchemeExpr | String | SchemePrimitive\n";
-    assert_eq!(
-        errors(src),
-        vec![
-            not_yet("`SchemeExpr` \u{2192} `SchemeExpr`"),
-            not_yet("`SchemePrimitive` \u{2192} `SchemeValue` \u{2192} `SchemePrimitive`"),
-        ]
-    );
+    assert_eq!(errors(src), Vec::<String>::new());
 }
 
 #[test]
@@ -156,10 +139,7 @@ fn another_components_alias_is_judged_by_where_it_puts_its_parameter() {
             "type Other(T) = Integer | List(T) | List(Other(T))\n\
              type Ax = Other(Ax)\n"
         ),
-        vec![
-            not_yet("`Other` \u{2192} `Other`"),
-            not_yet("`Ax` \u{2192} `Ax`")
-        ]
+        vec![not_yet("`Other` \u{2192} `Other`")]
     );
 }
 
@@ -985,7 +965,7 @@ mod generated {
             );
         }
 
-        let (recursive, unguarded, irregular, _) = verdict(graph);
+        let (recursive, unguarded, irregular, parametric) = verdict(graph);
 
         // 3a: some alias never reaches a constructor iff a cycle is unguarded.
         let reported_unguarded = reports.iter().any(|r| {
@@ -1045,7 +1025,8 @@ mod generated {
         });
         prop_assert!(only_3a_3b, "3c fired\n{}\n{:?}", src, reports);
 
-        // Phase 3 still rejects every recursive alias, and nothing else.
+        // Phase 4b rejects a recursive alias only when §3 does or when it has
+        // parameters (phase 7), and nothing else.
         let mut registry = AliasRegistry::new();
         let diags = registry.register_module(
             &module,
@@ -1057,7 +1038,80 @@ mod generated {
                 && (d.message.starts_with("type alias cycle")
                     || d.message.starts_with("recursive reference"))
         });
-        prop_assert_eq!(rejected, recursive, "rejection\n{}\n{:?}", src, diags);
+        prop_assert_eq!(
+            rejected,
+            recursive && (unguarded || irregular || parametric),
+            "rejection\n{}\n{:?}",
+            src,
+            diags
+        );
+
+        // §4: every judgement that reads a reference ends on what was
+        // accepted, within the computed bound.
+        let probe = crate::semantic_analysis::type_checker::recursive_alias_probe::probe(
+            &registry,
+            &NAMES[..n],
+        );
+        prop_assert!(!probe.exceeded, "unfold bound exceeded\n{}", src);
+        if recursive && !rejected {
+            prop_assert!(probe.references > 0, "no lazy reference\n{}", src);
+        }
+
+        // The leakage walk ends too, and blames only recursive aliases.
+        if !rejected {
+            check_leakage(graph, &alias_graph)?;
+        }
+        Ok(())
+    }
+
+    /// The `internal` leakage checks over `graph` with every generated alias
+    /// `internal`, named in an internal signature and by a public alias.
+    fn check_leakage(graph: &Graph, alias_graph: &AliasGraph) -> Result<(), TestCaseError> {
+        use crate::semantic_analysis::validators::{
+            check_alias_leaked_visibility, check_class_visibility,
+            check_internal_recursive_alias_exports,
+        };
+        let n = graph.bodies.len();
+        let mut src = graph.source().replace("\ntype G", "\ninternal type G");
+        let _ = writeln!(src, "type Pub = {}", NAMES[..n].join(" | "));
+        src.push_str("Object subclass: Probe\n");
+        for name in &NAMES[..n] {
+            let _ = writeln!(src, "  internal take{name}: x :: {name} => nil");
+        }
+        let module = parse_module(&src);
+        let (mut hierarchy, _) = ClassHierarchy::build(&module);
+        hierarchy.stamp_package("pkg");
+        let mut registry = AliasRegistry::new();
+        let _ = registry.register_module(&module, &hierarchy, &ProtocolRegistry::new());
+        let mut diags = Vec::new();
+        check_class_visibility(
+            &module,
+            &hierarchy,
+            &registry,
+            Some("pkg"),
+            &std::collections::HashMap::new(),
+            &mut diags,
+        );
+        check_internal_recursive_alias_exports(
+            &module,
+            &hierarchy,
+            &registry,
+            Some("pkg"),
+            &std::collections::HashMap::new(),
+            &mut diags,
+        );
+        check_alias_leaked_visibility(&module, &hierarchy, &registry, Some("pkg"), &mut diags);
+        for d in &diags {
+            if let Some(rest) = d.message.strip_prefix("Internal recursive type alias '") {
+                let name = rest.split('\'').next().unwrap_or_default();
+                prop_assert!(
+                    alias_graph.is_recursive(name),
+                    "{} blamed but not recursive\n{}",
+                    name,
+                    src
+                );
+            }
+        }
         Ok(())
     }
 

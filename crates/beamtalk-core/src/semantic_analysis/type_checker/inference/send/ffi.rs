@@ -18,7 +18,7 @@
 use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::type_checker::assignability::{
-    Mode, assignable, classify_union_arg_assignable, erase_union_type_args,
+    Mode, assignable_in, classify_union_arg_assignable, erase_union_type_args,
 };
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -355,10 +355,10 @@ impl TypeChecker {
                     // lone singleton `#first` is a subtype of a `Symbol` param
                     // (Erlang spec `atom()`) exactly as `#first | #last` is.
                     if expected_is_object
-                        || assignable(
+                        || assignable_in(
                             arg_ty,
                             &erase_union_type_args(&param.type_),
-                            hierarchy,
+                            &self.cx(hierarchy),
                             Mode::Lenient,
                         )
                     {

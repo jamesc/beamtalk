@@ -1,12 +1,12 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! ADR 0164 phase 4a (§4, §7): the `InferredType::AliasRef` variant, the
-//! judgement context `TypeCx`, and what the code that inspects types does
-//! with a reference before unfolding exists.
+//! ADR 0164 §4, §7: the `InferredType::AliasRef` variant, the judgement
+//! context `TypeCx`, unfolding and head-normal forms, and the coinductive
+//! `assignable`.
 //!
-//! Nothing produces an `AliasRef` yet (recursive aliases are still rejected),
-//! so these build one by hand from a registered declaration.
+//! These build a reference by hand from a registered declaration; the
+//! resolver's own references are tested in `adr0164_recursive_alias`.
 
 use super::super::assignability::{Mode, argument_slot_assignable, assignable_in};
 use super::common::*;
@@ -144,32 +144,203 @@ fn union_of_keeps_a_reference_as_one_member_and_dedups_equal_ones() {
     assert_eq!(members.len(), 2);
 }
 
-// ---- The judgements, before unfolding ----
+// ---- Unfolding and the judgements ----
 
 #[test]
-fn assignable_is_gradual_on_a_reference_until_it_can_unfold() {
+fn assignable_unfolds_a_reference_coinductively() {
     let reg = registry(&[JSON]);
     let hierarchy = h();
     let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
     let r = alias_ref(&reg, "Json");
-    for other in [
-        InferredType::known("Integer"),
-        InferredType::known("String"),
-        InferredType::Never,
-        InferredType::Union {
-            members: vec![
-                InferredType::known("Integer"),
-                InferredType::known("String"),
-            ],
-            provenance: TypeProvenance::Inferred(Span::default()),
-        },
-    ] {
-        for mode in [Mode::Lenient, Mode::Strict] {
-            assert!(assignable_in(&r, &other, &cx, mode), "{other:?} {mode:?}");
-            assert!(assignable_in(&other, &r, &cx, mode), "{other:?} {mode:?}");
-        }
+    let int = InferredType::known("Integer");
+    let string = InferredType::known("String");
+    let list_of = |t: InferredType| InferredType::Known {
+        class_name: "List".into(),
+        type_args: vec![t],
+        provenance: TypeProvenance::Inferred(Span::default()),
+    };
+    for mode in [Mode::Lenient, Mode::Strict] {
+        assert!(assignable_in(&int, &r, &cx, mode), "{mode:?}");
+        assert!(!assignable_in(&string, &r, &cx, mode), "{mode:?}");
+        assert!(!assignable_in(&r, &int, &cx, mode), "{mode:?}");
+        assert!(assignable_in(&r, &InferredType::known("Object"), &cx, mode));
+        assert!(assignable_in(&r, &r, &cx, mode));
+        // `List(Json)` is one of `Json`'s members: judging it assumes the
+        // pair `(Json, Json)` on the way down and closes the cycle.
+        assert!(assignable_in(&list_of(r.clone()), &r, &cx, mode));
+        assert!(assignable_in(&list_of(int.clone()), &r, &cx, mode));
+        assert!(!assignable_in(&list_of(string.clone()), &r, &cx, mode));
+        // A union is judged member by member against the unfolded reference.
+        let u = InferredType::union_of(&[int.clone(), InferredType::known("UndefinedObject")]);
+        assert!(assignable_in(&u, &r, &cx, mode));
+        assert!(!assignable_in(&r, &u, &cx, mode));
     }
-    assert!(TypeChecker::shape_assignable(&r, &InferredType::known("String"), &cx).is_ok());
+    // The query leaves no assumption behind.
+    assert!(!cx.unfold_memo().exceeded());
+    assert!(TypeChecker::shape_assignable(&r, &string, &cx).is_err());
+}
+
+#[test]
+fn independently_declared_aliases_of_the_same_structure_are_interchangeable() {
+    let reg = registry(&[
+        "type JsonA = Nil | Integer | String | List(JsonA)",
+        "type JsonB = Nil | Integer | String | List(JsonB)",
+        "type JsonC = Nil | Integer | List(JsonC)",
+    ]);
+    let hierarchy = h();
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
+    let (a, b, c) = (
+        alias_ref(&reg, "JsonA"),
+        alias_ref(&reg, "JsonB"),
+        alias_ref(&reg, "JsonC"),
+    );
+    assert_ne!(a, b);
+    for mode in [Mode::Lenient, Mode::Strict] {
+        assert!(assignable_in(&a, &b, &cx, mode), "{mode:?}");
+        assert!(assignable_in(&b, &a, &cx, mode), "{mode:?}");
+        // A narrower structure is below a wider one, not above it.
+        assert!(assignable_in(&c, &a, &cx, mode), "{mode:?}");
+        assert!(!assignable_in(&a, &c, &cx, mode), "{mode:?}");
+    }
+    assert!(!cx.unfold_memo().exceeded());
+}
+
+#[test]
+fn a_context_without_an_alias_table_judges_a_reference_gradually() {
+    let reg = registry(&[JSON]);
+    let hierarchy = h();
+    let cx = TypeCx::new(&hierarchy, None);
+    let r = alias_ref(&reg, "Json");
+    assert_eq!(
+        cx.unfold(&r),
+        Some(InferredType::Dynamic(DynamicReason::Unknown))
+    );
+    for mode in [Mode::Lenient, Mode::Strict] {
+        assert!(assignable_in(&r, &InferredType::known("String"), &cx, mode));
+        assert!(assignable_in(&InferredType::known("String"), &r, &cx, mode));
+    }
+}
+
+#[test]
+fn a_stale_or_unknown_declaration_unfolds_to_dynamic() {
+    let old = registry(&[JSON]);
+    let new = registry(&["type Json = Nil | String | List(Json)"]);
+    let hierarchy = h();
+    let stale = alias_ref(&old, "Json");
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&new));
+    assert_eq!(
+        cx.unfold(&stale),
+        Some(InferredType::Dynamic(DynamicReason::AliasRedefined))
+    );
+    assert_eq!(
+        cx.head_normal(&stale),
+        InferredType::Dynamic(DynamicReason::AliasRedefined)
+    );
+    let empty = AliasRegistry::new();
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&empty));
+    assert_eq!(
+        cx.unfold(&stale),
+        Some(InferredType::Dynamic(DynamicReason::AliasRedefined))
+    );
+    // Not a reference: nothing to unfold.
+    assert_eq!(cx.unfold(&InferredType::known("Integer")), None);
+}
+
+#[test]
+fn unfolding_is_memoised_per_declaration_and_records_the_alias_as_consulted() {
+    use crate::semantic_analysis::consulted::ConsultedScope;
+    let reg = registry(&[JSON]);
+    let hierarchy = h();
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
+    let r = alias_ref(&reg, "Json");
+    let scope = ConsultedScope::begin();
+    let body = cx.unfold(&r).expect("a reference");
+    let consulted = scope.finish();
+    assert!(consulted.names.contains("Json"), "{consulted:?}");
+    assert_eq!(
+        body.display_name(),
+        "UndefinedObject | Integer | List(Json)"
+    );
+    assert_eq!(cx.unfold_memo().len(), 1);
+    assert_eq!(cx.unfold(&r), Some(body));
+    assert_eq!(cx.unfold_memo().len(), 1);
+}
+
+#[test]
+fn head_normal_unfolds_the_top_and_union_members_only() {
+    let reg = registry(&[JSON, "type Doc = Json | String"]);
+    let hierarchy = h();
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
+    let r = alias_ref(&reg, "Json");
+    assert_eq!(
+        cx.head_normal(&r).display_name(),
+        "UndefinedObject | Integer | List(Json)"
+    );
+    let u = InferredType::union_of(&[r.clone(), InferredType::known("String")]);
+    assert_eq!(
+        cx.head_normal(&u).display_name(),
+        "UndefinedObject | Integer | List(Json) | String"
+    );
+    // A reference under a type argument stays lazy.
+    let nested = InferredType::Known {
+        class_name: "List".into(),
+        type_args: vec![r],
+        provenance: TypeProvenance::Inferred(Span::default()),
+    };
+    assert_eq!(cx.head_normal(&nested), nested);
+}
+
+#[test]
+fn a_failed_branch_leaves_no_assumption_and_a_false_lasts_only_its_query() {
+    use super::super::type_context::{Assumed, Judgement};
+    let reg = registry(&[JSON]);
+    let hierarchy = h();
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
+    let r = alias_ref(&reg, "Json");
+    let int = InferredType::known("Integer");
+    let string = InferredType::known("String");
+    assert_eq!(
+        cx.assume(&r, &int, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    // Assumed on the current path.
+    assert_eq!(
+        cx.assume(&r, &int, Judgement::Assignable(Mode::Strict)),
+        Assumed::Holds
+    );
+    // A nested pair that fails is popped and remembered as false...
+    assert_eq!(
+        cx.assume(&r, &string, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(false);
+    assert_eq!(
+        cx.assume(&r, &string, Judgement::Assignable(Mode::Strict)),
+        Assumed::Refuted
+    );
+    // ...and one that holds is popped and forgotten, never cached as true.
+    assert_eq!(
+        cx.assume(&string, &r, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(true);
+    assert_eq!(
+        cx.assume(&string, &r, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(true);
+    // The query ends: its falses go with it.
+    cx.discharge(true);
+    assert_eq!(
+        cx.assume(&r, &string, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(true);
+    assert_eq!(
+        cx.assume(&r, &int, Judgement::Assignable(Mode::Strict)),
+        Assumed::Pushed
+    );
+    cx.discharge(true);
 }
 
 #[test]
@@ -205,47 +376,66 @@ fn a_union_slot_with_a_reference_member_is_judged_not_skipped() {
 }
 
 #[test]
-fn intersect_refines_a_reference_to_the_other_operand() {
+fn intersect_head_normalises_a_reference() {
     let reg = registry(&[JSON]);
     let hierarchy = h();
-    let cx = TypeCx::new(&hierarchy, None);
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
     let r = alias_ref(&reg, "Json");
     let int = InferredType::known("Integer");
     let prov = TypeProvenance::Inferred(Span::default());
     assert_eq!(InferredType::intersect(&r, &int, prov.clone(), &cx), int);
     assert_eq!(InferredType::intersect(&int, &r, prov.clone(), &cx), int);
+    assert_eq!(
+        InferredType::intersect(&r, &InferredType::known("String"), prov.clone(), &cx),
+        InferredType::Never
+    );
     assert_eq!(InferredType::intersect(&r, &r, prov, &cx), r);
 }
 
 #[test]
-fn difference_removes_nothing_from_or_by_a_reference() {
+fn difference_head_normalises_a_reference() {
     let reg = registry(&[JSON]);
     let hierarchy = h();
-    let cx = TypeCx::new(&hierarchy, None);
+    let cx = TypeCx::new(&hierarchy, None).with_aliases(Some(&reg));
     let r = alias_ref(&reg, "Json");
     let int = InferredType::known("Integer");
     let prov = TypeProvenance::Inferred(Span::default());
-    assert_eq!(InferredType::difference(&r, &int, prov.clone(), &cx), r);
-    assert_eq!(InferredType::difference(&int, &r, prov.clone(), &cx), int);
+    assert_eq!(
+        InferredType::difference(&r, &int, prov.clone(), &cx).display_name(),
+        "UndefinedObject | List(Json)"
+    );
+    assert_eq!(
+        InferredType::difference(&int, &r, prov.clone(), &cx),
+        InferredType::Never
+    );
     assert_eq!(
         InferredType::difference(&r, &r, prov.clone(), &cx),
         InferredType::Never
     );
-    // A union member equal to the reference is dropped; the reference itself
-    // is kept when something else is subtracted.
-    let u = InferredType::union_of(&[r.clone(), int.clone()]);
-    assert_eq!(InferredType::difference(&u, &r, prov.clone(), &cx), int);
-    assert_eq!(InferredType::difference(&u, &int, prov, &cx), r);
+    let u = InferredType::union_of(&[r.clone(), InferredType::known("String")]);
+    assert_eq!(
+        InferredType::difference(&u, &r, prov, &cx),
+        InferredType::known("String")
+    );
 }
 
 #[test]
-fn non_nil_type_passes_a_reference_through() {
-    let reg = registry(&[JSON]);
+fn non_nil_type_unfolds_a_reference_to_drop_its_nil() {
+    let reg = registry(&[JSON, "type Rows = List(Rows)"]);
     let cx = TypeCx::structural().with_aliases(Some(&reg));
     let r = alias_ref(&reg, "Json");
-    assert_eq!(TypeChecker::non_nil_type(&r, &cx), r);
+    assert_eq!(
+        TypeChecker::non_nil_type(&r, &cx).display_name(),
+        "Integer | List(Json)"
+    );
     let nullable = InferredType::union_of(&[r.clone(), InferredType::known("UndefinedObject")]);
-    assert_eq!(TypeChecker::non_nil_type(&nullable, &cx), r);
+    assert_eq!(
+        TypeChecker::non_nil_type(&nullable, &cx).display_name(),
+        "Integer | List(Json)"
+    );
+    // A reference whose unfolding is no union has no nil to drop.
+    let rows = alias_ref(&reg, "Rows");
+    assert_eq!(TypeChecker::non_nil_type(&rows, &cx), rows);
 }
 
 #[test]

@@ -274,6 +274,7 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
         .memo
         .into_keys()
         .chain(walk.instance_memo.into_values().map(|(name, _)| name))
+        .chain(walk.closure_deps)
         .collect();
     touched.sort();
     touched.dedup();
@@ -509,6 +510,28 @@ fn resolve_declared_type_in(
     Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy).resolve(dt)
 }
 
+/// The declared right-hand side of the alias `info`, resolved through the
+/// ordinary resolver with `aliases` (ADR 0164 §4): what unfolding a recursive
+/// alias reference without arguments answers. References in the body to
+/// recursive aliases come back as lazy `AliasRef`s, so this resolves one
+/// level. Records nothing: the reference being unfolded already recorded its
+/// whole reference closure when it was resolved.
+pub(super) fn resolve_alias_body(
+    info: &AliasInfo,
+    aliases: &AliasRegistry,
+    protocols: Option<&ProtocolRegistry>,
+    hierarchy: Option<&ClassHierarchy>,
+) -> InferredType {
+    resolve_declared_type_in(
+        &info.declared_body(),
+        &SubstitutionMap::new(),
+        protocols,
+        Some(aliases),
+        TypeStringContext::Declared,
+        hierarchy,
+    )
+}
+
 /// [`resolve_declared_type_in`] for a call site that has no alias registry
 /// at all, so there is no alias to expand and no dependency to record.
 ///
@@ -543,6 +566,11 @@ struct Resolver<'a> {
     /// for dependency recording (ADR 0164 §5). Kept apart from `memo`, whose
     /// keys are alias names.
     instance_memo: HashMap<EcoString, (EcoString, InferredType)>,
+    /// The reference closures of the recursive aliases resolved to a lazy
+    /// `AliasRef` in this call (ADR 0164 §7): an annotation that resolves to,
+    /// or through, one depends on its whole closure, not only on the names
+    /// its resolution happened to expand.
+    closure_deps: Vec<EcoString>,
 }
 
 impl<'a> Resolver<'a> {
@@ -562,6 +590,7 @@ impl<'a> Resolver<'a> {
             expanding: Vec::new(),
             memo: HashMap::new(),
             instance_memo: HashMap::new(),
+            closure_deps: Vec::new(),
         }
     }
 }
@@ -728,6 +757,22 @@ impl Resolver<'_> {
                     // doubling aliases would otherwise trigger.
                     if let Some(cached) = self.memo.get(name) {
                         return cached.clone();
+                    }
+                    // ADR 0164 §2: a reference to an accepted recursive alias
+                    // is a lazy named reference, unfolded on demand by the
+                    // judgements (`TypeCx::unfold`), never here.
+                    if let Some(closure) = registry.lazy_reference(name)
+                        && let Some(decl) = registry.decl(name)
+                    {
+                        self.closure_deps.extend(closure);
+                        let reference = InferredType::AliasRef {
+                            name: name.clone(),
+                            args: Vec::new(),
+                            decl,
+                            provenance: declared_type_provenance(self.ctx),
+                        };
+                        self.memo.insert(name.clone(), reference.clone());
+                        return reference;
                     }
                     if self.expanding.contains(name) {
                         // A cycle slipped through declaration-time checking

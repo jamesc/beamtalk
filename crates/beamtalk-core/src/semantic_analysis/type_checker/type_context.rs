@@ -34,7 +34,7 @@
 //!
 //! [`InferredType::AliasRef`]: super::InferredType::AliasRef
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
@@ -42,17 +42,23 @@ use crate::semantic_analysis::alias_registry::{AliasDecl, AliasRegistry};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 
-use super::InferredType;
+use super::assignability::Mode;
+use super::{DynamicReason, InferredType};
 
 /// The unfoldings of recursive aliases made during one analysis, keyed by
-/// declaration and arguments (ADR 0164 §4, §7).
+/// declaration and arguments (ADR 0164 §4, §7), and the assumption stack of
+/// the coinductive `assignable` (§4).
 ///
-/// Empty until unfolding exists (ADR 0164 phase 4b). Interior mutability, so
-/// that the judgements, which take the context by shared reference, can fill
-/// it as they go.
+/// Interior mutability, so that the judgements, which take the context by
+/// shared reference, can fill it as they go.
 #[derive(Debug, Default)]
 pub(crate) struct UnfoldMemo {
     entries: RefCell<Vec<UnfoldEntry>>,
+    assumptions: RefCell<Assumptions>,
+    /// Set when a query ran past its computed bound and was answered
+    /// gradually instead (ADR 0164 §4). That is a checker bug: the
+    /// generated-corpus test fails on it.
+    exceeded: Cell<bool>,
 }
 
 /// One memoised unfolding: `decl(args)` unfolds to `body`.
@@ -63,12 +69,54 @@ struct UnfoldEntry {
     body: InferredType,
 }
 
+/// The relation a pair is judged under: [`assignable_in`] in a mode, or the
+/// shape judgement (`shape_assignable`), whose assumptions must not answer
+/// each other's.
+///
+/// [`assignable_in`]: super::assignability::assignable_in
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Judgement {
+    Assignable(Mode),
+    Shape,
+}
+
+/// One pair a judgement meets with an alias reference on either side.
+type Pair = (InferredType, InferredType, Judgement);
+
+/// The state of the coinductive `assignable` (ADR 0164 §4): the pairs
+/// assumed along the current derivation path, and the pairs proven false in
+/// the current query.
+#[derive(Debug, Default)]
+struct Assumptions {
+    /// Pushed on entering a pair, popped on leaving it, so an assumption made
+    /// inside a branch of a union that fails cannot answer a later branch.
+    stack: Vec<Pair>,
+    /// Proven false: an extra assumption only makes an answer more true, so a
+    /// `false` stays `false` for the rest of the query. Cleared when the
+    /// query ends (the stack empties).
+    proven_false: Vec<Pair>,
+}
+
+/// How deep the assumption stack of one query may grow before the query is
+/// answered gradually (ADR 0164 §4). Each entry is a distinct pair, and by
+/// §3a and §3b there are finitely many, so a well-formed query never gets
+/// near it; reaching it means a checker bug.
+const ASSUMPTION_LIMIT: usize = 4096;
+
+/// What [`TypeCx::assume`] found for a pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Assumed {
+    /// The pair is assumed on the current path, or the query outgrew its
+    /// bound: the answer is `true`.
+    Holds,
+    /// The pair was proven false earlier in the query.
+    Refuted,
+    /// The pair is pushed; judge it, then [`TypeCx::discharge`] it.
+    Pushed,
+}
+
 impl UnfoldMemo {
     /// The memoised unfolding of `decl(args)`, if there is one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by `unfold` (ADR 0164 phase 4b)")
-    )]
     pub(crate) fn get(&self, decl: &AliasDecl, args: &[InferredType]) -> Option<InferredType> {
         self.entries
             .borrow()
@@ -78,10 +126,6 @@ impl UnfoldMemo {
     }
 
     /// Records that `decl(args)` unfolds to `body`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "written by `unfold` (ADR 0164 phase 4b)")
-    )]
     pub(crate) fn insert(&self, decl: AliasDecl, args: Vec<InferredType>, body: InferredType) {
         let mut entries = self.entries.borrow_mut();
         if !entries.iter().any(|e| e.decl == decl && e.args == args) {
@@ -90,12 +134,15 @@ impl UnfoldMemo {
     }
 
     /// The number of memoised unfoldings.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the bound check of `unfold` (ADR 0164 phase 4b)")
-    )]
     pub(crate) fn len(&self) -> usize {
         self.entries.borrow().len()
+    }
+
+    /// Whether a query of this analysis ran past its computed bound and was
+    /// answered gradually (ADR 0164 §4): a checker bug.
+    #[cfg(test)]
+    pub(crate) fn exceeded(&self) -> bool {
+        self.exceeded.get()
     }
 }
 
@@ -269,22 +316,145 @@ impl<'a> TypeCx<'a> {
 
     /// The alias table, when the context has one.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by `unfold` (ADR 0164 phase 4b)")
-    )]
+    #[cfg(test)]
     pub(crate) fn aliases(&self) -> Option<&'a AliasRegistry> {
         self.aliases
     }
 
     /// The unfold memo of this analysis.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by `unfold` (ADR 0164 phase 4b)")
-    )]
+    #[cfg(test)]
     pub(crate) fn unfold_memo(&self) -> &UnfoldMemo {
         &self.unfold
+    }
+
+    /// One level of the alias reference `ty` (ADR 0164 §4): its declared
+    /// right-hand side, resolved through the ordinary resolver, the same
+    /// path a non-recursive alias takes, so references in it to recursive
+    /// aliases stay lazy. `None` when `ty` is no alias reference.
+    ///
+    /// Memoised per declaration and arguments for the analysis, never
+    /// stored. The alias is read through `AliasRegistry::get`, so it is
+    /// recorded as consulted. A reference whose declaration is no longer the
+    /// current one (removed, or redeclared by a later REPL turn) unfolds to
+    /// `Dynamic` (§7), and so does one the context cannot unfold: no alias
+    /// table, arguments (ADR 0164 phase 7), or more unfoldings than the table
+    /// has aliases (the computed bound; a checker bug, flagged on the memo).
+    pub(crate) fn unfold(&self, ty: &InferredType) -> Option<InferredType> {
+        let InferredType::AliasRef {
+            name, args, decl, ..
+        } = ty
+        else {
+            return None;
+        };
+        let Some(aliases) = self.aliases else {
+            return Some(InferredType::Dynamic(DynamicReason::Unknown));
+        };
+        let current = aliases.decl(name);
+        if current.as_ref() != Some(decl) {
+            return Some(InferredType::Dynamic(DynamicReason::AliasRedefined));
+        }
+        if !args.is_empty() {
+            return Some(InferredType::Dynamic(DynamicReason::Unknown));
+        }
+        if let Some(body) = self.unfold.get(decl, args) {
+            return Some(body);
+        }
+        if self.unfold.len() >= aliases.len() {
+            self.unfold.exceeded.set(true);
+            return Some(InferredType::Dynamic(DynamicReason::Unknown));
+        }
+        let body = super::type_resolver::resolve_alias_body(
+            decl.info(),
+            aliases,
+            self.protocols,
+            self.hierarchy,
+        );
+        self.unfold.insert(decl.clone(), args.clone(), body.clone());
+        Some(body)
+    }
+
+    /// `ty` with its top-level alias reference, and the alias references
+    /// among the members of a top-level union, unfolded until none is left
+    /// (ADR 0164 §4). Nested references (inside a type argument, a shape
+    /// field, a set operand) stay lazy. By §3a every reference reaches a
+    /// constructor within its component's size; a reference met again at the
+    /// top level is cut to `Dynamic`, so this ends whatever it is given.
+    pub(crate) fn head_normal(&self, ty: &InferredType) -> InferredType {
+        self.head_normal_seen(ty, &mut Vec::new())
+    }
+
+    fn head_normal_seen(&self, ty: &InferredType, seen: &mut Vec<AliasDecl>) -> InferredType {
+        match ty {
+            InferredType::AliasRef { decl, .. } => {
+                if seen.contains(decl) {
+                    self.unfold.exceeded.set(true);
+                    return InferredType::Dynamic(DynamicReason::Unknown);
+                }
+                seen.push(decl.clone());
+                let unfolded = self
+                    .unfold(ty)
+                    .unwrap_or(InferredType::Dynamic(DynamicReason::Unknown));
+                let normal = self.head_normal_seen(&unfolded, seen);
+                seen.pop();
+                normal
+            }
+            InferredType::Union { members, .. }
+                if members
+                    .iter()
+                    .any(|m| matches!(m, InferredType::AliasRef { .. })) =>
+            {
+                let members: Vec<InferredType> = members
+                    .iter()
+                    .map(|m| self.head_normal_seen(m, seen))
+                    .collect();
+                InferredType::union_of(&members)
+            }
+            other => other.clone(),
+        }
+    }
+
+    /// Enters the pair `(actual, expected)` of a coinductive judgement
+    /// (ADR 0164 §4): [`Assumed::Holds`] when it is assumed on the current
+    /// derivation path, [`Assumed::Refuted`] when it was proven false earlier
+    /// in the query, otherwise it is pushed ([`Assumed::Pushed`]) and the
+    /// caller judges it and calls [`Self::discharge`].
+    pub(crate) fn assume(
+        &self,
+        actual: &InferredType,
+        expected: &InferredType,
+        judgement: Judgement,
+    ) -> Assumed {
+        let mut state = self.unfold.assumptions.borrow_mut();
+        let pair = (actual.clone(), expected.clone(), judgement);
+        if state.stack.contains(&pair) {
+            return Assumed::Holds;
+        }
+        if state.proven_false.contains(&pair) {
+            return Assumed::Refuted;
+        }
+        if state.stack.len() >= ASSUMPTION_LIMIT {
+            self.unfold.exceeded.set(true);
+            return Assumed::Holds;
+        }
+        state.stack.push(pair);
+        Assumed::Pushed
+    }
+
+    /// Leaves the pair [`Self::assume`] pushed last, with its verdict: a
+    /// `false` is remembered for the rest of the query, which ends (and
+    /// forgets it) when the stack empties. A `true` is not remembered: it may
+    /// rest on an assumption still open.
+    pub(crate) fn discharge(&self, holds: bool) {
+        let mut state = self.unfold.assumptions.borrow_mut();
+        let pair = state.stack.pop();
+        if state.stack.is_empty() {
+            state.proven_false.clear();
+        } else if let Some(pair) = pair
+            && !holds
+        {
+            state.proven_false.push(pair);
+        }
     }
 
     /// Whether `name` names a protocol rather than a class.
