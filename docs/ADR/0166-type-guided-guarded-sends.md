@@ -218,12 +218,19 @@ Instance-side typed sends need no shadowing rule. They call `dispatch/3`, the ta
 | | What | Read per send | Cost |
 |---|---|---|---|
 | **R1** | Keep the flag, as one inline read (Decision 4) | 1 | None beyond Decision 4 |
-| **R2** | A compiled class selector is never shadowed by a runtime fun: the class self-send guard is then only the inline name match. No `ClassBuilder` registration is refused (no new restriction) | 0 | The survey has to show that no package installs a fun over a selector the class's compiled module already exports (the order below that the reload rule does not cover). Readiness (`not_ready` before `mark_ready/0`) has to be shown not to matter for an exact-class compiled self-send |
+| **R2** | A compiled class selector is never shadowed by a runtime fun: the class self-send guard is then only the inline name match. No `ClassBuilder` registration is refused (no new restriction) | 0 | The survey has to show that no package installs a fun over a selector the class's compiled module already exports. The reload rule does not cover that order (see below). Readiness (`not_ready` before `mark_ready/0`) has to be shown not to matter for an exact-class compiled self-send |
 | **R3** | Shadowing a compiled selector loads a forwarding stub (BT-5268's front module) | 0 | Rejected: needs the compiler in releases or a dependency on the BEAM literal-table format (BT-5268 A, A′+) |
 
 **The reload order is today's behaviour.** ADR 0084's "disk wins" already makes the compiled method win when a reload arrives after a fun: a pure compiled reload purges the class's runtime funs and closes the gate (`beamtalk_object_class:apply_class_info/2`, then `beamtalk_class_metadata:publish_with/5` step 5). R2 writes that down; it changes nothing on reload.
 
-**The other order is what the survey settles.** A `ClassBuilder` registration that installs a fun for a selector the class's *current* compiled module exports would, read-free, be reached by dynamic sends but not by compiled self-sends. With no new restriction, R2 is sound only if no package does that. Recommendation: if the survey finds none, R2 lands with the registry-model property below as the guard against it appearing; if it finds one, R1 stays.
+**The other order is what the survey settles.** A `ClassBuilder` registration that installs a fun for a selector the class's *current* compiled module exports would, read-free, be reached by dynamic sends but not by compiled self-sends. With no new restriction, R2 is sound only if no package does that. A survey and a model-test report cover this repository at one point in time; they do not cover packages outside it or code written later. So under R2 such an install is **accepted and divergent**: dynamic sends (`Class sel`, `perform:`) run the fun, and the class's own compiled self-sends keep running the compiled method, until the next reload purges the fun.
+
+That divergence needs one of two answers before R2 lands (open for the maintainer):
+
+- **Accept it** and document it in `beamtalk-language-features.md` next to ADR 0084: a runtime fun over a compiled class selector is not seen by that class's own compiled self-sends.
+- **Warn at install time:** the `ClassBuilder` registration logs a warning naming the class and selector and still installs the fun. This refuses nothing, so it is not a new restriction, and it costs one export check per install, never per send.
+
+Recommendation: warn at install time. If the survey finds such an install, R1 stays and the question does not arise.
 
 Since BT-6239 removed `put_class_method`, the only installer of a class-method fun is a `ClassBuilder` registration. No class in `stdlib/src` registers one; the callers are in `stdlib/test`. Whether any of them, or any package, shadows a selector of a compiled class is what R2's survey (an implementation step) has to establish.
 
