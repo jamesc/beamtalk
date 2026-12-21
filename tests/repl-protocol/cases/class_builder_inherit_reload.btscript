@@ -1,36 +1,54 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6700: what a ClassBuilder class inherits from a compiled superclass
-// follows a hot reload of the superclass's module. It needs a live workspace.
+// BT-6700 / BT-6693: what a ClassBuilder class inherits from a compiled
+// superclass follows a hot reload of the superclass's module. It needs a live
+// workspace.
 
-Object subclass: CbrBase
+Value subclass: CbrBase
   printString -> String => "one"
-  greet => "hi one"
 // => "CbrBase"
 
-CbrBase classBuilder name: #CbrBuilt; superclass: CbrBase; methods: #{#shout => [:inst | super greet]}; register
+Value subclass: CbrGreeter
+  greet => "hi one"
+// => "CbrGreeter"
+
+// `super` needs a method body, so the builder cascade lives in one.
+Object subclass: CbrMaker
+  class make => CbrGreeter classBuilder name: #CbrSuper; superclass: CbrGreeter; methods: #{#shout => [:inst | super greet]}; register
+// => "CbrMaker"
+
+CbrBase classBuilder name: #CbrBuilt; superclass: CbrBase; register
+// => _
+
+CbrMaker make
 // => _
 
 built := CbrBuilt new
 // => _
 
+sub := CbrSuper new
+// => _
+
 built printString
 // => "one"
 
 built displayString
 // => "one"
 
-built greet
+sub greet
 // => "hi one"
 
-built shout
+sub shout
 // => "hi one"
 
-Object subclass: CbrBase
+Value subclass: CbrBase
   printString -> String => "two"
-  greet => "hi two"
 // => "CbrBase"
+
+Value subclass: CbrGreeter
+  greet => "hi two"
+// => "CbrGreeter"
 
 built printString
 // => "two"
@@ -38,19 +56,16 @@ built printString
 built displayString
 // => "two"
 
-built greet
+sub greet
 // => "hi two"
 
-built shout
+sub shout
 // => "hi two"
 
-// A reload that drops the override gives the Object protocol back.
-Object subclass: CbrBase
-  greet => "hi three"
+// A reload that drops the override gives the inherited default back.
+Value subclass: CbrBase
+  other => 1
 // => "CbrBase"
 
 built printString
-// => "CbrBuilt"
-
-built shout
-// => "hi three"
+// => "CbrBuilt()"

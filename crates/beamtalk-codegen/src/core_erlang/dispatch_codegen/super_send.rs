@@ -193,7 +193,7 @@ impl CoreErlangGenerator {
     /// A `super` send in a `ClassBuilder` instance-method block. It belongs to
     /// the built class, whatever the block is written in: it walks from that
     /// class's superclass with the block's receiver parameter. The fun binds no
-    /// `State`, so this answers a plain value (`super_value/4`).
+    /// `State`, so this answers a plain value.
     fn builder_instance_super_send(
         &mut self,
         BuilderInstanceSuper { class, receiver }: BuilderInstanceSuper,
@@ -205,7 +205,7 @@ impl CoreErlangGenerator {
         }
         let (args_preamble, args_doc) = self.thread_args(arguments)?;
         let call_doc = docvec![
-            "call 'beamtalk_dispatch':'super_value'(",
+            "call 'beamtalk_primitive':'builder_super_send'(",
             leaf::atom(selector.name().to_string()),
             ", [",
             args_doc,

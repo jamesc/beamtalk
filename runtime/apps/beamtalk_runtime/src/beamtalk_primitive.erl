@@ -32,6 +32,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     class_name_to_module/1,
     class_name_from_tag/1,
     runtime_instance_method/2,
+    builder_super_send/4,
     print_string/1,
     print_collection/2,
     symbol_literal/1,
@@ -1465,46 +1466,60 @@ value_type_send(Self, Class, Module, Selector, Args) ->
                         {ok, Fun} ->
                             erlang:apply(Fun, [Self | Args]);
                         none ->
-                            module_less_inherited_send(Self, Class, Selector, Args)
+                            module_less_inherited_send(Self, Class, Class, Selector, Args)
                     end
             end
     end.
 
 -doc """
-A send to a module-less (builder-built) instance whose class holds no fun for
-`Selector` (BT-6663): resolve it as a compiled subclass would.
+A `super` send from a `ClassBuilder` instance-method block (BT-6693): the send
+is resolved as a plain one is (`module_less_inherited_send/5`), but starting at
+the superclass of `Class`, the built class.
+""".
+-spec builder_super_send(atom(), list(), map(), atom()) -> term().
+builder_super_send(Selector, Args, Self, Class) ->
+    Start =
+        case beamtalk_class_metadata:lookup_superclass(Class) of
+            {ok, Super} when Super =/= none, Super =/= nil -> Super;
+            _ -> 'Object'
+        end,
+    module_less_inherited_send(Self, Class, Start, Selector, Args).
 
-A method a superclass writes over `Object`'s (`printString`, `hash`, ...) wins;
+-doc """
+A send to a module-less (builder-built) instance of `Class` that no fun of its
+own answers (BT-6663), resolved from `Start` as a compiled subclass would.
+
+A method a class writes over `Object`'s (`printString`, `hash`, ...) wins;
 otherwise the Object protocol answers, and only then the rest of the chain.
 `displayString` defaults to `printString`, so an overridden `printString` is what
 it answers too. The chain walk (`beamtalk_dispatch:lookup/5`) runs the
 superclass module's current code, so hot reload of the superclass is picked up.
 """.
--spec module_less_inherited_send(map(), atom(), atom(), list()) -> term().
-module_less_inherited_send(Self, Class, Selector, Args) ->
-    case beamtalk_dispatch:overrides_object(Class, Selector) of
+-spec module_less_inherited_send(map(), atom(), atom(), atom(), list()) -> term().
+module_less_inherited_send(Self, Class, Start, Selector, Args) ->
+    case beamtalk_dispatch:overrides_object(Start, Selector) of
         true ->
-            module_less_chain_send(Self, Class, Selector, Args);
+            module_less_chain_send(Self, Class, Start, Selector, Args);
         false when Selector =:= 'displayString', Args =:= [] ->
             case beamtalk_dispatch:overrides_object(Class, 'printString') of
                 true -> value_type_send(Self, Class, Class, 'printString', []);
-                false -> module_less_object_send(Self, Class, Selector, Args)
+                false -> module_less_object_send(Self, Class, Start, Selector, Args)
             end;
         false ->
-            module_less_object_send(Self, Class, Selector, Args)
+            module_less_object_send(Self, Class, Start, Selector, Args)
     end.
 
--spec module_less_object_send(map(), atom(), atom(), list()) -> term().
-module_less_object_send(Self, Class, Selector, Args) ->
+-spec module_less_object_send(map(), atom(), atom(), atom(), list()) -> term().
+module_less_object_send(Self, Class, Start, Selector, Args) ->
     case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
         {ok, Result} -> Result;
-        false -> module_less_chain_send(Self, Class, Selector, Args)
+        false -> module_less_chain_send(Self, Class, Start, Selector, Args)
     end.
 
 %% A chain miss is the `does_not_understand` for the receiver's class.
--spec module_less_chain_send(map(), atom(), atom(), list()) -> term().
-module_less_chain_send(Self, Class, Selector, Args) ->
-    case beamtalk_dispatch:lookup(Selector, Args, Self, Self, Class) of
+-spec module_less_chain_send(map(), atom(), atom(), atom(), list()) -> term().
+module_less_chain_send(Self, Class, Start, Selector, Args) ->
+    case beamtalk_dispatch:lookup(Selector, Args, Self, Self, Start) of
         {reply, Result, _State} ->
             Result;
         {error, #beamtalk_error{}} ->

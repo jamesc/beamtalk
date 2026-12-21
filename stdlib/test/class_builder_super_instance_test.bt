@@ -51,6 +51,16 @@ TestCase subclass: ClassBuilderSuperInstanceTest
     self.cls := Beamtalk classNamed: #BT6693Class
     self assert: self.cls new kind equals: self.cls
 
+  // `Object`'s reflective methods answer for the built class, not for `Object`.
+  testSuperToObjectReflectsTheReceiver =>
+    Object classBuilder name: #BT6693Reflect; superclass: Object; fields: #{#a => 1}; methods: #{
+        #printString => [:inst | "<" ++ super printString ++ ">"],
+        #names => [:inst | super fieldNames]
+      }; register
+    self.cls := Beamtalk classNamed: #BT6693Reflect
+    self assert: self.cls new printString equals: "<BT6693Reflect(a: 1)>"
+    self assert: self.cls new names equals: #(#a)
+
   testSuperIntoBuilderSuperclass =>
     Object classBuilder name: #BT6693Base; superclass: Object; methods: #{
         #greet => [:inst | "base"]

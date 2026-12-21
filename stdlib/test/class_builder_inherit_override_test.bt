@@ -42,6 +42,14 @@ TestCase subclass: ClassBuilderInheritOverrideTest
     self.cls := Beamtalk classNamed: #BT6700Wins
     self assert: self.cls new printString equals: "mine, not a Bt6700Base"
 
+  testSuperDisplayStringFollowsTheBuiltClasssPrintString =>
+    Object classBuilder name: #BT6700Display; superclass: Object; methods: #{
+        #printString => [:inst | "shown"],
+        #displayString => [:inst | "<" ++ super displayString ++ ">"]
+      }; register
+    self.cls := Beamtalk classNamed: #BT6700Display
+    self assert: self.cls new displayString equals: "<shown>"
+
   testNoOverrideKeepsTheObjectProtocol =>
     Object classBuilder name: #BT6700Plain; superclass: Object; fields: #{#a => 1}; register
     self.cls := Beamtalk classNamed: #BT6700Plain

@@ -5312,8 +5312,8 @@ fn super_in_builder_instance_block_starts_above_the_built_class() {
         "super in a method block dispatches from the built class",
         &code,
         &[
-            "call 'beamtalk_dispatch':'super_value'('a', [], ",
-            "call 'beamtalk_dispatch':'super_value'('b:', [",
+            "call 'beamtalk_primitive':'builder_super_send'('a', [], ",
+            "call 'beamtalk_primitive':'builder_super_send'('b:', [",
             "'BT6693')",
         ],
     );
