@@ -1,0 +1,38 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+# Standard Beamtalk project targets.
+# See: https://beamtalk.dev/docs/tooling
+
+# Build the project
+build:
+    beamtalk build
+
+# Run the test suite
+test:
+    beamtalk test
+
+# Check formatting
+fmt:
+    beamtalk fmt-check
+
+# Format in place
+fmt-fix:
+    beamtalk fmt
+
+# Lint source files
+lint:
+    beamtalk lint
+
+# Remove build artifacts
+clean:
+    rm -rf _build
+
+# Full CI check (fmt + lint + build + test)
+ci: fmt lint build test
+
+# Time the ports against the Game's Erlang programs and our Elixir transliterations
+# of them; prints the README table. Not part of `ci`. Takes about ten minutes at the
+# default sizes; `just bench smoke` takes a minute. Needs `erl`, `erlc`, `elixir`, `elixirc`.
+bench scale="default" *programs:
+    python3 bench/bench.py --scale {{scale}} {{programs}}
