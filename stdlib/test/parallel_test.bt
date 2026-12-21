@@ -136,15 +136,18 @@ TestCase subclass: ParallelTest
     self assert: (typed collect: [:r | r at: 2]) equals: #(0, 2, 4, 6)
 
   testParallelCollectChangesElementTypeToString =>
+    @expect type_annotation
     typed :: List(String) := #(1, 2, 3) parallelCollect: [:k | k printString]
     self assert: typed equals: #("1", "2", "3")
 
   testParallelCollectMaxConcurrencyChangesElementType =>
+    @expect type_annotation
     typed :: List(String) := #(1, 2, 3) parallelCollect: [:k | k printString] maxConcurrency: 2
     self assert: typed equals: #("1", "2", "3")
 
   testParallelCollectOnIntervalAndArray =>
     self assert: ((1 to: 3) parallelCollect: [:k | k printString]) equals: #("1", "2", "3")
+    @expect type_annotation
     typed :: Array(String) := #[1, 2] parallelCollect: [:k | k printString]
     self assert: typed equals: #["1", "2"]
 
