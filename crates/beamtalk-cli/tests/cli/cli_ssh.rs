@@ -618,9 +618,12 @@ fn repl_over_a_real_sshd_on_localhost() {
             return;
         }
     };
-    let user = std::env::var("USER")
-        .or_else(|_| std::env::var("LOGNAME"))
-        .unwrap_or_else(|_| "root".to_string());
+    // The account sshd runs as, which is the only one it can log in.
+    let id = std::process::Command::new("id")
+        .arg("-un")
+        .output()
+        .expect("run id -un");
+    let user = String::from_utf8_lossy(&id.stdout).trim().to_string();
     let address = format!(
         "ssh://{user}@127.0.0.1:{}/{}",
         server.port,
