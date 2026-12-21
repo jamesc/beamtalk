@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# The entry the MAL test harness runs: STEP names the step (step0_repl …
+# stepA_mal), and the arguments are MAL's own (a file to run, then *ARGV*).
+# The session finds relative file names in the directory this was run from.
+step=${STEP:-stepA_mal}
+case $step in
+  step0_repl) class=Step0Repl ;;
+  step1_read_print) class=Step1ReadPrint ;;
+  step2_eval) class=Step2Eval ;;
+  step3_env) class=Step3Env ;;
+  step4_if_fn_do) class=Step4IfFnDo ;;
+  step5_tco) class=Step5Tco ;;
+  step6_file) class=Step6File ;;
+  step7_quote) class=Step7Quote ;;
+  step8_macros) class=Step8Macros ;;
+  step9_try) class=Step9Try ;;
+  stepA_mal) class=StepAMal ;;
+  *) echo "run: unknown step '$step'" >&2; exit 2 ;;
+esac
+exec beamtalk -C "$(dirname "$0")" run "$class" main: -- "$PWD" "$@"
