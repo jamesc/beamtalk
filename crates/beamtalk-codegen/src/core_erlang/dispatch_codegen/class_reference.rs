@@ -15,7 +15,7 @@ use crate::core_erlang::{CodeGenContext, CoreErlangGenerator, Result};
 use super::{ClassSendArgs, SpawnTargetKind};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form;
+use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Expression, MessageSelector};
 
@@ -380,21 +380,65 @@ impl CoreErlangGenerator {
                 args_doc,
                 !arguments.is_empty(),
             );
-            let call_doc = docvec![
-                "case call 'beamtalk_class_dispatch':'class_self_direct_ok'(",
-                receiver_tag_doc,
-                ", ",
-                leaf::atom(class_tag),
-                ", ",
-                leaf::atom(class_name),
-                ", ",
-                leaf::atom(selector_atom.clone()),
-                ") of <'true'> when 'true' -> ",
-                direct_doc,
-                " <_> when 'true' -> ",
-                fallback_doc,
-                " end"
-            ];
+            // Today's guard: the runtime derives the answer on a miss and
+            // installs the derived key.
+            let guard_doc = form::case_of(
+                form::call(
+                    "beamtalk_class_dispatch",
+                    "class_self_direct_ok",
+                    [
+                        receiver_tag_doc,
+                        leaf::atom(class_tag.clone()),
+                        leaf::atom(class_name.clone()),
+                        leaf::atom(selector_atom.clone()),
+                    ],
+                ),
+                [
+                    form::clause([leaf::atom("true")], None, direct_doc.clone(), Layout::Flat),
+                    form::clause(
+                        [Document::Str("_")],
+                        None,
+                        fallback_doc.clone(),
+                        Layout::Flat,
+                    ),
+                ],
+                Layout::Flat,
+            );
+            // ADR 0166 Decision 4: one inline read of the derived key
+            // (`beamtalk_class_shadow_flags:derived_key/1`, the metaclass
+            // tag) answers the guard on a hit; a miss takes today's guard,
+            // which installs the key. `TestCase` alone keeps today's call:
+            // its test-execution selector check stays in Erlang.
+            let call_doc = if class_name == "TestCase" {
+                guard_doc
+            } else {
+                let read_doc = form::case_of(
+                    form::call(
+                        "persistent_term",
+                        "get",
+                        [leaf::atom(class_tag), leaf::atom("false")],
+                    ),
+                    [
+                        form::clause([leaf::atom("true")], None, direct_doc, Layout::Flat),
+                        form::clause([Document::Str("_")], None, guard_doc, Layout::Flat),
+                    ],
+                    Layout::Flat,
+                );
+                if receiver_is_self {
+                    // `self foo` reads the key only when the receiver is
+                    // exactly this class; any other receiver walks from it.
+                    form::case_of(
+                        form::element(2, leaf::var(CLASS_SELF_VAR)),
+                        [
+                            form::clause([leaf::atom(class_name)], None, read_doc, Layout::Flat),
+                            form::clause([Document::Str("_")], None, fallback_doc, Layout::Flat),
+                        ],
+                        Layout::Flat,
+                    )
+                } else {
+                    read_doc
+                }
+            };
             return Ok(self.class_self_send_value(&args_preamble, call_doc));
         }
         // Auto-generated keyword constructor for Value subclass: classes.
