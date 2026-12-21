@@ -1262,9 +1262,7 @@ impl<'d> Walker<'d> {
                 // parenthesized literal is the same literal (BT-3942).
                 _ if block_literal_of_other_arity(receiver, selector, arguments.len())
                     .is_some() => {}
-                Expression::Block(block)
-                    if selector.is_ordinary_send() || !receiver_has_channel(&sel) =>
-                {
+                Expression::Block(block) if !receiver_has_channel(&sel) => {
                     self.report_literal(block, &Escape::Receiver(sel.clone()));
                 }
                 Expression::Block(block) if exception_not_inlined => {

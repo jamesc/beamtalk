@@ -24,7 +24,7 @@
 use super::assert_all_compile_through_erlc;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// `(selector call template, block argument arity)`: `{B}` is the block.
+/// Call templates on the receiver `r`; `{W}` is what the block argument writes.
 const CALLS: &[&str] = &[
     "r on: 1 do: [:k | {W}. k]",
     "r ensure: [{W}. 1]",
@@ -67,13 +67,13 @@ const POSITIONS: &[&str] = &[
 
 fn source(actor: bool, call: &str, write: &str, position: &str) -> String {
     let body = position.replace("{C}", &call.replace("{W}", write));
-    let (header, state, probe) = if actor {
-        ("Actor subclass: Reg", "  state: n :: Integer = 0\n", "")
+    let (header, state) = if actor {
+        ("Actor subclass: Reg", "  state: n :: Integer = 0\n")
     } else {
-        ("Value subclass: Reg", "", "")
+        ("Value subclass: Reg", "")
     };
     format!(
-        "{header}\n{state}{probe}\
+        "{header}\n{state}\
   on: k :: Integer do: b :: Block(Integer, Integer) -> Integer => b value: k\n\
   ensure: b :: Block(Integer) -> Integer => b value\n\
   whileTrue: b :: Block(Integer) -> Integer => b value\n\

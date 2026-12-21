@@ -940,7 +940,7 @@ impl MessageSelector {
 /// Example: In `at: 1 put: 'x'`, there are two keyword parts:
 /// - `KeywordPart { keyword: "at:", span: ... }`
 /// - `KeywordPart { keyword: "put:", span: ... }`
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct KeywordPart {
     /// The keyword (including trailing colon).
     pub keyword: EcoString,
@@ -954,6 +954,18 @@ pub struct KeywordPart {
     /// until then, and for every receiver whose type is unknown. Read it
     /// through [`MessageSelector::is_ordinary_send`].
     pub receiver_not_block: bool,
+}
+
+/// `Debug` omits [`KeywordPart::receiver_not_block`]: it is an analysis result,
+/// not syntax, so the parser AST dumps the snapshot tests pin do not change
+/// with it.
+impl std::fmt::Debug for KeywordPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeywordPart")
+            .field("keyword", &self.keyword)
+            .field("span", &self.span)
+            .finish()
+    }
 }
 
 impl KeywordPart {

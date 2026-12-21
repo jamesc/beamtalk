@@ -370,7 +370,13 @@ fn compile_expression_request(
     }
 
     // Generate Core Erlang for all expressions (multi-statement support)
-    let expressions: Vec<_> = module
+    // BT-6640: from the analysed (prepared) tree, which carries the marks
+    // semantic analysis made on sends of a Block-intrinsic selector to a
+    // receiver that can never be a Block; the written tree has none, so the
+    // REPL would lower the intrinsic where a compiled file calls the user's
+    // method.
+    let expressions: Vec<_> = analysis
+        .module
         .expressions
         .iter()
         .map(|s| s.expression.clone())

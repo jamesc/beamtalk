@@ -111,8 +111,11 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_assignments: Vec<Option<&str>> =
         trailing_assignments.iter().map(Option::as_deref).collect();
-    let trailing_exprs: Vec<_> = module
-        .expressions
+    // BT-6640: from the analysed tree when there is one, which carries the
+    // ordinary-send marks (see `handle_compile_expression`).
+    let trailing_exprs: Vec<_> = analysis
+        .as_ref()
+        .map_or(&module.expressions, |a| &a.module.expressions)
         .iter()
         .map(|s| s.expression.clone())
         .collect();

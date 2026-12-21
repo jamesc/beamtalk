@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6640: fixture for bt6640_user_block_selectors_test.bt.
+// BT-6640: fixture for bt6640user_block_selectors_test.bt.
 
 Value subclass: Bt6640Router
 
