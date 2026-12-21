@@ -304,11 +304,13 @@ fn tier_of_depth(
             tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps, seen)
         }
         // A recursive alias reference (ADR 0164 §4) is graded through its
-        // unfolding. A reference met again on the current path is assumed
-        // `Sendable`, the identity of `join`, so the tier is the join over
-        // every member the alias can reach. The assumption is scoped to the
-        // path: a body cut short by `MAX_COMPOSE_DEPTH` must not answer a
-        // shallower visit elsewhere in the walk, which grades it in full.
+        // unfolding. Every composition here is a `join`, so the tier is the
+        // join over every member the alias can reach, and each body needs
+        // grading once per walk: a reference met again anywhere in the walk
+        // answers `Sendable`, the identity of `join`, while the first visit's
+        // tier already reaches the root. The body is graded from depth 0, so
+        // `MAX_COMPOSE_DEPTH` never cuts that first visit short wherever it
+        // happens; the walk stays finite because each alias is entered once.
         InferredType::AliasRef {
             name, args, decl, ..
         } => {
@@ -327,9 +329,7 @@ fn tier_of_depth(
             alias_deps.insert(name.clone());
             let body =
                 type_resolver::resolve_alias_body(decl.info(), aliases, None, Some(hierarchy));
-            let tier = tier_of_depth(&body, hierarchy, depth, alias_registry, alias_deps, seen);
-            seen.borrow_mut().pop();
-            tier
+            tier_of_depth(&body, hierarchy, 0, alias_registry, alias_deps, seen)
         }
     }
 }
@@ -742,8 +742,8 @@ mod tests {
         );
     }
 
-    /// A visit whose body the depth cap cut short does not answer a later,
-    /// shallower visit to the same alias: the assumption is per path.
+    /// An alias first met deep in an annotation is still graded in full, so
+    /// a later, shallower visit answered from that walk hides nothing.
     #[test]
     fn a_deep_visit_does_not_hide_the_hazard_of_a_shallow_one() {
         // `Wire` first at depth 11 (ten `List`s under a union member), where
@@ -766,6 +766,32 @@ mod tests {
         .0;
         assert_eq!(
             tier_of(&ty, &hierarchy(), Some(&registry)),
+            Tier::HandleScoped(HandleScope::Process)
+        );
+    }
+
+    /// Each alias body is walked once per top-level walk, not once per path:
+    /// twenty mutually recursive aliases that each name all twenty would
+    /// take some 28 million unfoldings if the walk revisited them per path.
+    #[test]
+    fn a_mutually_recursive_alias_group_is_walked_once_per_alias() {
+        let names: Vec<String> = (1..=20).map(|i| format!("A{i}")).collect();
+        let lists: Vec<String> = names.iter().map(|n| format!("List({n})")).collect();
+        let decls: Vec<String> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let leaf = if i == names.len() - 1 {
+                    "Port"
+                } else {
+                    "Integer"
+                };
+                format!("type {n} = {leaf} | {}", lists.join(" | "))
+            })
+            .collect();
+        let decls: Vec<&str> = decls.iter().map(String::as_str).collect();
+        assert_eq!(
+            tier_of_alias_ref(&decls, "A1"),
             Tier::HandleScoped(HandleScope::Process)
         );
     }
