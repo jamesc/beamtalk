@@ -25,11 +25,12 @@ error's class field if it is a user-defined exception subclass:
 **User-defined error subclasses.** When `signal` or `signal:` is
 called on an instance of a user-defined Exception subclass (e.g.,
 `Error subclass: MyCustomError`), the class name is preserved in the
-`#beamtalk_error.class' field. `wrap/1' and `matches_class_name/2' check
-whether `error.class' is a registered exception subclass via
-`is_exception_class/1'. If so, it is used directly as `$beamtalk_class'
-and for hierarchy matching. For built-in errors (where `error.class' is
-the originating class like `Integer'), `kind_to_class/1' is used as before.
+`#beamtalk_error.class' field. `wrap/1' and `matches_class_name/2' use
+`exception_class/1', which trusts `error.class' only for kinds produced by
+signalling (`signal', and the kinds `class_to_kind/1' produces when the class
+inherits from the kind's class). For every other kind `error.class' is the
+class the error was raised on (possibly an exception), so `kind_to_class/1'
+decides (BT-6598).
 
 The compiler generates inline Core Erlang try/catch for `on:do:` and
 `ensure:` (structural intrinsics). This module provides the runtime
@@ -227,8 +228,9 @@ Match by class name atom with hierarchy-aware matching.
 
 Derives the error's class from kind_to_class/1, then uses the class
 system's superclass chain to check if it matches the requested filter.
-If the error's class field is itself an exception class (a
-user-defined error subclass), uses it directly instead of kind_to_class.
+If the kind comes from signalling and the error's class field is an
+exception class (a user-defined error subclass), uses it directly instead
+of kind_to_class (see exception_class/1).
 Raw Erlang errors (not #beamtalk_error{}) are wrapped first.
 """.
 -spec matches_class_name(atom(), term()) -> boolean().
@@ -264,21 +266,22 @@ wrap(Other) ->
 %% `immutable_value`, `arity_mismatch`, ... sent to an `Error`), so the class is
 %% derived from the kind (BT-6586, BT-6598).
 -spec exception_class(#beamtalk_error{}) -> atom().
-exception_class(#beamtalk_error{kind = signal, class = ErrorClass} = Error) ->
+exception_class(#beamtalk_error{kind = signal, class = ErrorClass}) ->
     case is_exception_class(ErrorClass) of
         true -> ErrorClass;
-        false -> kind_to_class(Error#beamtalk_error.kind)
+        false -> kind_to_class(signal)
     end;
-exception_class(#beamtalk_error{kind = Kind, class = ErrorClass}) when
-    Kind =:= type_error; Kind =:= instantiation_error
-->
+exception_class(#beamtalk_error{kind = Kind, class = ErrorClass}) ->
+    %% A kind comes from signalling exactly when `class_to_kind/1` maps its class
+    %% back to it, so the set is derived from the tables, never listed here.
     KindClass = kind_to_class(Kind),
-    case beamtalk_class_registry:inherits_from(ErrorClass, KindClass) of
+    case
+        class_to_kind(KindClass) =:= Kind andalso
+            beamtalk_class_registry:inherits_from(ErrorClass, KindClass)
+    of
         true -> ErrorClass;
         false -> KindClass
-    end;
-exception_class(#beamtalk_error{kind = Kind}) ->
-    kind_to_class(Kind).
+    end.
 
 -doc """
 Map a raw Erlang error reason to its Beamtalk error kind.
