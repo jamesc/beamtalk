@@ -406,7 +406,7 @@ main([OutFile, BootBeam, BootMod, ProjEbin, LibDir, StdlibEbin]) ->
     %% De-dup by archive path (later entries win): the stdlib overlay and any
     %% repeated .app must appear once in the zip.
     Files = maps:to_list(maps:from_list(Boot ++ ProjEntries ++ AppEntries ++ StdlibEntries)),
-    EmuArgs = "-escript main " ++ BootMod,
+    EmuArgs = "-kernel standard_io_encoding unicode -escript main " ++ BootMod,
     case escript:create(OutFile, [shebang, {emu_args, EmuArgs}, {archive, Files, []}]) of
         ok -> halt(0);
         {error, Reason} ->

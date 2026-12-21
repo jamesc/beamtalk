@@ -96,6 +96,7 @@ impl ErlCommand {
     pub fn program(env: &Env) -> Self {
         let mut erl = Self::probe(env);
         pin_exec_helper(&mut erl.cmd, env);
+        pin_utf8_stdio(&mut erl.cmd);
         erl
     }
 
@@ -120,6 +121,7 @@ impl ErlCommand {
         pin_epmd_loopback(&mut cmd, env);
         pin_beamtalk_root_to(&mut cmd, beamtalk_root);
         pin_exec_helper(&mut cmd, env);
+        pin_utf8_stdio(&mut cmd);
         Self { cmd }
     }
 
@@ -172,6 +174,7 @@ impl ErlCommand {
         pin_epmd_loopback(&mut cmd, env);
         // After `env_clear()`, which would wipe the pin (BT-6159).
         pin_exec_helper(&mut cmd, env);
+        pin_utf8_stdio(&mut cmd);
         // Locale settings for proper string handling.
         for var in ["LANG", "LC_ALL"] {
             forward_var(&mut cmd, env, var);
@@ -235,6 +238,18 @@ fn forward_var(cmd: &mut Command, env: &Env, name: &str) {
     if let Some(value) = env.var_os(name) {
         cmd.env(name, value);
     }
+}
+
+/// The kernel parameters that make a node's `standard_io` a UTF-8 device from
+/// boot (OTP 26+; BT-6585). Without them `standard_io` is `latin1` whenever it
+/// is not a terminal (a pipe, a file, `-noshell`), and Unicode text such as
+/// `café` is written as the single byte `0xE9` and read back as bytes. Set once
+/// here, not per write. `erl` keeps the first of a repeated `-kernel` parameter.
+pub const UTF8_STDIO_ARGS: [&str; 3] = ["-kernel", "standard_io_encoding", "unicode"];
+
+/// Boot a node with a UTF-8 `standard_io` ([`UTF8_STDIO_ARGS`]).
+pub fn pin_utf8_stdio(cmd: &mut Command) {
+    cmd.args(UTF8_STDIO_ARGS);
 }
 
 /// Environment variable naming the `beamtalk-exec` helper
@@ -467,6 +482,22 @@ mod tests {
     }
 
     #[test]
+    fn program_and_node_boot_with_utf8_stdio() {
+        let env = test_env();
+        for cmd in [
+            ErlCommand::program(&env).into_command(),
+            ErlCommand::node(&env, None).into_command(),
+        ] {
+            assert_eq!(
+                args(&cmd),
+                ["-kernel", "standard_io_encoding", "unicode"],
+                "BT-6585: {:?} must boot a UTF-8 standard_io",
+                cmd.get_program()
+            );
+        }
+    }
+
+    #[test]
     fn eval_probe_pins_its_arguments() {
         let cmd = ErlCommand::eval_probe(&test_env(), "halt().").into_command();
         assert_eq!(cmd.get_program(), "erl");
@@ -488,7 +519,7 @@ mod tests {
     fn node_pins_epmd_and_the_beamtalk_root() {
         let env = Env::default();
         let cmd = ErlCommand::node(&env, Some(Path::new("/r/.beamtalk"))).into_command();
-        assert!(args(&cmd).is_empty());
+        assert_eq!(args(&cmd), ["-kernel", "standard_io_encoding", "unicode"]);
         assert_eq!(cmd.get_program(), erl_program(&env));
         assert_epmd_pinned(&cmd);
         assert_eq!(
@@ -538,9 +569,15 @@ mod tests {
             ErlCommand::detached_workspace_node(&test_env(), Some(Path::new("/r/.beamtalk")), None)
                 .into_command();
         let expected: &[&str] = if cfg!(windows) {
-            &["-noshell"]
+            &["-noshell", "-kernel", "standard_io_encoding", "unicode"]
         } else {
-            &["-detached", "-noshell"]
+            &[
+                "-detached",
+                "-noshell",
+                "-kernel",
+                "standard_io_encoding",
+                "unicode",
+            ]
         };
         assert_eq!(args(&cmd), expected);
         assert_epmd_pinned(&cmd);
