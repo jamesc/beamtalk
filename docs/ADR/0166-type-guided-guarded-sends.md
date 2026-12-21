@@ -152,6 +152,16 @@ So an annotation now saves about 49 ns per Value send instead of about 84 ns (st
 
 The saving is paid for on the write side. A class write (`invalidate/0`) now waits for the memo generation's `persistent_term:put/2` under its lock: about 10 µs on an idle node as before, but 250 to 400 µs when every scheduler is busy, because the put returns only after a thread-progress point on every scheduler and the lock's helper process must be scheduled. Loading the runtime and the stdlib takes as long as before. Warm-tier promotions (global GCs that the put would queue behind) do not start within 100 ms of an invalidation, so the writes of a reload burst do not alternate with them; one still starts if none has for a second, so writes that keep coming do not switch the warm tier off. The figures are in `beamtalk_class_derived_cache`'s moduledoc. **The trade, accepted by the maintainer (2026-12-21):** about 0.25 to 0.4 ms per class write under load, in exchange for about 35 ns off each untyped Value send.
 
+**The same generation for the rest of the derived cache (measured).** The cache's own ETS tier, its warm tier and the in-caller class-send memo (`fetch_cold`) still read the old counter (a `persistent_term:get/2` of the `atomics` ref, then `atomics:get/2`). They now read the memo generation too, so each is one BIF, and every tier is tagged with it. A newer generation is a *smaller* number, so the warm tier's "held entry is as new" check is `=<`. Nothing on a hit reads an `atomics` slot any more; the budget, claim and quiet-window slots are read only while a stale or missing warm entry is being promoted. `invalidate/0` still bumps the retired counter (slot 1), because a caller module not yet upgraded in place inlines the old warm-tier hit rule that compares against it; drop it in a later release. Same container, `--optimize`, old and new runtime beams alternated (dispatch rows: 4 alternating runs of `bench-dispatch time 9`, median of the runs; binary-trees: depth 18, 5 alternating runs, wall time with about 1.4 s of VM start-up):
+
+| Measurement | Before | After |
+|---|--:|--:|
+| c5: class method, class in a variable (`fetch_cold`) | 243.7 ns | 225.6 ns (−7.5%) |
+| c1, c2, c3, x1 (no derived-cache read on the path) | 15.7, 20.6, 18.3, 13.0 ns | 15.7, 20.6, 18.3, 12.9 ns (unchanged) |
+| binary-trees 18 | 4.62 s | 4.06 s (−12%) |
+
+c4 is not a row in `bench-dispatch`. The write side is unchanged: `invalidate/0` makes the one memo-generation put it already made, and now advances it before the ETS flush.
+
 **3a. A lint for sends on the elements of a bare generic.** `beamtalk lint` reports a send whose receiver is untyped only because a parameter, return, field or local declaration names a generic class with no type arguments, such as `List` or `Dictionary`. It names the annotation to change:
 
 ```
