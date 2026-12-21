@@ -156,6 +156,24 @@ This keeps today's surrounding `case … of 'true' -> direct; _ -> class_self_se
 
 The actor sends are dominated by `h2Protocol` (19), `socket` (12), `h2Store:` (10) and `h2SendBytes:socket:` (10). A load-tested profile was not run.
 
+### After the annotations (BT-6610, BT-6613)
+
+`BEAMTALK_CODEGEN_DIAGNOSTICS=1 beamtalk build --force --optimize` (`0.10.0-edge+d157944`) over `benchmarks-game/` in `jamesc/beamtalk-examples`, at the commit before the annotations (`6ea8fdc`) and at `main` with them (`0953525`, beamtalk-examples#4):
+
+| Reason | Before | After |
+|---|--:|--:|
+| `untyped` (`Dynamic`, no recorded type, free type variable `E`) | 52 | 0 |
+| `builtin` (`String` `asStringUnchecked` 7, `String` `part:size:` 3, `Boolean` `and:` 1) | 11 | 11 |
+| **Total** | **63** | **11** |
+
+The 52 untyped sites were sends to the elements of `List`, `Tuple` and `Dictionary` values (`mass`, `x`/`y`/`z`, `vx`/`vy`/`vz`, `at:`, `size`, `printString`, `sqrt`, `drift:`, `pulledBy:dt:`, `allMatches:`, `replaceAllRegex:with:`). All 11 remaining sites are builtin selectors the routing fixture leaves dynamic, as the ADR's "separate issues" list says. The "52 to 11" in BT-6610 counts the untyped sites against the remaining total; the whole package went 63 to 11.
+
+Timings from BT-6610 (`--optimize`, `just bench`): n-body 27.57 s to 12.12 s, fasta 6.70 s to 5.09 s. Those include VM start-up; the in-process rows above exclude it.
+
+**Buccaneer** (`jamesc/beamtalk-buccaneer` at `f2eac73`), counted again with the same command: 327 sites, unchanged (it has no annotation change yet). By the report's `reason` field: actor 105, `Boolean` 87, untyped 83, `Exception` family 28, root `Object` 12, union 10, supervisor 1, protocol 1. The `builtin` row is 86 `Boolean` sites and one `String` selector. This grouping is by the report's `reason` tag, so it does not line up row for row with the table above.
+
+The codegen tests that pin the guarded shape for `List(Body)` are in `crates/beamtalk-codegen/src/core_erlang/tests/typed_element_sends.rs`: a `do:`, `inject:into:` and `collect:` block parameter, and the results of `first`, `inject:into:` and `collect:`, each compile to `call 'bt@body':'dispatch'('x', …)` behind the class-tag guard (no `Mod:x/1`, no map pattern), and the same sends over a bare `List` stay `beamtalk_message_dispatch:send`.
+
 ## The prototype module
 
 ```erlang
