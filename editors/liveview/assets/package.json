@@ -12,6 +12,6 @@
     "@codemirror/view": "^6.44.3"
   },
   "devDependencies": {
-    "playwright": "1.66.0"
+    "playwright": "1.66.1"
   }
 }
