@@ -24,6 +24,34 @@ type JsonValue = Nil | Boolean | Integer | Float | String | List | Dictionary
 /// | true/false    | true/false   |
 /// | null          | nil          |
 ///
+/// ## Conformance (JSONTestSuite)
+///
+/// `Json parse:` follows RFC 8259: it accepts every valid document and
+/// answers `Result error:` (a `parse_error`, never a raise) for every
+/// invalid one. It is run against JSONTestSuite
+/// (`stdlib/test/json_test_suite_test.bt`). The suite's implementation-defined
+/// (`i_`) inputs resolve like this:
+///
+/// | Input | Result |
+/// |-------|--------|
+/// | Integer too big for a machine word | Integer (arbitrary precision) |
+/// | Float that overflows (`1e999`) | `Result error:` |
+/// | Float that underflows (`1e-999`) | `0.0` |
+/// | Lone or mismatched `\uD800` surrogate escape | `Result error:` |
+/// | Invalid UTF-8, overlong sequence, UTF-16 input | `Result error:` |
+/// | UTF-8 byte order mark | `Result error:` |
+/// | Deep nesting (hundreds, even 100000 levels) | Parsed; no depth limit |
+///
+/// A `\u0000` escape parses to a string holding NUL. Trailing text after
+/// the value is an error; leading and trailing whitespace is allowed.
+///
+/// ```beamtalk
+/// (Json parse: "123456789012345678901234567890") unwrap // => 123456789012345678901234567890
+/// (Json parse: "1e999") isError                         // => true
+/// (Json parse: "1e-999") unwrap                         // => 0.0
+/// (Json parse: "[1,2] x") isError                       // => true
+/// ```
+///
 /// ## The `asJson` Convention
 ///
 /// Custom classes (typically `Value subclass:`) opt into `generate:` and
