@@ -110,9 +110,9 @@ sealed typed Object subclass: File native: beamtalk_file
   /// a late error. Use `File readAll:` when a failure must be seen
   /// (BT-5030).
   ///
-  /// A FIFO or character device (`/dev/stdin` under a pipe, a terminal)
-  /// answers each line as soon as it arrives, not at end of input. The
-  /// same holds for `open:do:` (BT-6643).
+  /// On Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a
+  /// prompt) answers each line as soon as it arrives, not at end of input.
+  /// The same holds for `open:do:` (BT-6643).
   ///
   /// ## Examples
   /// ```beamtalk
@@ -136,9 +136,9 @@ sealed typed Object subclass: File native: beamtalk_file
   /// The block runs in your own process (ADR 0109), so it may call `File`
   /// again.
   ///
-  /// On a FIFO or character device, such as `/dev/stdin` under a pipe,
-  /// `handle lines` answers each line as it arrives, so a program can act
-  /// on input while the writer is still sending it.
+  /// On Linux, on a FIFO or a terminal, such as `/dev/stdin` under a
+  /// pipe, `handle lines` answers each line as it arrives, so a program can
+  /// act on input while the writer is still sending it.
   ///
   /// ## Examples
   /// ```beamtalk

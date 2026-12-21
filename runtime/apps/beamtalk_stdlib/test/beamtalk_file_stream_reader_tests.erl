@@ -31,20 +31,33 @@ no `mkfifo`).
 with_fifo(Name, Fun) ->
     case os:type() of
         {unix, _} ->
-            Fifo = fifo_path(Name),
-            _ = file:delete(Fifo),
-            _ = os:cmd("mkfifo " ++ Fifo),
-            try
-                %% Not `filelib:is_file/1`: it answers false for a FIFO.
-                case file:read_file_info(Fifo) of
-                    {ok, #file_info{type = other}} -> Fun(Fifo);
-                    _ -> ok
-                end
-            after
-                file:delete(Fifo)
-            end;
+            with_fifo_unix(Name, Fun);
         _ ->
             ok
+    end.
+
+-doc """
+`with_fifo/2` for the `File` entry points, which stream only on Linux (see
+`beamtalk_file_stream_reader:wants_stream_reader/1`).
+""".
+with_linux_fifo(Name, Fun) ->
+    case os:type() of
+        {unix, linux} -> with_fifo_unix(Name, Fun);
+        _ -> ok
+    end.
+
+with_fifo_unix(Name, Fun) ->
+    Fifo = fifo_path(Name),
+    _ = file:delete(Fifo),
+    _ = os:cmd("mkfifo " ++ Fifo),
+    try
+        %% Not `filelib:is_file/1`: it answers false for a FIFO.
+        case file:read_file_info(Fifo) of
+            {ok, #file_info{type = other}} -> Fun(Fifo);
+            _ -> ok
+        end
+    after
+        file:delete(Fifo)
     end.
 
 -doc """
@@ -82,7 +95,7 @@ line_strings(Lines) ->
 %%% ============================================================================
 
 open_do_answers_fifo_lines_as_they_arrive_test() ->
-    with_fifo("open_do", fun(Fifo) ->
+    with_linux_fifo("open_do", fun(Fifo) ->
         Writer = start_writer(Fifo, <<"a\n">>, <<"b\nc">>),
         Result = beamtalk_file:'open:do:'(list_to_binary(Fifo), fun(Handle) ->
             Stream = beamtalk_file:handleLines(Handle),
@@ -98,7 +111,7 @@ open_do_answers_fifo_lines_as_they_arrive_test() ->
     end).
 
 lines_answers_fifo_lines_as_they_arrive_test() ->
-    with_fifo("lines", fun(Fifo) ->
+    with_linux_fifo("lines", fun(Fifo) ->
         Writer = start_writer(Fifo, <<"first\n">>, <<"second\n">>),
         #{'isOk' := true, 'okValue' := Stream} = beamtalk_file:lines(list_to_binary(Fifo)),
         beamtalk_stream:do(Stream, fun(Line) ->
@@ -187,6 +200,14 @@ reader_closes_when_its_owner_exits_test() ->
         Writer ! ack,
         writer_result()
     end).
+
+seekable_devices_keep_file_open_test() ->
+    %% `/dev/null` is a character device that answers a position, so it keeps
+    %% `position` and `seek:` through `file:open/2`.
+    case os:type() of
+        {unix, _} -> ?assertNot(beamtalk_file_stream_reader:wants_stream_reader("/dev/null"));
+        _ -> ok
+    end.
 
 open_of_a_missing_path_answers_the_posix_reason_test() ->
     ?assertEqual(

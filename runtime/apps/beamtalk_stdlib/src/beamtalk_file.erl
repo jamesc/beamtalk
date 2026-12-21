@@ -331,8 +331,8 @@ open_do(Path, Block) ->
 -doc """
 Open a path for reading in the calling process, for `lines:` and `open:do:`.
 
-A FIFO or character device (`/dev/stdin` under a pipe, a terminal) goes through
-`beamtalk_file_stream_reader`, which answers each line as it arrives. A plain
+On Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a prompt) goes
+through `beamtalk_file_stream_reader`, which answers each line as it arrives. A plain
 `file:open/2` descriptor would answer nothing until the writer closed the pipe
 or filled a whole read-ahead chunk, because the `prim_file` read fills its
 request before returning (BT-6643). Everything else is a binary

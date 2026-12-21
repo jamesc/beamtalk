@@ -48,9 +48,8 @@ The process speaks the Erlang I/O protocol, so `file:read_line/1`,
 Like a `file_io_server`, it monitors the process that opened it and closes
 when that process exits.
 
-`open/1` is for Unix only: on Windows `prim_file:get_handle/1` answers a
-`HANDLE`, not a C runtime descriptor. `wants_stream_reader/1` says which paths
-should come here.
+`wants_stream_reader/1` says which paths should come here, and why only on
+Linux.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -75,20 +74,54 @@ should come here.
 -doc """
 Whether a read-only open of `PathStr` should use `open/1`.
 
-True for a FIFO or a character or block device on Unix (`read_file_info/1`
-follows a symlink such as `/dev/stdin`). False for a regular file, a directory,
-a path that does not exist (the caller reports the open error), and on Windows.
+True on Linux for a FIFO, and for a device that cannot seek (a terminal): the
+reads that would otherwise wait for a full chunk. `read_file_info/1` follows a
+symlink such as `/dev/stdin`. False for a regular file, a directory, a path
+that does not exist (the caller reports the open error), and a seekable
+device (`/dev/null`, a block device), which keeps `position` and `seek:`
+through `file:open/2`.
+
+Linux only. The port switches its descriptor to `O_NONBLOCK`, a flag of the
+open file description. On Linux, opening `/dev/stdin` (`/proc/self/fd/0`)
+creates a new description, so the flag stays with this reader. On macOS and
+the BSDs, opening `/dev/fd/0` duplicates fd 0, and the description is shared
+with the runtime's own stdin and, on a terminal, the parent shell; a VM that
+halted mid-read could leave the shell's terminal non-blocking. On Windows,
+`prim_file:get_handle/1` answers a `HANDLE`, not a C runtime descriptor.
+Those systems keep the `file:open/2` behaviour.
 """.
 -spec wants_stream_reader(file:filename_all()) -> boolean().
 wants_stream_reader(PathStr) ->
     case os:type() of
-        {unix, _} ->
+        {unix, linux} ->
             case file:read_file_info(PathStr) of
-                {ok, #file_info{type = Type}} -> Type =:= other orelse Type =:= device;
-                {error, _} -> false
+                {ok, #file_info{type = other}} -> true;
+                {ok, #file_info{type = device}} -> not seekable(PathStr);
+                _ -> false
             end;
         _ ->
             false
+    end.
+
+-doc """
+Whether a device answers a position query. A terminal answers `espipe`;
+`/dev/null`, `/dev/zero` and block devices answer a position.
+""".
+-spec seekable(file:filename_all()) -> boolean().
+seekable(PathStr) ->
+    case file:open(PathStr, [read, binary, raw]) of
+        {ok, Raw} ->
+            try
+                case file:position(Raw, cur) of
+                    {ok, _} -> true;
+                    {error, _} -> false
+                end
+            after
+                file:close(Raw)
+            end;
+        {error, _} ->
+            %% Let the real open report the error.
+            true
     end.
 
 -doc """

@@ -1168,7 +1168,9 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
 /// (`Helper twice:`), the shape that first looked like a code-loading stall.
 /// The test writes one line, waits for both of its outputs, and only then
 /// writes the next, so a reader that waits for end of input never answers.
-#[cfg(unix)]
+/// Linux only: elsewhere `File` keeps reading a pipe to end of input (see
+/// `beamtalk_file_stream_reader:wants_stream_reader/1`).
+#[cfg(target_os = "linux")]
 #[test]
 fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
     use std::io::{BufRead as _, BufReader, Write as _};
