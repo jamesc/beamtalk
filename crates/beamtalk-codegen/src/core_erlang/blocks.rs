@@ -36,7 +36,6 @@
 
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
-use crate::core_erlang::control_flow::{IF_TRUE_IF_FALSE, SoloBoolean};
 use crate::core_erlang::threading_analysis::ThreadedLocals;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
@@ -645,17 +644,15 @@ impl CoreErlangGenerator {
         {
             self.discarded_spans.push(value.span());
         }
+        // Every literal block argument of a non-cast send is marked; only
+        // `generate_pure_boolean_case` looks the spans up, so a block that no
+        // boolean conditional lowers is never affected and there is no second
+        // selector list to keep in step with it.
         if let Expression::MessageSend {
-            selector,
             arguments,
             is_cast: false,
             ..
         } = expr
-            && {
-                // The selectors `generate_pure_boolean_case` is reached for.
-                let name = selector.name();
-                SoloBoolean::from_keyword(&name).is_some() || name == IF_TRUE_IF_FALSE
-            }
         {
             for arg in arguments {
                 if let Expression::Block(block) = arg {

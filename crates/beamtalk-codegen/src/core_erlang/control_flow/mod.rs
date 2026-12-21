@@ -87,7 +87,7 @@ pub(super) use list_ops::{BodyKind, list_recv_to_safe_list_doc};
 // `pub(super)`, matching `BodyKind`/`ThreadingPlan`'s own cross-module
 // visibility.
 pub(super) use conditionals::{
-    ArmFrame, Closure, FieldWriteSite, IF_TRUE_IF_FALSE, PureArm, SoloAnswer, SoloBoolean,
+    ArmFrame, Closure, FieldWriteSite, PureArm, SoloAnswer, SoloBoolean,
 };
 // `LoopMode` is a field on `CoreErlangGenerator` (`generator/mod.rs`) and is
 // read/written across the whole `core_erlang` tree (`dispatch_codegen.rs`,

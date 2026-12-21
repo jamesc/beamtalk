@@ -1860,10 +1860,13 @@ impl ThreadedValue {
     /// first (ADR 0118 §Decision 3's "not a literal or plain variable"
     /// exemption).
     pub(in crate::core_erlang) fn value_is_trivial(&self) -> bool {
-        // A carrier projection is pure (a discarded one is dropped) but not
-        // trivial: it reads a bound tuple, so it is not reordered past a
-        // sibling's prelude.
-        self.value.is_pure() && !matches!(self.value, ValueRef::CarrierValue(_))
+        // An explicit allow-list: a carrier projection is pure (a discarded one
+        // is dropped, see `ValueRef::is_pure`) but not trivial, because it
+        // reads a bound tuple and so is not reordered past a sibling's prelude.
+        matches!(
+            self.value,
+            ValueRef::Var(_) | ValueRef::Literal(_) | ValueRef::Version(_)
+        )
     }
 }
 
