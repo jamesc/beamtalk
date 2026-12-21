@@ -105,6 +105,7 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
                 scope.analysis_project(),
                 &beamtalk_core::CompilerOptions::default(),
                 beamtalk_core::compilation::diagnostics_policy::PreChecks::default(),
+                Some(&source),
             );
         (diagnostics, analysis.result.referenced_aliases)
     };

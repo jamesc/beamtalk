@@ -115,6 +115,7 @@ pub(crate) fn parse_and_check_expression(
             stdlib_mode: false,
             stdlib_shadowing: false,
             extra: Vec::new(),
+            source: Some(source),
         },
     );
     let error_diags = filter_error_diagnostics(&all_diagnostics);

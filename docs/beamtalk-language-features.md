@@ -10361,6 +10361,8 @@ Each `AtomicCounter` owns its own named ETS table. When `delete` is called, the 
 
 `TestCase` is a `Value subclass:` — setUp returns a new self with fields set (functional pattern), matching Erlang's EUnit and Elixir's ExUnit. The test runner threads the setUp return value to each test method. Each test gets a fresh copy, so tests cannot corrupt state for each other.
 
+A test asserts with `self assert:equals:` and the other assertion methods. A `// =>` comment in a `TestCase` method is not checked, and the compiler warns about it; `// =>` asserts only in `.btscript` expression tests and documentation examples.
+
 <!-- btskip: illustrative BUnit test class: it uses classes the page does not define -->
 ```beamtalk
 TestCase subclass: CounterTest

@@ -55,6 +55,7 @@ In test files (`stdlib/bootstrap-test/*.btscript` and `tests/repl-protocol/cases
 - **Missing assertions fail CI** (BT-249)
 - **Pattern matching in assertions:** `_` within a pattern is a wildcard segment (e.g., `Actor(Counter, _)`)
 - `@load` is a test directive; `:load` is a REPL command — don't mix them up
+- These rules are for `.btscript` files only. In a `TestCase` method (`stdlib/test/*.bt`) `// =>` is an ordinary comment that asserts nothing, and the compiler warns: use `self assert: actual equals: expected` and friends
 
 **⚠️ Dangerous pattern — this looks fine but DOESN'T RUN:**
 ```beamtalk

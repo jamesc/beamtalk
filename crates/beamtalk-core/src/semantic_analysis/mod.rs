@@ -131,6 +131,8 @@ pub use type_checker::{
     infer_types_and_returns,
 };
 
+pub use validators::check_testcase_assertion_comments;
+
 /// Warn when a user-defined class name shadows a stdlib built-in.
 ///
 /// Must NOT be called for stdlib compilation (`stdlib_mode = true`). Call

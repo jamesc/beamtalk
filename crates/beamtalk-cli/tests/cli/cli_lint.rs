@@ -1229,3 +1229,28 @@ fn lint_and_fmt_stop_on_an_invalid_line_length() {
             .stderr(contains("line-length 5 is out of range"));
     }
 }
+
+/// A `// =>` comment in a `TestCase` method asserts nothing, so `lint` says so.
+/// The same comment in a doc comment or a `.btscript` file is silent.
+#[test]
+fn lint_warns_on_assertion_comment_in_testcase_method() {
+    let project = cli_common::fixture_project();
+    std::fs::create_dir_all(project.path().join("test")).expect("mkdir test");
+    std::fs::write(
+        project.path().join("test/assertion_comment_test.bt"),
+        "/// ```beamtalk\n/// 1 + 2 // => 3\n/// ```\nTestCase subclass: AssertionCommentTest\n  \
+         testSum =>\n    1 + 2 // => 3\n",
+    )
+    .expect("write test file");
+    std::fs::write(
+        project.path().join("test/expr.btscript"),
+        "1 + 2\n// => 3\n",
+    )
+    .expect("write btscript");
+
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["lint", "--format=json"])
+        .assert()
+        .stdout(contains("is not checked inside a TestCase method").count(1));
+}
