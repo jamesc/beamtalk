@@ -25,7 +25,7 @@
 
 use super::value_accessors::AutoSlotMethods;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, join, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, form, join, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, Expression};
 
 /// How `has_method/1` delegates to its superclass when `Selector` isn't
@@ -146,7 +146,6 @@ pub(in crate::core_erlang) fn class_has_catch_all_dnu(class: &ClassDefinition) -
 /// `perform:` re-dispatches through the class's own module so error
 /// attribution stays correct.
 pub(in crate::core_erlang) fn value_core_reflection_arms(
-    class_name: &str,
     mod_name: &str,
 ) -> Vec<(&'static str, Document<'static>)> {
     vec![
@@ -155,7 +154,9 @@ pub(in crate::core_erlang) fn value_core_reflection_arms(
             docvec![
                 "        <'class'> when 'true' ->\n",
                 "            ",
-                leaf::atom(class_name.to_string()),
+                // BT-6588: the receiver's class, not this module's: a `super class`
+                // send from a subclass reaches this arm with the subclass's `Self`.
+                form::call("beamtalk_primitive", "class_of_object", [leaf::var("Self")]),
                 "\n",
             ],
         ),
@@ -197,7 +198,7 @@ pub(in crate::core_erlang) fn value_core_reflection_arms(
 
 /// The selectors of [`value_core_reflection_arms`], for a [`DispatchSpec`].
 pub(in crate::core_erlang) fn value_core_reflection_selectors() -> Vec<&'static str> {
-    value_core_reflection_arms("", "")
+    value_core_reflection_arms("")
         .into_iter()
         .map(|(selector, _)| selector)
         .collect()
