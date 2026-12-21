@@ -891,7 +891,11 @@ exception in `architecture-principles.md` rests on that. A model module exports 
   parallel property. `just test-models-soak` runs every `*_model_tests` module, one per fresh node
   through `eunit-isolation.escript alone`, with `BT_MODEL_CASES` (default 20000). The `nightly.yml`
   job `models-soak` calls it through `.github/actions/beam-suite-models-soak` on the newest OTP of
-  the window, with a timeout on the soak step of its own. It has no `ci-table.toml` row.
+  the window, with a timeout on the soak step of its own. It has no `ci-table.toml` row. One
+  `Setup` serves every case of a property, so nothing in it may grow with the case count: a
+  `meck:new` in it passes `no_history` unless a test reads that history. A mock that kept its
+  history made each case of the class registry model slower than the last (1.6 ms a case at the
+  start, 9.7 ms after 8,000), and 20,000 cases outran the 900 s per-module limit (BT-6507).
 - **Property soak (ADR 0163 phase 4).** `just test-properties-soak` runs the BUnit properties of
   `stdlib/test` with `--property-seed random --property-cases 10000 --property-timeout-cap 300`.
   The seed is printed first; a failing property prints its name, case and replay token in the log
