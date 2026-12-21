@@ -102,9 +102,12 @@ In process: a module boots the runtime as the dispatch harness does, resolves th
 | spectral-norm 500 | one inline read | 605, 582, 584 / 628, 600, 599 | 0.58 s |
 | spectral-norm 500 | guard removed (floor) | 563, 535, 534 / 552, 529, 530 | 0.53 s |
 
+| n-body 200,000 | typed and direct, then every `Body` tag guard folded away (`is_map` → `'true'`, the tag read → `'Body'`: 106 rewrites, which `erlc` folds to the unguarded call). Unsound; measures what a closed-world mode with no guard would buy | 1481, 1453, 1452 / 1475, 1462, 1464 | 1.45 s |
+| n-body 200,000 | typed and direct (the matching base for the row above) | 1728, 1699, 1703 / 1714, 1688, 1694 | 1.69 s |
+
 The ADR's before/after pairs use the matching rows (for example 1.72 → 1.71 s for direct calls, both recompiled from `.core` with the same `erlc`).
 
-Every variant's `report:` result has the same `erlang:md5(term_to_binary(_))` as the base build: n-body at 1,000, binary-trees at 10, fasta at 1,000.
+Every variant's `report:` result, the unguarded n-body included, has the same `erlang:md5(term_to_binary(_))` as the base build: n-body at 1,000, binary-trees at 10, fasta at 1,000.
 
 The class self-send patch rewrote all 31 `class_self_direct_ok/4` calls in `binary_trees`, `spectral_norm` and `mandelbrot` with:
 

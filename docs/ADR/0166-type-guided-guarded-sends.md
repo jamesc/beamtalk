@@ -104,6 +104,7 @@ These are static counts. The per-request profile (`benchmarks/vs-elixir/results/
 - **Everything is live** (principle 1). Any class can be changed at run time, `sealed` included, so nothing can be treated as final.
 - **BEAM code cannot be patched in place.** There are no inline caches. BeamAsm is a template JIT: it does not profile, speculate or inline across modules.
 - **Releases cannot compile** (ADR 0125 §1.5).
+- **Hot code loading always works, in every mode, releases included** (maintainer, 2026-12-21). Reloading or upgrading any class module (adding or removing methods, adding a subclass override, adding classes) stays correct without a restart. Decision 6 shows each case.
 - **No duplicated rule** across Rust and Erlang without a conformance test (AGENTS.md).
 
 ## Decision
@@ -207,18 +208,21 @@ Since BT-6239 removed `put_class_method`, the only installer of a class-method f
 
 `derive/1` reads readiness and the `runtime_fun` flag only. A reload or a class-side `removeSelector:` erases the derived key and the next send re-derives `true`. So today's guard does not protect a stale call site against a reload either, and R2 changes nothing there.
 
-### 6. Hot reload and redefinition
+### 6. Hot code loading: every case stays correct
 
-Nothing in this ADR changes them:
+Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a release) must stay correct with no restart. Each case, for the two kinds of compiled send this ADR touches:
 
-| Event | Instance-side typed send | Class-side self-send (Decision 4) |
+| Event | Instance-side typed send (`Mod:dispatch/3` behind a tag guard) | Class-side self-send (Decision 4) |
 |---|---|---|
-| Hot reload, same module name | `Mod:dispatch/3` is a remote call: the next send reaches the new code (export table) | Same; the derived key is erased and re-derived |
-| Method redefined | Reached through the new `dispatch/3` | Reached through the new export |
-| Method removed (`removeSelector:`, reload without it) | The new `dispatch/3` falls through to the inherited method or DNU (one reason to keep `dispatch/3` as the target) | As today |
-| Subclass overrides the selector | The subclass instance misses the exact-class guard | `element(2, ClassSelf)` is the subclass's name and misses |
-| Class moved to another module in the REPL, or removed | ADR 0025 amendment §2's accepted caveat: stale call sites reach the old module until recompiled | As today |
-| Runtime class-method fun installed | Not applicable (instance side) | The flag is raised and the derived key erased before the fun is visible, so the read misses |
+| A method is redefined | `dispatch/3` is a remote call, so the next send reaches the new code through the export table | `Mod:'class_<sel>'` is a remote call: same |
+| A method is added | The new `dispatch/3` has the arm. A site compiled before the method existed is still a guarded `dispatch/3` call (the target handles every selector) or a dynamic send | Sites compiled before it are dynamic sends; the new code's sites are direct |
+| A method is removed | The new `dispatch/3` falls through to the inherited method or raises `does_not_understand` (`dispatch/3`'s last arm). This is why the target stays `dispatch/3` and not `Mod:x/1` | **Needs a fix in this ADR (Decision 6a).** The new module no longer exports `class_<sel>`, and a process still running the old version calls it remotely |
+| A subclass that overrides the selector is loaded | Its instances carry its own tag and miss the exact-class guard | `element(2, ClassSelf)` is the subclass's name and misses |
+| A new class is loaded | Nothing compiled refers to it; dynamic sends find it | Same |
+| A runtime class-method fun is installed (ADR 0084) | Not applicable: instance sends go through `dispatch/3`, the dynamic path's own target | The flag is raised and the derived key erased before the fun is visible, so the read misses (Decision 5) |
+| A class moves to another module (REPL only) or is removed | ADR 0025 amendment §2's accepted caveat: stale sites reach the old module until recompiled. A release keeps a class's module name (it derives from the package and the class), so a relup is not affected | Same |
+
+**6a. A removed class method must not raise `undef`.** Today the derived key does not protect against this: `derive/1` reads readiness and the `runtime_fun` flag only, so after the reload's erase the next send re-derives `true` and calls the export that is gone. The window is small (old code still running a class method across a reload that removed a selector it self-sends) but it is a real gap, found by reading the code and not reproduced. Every compiled class module gets a `'$handle_undefined_function'/2` export: a call to an undefined `class_<sel>` with `[ClassSelf | Args]` becomes `beamtalk_class_dispatch:class_self_send(ClassSelf, Sel, Args)`, which finds the inherited method or raises `does_not_understand`. Any other undefined function raises `undef` as before. It costs nothing on the hit path; the error handler calls it only after a miss. A reload test with a loop running across the swap pins it.
 
 ### 7. Interaction with ADR 0162, the derived cache and the shadow flags
 
@@ -231,6 +235,26 @@ Nothing in this ADR changes them:
 - **Typed sends:** n-body's `.beam` grows 7.2% (31.9 KB → 34.2 KB) and `body.beam` 1.7% for the 34 sends that became guarded: about 85 bytes per site, mostly the duplicated dynamic-send fallback. That is what the shipped mechanism already costs per typed site.
 - **Decision 4:** +2.4% (binary-trees) and +1.4% (spectral-norm), about 40 bytes per self-send. Moving the miss arm into one local function per selector would reduce it if needed.
 
+### 9. Option evaluated: a closed-world release mode (not recommended)
+
+The maintainer asked for this to be evaluated as an option, not as the basis of the ADR: an opt-in release mode that assumes no run-time method changes after boot, so that sends can drop checks. Under the hard requirement above it can only mean **"no ad-hoc runtime method installs outside module loads"**: no `>>`, no extensions, no ADR 0084 `ClassBuilder` class-method funs over a compiled class. Hot loading of whole modules (relup, workspace reload) keeps working through the export table in every mode.
+
+What it would buy, measured:
+
+| What closed-world would allow | Allowed under the hard requirement? | Gain |
+|---|---|---|
+| Drop the shadow check from instance-side typed sends | Nothing to drop: they never read shadow state, because `dispatch/3` is the dynamic path's own target | 0 |
+| Drop the exact-class guard where the type is known | **No.** A hot-loaded subclass would run the parent's method, and annotations are not proofs (ADR 0025), so a wrong value would run the wrong method silently | n-body 200k 1.69 s → 1.45 s (−14%, hand-patched `.core`), but unsound |
+| Drop the `runtime_fun` read from class-side self-sends | Yes: with no installs, nothing can shadow a compiled class method | binary-trees 0.53 s → 0.36 s (−32%), spectral-norm 0.58 s → 0.53 s (−9%) on top of Decision 4 |
+
+The only measurable gain is the third row, and it is exactly R2 (Decision 5). R2 gets it in every mode, by refusing the one install that could shadow a compiled class selector. A release-only mode would get it only in releases, and at a cost:
+
+- **The same source would compile to different code, and a refused install would behave differently, in a release than in the REPL, `beamtalk run` and `beamtalk test`.** AGENTS.md ("No image mechanics") rules out anything whose meaning differs between those. Tests would not run the code that ships.
+- **ADR 0125 already makes releases mostly static.** There is no compiler and there are no sources, so `>>`, `compile:source:` and `Class >> sel` are already refused there. What closed-world adds on top is refusing `ClassBuilder` class-method funs, the one install a release can still do.
+- **What it would have to refuse:** a `ClassBuilder` `register` with class methods over a compiled class raises a structured `#beamtalk_error{}` naming the selector and the mode, never a silent no-op. Under R2 that error exists in every mode instead.
+
+**Recommendation: drop the closed-world mode.** Its only gain is available through R2 with one meaning everywhere. If the owner rejects R2 because runtime-fun shadowing is wanted in development, then a release-only R2 is the closed-world mode, with the costs above.
+
 ### Measurement plan
 
 Each implementation issue reports, on its PR, the same numbers before and after:
@@ -242,11 +266,12 @@ Each implementation issue reports, on its PR, the same numbers before and after:
 
 ### Open questions for the maintainer
 
-1. **R1 or R2 for runtime-fun shadowing (Decision 5)?** Recommendation: land R1 now as Decision 4. Take R2 only if the survey finds no package that shadows a compiled class selector with a `ClassBuilder` fun; if it does, R2 is worth the remaining −32% on binary-trees.
+1. **R1 or R2 for runtime-fun shadowing (Decision 5)?** Recommendation: land R1 now as Decision 4. Then take R2 if the survey finds nothing that relies on shadowing a compiled class selector with a `ClassBuilder` fun: it is worth another −32% on binary-trees.
 2. **How loud should the lint be (Decision 3a)?** Recommendation: on by default in `beamtalk lint` at lint severity, so `--warnings-as-errors` fails on it, and never in `beamtalk build`.
 3. **The selector guess ([Alternatives](#guess-the-class-from-the-selector)): defer or try?** Recommendation: defer. First extend the dynamic-site report to count untyped sends whose selector has one implementor in scope, on the ports and Buccaneer. That static count says whether a guess would hit often enough to pay for about 85 bytes per site.
 4. **The dynamic path's generation read** (about 41 of 86 ns of every untyped Value send): file it as its own runtime issue? Recommendation: yes, before the selector guess, since it speeds up every untyped send without touching codegen.
-5. **ADR 0162.** The issue names ADR 0162 for "hot reload and redefinition", but ADR 0162 is the model-test ADR. Decision 6 covers reload and redefinition (ADR 0025 amendment §2), and Decision 7 covers ADR 0162 as the place to prove the class-side rule. If another ADR was meant, say which.
+5. **A closed-world release mode (Decision 9)?** Recommendation: drop it. Its only measurable gain is R2's, which R2 gets in every mode without code that differs between a release and the REPL.
+6. **ADR 0162.** The issue names ADR 0162 for "hot reload and redefinition", but ADR 0162 is the model-test ADR. Decision 6 covers reload and redefinition (ADR 0025 amendment §2), and Decision 7 covers ADR 0162 as the place to prove the class-side rule. If another ADR was meant, say which.
 
 ## Prior Art
 
@@ -263,7 +288,7 @@ Adopted: guards from static facts with a generic fallback, the export table for 
 - **Newcomer:** nothing changes unless they run `beamtalk lint`, which tells them that `List(Body)` makes the loop faster and why. Untyped code keeps working as before.
 - **Smalltalk developer:** message sends keep their meaning: overrides, `doesNotUnderstand:` and live redefinition behave the same. Only R2 changes semantics (a `ClassBuilder` class method could no longer shadow a compiled one), which is why it is left to the owner.
 - **Erlang/BEAM developer:** the generated code stays readable: a `case` on the receiver and a remote call. Typed sends remain visible in `.core` and in `observer`/`recon` as calls to `Mod:dispatch/3`.
-- **Production operator:** hot reload works as today. Programs with class-side self-sends in hot loops get faster (Buccaneer saves an estimated 0.35 µs per HTTP/1 request). No new runtime machinery, no compiler in releases.
+- **Production operator:** hot code loading keeps working in every mode, releases included, and a removed class method no longer risks an `undef` in code still running (Decision 6a). There is no second release mode to choose (Decision 9). Programs with class-side self-sends in hot loops get faster (Buccaneer saves an estimated 0.35 µs per HTTP/1 request). No new runtime machinery, no compiler in releases.
 - **Tooling developer:** the lint is one more `beamtalk lint` rule through the shared pipeline, so the MCP `lint` and LSP see it too.
 
 ## Steelman Analysis
@@ -332,10 +357,11 @@ Not reopened. R2 is the cheaper route to read-free class *self*-sends; static cl
 In order of value for risk:
 
 1. **Collapse the class self-send guard to one inline read** (S; codegen in `dispatch_codegen/self_dispatch.rs`, an exported `derived_key/1` in `beamtalk_class_shadow_flags`, the conformance test, harness row x1). No semantic change.
-2. **Annotate the Benchmarks Game ports** (S; `List(Body)`, `List(Tuple)`; re-run the README table).
-3. **The `untyped-element-send` lint** (M; `beamtalk-core` lint validators reading the type map and the dynamic-site reasons, shared pipeline, surface-parity row).
-4. **The ADR 0162 class-registry properties** for the class-side guard (M; once that model exists).
-5. **If the owner picks R2:** survey of `ClassBuilder` class methods over compiled classes, the structured error, read-free self-sends, and the R2 property (M).
+2. **`'$handle_undefined_function'/2` in every class module** for a removed class method (S; Decision 6a, with the reload-under-a-running-loop test). Independent of the others.
+3. **Annotate the Benchmarks Game ports** (S; `List(Body)`, `List(Tuple)`; re-run the README table).
+4. **The `untyped-element-send` lint** (M; `beamtalk-core` lint validators reading the type map and the dynamic-site reasons, shared pipeline, surface-parity row).
+5. **The ADR 0162 class-registry properties** for the class-side guard (M; once that model exists).
+6. **If the owner picks R2:** survey of `ClassBuilder` class methods over compiled classes, the structured error, read-free self-sends, and the R2 property (M).
 
 Separate issues, not part of this ADR's decision:
 
