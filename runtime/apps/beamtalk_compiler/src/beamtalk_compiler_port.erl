@@ -41,6 +41,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     build_class_module_index_in_source/4,
     module_name_for_path/4,
     scan_source_dependencies/2,
+    project_alias_declarations/2,
     close/1,
     port_roundtrip/6,
     add_compile_options/2
@@ -1050,6 +1051,41 @@ handle_scan_source_dependencies_response(#{status := error, reason := Reason} = 
     {error, Reason, Message};
 handle_scan_source_dependencies_response(Other) ->
     unexpected_port_response("Unexpected scan-source-dependencies response", Other).
+
+-doc """
+The `type` aliases declared by the source files of the project at `ProjectRoot`
+(BT-6589), for `:help <Alias>` on an alias from a loaded file.
+
+Each row is `#{name, params, recursive, expansion, source_file, internal}` plus
+`doc` when the alias has a doc comment — the same derivation `beamtalk build`
+writes into the `.app` file's `type_aliases` key. Transport failures return
+`{error, port_error, Message}'.
+""".
+-spec project_alias_declarations(port(), binary()) ->
+    {ok, [map()]} | {error, atom(), binary()}.
+project_alias_declarations(Port, ProjectRoot) when is_binary(ProjectRoot) ->
+    port_roundtrip(
+        Port,
+        #{command => project_alias_declarations, project_root => ProjectRoot},
+        project_alias_declarations,
+        ?PORT_TIMEOUT_MS,
+        fun handle_project_alias_declarations_response/1,
+        port
+    );
+project_alias_declarations(_Port, _ProjectRoot) ->
+    {error, bad_argument, <<"project_alias_declarations: project root must be a binary">>}.
+
+-spec handle_project_alias_declarations_response(term()) ->
+    {ok, [map()]} | {error, atom(), binary()}.
+handle_project_alias_declarations_response(#{status := ok, aliases := Aliases}) when
+    is_list(Aliases)
+->
+    {ok, Aliases};
+handle_project_alias_declarations_response(#{status := error, reason := Reason} = Resp) ->
+    Message = maps:get(message, Resp, atom_to_binary(Reason, utf8)),
+    {error, Reason, Message};
+handle_project_alias_declarations_response(Other) ->
+    unexpected_port_response("Unexpected project-alias-declarations response", Other).
 
 -doc """
 Build the class→module-name index for a single `src/**/*.bt` file.

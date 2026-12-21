@@ -1486,6 +1486,26 @@ format_alias_help_without_doc_comment_test() ->
         Result
     ).
 
+-doc "format_alias_help/2 marks a recursive alias above `Declared in:` (ADR 0164).".
+format_alias_help_marks_recursive_alias_test() ->
+    Entry = #{
+        params => [],
+        recursive => true,
+        expansion => <<"Integer | List(Tree)">>,
+        doc_comment => undefined,
+        declared_in => <<"src/tree.bt">>
+    },
+    ?assertEqual(
+        <<"type Tree = Integer | List(Tree)\n\nRecursive: yes\n\nDeclared in: src/tree.bt">>,
+        beamtalk_repl_eval:format_alias_help(<<"Tree">>, Entry)
+    ),
+    ?assertEqual(
+        <<"type Tree = Integer\n\nDeclared in: src/tree.bt">>,
+        beamtalk_repl_eval:format_alias_help(
+            <<"Tree">>, Entry#{recursive := false, expansion := <<"Integer">>}
+        )
+    ).
+
 -doc "format_alias_help/2 renders the indented doc comment block when present.".
 format_alias_help_with_doc_comment_test() ->
     Entry = #{

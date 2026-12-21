@@ -299,7 +299,7 @@ maybe_help_for_alias(Expression, State) ->
         )
     of
         {match, [Wrapper, Name]} ->
-            case maps:find(Name, beamtalk_repl_state:get_alias_table(State)) of
+            case lookup_alias(Name, State) of
                 {ok, Entry} when Wrapper =:= <<>> -> {ok, format_alias_help(Name, Entry)};
                 {ok, Entry} -> {transcript, format_alias_help(Name, Entry)};
                 error -> not_found
@@ -307,6 +307,51 @@ maybe_help_for_alias(Expression, State) ->
         _ ->
             not_found
     end.
+
+-doc """
+The alias `Name` for `:help`: the session's own table first (REPL-declared and
+stdlib aliases), then the aliases declared by the workspace project's source
+files (BT-6589). A file the workspace loaded never reaches the session table,
+because aliases erase at compile time and leave no loaded module to read them
+from; the compiler's project scan (`beamtalk_compiler:project_alias_declarations/1`,
+the derivation `beamtalk build` writes into the `.app` file) is the one place
+that sees them. No project, or a scan that fails, is just `error`: `:help` then
+reports the name as unknown, as before.
+""".
+-spec lookup_alias(binary(), beamtalk_repl_state:state()) ->
+    {ok, beamtalk_repl_state:alias_entry()} | error.
+lookup_alias(Name, State) ->
+    case maps:find(Name, beamtalk_repl_state:get_alias_table(State)) of
+        {ok, _} = Found -> Found;
+        error -> lookup_project_alias(Name)
+    end.
+
+-spec lookup_project_alias(binary()) -> {ok, beamtalk_repl_state:alias_entry()} | error.
+lookup_project_alias(Name) ->
+    case beamtalk_repl_paths:project_root() of
+        {ok, Root} ->
+            case beamtalk_compiler:project_alias_declarations(Root) of
+                {ok, Rows} ->
+                    case [R || #{name := N} = R <- Rows, N =:= Name] of
+                        [Row | _] -> {ok, project_alias_entry(Row)};
+                        [] -> error
+                    end;
+                {error, _Class, _Message} ->
+                    error
+            end;
+        {error, _} ->
+            error
+    end.
+
+-spec project_alias_entry(map()) -> beamtalk_repl_state:alias_entry().
+project_alias_entry(Row) ->
+    #{
+        params => maps:get(params, Row, []),
+        recursive => maps:get(recursive, Row, false) =:= true,
+        expansion => maps:get(expansion, Row),
+        doc_comment => maps:get(doc, Row, undefined),
+        declared_in => maps:get(source_file, Row, <<"project">>)
+    }.
 
 -doc """
 Render `:help <Alias>` output (ADR 0108 Phase 8).
@@ -332,7 +377,14 @@ format_alias_help(Name, #{doc_comment := DocComment, declared_in := DeclaredIn} 
             undefined -> <<>>;
             Doc -> <<"\n\n  ", Doc/binary>>
         end,
-    <<Header/binary, CommentBlock/binary, "\n\nDeclared in: ", DeclaredIn/binary>>.
+    %% ADR 0164: a recursive alias says so, on its own line above `Declared in:`.
+    RecursiveLine =
+        case maps:get(recursive, Entry, false) of
+            true -> <<"\n\nRecursive: yes">>;
+            false -> <<>>
+        end,
+    <<Header/binary, CommentBlock/binary, RecursiveLine/binary, "\n\nDeclared in: ",
+        DeclaredIn/binary>>.
 
 -doc "Handle a `type Name = ...` declaration (ADR 0108 Phase 8).".
 -spec handle_type_alias_definition(

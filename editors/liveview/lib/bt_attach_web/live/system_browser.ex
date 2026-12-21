@@ -1144,6 +1144,19 @@ defmodule BtAttachWeb.Live.SystemBrowser do
 
   def alias_shown?(_assigns, _name, _package), do: false
 
+  # ADR 0164: the alias row's label — `Name`, or `Name(K, V)` for a parametric
+  # alias, the same head the VS Code sidebar shows (`workspaceTreeView.ts`
+  # `_typeAliasItem`). A row from an older runtime has no `params` key and
+  # reads as non-parametric. Public: the Type Aliases panel template calls it.
+  def alias_head(%{"name" => name, "params" => [_ | _] = params}),
+    do: "#{name}(#{Enum.join(params, ", ")})"
+
+  def alias_head(%{"name" => name}), do: name
+
+  # ADR 0164: true when the row is in a cycle of its alias reference graph.
+  def alias_recursive?(%{"recursive" => true}), do: true
+  def alias_recursive?(_row), do: false
+
   # Clear the `:error` field on a single-slot socket-assign pane view
   # (`native_view`/`alias_view`) without disturbing the rest of it
   # (content/meta/clauses); a no-op when the pane is closed (assign is `nil`)
