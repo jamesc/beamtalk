@@ -9,10 +9,31 @@ Value subclass: Fasta
     "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
 
   class iub -> List =>
-    #({"a", 0.27}, {"c", 0.12}, {"g", 0.12}, {"t", 0.27}, {"B", 0.02}, {"D", 0.02}, {"H", 0.02}, {"K", 0.02}, {"M", 0.02}, {"N", 0.02}, {"R", 0.02}, {"S", 0.02}, {"V", 0.02}, {"W", 0.02}, {"Y", 0.02})
+    #(
+      {"a", 0.27},
+      {"c", 0.12},
+      {"g", 0.12},
+      {"t", 0.27},
+      {"B", 0.02},
+      {"D", 0.02},
+      {"H", 0.02},
+      {"K", 0.02},
+      {"M", 0.02},
+      {"N", 0.02},
+      {"R", 0.02},
+      {"S", 0.02},
+      {"V", 0.02},
+      {"W", 0.02},
+      {"Y", 0.02}
+    )
 
   class homoSapiens -> List =>
-    #({"a", 0.3029549426680}, {"c", 0.1979883004921}, {"g", 0.1975473066391}, {"t", 0.3015094502008})
+    #(
+      {"a", 0.3029549426680},
+      {"c", 0.1979883004921},
+      {"g", 0.1975473066391},
+      {"t", 0.3015094502008}
+    )
 
   class lineLength -> Integer => 60
 
@@ -21,13 +42,15 @@ Value subclass: Fasta
     doubled := sequence ++ sequence
     offset := 0
     left := total
-    out := ""
+    size := sequence size
+    out := #()
     [left > 0] whileTrue: [
       width := left < self lineLength ifTrue: [left] ifFalse: [self lineLength]
-      out := out ++ ((doubled drop: offset) take: width) ++ "\n"
-      offset := (offset + width) % sequence size
-      left := left - width]
-    out
+      out := #("\n", (doubled part: offset size: width) asStringUnchecked) ++ out
+      offset := (offset + width) % size
+      left := left - width
+    ]
+    String fromIolist: out reversed
 
   /// The base whose cumulative frequency covers `prob`.
   class choose: table :: List prob: prob :: Float -> String =>
@@ -35,7 +58,8 @@ Value subclass: Fasta
     rest := table
     [rest rest isEmpty not and: [p >= (rest first at: 2)]] whileTrue: [
       p := p - (rest first at: 2)
-      rest := rest rest]
+      rest := rest rest
+    ]
     (rest first at: 1)
 
   /// `total` random letters drawn from `table`, in lines. Answers the output
@@ -43,23 +67,25 @@ Value subclass: Fasta
   class random: table :: List total: total :: Integer seed: seed :: Integer -> Tuple =>
     s := seed
     left := total
-    out := ""
+    out := #()
     [left > 0] whileTrue: [
       width := left < self lineLength ifTrue: [left] ifFalse: [self lineLength]
-      line := ""
+      line := #()
       width timesRepeat: [
         s := (s * 3877 + 29573) % 139968
-        line := line ++ (self choose: table prob: s / 139968.0)]
-      out := out ++ line ++ "\n"
-      left := left - width]
-    {out, s}
+        line := #((self choose: table prob: s / 139968.0)) ++ line
+      ]
+      out := #("\n") ++ line ++ out
+      left := left - width
+    ]
+    {String fromIolist: out reversed, s}
 
   class report: n :: Integer -> String =>
     two := self random: self iub total: n * 3 seed: 42
     three := self random: self homoSapiens total: n * 5 seed: (two at: 2)
     ">ONE Homo sapiens alu\n" ++ (self repeat: self alu total: n * 2)
-      ++ ">TWO IUB ambiguity codes\n" ++ (two at: 1)
-      ++ ">THREE Homo sapiens frequency\n" ++ (three at: 1)
+      ++ ">TWO IUB ambiguity codes\n" ++ (two at: 1) ++ ">THREE Homo sapiens frequency\n"
+      ++ (three at: 1)
 
   class main: args :: List(String) -> Nil =>
     Console print: (self report: args first asStringUnchecked asInteger)

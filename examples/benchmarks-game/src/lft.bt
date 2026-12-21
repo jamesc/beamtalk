@@ -11,10 +11,11 @@ Value subclass: Lft
 
   /// The transformation that applies `other` first and then this one.
   compose: other :: Lft -> Lft =>
-    Lft q: self q * other q + (self r * other s)
-        r: self q * other r + (self r * other t)
-        s: self s * other q + (self t * other s)
-        t: self s * other r + (self t * other t)
+    Lft
+      q: self q * other q + (self r * other s)
+      r: self q * other r + (self r * other t)
+      s: self s * other q + (self t * other s)
+      t: self s * other r + (self t * other t)
 
   /// The integer part of this transformation applied to `x`.
   extract: x :: Integer -> Integer =>

@@ -6,34 +6,38 @@ Value subclass: FastaInput
 
   /// Everything the process reads from stdin.
   class readStdin -> String =>
-    text := ""
+    pieces := #()
     line := Console readLine
     [line notNil] whileTrue: [
-      text := text ++ line displayString ++ "\n"
-      line := Console readLine]
-    text
+      pieces := #("\n", line displayString) ++ pieces
+      line := Console readLine
+    ]
+    String fromIolist: pieces reversed
 
   /// The lines of the `>THREE` section joined into one string, uppercased.
   class sequenceThree: text :: String -> String =>
     inThree := false
-    seq := ""
+    pieces := #()
     text lines do: [:line |
       (line startsWith: ">")
         ifTrue: [inThree := line startsWith: ">THREE"]
-        ifFalse: [inThree ifTrue: [seq := seq ++ line]]]
-    seq uppercase
+        ifFalse: [inThree ifTrue: [pieces := #(line) ++ pieces]]
+    ]
+    (String fromIolist: pieces reversed) uppercase
 
   /// The sequence lines of each `>` section, newlines removed, in order.
   class sections: text :: String -> List =>
     sections := #()
-    current := ""
+    current := #()
     started := false
     text lines do: [:line |
       (line startsWith: ">")
         ifTrue: [
-          started ifTrue: [sections := sections ++ #(current)]
-          current := ""
-          started := true]
-        ifFalse: [current := current ++ line]]
-    started ifTrue: [sections := sections ++ #(current)]
+          started ifTrue: [sections := sections ++ #((String fromIolist: current reversed))]
+          current := #()
+          started := true
+        ]
+        ifFalse: [current := #(line) ++ current]
+    ]
+    started ifTrue: [sections := sections ++ #((String fromIolist: current reversed))]
     sections

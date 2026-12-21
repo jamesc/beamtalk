@@ -25,9 +25,18 @@ Value subclass: Body
         mag := dt / (dist2 * dist2 sqrt)
         nvx := nvx - (dx * o mass * mag)
         nvy := nvy - (dy * o mass * mag)
-        nvz := nvz - (dz * o mass * mag)]]
+        nvz := nvz - (dz * o mass * mag)
+      ]
+    ]
     Body x: self x y: self y z: self z vx: nvx vy: nvy vz: nvz mass: self mass
 
   /// This body after drifting for `dt` at its current velocity.
   drift: dt :: Float -> Body =>
-    Body x: self x + (dt * self vx) y: self y + (dt * self vy) z: self z + (dt * self vz) vx: self vx vy: self vy vz: self vz mass: self mass
+    Body
+      x: self x + (dt * self vx)
+      y: self y + (dt * self vy)
+      z: self z + (dt * self vz)
+      vx: self vx
+      vy: self vy
+      vz: self vz
+      mass: self mass

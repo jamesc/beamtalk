@@ -18,7 +18,8 @@ Value subclass: Mandelbrot
       t := r * r - (i * i) + cr
       i := 2.0 * r * i + ci
       r := t
-      n := n - 1]
+      n := n - 1
+    ]
     (r * r + (i * i)) <= 4.0 ifTrue: [1] ifFalse: [0]
 
   /// The bytes of one row of an `n` x `n` bitmap, as a list of integers.
@@ -27,13 +28,17 @@ Value subclass: Mandelbrot
     bytes := #()
     bits := 0
     count := 0
-    0 to: n - 1 do: [:x |
-      bits := (bits bitShift: 1) + (self inside: -1.5 + (x * 2.0 / n) im: ci)
-      count := count + 1
-      count =:= 8 ifTrue: [
-        bytes := #(bits) ++ bytes
-        bits := 0
-        count := 0]]
+    0
+      to: n - 1
+      do: [:x |
+        bits := (bits bitShift: 1) + (self inside: -1.5 + (x * 2.0 / n) im: ci)
+        count := count + 1
+        count =:= 8 ifTrue: [
+          bytes := #(bits) ++ bytes
+          bits := 0
+          count := 0
+        ]
+      ]
     count > 0 ifTrue: [bytes := #((bits bitShift: 8 - count)) ++ bytes]
     bytes reversed
 
@@ -41,7 +46,11 @@ Value subclass: Mandelbrot
   class render: n :: Integer -> Binary =>
     header := "P4\n" ++ n printString ++ " " ++ n printString ++ "\n"
     rows := (0 to: n - 1) asList collect: [:y | Binary fromBytes: (self row: y size: n)]
-    rows inject: header into: [:acc :r | acc concat: r]
+    parts :: List := #(header)
+    Binary fromIolist: parts ++ rows
 
+  /// Console writes text, so the bitmap's raw bytes go out through Erlang's
+  /// `file:write/2` on standard output.
   class main: args :: List(String) -> Nil =>
-    Console print: (self render: args first asStringUnchecked asInteger)
+    (Erlang file) write: #standard_io bytes: (self render: args first asStringUnchecked asInteger)
+    nil

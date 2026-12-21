@@ -9,9 +9,12 @@ Value subclass: KNucleotide
   /// How often each `k`-letter sequence occurs in `seq`.
   class counts: seq :: String k: k :: Integer -> Dictionary =>
     counts :: Dictionary(String, Integer) := Dictionary new
-    0 to: seq size - k do: [:i |
-      key := (seq part: i size: k) asStringUnchecked
-      counts := counts at: key put: (counts at: key ifAbsent: [0]) + 1]
+    0
+      to: seq size - k
+      do: [:i |
+        key := (seq part: i size: k) asStringUnchecked
+        counts := counts at: key put: (counts at: key ifAbsent: [0]) + 1
+      ]
     counts
 
   /// Each sequence as `NAME percent`, most frequent first.
@@ -19,10 +22,12 @@ Value subclass: KNucleotide
     counts :: Dictionary(String, Integer) := self counts: seq k: k
     total := seq size - k + 1
     sorted := counts keys sort: [:a :b |
-      (counts at: a) > (counts at: b) or: [(counts at: a) =:= (counts at: b) and: [a < b]]]
+      (counts at: a) > (counts at: b) or: [(counts at: a) =:= (counts at: b) and: [a < b]]
+    ]
     out := ""
     sorted do: [:key |
-      out := out ++ key ++ " " ++ (Fixed x: (counts at: key) * 100.0 / total places: 3) ++ "\n"]
+      out := out ++ key ++ " " ++ (Fixed x: (counts at: key) * 100.0 / total places: 3) ++ "\n"
+    ]
     out
 
   class occurrences: name :: String in: seq :: String -> String =>
@@ -30,12 +35,9 @@ Value subclass: KNucleotide
 
   class report: input :: String -> String =>
     seq := FastaInput sequenceThree: input
-    (self frequencies: seq k: 1) ++ "\n"
-      ++ (self frequencies: seq k: 2) ++ "\n"
-      ++ (self occurrences: "GGT" in: seq)
-      ++ (self occurrences: "GGTA" in: seq)
-      ++ (self occurrences: "GGTATT" in: seq)
-      ++ (self occurrences: "GGTATTTTAATT" in: seq)
+    (self frequencies: seq k: 1) ++ "\n" ++ (self frequencies: seq k: 2) ++ "\n"
+      ++ (self occurrences: "GGT" in: seq) ++ (self occurrences: "GGTA" in: seq)
+      ++ (self occurrences: "GGTATT" in: seq) ++ (self occurrences: "GGTATTTTAATT" in: seq)
       ++ (self occurrences: "GGTATTTTAATTTATAGT" in: seq)
 
   class main: _args :: List(String) -> Nil =>
