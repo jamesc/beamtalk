@@ -2593,7 +2593,7 @@
   {
     "name": "Console",
     "superclass": "Object",
-    "doc": "Console — the running process's standard I/O (ADR 0099 §1).\n\n`Console` wraps this OS process's `stdin`/`stdout`/`stderr`: line-oriented,\npoint-to-point with the terminal, meaningful only while the program runs.\nAll methods are class-side — `Console` has no instances (same shape as\n`System` and `OS`).\n\n## `Console` vs `Transcript`\n\n`Transcript` is the *workspace* log — pub/sub, per-workspace, consumed by\nREPL/IDE subscribers, surviving across script runs. `Console` is *this\nprocess's* stdio. A CLI tool writes to `Console`; a live-coding session\nobserves `Transcript`. `Object >> show:` / `showCr:` continue to target\n`Transcript`, unchanged.\n\n## REPL caveat\n\nInteractive console I/O is a `beamtalk run` / packaged-script story. Under a\ndetached/persistent workspace, `Console` writes reach the *node's* stdout\n(not the connected client) and `Console readLine` reads the server's stdin\n(typically closed) and returns `nil`. Inside the REPL, prefer `Transcript`.\n\n## Text and bytes\n\nText I/O is UTF-8. `printLine:` writes a `String` as UTF-8 and `readLine`\ndecodes UTF-8 from stdin. For raw bytes use `writeBytes:`. Invalid UTF-8 on\ninput raises an `io_error` (details `reason`, `offset`, `byte`) from\n`readLine`; `readLineLossy` substitutes U+FFFD instead.\n\n## Closed streams\n\nA *closed, absent, or broken* device is benign: writes drop silently\n(returning `nil`) and `readLine` returns `nil`, so a detached node's stdio\nnever crashes a program. This includes a **broken downstream pipe** — e.g.\n`beamtalk run Greeter main: | head -1`, where the reader exits early — so the\nprogram exits 0 (the conventional Unix behaviour) rather than erroring. A\n*genuine* data error (e.g. malformed output) is surfaced as an `io_error`.\n\n## Examples\n```beamtalk\nConsole printLine: \"Hello, World!\"\n// => nil\nConsole print: 42\n// => nil\nConsole errorLine: \"something went wrong\"\n// => nil\nConsole flush\n// => nil\n```",
+    "doc": "Console — the running process's standard I/O (ADR 0099 §1).\n\n`Console` wraps this OS process's `stdin`/`stdout`/`stderr`: line-oriented,\npoint-to-point with the terminal, meaningful only while the program runs.\nAll methods are class-side — `Console` has no instances (same shape as\n`System` and `OS`).\n\n## `Console` vs `Transcript`\n\n`Transcript` is the *workspace* log — pub/sub, per-workspace, consumed by\nREPL/IDE subscribers, surviving across script runs. `Console` is *this\nprocess's* stdio. A CLI tool writes to `Console`; a live-coding session\nobserves `Transcript`. `Object >> show:` / `showCr:` continue to target\n`Transcript`, unchanged.\n\n## REPL caveat\n\nInteractive console I/O is a `beamtalk run` / packaged-script story. Under a\ndetached/persistent workspace, `Console` writes reach the *node's* stdout\n(not the connected client) and `Console readLine` reads the server's stdin\n(typically closed) and returns `nil`. Inside the REPL, prefer `Transcript`.\n\n## Text and bytes\n\nText I/O is UTF-8. `printLine:` writes a `String` as UTF-8 and `readLine`\ndecodes UTF-8 from stdin. For raw bytes use `writeBytes:`. A stdin line\nthat is not valid UTF-8 is not detected: the BEAM decodes it as latin1.\n\n## Closed streams\n\nA *closed, absent, or broken* device is benign: writes drop silently\n(returning `nil`) and `readLine` returns `nil`, so a detached node's stdio\nnever crashes a program. This includes a **broken downstream pipe** — e.g.\n`beamtalk run Greeter main: | head -1`, where the reader exits early — so the\nprogram exits 0 (the conventional Unix behaviour) rather than erroring. A\n*genuine* data error (e.g. malformed output) is surfaced as an `io_error`.\n\n## Examples\n```beamtalk\nConsole printLine: \"Hello, World!\"\n// => nil\nConsole print: 42\n// => nil\nConsole errorLine: \"something went wrong\"\n// => nil\nConsole flush\n// => nil\n```",
     "methods": [
       "printLine:",
       "print:",
@@ -2602,9 +2602,7 @@
       "writeBytes:",
       "flush",
       "readLine",
-      "readLine:",
-      "readLineLossy",
-      "readLineLossy:"
+      "readLine:"
     ],
     "method_details": [
       {
@@ -2653,18 +2651,6 @@
         "selector": "readLine:",
         "signature": "readLine: prompt",
         "doc": "Write a prompt to stdout (no newline), then read one line from stdin.\n\nSame return contract as `readLine`.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns nil when stdin is closed.\nConsole readLine: \"name? \"\n// => _\n```",
-        "class_side": true
-      },
-      {
-        "selector": "readLineLossy",
-        "signature": "readLineLossy",
-        "doc": "Read one line from stdin, replacing invalid UTF-8 with U+FFFD.\n\nSame as `readLine`, except that a byte which is not part of a valid\nUTF-8 sequence becomes U+FFFD (one replacement per bad byte) instead of\nraising. Use it for input that may not be UTF-8 and where a best-effort\n`String` is good enough.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns nil when stdin is closed.\nConsole readLineLossy\n// => _\n```",
-        "class_side": true
-      },
-      {
-        "selector": "readLineLossy:",
-        "signature": "readLineLossy: prompt",
-        "doc": "Write a prompt to stdout (no newline), then `readLineLossy`.\n\n## Examples\n```beamtalk\n// Under `beamtalk run`; returns nil when stdin is closed.\nConsole readLineLossy: \"name? \"\n// => _\n```",
         "class_side": true
       }
     ],

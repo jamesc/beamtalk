@@ -26,9 +26,8 @@
 /// ## Text and bytes
 ///
 /// Text I/O is UTF-8. `printLine:` writes a `String` as UTF-8 and `readLine`
-/// decodes UTF-8 from stdin. For raw bytes use `writeBytes:`. Invalid UTF-8 on
-/// input raises an `io_error` (details `reason`, `offset`, `byte`) from
-/// `readLine`; `readLineLossy` substitutes U+FFFD instead.
+/// decodes UTF-8 from stdin. For raw bytes use `writeBytes:`. A stdin line
+/// that is not valid UTF-8 is not detected: the BEAM decodes it as latin1.
 ///
 /// ## Closed streams
 ///
@@ -146,28 +145,3 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// // => _
   /// ```
   class readLine: prompt :: String -> String | Nil => self delegate
-
-  /// Read one line from stdin, replacing invalid UTF-8 with U+FFFD.
-  ///
-  /// Same as `readLine`, except that a byte which is not part of a valid
-  /// UTF-8 sequence becomes U+FFFD (one replacement per bad byte) instead of
-  /// raising. Use it for input that may not be UTF-8 and where a best-effort
-  /// `String` is good enough.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// // Under `beamtalk run`; returns nil when stdin is closed.
-  /// Console readLineLossy
-  /// // => _
-  /// ```
-  class readLineLossy -> String | Nil => self delegate
-
-  /// Write a prompt to stdout (no newline), then `readLineLossy`.
-  ///
-  /// ## Examples
-  /// ```beamtalk
-  /// // Under `beamtalk run`; returns nil when stdin is closed.
-  /// Console readLineLossy: "name? "
-  /// // => _
-  /// ```
-  class readLineLossy: prompt :: String -> String | Nil => self delegate

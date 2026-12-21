@@ -28,8 +28,13 @@ All methods are class-side — `Console` has no instances.
 | `flush`       | Flush buffered output (no-op on the BEAM io layer)|
 | `readLine`    | Read one line from stdin; `nil` at EOF            |
 | `readLine:`   | Write a prompt to stdout, then read one line      |
-| `readLineLossy`  | `readLine`, invalid UTF-8 becomes U+FFFD       |
-| `readLineLossy:` | `readLine:`, invalid UTF-8 becomes U+FFFD      |
+
+## Rendering
+
+`print:` / `printLine:` / `error:` / `errorLine:` render their argument via the
+`displayString` protocol (ADR 0094) using `beamtalk_primitive:display_string/1`
+— the same rendering `Transcript show:` uses — so `"abc"` prints as `abc`,
+not `"abc"`.
 
 ## Text and bytes (BT-6597)
 
@@ -43,24 +48,12 @@ restores the previous encoding. Other writers to the same device during
 that window are written as latin1, so use `writeBytes:` from one process at a
 time.
 
-## Invalid UTF-8 on input
+## Invalid UTF-8 on stdin
 
-In unicode mode OTP does not reject an invalid byte on stdin: it falls back to
-latin1 for the line, so `0xFF` would arrive as `ÿ`. To keep that mojibake out
-of a `String`, the read side reads the raw bytes (device switched to latin1
-for the read) and validates them itself.
-
-* `readLine` / `readLine:` (strict, the default) raise
-  `#beamtalk_error{kind = io_error}` with details `reason => invalid_utf8`,
-  `offset` (0-based, within the line, as `Binary asString` reports it) and `byte`.
-* `readLineLossy` / `readLineLossy:` replace each invalid byte with U+FFFD.
-
-## Rendering
-
-`print:` / `printLine:` / `error:` / `errorLine:` render their argument via the
-`displayString` protocol (ADR 0094) using `beamtalk_primitive:display_string/1`
-— the same rendering `Transcript show:` uses — so `"abc"` prints as `abc`,
-not `"abc"`.
+Not detected. In unicode mode the BEAM decodes a stdin line that is not valid
+UTF-8 as latin1 (`0xFF` reads as `ÿ`) before `readLine` sees it, so the
+result is a valid but wrong `String`. Reading raw stdin bytes needs a
+different mechanism than the shared `user` io device; that is future work.
 
 ## Error contract (ADR 0099 §1 Open Questions, resolved here)
 
@@ -98,13 +91,13 @@ story; inside the REPL prefer `Transcript`.
 """.
 
 -export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
--export([flush/0, readLine/0, readLine/1, readLineLossy/0, readLineLossy/1]).
+-export([flush/0, readLine/0, readLine/1]).
 %% Shared with beamtalk_file (line streams).
 -export([strip_eol/1]).
 
 -ifdef(TEST).
 %% Expose pure internal helpers for EUnit testing.
--export([closed_device/1, to_binary/1, lossy_utf8/1]).
+-export([closed_device/1, to_binary/1]).
 -endif.
 
 %%% ============================================================================
@@ -175,7 +168,7 @@ mid-stream read failure. See the module doc for the closed-stdin allowlist.
 """.
 -spec readLine() -> beamtalk_string:t() | 'nil'.
 readLine() ->
-    read(<<>>, readLine, strict).
+    read(<<>>, readLine).
 
 -doc """
 Write a prompt to stdout (no newline), then read one line from stdin.
@@ -184,20 +177,7 @@ Same return contract as `readLine`.
 """.
 -spec readLine(term()) -> beamtalk_string:t() | 'nil'.
 readLine(Prompt) ->
-    read(render(Prompt), 'readLine:', strict).
-
--doc """
-Like `readLine`, but invalid UTF-8 bytes are replaced with U+FFFD instead of
-raising.
-""".
--spec readLineLossy() -> beamtalk_string:t() | 'nil'.
-readLineLossy() ->
-    read(<<>>, readLineLossy, lossy).
-
--doc "Like `readLine:`, but invalid UTF-8 bytes are replaced with U+FFFD.".
--spec readLineLossy(term()) -> beamtalk_string:t() | 'nil'.
-readLineLossy(Prompt) ->
-    read(render(Prompt), 'readLineLossy:', lossy).
+    read(render(Prompt), 'readLine:').
 
 %%% ============================================================================
 %%% Internal helpers
@@ -237,29 +217,19 @@ write(Device, Data, Selector) ->
 -doc """
 Read one line from stdin after writing the (already-rendered) prompt iodata,
 applying the read-side error contract.
-
-The line is read as raw bytes (device briefly in latin1, see the moduledoc) and
-decoded here, so invalid UTF-8 is detected rather than silently turned into
-latin1 characters. `Mode` is `strict` (raise) or `lossy` (U+FFFD).
 """.
--spec read(iodata(), atom(), strict | lossy) -> beamtalk_string:t() | 'nil'.
-read(Prompt, Selector, Mode) ->
-    %% The prompt is text, so it is written before the device is switched.
-    _ = write_prompt(Prompt, Selector),
-    try with_latin1_device(standard_io, fun() -> io:get_line(standard_io, "") end) of
+-spec read(iodata(), atom()) -> beamtalk_string:t() | 'nil'.
+read(Prompt, Selector) ->
+    try io:get_line(standard_io, Prompt) of
         eof -> nil;
         {error, Reason} -> handle_io_error(Reason, Selector);
-        Data -> to_string(strip_eol(to_binary(Data)), Selector, Mode)
+        Data -> to_string(strip_eol(to_binary(Data)), Selector)
     catch
         error:Reason -> handle_io_error(Reason, Selector);
         %% A dead io-server process surfaces as an exit-class exception — the
         %% closed/absent-stdin case, treated as end-of-input (nil).
         exit:_Reason -> nil
     end.
-
--spec write_prompt(iodata(), atom()) -> 'nil'.
-write_prompt(<<>>, _Selector) -> nil;
-write_prompt(Prompt, Selector) -> write(standard_io, Prompt, Selector).
 
 -doc """
 Write raw bytes to a device with the same error contract as `write/3`.
@@ -355,25 +325,14 @@ closed_device(ebadf) -> true;
 closed_device(epipe) -> true;
 closed_device(_) -> false.
 
--doc """
-Convert io:get_line/2 output to a binary of raw bytes.
-
-A list is what a latin1 device returns (each element is a byte); an element
-above 255 means the device did not switch and decoded for us, so fall back to
-encoding the code points as UTF-8.
-""".
+-doc "Convert io:get_line/2 output (a codepoint list or binary) to a UTF-8 binary.".
 -spec to_binary(string() | binary()) -> binary().
 to_binary(Data) when is_binary(Data) ->
     Data;
 to_binary(Data) when is_list(Data) ->
-    try
-        list_to_binary(Data)
-    catch
-        error:badarg ->
-            case unicode:characters_to_binary(Data) of
-                Bin when is_binary(Bin) -> Bin;
-                _ -> iolist_to_binary(Data)
-            end
+    case unicode:characters_to_binary(Data) of
+        Bin when is_binary(Bin) -> Bin;
+        _ -> iolist_to_binary(Data)
     end.
 
 -doc """
@@ -381,50 +340,15 @@ Construct the declared `String` from a line of input (BT-6389).
 
 A bare binary is a `Binary`, so the line is validated and wrapped through
 `beamtalk_primitive:string_from_binary/1`. Bytes that are not valid UTF-8
-cannot be a `String`: strict mode raises `#beamtalk_error{kind = io_error}`
-naming the first bad byte; lossy mode replaces them with U+FFFD (BT-6597).
+cannot be a `String`; that is a genuine read failure and raises
+`#beamtalk_error{kind = io_error}` rather than building a mis-tagged `String`.
 """.
--spec to_string(binary(), atom(), strict | lossy) -> beamtalk_string:t() | no_return().
-to_string(Bin, Selector, Mode) ->
-    case beamtalk_binary:check_utf8(Bin) of
-        {ok, Valid} ->
-            beamtalk_primitive:string_from_binary(Valid);
-        {error, _Offset} when Mode =:= lossy ->
-            beamtalk_primitive:string_from_binary(lossy_utf8(Bin));
-        {error, Offset} ->
-            raise_invalid_utf8(Selector, Bin, Offset)
+-spec to_string(binary(), atom()) -> beamtalk_string:t() | no_return().
+to_string(Bin, Selector) ->
+    case beamtalk_primitive:is_utf8(Bin) of
+        true -> beamtalk_primitive:string_from_binary(Bin);
+        false -> raise_io_error(Selector, invalid_utf8)
     end.
-
--doc "Replace every byte that is not part of a valid UTF-8 sequence with U+FFFD.".
--spec lossy_utf8(binary()) -> binary().
-lossy_utf8(Bin) ->
-    lossy_utf8(Bin, <<>>).
-
--spec lossy_utf8(binary(), binary()) -> binary().
-lossy_utf8(Bin, Acc) ->
-    case unicode:characters_to_binary(Bin, utf8, utf8) of
-        Valid when is_binary(Valid) ->
-            <<Acc/binary, Valid/binary>>;
-        {Tag, Good, Rest} when Tag =:= error; Tag =:= incomplete ->
-            %% Drop one byte of the bad sequence and carry on after it.
-            <<_, Tail/binary>> = Rest,
-            lossy_utf8(Tail, <<Acc/binary, Good/binary, 16#FFFD/utf8>>)
-    end.
-
--spec raise_invalid_utf8(atom(), binary(), non_neg_integer()) -> no_return().
-raise_invalid_utf8(Selector, Bin, Offset) ->
-    <<_:Offset/binary, Byte, _/binary>> = Bin,
-    Error0 = beamtalk_error:new(
-        io_error, 'Console', Selector, <<"Console input is not valid UTF-8">>
-    ),
-    Error1 = beamtalk_error:with_hint(
-        Error0, <<"Use readLineLossy to replace invalid bytes with U+FFFD">>
-    ),
-    beamtalk_error:raise(
-        beamtalk_error:with_details(Error1, #{
-            reason => invalid_utf8, offset => Offset, byte => Byte
-        })
-    ).
 
 -doc "Strip a single trailing line terminator (\\n or \\r\\n) from a line.".
 -spec strip_eol(binary()) -> binary().
