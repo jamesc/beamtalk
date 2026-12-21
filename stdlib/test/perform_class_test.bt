@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6604: `x perform: #class` answers the same class object as `x class`.
+
+TestCase subclass: PerformClassTest
+
+  testPerformClassPrimitives =>
+    self assert: ($A perform: #class) equals: Character
+    self assert: (3 perform: #class) equals: Integer
+    self assert: (2.5 perform: #class) equals: Float
+    self assert: ("x" perform: #class) equals: String
+    self assert: (#sym perform: #class) equals: Symbol
+    self assert: (#(1) perform: #class) equals: #(1) class
+    self assert: (nil perform: #class) equals: UndefinedObject
+    self assert: (true perform: #class) equals: True
+
+  testPerformClassWithArguments =>
+    self assert: ($A perform: #class withArguments: #()) equals: $A class
+    self assert: (3 perform: #class withArguments: #()) equals: 3 class
+
+  testPerformClassValueAndActor =>
+    v := Bt6023RootAssignValue new
+    self assert: (v perform: #class) equals: Bt6023RootAssignValue
+    a := Bt6023RootAssignActor spawn
+    self assert: (a perform: #class) equals: Bt6023RootAssignActor
+
+  testPerformClassIsClassObject =>
+    self assert: (($A perform: #class) respondsTo: #name)
+    self assert: ($A perform: #class) name equals: #Character
+
+  testPerformAgreesWithCompiledSend =>
+    self assert: (3 perform: #isNil) equals: 3 isNil
+    self assert: (nil perform: #isNil) equals: nil isNil
+    self assert: ($A perform: #'==' withArguments: #($A)) equals: ($A == $A)
+    self assert: ($A perform: #respondsTo: withArguments: #(#class)) equals: ($A respondsTo: #class)
+    a := Bt6023RootAssignActor spawn
+    self assert: (a perform: #isNil) equals: a isNil
+    self assert: (a perform: #respondsTo: withArguments: #(#class)) equals: (a respondsTo: #class)

@@ -206,12 +206,14 @@ do_returns_nil_test() ->
 %%% ============================================================================
 
 set_dispatch_class_test() ->
+    ok = beamtalk_test_boot:boot_real_stdlib('Set'),
     Set = beamtalk_set:from_list([1, 2]),
-    ?assertEqual('Set', 'bt@stdlib@set':dispatch('class', [], Set)).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Set', _}, 'bt@stdlib@set':dispatch('class', [], Set)).
 
 set_dispatch_class_empty_test() ->
+    ok = beamtalk_test_boot:boot_real_stdlib('Set'),
     Set = beamtalk_set:from_list([]),
-    ?assertEqual('Set', 'bt@stdlib@set':dispatch('class', [], Set)).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Set', _}, 'bt@stdlib@set':dispatch('class', [], Set)).
 
 set_dispatch_size_test() ->
     Set = beamtalk_set:from_list([1, 2, 3]),

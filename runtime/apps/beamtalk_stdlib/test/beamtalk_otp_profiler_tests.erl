@@ -23,6 +23,7 @@ profiling a function in a Beamtalk node succeeds at all.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% The exact module from the BT-4106 report.
 -define(ISSUE_MODULE, 'bt@stdlib@stack_frame').
@@ -47,18 +48,20 @@ eprof_profiles_erlang_call_with_beamtalk_loaded_test() ->
 %% profiled MFA lives in a Beamtalk-compiled module.
 tprof_profiles_beamtalk_dispatch_test() ->
     ensure_beamtalk_loaded(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     {Class, _Report} = tprof:profile(
         'bt@stdlib@integer',
         dispatch,
         ['class', [], 5],
         #{type => call_time, report => return}
     ),
-    ?assertEqual('Integer', Class).
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, Class).
 
 eprof_profiles_beamtalk_dispatch_test() ->
     ensure_beamtalk_loaded(),
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     ?assertMatch(
-        {ok, 'Integer'},
+        {ok, {?BT_CLASS_OBJECT_TAG, 'Integer', _}},
         eprof:profile(
             [self()],
             fun() -> 'bt@stdlib@integer':dispatch('class', [], 5) end
