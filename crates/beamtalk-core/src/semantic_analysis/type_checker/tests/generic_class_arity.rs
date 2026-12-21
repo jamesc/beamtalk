@@ -125,3 +125,72 @@ Object subclass: Two
 ";
     assert_eq!(arity_warnings(source), Vec::<String>::new());
 }
+
+#[test]
+fn superclass_with_the_wrong_argument_count_warns() {
+    let source = r"
+Object subclass: Box(T)
+  first => nil
+
+Box(Integer, String) subclass: B
+  second => nil
+";
+    assert_eq!(
+        arity_warnings(source),
+        vec!["`Box` takes 1 type argument but was given 2".to_string()]
+    );
+}
+
+#[test]
+fn superclass_with_the_right_count_is_silent() {
+    let source = r"
+Object subclass: Box(T)
+  first => nil
+
+Box(Integer) subclass: B
+  second => nil
+
+Box subclass: C
+  third => nil
+";
+    assert_eq!(arity_warnings(source), Vec::<String>::new());
+}
+
+fn no_type_param_warnings(source: &str) -> Vec<String> {
+    analyse_diags(source)
+        .into_iter()
+        .filter(|d| d.message.contains("has no type parameters"))
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+#[test]
+fn uses_type_arguments_on_a_non_generic_protocol_warn() {
+    let source = r"
+Protocol define: Plain
+  elements -> Integer
+
+Object subclass: Both
+  uses: Plain(Integer)
+  elements => 1
+";
+    assert_eq!(
+        no_type_param_warnings(source),
+        vec!["Plain has no type parameters but was given type arguments".to_string()]
+    );
+}
+
+#[test]
+fn superclass_type_arguments_on_a_non_generic_class_warn() {
+    let source = r"
+Object subclass: Plain
+  first => nil
+
+Plain(Integer) subclass: B
+  second => nil
+";
+    assert_eq!(
+        no_type_param_warnings(source),
+        vec!["Plain has no type parameters but was given type arguments".to_string()]
+    );
+}

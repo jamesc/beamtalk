@@ -286,10 +286,11 @@ impl TypeChecker {
             // name lookup could hit a different package's protocol.
             for use_ in &class.uses {
                 if use_.package.is_none() && !use_.type_args.is_empty() {
-                    self.check_protocol_arity(
+                    self.check_named_type_arguments(
                         &use_.protocol.name,
-                        use_.type_args.len(),
+                        &use_.type_args,
                         use_.span,
+                        hierarchy,
                         protocol_registry,
                     );
                 }
@@ -298,7 +299,20 @@ impl TypeChecker {
                 }
             }
 
-            // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`)
+            // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`):
+            // the count must match the superclass's declared type parameters
+            // (BT-6564). A package-qualified superclass is skipped, as for `uses:`.
+            if let (Some(superclass), None) = (&class.superclass, &class.superclass_package)
+                && !class.superclass_type_args.is_empty()
+            {
+                self.check_named_type_arguments(
+                    &superclass.name,
+                    &class.superclass_type_args,
+                    superclass.span,
+                    hierarchy,
+                    protocol_registry,
+                );
+            }
             for arg in &class.superclass_type_args {
                 // BT-6330: a bare alias argument (`Box(Small) subclass: B`) is
                 // not a `Generic` node, so the walk below never resolves it;
@@ -496,17 +510,59 @@ impl TypeChecker {
         }
     }
 
-    /// [`Self::check_arity`] for a protocol looked up by name (`uses:`).
-    fn check_protocol_arity(
+    /// Warns on a type-argument count mismatch for a class or protocol named
+    /// outside an annotation (`uses: P(...)`, a superclass `C(...) subclass:`):
+    /// the wrong count on a generic one, or any arguments on one that has no
+    /// type parameters (the annotation form's wording). Variadic classes
+    /// (`Tuple`, `Block`) and unknown names are silent.
+    fn check_named_type_arguments(
         &mut self,
         name: &EcoString,
-        given: usize,
+        args: &[crate::ast::TypeAnnotation],
         span: crate::source_analysis::Span,
+        hierarchy: &ClassHierarchy,
         protocol_registry: &ProtocolRegistry,
     ) {
-        if let Some(proto) = protocol_registry.get(name) {
-            self.check_arity(name, &proto.type_params, given, span);
+        if WellKnownClass::from_str(name).is_some_and(WellKnownClass::has_variadic_type_args) {
+            return;
         }
+        let params = if let Some(class_info) = hierarchy.get_class(name) {
+            &class_info.type_params
+        } else if let Some(proto) = protocol_registry.get(name) {
+            &proto.type_params
+        } else {
+            return;
+        };
+        if params.is_empty() {
+            self.push_no_type_params_warning(name, args, span);
+        } else {
+            self.check_arity(name, params, args.len(), span);
+        }
+    }
+
+    /// Warns that `name`, which declares no type parameters, was given type
+    /// arguments. Shared by the annotation, `uses:` and superclass forms.
+    fn push_no_type_params_warning(
+        &mut self,
+        name: &str,
+        args: &[crate::ast::TypeAnnotation],
+        span: crate::source_analysis::Span,
+    ) {
+        let args_str = args
+            .iter()
+            .map(|p| p.type_name().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.diagnostics.push(
+            Diagnostic::warning(
+                format!("{name} has no type parameters but was given type arguments"),
+                span,
+            )
+            .with_category(DiagnosticCategory::Type)
+            .with_hint(format!(
+                "Remove the type arguments: use {name} instead of {name}({args_str})"
+            )),
+        );
     }
 
     /// Check the type arguments within a single type annotation.
@@ -579,25 +635,7 @@ impl TypeChecker {
                 };
 
                 if !has_type_params {
-                    let args_str = parameters
-                        .iter()
-                        .map(|p| p.type_name().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            format!(
-                                "{} has no type parameters but was given type arguments",
-                                base.name
-                            ),
-                            *span,
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(format!(
-                            "Remove the type arguments: use {0} instead of {0}({args_str})",
-                            base.name,
-                        )),
-                    );
+                    self.push_no_type_params_warning(&base.name, parameters, *span);
                 }
 
                 // Recurse into nested type annotations (e.g., `Result(Array(Integer), Error)`)
