@@ -119,6 +119,7 @@ exempt() ->
         ],
         global_state_or_blocking => [
             {'bt@stdlib@console', class_flush},
+            {'bt@stdlib@console', class_readAll},
             {'bt@stdlib@console', class_readLine},
             {'bt@stdlib@console', 'class_readLine:'},
             {'bt@stdlib@console', 'class_writeBytes:'},

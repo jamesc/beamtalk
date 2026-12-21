@@ -1108,3 +1108,54 @@ fn run_console_write_bytes_reaches_pipe_unchanged_bt_6597() {
     expected.extend_from_slice(b"|caf\xc3\xa9");
     assert_eq!(out.stdout, expected, "stdout bytes: {:?}", out.stdout);
 }
+
+/// BT-6630: `Console readAll` answers the rest of a multi-megabyte stdin as
+/// one `String`, after a `readLine` has taken the first line. The program
+/// echoes the class, the size and the text, and the test checks every byte.
+///
+/// Timing note (not a gate): on a 5 MB input `readAll` reads in about 60 ms
+/// where a `readLine` loop over the same io server takes about 340 ms.
+#[test]
+fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "ReadAllProbe",
+        "Object subclass: ReadAllProbe\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20header := Console readLine.\n\
+         \x20\x20\x20\x20rest := Console readAll.\n\
+         \x20\x20\x20\x20Console printLine: header\n\
+         \x20\x20\x20\x20Console printLine: rest class printString\n\
+         \x20\x20\x20\x20Console printLine: rest size printString\n\
+         \x20\x20\x20\x20Console print: rest\n\
+         \x20\x20\x20\x20Console printLine: Console readAll size printString\n",
+    );
+
+    // ~4 MB over 80,000 lines, with a two-byte character on every line so a
+    // chunk boundary inside a character would show.
+    let body: String = (0..80_000)
+        .map(|i| format!("{i:06} ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT café\n"))
+        .collect();
+    let input = format!(">header\n{body}");
+
+    let out = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["ReadAllProbe", "main:", "x"])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    // The second `readAll` is at end of input, so it answers "" (size 0).
+    let expected = format!(">header\nString\n{}\n{body}0\n", body.chars().count());
+    assert!(
+        out.stdout == expected.as_bytes(),
+        "stdout ({} bytes) differs from expected ({} bytes); head: {:?}",
+        out.stdout.len(),
+        expected.len(),
+        String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(200)])
+    );
+}

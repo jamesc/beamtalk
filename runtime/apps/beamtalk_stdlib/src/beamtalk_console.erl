@@ -28,6 +28,7 @@ All methods are class-side — `Console` has no instances.
 | `flush`       | Flush buffered output (no-op on the BEAM io layer)|
 | `readLine`    | Read one line from stdin; `nil` at EOF            |
 | `readLine:`   | Write a prompt to stdout, then read one line      |
+| `readAll`     | Read the rest of stdin; `""` at EOF               |
 
 ## Rendering
 
@@ -65,10 +66,11 @@ different mechanism than the shared `user` io device; that is future work.
 Both the read and write sides share one principle: **a closed or absent device
 is benign; a genuine I/O failure is surfaced.**
 
-* **Read side.** `readLine` / `readLine:` map `eof` to `nil`. A closed or
+* **Read side.** `readLine` / `readLine:` map `eof` to `nil` (`readAll` to
+  `""`, or to whatever it read before the end). A closed or
   never-opened stdin — `{error, terminated}` (the io server for a detached
   node has gone) and `{error, ebadf}` (stdin was never opened) — is treated as
-  end-of-input and also maps to `nil`. Any *other* `{error, Reason}` (a genuine
+  end-of-input and also maps to `nil` (`readAll`: ends the read). Any *other* `{error, Reason}` (a genuine
   mid-stream failure) raises `#beamtalk_error{kind = io_error}`, keeping EOF and
   a real read error distinguishable.
   * `{error, enotsup}` is **not** on the closed-stdin allowlist: ordinary
@@ -91,7 +93,7 @@ is benign; a genuine I/O failure is surfaced.**
 
 Under a detached/persistent workspace these calls reach the *node's* stdio, not
 the connected client's terminal, and `readLine` typically sees a closed stdin
-and returns `nil`. Interactive console I/O is a `beamtalk run` / packaged-script
+and returns `nil` (`readAll` returns `""`). Interactive console I/O is a `beamtalk run` / packaged-script
 story; inside the REPL prefer `Transcript`.
 
 `writeBytes:` needs a device it can switch to latin1. The REPL's capture device
@@ -100,7 +102,7 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 """.
 
 -export([print/1, printLine/1, error/1, errorLine/1, writeBytes/1]).
--export([flush/0, readLine/0, readLine/1]).
+-export([flush/0, readLine/0, readLine/1, readAll/0]).
 %% Shared with beamtalk_file (line streams).
 -export([strip_eol/1]).
 
@@ -108,6 +110,11 @@ byte above 0x7F is not written unchanged; it is a `beamtalk run` / script featur
 %% Expose pure internal helpers for EUnit testing.
 -export([closed_device/1, to_binary/1]).
 -endif.
+
+%% Characters per `io:get_chars/3` request in `readAll`. One request per
+%% megabyte instead of one per line is what makes `readAll` ~6x faster than a
+%% `readLine` loop over the same io server (BT-6630).
+-define(READ_ALL_CHUNK, 1048576).
 
 %%% ============================================================================
 %%% Public API — write side
@@ -189,6 +196,20 @@ Same return contract as `readLine`.
 readLine(Prompt) ->
     read(render(Prompt), 'readLine:').
 
+-doc """
+Read everything left on stdin as one String.
+
+Returns `""` when stdin is already at end of input (including a closed/absent
+stdin). Reads through the standard io server in large chunks
+(`io:get_chars/3`), never by taking over file descriptor 0, so a later
+`readLine` and an attached REPL still work. Same error contract as `readLine`:
+a stdin that closes mid-read ends the read, a genuine read failure raises
+`#beamtalk_error{kind = io_error}`.
+""".
+-spec readAll() -> beamtalk_string:t().
+readAll() ->
+    read_all([]).
+
 %%% ============================================================================
 %%% Internal helpers
 %%% ============================================================================
@@ -240,6 +261,34 @@ read(Prompt, Selector) ->
         %% closed/absent-stdin case, treated as end-of-input (nil).
         exit:_Reason -> nil
     end.
+
+-doc """
+Read chunks until end of input, collecting them newest-first in `Acc`, then
+join once. End of input is `eof` or a closed/absent device (the read-side
+allowlist); any other failure raises.
+""".
+-spec read_all([binary()]) -> beamtalk_string:t().
+read_all(Acc) ->
+    try io:get_chars(standard_io, "", ?READ_ALL_CHUNK) of
+        eof ->
+            joined(Acc);
+        {error, Reason} ->
+            _ = handle_io_error(Reason, readAll),
+            joined(Acc);
+        Data ->
+            read_all([to_binary(Data) | Acc])
+    catch
+        error:Reason ->
+            _ = handle_io_error(Reason, readAll),
+            joined(Acc);
+        %% A dead io server: end of input, as in read/2.
+        exit:_Reason ->
+            joined(Acc)
+    end.
+
+-spec joined([binary()]) -> beamtalk_string:t().
+joined(Acc) ->
+    to_string(iolist_to_binary(lists:reverse(Acc)), readAll).
 
 -doc """
 Write raw bytes to a device with the same error contract as `write/3`.

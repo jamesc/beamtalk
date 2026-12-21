@@ -5,14 +5,7 @@
 Value subclass: FastaInput
 
   /// Everything the process reads from stdin.
-  class readStdin -> String =>
-    pieces := #()
-    line := Console readLine
-    [line notNil] whileTrue: [
-      pieces := #("\n", line displayString) ++ pieces
-      line := Console readLine
-    ]
-    String fromIolist: pieces reversed
+  class readStdin -> String => Console readAll
 
   /// The lines of the `>THREE` section joined into one string, uppercased.
   class sequenceThree: text :: String -> String =>
