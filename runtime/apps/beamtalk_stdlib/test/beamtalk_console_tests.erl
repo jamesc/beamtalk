@@ -41,22 +41,39 @@ directly.
 mock_gl(Response) ->
     spawn(fun() -> mock_gl_loop(Response) end).
 
+%% Reads (`get_line`) answer Response. `getopts` / `setopts` and prompt writes
+%% (`put_chars`) succeed, as a real device does; every request is reported to
+%% the test process as `{mock_gl, Req}` so tests can assert on it.
 mock_gl_loop(Response) ->
+    Owner = persistent_term:get({?MODULE, owner}, undefined),
     receive
-        {io_request, From, ReplyAs, _Req} ->
-            From ! {io_reply, ReplyAs, Response},
+        {io_request, From, ReplyAs, Req} ->
+            Reply =
+                case Req of
+                    getopts -> [{encoding, unicode}];
+                    {setopts, _} -> ok;
+                    {put_chars, _, _} -> ok;
+                    {put_chars, _, _, _, _} -> ok;
+                    _ -> Response
+                end,
+            Owner =/= undefined andalso (Owner ! {mock_gl, Req}),
+            From ! {io_reply, ReplyAs, Reply},
             mock_gl_loop(Response)
     end.
 
 %% Run Fun with a mock group_leader that replies with Response to all io requests.
 with_mock_gl(Response, Fun) ->
     OldGL = group_leader(),
+    ok = beamtalk_test_boot:lock_table(),
+    _ = drain_mock_requests(),
+    persistent_term:put({?MODULE, owner}, self()),
     MockGL = mock_gl(Response),
     group_leader(MockGL, self()),
     try
         Fun()
     after
         group_leader(OldGL, self()),
+        persistent_term:erase({?MODULE, owner}),
         exit(MockGL, kill)
     end.
 
@@ -157,6 +174,168 @@ read_line_exit_from_io_server_returns_nil_test() ->
     %% A dead io server causes io:get_line to raise exit:_ — caught by read/2.
     with_dying_gl(fun() ->
         ?assertEqual(nil, beamtalk_console:readLine())
+    end).
+
+drain_mock_requests() ->
+    receive
+        {mock_gl, Req} -> [Req | drain_mock_requests()]
+    after 0 -> []
+    end.
+
+%%% ============================================================================
+%%% writeBytes/1 — the byte path
+%%% ============================================================================
+
+write_bytes_sends_latin1_put_chars_unchanged_test() ->
+    %% All 256 byte values go to the device as one latin1 put_chars request
+    %% with the device switched to latin1 around it.
+    Bytes = list_to_binary(lists:seq(0, 255)),
+    with_mock_gl(eof, fun() ->
+        ?assertEqual(nil, beamtalk_console:writeBytes(Bytes)),
+        Seen = drain_mock_requests(),
+        ?assertEqual(
+            [
+                {setopts, [{encoding, latin1}]},
+                {put_chars, latin1, Bytes},
+                {setopts, [{encoding, unicode}]}
+            ],
+            [R || R <- Seen, element(1, R) =/= get_line, R =/= getopts]
+        )
+    end).
+
+write_bytes_accepts_string_test() ->
+    with_mock_gl(eof, fun() ->
+        ?assertEqual(nil, beamtalk_console:writeBytes(str(<<"café"/utf8>>))),
+        ?assert(lists:member({put_chars, latin1, <<"café"/utf8>>}, drain_mock_requests()))
+    end).
+
+write_bytes_caller_killed_mid_write_still_restores_encoding_test() ->
+    %% A mock device that holds back its put_chars reply until released. The
+    %% caller is killed while the write is pending; the helper must still
+    %% restore the previous encoding once the device answers.
+    ok = beamtalk_test_boot:lock_table(),
+    Test = self(),
+    Dev = spawn(fun() -> held_device(Test) end),
+    Caller = spawn(fun() ->
+        group_leader(Dev, self()),
+        beamtalk_console:writeBytes(<<128, 255>>)
+    end),
+    try
+        receive
+            {held, {setopts, [{encoding, latin1}]}} -> ok
+        after 5000 -> error(encoding_never_switched)
+        end,
+        receive
+            {held, put_chars} -> ok
+        after 5000 -> error(put_chars_never_arrived)
+        end,
+        exit(Caller, kill),
+        Dev ! release,
+        receive
+            {held, {setopts, [{encoding, unicode}]}} -> ok
+        after 5000 -> error(encoding_never_restored)
+        end
+    after
+        exit(Dev, kill)
+    end.
+
+%% Answers getopts/setopts at once; reports put_chars and holds its reply.
+held_device(Test) ->
+    receive
+        {io_request, From, ReplyAs, Req} ->
+            Reply =
+                case Req of
+                    getopts ->
+                        [{encoding, unicode}];
+                    {setopts, _} ->
+                        Test ! {held, Req},
+                        ok;
+                    {put_chars, latin1, _} ->
+                        Test ! {held, put_chars},
+                        receive
+                            release -> ok
+                        end
+                end,
+            From ! {io_reply, ReplyAs, Reply},
+            held_device(Test)
+    end.
+
+write_bytes_concurrent_writes_take_turns_test() ->
+    %% Two writers at once: each request pair is switch / write / restore, never
+    %% interleaved.
+    with_mock_gl(eof, fun() ->
+        Self = self(),
+        GL = group_leader(),
+        [
+            spawn(fun() ->
+                group_leader(GL, self()),
+                beamtalk_console:writeBytes(<<128>>),
+                Self ! done
+            end)
+         || _ <- [1, 2]
+        ],
+        [
+            receive
+                done -> ok
+            after 5000 -> error(writer_timeout)
+            end
+         || _ <- [1, 2]
+        ],
+        Seen = [R || R <- drain_mock_requests(), R =/= getopts, element(1, R) =/= get_line],
+        Turn = [
+            {setopts, [{encoding, latin1}]},
+            {put_chars, latin1, <<128>>},
+            {setopts, [{encoding, unicode}]}
+        ],
+        ?assertEqual(Turn ++ Turn, Seen)
+    end).
+
+write_bytes_writers_with_different_group_leaders_take_turns_test() ->
+    %% Two forwarding group leaders (as application masters are) in front of one
+    %% device: the encoding is shared, so the writes must still take turns.
+    with_mock_gl(eof, fun() ->
+        Self = self(),
+        Device = group_leader(),
+        Forward = fun Loop() ->
+            receive
+                Msg -> Device ! Msg
+            end,
+            Loop()
+        end,
+        Forwarders = [spawn(Forward), spawn(Forward)],
+        [
+            spawn(fun() ->
+                group_leader(F, self()),
+                beamtalk_console:writeBytes(<<128>>),
+                Self ! done
+            end)
+         || F <- Forwarders
+        ],
+        [
+            receive
+                done -> ok
+            after 5000 -> error(writer_timeout)
+            end
+         || _ <- Forwarders
+        ],
+        [exit(F, kill) || F <- Forwarders],
+        Seen = [R || R <- drain_mock_requests(), R =/= getopts, element(1, R) =/= get_line],
+        Turn = [
+            {setopts, [{encoding, latin1}]},
+            {put_chars, latin1, <<128>>},
+            {setopts, [{encoding, unicode}]}
+        ],
+        ?assertEqual(Turn ++ Turn, Seen)
+    end).
+
+write_bytes_non_binary_raises_type_error_test() ->
+    ?assertBtError(type_error, beamtalk_console:writeBytes(42)),
+    ?assertBtError(type_error, beamtalk_console:writeBytes([1, 2])).
+
+write_bytes_to_dying_device_returns_nil_test() ->
+    ok = beamtalk_test_boot:lock_table(),
+    with_dying_gl(fun() ->
+        ?assertEqual(nil, beamtalk_console:writeBytes(<<128, 255>>))
     end).
 
 %%% ============================================================================
