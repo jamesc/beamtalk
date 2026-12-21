@@ -961,7 +961,7 @@ impl CoreErlangGenerator {
                     leaf::atom("error"),
                     var("D4Error"),
                     var("D4Built"),
-                    Document::Str("~{}~"),
+                    form::map_literal([]),
                 ],
             )),
             Layout::Block,

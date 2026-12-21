@@ -256,7 +256,9 @@ impl CoreErlangGenerator {
                     docvec![
                         "call ",
                         leaf::atom(self.module_name.clone()),
-                        ":'spawn'(~{}~)",
+                        ":'spawn'(",
+                        form::map_literal([]),
+                        ")",
                     ],
                 ]
             ),
@@ -306,11 +308,10 @@ impl CoreErlangGenerator {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
-                    .details(docvec![
-                        "~{'reason' => ",
+                    .details(form::map_literal([(
+                        leaf::atom("reason"),
                         leaf::var(reason_var.to_string()),
-                        "}~"
-                    ])
+                    )]))
                     .build(
                         vec![
                             ErrorBinding::plain("SpawnErr0"),
