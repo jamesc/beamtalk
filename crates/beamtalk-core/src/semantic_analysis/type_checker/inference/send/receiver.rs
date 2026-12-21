@@ -619,11 +619,10 @@ impl TypeChecker {
                 env,
                 in_abstract_method,
             )
-        } else if selector.well_known() == Some(WellKnownSelector::OnDo) {
-            // Exception handler block parameter inference.
-            // `[...] on: SomeException do: [:e | ...]` — infer `e` as `SomeException`
-            // when the first argument is a class reference.
-            self.infer_args_for_on_do(arguments, hierarchy, env, in_abstract_method)
+        } else if Self::is_exception_on_do(selector.well_known(), receiver_ty) {
+            // `[...] on: SomeException do: [:e | ...]`: `e :: SomeException`.
+            // A user class's own `on:do:` takes the generic path (BT-6554).
+            self.infer_args_for_on_do(arguments, receiver_ty, hierarchy, env, in_abstract_method)
         } else if matches!(
             selector.well_known(),
             Some(
