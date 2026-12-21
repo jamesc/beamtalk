@@ -77,7 +77,12 @@ Simple programs demonstrating language features:
 - [hello.bt](../examples/getting-started/src/hello.bt) — Simple class with a greeting method
 - [counter.bt](../examples/getting-started/src/counter.bt) — Actor with state
 - [sicp](../examples/sicp/README.md) — A Scheme interpreter that runs the code of *Structure and Interpretation of Computer Programs* unmodified, chapter 5's evaluators and compiler included
-- [mal](../examples/mal/README.md) — MAL ("Make a Lisp"), a Clojure-like Lisp, passing every step of the upstream MAL tests, MAL written in MAL included
+
+Larger programs live in [beamtalk-examples](https://github.com/jamesc/beamtalk-examples), each its own package:
+
+- [mal](https://github.com/jamesc/beamtalk-examples/tree/main/mal) — MAL ("Make a Lisp"), a Clojure-like Lisp, passing every step of the upstream MAL tests, MAL written in MAL included
+- [conduit](https://github.com/jamesc/beamtalk-examples/tree/main/conduit) — the RealWorld (Conduit) blogging API on the Beamtalk HTTP stack, passing the RealWorld API suite
+- [benchmarks-game](https://github.com/jamesc/beamtalk-examples/tree/main/benchmarks-game) — the Benchmarks Game programs, timed against the Game's Erlang programs
 
 Use the REPL to load examples:
 
