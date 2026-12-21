@@ -322,7 +322,11 @@ fn conforms_to(actual: &str, protocol: &str, registry: &ProtocolRegistry, cx: &J
 /// parameter slot also keeps accepting the narrower direction, as before: the
 /// stdlib declares loose handler slots (`on:do:` takes `Block(Object, Object)`,
 /// `to:by:do:` `Block(Number, Object)`) that idiomatic code passes narrower
-/// blocks to, and rejecting those would be a false positive.
+/// blocks to, and rejecting those would be a false positive. This is a
+/// deliberate design decision (BT-6554), not a gap: the one handler slot
+/// checked tightly is `on:do:`, by its own rule in
+/// `TypeChecker::infer_args_for_on_do` (the parameter type follows the
+/// exception class).
 fn arguments_assignable(
     class: &str,
     actual_args: &[InferredType],
