@@ -64,7 +64,7 @@ mock_gl_loop(Response) ->
 %% Run Fun with a mock group_leader that replies with Response to all io requests.
 with_mock_gl(Response, Fun) ->
     OldGL = group_leader(),
-    ok = beamtalk_fifo_lock:ensure_table(),
+    ok = beamtalk_test_boot:lock_table(),
     _ = drain_mock_requests(),
     persistent_term:put({?MODULE, owner}, self()),
     MockGL = mock_gl(Response),
@@ -213,7 +213,7 @@ write_bytes_caller_killed_mid_write_still_restores_encoding_test() ->
     %% A mock device that holds back its put_chars reply until released. The
     %% caller is killed while the write is pending; the helper must still
     %% restore the previous encoding once the device answers.
-    ok = beamtalk_fifo_lock:ensure_table(),
+    ok = beamtalk_test_boot:lock_table(),
     Test = self(),
     Dev = spawn(fun() -> held_device(Test) end),
     Caller = spawn(fun() ->
@@ -295,7 +295,7 @@ write_bytes_non_binary_raises_type_error_test() ->
     ?assertBtError(type_error, beamtalk_console:writeBytes([1, 2])).
 
 write_bytes_to_dying_device_returns_nil_test() ->
-    ok = beamtalk_fifo_lock:ensure_table(),
+    ok = beamtalk_test_boot:lock_table(),
     with_dying_gl(fun() ->
         ?assertEqual(nil, beamtalk_console:writeBytes(<<128, 255>>))
     end).

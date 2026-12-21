@@ -45,9 +45,10 @@ valid UTF-8 cannot go through it. `writeBytes:` is the byte path: it writes a
 `Binary` to stdout unchanged, whatever its bytes. It switches the device to
 latin1 for the one write (a latin1 device passes bytes through), then
 restores the previous encoding. The switch, write and restore run in a helper
-process under a node-local lock (`beamtalk_fifo_lock`), so a caller killed mid-write cannot leave the
-device in latin1 and concurrent `writeBytes:` calls take turns. Text another
-process prints to the same device during the write is still written as latin1.
+process under a node-local lock (`beamtalk_fifo_lock`), so a caller killed
+mid-write cannot leave the device in latin1 and concurrent `writeBytes:` calls
+take turns. Text another process prints to the same device during the write is
+still written as latin1.
 
 ## Invalid UTF-8 on stdin
 
