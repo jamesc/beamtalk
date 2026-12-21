@@ -1486,7 +1486,7 @@ format_alias_help_without_doc_comment_test() ->
         Result
     ).
 
--doc "A session alias is answered from the session table, ahead of any project alias of the same name (BT-6589).".
+-doc "A session alias is answered from the session table, without a project scan (BT-6589).".
 help_for_alias_prefers_session_table_test() ->
     State = beamtalk_repl_state:put_alias(
         <<"Shadowed">>,

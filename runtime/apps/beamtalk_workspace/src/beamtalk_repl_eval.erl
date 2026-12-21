@@ -315,7 +315,10 @@ files (BT-6589). A file the workspace loaded never reaches the session table,
 because aliases erase at compile time and leave no loaded module to read them
 from; the compiler's project scan (`beamtalk_compiler:project_alias_declarations/1`,
 the derivation `beamtalk build` writes into the `.app` file) is the one place
-that sees them. No project, or a scan that fails, is just `error`: `:help` then
+that sees them. The scan reads and parses every project file through the shared
+compiler server, so it is the slow path: it runs only for a name that is neither
+a session alias nor a loaded class. A session alias wins over a project alias of
+the same name. No project, or a scan that fails, is just `error`: `:help` then
 reports the name as unknown, as before.
 """.
 -spec lookup_alias(binary(), beamtalk_repl_state:state()) ->

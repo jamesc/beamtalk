@@ -24,20 +24,24 @@ use crate::respond::error_response;
 /// derivation `beamtalk build` writes into the `.app` file. `doc` is absent
 /// when the alias has none. The files are the build's own walk
 /// ([`collect_project_source_files`](beamtalk_core::file_walker::collect_project_source_files));
-/// an unreadable file contributes nothing and a file with parse errors
-/// contributes whatever parsed.
+/// an unreadable file contributes nothing, a file with parse errors
+/// contributes whatever parsed, and a project whose files cannot be listed
+/// answers no aliases.
 pub(crate) fn handle_project_alias_declarations(request: &Map) -> Term {
     let Some(root) = map_get(request, "project_root").and_then(term_to_string) else {
         return error_response(&["Missing or invalid 'project_root' field".to_string()]);
     };
     let root = camino::Utf8PathBuf::from(root);
+    // A walk failure (the directory is gone, say) degrades to no aliases, as
+    // the compile path's project alias scan does, rather than an error reply
+    // the caller would log at error level on every `:help` miss.
     let files = match beamtalk_core::file_walker::collect_project_source_files(&root) {
         Ok(files) => files,
         Err(error) => {
-            return error_response(&[format!("Cannot list the project's source files: {error}")]);
+            tracing::warn!(root = %root, %error, "project alias scan: cannot list source files");
+            Vec::new()
         }
     };
-
     let declarations =
         beamtalk_core::semantic_analysis::alias_declarations_in_files(&files, Some(&root));
 
