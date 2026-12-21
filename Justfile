@@ -970,9 +970,7 @@ bench-dispatch MODE="count" *ARGS="":
 arg-check-bench *ARGS: build-stdlib
     @escript scripts/arg-check-bench.escript {{ARGS}}
 
-# RUNS fresh nodes timing the runtime start and, with BOOT_BENCH_LOAD=dir1:dir2, a
-# package's class load. No Elixir needed. ADR 0167 stage 2 gate.
-# Cold-boot benchmark (benchmarks/boot)
+# Cold-boot benchmark (benchmarks/boot, ADR 0167 gate): RUNS fresh nodes; BOOT_BENCH_LOAD=dir1:dir2 also times a package load
 [unix]
 bench-boot RUNS="9":
     @benchmarks/boot/run.sh {{RUNS}}
