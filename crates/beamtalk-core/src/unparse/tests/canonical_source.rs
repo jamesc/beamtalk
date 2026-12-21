@@ -129,10 +129,7 @@ fn restore_failures(raw: &Module) -> Vec<String> {
 #[test]
 fn peeled_stdlib_and_examples_round_trip() {
     let root = repo_root();
-    let walker = crate::file_walker::FileWalker::new()
-        .extensions(&["bt"])
-        .skip_symlinks(false)
-        .strict_errors(false);
+    let walker = crate::source_analysis::corpus_test_support::bt_file_walker(false);
     let mut checked = 0;
     let mut failures = Vec::new();
     for dir in ["stdlib/src", "stdlib/test", "examples"] {
