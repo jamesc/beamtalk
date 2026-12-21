@@ -75,6 +75,10 @@ ADR 0158 §2's design is adopted as written: one synchronous registrar `gen_serv
 - **The registrar never calls into the module being loaded.** The loading process builds the row from `__beamtalk_meta/0` and passes it in, so an `on_load` waiting on the registrar cannot deadlock it.
 - Lock order: the workspace edit executor (ADR 0157) outside, the registrar inside it, the shadow-flag tag lock innermost. The registrar never submits a workspace edit, so it cannot wait on the executor.
 - Tables keep their existing heir, so rows outlive a registrar crash; only writes in flight fail.
+- **Boot stays quick.** Today 136 class-process inits take 24 ms of a 190 ms runtime start (`just bench-boot`, below). Three rules keep the registrar's share at or below that:
+  - The registrar only writes: the loading process builds the row and every derived term, so a registration holds the mailbox for a few ETS inserts.
+  - The create branch only adds `persistent_term` keys. Erasing or replacing a key makes every process on the node pay for it at its next garbage collection, so erases and replacements belong to the update branch (reload, edit) and never run at boot.
+  - A package registers its classes in one call, in hierarchy order (`register_batch/1`): the stdlib at runtime start and each package at load make one registrar call each, not one per class. The per-class call remains for hot reload and edits.
 
 ### 2. A class object carries its name, not a pid
 
@@ -141,7 +145,7 @@ Object subclass: PortHolder
 | Stage | Lands | Gate |
 |---|---|---|
 | 1 | §3 (`spawn`, `spawnWith:`, `TestCase` selectors in the caller); `AtomicCounter` on a runtime-owned table; the per-class owners and the allow-list for `new` / `new:` (§4), with the dev/test check, the CI sweep and the owners' counters | existing suites; **new**: every selector leaving the list is callable with the class process suspended (`sys:suspend`); a test per §4 path |
-| 2 | §1 registrar; §2 class identity; delete the per-class process, recovery, monitor, pid table, owner stamping and self-call guards; re-key pid-keyed caches | ADR 0158 §4's stage (iii) safety net: `just test-repl-protocol`, `just test-corpus`, distribution suites, hot-reload tests; the ADR 0162 class-registry model rewritten for the registrar and the constructor owners (its `define` and kill targets assume class processes), in place of an ad-hoc concurrent-writers test; full `just bench-vs-elixir`, node boot time and a large workspace load before and after (every `on_load` now waits in one mailbox) |
+| 2 | §1 registrar; §2 class identity; delete the per-class process, recovery, monitor, pid table, owner stamping and self-call guards; re-key pid-keyed caches | ADR 0158 §4's stage (iii) safety net: `just test-repl-protocol`, `just test-corpus`, distribution suites, hot-reload tests; the ADR 0162 class-registry model rewritten for the registrar and the constructor owners (its `define` and kill targets assume class processes), in place of an ad-hoc concurrent-writers test; full `just bench-vs-elixir` before and after; `just bench-boot` no more than 10% slower than main in median `start_ms`, bare and with `BOOT_BENCH_LOAD` set to Conduit and its dependencies (baseline at `ad7388a88`: 190 ms start, 279 ms for Conduit's 132 class modules; `benchmarks/boot/README.md`) |
 | 3 | If the owners' counters show no use outside the stdlib across the test suites, the examples and the packages (Catalina, Buccaneer, exdura, symphony): delete the owner path and the allow-list, run `new` / `new:` in the caller like every class method, and extend the `class-method-process-resource` lint to them | a separate owner decision with the counter data; until then stage 1's design holds |
 
 ## Review Decisions (2026-12-21)
@@ -248,7 +252,7 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 No source changes. A class-side constructor that relies on the class process owning what it creates keeps working through its class's owner. One behaviour moves: today a class-side `new` that is a plain forward to an FFI call outside the process-sensitive table runs in the caller (`plain_ffi_forward`); under the allow-list, an FFI call not on the safe list sends it to the owner, so what it creates now outlives the caller, as it would have before BT-4464. The safe list should start with every FFI call such constructors make in the stdlib and the example packages, so none of them moves. If stage 3 is accepted, such constructors get the lint warning and move their resource into an Actor.
 
 ## References
-- Related issues: BT-5940, BT-5850, BT-4464, BT-4475, BT-5275, BT-6687
+- Related issues: BT-5940, BT-6701, BT-5850, BT-4464, BT-4475, BT-5275, BT-6687
 - Related ADRs: ADR 0158 (reopened here), ADR 0031 and ADR 0070 (flat class namespace), ADR 0142, ADR 0153, ADR 0157 (workspace edit executor), ADR 0166 (guarded sends; BT-5268, the parked read-free static class send), ADR 0126 (distribution), ADR 0036 (metaclass tower)
-- Benchmarks: `benchmarks/vs-elixir/results/bench-main-ad7388a88.md`, `just bench-vs-elixir-benchee` with `BENCHEE_ROWS=16c BENCHEE_PARALLEL=1,4,8,16`
+- Benchmarks: `benchmarks/vs-elixir/results/bench-main-ad7388a88.md`, `benchmarks/boot` (`just bench-boot`; BT-6701 profiles the rest of boot), `just bench-vs-elixir-benchee` with `BENCHEE_ROWS=16c BENCHEE_PARALLEL=1,4,8,16`
 - Principles: `docs/beamtalk-principles.md` §4
