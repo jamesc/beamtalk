@@ -1,0 +1,350 @@
+# ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
+
+## Status
+Proposed (2026-12-21)
+
+Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+
+## Context
+
+### The problem
+
+The Benchmarks Game ports (`examples/benchmarks-game`, BT-6575) run 10–20x slower than the Game's Erlang programs. Profiling them with `tprof` found three dispatch costs in the hot loops (BT-6582):
+
+1. **Class-side self-sends check the shadow flags on every call.** In binary-trees, `self bottomUp: depth - 1` and `self check: x` (6.4 million calls) spend about 45% of the run in `beamtalk_class_dispatch:class_self_direct_ok/4`, `beamtalk_class_shadow_flags:shadow_free/2`, `direct_call_ok/2`, `body_route/2` and `persistent_term:get/2`. Spectral-norm and mandelbrot show the same shape.
+2. **Sends on untyped receivers go through the dynamic path.** `Tuple at:`, `List first`/`rest` and `Dictionary at:put:` on a block parameter or an `at:` result go through `beamtalk_message_dispatch:send/3` → `beamtalk_primitive:send/3` → `<class>:dispatch/3` (fasta, k-nucleotide, fannkuch-redux).
+3. **Value getters on untyped receivers.** In n-body, `o x` and `o mass` inside `bodies do: [:o | …]` cost `beamtalk_primitive:send/3`, `beamtalk_class_derived_cache:generation/0`, `persistent_term:get/2` and `atomics:get/2`: about 25% of the run.
+
+The owner's decision on BT-6582 (2026-12-21) is to pursue **guarded direct sends driven by inferred types** and to park an adaptive, profile-guided tier as research. The sketch was:
+
+```erlang
+case Receiver of #{class := 'Body'} -> 'bt@Body':x(Receiver); _ -> <generic send> end
+```
+
+This ADR settles which receivers qualify, the guard shape, the rule for ADR 0084 runtime methods that shadow a compiled selector, hot reload and redefinition, code size, item 1, and how to measure the result.
+
+### What already exists
+
+Most of the sketch is already built. ADR 0025's 2026-10-29 amendment ("types may choose code, never results"), with BT-4069, BT-4291, BT-4294, BT-4486 and BT-4595, compiles a send whose receiver has a trusted static class to a guarded direct call. `CoreErlangGenerator::typed_send_target` (`crates/beamtalk-codegen/src/core_erlang/dispatch_codegen/typed_guarded.rs`) makes the decision in one place:
+
+| Receiver's static type | Guard | Target |
+|---|---|---|
+| A `Value` or `Object` class (sealed or open, not abstract, one package, has a module) | `is_map(R)`, then `maps:get('$beamtalk_class', R, undefined)` equals the class | `Mod:dispatch(Sel, Args, R)` |
+| A built-in with one route in the routing fixture (`List`, `Tuple`, `Dictionary`, `Integer`, …) | The fixture's representation test (`is_list`, the tuple test, …) | That module's `dispatch/3` |
+| A protocol with 2–4 conformers, or a union of 2–4 members | One arm per class | Each class's `dispatch/3` |
+| Anything else (`Dynamic`, no recorded type, an actor, an `Exception`, `Object`, …) | None | The dynamic send |
+
+On a guard miss every arm falls back to a byte-identical dynamic send. The type checker already flows element types: with `ps :: List(VdPoint)`, the block parameter in `ps do: [:o | o x]`, `ps first`, and the `inject:into:` and `collect:` block parameters are all typed `VdPoint`, and `o x` compiles to the guarded `dispatch/3` call. Compiling with `BEAMTALK_CODEGEN_DIAGNOSTICS=1` prints every send that stays dynamic and why (the dynamic-site report, BT-4292).
+
+So the gaps in items 2 and 3 are not a missing mechanism. **The ports declare `bodies :: List` and `table :: List`, without an element type, so the receivers have no type and the existing mechanism never fires.** n-body has 35 dynamic sites in `nbody.bt` and `body.bt`. With `List(Body)` in six annotations, one is left: `asStringUnchecked` in `main:`, a `String` selector the routing fixture keeps dynamic.
+
+### What the sends cost, untraced
+
+The issue asked for numbers without tracing, since `tprof` inflates cheap functions. A micro-benchmark (the BT-4983 dispatch-overhead harness and a hand-written Erlang module with the same shapes; OTP 28 with the JIT, a 4-vCPU virtualised Xeon, median of 9 interleaved rounds of 10⁶ sends; [evidence](0166-guarded-sends-evidence.md#micro-benchmark)) gives:
+
+| Send | ns/op |
+|---|--:|
+| Value getter `p x`, dynamic send (today, untyped) | 85.7 |
+| ... today's typed guard (`is_map` + `maps:get`) → `dispatch/3` | 8.7 |
+| ... map-pattern guard → `dispatch/3` | 8.8 |
+| ... map-pattern guard → `Mod:x/1` (the sketch) | 8.4 |
+| ... unguarded `Mod:x/1` (floor) | 4.0 |
+| `List first`, dynamic send (today, untyped) | 24.1 |
+| ... today's typed guard (`is_list`) → `dispatch/3` | 7.6 |
+| ... `is_list` → `bt@stdlib@list:first/1` | 7.0 |
+| Class-side self-send `self double: 21`, today's guard chain | 23.6 |
+| ... one inline name match and one `persistent_term` read | 10.8 |
+| ... unguarded (floor) | 2.5 |
+| Actor sync call `c count` (harness row p7) | 1,555 |
+
+Within the 85.7 ns of an untyped Value send, `beamtalk_class_derived_cache:generation/0` alone costs about 41 ns: a `persistent_term:get/2` of the atomics reference and an `atomics:get/2`, which cost 11 ns and 18 ns each in isolation on this machine.
+
+End to end, in process (VM start-up excluded), best of 3, with the package built `--optimize`:
+
+| Program | Change | Before | After | |
+|---|---|--:|--:|--:|
+| n-body 200,000 | Annotate `List(Body)` (6 annotations; no compiler change) | 3.72 s | 1.69 s | −55% |
+| n-body 200,000 | ... then call `Mod:x/1` instead of `dispatch/3` (hand-patched `.core`) | 1.72 s | 1.71 s | −1% (noise) |
+| fasta 250,000 | Annotate `table :: List(Tuple)` | 1.11 s | 0.91 s | −18% |
+| binary-trees 16 | Class self-send guard as one inline read (hand-patched `.core`) | 0.79 s | 0.53 s | −33% |
+| binary-trees 16 | ... no guard at all (floor) | 0.79 s | 0.36 s | −54% |
+| spectral-norm 500 | Class self-send guard as one inline read | 0.69 s | 0.58 s | −15% |
+| spectral-norm 500 | ... no guard at all (floor) | 0.69 s | 0.53 s | −23% |
+
+The n-body, fasta and binary-trees variants give the same `report:` result as the unpatched build.
+
+Three things follow:
+
+- **Coverage is the lever, not the guard.** A typed send already costs 8.7 ns against 85.7 ns. Changing the guard or calling the method directly instead of `dispatch/3` moves it by less than 1 ns, and moves n-body by 1%.
+- **Item 1 is real without tracing.** The four-call chain costs 23.6 ns per class self-send against 10.8 ns for one inline read, and 33% of binary-trees.
+- **Actors gain nothing.** A guard would skip `classify_receiver` (a few ns) on a 1.5 µs `gen_server:call`.
+
+### A real program: Buccaneer
+
+`jamesc/beamtalk-buccaneer` (66 files) has 327 dynamic sites in the dynamic-site report:
+
+| Reason | Sites |
+|---|--:|
+| Receiver is an actor (`gen_server:call`) | 105 |
+| `Boolean` receiver (`ifTrue:ifFalse:` and the like with non-literal blocks; `true` and `false` are different modules) | 86 |
+| No type: unannotated parameter or return, `Dynamic`, no recorded type | 66 |
+| `Exception` family (dispatched by the exception path) | 28 |
+| Unions with an untyped member, `Object`, protocol, FFI `Dynamic` | 42 |
+
+These are static counts. The per-request profile (`benchmarks/vs-elixir/results/profile-real-workloads.md`, PR #6647) counts about 110 class-side guard calls per HTTP/1 GET (27 guarded class sends) and about 344 per h2 stream (86 sends), and only 3 and 16.5 untyped sends. A load-tested profile of Buccaneer was not run for this ADR (see [Measurement plan](#measurement-plan)). On those counts the class-side fix saves about 0.35 µs per HTTP/1 request and 1.1 µs per h2 stream, and type coverage about 0.2 µs and 1.2 µs.
+
+### History
+
+- **BT-3690** (closed 2026-12-10): "the compiled class-side self-send guard ran 0 times in the five examples". Reopen only if a program with class-side self-sends in a hot loop appears. Binary-trees, spectral-norm and mandelbrot are that program.
+- **BT-5268** (parked 2026-11-26, closed 2026-12-18): a *read-free* static class send. The gain was real (19–32 ns → 9 ns), but every design hit one of two walls: a class reference that carries a name breaks class identity (50 failing tests), and the runtime cannot regenerate a class module without the compiler, which ADR 0125 §1.5 leaves out of releases on purpose. The options were a runtime-generated front module (A), a prebuilt front module with the pid patched into its literal table (A′+), name-carrying class references (B, XL), or parking (C). The owner parked it: "the complexity isn't worth about 10 ns on class-method sends". That reasoning still holds for read-free static sends, and nothing here reopens it. Collapsing the self-send chain to one read (Decision 4) needs none of that machinery.
+
+### Constraints
+
+- **The guard is the contract** (ADR 0025 amendment §1). A static type may choose a target and never proves one. A miss runs the byte-identical dynamic send.
+- **Everything is live** (principle 1). Any class can be changed at run time, `sealed` included, so nothing can be treated as final.
+- **BEAM code cannot be patched in place.** There are no inline caches. BeamAsm is a template JIT: it does not profile, speculate or inline across modules.
+- **Releases cannot compile** (ADR 0125 §1.5).
+- **No duplicated rule** across Rust and Erlang without a conformance test (AGENTS.md).
+
+## Decision
+
+### 1. Keep the guarded-send shape and the one decision point
+
+A typed send stays what ADR 0025's amendment made it: a representation or class-tag guard around `Mod:dispatch(Sel, Args, R)`, with the dynamic send on a miss. `CoreErlangGenerator::typed_send_target` stays the one place that decides.
+
+- **Do not call the method function directly** (`Mod:x/1`) in place of `dispatch/3`. It saves under 1 ns (0.3 ns for a getter, 0.6 ns for `List first`; 1% of n-body). It would add a failure mode: once a reload removes `x`, a stale call site raises `undef` where `dispatch/3` would find the inherited method or raise `does_not_understand`. Covering that needs a `'$handle_undefined_function'/2` in every class module. That is not worth 1%.
+- **Do not change the guard to a map pattern.** `is_map` + `maps:get` and `#{'$beamtalk_class' := C}` measured the same (8.7 and 8.8 ns). The routing fixture's guards stay the source of truth.
+
+### 2. Which inferred types qualify: unchanged
+
+The rule `typed_send_target` applies today stays, and this ADR adds no new class of receiver:
+
+| Receiver type | Guarded? | Why |
+|---|---|---|
+| A trusted `Known` class (`Declared`, `Inferred`, `Substituted`, `Aliased` provenance), exact, not abstract, with a module | Yes | Today's rule |
+| A built-in with one route in the routing fixture | Yes, except the fixture's special selectors | Today's rule |
+| A union or protocol with 2–4 guardable members | Yes, one arm each | Today's rule (BT-4486, BT-4595). Past 4 arms the guard costs more than it saves |
+| `Dynamic`, no recorded type, a free type variable (`E`) | No | No guess is made. See [Alternatives](#guess-the-class-from-the-selector) |
+| An actor | No | The guard would save a few ns on a 1.5 µs `gen_server:call` |
+| A class or metaclass object held in a variable | No | Static class sends already have their own keyed guard (ADR 0142 §2) |
+| `-spec`-extracted (`Extracted`) single type | No | Untrusted provenance; unions accept it because the guard decides |
+
+A subclass instance carries its own class tag, misses the exact-class guard and takes the dynamic send, so overrides keep working without any hierarchy check.
+
+### 3. Widen coverage by surfacing where a type is missing
+
+Coverage comes from annotations that name element types. This ADR does not add new inference: a parameter declared `bodies :: List` has no body to infer from, and a declared return type is the contract its callers see.
+
+**3a. A lint for sends on the elements of a bare generic.** `beamtalk lint` reports a send whose receiver is untyped only because a parameter, return, field or local declaration names a generic class with no type arguments, such as `List` or `Dictionary`. It names the annotation to change:
+
+```
+warning[untyped-element-send]: 'mass' on an element of `bodies :: List` is a dynamic send
+  --> src/body.bt:26:31
+   |
+15 |   pulledBy: bodies :: List dt: dt :: Float -> Body =>
+   |                       ---- the element type is not declared
+...
+26 |         nvx := nvx - (dx * o mass * mag)
+   |                               ^^^^^^ dynamic send
+   = help: declare `bodies :: List(Body)` to compile sends on its elements to guarded direct calls
+```
+
+- It is a lint, not a compiler warning. `beamtalk build` stays quiet, and annotations stay optional (ADR 0025).
+- It reuses the dynamic-site report's reasons (`StaysDynamic` and the type map); it does not re-derive why a send is dynamic.
+- It runs in the shared `beamtalk-package` lint pipeline, so the CLI and MCP `lint` give the same answer. `docs/development/surface-parity.md` gets a row.
+- It reports each annotation once, with the count of sends it affects, so one bare `List` does not produce thirty findings.
+
+**3b. Annotate the Benchmarks Game ports.** `List(Body)` in n-body and `List(Tuple)` in fasta are what a Beamtalk programmer should write. The README's timing table is re-run afterwards.
+
+### 4. Class-side self-sends: one inline read (a separate small fix)
+
+A compiled class-side self-send today compiles to:
+
+```erlang
+case call 'beamtalk_class_dispatch':'class_self_direct_ok'(
+        call 'erlang':'element'(2, ClassSelf), 'BinaryTrees class', 'BinaryTrees', 'bottomUp:') of
+  <'true'> when 'true' -> call 'bt@…@binary_trees':'class_bottomUp:'(ClassSelf, Arg)
+  <_> when 'true' -> call 'beamtalk_class_dispatch':'class_self_send'(ClassSelf, 'bottomUp:', [Arg])
+end
+```
+
+`class_self_direct_ok/4` calls `shadow_free/2`, which calls `direct_call_ok/2`, which calls `body_route/2`, which reads one `persistent_term` key: four remote calls around one read. It will compile to the read itself:
+
+```erlang
+case call 'erlang':'element'(2, ClassSelf) of
+  <'BinaryTrees'> when 'true' ->
+      case call 'persistent_term':'get'('BinaryTrees class', 'false') of
+        <'true'> when 'true' -> call 'bt@…@binary_trees':'class_bottomUp:'(ClassSelf, Arg)
+        <_> when 'true' -> <today's class_self_direct_ok/4 case, unchanged>
+      end
+  <_> when 'true' -> call 'beamtalk_class_dispatch':'class_self_send'(ClassSelf, 'bottomUp:', [Arg])
+end
+```
+
+- **Same answer.** The derived key is `true` exactly when `body_route/2` answers `compiled`. When it is absent, the miss arm calls today's `class_self_direct_ok/4`, which installs the key under the tag lock, so the key's lifecycle (raise before visible, erase on reload, `removeSelector:` and row removal) is unchanged.
+- **No duplicated rule.** The derived key's name is the metaclass tag, which codegen already emits. The `TestCase` test-execution selector check stays in Erlang: for the class `TestCase` alone, codegen emits today's call unchanged instead of copying the selector list.
+- **The read's meaning is pinned by a test.** A conformance test asserts that for every class state the runtime's tests build (ready or not, shadowed or not, after a reload, after `removeSelector:`), `persistent_term:get(Tag, false) =:= true` implies `class_self_direct_ok/4` answers `true`. `beamtalk_class_shadow_flags` gains an exported `derived_key/1` (today the key is the bare metaclass tag) that the test and the module both use, so the key's name has one owner.
+- **Measured:** 23.6 → 10.8 ns per send; binary-trees −33%, spectral-norm −15%.
+- **It is independent of Decisions 1–3** and can land first.
+
+Static class sends (`Foo bar`) already read one key (BT-4442) and are not changed.
+
+### 5. Runtime methods shadowing a compiled class selector: keep the flag now, decide read-free separately
+
+Instance-side typed sends need no shadowing rule. They call `dispatch/3`, the target the dynamic path reaches, so whatever `dispatch/3` does (extensions, superclass delegation, `doesNotUnderstand:`) is preserved. The rule only matters on the class side, where an ADR 0084 runtime class-method fun can shadow a compiled `class_<sel>` export.
+
+**Decided: keep the `runtime_fun` flag (Decision 4's one read).** It is correct today and needs no new mechanism.
+
+**Open for the owner: whether to go read-free (R2 below).** The floor (no guard) would take binary-trees from 0.53 s to 0.36 s, another −32% on top of Decision 4. The options:
+
+| | What | Read per send | Cost |
+|---|---|---|---|
+| **R1** | Keep the flag, as one inline read (Decision 4) | 1 | None beyond Decision 4 |
+| **R2** | Forbid a runtime fun from shadowing a selector compiled into the class's current module. A `ClassBuilder` registration (`classMethods:`, `addClassMethod:body:`) that names such a selector raises a structured `#beamtalk_error{}`. The class self-send guard is then only the inline name match | 0 | A language change: a live edit of that kind has to go through source (ADR 0157's executor recompiles the module). Readiness (`not_ready` before `mark_ready/0`) has to be shown not to matter for an exact-class compiled self-send |
+| **R3** | Shadowing a compiled selector loads a forwarding stub (BT-5268's front module) | 0 | Rejected: needs the compiler in releases or a dependency on the BEAM literal-table format (BT-5268 A, A′+) |
+
+Since BT-6239 removed `put_class_method`, the only installer of a class-method fun is a `ClassBuilder` registration. No class in `stdlib/src` registers one; the callers are in `stdlib/test`. Whether any of them, or any package, shadows a selector of a compiled class is what R2's survey (an implementation step) has to establish.
+
+`derive/1` reads readiness and the `runtime_fun` flag only. A reload or a class-side `removeSelector:` erases the derived key and the next send re-derives `true`. So today's guard does not protect a stale call site against a reload either, and R2 changes nothing there.
+
+### 6. Hot reload and redefinition
+
+Nothing in this ADR changes them:
+
+| Event | Instance-side typed send | Class-side self-send (Decision 4) |
+|---|---|---|
+| Hot reload, same module name | `Mod:dispatch/3` is a remote call: the next send reaches the new code (export table) | Same; the derived key is erased and re-derived |
+| Method redefined | Reached through the new `dispatch/3` | Reached through the new export |
+| Method removed (`removeSelector:`, reload without it) | The new `dispatch/3` falls through to the inherited method or DNU (one reason to keep `dispatch/3` as the target) | As today |
+| Subclass overrides the selector | The subclass instance misses the exact-class guard | `element(2, ClassSelf)` is the subclass's name and misses |
+| Class moved to another module in the REPL, or removed | ADR 0025 amendment §2's accepted caveat: stale call sites reach the old module until recompiled | As today |
+| Runtime class-method fun installed | Not applicable (instance side) | The flag is raised and the derived key erased before the fun is visible, so the read misses |
+
+### 7. Interaction with ADR 0162, the derived cache and the shadow flags
+
+- **The derived cache** (`beamtalk_class_derived_cache`) is what the *dynamic* path pays for. Typed sends never read it. Decision 3 lowers how often it is read; it does not change it.
+- **The shadow flags** keep their protocol. Decision 4 moves one read inline and keeps the miss path; R2 would make the flag unnecessary for compiled self-sends; `body_route/2`'s other caller (the in-caller class send in `beamtalk_class_dispatch`) and the static call keys would keep it.
+- **ADR 0162** is the model-test ADR, not a reload ADR. Its class-registry model is where the class-side rule should be proved. Add the property: "for every interleaving of register, reload, `ClassBuilder` install, class-side `removeSelector:`, row removal and kill, when the derived key reads `true`, the walk (`class_self_dispatch_local/4`) resolves to the class's own compiled method". Under R2, add: "no reachable state has a runtime fun for a selector the class's current module exports". A failure is replayed and classified as AGENTS.md requires.
+
+### 8. Code size
+
+- **Typed sends:** n-body's `.beam` grows 7.2% (31.9 KB → 34.2 KB) and `body.beam` 1.7% for the 34 sends that became guarded: about 85 bytes per site, mostly the duplicated dynamic-send fallback. That is what the shipped mechanism already costs per typed site.
+- **Decision 4:** +2.4% (binary-trees) and +1.4% (spectral-norm), about 40 bytes per self-send. Moving the miss arm into one local function per selector would reduce it if needed.
+
+### Measurement plan
+
+Each implementation issue reports, on its PR, the same numbers before and after:
+
+1. **Micro:** `just bench-dispatch time 9` rows p1–p6, c1–c3, and a new row **x1** (a class-side self-send in an open class), added to `benchmarks/dispatch-overhead` with Decision 4.
+2. **Benchmarks Game:** `examples/benchmarks-game` `just bench` for n-body, fasta, k-nucleotide, binary-trees and spectral-norm, plus mandelbrot for Decision 4. Built `--optimize` and in-process as well, since VM start-up (0.9 s) is a large share of the smaller inputs.
+3. **Coverage:** the dynamic-site report's count per reason for the ports and for Buccaneer, before and after.
+4. **Buccaneer:** `bench/run.sh bench_profile --impl buccaneer --row get_c10|h2_get_10x10 --type call_count` (as in `profile-real-workloads.md`), and request latency from `bench/run.sh` on the same machine before and after Decision 4. This needs Buccaneer's bench client and a second VM; it was not run for this ADR.
+
+### Open questions for the maintainer
+
+1. **R1 or R2 for runtime-fun shadowing (Decision 5)?** Recommendation: land R1 now as Decision 4. Take R2 only if the survey finds no package that shadows a compiled class selector with a `ClassBuilder` fun; if it does, R2 is worth the remaining −32% on binary-trees.
+2. **How loud should the lint be (Decision 3a)?** Recommendation: on by default in `beamtalk lint` at lint severity, so `--warnings-as-errors` fails on it, and never in `beamtalk build`.
+3. **The selector guess ([Alternatives](#guess-the-class-from-the-selector)): defer or try?** Recommendation: defer. First extend the dynamic-site report to count untyped sends whose selector has one implementor in scope, on the ports and Buccaneer. That static count says whether a guess would hit often enough to pay for about 85 bytes per site.
+4. **The dynamic path's generation read** (about 41 of 86 ns of every untyped Value send): file it as its own runtime issue? Recommendation: yes, before the selector guess, since it speeds up every untyped send without touching codegen.
+5. **ADR 0162.** The issue names ADR 0162 for "hot reload and redefinition", but ADR 0162 is the model-test ADR. Decision 6 covers reload and redefinition (ADR 0025 amendment §2), and Decision 7 covers ADR 0162 as the place to prove the class-side rule. If another ADR was meant, say which.
+
+## Prior Art
+
+- **Self, Strongtalk, V8, HotSpot:** polymorphic inline caches patch the call site with the classes it has seen, and an optimising tier inlines behind class guards, deoptimising when an assumption breaks. BEAM code cannot be patched, so a call site cannot learn. That is the parked adaptive tier.
+- **Pharo (Cog, Sista):** Cog's call sites are inline caches in machine code; Sista adds speculative inlining with guards and deoptimisation. Same constraint as above.
+- **Strongtalk's type system** was deliberately never used for code generation: optional types did not choose code. Beamtalk's ADR 0025 amendment is a middle ground. Types choose a guarded target, and the guard, not the type, keeps the meaning.
+- **Erlang and Elixir:** remote calls are late-bound through the export table, which is why hot reload reaches typed call sites for free. Erlang has no dispatch to skip. Since OTP 25 the compiler uses types it proves to drop run-time checks, but it does not speculate.
+- **Gleam:** fully static: every call is direct. That is the floor rows above, and what Beamtalk cannot have while classes stay live.
+
+Adopted: guards from static facts with a generic fallback, the export table for reload. Rejected: call-site learning (cannot be built on BEAM without the parked tier).
+
+## User Impact
+
+- **Newcomer:** nothing changes unless they run `beamtalk lint`, which tells them that `List(Body)` makes the loop faster and why. Untyped code keeps working as before.
+- **Smalltalk developer:** message sends keep their meaning: overrides, `doesNotUnderstand:` and live redefinition behave the same. Only R2 changes semantics (a `ClassBuilder` class method could no longer shadow a compiled one), which is why it is left to the owner.
+- **Erlang/BEAM developer:** the generated code stays readable: a `case` on the receiver and a remote call. Typed sends remain visible in `.core` and in `observer`/`recon` as calls to `Mod:dispatch/3`.
+- **Production operator:** hot reload works as today. Programs with class-side self-sends in hot loops get faster (Buccaneer saves an estimated 0.35 µs per HTTP/1 request). No new runtime machinery, no compiler in releases.
+- **Tooling developer:** the lint is one more `beamtalk lint` rule through the shared pipeline, so the MCP `lint` and LSP see it too.
+
+## Steelman Analysis
+
+### "Do what the owner sketched: call `Mod:x/1` directly behind a map-pattern guard"
+- **BEAM veteran:** "It is the shape an Erlang programmer would write, and it is the floor: a typed send should cost what a function call costs."
+- **Language designer:** "It removes a layer (`dispatch/3`) from every typed send, which also makes stack traces shorter."
+- Answer: the measured gain is 0.3–0.6 ns and 1% on n-body, and the removed-method case would raise `undef` instead of finding the inherited method. The layer is cheap because `dispatch/3` is one jump table.
+
+### "Guess the class from the selector, so no annotation is needed" (see Alternatives)
+- **Newcomer:** "I should not have to type `List(Body)` to get a fast n-body. If only `Body` defines `mass`, the compiler can guess it."
+- **Smalltalk purist:** "This is what class hierarchy analysis in Smalltalk JITs did: types are an implementation detail."
+- Answer: the strongest of the rejected options, deferred rather than rejected. See open question 3.
+
+### "Go read-free now (R2)"
+- **Production operator:** "Another 32% on binary-trees. Shadowing a compiled class method with a builder fun is a development trick, not something production code does."
+- **Smalltalk purist (against):** "Any method can be replaced at run time; forbidding one kind of replacement is a step away from a live system."
+- That tension is why R2 is the owner's call.
+
+### Tension points
+- Newcomers and the language designer want speed without annotations (the selector guess); operators and the BEAM veteran want predictable code with no guessing. Decision 3 picks predictability now.
+- Operators want R2's speed; Smalltalk purists want every method replaceable.
+
+## Alternatives Considered
+
+### Call the method function directly instead of `dispatch/3`
+Rejected (Decision 1): under 1 ns, and an `undef` on a stale site after a method is removed.
+
+### Infer element types through bare generic annotations
+Treat `bodies :: List` as "List of whatever the callers pass" and infer across call sites. Rejected for now: that is interprocedural inference across a package and the REPL, and a declared type is the contract its callers see. A lint and an annotation get the same result for n-body without it.
+
+### Guess the class from the selector
+When an untyped receiver gets a selector that exactly one class in scope defines (`mass` → `Body`), emit that class's tag guard anyway. The guard keeps it sound: a wrong guess costs a failed match (about 1 ns) and then the dynamic send.
+
+- For: no annotation needed. n-body's `mass`, `vx`, `vy` and `vz` have one implementor each in the package.
+- Against: the implementor set is open (the REPL, other packages, stdlib selectors with many implementors, such as `x`, `size`, `at:`). Every untyped send with a unique-looking selector grows by about 85 bytes whether it hits or not. The hit rate is unknown until measured on real code.
+- Deferred, not rejected: open question 3.
+
+### Guard actor sends
+Rejected: about 1% of a 1.5 µs `gen_server:call`.
+
+### An adaptive, profile-guided tier
+Parked by the owner (BT-6582): tracing to find hot sites, recompiling them specialised, and hot-loading them. It cannot run in releases (ADR 0125) and is research-sized. Revisit if real profiles still show dispatch after this ADR.
+
+### Read-free class sends through a front module (BT-5268 A, A′+, B)
+Not reopened. R2 is the cheaper route to read-free class *self*-sends; static class sends keep their one read.
+
+## Consequences
+
+### Positive
+- The biggest measured wins need no new mechanism: annotations (n-body −55%, fasta −18%) and one inline read (binary-trees −33%, spectral-norm −15%).
+- The dispatch shape, the decision point and the reload story stay as ADR 0025's amendment made them; nothing new to reason about during a reload.
+- Programmers get told where a type would help, through the lint, instead of having to read `.core` or a profile.
+
+### Negative
+- Untyped code stays slow: a dynamic Value send is still about 86 ns. Speed depends on annotations the programmer has to write.
+- A lint is only as good as the reach of `beamtalk lint`; people who never run it see nothing.
+- Decision 4 adds about 40 bytes per class self-send and puts the derived key's name in generated code (pinned by a test).
+
+### Neutral
+- The parked adaptive tier and BT-5268's read-free static sends are unchanged.
+- `derived_cache:generation/0` takes about 41 ns of each untyped Value send. That is a runtime question for a separate issue, outside this ADR.
+
+## Implementation
+
+In order of value for risk:
+
+1. **Collapse the class self-send guard to one inline read** (S; codegen in `dispatch_codegen/self_dispatch.rs`, an exported `derived_key/1` in `beamtalk_class_shadow_flags`, the conformance test, harness row x1). No semantic change.
+2. **Annotate the Benchmarks Game ports** (S; `List(Body)`, `List(Tuple)`; re-run the README table).
+3. **The `untyped-element-send` lint** (M; `beamtalk-core` lint validators reading the type map and the dynamic-site reasons, shared pipeline, surface-parity row).
+4. **The ADR 0162 class-registry properties** for the class-side guard (M; once that model exists).
+5. **If the owner picks R2:** survey of `ClassBuilder` class methods over compiled classes, the structured error, read-free self-sends, and the R2 property (M).
+
+Separate issues, not part of this ADR's decision:
+
+- The cost of `beamtalk_class_derived_cache:generation/0` on the dynamic path (about 41 of 86 ns).
+- `String` sends the routing fixture leaves dynamic (`part:size:`, `asStringUnchecked`; in k-nucleotide, fasta and reverse-complement).
+- `Boolean` conditionals with non-literal blocks: 86 of Buccaneer's 327 dynamic sites.
+
+## References
+- Related issues: BT-6582 (this decision), BT-6575 (the Benchmarks Game ports), BT-5268 (read-free class sends, parked), BT-3690 (class self-send cost, closed), BT-6570 (super sends), BT-4069, BT-4291, BT-4292, BT-4294, BT-4486, BT-4595 (guarded typed sends), BT-4442 (static call keys), BT-3700 (derived shadow flag), BT-6239 (Erlang install API removed)
+- Related ADRs: [ADR 0025](0025-gradual-typing-and-protocols.md) (2026-10-29 amendment: the guard is the contract), [ADR 0084](0084-class-side-runtime-method-fun-dispatch.md) (runtime class-method funs), [ADR 0125](0125-otp-releases-and-upgrade-compatibility.md) (no compiler in releases), [ADR 0142](0142-class-process-owns-only-class-state.md) (static class sends), [ADR 0157](0157-one-owner-for-live-image-edits-and-request-jobs.md) (live edits), [ADR 0162](0162-model-based-and-fault-injection-tests-for-the-concurrent-cores.md) (model tests)
+- Evidence: [ADR 0166 Evidence](0166-guarded-sends-evidence.md)
+- Documentation: `benchmarks/dispatch-overhead/README.md`, `benchmarks/vs-elixir/results/profile-real-workloads.md`, `examples/benchmarks-game/README.md`

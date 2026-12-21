@@ -1,0 +1,316 @@
+# ADR 0166 Evidence: Untraced Costs of Guarded, Dynamic and Class-Side Sends
+
+This file holds the measurements behind [ADR 0166](0166-type-guided-guarded-sends.md). It is a snapshot of `main` at `9b85635` on 2026-12-21 and is not kept up to date. None of the prototype code is in the repository.
+
+## Setup
+
+- Beamtalk `0.10.0-edge+37b2e17`, OTP 28 with the JIT (`emu_flavor` `jit`), a 4-vCPU virtualised Intel Xeon, Linux 6.18. A shared cloud container: compare rows within one run, not across machines.
+- Every Beamtalk package built with `beamtalk build --optimize` (the dispatch numbers need the optimised BEAM profile, BT-6099).
+- No tracing in any timed run. Call counts come from a separate `call_count` run (`just bench-dispatch count`).
+
+## Micro-benchmark
+
+A throwaway copy of `benchmarks/dispatch-overhead` with:
+
+- two Beamtalk additions: `VdOpenMath class selfLoop:` (a loop of `self double: 21` in an open class) and harness row **x1** that calls it;
+- a hand-written Erlang module, `gd_bench` (below), that runs each send shape in a tail-recursive loop of 10⁶ iterations in a fresh process after a 20,000-iteration warm-up, 9 interleaved rounds (odd rounds forward, even rounds reversed), median, net of an empty loop of the same shape (0.76 ns).
+
+`gd_bench:run(["1000000","9"])`:
+
+| Variant | ns/op (median, net) | min..max |
+|---|--:|--:|
+| V0 Value getter `p x`, dynamic send (today, untyped) | 85.7 | 84.7..90.3 |
+| V1 Value getter, `is_map` + `maps:get` guard → `dispatch/3` (today, typed) | 8.7 | 8.6..9.1 |
+| V2 Value getter, map-pattern guard → `dispatch/3` | 8.8 | 8.6..9.3 |
+| V3 Value getter, map-pattern guard → `Mod:x/1` | 8.4 | 8.3..8.5 |
+| V4 Value getter, unguarded `Mod:x/1` (floor) | 4.0 | 3.9..4.4 |
+| L0 `List first`, dynamic send (today, untyped) | 24.1 | 23.8..28.9 |
+| L1 `List first`, `is_list` guard → `dispatch/3` (today, typed) | 7.6 | 7.6..7.7 |
+| L2 `List first`, `is_list` guard → `bt@stdlib@list:first/1` | 7.0 | 6.9..7.1 |
+| C0 class self-send, `class_self_direct_ok/4` chain (today) | 23.6 | 23.5..23.9 |
+| C1 class self-send, inline name match + one `persistent_term` read | 10.8 | 10.7..11.3 |
+| C2 class self-send, unguarded (floor) | 2.5 | 2.3..2.8 |
+
+Breaking V0 down (7 rounds):
+
+| Variant | ns/op |
+|---|--:|
+| G1 `beamtalk_primitive:send/3` called directly | 85.4 |
+| G2 `beamtalk_class_derived_cache:generation/0` alone | 41.1 |
+| G3 `erlang:get/1` of the per-class memo key alone | 1.5 |
+
+`just bench-dispatch cost` on the same machine: `persistent_term_get` 10.9 ns, `atomics_get` 18.0 ns, `function_exported` 6.7 ns, `ets_lookup` 23.9 ns. A `persistent_term:get/2` with a bare-atom key returning `true` (the derived shadow flag's shape) measured 3.3 ns in a separate loop.
+
+The compiled rows, `run.sh time 9 p1 p2 p3 p4 p5 p6 c3 x1` and `run.sh time 7 p7 c1 c2 c3`:
+
+| Row | Operation | ns/op net | reductions/op |
+|---|---|--:|--:|
+| p1 | typed sealed Value getter `p x` | 8.8 | 3.0 |
+| p2 | typed open Value getter | 9.0 | 3.0 |
+| p3 | untyped receiver getter `o x` | 91.4 | 9.0 |
+| p4 | typed `Tuple at:` | 10.7 | 3.0 |
+| p5 | untyped `Tuple at:` | 32.7 | 7.0 |
+| p6 | untyped `Dictionary at:` | 41.9 | 13.0 |
+| p7 | actor sync call `c count` | 1,554.7 | 33.3 |
+| c1 | `class sealed` on a sealed class | 15.7 | 3.0 |
+| c2 | class method on a sealed class | 19.0 | 3.0 |
+| c3 | class method on an open class | 16.2 | 3.0 |
+| x1 | class-side self-send in an open class | 24.3 | 9.0 |
+
+`run.sh count p3 x1` (calls per send):
+
+```
+p3 untyped receiver getter: o x                      x1 class-side self-send: self double: 21
+  persistent_term:get/2                                persistent_term:get/2
+  bt@dispatch_overhead@vd_point:x/1                    bt@dispatch_overhead@vd_open_math:'class_double:'/2
+  bt@dispatch_overhead@vd_point:dispatch/3             beamtalk_class_shadow_flags:shadow_free/2
+  beamtalk_primitive:send/3                            beamtalk_class_shadow_flags:direct_call_ok/2
+  beamtalk_message_dispatch:send/3                     beamtalk_class_shadow_flags:body_route/2
+  beamtalk_class_derived_cache:generation/0            beamtalk_class_dispatch:class_self_direct_ok/4
+  atomics:get/2
+```
+
+## The type checker already flows element types
+
+Compiling these into the harness package and reading the `.core`:
+
+```beamtalk
+class elemTypedDo: n :: Integer ps: ps :: List(VdPoint) -> Integer =>
+  last := 0
+  n timesRepeat: [ps do: [:o | last := o x]]
+  last
+```
+
+`o x` in `do:`, `ps first x`, and `o x` in `inject:into:` and `collect:` blocks all compile to the guarded `call 'bt@dispatch_overhead@vd_point':'dispatch'('x', [], R)`. The same methods with `ps :: List` compile `o x` to `beamtalk_message_dispatch:send`.
+
+## Benchmarks Game, end to end
+
+In process: a module boots the runtime as the dispatch harness does, resolves the class object and times `Class report: N` in a fresh process, best of 3 (VM start-up excluded). k-nucleotide was not timed.
+
+| Program | Variant | Runs (ms) | Best |
+|---|---|---|--:|
+| n-body 200,000 | base | 3753, 3722, 3731 / 3838, 3818, 3809 | 3.72 s |
+| n-body 200,000 | `List(Body)` in `nbody.bt` and `body.bt` (6 annotations) | 1712, 1690, 1696 / 1823, 1737, 1721 | 1.69 s |
+| n-body 200,000 | typed, `.core` recompiled unchanged | 1750, 1728, 1743 / 1762, 1722, 1721 | 1.72 s |
+| n-body 200,000 | typed, 27 `dispatch/3` calls patched to `Mod:sel/N` | 1745, 1714, 1724 / 1740, 1706, 1722 | 1.71 s |
+| fasta 250,000 | base | 1150, 1152, 1153 / 1158, 1113, 1121 | 1.11 s |
+| fasta 250,000 | `table :: List(Tuple)` | 968, 908, 922 / 930, 911, 920 | 0.91 s |
+| binary-trees 16 | base, `.core` recompiled unchanged | 810, 793, 792 / 822, 808, 806 | 0.79 s |
+| binary-trees 16 | class self-send guard as one inline read | 549, 536, 559 / 546, 530, 527 | 0.53 s |
+| binary-trees 16 | class self-send guard removed (floor) | 375, 362, 361 / 385, 373, 371 | 0.36 s |
+| spectral-norm 500 | base, `.core` recompiled unchanged | 718, 689, 685 / 712, 688, 691 | 0.69 s |
+| spectral-norm 500 | one inline read | 605, 582, 584 / 628, 600, 599 | 0.58 s |
+| spectral-norm 500 | guard removed (floor) | 563, 535, 534 / 552, 529, 530 | 0.53 s |
+
+The ADR's before/after pairs use the matching rows (for example 1.72 → 1.71 s for direct calls, both recompiled from `.core` with the same `erlc`).
+
+Every variant's `report:` result has the same `erlang:md5(term_to_binary(_))` as the base build: n-body at 1,000, binary-trees at 10, fasta at 1,000.
+
+The class self-send patch rewrote all 31 `class_self_direct_ok/4` calls in `binary_trees`, `spectral_norm` and `mandelbrot` with:
+
+```python
+pat = re.compile(r"call 'beamtalk_class_dispatch':'class_self_direct_ok'\(call 'erlang':'element'\(2, ClassSelf\), "
+                 r"'([A-Za-z]+) class', '([A-Za-z]+)', '([^']+)'\)")
+def one_read(m):
+    name, tag = m.group(2), m.group(1) + " class"
+    return (f"case call 'erlang':'element'(2, ClassSelf) of <'{name}'> when 'true' -> "
+            f"case call 'persistent_term':'get'('{tag}', 'false') of <'true'> when 'true' -> 'true' "
+            f"<_> when 'true' -> {m.group(0)} end <_> when 'true' -> 'false' end")
+# floor: replace the whole call with 'true'
+```
+
+This keeps today's surrounding `case … of 'true' -> direct; _ -> class_self_send` and only replaces its condition, so it measures the read without the four calls. The ADR's Decision 4 emits the same condition with the arms folded in.
+
+### Code size (`.beam` bytes)
+
+| Module | Before | After | |
+|---|--:|--:|--:|
+| `nbody` (typed) | 31,896 | 34,192 | +7.2% |
+| `body` (typed) | 25,232 | 25,672 | +1.7% |
+| `binary_trees` (one read) | 19,820 | 20,288 | +2.4% |
+| `spectral_norm` (one read) | 18,864 | 19,136 | +1.4% |
+| `binary_trees` (no guard) | 19,820 | 18,628 | −6.0% |
+
+## Dynamic sites
+
+`BEAMTALK_CODEGEN_DIAGNOSTICS=1 beamtalk build --force --optimize`.
+
+**Benchmarks Game, base:** 63 dynamic sends in the package; 35 in `nbody.bt` and `body.bt`. With `List(Body)`, the only one left there is `asStringUnchecked` in `NBody class main:`. With `List(Tuple)`, fasta's three `at:` sites in `choose:` become guarded.
+
+**Buccaneer** (`jamesc/beamtalk-buccaneer` at `f2eac73`, 66 files): 327 dynamic sends.
+
+| Reason | Sites |
+|---|--:|
+| actor receiver | 105 |
+| `Boolean` (`ifTrue:ifFalse:` 48, `ifTrue:` 17, `or:` 6, `ifFalse:` 6, `and:` 5, `not` 4) | 86 |
+| no recorded type | 38 |
+| `Dynamic` receiver or unannotated return | 21 |
+| `Exception` family | 28 |
+| `Object` (root) | 12 |
+| explicitly declared `Dynamic` | 7 |
+| unions, protocols, FFI `Dynamic`, other | 30 |
+
+The actor sends are dominated by `h2Protocol` (19), `socket` (12), `h2Store:` (10) and `h2SendBytes:socket:` (10). A load-tested profile was not run.
+
+## The prototype module
+
+```erlang
+%% Throwaway prototype for the BT-6582 ADR: hand-written guard shapes, untraced.
+-module(gd_bench).
+-export([run/1]).
+-define(PT, 'bt@dispatch_overhead@vd_point').
+-define(OM, 'bt@dispatch_overhead@vd_open_math').
+-define(BT, 'bt@dispatch_overhead@vd_bench').
+
+%% ---- Value getter: p x on a VdPoint ----
+v_dynamic(0, L, _) -> L;
+v_dynamic(N, _, P) -> v_dynamic(N - 1, beamtalk_message_dispatch:send(P, x, []), P).
+
+v_today(0, L, _) -> L;
+v_today(N, _, P) ->
+    R = case is_map(P) of
+            true ->
+                case maps:get('$beamtalk_class', P, undefined) of
+                    'VdPoint' -> ?PT:dispatch(x, [], P);
+                    _ -> beamtalk_message_dispatch:send(P, x, [])
+                end;
+            false -> beamtalk_message_dispatch:send(P, x, [])
+        end,
+    v_today(N - 1, R, P).
+
+v_pat_dispatch(0, L, _) -> L;
+v_pat_dispatch(N, _, P) ->
+    R = case P of
+            #{'$beamtalk_class' := 'VdPoint'} -> ?PT:dispatch(x, [], P);
+            _ -> beamtalk_message_dispatch:send(P, x, [])
+        end,
+    v_pat_dispatch(N - 1, R, P).
+
+v_pat_direct(0, L, _) -> L;
+v_pat_direct(N, _, P) ->
+    R = case P of
+            #{'$beamtalk_class' := 'VdPoint'} -> ?PT:x(P);
+            _ -> beamtalk_message_dispatch:send(P, x, [])
+        end,
+    v_pat_direct(N - 1, R, P).
+
+v_direct(0, L, _) -> L;
+v_direct(N, _, P) -> v_direct(N - 1, ?PT:x(P), P).
+
+%% ---- List first on [1..10] ----
+l_dynamic(0, L, _) -> L;
+l_dynamic(N, _, X) -> l_dynamic(N - 1, beamtalk_message_dispatch:send(X, first, []), X).
+
+l_today(0, L, _) -> L;
+l_today(N, _, X) ->
+    R = case is_list(X) of
+            true -> 'bt@stdlib@list':dispatch(first, [], X);
+            false -> beamtalk_message_dispatch:send(X, first, [])
+        end,
+    l_today(N - 1, R, X).
+
+l_direct(0, L, _) -> L;
+l_direct(N, _, X) ->
+    R = case is_list(X) of
+            true -> 'bt@stdlib@list':first(X);
+            false -> beamtalk_message_dispatch:send(X, first, [])
+        end,
+    l_direct(N - 1, R, X).
+
+%% ---- Class-side self-send: self double: 21 inside VdOpenMath ----
+c_today(0, L, _) -> L;
+c_today(N, _, CS) ->
+    R = case beamtalk_class_dispatch:class_self_direct_ok(element(2, CS), 'VdOpenMath class', 'VdOpenMath', 'double:') of
+            true -> ?OM:'class_double:'(CS, 21);
+            _ -> beamtalk_class_dispatch:class_self_send(CS, 'double:', [21])
+        end,
+    c_today(N - 1, R, CS).
+
+c_one_read(0, L, _) -> L;
+c_one_read(N, _, CS) ->
+    R = case element(2, CS) of
+            'VdOpenMath' ->
+                case persistent_term:get('VdOpenMath class', false) of
+                    true -> ?OM:'class_double:'(CS, 21);
+                    _ -> c_slow(CS)
+                end;
+            _ -> c_slow(CS)
+        end,
+    c_one_read(N - 1, R, CS).
+
+c_slow(CS) ->
+    case beamtalk_class_dispatch:class_self_direct_ok(element(2, CS), 'VdOpenMath class', 'VdOpenMath', 'double:') of
+        true -> ?OM:'class_double:'(CS, 21);
+        _ -> beamtalk_class_dispatch:class_self_send(CS, 'double:', [21])
+    end.
+
+c_direct(0, L, _) -> L;
+c_direct(N, _, CS) -> c_direct(N - 1, ?OM:'class_double:'(CS, 21), CS).
+
+g_prim(0, L, _) -> L;
+g_prim(N, _, P) -> g_prim(N - 1, beamtalk_primitive:send(P, x, []), P).
+g_gen(0, L, _) -> L;
+g_gen(N, _, P) -> g_gen(N - 1, beamtalk_class_derived_cache:generation(), P).
+g_pdict(0, L, _) -> L;
+g_pdict(N, _, P) -> g_pdict(N - 1, get({beamtalk_primitive, value_dispatch, 'VdPoint'}), P).
+g_isactor(0, L, _) -> L;
+g_isactor(N, _, P) -> g_isactor(N - 1, beamtalk_message_dispatch:is_actor(P), P).
+
+empty(0, L, _) -> L;
+empty(N, _, X) -> empty(N - 1, X, X).
+
+variants(P, L, CS) ->
+    [{"empty loop", fun empty/3, P},
+     {"V0 Value getter, dynamic send (today, untyped)", fun v_dynamic/3, P},
+     {"V1 Value getter, is_map+maps:get guard -> dispatch/3 (today, typed)", fun v_today/3, P},
+     {"V2 Value getter, map-pattern guard -> dispatch/3", fun v_pat_dispatch/3, P},
+     {"V3 Value getter, map-pattern guard -> Mod:x/1", fun v_pat_direct/3, P},
+     {"V4 Value getter, unguarded Mod:x/1 (floor)", fun v_direct/3, P},
+     {"L0 List first, dynamic send (today, untyped)", fun l_dynamic/3, L},
+     {"L1 List first, is_list guard -> dispatch/3 (today, typed)", fun l_today/3, L},
+     {"L2 List first, is_list guard -> list:first/1", fun l_direct/3, L},
+     {"G1 beamtalk_primitive:send/3 directly", fun g_prim/3, P},
+     {"G2 derived_cache:generation/0 alone", fun g_gen/3, P},
+     {"G3 erlang:get(tuple key) alone (in worker pdict)", fun g_pdict/3, P},
+     {"C0 class self-send, class_self_direct_ok chain (today)", fun c_today/3, CS},
+     {"C1 class self-send, inline name match + one persistent_term read", fun c_one_read/3, CS},
+     {"C2 class self-send, unguarded (floor)", fun c_direct/3, CS}].
+
+run([NStr, RoundsStr]) ->
+    N = list_to_integer(NStr), Rounds = list_to_integer(RoundsStr),
+    vd_bench:boot(),
+    VB = beamtalk_class_registry:resolve_class_object('VdBench'),
+    P = ?BT:class_point(VB),
+    L = ?BT:class_list10(VB),
+    CS = beamtalk_class_registry:resolve_class_object('VdOpenMath'),
+    Vs = variants(P, L, CS),
+    Samples = [[{Name, measure(F, X, N)} || {Name, F, X} <- order(Vs, I)] || I <- lists:seq(1, Rounds)],
+    All = lists:append(Samples),
+    Med = fun(Name) -> median([T || {Nm, T} <- All, Nm =:= Name]) end,
+    E = Med("empty loop"),
+    io:format("N=~p rounds=~p empty loop ~.2f ns/iter (subtracted)~n", [N, Rounds, E]),
+    io:format("| variant | ns/op (median, net) | min..max net |~n|---|--:|--:|~n"),
+    [begin
+         Ts = [T - E || {Nm, T} <- All, Nm =:= Name],
+         io:format("| ~s | ~.1f | ~.1f..~.1f |~n", [Name, Med(Name) - E, lists:min(Ts), lists:max(Ts)])
+     end || {Name, _, _} <- Vs, Name =/= "empty loop"],
+    ok.
+
+order(Vs, I) when I rem 2 =:= 0 -> lists:reverse(Vs);
+order(Vs, _) -> Vs.
+
+median(L) -> S = lists:sort(L), lists:nth((length(S) + 1) div 2, S).
+
+measure(F, X, N) ->
+    Parent = self(),
+    {Pid, Ref} = spawn_monitor(fun() ->
+        _ = F(20000, ok, X),
+        garbage_collect(),
+        T0 = erlang:monotonic_time(nanosecond),
+        _ = F(N, ok, X),
+        T1 = erlang:monotonic_time(nanosecond),
+        Parent ! {self(), (T1 - T0) / N}
+    end),
+    receive {Pid, T} -> receive {'DOWN', Ref, _, _, _} -> ok end, T;
+            {'DOWN', Ref, _, _, Why} -> error({died, Why}) end.
+```
