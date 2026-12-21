@@ -516,7 +516,12 @@ pub(super) fn selector_dispatches_via_self(selector: &MessageSelector) -> bool {
     // are NOT included here — `try_generate_boolean_protocol` returns
     // `Ok(None)` (falls through) when no mutation-threading is needed,
     // allowing the send to reach self-dispatch.
+    // BT-6640: a Block-intrinsic selector sent to a receiver that can never be
+    // a Block (`MessageSelector::is_ordinary_send`) is no intrinsic: it is an
+    // ordinary send, dispatched via `self` like any other. Decided once, by
+    // semantic analysis.
     if let Some(wk) = selector.well_known()
+        && !selector.is_ordinary_send()
         && matches!(
             wk,
             WellKnownSelector::Class

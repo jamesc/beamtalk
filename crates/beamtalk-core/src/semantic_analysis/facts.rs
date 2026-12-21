@@ -332,9 +332,14 @@ fn classify_dispatch(
 
     // Control flow classification
     let is_control_flow = match selector {
+        // BT-6640: an ordinary send (`MessageSelector::is_ordinary_send`) to a
+        // receiver that can never be a Block is no control flow.
         MessageSelector::Keyword(parts) => {
             let sel: String = parts.iter().map(|p| p.keyword.as_str()).collect();
-            crate::state_threading_selectors::is_state_threading_keyword_selector(sel.as_str())
+            !selector.is_ordinary_send()
+                && crate::state_threading_selectors::is_state_threading_keyword_selector(
+                    sel.as_str(),
+                )
         }
         // BT-4603: a unary loop on a parameterless literal block is the
         // keyword loop once normalised (`ast::normalize`); any other unary
@@ -392,8 +397,8 @@ pub fn expr_touches_state(expr: &Expression) -> bool {
             if (!is_cast && receiver.is_self()) || expr_touches_state(receiver) {
                 return true;
             }
-            let inline_block_arg =
-                crate::state_threading_selectors::is_state_threading_keyword_selector(
+            let inline_block_arg = !selector.is_ordinary_send()
+                && crate::state_threading_selectors::is_state_threading_keyword_selector(
                     selector.name().as_str(),
                 );
             arguments.iter().any(|arg| match arg {

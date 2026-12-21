@@ -25,6 +25,7 @@ use crate::ast::{
 };
 use crate::ast_walker::{for_each_child, later_cascade_sends, walk_expression, walk_module};
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::string_utils::edit_distance;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, MethodSide, Span};
 use ecow::EcoString;
@@ -707,12 +708,13 @@ pub(crate) fn check_value_slot_assignment(
         let is_value = hierarchy.rejects_slot_assignment(class_name);
         let method_selector = method.selector.name();
         for stmt in &method.body {
-            walk_expression(&stmt.expression, &mut |e| {
+            walk_with_self_scope(&stmt.expression, false, &mut |e, self_rebound| {
                 check_slot_assignment_at(
                     e,
                     class_name,
                     &method_selector,
                     is_value,
+                    self_rebound,
                     hierarchy,
                     diagnostics,
                 );
@@ -782,6 +784,7 @@ fn check_slot_assignment_at(
     class_name: &str,
     method_selector: &str,
     is_value: bool,
+    self_rebound: bool,
     hierarchy: &ClassHierarchy,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -790,6 +793,11 @@ fn check_slot_assignment_at(
             receiver, field, ..
         } = target.as_ref()
         && receiver.is_self()
+        // An undeclared field is `check_undeclared_self_fields`' error; this
+        // one would point at a `withX:` that does not exist (BT-6644). That
+        // check skips a block that rebinds `self`, so it only owns the write
+        // outside one.
+        && (self_rebound || !is_undeclared_self_field(class_name, &field.name, hierarchy))
     {
         report_self_slot_assignment(
             field.name.as_str(),
@@ -1294,6 +1302,146 @@ fn class_side_self_field_error(field: &str, span: Span) -> Diagnostic {
     )
     .with_hint("`self.x` reads an instance's state. Class methods have none.")
     .with_category(DiagnosticCategory::Type)
+}
+
+/// Reading or writing `self.x` where `x` is not a declared field of the class
+/// or an ancestor is a compile error (BT-6644).
+///
+/// Without it the read compiles and fails at run time with "key not found",
+/// the typical cause being `self.msgId` written for the unary send
+/// `self msgId`. Classes whose field set is not fully known here stay exempt:
+/// - a chain with a superclass whose definition the compiler cannot see;
+/// - a chain recovered from a file with parse errors;
+/// - `TestCase` subclasses (fixture fields are set in `setUp`);
+/// - `native:` classes;
+/// - a chain with a `fieldAt:put:` / `perform:` sender (it can add a field);
+/// - classes not in the hierarchy (a standalone method on a class from
+///   another file).
+///
+/// Class-side methods are
+/// `check_class_side_self_field_access`'s territory (ADR 0153).
+pub(crate) fn check_undeclared_self_fields(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (class_name, side, method) in module.methods_with_owner() {
+        if side != MethodSide::Instance || !fields_fully_known(class_name, hierarchy) {
+            continue;
+        }
+        let declared = hierarchy.all_state(class_name);
+        for stmt in &method.body {
+            report_undeclared_self_fields(
+                &stmt.expression,
+                class_name,
+                &declared,
+                hierarchy,
+                diagnostics,
+            );
+        }
+    }
+}
+
+/// Whether every field of `class_name` is declared in source this hierarchy has seen.
+fn fields_fully_known(class_name: &str, hierarchy: &ClassHierarchy) -> bool {
+    hierarchy.has_class(class_name)
+        // `TestCase` fixtures set fields in `setUp` with no declaration (the
+        // permanent exemption `check_value_slot_assignment` documents).
+        && !hierarchy.is_testcase_subclass(class_name)
+        && !hierarchy.has_cross_file_parent(class_name)
+        && !hierarchy.has_incomplete_surface_in_chain(class_name)
+        // `fieldAt:put:` / `perform:` can add a field at run time (ADR 0124 §6),
+        // so a chain with such a method has no closed field set.
+        && !hierarchy
+            .ancestors(class_name)
+            .any(|info| info.is_native || info.has_dynamic_field_writer)
+}
+
+/// The one rule for "`self.field` names no declared field", shared by
+/// [`check_undeclared_self_fields`] (which reports it) and
+/// [`check_slot_assignment_at`] (which stands down for it).
+fn is_undeclared_self_field(class_name: &str, field: &str, hierarchy: &ClassHierarchy) -> bool {
+    fields_fully_known(class_name, hierarchy)
+        && !hierarchy
+            .all_state(class_name)
+            .iter()
+            .any(|d| d.as_str() == field)
+}
+
+/// Pre-order walk like [`walk_expression`] that also tells `visit` whether the
+/// node sits inside a block with its own `self` parameter (`[:self | …]`,
+/// which rebinds `self`).
+fn walk_with_self_scope(
+    expr: &Expression,
+    self_rebound: bool,
+    visit: &mut dyn FnMut(&Expression, bool),
+) {
+    visit(expr, self_rebound);
+    let rebinds =
+        matches!(expr, Expression::Block(b) if b.parameters.iter().any(|p| p.name == "self"));
+    for_each_child(expr, &mut |child| {
+        walk_with_self_scope(child, self_rebound || rebinds, visit);
+    });
+}
+
+fn report_undeclared_self_fields(
+    expr: &Expression,
+    class_name: &str,
+    declared: &[EcoString],
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    // A block with its own `self` parameter rebinds `self` (ClassBuilder method blocks).
+    if let Expression::Block(block) = expr
+        && block.parameters.iter().any(|p| p.name == "self")
+    {
+        return;
+    }
+    if let Expression::FieldAccess {
+        receiver,
+        field,
+        span,
+    } = expr
+        && receiver.is_self()
+        && is_undeclared_self_field(class_name, &field.name, hierarchy)
+    {
+        diagnostics.push(undeclared_self_field_error(
+            &field.name,
+            class_name,
+            declared,
+            hierarchy,
+            *span,
+        ));
+    }
+    for_each_child(expr, &mut |child| {
+        report_undeclared_self_fields(child, class_name, declared, hierarchy, diagnostics);
+    });
+}
+
+fn undeclared_self_field_error(
+    field: &str,
+    class_name: &str,
+    declared: &[EcoString],
+    hierarchy: &ClassHierarchy,
+    span: Span,
+) -> Diagnostic {
+    let hint = if hierarchy.find_method(class_name, field).is_some() {
+        format!("did you mean `self {field}`? `{class_name}` has a unary method `{field}`.")
+    } else if let Some(close) = declared
+        .iter()
+        .filter(|d| edit_distance(d, field) <= 2)
+        .min_by_key(|d| edit_distance(d, field))
+    {
+        format!("did you mean `self.{close}`?")
+    } else if declared.is_empty() {
+        format!("`{class_name}` declares no fields")
+    } else {
+        let names: Vec<&str> = declared.iter().map(EcoString::as_str).collect();
+        format!("Declared fields: {}", names.join(", "))
+    };
+    Diagnostic::error(format!("unknown field `{field}` on `{class_name}`"), span)
+        .with_hint(hint)
+        .with_category(DiagnosticCategory::Type)
 }
 
 #[cfg(test)]

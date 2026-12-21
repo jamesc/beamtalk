@@ -465,6 +465,13 @@ impl CoreErlangGenerator {
             field_kinds_doc,
             ",\n      'initialize_assigns' => ",
             initialize_assigns_doc,
+            // BT-6644: whether a method on this class sends `fieldAt:put:` /
+            // `perform:` (can add a field at run time). Cross-package readers
+            // need it for the undeclared-field check.
+            ",\n      'has_dynamic_field_writer' => ",
+            Self::meta_bool(beamtalk_core::semantic_analysis::has_dynamic_field_writer(
+                &class.methods,
+            )),
             ",\n      'method_info' => ",
             method_info_doc,
             ",\n      'class_method_info' => ",

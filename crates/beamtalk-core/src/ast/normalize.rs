@@ -1113,7 +1113,10 @@ fn for_each_root(module: &Module, f: &mut dyn FnMut(PeelScope, &Expression)) {
 /// The mutable counterpart of [`for_each_root`]; the two enumerate the same
 /// roots with the same scopes, which
 /// `roots_agree_between_shared_and_mutable_walks` asserts.
-fn for_each_root_mut(module: &mut Module, f: &mut dyn FnMut(PeelScope, &mut Expression)) {
+pub(crate) fn for_each_root_mut(
+    module: &mut Module,
+    f: &mut dyn FnMut(PeelScope, &mut Expression),
+) {
     let method_body = |method: &mut MethodDefinition,
                        f: &mut dyn FnMut(PeelScope, &mut Expression)| {
         let scope = PeelScope::of_method(method);
