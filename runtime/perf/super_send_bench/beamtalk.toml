@@ -1,0 +1,9 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "super_send_bench"
+version = "0.1.0"
+description = "BT-6570 timing check: a super send costs a small multiple of a self-send"
+
+[dependencies]

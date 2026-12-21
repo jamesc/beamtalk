@@ -1,0 +1,27 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570 / BT-6596: the wall-clock half of stdlib/test/super_send_cost_test.bt.
+// A ratio of two timings is noise-sensitive, so it lives here, in
+// `just test-perf-smoke` (nightly), and not in the default BUnit suite. The
+// Bt6570Super* fixtures are copied in from stdlib/test/fixtures by
+// scripts/ci/test-perf-smoke.sh; they are not duplicated in this directory.
+//
+// Serial: the timing must not share the node with other test classes.
+
+TestCase subclass: SuperSendRatioTest
+
+  class serial -> Boolean => true
+
+  testSuperSendIsASmallMultipleOfASelfSend =>
+    s := Bt6570SuperSub new
+    n := 100000
+    // Warm both paths, then take the best of five of each, so a scheduler
+    // hiccup in one run cannot fail the test.
+    s timeSuper: n
+    s timeSelf: n
+    supers := (1 to: 5) collect: [:i | s timeSuper: n]
+    selfs := (1 to: 5) collect: [:i | s timeSelf: n]
+    ratio := supers min / (selfs min max: 1)
+    // ~3.5x today; ~21x before BT-6570.
+    self assert: ratio < 5
