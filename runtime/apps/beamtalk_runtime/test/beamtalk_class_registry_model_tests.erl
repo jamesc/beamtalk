@@ -313,7 +313,7 @@ held_object_follows_name() ->
 
 %% BT-6559: a kill of a renamed module-less class removes the class and the rename record
 %% that leads to it, so a held object that followed the rename answers `class_not_found`,
-%% until a define of the name gives it a class again (seed `1797,811643,35787531`).
+%% also after a define of the new name (seed `1797,811643,35787531`).
 held_read_after_kill_of_a_renamed_module_less_class_test_() ->
     down_case(fun() ->
         ok = define('BT0162RegD', [alpha]),
@@ -322,8 +322,9 @@ held_read_after_kill_of_a_renamed_module_less_class_test_() ->
         ?assertEqual({ok, [alpha]}, class_methods(Held)),
         ok = kill('BT0162RegE'),
         ?assertEqual(class_not_found, class_methods(Held)),
+        %% The record is gone, so a new class under E is not reached from the held D.
         ok = define('BT0162RegE', [beta, gamma]),
-        ?assertEqual({ok, false}, class_includes(Held, alpha))
+        ?assertEqual(class_not_found, class_includes(Held, alpha))
     end).
 
 %% BT-6491: a held read of a removed class answers `class_not_found`, through `held_all/3`
