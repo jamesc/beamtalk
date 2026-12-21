@@ -2235,7 +2235,8 @@ next_state_up(
                 stale := St#{N => lists:usort([Before | maps:get(N, St, [])])}
             },
             case backed(N) of
-                true -> S1#{classes := C#{N => maps:get(N, ?COMPILED)}};
+                true ->
+                    S1#{classes := C#{N => maps:get(N, ?COMPILED)}};
                 %% BT-6559: a module-less class has nothing to restart from, so the kill
                 %% removes it, and with it the records that lead to its name: a held
                 %% object that followed a rename to it reads `class_not_found`.
