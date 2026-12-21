@@ -195,7 +195,10 @@ fn is_primitive_sendable(class_name: &str) -> bool {
 /// Recursion cap for structural composition — guards against Value types with
 /// self-referential fields (`Value subclass: Tree` with a `Tree` field). At the
 /// cap, composition contributes nothing (`Sendable`), biasing toward the
-/// already-determined shallow tier rather than over-warning.
+/// already-determined shallow tier rather than over-warning. The cap counts
+/// from the root or from the latest recursive alias entered (ADR 0164 §4), and
+/// each alias is entered once per walk, so a walk's stack is at most
+/// `MAX_COMPOSE_DEPTH × (aliases reached + 1)` frames.
 const MAX_COMPOSE_DEPTH: u8 = 12;
 
 /// Derive the sendability tier of an inferred type. **The single source of
