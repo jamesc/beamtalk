@@ -180,6 +180,12 @@ rows() ->
         {"11a", alloc, "1 to: 100 do: summing / recursive sum", 5000, 'sumToDo:', none, [
             {sum_recursive, none}, {sum_reduce_range, none}
         ]},
+        {"11q", alloc, "(1 to: 100) do: summing / recursive sum", 5000, 'sumIntervalDo:', none, [
+            {sum_recursive, none}, {sum_reduce_range, none}
+        ]},
+        {"11r", alloc, "[i <= 100] whileTrue: summing / recursive sum", 5000, 'sumWhile:', none, [
+            {sum_recursive, none}, {sum_reduce_range, none}
+        ]},
         {"11b", dispatch, "a + 1, a :: Integer / a + 1", 200000, 'add:a:', int, [{add, int}]},
         {"11c", dispatch, "a + 1, a untyped / a + 1", 200000, 'addUntyped:a:', int, [{add, int}]},
         {"11d", dispatch, "a > 0 ifTrue: [1] ifFalse: [2] / if", 200000, 'ifTrueIfFalse:a:', int, [
@@ -685,6 +691,8 @@ compiles_to("10c") -> "send(L, 'add:', [7]) -> List primitive (++)";
 compiles_to("10d") -> "send(L, 'includes:', [50]) -> List primitive (lists:member)";
 compiles_to("10e") -> "is_list guard, iolist_to_binary([binary_to_list(S), binary_to_list(\"!\")])";
 compiles_to("11a") -> "letrec loop; + with is_number guard and coercion try";
+compiles_to("11q") -> "letrec loop over the Interval's integer bounds (BT-6595; was to: -> Interval, to_list, foldl closure)";
+compiles_to("11r") -> "letrec loop, sum and i threaded as loop arguments";
 compiles_to("11b") -> "erlang:'+'(A, 1)";
 compiles_to("11c") -> "is_number guard, erlang:'+'";
 compiles_to("11d") -> "send(Bool, 'ifTrue:ifFalse:', [fun, fun]) -> True:dispatch/3";
