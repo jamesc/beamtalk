@@ -33,17 +33,18 @@
 //! earlier-turn alias, its existing `hierarchy.has_class`/
 //! `protocol_registry.has_protocol` check already catches the collision.
 //!
-//! **Cycle detection + topological sort** (ADR 0108 "No recursion"):
+//! **Recursive aliases** (ADR 0164 §2, §3):
 //! [`register_module`](AliasRegistry::register_module),
 //! [`add_pre_loaded`](AliasRegistry::add_pre_loaded), and
-//! [`redefine_alias`](AliasRegistry::redefine_alias) all run a single DFS
-//! ([`find_cycles`]) over the alias dependency graph — edges are RHS
-//! references to other registered alias names — that detects reference
-//! cycles (including self-reference) and produces a topological resolution
-//! order as its post-order, in one walk. A batch-time cycle (via
-//! `register_module` or `add_pre_loaded`) is a non-fatal diagnostic (the
-//! alias still registers); a live redefinition that would introduce a cycle
-//! is rejected outright, leaving the alias table unchanged.
+//! [`redefine_alias`](AliasRegistry::redefine_alias) all compute the
+//! strongly connected components of the alias reference graph — edges are
+//! RHS references to other registered alias names — and run the §3 checks
+//! (guardedness, regularity, restricted operators) on every recursive one
+//! ([`AliasGraph`]). Until ADR 0164 phase 4b, a recursive alias the checks
+//! accept is still rejected. A batch-time rejection (via `register_module`
+//! or `add_pre_loaded`) is a non-fatal diagnostic (the alias still
+//! registers); a live redefinition that would introduce one is rejected
+//! outright, leaving the alias table unchanged.
 //!
 //! **References:**
 //! - `docs/ADR/0108-named-union-type-aliases.md` — Semantics (Namespace,
@@ -59,6 +60,9 @@ use ecow::EcoString;
 
 use crate::ast::{Identifier, Module, TypeAliasDefinition, TypeAnnotation};
 use crate::ast_walker::for_each_type_child;
+use crate::semantic_analysis::alias_graph::AliasGraph;
+#[cfg(doc)]
+use crate::semantic_analysis::alias_graph::ComponentReport;
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::class_hierarchy::DeclaredType;
 use crate::semantic_analysis::namespace_collision::{
@@ -205,22 +209,23 @@ impl AliasInfo {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AliasRegistry {
     aliases: HashMap<EcoString, Arc<AliasInfo>>,
-    /// Canonicalised cycle chains (see [`canonical_cycle_key`]) already
-    /// reported by [`register_module`](Self::register_module) — that method
+    /// Keys (see [`ComponentReport::key`]) of the recursive components
+    /// already reported by [`register_module`](Self::register_module) and
+    /// [`add_pre_loaded`](Self::add_pre_loaded) — those methods
     /// re-scans the *whole* accumulated `aliases` map on every
     /// call (see its doc), so a package-wide caller seeding this registry
     /// across several `register_module` calls (one per file) would
-    /// otherwise see the same still-unresolved cycle re-reported on every
+    /// otherwise see the same still-rejected component re-reported on every
     /// subsequent call. Never *consulted* by
     /// [`redefine_alias`](Self::redefine_alias) — a live redefinition's
     /// diagnostics are always a fresh, one-off judgement of that single
     /// trial, never deduplicated against history — but a *successful*
     /// redefinition clears this set entirely: it just proved (by committing)
-    /// that the new table is cycle-free, so any key left over from before
-    /// describes a cycle that no longer exists and must not silently
-    /// suppress a later `register_module` call that reintroduces the same
-    /// cycle from scratch.
-    reported_cycles: std::collections::HashSet<Vec<EcoString>>,
+    /// that the new table has no rejected recursive alias, so any key left
+    /// over from before describes a problem that no longer exists and must
+    /// not silently suppress a later `register_module` call that
+    /// reintroduces it from scratch.
+    reported_components: std::collections::HashSet<Vec<EcoString>>,
 }
 
 impl AliasRegistry {
@@ -229,7 +234,7 @@ impl AliasRegistry {
     pub fn new() -> Self {
         Self {
             aliases: HashMap::new(),
-            reported_cycles: std::collections::HashSet::new(),
+            reported_components: std::collections::HashSet::new(),
         }
     }
 
@@ -331,51 +336,38 @@ impl AliasRegistry {
             );
         }
 
-        // ADR 0108 "No recursion": cycle detection + topological
-        // sort. The walk is rooted at this module's own aliases (see the
-        // BT-4791 note at the call below) but follows references through the
-        // whole accumulated `self.aliases`, so a cycle spanning names
-        // declared in different `register_module` calls is still caught.
-        // Non-fatal, mirroring the
-        // unbound-type-variable check above: a cyclic alias still registers
-        // (its `TypeAnnotation` is stored either way), relying on
-        // `resolve_type_annotation`'s existing defensive `expanding` guard
-        // to keep *expansion* safe if something resolves through it
-        // anyway — rejecting cyclic aliases outright would just cascade into
-        // spurious "unknown type" diagnostics at every reference site instead
-        // of the one precise cycle diagnostic here.
+        // ADR 0164 §3: the strongly connected components of the alias
+        // reference graph, and the declaration checks on every recursive one.
+        // The walk is rooted at this module's own aliases but follows
+        // references through the whole accumulated `self.aliases`, so a
+        // component spanning names declared in different `register_module`
+        // calls is still found. Only the components reachable from this
+        // module's own aliases can be new here: `add_pre_loaded` already
+        // reported every one among the aliases seeded before it. The walk
+        // records each alias it reaches, so the file depends on that
+        // reference closure and on no other alias (BT-4791, ADR 0164 §7).
         //
-        // Deduplicated against `self.reported_cycles` (see its doc): a cycle
-        // that doesn't change between two `register_module` calls on the
-        // same registry is reported only once, not once per call.
-        //
-        // The topological order (second element) has no consumer here — see
-        // `find_cycles`'s doc for why: it exists to satisfy ADR 0108's
-        // explicit "the same DFS ... produces this topological order for
-        // free" acceptance criterion (proof that the walk *is* a valid
-        // topological sort, pinned by
-        // `find_cycles_post_order_is_a_valid_topological_order`), not
-        // because anything downstream needs a precomputed resolution
-        // order — `resolve_type_annotation` in `type_resolver.rs` resolves
-        // aliases eagerly and lazily (pulled on reference, not pushed in
-        // dependency order), with its own memo cache making a precomputed
-        // order redundant for that purpose.
-        // Only the cycles reachable from this module's own aliases can be new
-        // here: `add_pre_loaded` already reported every cycle among the
-        // aliases seeded before it, and a cycle through a later call's
-        // aliases passes through one of its roots. The walk records each
-        // alias it reaches, so the file depends on those aliases and no others
-        // (BT-4791).
+        // Non-fatal: a rejected alias still registers (its `TypeAnnotation`
+        // is stored either way), relying on `resolve_type_annotation`'s
+        // `expanding` guard to keep expansion safe if something resolves
+        // through it — rejecting it outright would cascade into spurious
+        // "unknown type" diagnostics at every reference site instead of the
+        // one precise diagnostic here. Deduplicated against
+        // `self.reported_components` (see its doc).
         let roots: Vec<EcoString> = module
             .type_aliases
             .iter()
             .map(|a| a.name.name.clone())
             .filter(|name| self.aliases.contains_key(name))
             .collect();
-        let (cycles, _resolution_order) = find_cycles_from(&self.aliases, roots, true);
-        for (cycle, cycle_span) in cycles {
-            if self.reported_cycles.insert(canonical_cycle_key(&cycle)) {
-                diagnostics.push(cycle_diagnostic(&cycle, cycle_span));
+        let graph = AliasGraph::build(&self.aliases, Some(roots), true);
+        for report in graph.check(&self.aliases) {
+            let report_diagnostics = report.diagnostics(&self.aliases);
+            if self
+                .reported_components
+                .insert(report.key(&report_diagnostics))
+            {
+                diagnostics.extend(report_diagnostics);
             }
         }
 
@@ -435,14 +427,15 @@ impl AliasRegistry {
             },
             &mut diagnostics,
         );
-        // Always a fresh judgement of this one trial — never deduplicated
-        // against `self.reported_cycles` (see its doc): a live redefinition
-        // must be re-flagged every time it (re)introduces a cycle, even if
-        // that exact cycle was already reported once during batch
-        // registration.
-        let (cycles, _resolution_order) = find_cycles(&candidate);
-        for (cycle, cycle_span) in cycles {
-            diagnostics.push(cycle_diagnostic(&cycle, cycle_span));
+        // Always a fresh judgement of this one trial, over the whole
+        // package graph — never deduplicated against
+        // `self.reported_components` (see its doc): a live redefinition must
+        // be re-flagged every time it (re)introduces a rejected recursive
+        // alias, even if that exact one was already reported once during
+        // batch registration.
+        let graph = AliasGraph::build(&candidate, None, false);
+        for report in graph.check(&candidate) {
+            diagnostics.extend(report.diagnostics(&candidate));
         }
 
         // All-or-nothing: any declaration-time error (namespace collision,
@@ -454,16 +447,15 @@ impl AliasRegistry {
             .any(|d| d.severity == crate::source_analysis::Severity::Error)
         {
             self.aliases = candidate;
-            // A successful commit means `find_cycles(&candidate)` just
-            // returned zero cycles above — i.e. the new table is cycle-free
-            // by construction. `self.reported_cycles` may still hold keys
-            // for cycles that existed in the *old* table (this redefinition
-            // could be exactly what broke one); none of them describe the
-            // committed state any more, so clearing here keeps
-            // `register_module`'s cross-call dedup (see `reported_cycles`'s
-            // doc) from staying stale and silently swallowing a genuinely
-            // new occurrence of the same cycle in a later call.
-            self.reported_cycles.clear();
+            // A successful commit means the check above rejected nothing —
+            // the new table has no rejected recursive alias.
+            // `self.reported_components` may still hold keys for components
+            // of the *old* table (this redefinition could be exactly what
+            // broke one); none of them describe the committed state any
+            // more, so clearing here keeps `register_module`'s cross-call
+            // dedup from staying stale and silently swallowing a genuinely
+            // new occurrence of the same problem in a later call.
+            self.reported_components.clear();
         }
 
         diagnostics
@@ -496,7 +488,7 @@ impl AliasRegistry {
         }
         Self {
             aliases,
-            reported_cycles: std::collections::HashSet::new(),
+            reported_components: std::collections::HashSet::new(),
         }
     }
 
@@ -673,12 +665,12 @@ impl AliasRegistry {
     /// all — mirrors [`crate::semantic_analysis::class_hierarchy::ClassHierarchy::add_from_beam_meta`]'s
     /// unconditional accept in that context).
     ///
-    /// **Cross-batch cycle detection** (ADR 0108 "No recursion"):
+    /// **Cross-batch recursive-alias checks** (ADR 0164 §3, §7):
     /// like [`Self::register_module`], this method finishes by
-    /// running [`find_cycles`] over the *whole* accumulated `self.aliases`
-    /// map (module-local declarations already registered, plus every
-    /// pre-loaded batch seeded so far, including this one) and reporting any
-    /// cycle found, deduplicated against [`Self::reported_cycles`] the same
+    /// running the component analysis ([`AliasGraph`]) over the *whole*
+    /// accumulated `self.aliases` map (module-local declarations already
+    /// registered, plus every pre-loaded batch seeded so far, including this
+    /// one) and reporting every rejected recursive component, deduplicated against [`Self::reported_components`] the same
     /// way `register_module` is. Without this, a cycle spanning aliases from
     /// two separately-compiled files — each half only visible to the other
     /// via `pre_loaded_aliases` — could go entirely unreported: relying on a
@@ -821,15 +813,16 @@ impl AliasRegistry {
             self.aliases.entry(info.name.clone()).or_insert(info);
         }
 
-        // ADR 0108 "No recursion": cycle detection over
-        // the whole accumulated `self.aliases` map, mirroring
-        // `register_module`'s own `find_cycles` call (see its doc) — see
+        // ADR 0164 §3: the component analysis over the whole accumulated
+        // `self.aliases` map, mirroring `register_module`'s (see its doc),
+        // so a hand-edited or stale metadata file cannot bring in an
+        // unguarded cycle (§7) — see
         // this method's doc for why `add_pre_loaded` cannot simply rely on a
         // later `register_module` call to do this instead. Deduplicated
-        // against `self.reported_cycles`, the same set `register_module`
-        // shares, so a cycle already reported here is not reported again if
-        // a subsequent `register_module` (or `add_pre_loaded`) call re-scans
-        // the same still-unresolved cycle.
+        // against `self.reported_components`, the same set `register_module`
+        // shares, so a component already reported here is not reported again
+        // if a subsequent `register_module` (or `add_pre_loaded`) call
+        // re-scans it unchanged.
         // Collisions, duplicates and the cycle check below cover every
         // pre-loaded alias and report against the current file. A file
         // therefore depends on the package's alias *problems*, not on each
@@ -837,14 +830,20 @@ impl AliasRegistry {
         crate::semantic_analysis::consulted::record_scan(
             crate::semantic_analysis::consulted::ScanKind::AliasSeeding,
         );
-        let (cycles, _resolution_order) = find_cycles(&self.aliases);
-        for (cycle, cycle_span) in cycles {
-            if self.reported_cycles.insert(canonical_cycle_key(&cycle)) {
-                diagnostics.push(SeededDiagnostic {
-                    diagnostic: cycle_diagnostic(&cycle, cycle_span),
-                    file: None,
-                    alias: None,
-                });
+        let graph = AliasGraph::build(&self.aliases, None, false);
+        for report in graph.check(&self.aliases) {
+            let report_diagnostics = report.diagnostics(&self.aliases);
+            if self
+                .reported_components
+                .insert(report.key(&report_diagnostics))
+            {
+                diagnostics.extend(report_diagnostics.into_iter().map(|diagnostic| {
+                    SeededDiagnostic {
+                        diagnostic,
+                        file: None,
+                        alias: None,
+                    }
+                }));
             }
         }
 
@@ -974,6 +973,17 @@ impl AliasRegistry {
     pub fn has_alias(&self, name: &str) -> bool {
         crate::semantic_analysis::consulted::record_name(name);
         self.aliases.contains_key(name)
+    }
+
+    /// Whether `name` is a recursive alias: it is in a component of the
+    /// alias reference graph with a cycle, a self-reference included (ADR
+    /// 0164 §2). Deciding it reads the alias's whole reference closure, and
+    /// every name in that closure is recorded as consulted (ADR 0164 §7): an
+    /// edit in another file that makes the alias recursive, or stops it
+    /// being, changes every file that asked.
+    #[must_use]
+    pub fn is_recursive(&self, name: &str) -> bool {
+        AliasGraph::build(&self.aliases, Some(vec![EcoString::from(name)]), true).is_recursive(name)
     }
 
     /// Whether the registry holds no alias at all.
@@ -1291,251 +1301,6 @@ fn alias_clash_report<'a>(
             info.name
         ),
     )
-}
-
-/// DFS visitation state for [`find_cycles`] — standard white/grey/black
-/// cycle detection, collapsed to two states since a `Done` (black) node
-/// never needs revisiting or distinguishing from "never seen" once its
-/// subtree is fully explored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VisitState {
-    /// On the current DFS path — an edge back to a `Visiting` node is a
-    /// cycle.
-    Visiting,
-    /// Fully explored; safe to skip without re-walking its subtree.
-    Done,
-}
-
-/// Walks the alias dependency graph — edges are RHS references to *other
-/// registered alias names* (nominal class names are not edges; see
-/// [`collect_alias_references`]) — detecting reference cycles and producing
-/// a topological resolution order as the DFS post-order, in one walk (ADR
-/// 0108 "No recursion": "the same DFS the cycle check already needs …
-/// produces this topological order for free as a side effect via its
-/// post-order").
-///
-/// Operates package-wide over whatever `aliases` map it is given — the
-/// caller decides scope (the whole registry for [`AliasRegistry::
-/// register_module`], or a trial candidate map for [`AliasRegistry::
-/// redefine_alias`]) — so a cycle spanning aliases declared across separate
-/// `register_module` calls (e.g. one call per file in a package) is still
-/// caught, and a legal forward reference across those same calls (`type B =
-/// A | #z` registered before `type A = #x | #y`) is never mistaken for one:
-/// this only walks *declared* references, it never tries to eagerly resolve
-/// them the way a naïve single sequential pass would.
-///
-/// Iteration starts from names in sorted order, and `path`/`order` are
-/// plain `Vec`s rather than a `HashSet`, so the result — which cycle is
-/// found first, and the exact post-order — is deterministic across runs
-/// regardless of `HashMap` iteration order.
-///
-/// Returns each detected cycle as a raw `(chain, span)` pair — `chain`'s
-/// first and last elements are equal (see [`visit_alias`]), and `span` is
-/// where the diagnostic should point — rather than a pre-built
-/// [`Diagnostic`], so callers can dedupe or otherwise post-process before
-/// formatting (see [`AliasRegistry::register_module`]'s use of
-/// [`canonical_cycle_key`]). Use [`cycle_diagnostic`] to format one.
-fn find_cycles(
-    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
-) -> (Vec<(Vec<EcoString>, Span)>, Vec<EcoString>) {
-    find_cycles_from(aliases, aliases.keys().cloned().collect(), false)
-}
-
-/// [`find_cycles`] restricted to the aliases reachable from `roots` (sorted
-/// before the walk, so the result stays deterministic). Every alias the walk
-/// visits, and every name it checks against the alias table, is recorded as a
-/// consulted dependency: an incremental build keys the calling file on exactly
-/// the aliases it can reach (BT-4791).
-fn find_cycles_from(
-    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
-    mut roots: Vec<EcoString>,
-    record: bool,
-) -> (Vec<(Vec<EcoString>, Span)>, Vec<EcoString>) {
-    let mut state: HashMap<EcoString, VisitState> = HashMap::new();
-    let mut path: Vec<EcoString> = Vec::new();
-    let mut order: Vec<EcoString> = Vec::new();
-    let mut cycles: Vec<(Vec<EcoString>, Span)> = Vec::new();
-
-    roots.sort();
-
-    for name in roots {
-        if !state.contains_key(&name) {
-            visit_alias(
-                &name,
-                aliases,
-                &mut state,
-                &mut path,
-                &mut order,
-                &mut cycles,
-                record,
-            );
-        }
-    }
-    (cycles, order)
-}
-
-/// The recursive DFS step behind [`find_cycles`]. See that function's doc
-/// for the overall algorithm and its guarantees.
-fn visit_alias(
-    name: &EcoString,
-    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
-    state: &mut HashMap<EcoString, VisitState>,
-    path: &mut Vec<EcoString>,
-    order: &mut Vec<EcoString>,
-    cycles: &mut Vec<(Vec<EcoString>, Span)>,
-    record: bool,
-) {
-    if record {
-        crate::semantic_analysis::consulted::record_name(name);
-    }
-    state.insert(name.clone(), VisitState::Visiting);
-    path.push(name.clone());
-
-    if let Some(info) = aliases.get(name) {
-        let mut deps = Vec::new();
-        collect_alias_references(&info.annotation, aliases, &mut deps, record);
-        // Dedupe: a name referenced more than once in one RHS (`type A = A
-        // | A`, or `type A = B | B` where `B` closes a cycle back to `A`) is
-        // one graph edge, not two — `collect_alias_references` does not
-        // dedupe (it is a straightforward structural walk), so a name
-        // repeated in the RHS would otherwise be visited/checked twice here,
-        // and a repeated *back-edge* would report the same cycle twice.
-        let mut seen_deps: std::collections::HashSet<EcoString> = std::collections::HashSet::new();
-        deps.retain(|dep| seen_deps.insert(dep.clone()));
-        for dep in deps {
-            match state.get(&dep) {
-                None => visit_alias(&dep, aliases, state, path, order, cycles, record),
-                Some(VisitState::Visiting) => {
-                    // Back-edge to an ancestor still on the current path —
-                    // a cycle. The chain from that ancestor's first
-                    // occurrence through to here (plus repeating the
-                    // ancestor once more) is exactly the `A → B → A` shape
-                    // ADR 0108's Error examples specify. `position` is
-                    // guaranteed to find `dep` (a `Visiting` node is always
-                    // still on `path` — it was pushed when marked `Visiting`
-                    // and is only popped after being marked `Done`) but
-                    // falls back to the start of the path rather than
-                    // panicking if that invariant is ever violated by a
-                    // future refactor.
-                    let start_idx = path.iter().position(|n| *n == dep).unwrap_or(0);
-                    let mut cycle: Vec<EcoString> = path[start_idx..].to_vec();
-                    cycle.push(dep.clone());
-                    let span = aliases.get(&cycle[0]).map_or(Span::new(0, 0), |i| i.span);
-                    cycles.push((cycle, span));
-                }
-                // Already fully explored (possibly via a different path) —
-                // no cycle through this edge, and no need to re-walk it.
-                Some(VisitState::Done) => {}
-            }
-        }
-    }
-
-    state.insert(name.clone(), VisitState::Done);
-    path.pop();
-    order.push(name.clone());
-}
-
-/// The canonical keys (see [`canonical_cycle_key`]) of every alias cycle in
-/// `aliases`, sorted. The incremental build digests these: alias seeding
-/// reports them in every file, so a file depends on the package's cycles
-/// (BT-4791).
-#[must_use]
-pub fn alias_cycle_keys(aliases: &[AliasInfo]) -> Vec<Vec<EcoString>> {
-    let map: HashMap<EcoString, Arc<AliasInfo>> = aliases
-        .iter()
-        .map(|a| (a.name.clone(), Arc::new(a.clone())))
-        .collect();
-    let mut keys: Vec<_> = find_cycles(&map)
-        .0
-        .iter()
-        .map(|(cycle, _)| canonical_cycle_key(cycle))
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys
-}
-
-/// Canonicalises a cycle chain (as returned by [`find_cycles`], first and
-/// last elements equal) to a rotation-independent key: the chain's "core"
-/// (its members without the repeated closing name), rotated to start at its
-/// lexicographically smallest member. The same directed cycle discovered
-/// from two different entry points (e.g. `register_module` seeing `Ab`
-/// before `Bc` in one call, then `Bc` before `Ab` in another) canonicalises
-/// to the same key, which is what makes deduplication in
-/// [`AliasRegistry::reported_cycles`](AliasRegistry) sound.
-fn canonical_cycle_key(cycle: &[EcoString]) -> Vec<EcoString> {
-    let core = &cycle[..cycle.len().saturating_sub(1)];
-    let min_idx = core
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, name)| name.as_str())
-        .map_or(0, |(idx, _)| idx);
-    core[min_idx..]
-        .iter()
-        .chain(core[..min_idx].iter())
-        .cloned()
-        .collect()
-}
-
-/// Collects the names, among `ann`'s referenced identifiers, that are
-/// registered alias names in `aliases` — i.e. the dependency-graph edges
-/// out of the alias whose RHS is `ann`. A `Simple`/`Generic` name that is
-/// *not* in `aliases` is an ordinary nominal class reference, not a graph
-/// edge — existence of that class is checked elsewhere, not here.
-fn collect_alias_references(
-    ann: &TypeAnnotation,
-    aliases: &HashMap<EcoString, Arc<AliasInfo>>,
-    out: &mut Vec<EcoString>,
-    record: bool,
-) {
-    match ann {
-        TypeAnnotation::Simple(type_id) => {
-            // Whether a name is an alias decides the graph edge, so a name
-            // that is not (yet) an alias is still a dependency.
-            if record {
-                crate::semantic_analysis::consulted::record_name(&type_id.name);
-            }
-            if aliases.contains_key(&type_id.name) {
-                out.push(type_id.name.clone());
-            }
-        }
-        TypeAnnotation::Generic { base, .. } => {
-            if record {
-                crate::semantic_analysis::consulted::record_name(&base.name);
-            }
-            if aliases.contains_key(&base.name) {
-                out.push(base.name.clone());
-            }
-            for_each_type_child(ann, &mut |child| {
-                collect_alias_references(child, aliases, out, record);
-            });
-        }
-        // Every other form only nests further annotations (or has none).
-        _ => for_each_type_child(ann, &mut |child| {
-            collect_alias_references(child, aliases, out, record);
-        }),
-    }
-}
-
-/// Builds the "type alias cycle: `A` → `B` → `A`" diagnostic ADR 0108's
-/// Error examples specify, given the full cycle chain (first and last
-/// elements equal — see [`visit_alias`]).
-fn cycle_diagnostic(cycle: &[EcoString], span: Span) -> Diagnostic {
-    let chain = cycle
-        .iter()
-        .map(|n| format!("`{n}`"))
-        .collect::<Vec<_>>()
-        .join(" \u{2192} "); // "→"
-    let mut message = format!("type alias cycle: {chain}");
-    if cycle.len() == 2 && cycle[0] == cycle[1] {
-        message.push_str(" (self-reference)");
-    }
-    Diagnostic::error(message, span)
-        .with_hint(
-            "Break the cycle by removing or redirecting one of the alias references — \
-             recursive aliases are not supported (ADR 0108)",
-        )
-        .with_category(DiagnosticCategory::Type)
 }
 
 #[cfg(test)]
@@ -1900,8 +1665,13 @@ mod tests {
 
         assert_eq!(diags.len(), 1, "expected one cycle diagnostic: {diags:?}");
         assert!(diags[0].message.contains("type alias cycle"));
-        assert!(diags[0].message.contains("Loop"));
-        assert!(diags[0].message.contains("self-reference"));
+        // ADR 0164 § Error examples: the path, then what is missing.
+        assert!(
+            diags[0]
+                .message
+                .contains("`Loop` \u{2192} `Loop` is not guarded by a type constructor"),
+            "{diags:?}"
+        );
         // Non-fatal: the alias still registers (see `register_module` doc) so
         // a slipped-through reference to it does not become a spurious
         // "unknown type" error on top of the cycle diagnostic.
@@ -2013,14 +1783,12 @@ mod tests {
     }
 
     #[test]
-    fn find_cycles_post_order_is_a_valid_topological_order() {
-        // ADR 0108 "No recursion": "the same DFS the cycle check already
-        // needs ... produces this topological order for free as a side
-        // effect via its post-order" — asserted directly against the raw
-        // algorithm here, not just indirectly via `register_module`'s
-        // pass/fail outcome. type Pa = Integer, type Qb = Pa, type Rc = Qb:
-        // `Pa` (no dependencies) must resolve before `Qb`, which must
-        // resolve before `Rc`.
+    fn components_come_dependencies_first() {
+        // ADR 0164 §3: the component walk hands components over dependencies
+        // first, which the §3 checks rely on (a component reads the parameter
+        // summaries of the ones it refers to). type Pa = Integer, type Qb =
+        // Pa, type Rc = Qb: `Pa` must come before `Qb`, which must come
+        // before `Rc`.
         let mut aliases: HashMap<EcoString, AliasInfo> = HashMap::new();
         aliases.insert(
             EcoString::from("Pa"),
@@ -2066,8 +1834,17 @@ mod tests {
             .into_iter()
             .map(|(name, info)| (name, Arc::new(info)))
             .collect();
-        let (cycles, order) = find_cycles(&aliases);
-        assert!(cycles.is_empty(), "unexpected cycles: {cycles:?}");
+        let graph = AliasGraph::build(&aliases, None, false);
+        assert!(
+            graph.components().iter().all(|c| !c.recursive),
+            "unexpected recursion: {:?}",
+            graph.components()
+        );
+        let order: Vec<EcoString> = graph
+            .components()
+            .iter()
+            .flat_map(|c| c.members.iter().cloned())
+            .collect();
         assert_eq!(
             order.len(),
             3,
@@ -2367,7 +2144,7 @@ mod tests {
         // than once in a single RHS is one graph edge, not one per textual
         // occurrence. Checked through both `register_module` and
         // `redefine_alias`, since the two paths dedupe cycle diagnostics via
-        // different mechanisms (cross-call `reported_cycles` vs. nothing —
+        // different mechanisms (cross-call `reported_components` vs. nothing —
         // both rely on `visit_alias` deduping the *edges* it walks).
         let module = Module {
             type_aliases: vec![alias_def(
@@ -2536,8 +2313,17 @@ mod tests {
         let mut registry = AliasRegistry::new();
         let diags = registry.register_module(&module, &hierarchy, &protocol_registry);
 
-        assert_eq!(diags.len(), 1, "expected one cycle diagnostic: {diags:?}");
-        assert!(diags[0].message.contains("type alias cycle"));
+        // ADR 0164 §3: the cycle is unguarded, and `Container(Integer)` also
+        // gives arguments to a recursive alias that takes none (3b).
+        let messages: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "type alias cycle: `Container` \u{2192} `Wrap` \u{2192} `Container` is not \
+                 guarded by a type constructor",
+                "recursive reference `Container(Integer)` takes no arguments: `Container`",
+            ]
+        );
     }
 
     #[test]
@@ -2594,16 +2380,16 @@ mod tests {
     }
 
     #[test]
-    fn successful_redefinition_clears_stale_reported_cycles() {
+    fn successful_redefinition_clears_stale_reported_components() {
         // `register_module` remembers a
-        // reported cycle's canonical key in `self.reported_cycles` so a
+        // reported cycle's canonical key in `self.reported_components` so a
         // later `register_module` call doesn't re-report the same
         // still-unresolved cycle (see
         // `repeated_register_module_calls_report_the_same_cycle_only_once`).
         // But once a live `redefine_alias` call *breaks* that cycle, the
         // committed table is cycle-free by construction (the commit only
         // happens because `find_cycles` on the candidate found none) — so
-        // nothing should be left in `reported_cycles` afterwards. A leftover
+        // nothing should be left in `reported_components` afterwards. A leftover
         // key would wrongly suppress a genuinely new occurrence of the same
         // cycle if it were reintroduced later (e.g. a subsequent file in a
         // package-wide compile).
@@ -2638,7 +2424,7 @@ mod tests {
         let diags1 = registry.register_module(&module, &hierarchy, &protocol_registry);
         assert_eq!(diags1.len(), 1, "expected the initial cycle: {diags1:?}");
         assert_eq!(
-            registry.reported_cycles.len(),
+            registry.reported_components.len(),
             1,
             "the cycle should be remembered for cross-call dedup"
         );
@@ -2654,9 +2440,9 @@ mod tests {
             "unexpected diagnostics breaking the cycle: {break_diags:?}"
         );
         assert!(
-            registry.reported_cycles.is_empty(),
+            registry.reported_components.is_empty(),
             "a successful redefinition must clear stale cycle memory: {:?}",
-            registry.reported_cycles
+            registry.reported_components
         );
     }
 
@@ -2988,7 +2774,7 @@ mod tests {
     #[test]
     fn add_pre_loaded_cycle_is_not_double_reported_by_a_later_register_module_call() {
         // `add_pre_loaded` and `register_module` share
-        // `reported_cycles` (see its doc) — a cycle already reported when
+        // `reported_components` (see its doc) — a cycle already reported when
         // `add_pre_loaded` seeds the second half must not be re-reported
         // when a later `register_module` call re-scans the same
         // still-unresolved cycle over the merged map, mirroring

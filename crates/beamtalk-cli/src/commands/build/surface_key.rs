@@ -241,8 +241,9 @@ impl SurfaceKeys {
     }
 }
 
-/// Digest of the alias problems that alias seeding reports in a file: the
-/// cycles over the package's aliases and the baked stdlib ones. Over-approximating
+/// Digest of the alias problems that alias seeding reports in a file: what is
+/// reported about the recursive aliases (ADR 0164 §3) among the package's
+/// aliases and the baked stdlib ones. Over-approximating
 /// only costs a rebuild; the problems themselves are unchanged by an edit that
 /// creates none.
 ///
@@ -253,7 +254,7 @@ fn alias_problems_digest(
     parts: &Parts,
     alias_infos: &[beamtalk_core::semantic_analysis::AliasInfo],
 ) -> String {
-    use beamtalk_core::semantic_analysis::alias_registry::alias_cycle_keys;
+    use beamtalk_core::semantic_analysis::alias_graph::alias_component_keys;
     use beamtalk_core::semantic_analysis::class_hierarchy::ClassHierarchy;
     let mut buf = String::new();
     // The compiler-baked stdlib aliases are seeded under the package's own.
@@ -263,11 +264,10 @@ fn alias_problems_digest(
             .into_iter()
             .filter(|baked| !parts.alias.contains_key(&baked.name)),
     );
-    for cycle in alias_cycle_keys(&all) {
-        buf.push_str("cycle:");
+    for key in alias_component_keys(&all) {
+        buf.push_str("recursive:");
         buf.push_str(
-            &cycle
-                .iter()
+            &key.iter()
                 .map(EcoString::as_str)
                 .collect::<Vec<_>>()
                 .join(">"),
