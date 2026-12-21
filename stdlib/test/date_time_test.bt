@@ -589,3 +589,18 @@ TestCase subclass: DateTimeTest
     dt := DateTime fromString: "2026-07-25T14:30:00.123+02:00"
     self assert: dt toUtc asString equals: "2026-07-25T12:30:00.123Z"
     self assert: (dt toOffset: -300) asString equals: "2026-07-25T07:30:00.123-05:00"
+
+  testAddSecondsAndDaysKeepMilliseconds =>
+    dt := DateTime fromTimestampMillis: 1500
+    self
+      assert: (dt addSeconds: 1) asString
+      equals: "1970-01-01T00:00:02.500Z"
+    self
+      assert: (dt addSeconds: -2) asString
+      equals: "1969-12-31T23:59:59.500Z"
+    self
+      assert: ((DateTime fromString: "2026-01-01T00:00:00.123Z") addDays: 1) asString
+      equals: "2026-01-02T00:00:00.123Z"
+    self
+      assert: ((DateTime fromString: "2026-01-01T00:00:00.123+02:00") addSeconds: 60) asString
+      equals: "2026-01-01T00:01:00.123+02:00"

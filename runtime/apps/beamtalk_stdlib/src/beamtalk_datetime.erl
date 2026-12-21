@@ -563,9 +563,7 @@ add_milliseconds(Self, Ms, Selector) ->
 -doc "Add `Secs` seconds to `Self`, preserving its offset; `Selector` names the caller in errors.".
 -spec add_seconds(t(), integer(), atom()) -> t().
 add_seconds(Self, Secs, Selector) ->
-    Ts = 'asTimestamp'(Self) + Secs,
-    Off = maps:get(offsetMinutes, Self, 0),
-    from_timestamp_with_offset(Ts, Off, Selector).
+    add_milliseconds(Self, Secs * 1000, Selector).
 
 -doc "Build a DateTime for the instant `Ts` (Unix epoch seconds), expressed at `OffsetMinutes`.".
 -spec from_timestamp_with_offset(integer(), integer(), atom()) -> t().
