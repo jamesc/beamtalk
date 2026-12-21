@@ -330,6 +330,10 @@ const PARALLEL_SPAWN_SELECTORS: &[&str] = &["all:", "all:timeout:", "any:"];
 /// `Block` instance methods that run the *receiver* block in another process.
 const BLOCK_SPAWN_SELECTORS: &[&str] = &["fork"];
 
+/// Classes defining the public `parallelCollect:` selectors: `Collection`
+/// and the concrete classes that override them with a typed result.
+const PARALLEL_COLLECT_CLASSES: &[&str] = &["Collection", "List", "Array", "Interval"];
+
 const COLLECTION_SPAWN_SELECTORS: &[&str] =
     &["parallelCollect:", "parallelCollect:maxConcurrency:"];
 
@@ -361,8 +365,11 @@ pub(super) fn mark_parallel_spawns(class_methods: &mut [MethodMeta]) -> Result<(
 /// user's raw block, so the same-actor-deadlock risk this metadata guards
 /// against doesn't apply to their own call sites the way it does to the two
 /// public entry points.
-pub(super) fn mark_parallel_collect_spawns(methods: &mut [MethodMeta]) -> Result<()> {
-    mark_spawns_for_selectors(methods, COLLECTION_SPAWN_SELECTORS, "Collection")
+pub(super) fn mark_parallel_collect_spawns(
+    methods: &mut [MethodMeta],
+    class_name: &str,
+) -> Result<()> {
+    mark_spawns_for_selectors(methods, COLLECTION_SPAWN_SELECTORS, class_name)
 }
 
 /// Mark `Block>>fork`, which runs its receiver block in a new process
@@ -762,8 +769,11 @@ pub(super) fn extract_class_metadata(
     if class_name == "Block" {
         mark_block_spawns(&mut methods)?;
     }
-    if class_name == "Collection" {
-        mark_parallel_collect_spawns(&mut methods)?;
+    // `Collection` defines `parallelCollect:`; `List`/`Array`/`Interval`
+    // override it (for the `R`-typed result), so a lookup through the
+    // receiver class must find the spawning mark there too.
+    if PARALLEL_COLLECT_CLASSES.contains(&class_name.as_str()) {
+        mark_parallel_collect_spawns(&mut methods, &class_name)?;
     }
 
     let type_params = class
