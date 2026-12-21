@@ -544,7 +544,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter compile: #increment source: "increment => self.value := self.value + 1"
+  /// Counter compile: #increment source: "increment => self.count := self.count + 1"
   /// // => Counter
   /// ```
   sealed compile: aSelector :: Symbol source: aSource :: String -> Behaviour =>
@@ -565,7 +565,7 @@ abstract Object subclass: Behaviour
   ///
   /// ## Examples
   /// ```beamtalk
-  /// Counter tryCompile: #doubled source: "doubled => self.value * 2"
+  /// Counter tryCompile: #doubled source: "doubled => self.count * 2"
   /// // => Counter
   /// ```
   sealed tryCompile: aSelector :: Symbol source: aSource :: String -> Behaviour =>

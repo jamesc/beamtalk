@@ -29,6 +29,9 @@ and are enumerated through the owner of their metadata row
 %% BT-6484: the `ClassInfo` key `start/2` adds for `init/1`: this is a first start, whose
 %% row is published unacknowledged until the starter has `{ok, Pid}` back.
 -define(FIRST_START_KEY, '$first_start').
+%% Set in the `ClassInfo` of a crash restart (`restart/2`): the start is held to the
+%% restart limit (`within_restart_limit/3`).
+-define(RESTART_KEY, '$restart').
 
 %% BT-6484: what a first start's class process does right after `init/1` returns.
 -type first_start_continue() :: acknowledge_first_start | watch_first_start.
@@ -192,11 +195,15 @@ start(ClassName, ClassInfo) ->
 `start/2` for a crash restart (`beamtalk_class_registry:restart_class/1`): a failed
 start leaves the dead incarnation's row where it is, so `ensure_class/1` recovers the
 class later (the monitor's "failed restart leaves the class dead"). `start/2` removes it.
+
+A restart is held to the restart limit (`beamtalk_class_restart_limit`) where the
+starts are serialised: a class whose limit is spent answers
+`{error, {restart_limit, Name, Max, WindowMs}}` and nothing is started.
 """.
 -spec restart(class_name(), map()) -> {ok, pid()} | {error, term()}.
 restart(ClassName, ClassInfo) ->
     case beamtalk_module_abi:check_class_info_abi(ClassName, ClassInfo) of
-        ok -> do_start(ClassName, ClassInfo, false);
+        ok -> do_start(ClassName, ClassInfo#{?RESTART_KEY => true}, false);
         {error, _} = Refused -> Refused
     end.
 
@@ -268,7 +275,9 @@ do_start_once(ClassName, ClassInfo, Cleanup) ->
                         )
                 end,
                 RegName = beamtalk_class_registry:registry_name(ClassName),
-                gen_server:start({local, RegName}, ?MODULE, {ClassName, ClassInfo}, []);
+                within_restart_limit(ClassName, ClassInfo, fun() ->
+                    gen_server:start({local, RegName}, ?MODULE, {ClassName, ClassInfo}, [])
+                end);
             _SupPid ->
                 beamtalk_class_sup:start_child(ClassName, ClassInfo)
         end,
@@ -388,7 +397,38 @@ forget_overwritten_predecessor(_ClassName, _RowBefore) ->
 -spec start_link(class_name(), map()) -> {ok, pid()} | {error, term()}.
 start_link(ClassName, ClassInfo) ->
     RegName = beamtalk_class_registry:registry_name(ClassName),
-    gen_server:start_link({local, RegName}, ?MODULE, {ClassName, ClassInfo}, []).
+    within_restart_limit(ClassName, ClassInfo, fun() ->
+        gen_server:start_link({local, RegName}, ?MODULE, {ClassName, ClassInfo}, [])
+    end).
+
+%% BT-6628: the restart limit's check and record of a crash restart, around the start
+%% itself. `start_link/2` runs in `beamtalk_class_sup`, which starts one class at a time,
+%% so every restart (the monitor's and each lazy recovery) sees the attempts before it.
+%% Checked and recorded by the callers, a restart that had passed the check could start a
+%% class after another spent the last slot and the class was declared down. A name already
+%% registered starts nothing and spends no slot, whatever the limit says: another caller's
+%% restart won.
+-spec within_restart_limit(class_name(), map(), fun(() -> {ok, pid()} | {error, term()})) ->
+    {ok, pid()} | {error, term()}.
+within_restart_limit(ClassName, #{?RESTART_KEY := true}, Start) ->
+    case beamtalk_class_registry:whereis_class(ClassName) of
+        Pid when is_pid(Pid) ->
+            {error, {already_started, Pid}};
+        undefined ->
+            case beamtalk_class_restart_limit:check(ClassName) of
+                ok ->
+                    Started = Start(),
+                    case Started of
+                        {error, {already_started, _}} -> ok;
+                        _ -> ok = beamtalk_class_restart_limit:record(ClassName)
+                    end,
+                    Started;
+                {error, _} = Spent ->
+                    Spent
+            end
+    end;
+within_restart_limit(_ClassName, _ClassInfo, Start) ->
+    Start().
 
 -doc "Start a class process with minimal info (for testing).".
 -spec start_link(map()) -> {ok, pid()} | {error, term()}.

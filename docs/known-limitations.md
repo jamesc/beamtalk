@@ -36,6 +36,10 @@ These Smalltalk reflection features cannot be implemented on the BEAM VM ([ADR 0
 
 At run time a `Character` is its Integer code point, with no tag. Only statically Character-typed forms (a literal such as `$a`, `Character value: 97`, and the other forms listed in [Character Methods](beamtalk-language-features.md#character-methods)) dispatch as `Character`. A Character stored in a local or REPL binding, read from a collection or `Dictionary`, or passed through a `:: Character` parameter, field or `-> Character` result dispatches as an `Integer`: `class` answers `Integer` and `printString` shows `97`, not `$a`. Use `Character value: x` to get the Character view back. This is a documented limit, not a bug; tagging Characters at run time is not planned.
 
+### `on:do:`, `ensure:`, `whileTrue:` and `whileFalse:` on a Typed Receiver
+
+These four selectors are Block intrinsics, but a class may define a method with the same name (`Registry>>on:do:`). A send to a receiver whose static type is a known class that is not `Block` (or an ancestor of it, such as `Object`) calls that class's method. A send to an untyped receiver still compiles as the Block intrinsic, so removing a type annotation can change which method runs (BT-6664 tracks making untyped receivers consistent). Annotate the receiver, or pick another selector, when you define one of these on your own class.
+
 ### Classes Are First-Class Values, Not Actors
 
 Classes are first-class objects — you can store them in variables, send messages to them, and introspect them via the full metaclass tower (ADR 0036). However, class objects are not actors: they are not supervised, have no `state:` declarations, and do not participate in OTP lifecycle. The backing `beamtalk_object_class` gen_server processes are runtime infrastructure, not user-visible actors. See [ADR 0074](ADR/0074-deferred-metaprogramming.md) for rationale.

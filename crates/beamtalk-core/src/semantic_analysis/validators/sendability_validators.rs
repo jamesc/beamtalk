@@ -78,8 +78,14 @@ pub(crate) fn check_block_capture_sendability(
         else {
             return;
         };
-        if !send_crosses_process_boundary(receiver, &selector.name(), *is_cast, type_map, hierarchy)
-        {
+        if !send_crosses_process_boundary(
+            receiver,
+            &selector.name(),
+            selector.is_ordinary_send(),
+            *is_cast,
+            type_map,
+            hierarchy,
+        ) {
             return;
         }
         // ADR 0126 §6: classified once per send — every block argument on
@@ -119,6 +125,7 @@ pub(crate) fn check_block_capture_sendability(
 fn send_crosses_process_boundary(
     receiver: &Expression,
     selector: &str,
+    ordinary_send: bool,
     is_cast: bool,
     type_map: &TypeMap,
     hierarchy: &ClassHierarchy,
@@ -130,7 +137,9 @@ fn send_crosses_process_boundary(
     // Self-sends and state-threading selectors keep the block local (same
     // process; inline or Tier-2 promoted).
     let is_self_send = receiver.is_self();
-    if is_self_send || is_state_threading_keyword_selector(selector) {
+    // BT-6640: an ordinary send to a user class that reuses a Block-intrinsic
+    // selector keeps nothing local: its block argument is sent like any other.
+    if is_self_send || (!ordinary_send && is_state_threading_keyword_selector(selector)) {
         return false;
     }
     // `Timer every:do:` / `after:do:` schedule the block to run elsewhere.

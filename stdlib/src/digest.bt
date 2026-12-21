@@ -10,7 +10,9 @@
 ///
 /// ## BEAM Mapping
 /// `sha256:`/`sha512:` use `crypto:hash/2`; `md5:` also uses `crypto:hash/2`;
-/// `hmacSha256:key:`/`hmacSha512:key:` use `crypto:mac/4`.
+/// `hmacSha256:key:`/`hmacSha512:key:` use `crypto:mac/4`;
+/// `constantTimeEqual:to:` uses `crypto:hash_equals/2`. Compare a computed
+/// HMAC with a received one using `constantTimeEqual:to:`, never `=`.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -70,3 +72,21 @@ sealed typed Object subclass: Digest native: beamtalk_digest
   /// (Digest hmacSha512: "message" key: "secret") size   // => 64
   /// ```
   class hmacSha512: input :: Binary key: key :: Binary -> Binary => self delegate
+
+  // === Comparison ===
+
+  /// Constant-time equality of two byte strings.
+  ///
+  /// Use this, not `=`, to check an HMAC or token: `=` can return as soon as
+  /// it finds a differing byte, which leaks how much of a forged value was
+  /// correct through timing. Inputs of different sizes are never equal (the
+  /// length is not secret). Wraps `crypto:hash_equals/2`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// mac := Digest hmacSha256: "message" key: "secret"
+  /// Digest constantTimeEqual: mac to: (Digest hmacSha256: "message" key: "secret")  // => true
+  /// Digest constantTimeEqual: mac to: (Digest hmacSha256: "other" key: "secret")    // => false
+  /// Digest constantTimeEqual: "abc" to: "abcd"                                        // => false
+  /// ```
+  class constantTimeEqual: a :: Binary to: b :: Binary -> Boolean => self delegate

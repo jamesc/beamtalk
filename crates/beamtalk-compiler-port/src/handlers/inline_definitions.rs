@@ -111,11 +111,16 @@ pub(crate) fn handle_inline_class_definition(
         .collect();
     let trailing_assignments: Vec<Option<&str>> =
         trailing_assignments.iter().map(Option::as_deref).collect();
-    let trailing_exprs: Vec<_> = module
+    let mut trailing_exprs: Vec<_> = module
         .expressions
         .iter()
         .map(|s| s.expression.clone())
         .collect();
+    // BT-6640: the ordinary-send marks of the analysis, when there is one (see
+    // `handle_compile_expression`).
+    if let Some(a) = analysis.as_ref() {
+        beamtalk_core::semantic_analysis::copy_ordinary_send_marks(&a.module, &mut trailing_exprs);
+    }
     let trailing_classes = analysis.as_ref().map(|a| {
         super::expression::statement_classes_before_early_return(
             module,

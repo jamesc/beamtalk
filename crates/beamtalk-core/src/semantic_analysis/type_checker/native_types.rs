@@ -1288,6 +1288,7 @@ mod tests {
             .map(|i| KeywordPart {
                 keyword: format!("k{i}:").into(),
                 span,
+                receiver_not_block: false,
             })
             .collect();
         let parameters = (0..300)

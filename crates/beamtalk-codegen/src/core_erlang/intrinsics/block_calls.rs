@@ -282,6 +282,20 @@ impl CoreErlangGenerator {
     ) -> Result<Option<Lowered>> {
         // Well-known block-application / loop / exception selectors.
         // The classifier handles arity matching — intercept before the FFI path.
+        if matches!(
+            selector.well_known(),
+            Some(
+                WellKnownSelector::OnDo
+                    | WellKnownSelector::WhileTrue
+                    | WellKnownSelector::WhileFalse
+                    | WellKnownSelector::Ensure
+            )
+        ) && selector.is_ordinary_send()
+        {
+            // BT-6640: semantic analysis found the receiver can never be a
+            // `Block`: a user-defined method of the same name, sent as such.
+            return Ok(None);
+        }
         match selector.well_known() {
             Some(
                 WellKnownSelector::ValueColon
