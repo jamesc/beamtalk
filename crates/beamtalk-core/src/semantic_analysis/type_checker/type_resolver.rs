@@ -930,6 +930,10 @@ impl Resolver<'_> {
                 }
                 InferredType::Dynamic(DynamicReason::SelfUnresolved)
             }
+            // `Self(…)` needs the declaring class and the receiver, which
+            // only the send path has (`resolve_declared_return`). Anywhere
+            // else it is unresolved, like a `Self` with no threaded binding.
+            DeclaredType::SelfApplied(_) => InferredType::Dynamic(DynamicReason::SelfUnresolved),
             DeclaredType::Singleton(name) => InferredType::Singleton {
                 name: name.clone(),
                 provenance: declared_type_provenance(self.ctx),

@@ -2526,14 +2526,20 @@ maybeName: flag :: Boolean -> Integer | String =>
 
 // Self return type — resolves to the static receiver class at call sites
 // (only valid in return position, not parameters)
-collect: block :: Block(E, R) -> Self =>
+select: block :: Block(E, Boolean) -> Self =>
   self species withAll: (self inject: #() into: [:acc :each |
-    acc addFirst: (block value: each)
+    (block value: each) ifTrue: [acc addFirst: each] ifFalse: [acc]
   ]) reversed
 
 // At call sites, Self resolves to the static receiver type:
-// (List new collect: [:each | each])  — inferred return type: List
-// (Set new collect: [:each | each])   — inferred return type: Set
+// (aList select: [:each | each > 0])  — inferred return type: List(Integer)
+// (aSet select: [:each | each > 0])   — inferred return type: Set(Integer)
+
+// Self(R) — the receiver's class with new type arguments (see below)
+collect: block :: Block(E, R) -> Self(R) =>
+  self species withAll: (self inject: #() into: [:acc :each |
+    acc addFirst: (block value: each)
+  ]) reversed
 
 // Self also substitutes inside nested generic return types
 class named: name :: Symbol -> Result(Self, Error) => ...
@@ -2592,6 +2598,10 @@ field: transport :: Transport class = TCPTransport
 #(1, 2, 3) collect: [:x :: Integer | x + 1]
 self run: [:x :: (Integer | String) | x]
 ```
+
+**`Self(T)` — the receiver's class with new type arguments.** A method on a generic class may declare `-> Self(T1, …, Tn)`: the receiver's own class, with the *declaring* class's type parameters replaced, in order, by `T1…Tn`. `Collection(E)` declares `collect:` and both `parallelCollect:` forms `Block(E, R) -> Self(R)`, so mapping changes the element type and keeps the class: a `List(Integer)` collected to strings is a `List(String)`, a `Set(Integer)` a `Set(String)`, and a `Dictionary(K, V)` (which extends `Collection(V)`) a `Dictionary(K, R)` — a receiver parameter the declaring class's parameter does not land in keeps its argument. A receiver class that fixes the parameter (`Interval` extends `Collection(Integer)`) has nowhere to put `R`, so the result is the declaring class re-parameterised, `Collection(R)`; `Interval` overrides `collect:` to say `List(R)`. A class with no type parameters that inherits the declaring class unparameterised (`Tuple`, `String`) answers its own class, as plain `Self` does. An untyped block gives `Dynamic` for `R`. Inside the declaring method the body is checked against the declaring class re-parameterised (`Collection(R)`), and an override's return type must fit `Self(…)` as it resolves for the overriding class (`List>>collect: -> List(R)`, `Interval>>collect: -> List(R)`, `String>>collect: -> String`). `Self(…)` is only allowed as the whole return type of an instance method on a generic class, with one argument per type parameter: in a parameter, field, local, protocol, class-side method or nested type (`Self(R) | Nil`) it is an error, as are `Self(…)` on a class with no type parameters and the wrong number of arguments.
+
+A `-> Self class` method must answer the receiver's own class or a subclass of it: `species -> Self class => List` on a class that is not a `List` is an error, because a subclass's receiver would get the wrong class back. Declare the class it answers instead (`species -> List class => List`).
 
 ### Current Semantics
 

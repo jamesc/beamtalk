@@ -1057,11 +1057,11 @@ impl CoreErlangGenerator {
     /// `Union` and `Singleton` convert structurally
     /// (`MetaTypeRepr::Union` / `MetaTypeRepr::Singleton`), rather than
     /// degrading to a flat atom of the rendered string. `Difference`, `Intersection`,
-    /// `SelfType`, `SelfClass`, and `ClassOf` are rare in method signatures
+    /// `SelfType`, `SelfClass`, `SelfApplied` and `ClassOf` are rare in method signatures
     /// and still fall back to a flat `Atom` of the rendered string (old
     /// readers of a new artifact degrade gracefully; the format is internal
     /// — see this module's `MetaTypeRepr` doc). The self-type renderings
-    /// (`'Self'`, `'Self class'`, `'<Name> class'`) are recognised by
+    /// (`'Self'`, `'Self class'`, `'Self(R)'`, `'<Name> class'`) are recognised by
     /// `DeclaredType::parse` on the reader side, so they round-trip
     /// structurally despite the flat encoding (compiler-port's
     /// `self_type_return_survives_etf_meta`).
@@ -1112,8 +1112,8 @@ impl CoreErlangGenerator {
             // A map shape (ADR 0147) is a flat `Dictionary` in metadata —
             // see `DeclaredType::erase_shapes`.
             DeclaredType::Shape { .. } => MetaTypeRepr::Atom("Dictionary".to_string()),
-            // Difference, Intersection, SelfType, SelfClass, ClassOf
-            // → fall back to flat atom string (see doc above).
+            // Difference, Intersection, SelfType, SelfClass, SelfApplied,
+            // ClassOf → fall back to flat atom string (see doc above).
             _ => MetaTypeRepr::Atom(dt.erase_shapes().to_string()),
         }
     }

@@ -430,6 +430,7 @@ fn self_type_return_survives_etf_meta() {
         (atom("withX"), method(atom("Self"))),
         (atom("species"), method(atom("Self class"))),
         (atom("actorClass"), method(atom("Actor class"))),
+        (atom("remap"), method(atom("Self(R)"))),
     ]);
 
     let meta_map = Map::from([
@@ -474,6 +475,11 @@ fn self_type_return_survives_etf_meta() {
         return_type_of("actorClass"),
         Some(DeclaredType::ClassOf("Actor".into())),
         "'Actor class' atom must round-trip as ClassOf(\"Actor\")"
+    );
+    assert_eq!(
+        return_type_of("remap"),
+        Some(DeclaredType::SelfApplied(vec![DeclaredType::simple("R")])),
+        "'Self(R)' atom must round-trip as SelfApplied, not Generic(\"Self\")"
     );
 }
 

@@ -218,7 +218,7 @@ const MAX_HINTED_CONSTRUCTORS: usize = 6;
 fn type_mentions_class(annotation: &TypeAnnotation, class_name: &str) -> bool {
     match annotation {
         TypeAnnotation::Simple(id) => id.name == class_name,
-        TypeAnnotation::SelfType { .. } => true,
+        TypeAnnotation::SelfType { .. } | TypeAnnotation::SelfApplied { .. } => true,
         TypeAnnotation::Generic {
             base, parameters, ..
         } => {
