@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// The part of the Game's FASTA input the stdin programs read.
+Value subclass: FastaInput
+
+  /// Everything the process reads from stdin.
+  class readStdin -> String =>
+    text := ""
+    line := Console readLine
+    [line notNil] whileTrue: [
+      text := text ++ line displayString ++ "\n"
+      line := Console readLine]
+    text
+
+  /// The lines of the `>THREE` section joined into one string, uppercased.
+  class sequenceThree: text :: String -> String =>
+    inThree := false
+    seq := ""
+    text lines do: [:line |
+      (line startsWith: ">")
+        ifTrue: [inThree := line startsWith: ">THREE"]
+        ifFalse: [inThree ifTrue: [seq := seq ++ line]]]
+    seq uppercase
+
+  /// The sequence lines of each `>` section, newlines removed, in order.
+  class sections: text :: String -> List =>
+    sections := #()
+    current := ""
+    started := false
+    text lines do: [:line |
+      (line startsWith: ">")
+        ifTrue: [
+          started ifTrue: [sections := sections ++ #(current)]
+          current := ""
+          started := true]
+        ifFalse: [current := current ++ line]]
+    started ifTrue: [sections := sections ++ #(current)]
+    sections
