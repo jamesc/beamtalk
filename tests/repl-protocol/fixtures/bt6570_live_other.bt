@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: a second superclass, which `bt6570_live_sub_reparented.bt` moves the sender under.
+
+Value subclass: Bt6570LiveOther
+
+  greet -> Symbol => #other

@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: actor owner of a live `super` send, version 2 (the method changed).
+
+Actor subclass: Bt6570LiveActorBase
+
+  greet -> Symbol => #actorV2

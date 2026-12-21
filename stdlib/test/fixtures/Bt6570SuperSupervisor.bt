@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: a supervisor whose `printString` sends `super printString`. A
+// `Supervisor subclass:` compiles in value context, so that send takes the
+// value-context `super` path with a supervisor reference as the receiver.
+
+Supervisor subclass: Bt6570SuperSupervisor
+
+  childSpecs -> List => #()
+
+  printString -> String => "App: " ++ super printString

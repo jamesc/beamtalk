@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: root of the `super` send chain used by super_send_cost_test.bt.
+
+Value subclass: Bt6570SuperBase
+
+  foo: x => x
+
+  boom => self error: "boom from base"
+
+  divide: x => 1 / x
+
+  describe => "base"

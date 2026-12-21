@@ -320,8 +320,21 @@ recover_class(ClassName) ->
 
 -spec recover_class(class_name(), wait_mode()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName, Mode) ->
-    {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
-    recover_class(ClassName, Max, Mode).
+    %% BT-6570: a live, acknowledged class (every send's common case) answers
+    %% without reading the restart limit, whose `application:get_env/2` was the
+    %% largest single cost of a `super` send. Only a recovery needs it.
+    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+        false ->
+            {error, not_registered};
+        true ->
+            case whereis_class(ClassName) of
+                Pid when is_pid(Pid) ->
+                    {ok, Pid};
+                undefined ->
+                    {Max, _WindowMs} = beamtalk_class_restart_limit:limit(),
+                    recover_class(ClassName, Max, Mode)
+            end
+    end.
 
 -spec recover_class(class_name(), non_neg_integer(), wait_mode()) -> {ok, pid()} | {error, term()}.
 recover_class(ClassName, KilledLeft, Mode) ->

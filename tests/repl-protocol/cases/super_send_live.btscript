@@ -1,0 +1,116 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: a `super` send's owner is memoised per (sending class, selector).
+// Every live change that moves it must be seen by the very next `super` send:
+// a hot reload of the superclass, a live `Foo >> sel` on it, removal of its
+// method, and redefinition of the sending class under another superclass.
+// Each step sends twice first, so the memo is warm before the change.
+
+:load tests/repl-protocol/fixtures/bt6570_live_base_v1.bt
+// => Loaded: Bt6570LiveBase
+
+:load tests/repl-protocol/fixtures/bt6570_live_sub.bt
+// => Loaded: Bt6570LiveSub
+
+Bt6570LiveSub new greet
+// => #baseV1
+
+Bt6570LiveSub new greet
+// => #baseV1
+
+// Hot reload of the superclass (the superclass itself redefined).
+:load tests/repl-protocol/fixtures/bt6570_live_base_v2.bt
+// => Loaded: Bt6570LiveBase
+
+Bt6570LiveSub new greet
+// => #baseV2
+
+Bt6570LiveSub new greet
+// => #baseV2
+
+// A live definition on the superclass.
+Bt6570LiveBase >> greet => #livePatched
+// => "Bt6570LiveBase>>greet"
+
+Bt6570LiveSub new greet
+// => #livePatched
+
+// The superclass's method removed: the super send no longer finds it.
+Bt6570LiveBase removeSelector: #greet
+// => Bt6570LiveBase
+
+([Bt6570LiveSub new greet] on: Error do: [:e | e kind]) == #does_not_understand
+// => true
+
+// Back by hot reload.
+:load tests/repl-protocol/fixtures/bt6570_live_base_v1.bt
+// => Loaded: Bt6570LiveBase
+
+Bt6570LiveSub new greet
+// => #baseV1
+
+Bt6570LiveSub new greet
+// => #baseV1
+
+// The sending class redefined under another superclass.
+:load tests/repl-protocol/fixtures/bt6570_live_other.bt
+// => Loaded: Bt6570LiveOther
+
+:load tests/repl-protocol/fixtures/bt6570_live_sub_reparented.bt
+// => Loaded: Bt6570LiveSub
+
+Bt6570LiveSub new greet
+// => #other
+
+Bt6570LiveSub new greet
+// => #other
+
+// Actor classes: the same, through the actor `super` path.
+:load tests/repl-protocol/fixtures/bt6570_live_actor_base_v1.bt
+// => Loaded: Bt6570LiveActorBase
+
+:load tests/repl-protocol/fixtures/bt6570_live_actor_sub.bt
+// => Loaded: Bt6570LiveActorSub
+
+a := Bt6570LiveActorSub spawn
+// => _
+
+a greet
+// => #actorV1
+
+a greet
+// => #actorV1
+
+:load tests/repl-protocol/fixtures/bt6570_live_actor_base_v2.bt
+// => Loaded: Bt6570LiveActorBase
+
+a greet
+// => #actorV2
+
+Bt6570LiveActorBase >> greet => #actorPatched
+// => "Bt6570LiveActorBase>>greet"
+
+a greet
+// => #actorPatched
+
+Bt6570LiveActorBase removeSelector: #greet
+// => Bt6570LiveActorBase
+
+([a greet] on: Error do: [:e | e kind]) == #does_not_understand
+// => true
+
+Bt6570LiveActorSub removeFromSystem
+// => nil
+
+Bt6570LiveActorBase removeFromSystem
+// => nil
+
+Bt6570LiveSub removeFromSystem
+// => nil
+
+Bt6570LiveOther removeFromSystem
+// => nil
+
+Bt6570LiveBase removeFromSystem
+// => nil
