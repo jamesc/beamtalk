@@ -1032,3 +1032,48 @@ fn run_main_entry_arguments_are_strings_bt_6569() {
         .stdout(contains("String"))
         .stdout(contains("alice/x"));
 }
+
+/// BT-6585: `beamtalk run` boots a UTF-8 `standard_io`, so non-ASCII text is
+/// UTF-8 bytes on stdout and stderr, and a piped-in `café` reads back as the
+/// same String. Piped, not a terminal: the default there is latin1, where `é`
+/// is the single byte `0xE9`.
+#[test]
+fn run_console_io_is_utf8_when_piped_bt_6585() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "Utf8Probe",
+        "Object subclass: Utf8Probe\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20Console printLine: \"café\"\n\
+         \x20\x20\x20\x20Console printLine: args first\n\
+         \x20\x20\x20\x20Console errorLine: \"café\"\n\
+         \x20\x20\x20\x20line := Console readLine.\n\
+         \x20\x20\x20\x20Console printLine: line size printString\n\
+         \x20\x20\x20\x20Console printLine: line\n",
+    );
+
+    let out = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["Utf8Probe", "main:", "café"])
+        .write_stdin("café\n")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    let cafe = b"caf\xc3\xa9\n";
+    // stdout: literal, argument, then (length 4, so decoded) the piped line.
+    let mut expected = Vec::new();
+    expected.extend_from_slice(cafe);
+    expected.extend_from_slice(cafe);
+    expected.extend_from_slice(b"4\n");
+    expected.extend_from_slice(cafe);
+    assert_eq!(out.stdout, expected, "stdout bytes: {:?}", out.stdout);
+    assert!(
+        out.stderr.windows(cafe.len()).any(|w| w == cafe),
+        "stderr lacks UTF-8 café: {:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

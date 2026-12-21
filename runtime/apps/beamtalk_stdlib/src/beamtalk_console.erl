@@ -167,28 +167,14 @@ write(Device, Data, Selector) ->
     %% `exit`-class exception (a graceful/`noproc` shutdown mid-write) is likewise
     %% the closed/absent-device case and drops (symmetric with read/2).
     try
-        ensure_unicode(Device),
+        %% Text is Unicode chardata; the node boots with a UTF-8 `standard_io`
+        %% (`-kernel standard_io_encoding unicode`, set by every launcher, BT-6585).
         io:put_chars(Device, Data),
         nil
     catch
         error:Reason -> handle_io_error(Reason, Selector);
         exit:_Reason -> nil
     end.
-
--doc """
-Make the device encode `put_chars` output as UTF-8.
-
-Rendered text is a Unicode binary, and `io:put_chars/2` takes it as Unicode
-chardata. A device left on the OTP default `latin1` (stdout not attached to a
-terminal: `-noshell`, a pipe, an escript, a release) would write `é` as the
-single byte `0xE9`; with `{encoding, unicode}` it writes `C3 A9`. Setting the
-option is idempotent, and its result is ignored: a device that cannot take it
-(closed, absent) fails on the write that follows, under the same contract.
-""".
--spec ensure_unicode(atom()) -> ok.
-ensure_unicode(Device) ->
-    _ = io:setopts(Device, [{encoding, unicode}]),
-    ok.
 
 -doc """
 Read one line from stdin after writing the (already-rendered) prompt iodata,
