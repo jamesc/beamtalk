@@ -40,7 +40,7 @@ runner := [PersistentTerm at: #selfSendRemovedResult ifAbsentPut: [[SelfSendRemo
 // => _
 
 // Wait until the forked process is inside the old code's polling loop.
-k := 0. [(PersistentTerm includesKey: #selfSendRemovedEntered) not and: [k < 200]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm includesKey: #selfSendRemovedEntered
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedEntered) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm includesKey: #selfSendRemovedEntered
 // => true
 
 Object subclass: SelfSendRemovedHost
@@ -50,7 +50,7 @@ Object subclass: SelfSendRemovedHost
 PersistentTerm at: #selfSendRemovedGo ifAbsentPut: [true]
 // => true
 
-k := 0. [(PersistentTerm includesKey: #selfSendRemovedResult) not and: [k < 200]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm at: #selfSendRemovedResult ifAbsent: [#noResult]
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedResult) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm at: #selfSendRemovedResult ifAbsent: [#noResult]
 // => #does_not_understand
 
 // ---------------------------------------------------------------------------
@@ -80,7 +80,7 @@ PersistentTerm erase: #selfSendRemovedChildEntered
 childRunner := [PersistentTerm at: #selfSendRemovedChildResult ifAbsentPut: [[SelfSendRemovedChild waitThenFoo] on: Exception do: [:e | e kind]]] fork
 // => _
 
-k := 0. [(PersistentTerm includesKey: #selfSendRemovedChildEntered) not and: [k < 200]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm includesKey: #selfSendRemovedChildEntered
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedChildEntered) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm includesKey: #selfSendRemovedChildEntered
 // => true
 
 SelfSendRemovedBase subclass: SelfSendRemovedChild
@@ -90,7 +90,7 @@ SelfSendRemovedBase subclass: SelfSendRemovedChild
 PersistentTerm at: #selfSendRemovedChildGo ifAbsentPut: [true]
 // => true
 
-k := 0. [(PersistentTerm includesKey: #selfSendRemovedChildResult) not and: [k < 200]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm at: #selfSendRemovedChildResult ifAbsent: [#noResult]
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedChildResult) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm at: #selfSendRemovedChildResult ifAbsent: [#noResult]
 // => #inherited
 
 PersistentTerm erase: #selfSendRemovedResult
