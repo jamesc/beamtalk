@@ -1135,9 +1135,11 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
 
     // ~4 MB over 80,000 lines, with a two-byte character on every line so a
     // chunk boundary inside a character would show.
-    let body: String = (0..80_000)
-        .map(|i| format!("{i:06} ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT café\n"))
-        .collect();
+    let mut body = String::new();
+    for i in 0..80_000 {
+        use std::fmt::Write as _;
+        writeln!(body, "{i:06} ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT café").unwrap();
+    }
     let input = format!(">header\n{body}");
 
     let out = cli_common::beamtalk_run()
