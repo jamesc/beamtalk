@@ -22,6 +22,8 @@ Every item that could run on Linux behaved as the ADR expects. **No result contr
 | VS Code Remote-SSH | Not run here, needs a human | Open |
 | macOS client | Not run here, needs a human | Open |
 | Windows client (Windows OpenSSH), including Ctrl-C | Not run here, needs a human | Open |
+| Phase 3: Ctrl-C reaching `ssh` while `beamtalk` waits | Under `-t`, Ctrl-C reaches the remote program as `SIGINT` and `beamtalk` exits with ssh's 130; under `-T`, the local ssh ends (255) and `beamtalk` exits 255 with no hint; a `SIGINT` to the parent alone leaves it waiting | Confirmed on Linux ([§6](#6-phase-3-ctrl-c-while-the-parent-waits)) |
+| Phase 3: the Windows ssh child | Builds and passes clippy for `x86_64-pc-windows-gnu`; not run on Windows | Open ([§7](#7-phase-3-the-windows-child)) |
 
 ## Setup
 
@@ -141,6 +143,40 @@ $ ssh -T -o BatchMode=yes localhost 'exit 255'                     exit=255
 - 255 is ssh's own failure for host keys, authentication and connections, which is what the ADR's hint says ("ssh to box failed"). A remote command that itself exits 255 is indistinguishable from it. Neither `beamtalk` nor `beamtalk-mcp` exits 255 today (no `exit(255)` or `halt(255)` in `beamtalk-cli`, `beamtalk-mcp` or the runtime), so the hint is not misleading for Beamtalk's own tools; a future change that made one of them exit 255 would make it so.
 - A missing project directory (`cd wc/nope`) gives the shell's `No such file or directory` and exit 1. With `-C` (phase 1) this becomes Beamtalk's own error.
 
+### 6. Phase 3: Ctrl-C while the parent waits
+
+With the phase 3 code (`beamtalk_process::ssh_run`, BT-6552), on Linux, against a private `sshd` on localhost. The remote program was a script that traps `SIGINT`, prints `remote got SIGINT` and exits 130, named with `--remote-command`. A pty played the terminal and sent `^C` two seconds in:
+
+```text
+# stdin a terminal: ssh -t
+$ beamtalk repl ssh://root@127.0.0.1:2299/x --remote-command …/slow.sh
+remote running: -C x repl
+^Cremote got SIGINT
+Connection to 127.0.0.1 closed.
+exit 130
+
+# stdin a pipe inside the same terminal: ssh -T
+remote running: -C x repl
+^C
+exit 255
+```
+
+Under `-t` the local terminal is in raw mode, so Ctrl-C travels as a byte and becomes `SIGINT` on the remote pty, as in §1; `beamtalk` passes ssh's 130 on. Under `-T` the terminal sends `SIGINT` to the local foreground process group: ssh dies (255) and `beamtalk`, which caught the signal, stays to exit with that status.
+
+One change from the ADR's wording came out of this. The ADR said the parent *ignores* `SIGINT`. It catches it instead, with a handler that only records it, for two reasons. An ignored `SIGINT` is inherited across `exec` (and an ignored console Ctrl-C on Windows is inherited by a child created afterwards), so ignoring it before the spawn would stop Ctrl-C from ending `ssh`, and ignoring it after the spawn leaves a window. A caught signal is reset to the default in the child. And the record lets the parent drop the "ssh failed (exit 255)" hint after a Ctrl-C under `-T`, where 255 is the interrupt, not a connection failure; with the first version the hint appeared there.
+
+`cli_ssh::sigint_to_the_parent_while_ssh_runs_does_not_end_it` pins the parent's part: a `SIGINT` to the parent alone, while a stand-in ssh that ignores it runs, does not end the parent, which then exits with the stand-in's 255 and prints no hint. It fails with the handler removed.
+
+### 7. Phase 3: the Windows child
+
+Not run on Windows here (no Windows host; the PR CI has no Windows leg for these crates). What the code does there, checked by building and running clippy for `x86_64-pc-windows-gnu`:
+
+- `ssh` is spawned with `Stdio::inherit()` set explicitly for all three handles. `beamtalk-mcp` has cleared the inherit flag on its startup handles (BT-5376); `Stdio::inherit()` duplicates each into a fresh inheritable handle for this one child, so ssh gets the MCP client's pipes and nothing else does.
+- The parent waits on the child and exits with its code; no `exec`.
+- Ctrl-C: `SetConsoleCtrlHandler` registers a routine that records `CTRL_C_EVENT` / `CTRL_BREAK_EVENT` and returns `TRUE`, so the parent survives while the console delivers the event to ssh too. Handler routines are not inherited by a child (only the ignore attribute is, which is not set).
+
+Still open, for a human on Windows: H3 below with `beamtalk repl ssh://host/src/proj` in place of the hand-written ssh command, plus `beamtalk-mcp --remote ssh://host/src/proj --start` from an MCP client.
+
 ## Not run here: needs a human
 
 These need a machine the agent did not have. Each is independent; run them against a Linux host that has `beamtalk` on its non-interactive `PATH` and a project at `~/src/proj` (`beamtalk new proj`), and record the results in this file under a dated heading.
@@ -171,7 +207,7 @@ From Windows 10/11 with the built-in OpenSSH client, in Windows Terminal and the
 1. `ssh -t -o ServerAliveInterval=15 host "cd src/proj && beamtalk repl"` (double quotes, as `cmd.exe` and PowerShell pass them). Repeat the steps of H1.1: Ctrl-C during `Timer sleep: 30000` interrupts and leaves the REPL running; Ctrl-C at the prompt does not exit; Ctrl-D exits. Check that line editing (arrows, history) and colour work.
 2. Close the terminal window and check on the host that `beamtalk repl` is gone and the workspace runs.
 
-The parent's own `SIGINT` handling and the Windows ssh child, which need the phase 3 code, are confirmed in phase 3, as the ADR says.
+The parent's own `SIGINT` handling was confirmed on Linux with the phase 3 code (§6); the Windows ssh child is built but not yet run on Windows (§7).
 
 ## Leftovers
 

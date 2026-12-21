@@ -19,6 +19,9 @@
 //!
 //! # Auto-discover from current directory
 //! beamtalk-mcp
+//!
+//! # Run beamtalk-mcp on another host over ssh (ADR 0165)
+//! beamtalk-mcp --remote ssh://devbox/api --start
 //! ```
 
 /// Async TCP client for communicating with a running beamtalk REPL.
@@ -52,8 +55,20 @@ struct Args {
     /// Run as if started in this directory (like `git -C`); a leading `~` is
     /// expanded. Applied before the project-marker check, path confinement
     /// and `--start`.
-    #[arg(short = 'C', value_name = "DIR")]
+    #[arg(short = 'C', value_name = "DIR", conflicts_with = "remote")]
     change_dir: Option<String>,
+
+    /// Run `beamtalk-mcp -C <dir>` on another host over the system `ssh`,
+    /// speaking MCP over its stdio: `ssh://[user@]host[:port]/<dir>` (ADR
+    /// 0165). `<dir>` is relative to the remote home directory; `//<dir>` is
+    /// absolute. The other options are passed on.
+    #[arg(long, value_name = "SSH_ADDRESS")]
+    remote: Option<String>,
+
+    /// The remote `beamtalk-mcp` program for `--remote` (default:
+    /// `beamtalk-mcp` on the remote PATH, or `BEAMTALK_REMOTE_COMMAND`)
+    #[arg(long, value_name = "PATH", requires = "remote")]
+    remote_command: Option<String>,
 
     /// REPL server port (overrides workspace discovery).
     #[arg(short, long)]
@@ -86,13 +101,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // detaches) would otherwise inherit copies of our stdio, i.e. the MCP
     // client's pipes, and hold them open after us.
     beamtalk_process::std_handles::disinherit_startup_handles();
-    run()
+    let args = Args::parse();
+    if let Some(address) = args.remote.as_deref() {
+        // ADR 0165: hand stdio to ssh explicitly (the startup handles are no
+        // longer inheritable) and exit with its status.
+        let env = beamtalk_env::Env::from_process();
+        std::process::exit(run_remote(&env, address, &args));
+    }
+    run(&args)
+}
+
+/// The options `beamtalk-mcp --remote` passes on to the remote
+/// `beamtalk-mcp`, after `-C '<dir>'`.
+fn remote_passthrough_args(args: &Args) -> Vec<String> {
+    let mut out = Vec::new();
+    if args.verbose > 0 {
+        out.push(format!("-{}", "v".repeat(usize::from(args.verbose))));
+    }
+    if let Some(port) = args.port {
+        out.extend(["--port".to_string(), port.to_string()]);
+    }
+    if let Some(id) = &args.workspace_id {
+        out.extend(["--workspace-id".to_string(), id.clone()]);
+    }
+    if args.start {
+        out.push("--start".to_string());
+    }
+    if args.allow_outside_project {
+        out.push("--allow-outside-project".to_string());
+    }
+    out
+}
+
+/// Run `beamtalk-mcp` at `address` in `Stdio` mode and return its status.
+fn run_remote(env: &beamtalk_env::Env, address: &str, args: &Args) -> i32 {
+    use beamtalk_process::ssh_run;
+    ssh_run::run_remote(
+        env,
+        ssh_run::RemoteRun {
+            address,
+            remote_command: args.remote_command.as_deref(),
+            default_program: "beamtalk-mcp",
+            mode: beamtalk_process::ssh::SshMode::Stdio,
+        },
+        |a| {
+            let mut remote = ssh_run::change_dir_args(a);
+            remote.extend(remote_passthrough_args(args));
+            Ok(remote)
+        },
+    )
 }
 
 #[tokio::main]
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
-
+async fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     // Log to stderr (stdout is the MCP stdio transport).
     // Use a reloadable filter so the MCP debug signal file can upgrade
     // the level at runtime.
@@ -129,7 +190,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Resolve REPL port, cookie, and workspace ID
-    let (port, cookie, workspace_id) = resolve_port_and_cookie(&args).await?;
+    let (port, cookie, workspace_id) = resolve_port_and_cookie(args).await?;
     tracing::info!(port, workspace_id = ?workspace_id, "Connecting to beamtalk REPL");
 
     // Keep a copy of the workspace ID for the debug signal watcher.
@@ -835,6 +896,8 @@ mod tests {
         let args = Args {
             verbose: 0,
             change_dir: None,
+            remote: None,
+            remote_command: None,
             port: Some(9999),
             workspace_id: None,
             start: false,
@@ -859,5 +922,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn remote_passes_the_other_options_on() {
+        let args = Args::parse_from([
+            "beamtalk-mcp",
+            "--remote",
+            "ssh://h/api",
+            "-vv",
+            "--start",
+            "--allow-outside-project",
+            "--workspace-id",
+            "w1",
+        ]);
+        assert_eq!(
+            remote_passthrough_args(&args),
+            [
+                "-vv",
+                "--workspace-id",
+                "w1",
+                "--start",
+                "--allow-outside-project"
+            ]
+        );
+    }
+
+    #[test]
+    fn remote_conflicts_with_a_local_change_dir() {
+        assert!(
+            Args::try_parse_from(["beamtalk-mcp", "--remote", "ssh://h/a", "-C", "x"]).is_err()
+        );
+        assert!(Args::try_parse_from(["beamtalk-mcp", "--remote-command", "x"]).is_err());
     }
 }

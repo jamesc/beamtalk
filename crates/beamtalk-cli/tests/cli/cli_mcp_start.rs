@@ -37,7 +37,7 @@ fn for_each_line(pipe: impl std::io::Read, mut f: impl FnMut(String) -> bool) {
 
 /// A newline-delimited JSON-RPC client of a `beamtalk-mcp` child, whose every
 /// wait is bounded.
-struct McpClient {
+pub(crate) struct McpClient {
     child: Child,
     stdin: Option<ChildStdin>,
     /// Lines from stdout; `None` once it reaches end of output.
@@ -54,7 +54,7 @@ impl McpClient {
     /// `beamtalk-mcp` is another crate's binary: `cargo test -p beamtalk-cli`
     /// alone does not rebuild it, so build the workspace (`just build`) first
     /// or this runs whatever `beamtalk-mcp` was built last.
-    fn start(project: &Path) -> Self {
+    pub(crate) fn start(project: &Path) -> Self {
         let beamtalk = cli_common::beamtalk_binary();
         let bin_dir = beamtalk.parent().expect("beamtalk has a parent dir");
         Self::start_with_path_first(project, bin_dir)
@@ -62,6 +62,17 @@ impl McpClient {
 
     /// `beamtalk-mcp --start` in `project` with `first` at the head of PATH.
     fn start_with_path_first(project: &Path, first: &Path) -> Self {
+        Self::spawn(project, first, &["--start"], &[])
+    }
+
+    /// `beamtalk-mcp <args>` in `cwd` with `first` at the head of PATH and
+    /// `extra_env` set on top of the usual subprocess-test environment.
+    pub(crate) fn spawn(
+        cwd: &Path,
+        first: &Path,
+        args: &[&str],
+        extra_env: &[(&str, std::ffi::OsString)],
+    ) -> Self {
         cli_common::require_built_stdlib();
         let path = std::env::join_paths(std::iter::once(first.to_path_buf()).chain(
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
@@ -75,11 +86,12 @@ impl McpClient {
             beamtalk_workspace::resolve_sibling_binary("beamtalk-mcp")
                 .expect("beamtalk-mcp binary not found; run `cargo build` first"),
         )
-        .arg("--start")
+        .args(args)
         .envs(env)
         .env_remove("RUST_LOG")
         .env("PATH", path)
-        .current_dir(project)
+        .envs(extra_env.iter().map(|(k, v)| (*k, v)))
+        .current_dir(cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -123,14 +135,14 @@ impl McpClient {
         );
     }
 
-    fn send(&mut self, body: &str) {
+    pub(crate) fn send(&mut self, body: &str) {
         let stdin = self.stdin.as_mut().expect("stdin open");
         writeln!(stdin, "{body}").expect("write request");
         stdin.flush().expect("flush request");
     }
 
     /// The reply with `id` (skipping notifications), within `limit`.
-    fn reply(&mut self, id: u64, limit: Duration) -> serde_json::Value {
+    pub(crate) fn reply(&mut self, id: u64, limit: Duration) -> serde_json::Value {
         let deadline = Instant::now() + limit;
         loop {
             match self
@@ -153,7 +165,7 @@ impl McpClient {
     /// Close stdin (ending the session) and require end of output on stdout
     /// and stderr within `limit`: nothing the server started may keep the
     /// client's pipes open.
-    fn close_and_expect_eof(&mut self, limit: Duration) {
+    pub(crate) fn close_and_expect_eof(&mut self, limit: Duration) {
         drop(self.stdin.take());
         let deadline = Instant::now() + limit;
         let left = || deadline.saturating_duration_since(Instant::now());

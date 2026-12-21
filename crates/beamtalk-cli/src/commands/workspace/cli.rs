@@ -62,7 +62,9 @@ pub enum WorkspaceCommand {
     /// Attach a REPL to a running workspace (without starting one)
     #[command(after_help = attach::BINDING_SCOPE_NOTE)]
     Attach {
-        /// Workspace name or ID (default: current project's workspace)
+        /// Workspace name or ID (default: current project's workspace), or
+        /// `ssh://[user@]host[:port]/<name-or-id>` to attach to a workspace
+        /// on another host over the system `ssh` (ADR 0165)
         name: Option<String>,
 
         /// Connect to a workspace at an explicit localhost port
@@ -83,6 +85,11 @@ pub enum WorkspaceCommand {
         /// Disable colored output (also respects `NO_COLOR` environment variable)
         #[arg(long)]
         no_color: bool,
+
+        /// The remote `beamtalk` program for an `ssh://` name (default:
+        /// `beamtalk` on the remote PATH, or `BEAMTALK_REMOTE_COMMAND`)
+        #[arg(long, value_name = "PATH")]
+        remote_command: Option<String>,
     },
 
     /// Stream Transcript output from a running workspace
@@ -222,6 +229,7 @@ pub fn run(paths: &BeamtalkPaths, env: &Env, command: WorkspaceCommand) -> Resul
         WorkspaceCommand::Status { name } => run_status(paths, name.as_deref()),
         WorkspaceCommand::Attach {
             name,
+            remote_command: _,
             port,
             cookie,
             session,

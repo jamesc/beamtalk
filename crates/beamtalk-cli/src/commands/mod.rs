@@ -151,6 +151,7 @@ pub mod protocol;
 pub mod publish;
 pub mod registry;
 pub mod release;
+pub mod remote;
 pub mod repl;
 pub mod run;
 pub mod test;

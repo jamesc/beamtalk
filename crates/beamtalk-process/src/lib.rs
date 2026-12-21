@@ -28,6 +28,9 @@
 //! - [`ssh`]: `ssh://` workspace addresses and the injection-safe `ssh`
 //!   argument vector (ADR 0165), including the option-like host check git
 //!   dependency URLs share (BT-5425).
+//! - [`ssh_run`]: run that `ssh` as a child, wait with Ctrl-C ignored, add
+//!   the 127/255 hint and return its status; shared by `beamtalk` and
+//!   `beamtalk-mcp` (ADR 0165).
 //! - [`proc_stat`]: read a field of a Linux `/proc/<pid>/stat` line.
 //! - `winproc` (Windows only): the process table, a process's executable
 //!   path and the TCP ports it listens on.
@@ -40,6 +43,7 @@ pub mod exit_code;
 pub mod proc_stat;
 pub mod spawn_gate;
 pub mod ssh;
+pub mod ssh_run;
 pub mod std_handles;
 #[cfg(windows)]
 pub mod winjob;
