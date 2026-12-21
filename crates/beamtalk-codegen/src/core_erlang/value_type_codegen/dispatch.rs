@@ -690,7 +690,14 @@ impl CoreErlangGenerator {
 
         let arms = vec![
             // --- class ---
-            arm("class", reply(state_class())),
+            arm(
+                "class",
+                reply(form::call(
+                    "beamtalk_primitive",
+                    "class_of_object_by_name",
+                    [state_class()],
+                )),
+            ),
             // --- respondsTo: ---
             arm(
                 "respondsTo:",
