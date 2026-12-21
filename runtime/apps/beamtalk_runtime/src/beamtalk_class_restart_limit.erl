@@ -24,9 +24,11 @@ caller that lost the race to a concurrent restart records nothing. The history
 is per class in a shared ETS table (the callers are arbitrary processes).
 `restart_class/1` asks `check/1` before it takes the start on, and
 `beamtalk_object_class` asks again and records around the start, inside
-`beamtalk_class_sup`, which starts one class at a time (BT-6628). So concurrent
-callers cannot exceed the limit, and a class that is down is not brought back
-by a caller that asked before its last slot was spent.
+`beamtalk_class_sup`, which starts one class at a time (BT-6628). So, while that
+supervisor runs, concurrent callers cannot exceed the limit, and a class that is
+down is not brought back by a caller that asked before its last slot was spent.
+Without it (standalone EUnit, or while it restarts) nothing serialises the
+starts, and the limit can be exceeded by callers that pass the check together.
 
 The monitor keeps no budget of its own (BT-6481): this table is the one count, so
 the monitor gives up exactly when `check/1` stops answering `ok`, and a class it
