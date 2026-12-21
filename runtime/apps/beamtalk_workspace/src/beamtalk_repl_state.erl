@@ -88,7 +88,10 @@ A session-visible type alias entry (ADR 0108 Phase 8; stdlib seeding).
 `<<"#north | #south | #east | #west">>`) — both what `:help` renders and
 what round-trips through `known_type_alias_sources/1` as a reparseable
 `type Name = <expansion>` line. `doc_comment` is `undefined` when the
-declaration had no `///` doc comment.
+declaration had no `///` doc comment. `params` are the declared type
+parameter names (ADR 0164), resent as the reparseable line's parameter
+list; an entry without the key (one stored before parameters existed)
+has none.
 
 `declared_in` is `:help`'s provenance line (`format_alias_help/2` in
 `beamtalk_repl_eval.erl`): `<<"REPL">>` for a `type Name = ...` this
@@ -99,6 +102,7 @@ session never has to declare `SupervisionStrategy` etc. itself for `:help`
 or a `::` annotation to resolve it.
 """.
 -type alias_entry() :: #{
+    params => [binary()],
     expansion := binary(),
     doc_comment := binary() | undefined,
     declared_in := binary()
@@ -244,7 +248,8 @@ put_alias(Name, Entry, #state{alias_table = AliasTable} = State) ->
 -doc """
 Derive the `known_type_aliases` compiler-port request field: one
 reparseable `type Name = <expansion>` line per session-local alias (ADR
-0108 Phase 8).
+0108 Phase 8), `type Name(T, ...) = <expansion>` for a parametric one (ADR
+0164).
 
 Deliberately omits the doc comment — round-tripping it is unnecessary
 (`known_type_aliases` only feeds `resolve_type_annotation`'s structural
@@ -269,9 +274,18 @@ profiling shows this path is actually hot.
 -spec known_type_alias_sources(state()) -> [binary()].
 known_type_alias_sources(#state{alias_table = AliasTable}) ->
     [
-        <<"type ", Name/binary, " = ", (maps:get(expansion, Entry))/binary>>
+        <<"type ", Name/binary, (alias_params_source(maps:get(params, Entry, [])))/binary, " = ",
+            (maps:get(expansion, Entry))/binary>>
      || {Name, Entry} <- maps:to_list(AliasTable)
     ].
+
+%% A declaration's parameter list as written, `(K, V)`; empty when it has
+%% none (ADR 0164).
+-spec alias_params_source([binary()]) -> binary().
+alias_params_source([]) ->
+    <<>>;
+alias_params_source(Params) ->
+    <<"(", (iolist_to_binary(lists:join(<<", ">>, Params)))/binary, ")">>.
 
 -doc """
 Seed a fresh session's alias table from stdlib's own compiled `type Name =
@@ -349,7 +363,8 @@ stdlib_alias_fold(#{name := Name, expansion := Expansion} = Entry, Acc) ->
                     app_env_binary(Name) => #{
                         expansion => app_env_binary(Expansion),
                         doc_comment => app_env_doc(maps:get(doc, Entry, undefined)),
-                        declared_in => <<"stdlib">>
+                        declared_in => <<"stdlib">>,
+                        params => [app_env_binary(P) || P <- maps:get(params, Entry, [])]
                     }
                 }
             catch

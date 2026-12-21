@@ -594,6 +594,8 @@ alias_cache_test_() ->
     {setup, fun start_compiler/0, fun stop_compiler/1, [
         {"register → alias visible in state", fun register_aliases_visible/0},
         {"redefinition overwrites by name", fun register_aliases_redefinition_overwrites/0},
+        {"parametric redefinition overwrites by name (ADR 0164)",
+            fun register_aliases_parametric_redefinition_overwrites/0},
         {"two sessions' aliases merge, neither wipes the other",
             fun register_aliases_concurrent_sessions_merge/0},
         {"clear_classes → alias cache emptied too", fun clear_classes_empties_aliases/0},
@@ -621,6 +623,14 @@ register_aliases_redefinition_overwrites() ->
         [<<"type Direction = #north | #south | #east | #west">>],
         beamtalk_compiler_server:get_aliases()
     ).
+
+%% ADR 0164: a parametric alias's line is `type Name(T) = ...`; its merge key
+%% is the bare name, so it replaces the non-parametric line of the same name.
+register_aliases_parametric_redefinition_overwrites() ->
+    beamtalk_compiler_server:clear_classes(),
+    ok = beamtalk_compiler_server:register_aliases([<<"type Option = Integer | Nil">>]),
+    ok = beamtalk_compiler_server:register_aliases([<<"type Option(T) = T | Nil">>]),
+    ?assertEqual([<<"type Option(T) = T | Nil">>], beamtalk_compiler_server:get_aliases()).
 
 %% ADR 0108 adversarial review finding: `beamtalk_compiler_server` is a
 %% single node-global process shared by every concurrent REPL session

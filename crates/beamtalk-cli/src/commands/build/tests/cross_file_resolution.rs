@@ -712,6 +712,7 @@ fn dependency_protocol_and_alias_infos_merge_and_resolve() {
     }];
     let dep_alias_infos = vec![AliasInfo {
         name: "Status".into(),
+        params: vec![],
         annotation: beamtalk_core::ast::TypeAnnotation::Simple(beamtalk_core::ast::Identifier {
             name: "Symbol".into(),
             span: beamtalk_core::source_analysis::Span::default(),

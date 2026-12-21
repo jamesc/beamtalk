@@ -3528,6 +3528,7 @@ mod tests {
         let mut alias_registry = AliasRegistry::new();
         alias_registry.register_test_alias(AliasInfo {
             name: "SecretKey".into(),
+            params: vec![],
             annotation: beamtalk_core::ast::TypeAnnotation::Simple(
                 beamtalk_core::ast::Identifier {
                     name: "String".into(),
@@ -3542,6 +3543,7 @@ mod tests {
         });
         alias_registry.register_test_alias(AliasInfo {
             name: "LocalKey".into(),
+            params: vec![],
             annotation: beamtalk_core::ast::TypeAnnotation::Simple(
                 beamtalk_core::ast::Identifier {
                     name: "String".into(),

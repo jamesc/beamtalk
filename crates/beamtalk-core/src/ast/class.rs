@@ -607,8 +607,9 @@ pub struct ProtocolUse {
 /// ```
 ///
 /// `type` is a contextual keyword, recognized only at top-level declaration
-/// position (`type` + uppercase identifier + `=` + type annotation); it
-/// remains a legal identifier everywhere else. Single-letter names (`type T
+/// position (`type` + uppercase identifier + (`=` or `(`)); it
+/// remains a legal identifier everywhere else. A parametric alias declares
+/// its parameters in parentheses, `type Option(T) = T | Nil` (ADR 0164 §1). Single-letter names (`type T
 /// = ...`) are rejected at parse time — reserved for ADR 0068's implicit
 /// method-local type parameters.
 ///
@@ -621,6 +622,10 @@ pub struct TypeAliasDefinition {
     /// The alias name (e.g., `RestartStrategy`). Must be 2+ characters —
     /// single-letter names are reserved for type parameters.
     pub name: Identifier,
+    /// Declared type parameters, `T` in `type Option(T) = T | Nil` (ADR
+    /// 0164 §1). Empty for a non-parametric alias. A parameter is in scope
+    /// only on this alias's right-hand side.
+    pub params: Vec<TypeParamDecl>,
     /// The type annotation this name expands to. Any `TypeAnnotation` is
     /// accepted (unions, singletons, generics, `\`/`&`, etc.) — not just
     /// singleton unions.

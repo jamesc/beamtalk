@@ -462,6 +462,42 @@ fn type_alias_trailing_comment_round_trip() {
     assert_identity(source);
 }
 
+#[test]
+fn parametric_type_alias_round_trip() {
+    // ADR 0164 §1.
+    let source = concat!(
+        "/// A value that may be missing.\n",
+        "type Option(T) = T | Nil\n",
+        "\n",
+        "internal type Table(K, V) = Dictionary(K, V)  // comment\n",
+    );
+    assert_identity(source);
+}
+
+#[test]
+fn parametric_type_alias_normalises_parameter_spacing() {
+    // `beamtalk fmt` writes the parameter list the way it writes a class's.
+    let source = "type Reducer( A ,X ) = Block(A, X, A)\n";
+    assert_eq!(
+        format_source(source).expect("formats"),
+        "type Reducer(A, X) = Block(A, X, A)\n"
+    );
+}
+
+#[test]
+fn parametric_type_alias_wrapped_union_round_trip() {
+    let source = concat!(
+        "type Wide(Element) =\n",
+        "  | Element\n",
+        "  | List(Element)\n",
+        "  | Dictionary(String, Element)\n",
+        "  | Set(Element)\n",
+        "  | Array(Element)\n",
+        "  | Nil\n",
+    );
+    assert_identity(source);
+}
+
 /// Builds an actor method with `depth` nested single-statement `ifTrue:`
 /// blocks and `^x` innermost.
 fn nested_if_true_source(depth: usize) -> String {

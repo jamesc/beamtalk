@@ -308,8 +308,10 @@ pub(crate) fn handle_inline_type_alias_definition(
 
     let alias = &module.type_aliases[0];
     let expansion = beamtalk_core::unparse::unparse_type_annotation_display(&alias.annotation);
+    let params: Vec<&str> = alias.params.iter().map(|p| p.name.name.as_str()).collect();
     type_alias_definition_ok_response(
         &alias.name.name,
+        &params,
         &expansion,
         alias.doc_comment.as_deref(),
         warnings,

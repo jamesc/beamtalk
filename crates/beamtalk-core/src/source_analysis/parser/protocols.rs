@@ -15,8 +15,9 @@ use super::declarations::{
 use super::{Diagnostic, Parser};
 
 impl Parser {
-    /// Parses a type alias definition: `type Name = <TypeAnnotation>`, or
-    /// `internal type Name = <TypeAnnotation>` (ADR 0071, ADR 0108 Phase 5).
+    /// Parses a type alias definition: `type Name = <TypeAnnotation>`,
+    /// `internal type Name = <TypeAnnotation>` (ADR 0071, ADR 0108 Phase 5),
+    /// or a parametric `type Name(T, ...) = <TypeAnnotation>` (ADR 0164 §1).
     ///
     /// Syntax:
     /// ```text
@@ -24,14 +25,16 @@ impl Parser {
     /// type RestartStrategy = #temporary | #transient | #permanent
     ///
     /// internal type ParserState = Integer | String
+    ///
+    /// type Table(V) = Dictionary(String, V)
     /// ```
     ///
     /// Only called after [`Self::is_at_type_alias_definition`] has confirmed the
-    /// `(internal)? type <UppercaseName> =` shape, so the optional `internal`
-    /// modifier, `type` keyword, the name, and the `=` are guaranteed present
-    /// here; only the right-hand-side annotation can still be malformed
-    /// (reported by `parse_type_annotation`/`parse_single_type_annotation`
-    /// themselves).
+    /// `(internal)? type <UppercaseName> (=|()` shape, so the optional
+    /// `internal` modifier, `type` keyword and the name are guaranteed present
+    /// here; the parameter list, the `=` and the right-hand-side annotation can
+    /// still be malformed (reported here and by
+    /// `parse_type_annotation`/`parse_single_type_annotation` themselves).
     ///
     /// Single-letter names (`type T = ...`) are a declaration error: ADR 0068
     /// reserves every bare single uppercase letter in type position for
@@ -64,11 +67,16 @@ impl Parser {
             ));
         }
 
+        // ADR 0164 §1: `type Option(T) = ...` declares parameters the way a
+        // class does (`Actor subclass: Cache(K, V)`), through the same parser.
+        let params = self.parse_optional_type_params();
+
         if !matches!(self.current_kind(), TokenKind::BinarySelector(op) if op == "=") {
             self.error("Expected '=' after type alias name in 'type' declaration");
             let span = start.merge(name.span);
             return TypeAliasDefinition {
                 name,
+                params,
                 annotation: TypeAnnotation::Simple(Identifier::new("Error", span)),
                 is_internal,
                 comments,
@@ -93,6 +101,7 @@ impl Parser {
 
         TypeAliasDefinition {
             name,
+            params,
             annotation,
             is_internal,
             comments,

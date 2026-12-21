@@ -160,6 +160,7 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
 
     let cross_file_alias = AliasInfo {
         name: EcoString::from("Timeout"),
+        params: vec![],
         annotation: TypeAnnotation::Simple(Identifier {
             name: EcoString::from("Integer"),
             span: Span::default(),
@@ -172,6 +173,7 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
     };
     let shadowed_alias = AliasInfo {
         name: EcoString::from("Id"),
+        params: vec![],
         annotation: TypeAnnotation::Simple(Identifier {
             name: EcoString::from("Integer"),
             span: Span::default(),
@@ -185,6 +187,7 @@ fn pre_loaded_alias_is_seeded_and_current_module_wins() {
     // Internal alias declared in a *different* package — must be excluded.
     let foreign_internal_alias = AliasInfo {
         name: EcoString::from("ParserState"),
+        params: vec![],
         annotation: TypeAnnotation::Simple(Identifier {
             name: EcoString::from("Integer"),
             span: Span::default(),
@@ -254,6 +257,7 @@ fn pre_loaded_internal_alias_from_same_package_is_still_seeded() {
 
     let same_package_internal_alias = AliasInfo {
         name: EcoString::from("ParserState"),
+        params: vec![],
         annotation: TypeAnnotation::Simple(Identifier {
             name: EcoString::from("Integer"),
             span: Span::default(),
@@ -311,6 +315,7 @@ fn referenced_aliases_records_a_seeded_cross_package_alias_and_excludes_a_foreig
 
     let public_dependency_alias = AliasInfo {
         name: EcoString::from("Timeout"),
+        params: vec![],
         annotation: TypeAnnotation::Simple(Identifier {
             name: EcoString::from("Integer"),
             span: Span::default(),
@@ -323,6 +328,7 @@ fn referenced_aliases_records_a_seeded_cross_package_alias_and_excludes_a_foreig
     };
     let foreign_internal_alias = AliasInfo {
         name: EcoString::from("ParserState"),
+        params: vec![],
         annotation: TypeAnnotation::Simple(Identifier {
             name: EcoString::from("Integer"),
             span: Span::default(),

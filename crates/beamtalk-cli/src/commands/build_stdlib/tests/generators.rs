@@ -141,6 +141,7 @@ fn test_generate_app_file_with_type_aliases() {
     let source_files = vec![Utf8PathBuf::from("lib/supervisor.bt")];
     let alias_metadata = vec![app_file::AliasMetadata {
         name: "SupervisionStrategy".to_string(),
+        params: vec![],
         expansion: "#oneForOne | #oneForAll | #restForOne".to_string(),
         doc: None,
         source_file: "lib/supervisor.bt".to_string(),

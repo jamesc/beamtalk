@@ -140,8 +140,8 @@ pub(crate) fn is_dependency_checkout_file(file: &Utf8Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FileInterface {
     classes: Vec<beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    /// `(name, expansion, is_internal, package)`, span-free.
-    aliases: Vec<(EcoString, DeclaredType, bool, Option<EcoString>)>,
+    /// `(name, (params, expansion), is_internal, package)`, span-free.
+    aliases: Vec<(EcoString, AliasShape, bool, Option<EcoString>)>,
     protocols: Vec<ProtocolInfo>,
 }
 
@@ -149,9 +149,16 @@ pub struct FileInterface {
 /// [`ProjectIndex::file_interface_matches`]).
 struct InterfaceView<'a> {
     classes: Vec<&'a beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo>,
-    aliases: Vec<(&'a EcoString, DeclaredType, bool, &'a Option<EcoString>)>,
+    aliases: Vec<(&'a EcoString, AliasShape, bool, &'a Option<EcoString>)>,
     protocols: Vec<&'a ProtocolInfo>,
 }
+
+/// What another file sees of a type alias: its declared parameters (ADR
+/// 0164) and its right-hand side as written. Both count: adding a parameter
+/// changes what a name in the body means (`Key` becomes the parameter, not
+/// a class) and how `Box(Integer)` resolves elsewhere, even when the body's
+/// text does not change.
+pub type AliasShape = (Vec<EcoString>, DeclaredType);
 
 /// `ProtocolInfo` equality ignoring where the protocol is declared: moving a
 /// declaration does not change what other files see. Destructured
@@ -667,17 +674,24 @@ impl ProjectIndex {
             .collect()
     }
 
-    /// `file`'s currently indexed `internal` aliases as `(name, expansion)`.
-    /// `DeclaredType` carries no spans, so moving an alias without changing
-    /// it is not a change. Used for detecting a change that makes its siblings'
-    /// exported signatures stale (BT-4778).
-    pub fn internal_aliases_of(&self, file: &Utf8PathBuf) -> Vec<(EcoString, DeclaredType)> {
+    /// `file`'s currently indexed `internal` aliases as `(name, (params,
+    /// expansion))` (see [`AliasShape`]: adding a parameter changes the
+    /// expansion even when the body's text does not). `DeclaredType` carries
+    /// no spans, so moving an alias without changing it is not a change. Used
+    /// for detecting a change that makes its siblings' exported signatures
+    /// stale (BT-4778).
+    pub fn internal_aliases_of(&self, file: &Utf8PathBuf) -> Vec<(EcoString, AliasShape)> {
         self.file_aliases
             .get(file)
             .map(|v| {
                 v.iter()
                     .filter(|i| i.is_internal)
-                    .map(|i| (i.name.clone(), (&i.annotation).into()))
+                    .map(|i| {
+                        (
+                            i.name.clone(),
+                            (i.params.clone(), DeclaredType::from(&i.annotation)),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -1104,7 +1118,7 @@ impl ProjectIndex {
             .map(|i| {
                 (
                     &i.name,
-                    DeclaredType::from(&i.annotation),
+                    (i.params.clone(), DeclaredType::from(&i.annotation)),
                     i.is_internal,
                     &i.package,
                 )

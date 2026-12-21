@@ -717,6 +717,36 @@ fn moving_dependency_alias_is_not_an_alias_change() {
     assert!(!before.is_empty());
 }
 
+/// ADR 0164: giving a dependency's internal alias parameters changes what
+/// a sibling's `Secret(Integer)` means even though the alias body's text is
+/// unchanged: without parameters it is an opaque generic class, with them it
+/// is the alias (`String`). It must count as an alias change, so the
+/// sibling's exported signature is re-expanded and the consumer sees the
+/// `String`/`Integer` mismatch.
+#[test]
+fn adding_dependency_alias_parameters_reexpands_sibling() {
+    let types = Utf8PathBuf::from("_build/deps/vault/src/Types.bt");
+    let vault = Utf8PathBuf::from("_build/deps/vault/src/Vault.bt");
+    let consumer_file = Utf8PathBuf::from("src/Client.bt");
+    let vault_src = "Object subclass: Vault\n  fetch: n :: Integer -> Secret(Integer) => \"x\"\n";
+    let mut service = SimpleLanguageService::new();
+    service.update_file(types.clone(), "internal type Secret = String\n".to_string());
+    service.update_file(vault, vault_src.to_string());
+    service.update_file(consumer_file.clone(), CLIENT_SRC.to_string());
+    assert!(mismatch_diags(&service, &consumer_file).is_empty());
+    let before = service.project_index.internal_aliases_of(&types);
+
+    service.update_file(
+        types.clone(),
+        "internal type Secret(T) = String\n".to_string(),
+    );
+    assert_ne!(before, service.project_index.internal_aliases_of(&types));
+    assert!(
+        !mismatch_diags(&service, &consumer_file).is_empty(),
+        "the sibling's `Secret(Integer)` must re-expand to `String`"
+    );
+}
+
 /// A workspace preload indexes the files as a batch ([`SimpleLanguageService::update_files`]):
 /// the result matches indexing them one at a time, whatever the order.
 #[test]
