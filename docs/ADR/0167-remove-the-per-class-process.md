@@ -76,47 +76,48 @@ ADR 0158 §2's design is adopted as written: one synchronous registrar `gen_serv
 - Lock order: the workspace edit executor (ADR 0157) outside, the registrar inside it, the shadow-flag tag lock innermost. The registrar never submits a workspace edit, so it cannot wait on the executor.
 - Tables keep their existing heir, so rows outlive a registrar crash; only writes in flight fail.
 
-### 2. A class object carries an opaque id, not a pid
+### 2. A class object carries its name, not a pid
 
-> **Not settled: see [Open Questions](#open-questions-from-review-2026-12-21) 1.** Review found the rename row below inconsistent with structural equality, and that a runtime id keeps a read on every class reference. The shape of the id is decided before stage 2.
+A class object becomes `{'$beamtalk_class', Name}` and a metaclass object `{'$beamtalk_metaclass', Name}`. This is candidate T of ADR 0158 §5, with D2's tags. The owner preferred an opaque id when this was deferred (D4); review showed that a runtime id keeps a read on every class reference and that the rename promise it was meant to buy does not follow from structural equality (an id carried in a tuple whose name slot changes is still a different tuple). A compile-time id would fix both but needs an id persisted across builds, to keep a promise the runtime does not keep today. So the name alone:
 
-A class object becomes `{'$beamtalk_class', Name, ClassId}` and a metaclass object `{'$beamtalk_metaclass', Name, ClassId}`, where `ClassId` is a unique integer (`erlang:unique_integer([positive])` at first registration) stored in the class row. This is candidate O of ADR 0158 §5, the owner's stated preference (D4).
+| Event | Held reference |
+|---|---|
+| Hot reload of the same class | `==` to a fresh `Foo`; sees the new methods |
+| Crash of anything that held class state | not applicable: there is no class process; the row lives in ETS under its heir |
+| Rename `Foo` → `Bar` | a send raises `class_not_found` for `Foo`. **Same as today** for an ordinary class: rename starts a new class process and stops the old one (`beamtalk_class_refactor.erl:1248`), so a held reference is already dead. Changes only for ClassBuilder classes, which keep their pid across a rename today |
+| Class removed | a send raises `class_not_found` (structured, as a dead class does today) |
+| Removed, then a new `Foo` defined | `==` to the new `Foo`; a send goes to the new class |
 
-| Event | `ClassId` | Held reference |
-|---|---|---|
-| Hot reload of the same class | unchanged | `==` to a fresh `Foo`; sees the new methods |
-| Rename `Foo` → `Bar` | unchanged; the registrar keeps an alias row `Foo` → id until the next full rebuild of the workspace | resolves to `Bar`; `==` to a fresh `Bar` |
-| Class removed | row gone | a send raises `class_not_found` (structured, as a dead class does today) |
-| Removed, then a new `Foo` defined | new id | not `==` to the new `Foo`; a send resolves by name to the new class |
-
-- Equality and hashing are structural on the tuple, so `Foo == Foo` holds across reloads, renames and crashes. Ids are per node and per run: nothing persists a class object (ADR 0158, 2026-12-15 amendment), and decoding a class reference from another node resolves the name on the receiving node and installs that node's id.
-- Dispatch reads the module from the row by `Name`, as the static call keys already do. The id is for identity only; no hot path reads it.
-- Every cache keyed on the class pid (static call keys, the class-method owner memo, the pg group `beamtalk_classes`, `class_name_for_pid`) re-keys on the name.
-- The codegen tuple emission and its conformance fixture (`util.rs`) change in the same PR as the runtime, as D2 did.
+- **A class reference is a literal.** Codegen emits `{'$beamtalk_class', 'Foo'}` in place of today's `persistent_term` read (`class_send.rs`, `util.rs`), so row 14b becomes a literal, like Elixir's module name. This is the read-free class send ADR 0166 records as parked (BT-5268, 19-32 ns to 9 ns on class-method sends): it was parked because a name-carrying reference broke pid-based identity, which this decision removes.
+- **Equality and hashing are structural**, so they are the name. Raw-term paths (FFI, `erpc` results, raw messages) carry the name, which means the same thing on every node, so the BT-5274 patch-up (`local_class_pid/3`, `ensure_local_class_object`) is deleted. The wire terms `{'$beamtalk_class_ref', Name}` and `{'$beamtalk_metaclass_ref', Name}` do not change.
+- Dispatch reads the module from the row by `Name`, as the static call keys already do. Every cache keyed on the class pid (static call keys, the class-method owner memo, the pg group `beamtalk_classes`, `class_name_for_pid`) re-keys on the name.
+- **The flat class namespace stays** (ADR 0031, ADR 0070). If classes become package-qualified later, the name slot carries the qualified name; that is a change to the name, not to this shape.
+- The codegen tuple emission and its conformance fixture (`util.rs`) change in the same PR as the runtime, as D2 did. Mixed versions follow D2's rule: accept old, send new, no `?BT_WIRE_VERSION` bump; the wire terms are already by name, so only raw-term paths see the new shape.
 
 ### 3. `spawn`, `spawnWith:` and the `TestCase` run selectors run in the caller
 
 As ADR 0158 §3 proposed: they need only the name, module and abstract flag from the row. `spawn` already starts actors unlinked. A `native:` actor whose facade `spawn` calls `BackingModule:start_link/1` on the dynamic path would now link to the caller instead of the class process; it is started unlinked instead, as plain `spawn` is, so an actor started from a short-lived process does not die with it. These seven selectors (`spawn`, `spawnWith:`, `runAll`, `runAll:`, `run:`, `run:replay:`, `run:method:`) leave `PROCESS_BOUND_CLASS_SELECTORS` (`class_info.rs`, 14 entries today). The `TestCase` run selectors keep their bound: today it is the 300 s `gen_server:call` timeout (`beamtalk_class_dispatch.erl`), and in the caller it becomes a monitor plus `receive ... after` on the spawned test execution (`spawn_test_execution/6` already answers its caller). A user-defined class-side `startLink` / `startLink:` follows §4, like `new` / `new:`. `supervise`, `spawnAs:` and `spawnWith:as:` already start in the caller and only lose their entry.
 
-### 4. `new` / `new:` run in the caller when provably safe, otherwise in one shared owner
+### 4. `new` / `new:` run in the caller when provably safe, otherwise in that class's owner
 
 A user-written class-side `new` or `new:` may create a resource tied to the process that runs it. Today the class process owns it. The `class-method-process-resource` lint cannot be the only safeguard, because it checks a method's own body against a curated table of FFI calls and does not see through helpers: a constructor that calls a helper that opens a port would pass it, and the port would die with whichever caller ran first.
 
 So the decision is made by an allow-list, and a miss costs speed, not correctness:
 
 - **Caller path.** A class-side `new` / `new:` (and a user-defined class-side `startLink` / `startLink:`) runs in the caller when the compiler can show that everything it does is on a known resource-free list: Value construction, `withAll:`-style forwards to the class's own in-caller class methods (followed through those methods only, as BT-4475 does, so a verdict never depends on another class's body), primitives, `self delegate` only to a listed backing module (not in general: `AtomicCounter new:` is a delegate and runs `ets:new` with `named_table`, and a user `native:` delegate can do anything), and FFI calls on a curated **safe** list (`make_ref`, `newAnnouncer:`, which builds a map around a `make_ref`, pure `lists`/`maps` functions, …). This replaces today's deny-list test (`plain_ffi_forward` accepts any FFI call that is *not* in the process-sensitive table, `hierarchy_queries.rs`) and extends the BT-4464/BT-4475 shapes; `explicit_class_new_builds_in_caller` and `explicit_class_constructor_shape` are its starting point.
-- **Owner path.** Anything the compiler cannot show safe runs in **one shared owner process** (`beamtalk_constructor_owner`), started under the runtime supervisor:
-  - It runs the constructor and replies; what the constructor creates belongs to it and lives until the node stops, as with the class process today.
+- **Owner path.** Anything the compiler cannot show safe runs in **that class's constructor owner**, a process started for the class the first time one of its owner-path constructors runs (ADR 0158 hybrid G). Owners are started under one `simple_one_for_one` supervisor and found by class name; an owner is not part of class identity, and a class whose constructors all take the caller path never gets one.
+  - It runs the constructor and replies; what the constructor creates belongs to it and lives until the class is removed or the node stops, as with the class process today.
+  - One owner per class keeps today's isolation: a slow constructor delays only its own class, two classes' constructors cannot deadlock on each other unless their classes call each other in a cycle (as today), and a crash affects one class's resources.
   - It runs each constructor inside a `try`: an error goes back to the caller and never crashes the owner.
-  - ETS tables it creates get the runtime supervisor as heir, so a crash of the owner does not lose them.
-  - A constructor already running in the owner that reaches another owner-path constructor runs it directly (one `self()` check), so nesting cannot deadlock.
+  - A constructor already running in the owner that reaches another owner-path constructor of the same class runs it directly (one `self()` check), so nesting cannot deadlock.
   - Calls carry the existing `instantiation_call_timeout`.
   - It mirrors the caller's session context and `beamtalk_dispatch_caller_pid` while a constructor runs, as the class process does today (`beamtalk_class_session`, `beamtalk_object_class.erl`), so `Console` output, `Session current` and `File` handle ownership (`beamtalk_file:resolve_owner/0`) behave as now. That machinery moves to the owner; it is not deleted.
   - It traps exits, so a process a constructor `start_link`s cannot take it down; an `'EXIT'` from such a process is logged and dropped.
-  - Tables a constructor creates get a dedicated heir process (not a supervisor, which would log the `'ETS-TRANSFER'` message), set by the owner with `ets:setopts/2` after the constructor returns.
-  - Known costs of one shared owner: a slow constructor (network I/O) delays every other owner-path constructor on the node, and two owner-path constructors that wait on each other through an actor deadlock until the timeout, where today their two class processes would not. The counters show whether either happens.
-  - It counts its calls per class (`beamtalk_constructor_owner:stats/0`), so the next stage has data.
+  - Tables a constructor creates get a dedicated heir process (not a supervisor, which would log the `'ETS-TRANSFER'` message), set by the owner with `ets:setopts/2` after the constructor returns, so a crash of the owner does not lose them.
+  - Removing a class stops its owner, and with it what the owner holds, as removing a class stops its class process today.
+  - Each owner counts its calls (`beamtalk_constructor_owner:stats/0` over all owners), so stage 3 has data.
 - **Dev/test check.** In development and test builds (not `--optimize`), a constructor taking the caller path is wrapped: before and after, it reads `process_info(self(), [links, monitors])` and `erlang:system_info(ets_count)`. If links or monitors grew, or the table count grew and a scan finds a new table the caller owns, it logs a warning naming the class and selector: the allow-list was wrong. Measured cost: about 100 ns per `process_info` and 160 ns per `ets_count` read, so about 0.5 µs per wrapped call; the owned-table scan (about 77 µs on a node with 319 tables) runs only when the count grew. Timers are not detectable cheaply and are left to the allow-list. Two limits: `ets_count` is node-wide, so on a busy node the scan runs more often than needed, and `links` can grow because another process linked to the caller; the warning names the new link or table so a false positive is visible.
+- **CI sweep.** A test runs every caller-path class-side constructor in the stdlib and in the example packages, each in a fresh process, and diffs what that process owns (links, monitors, ports, ETS tables) before and after. Any growth fails the test, naming the class and selector. It costs nothing at run time and has no false positives; the dev/test check above covers user code, which the sweep cannot see.
 - **`AtomicCounter`** moves its named tables to one runtime-owned table before `new:` leaves the class process, so it takes the caller path.
 
 ```beamtalk
@@ -132,42 +133,40 @@ Shape new                         // => ERROR: Shape is abstract
 // A user constructor the compiler cannot show safe takes the owner path, and
 // what it creates outlives the caller exactly as it does today.
 Object subclass: PortHolder
-  class new => (Erlang my_native) openPort
+  class new => (Erlang my_native) openPort   // runs in PortHolder's owner
 ```
 
 ### Staging
 
 | Stage | Lands | Gate |
 |---|---|---|
-| 1 | §3 (`spawn`, `spawnWith:`, `TestCase` selectors in the caller); `AtomicCounter` on a runtime-owned table; the shared owner and the allow-list for `new` / `new:` (§4), with the dev/test check and the owner's counters | existing suites; **new**: every selector leaving the list is callable with the class process suspended (`sys:suspend`); a test per §4 path |
-| 2 | §1 registrar; §2 class identity; delete the per-class process, recovery, monitor, pid table, owner stamping and self-call guards; re-key pid-keyed caches | ADR 0158 §4's stage (iii) safety net: `just test-repl-protocol`, `just test-corpus`, distribution suites, hot-reload tests; the ADR 0162 class-registry model rewritten for the registrar and the constructor owner (its `define` and kill targets assume class processes), in place of an ad-hoc concurrent-writers test; full `just bench-vs-elixir`, node boot time and a large workspace load before and after (every `on_load` now waits in one mailbox) |
-| 3 | If the owner's counters show no use outside the stdlib across the test suites, the examples and the packages (Catalina, Buccaneer, exdura, symphony): delete the owner path and the allow-list, run `new` / `new:` in the caller like every class method, and extend the `class-method-process-resource` lint to them | a separate owner decision with the counter data; until then stage 1's design holds |
+| 1 | §3 (`spawn`, `spawnWith:`, `TestCase` selectors in the caller); `AtomicCounter` on a runtime-owned table; the per-class owners and the allow-list for `new` / `new:` (§4), with the dev/test check, the CI sweep and the owners' counters | existing suites; **new**: every selector leaving the list is callable with the class process suspended (`sys:suspend`); a test per §4 path |
+| 2 | §1 registrar; §2 class identity; delete the per-class process, recovery, monitor, pid table, owner stamping and self-call guards; re-key pid-keyed caches | ADR 0158 §4's stage (iii) safety net: `just test-repl-protocol`, `just test-corpus`, distribution suites, hot-reload tests; the ADR 0162 class-registry model rewritten for the registrar and the constructor owners (its `define` and kill targets assume class processes), in place of an ad-hoc concurrent-writers test; full `just bench-vs-elixir`, node boot time and a large workspace load before and after (every `on_load` now waits in one mailbox) |
+| 3 | If the owners' counters show no use outside the stdlib across the test suites, the examples and the packages (Catalina, Buccaneer, exdura, symphony): delete the owner path and the allow-list, run `new` / `new:` in the caller like every class method, and extend the `class-method-process-resource` lint to them | a separate owner decision with the counter data; until then stage 1's design holds |
 
-## Open Questions (from review, 2026-12-21)
+## Review Decisions (2026-12-21)
 
-1. **Identity: what makes a reference stable across a rename, and what does a class reference cost?** As written, §2's rename row does not follow from structural equality: after `Foo` → `Bar` a held `{'$beamtalk_class', 'Foo', Id}` is not `==` to `{'$beamtalk_class', 'Bar', Id}`, and routing by name sends it to a later, unrelated `Foo`. And a runtime-allocated id means every class reference reads it at run time (a `persistent_term` read, as row 14b pays today), so row 14b does not improve. The choices:
-   - **(a) Id-only equality and routing.** `==` and `hash` compare the id; dispatch maps id to class. Keeps the rename promise; needs custom equality for class objects and a read per reference.
-   - **(b) Name only (ADR 0158 candidate T).** A class reference is a literal `{'$beamtalk_class', 'Foo'}`: no read at all, which is the read-free class send ADR 0166 records as parked (BT-5268: 19-32 ns to 9 ns). A held reference goes stale on rename; removed-and-redefined is `==`.
-   - **(c) A compile-time id.** Allocated when the class is first compiled and carried in its module, so the reference is a literal; a rename carries the id forward. Costs a persisted id per class.
-   Raw-term paths (FFI, `erpc`, raw messages) carry the sender's id under (a) and (c), so the BT-5274 patch-up stays; under (b) the name is enough.
-2. **The constructor fallback.** Review found the shared owner needs more than this ADR first assumed (session mirroring, trap-exit, heir handling, cross-class deadlock and head-of-line blocking), and that its verdict can depend on the build surface. The alternatives are: lazily spawned per-class owners (keeps today's isolation, about the same code), or going straight to stage 3 (no owner: `new` / `new:` in the caller, the lint extended with same-package follow-through, an explicit opt-in annotation as the escape hatch). The repository's only resource-creating class-side constructor is `AtomicCounter new:`, which moves to a runtime-owned table in stage 1 either way.
-3. **Dev/test check or test-time sweep.** A test that runs every caller-path constructor in the stdlib and packages in a fresh process and diffs what that process owns costs nothing at run time and has no false positives; the runtime check also catches constructors in user code. Keep one or both?
+`/review-adr` raised three questions; the owner took the recommendations:
+
+1. **Identity: name only (§2).** A runtime opaque id kept a read on every class reference and did not deliver the rename promise; a compile-time id needed a persisted id per class to keep a promise the runtime does not keep today (rename already stops the old class process). Name only makes a class reference a literal.
+2. **Constructor fallback: one owner per class, started on first use (§4).** A single shared owner added cross-class head-of-line blocking, cross-class deadlock and a node-wide blast radius that today's design does not have. Per-class owners keep today's behaviour and isolation for about the same code.
+3. **Both the dev/test check and a CI sweep (§4).** The sweep proves the stdlib and packages deterministically; the runtime check covers user code.
 
 ## Prior Art
 
-- **Pharo / Squeak.** A class is an ordinary heap object; `Foo new` allocates and nothing owns anything. A class keeps its identity when it is recompiled or reshaped: the class builder migrates instances and redirects references to the new class with `becomeForward:`, so every held reference sees the new class. Our opaque id plays that role without `become:`, which the BEAM does not have.
-- **Ruby / Python.** Classes are ordinary objects with no thread or process of their own; reopening a Ruby class or reloading a Python module keeps (Ruby) or replaces (Python, `importlib.reload`) the class object. Python's replacement is the familiar stale-reference trap that a stable id avoids.
+- **Pharo / Squeak.** A class is an ordinary heap object; `Foo new` allocates and nothing owns anything. A class keeps its identity when it is recompiled or reshaped: the class builder migrates instances and redirects references to the new class with `becomeForward:`, so every held reference sees the new class. Our name-keyed class object gets the reload half of that without `become:`, which the BEAM does not have; Pharo's rename keeps identity too, which ours does not (nor does today's runtime).
+- **Ruby / Python.** Classes are ordinary objects with no thread or process of their own; reopening a Ruby class or reloading a Python module keeps (Ruby) or replaces (Python, `importlib.reload`) the class object. Python's replacement is the familiar stale-reference trap; a reference resolved by name at each send avoids it for reloads.
 - **Newspeak.** Classes are values produced by evaluating class declarations; there is no global mutable class owner. Supports taking class state out of the class (ADR 0153).
-- **Erlang / Elixir.** A module is not a process. Code loading is serialised by the code server, one process for the node, which is the precedent for one registrar. A resource belongs to the process that creates it; a long-lived one goes into a process in the supervision tree. Our caller path is that rule; the shared owner is the compatibility fallback for code written against the old one.
-- **Akka / Orleans.** Grains and actors have identities independent of their current activation; a reference resolves to whichever activation is live. Same split as the opaque id: identity in a stable key, location resolved at use.
+- **Erlang / Elixir.** A module is not a process. Code loading is serialised by the code server, one process for the node, which is the precedent for one registrar. A resource belongs to the process that creates it; a long-lived one goes into a process in the supervision tree. Our caller path is that rule; the per-class owner is the compatibility fallback for code written against the old one. An Erlang module is also named by an atom, the precedent for name-only class identity.
+- **Akka / Orleans.** Grains and actors have identities independent of their current activation; a reference resolves to whichever activation is live. Same split as name-keyed identity: identity in a stable key, the implementation resolved at use.
 
 ## User Impact
 
 - **Newcomer:** nothing visible. Classes answer the same messages; errors are the same structured errors.
-- **Smalltalk developer:** classes and metaclasses stay objects that answer `name`, `superclass`, `methods`, `new`. A held class reference is equal to a fresh one after a reload or a crash, as in Pharo; today it is not after a crash restart.
-- **Erlang/Elixir developer:** observer no longer shows one process per class. Resource ownership follows the BEAM rule for everything except constructors on the owner path, which behave as today.
-- **Operator:** fewer processes, no class restart storms, no lazy recovery. One registrar and one constructor owner are new single points of failure; rows and owner-created ETS tables survive their crash through heirs, and only writes or owner-path constructors in flight fail.
-- **Tooling:** class identity no longer changes on crash restart, so the LSP and MCP can cache class objects by id.
+- **Smalltalk developer:** classes and metaclasses stay objects that answer `name`, `superclass`, `methods`, `new`. A held class reference is equal to a fresh one after a reload or a crash, as in Pharo; today it is not after a crash restart. Unlike Pharo, a reference held across a rename stops working (as it does today).
+- **Erlang/Elixir developer:** observer no longer shows one process per class. A class reference is an atom-named term, as a module is. Resource ownership follows the BEAM rule for everything except constructors on the owner path, which behave as today, now in a process that exists only for classes that need one.
+- **Operator:** fewer processes, no class restart storms, no lazy recovery. The registrar is a new single point of failure for class writes; rows survive its crash through their heir, and only writes in flight fail. Constructor owners exist only for classes that need them and fail per class, as class processes do today.
+- **Tooling:** a class object is its name, so the LSP and MCP can treat it as a plain key; it no longer changes on a crash restart.
 
 ## Steelman Analysis
 
@@ -180,15 +179,18 @@ Object subclass: PortHolder
 - **BEAM veteran:** "One rule for every class method, the Erlang rule. No hidden owner, which is exactly what the no-image-mechanics principle bans."
 - **Language designer:** "No special case and about 500 fewer lines than the fallback."
 
-### A pool of owners keyed by class hash
-- **Operator:** "No single queue for owner-path constructors, and a crash affects only one shard."
+### One shared constructor owner
+- **Language designer:** "One process, one place to look, and no per-class process registry left at all."
+- **Operator:** "A fixed number of processes, whatever the number of classes."
 
-### Name-only identity (ADR 0158 candidate T)
-- **Language designer:** "No id to allocate or carry; equality is the name, every cache already keys on the name."
+### An opaque class id (ADR 0158 candidate O)
+- **Smalltalk purist:** "Identity should survive a rename, as it does in Pharo."
+- **Language designer:** "A qualified namespace later is easier when identity is not the name."
 
 ### Tension points
 - The pure caller rule is the cleanest design, but its safety rests on a lint with a known blind spot (helpers). The allow-list with a fallback trades about 500 lines for making that blind spot a slowdown instead of a lost resource, and stage 3 removes the fallback if the data says it is unused.
-- Name-only identity is simpler, but makes a held reference stale on rename and makes the flat namespace permanent; the id costs one integer per class.
+- An opaque id is the purist's choice, but it costs a read on every class reference, which is most of what this ADR sets out to remove, to keep a rename promise the runtime does not make today.
+- A shared owner is fewer processes; per-class owners keep today's failure isolation. Isolation won, because the shared owner's failure modes are new and the process count only matters for classes that need an owner at all.
 
 ## Alternatives Considered
 
@@ -198,14 +200,11 @@ Rejected: the evidence above shows its cost is per use and per line of code, not
 ### Pure caller + lint for `new` / `new:` now
 Deferred to stage 3: correct for all code in the repository today (the only resource-creating class-side constructor in the stdlib and the five example dependencies is `AtomicCounter new:`), but a lint miss in user code silently loses a resource.
 
-### A pool of constructor owners
-Rejected for now: more code for a path expected to be nearly unused. The owner's counters will show whether the single queue matters.
+### One shared constructor owner
+Rejected in review: a slow constructor would delay every class's owner-path constructors, two classes' constructors could deadlock on each other through an actor, and one crash would affect every class's resources. None of these happens today.
 
-### Name-only identity
-Open (Open Questions 1): it goes stale on rename and fixes the flat namespace, but makes a class reference a literal with no read, which neither runtime-id design does.
-
-### Lazily spawned per-class owners (ADR 0158 hybrid G)
-Instead of one shared owner, start an owner process for a class the first time one of its owner-path constructors runs, keyed by class name and not part of class identity. It keeps today's isolation (no cross-class head-of-line blocking or cross-class deadlock, a crash affects one class) for about the same code as the shared owner. Not chosen yet; see Open Questions.
+### An opaque class id (runtime or compile-time)
+Rejected in review. A runtime id keeps a read on every class reference, and the rename promise does not follow from structural equality unless equality is made custom. A compile-time id makes references literals and could survive a rename, but needs an id persisted per class across builds, to keep a promise today's runtime does not keep.
 
 ### A per-class lock instead of a registrar
 Rejected by ADR 0158 §2: it cannot cover `on_load` registration (BT-5850).
@@ -214,14 +213,16 @@ Rejected by ADR 0158 §2: it cannot cover `on_load` registration (BT-5850).
 
 ### Positive
 - Deletes the per-class process, its recovery, monitor, pid table, owner stamping and 17 self-call guards: roughly 2,600 lines of runtime code and about 70 pid-matching sites (session mirroring moves to the constructor owner).
-- Removes per-use identity work from class references, inherited class sends and `isKindOf:`, the source of the gaps in rows 14b, 3e, 12b and 3d.
-- Class identity is stable across crashes and renames; held references keep working.
+- Removes per-use identity work from class references, inherited class sends and `isKindOf:`, the source of the gaps in rows 14b, 3e, 12b and 3d; a class reference becomes a literal.
+- Class identity is stable across crashes and reloads, and the same on every node; the BT-5274 raw-term patch-up is deleted.
 - `spawn` and the `TestCase` selectors no longer queue on a class process.
 - Two ADR 0157 hazards go away: an edit issued from inside a class process (its re-entrancy case 1, which hangs today) can no longer happen, and the workspace index build no longer makes two `gen_server:call`s to every class process on each method save.
 
 ### Negative
-- Two new node-wide processes (registrar, constructor owner), each a single point of failure for its writes or calls in flight.
-- Owner-path constructors are serialised node-wide.
+- The registrar is a new node-wide single point of failure for class writes in flight, and every `on_load` waits in its mailbox.
+- Owner-path constructors keep a process per class, so the per-class process registry survives for the classes that need one.
+- A ClassBuilder class's held reference no longer survives a rename (ordinary classes already do not).
+- The flat class namespace stays the identity until names are qualified.
 - The allow-list must be maintained; a missing safe call sends a constructor to the owner (slower, still correct).
 - A large change across runtime, codegen and distribution code: class pids are also used in 13 `beamtalk_workspace` and 3 `beamtalk_stdlib` source files, and 90 runtime test files reference `beamtalk_test_class`. BT-5268's prototype of name-carrying class references broke 50 tests (ADR 0166).
 - Who owns what a constructor creates can depend on what the compiler can see: the in-caller check fails closed on an incomplete surface or a cross-file parent (`constructor_chain_allows_in_caller`, `hierarchy_queries.rs`), so the same constructor may take the owner path in one build and the caller path in another. Both paths behave the same for a constructor that creates nothing, which is the case the allow-list admits; the difference is only visible for constructors the allow-list misjudges.
@@ -229,23 +230,25 @@ Rejected by ADR 0158 §2: it cannot cover `on_load` registration (BT-5850).
 ### Neutral
 - The wire format does not change.
 - `new` / `new:` keep a special case until stage 3.
+- Removing a class stops its constructor owner, as it stops the class process today.
 
 ## Implementation
 
 Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class process") becomes the stage 2 issue.
 
-- **Compiler** (`beamtalk-core`): allow-list classifier replacing `plain_ffi_forward`'s deny-list test; `PROCESS_BOUND_CLASS_SELECTORS` loses six selectors in stage 1.
-- **Codegen** (`beamtalk-codegen`): class and metaclass tuple emission with the id; conformance fixture.
-- **Runtime**: `beamtalk_class_registrar` (new), `beamtalk_constructor_owner` (new), `beamtalk_class_dispatch` routing, `beamtalk_class_shadow_flags` and derived-cache re-keying, deletion of `beamtalk_object_class`, `beamtalk_class_dispatch_recovery`, `beamtalk_class_monitor` and the pid table.
+- **Compiler** (`beamtalk-core`): allow-list classifier replacing `plain_ffi_forward`'s deny-list test; `PROCESS_BOUND_CLASS_SELECTORS` loses seven selectors in stage 1.
+- **Codegen** (`beamtalk-codegen`): class and metaclass references emitted as literals `{'$beamtalk_class', Name}` (`class_send.rs`, `util.rs`); conformance fixture.
+- **Runtime**: `beamtalk_class_registrar` (new), `beamtalk_constructor_owner` and its supervisor (new; takes over `beamtalk_class_session`), `beamtalk_class_dispatch` routing, `beamtalk_class_shadow_flags` and derived-cache re-keying, deletion of `beamtalk_object_class`, `beamtalk_class_dispatch_recovery`, `beamtalk_class_monitor`, the pid table and the BT-5274 raw-term patch-up.
+- **Tests**: the CI constructor sweep (§4); the ADR 0162 class-registry model.
 - **Stdlib**: `AtomicCounter` on a runtime-owned table.
 - **Docs**: `docs/beamtalk-language-features.md` § Where a class method runs and the process-bound list.
 
 ## Migration Path
 
-No source changes. A class-side constructor that relies on the class process owning what it creates keeps working through the owner path. One behaviour moves: today a class-side `new` that is a plain forward to an FFI call outside the process-sensitive table runs in the caller (`plain_ffi_forward`); under the allow-list, an FFI call not on the safe list sends it to the owner, so what it creates now outlives the caller. The safe list should start with every FFI call such constructors make in the stdlib and the example packages, so none of them moves. If stage 3 is accepted, such constructors get the lint warning and move their resource into an Actor.
+No source changes. A class-side constructor that relies on the class process owning what it creates keeps working through its class's owner. One behaviour moves: today a class-side `new` that is a plain forward to an FFI call outside the process-sensitive table runs in the caller (`plain_ffi_forward`); under the allow-list, an FFI call not on the safe list sends it to the owner, so what it creates now outlives the caller, as it would have before BT-4464. The safe list should start with every FFI call such constructors make in the stdlib and the example packages, so none of them moves. If stage 3 is accepted, such constructors get the lint warning and move their resource into an Actor.
 
 ## References
 - Related issues: BT-5940, BT-5850, BT-4464, BT-4475, BT-5275, BT-6687
-- Related ADRs: ADR 0158 (reopened here), ADR 0142, ADR 0153, ADR 0157 (workspace edit executor), ADR 0166 (guarded sends; BT-5268, the parked read-free static class send), ADR 0126 (distribution), ADR 0036 (metaclass tower)
+- Related ADRs: ADR 0158 (reopened here), ADR 0031 and ADR 0070 (flat class namespace), ADR 0142, ADR 0153, ADR 0157 (workspace edit executor), ADR 0166 (guarded sends; BT-5268, the parked read-free static class send), ADR 0126 (distribution), ADR 0036 (metaclass tower)
 - Benchmarks: `benchmarks/vs-elixir/results/bench-main-ad7388a88.md`, `just bench-vs-elixir-benchee` with `BENCHEE_ROWS=16c BENCHEE_PARALLEL=1,4,8,16`
 - Principles: `docs/beamtalk-principles.md` §4
