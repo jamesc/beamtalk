@@ -257,6 +257,7 @@ Object subclass: Widget
     let mut alias_registry = AliasRegistry::new();
     alias_registry.register_test_alias(AliasInfo {
         name: "RestartStrategy".into(),
+        params: vec![],
         annotation: crate::ast::TypeAnnotation::Union {
             types: vec![
                 crate::ast::TypeAnnotation::Singleton {
@@ -557,6 +558,7 @@ fn instance_arg_rejected_for_class_typed_alias_parameter() {
     let mut alias_registry = AliasRegistry::new();
     alias_registry.register_test_alias(AliasInfo {
         name: "ClassAlias".into(),
+        params: vec![],
         annotation: crate::ast::TypeAnnotation::Simple(crate::ast::Identifier {
             name: "Class".into(),
             span: crate::source_analysis::Span::new(0, 1),
@@ -644,6 +646,7 @@ fn arg_ty_side_alias_name_is_recorded_in_referenced_aliases() {
     let mut alias_registry = AliasRegistry::new();
     alias_registry.register_test_alias(AliasInfo {
         name: "RestartStrategy".into(),
+        params: vec![],
         annotation: crate::ast::TypeAnnotation::Union {
             types: vec![
                 crate::ast::TypeAnnotation::Singleton {

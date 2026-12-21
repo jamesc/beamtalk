@@ -989,7 +989,7 @@ impl TypeChecker {
         if depth == 0 || self.alias_registry.is_none() {
             return dt.clone();
         }
-        match dt {
+        match &*self.as_alias_reference(dt) {
             DeclaredType::Simple(name) => {
                 if type_resolver::names_type_var(name, Some(hierarchy)) {
                     return dt.clone();

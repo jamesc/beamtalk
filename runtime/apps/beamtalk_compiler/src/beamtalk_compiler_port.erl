@@ -1232,6 +1232,7 @@ reply_atoms() ->
         ok,
         other,
         param_types,
+        params,
         pre_loaded_alias_collision,
         prev_source,
         protocol_definition,
@@ -1475,18 +1476,23 @@ handle_response(
 %% ADR 0108 Phase 8: type alias definition response — no
 %% core_erlang, since an alias erases entirely at resolution time and has no
 %% runtime representation to compile (ADR 0108 Semantics).
-handle_response(#{
-    status := ok,
-    kind := type_alias_definition,
-    alias_name := AliasName,
-    expansion := Expansion,
-    doc_comment := DocComment,
-    warnings := Warnings
-}) ->
+handle_response(
+    #{
+        status := ok,
+        kind := type_alias_definition,
+        alias_name := AliasName,
+        expansion := Expansion,
+        doc_comment := DocComment,
+        warnings := Warnings
+    } = Response
+) ->
     %% `DocComment` decodes as the atom `undefined` (Rust's `None`) or a
-    %% binary (Rust's `Some(text)`) — passed through as-is.
+    %% binary (Rust's `Some(text)`) — passed through as-is. `params` (ADR
+    %% 0164) is the declared type parameter names; a compiler that predates
+    %% it sends none, which reads as no parameters.
     {ok, type_alias_definition, #{
         alias_name => AliasName,
+        params => maps:get(params, Response, []),
         expansion => Expansion,
         doc_comment => DocComment,
         warnings => Warnings

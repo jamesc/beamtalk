@@ -511,6 +511,65 @@ impl DeclaredType {
         }
     }
 
+    /// Replaces every bare [`Simple`](Self::Simple) name bound in `bindings`
+    /// with its bound type, simultaneously: a bound type is never itself
+    /// rewritten, so a replacement that happens to mention a bound name is
+    /// not captured (ADR 0164 §4, §5: a type alias's parameters on its
+    /// declared right-hand side). A generic base and a singleton are not type
+    /// positions a parameter can stand in.
+    ///
+    /// A bound name's metaclass (`T class`) becomes the bound class's
+    /// metaclass when the binding is a plain class name (`Integer class`),
+    /// and `Dynamic` otherwise: the metaclass of `Dynamic` or of a union is
+    /// no single class, and leaving `T class` would name the metaclass of a
+    /// class `T` that does not exist.
+    #[must_use]
+    pub fn substitute(&self, bindings: &[(EcoString, DeclaredType)]) -> DeclaredType {
+        if bindings.is_empty() {
+            return self.clone();
+        }
+        match self {
+            Self::Simple(name) => bindings
+                .iter()
+                .find(|(bound, _)| bound == name)
+                .map_or_else(|| self.clone(), |(_, ty)| ty.clone()),
+            Self::ClassOf(name) => match bindings.iter().find(|(bound, _)| bound == name) {
+                None => self.clone(),
+                Some((_, Self::Simple(class))) if class != "Dynamic" => {
+                    Self::ClassOf(class.clone())
+                }
+                Some(_) => Self::simple("Dynamic"),
+            },
+            Self::Singleton(_) | Self::SelfType | Self::SelfClass => self.clone(),
+            Self::Union(members) => {
+                Self::Union(members.iter().map(|m| m.substitute(bindings)).collect())
+            }
+            Self::Generic { base, parameters } => Self::Generic {
+                base: base.clone(),
+                parameters: parameters.iter().map(|p| p.substitute(bindings)).collect(),
+            },
+            Self::Difference { base, excluded } => Self::Difference {
+                base: Box::new(base.substitute(bindings)),
+                excluded: Box::new(excluded.substitute(bindings)),
+            },
+            Self::Intersection { left, right } => Self::Intersection {
+                left: Box::new(left.substitute(bindings)),
+                right: Box::new(right.substitute(bindings)),
+            },
+            Self::Shape { fields, open } => Self::Shape {
+                fields: fields
+                    .iter()
+                    .map(|f| DeclaredShapeField {
+                        key: f.key.clone(),
+                        value: f.value.substitute(bindings),
+                        optional: f.optional,
+                    })
+                    .collect(),
+                open: *open,
+            },
+        }
+    }
+
     /// `true` when any bare name anywhere inside this type (a `Simple`
     /// name or a generic base) is one of `names` — e.g. a class's or
     /// protocol's own type parameters, which a caller without a substitution

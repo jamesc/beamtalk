@@ -18,6 +18,7 @@
 //! **References:**
 //! - ADRs: 0025 (gradual typing), 0068 (parametric types and protocols)
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ecow::EcoString;
@@ -569,6 +570,15 @@ impl Resolver<'_> {
     /// AST path) — every call site resolves through this one recursion.
     #[allow(clippy::too_many_lines)] // one match arm per DeclaredType variant — see resolve_declared_type's doc
     fn resolve(&mut self, dt: &DeclaredType) -> InferredType {
+        // ADR 0164 phase 1: a parametric alias applied to arguments
+        // (`Option(Integer)`) resolves like its bare reference, every
+        // parameter `Dynamic`, until phase 2 substitutes the arguments —
+        // never as a nominal class named after the alias.
+        if let Some(registry) = self.alias_registry
+            && let Cow::Owned(bare) = registry.as_alias_reference(dt)
+        {
+            return self.resolve(&bare);
+        }
         match dt {
             DeclaredType::Simple(name) => {
                 if WellKnownClass::from_str(name) == Some(WellKnownClass::Never) {
@@ -645,7 +655,7 @@ impl Resolver<'_> {
                         return InferredType::Dynamic(DynamicReason::Unknown);
                     }
                     self.expanding.push(name.clone());
-                    let alias_declared = DeclaredType::from(&alias_info.annotation);
+                    let alias_declared = alias_info.declared_body();
                     let resolved = self.resolve(&alias_declared);
                     self.expanding.pop();
                     // ADR 0108: tag the *exact* value just produced
@@ -1639,6 +1649,7 @@ mod tests {
         let mut registry = alias_registry_with("A", a_expansion);
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
+            params: vec![],
             annotation: b_expansion,
             is_internal: false,
             package: None,
@@ -1694,6 +1705,7 @@ mod tests {
         let mut registry = alias_registry_with("A", a_expansion);
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
+            params: vec![],
             annotation: b_expansion,
             is_internal: false,
             package: None,
@@ -1739,6 +1751,7 @@ mod tests {
         let mut registry = alias_registry_with("X", TypeAnnotation::Simple(ident("Integer")));
         registry.register_test_alias(AliasInfo {
             name: "Y".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("String")),
             is_internal: false,
             package: None,
@@ -1817,6 +1830,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "A".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("B")),
             is_internal: false,
             package: None,
@@ -1826,6 +1840,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("A")),
             is_internal: false,
             package: None,
@@ -1855,6 +1870,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "L0".into(),
+            params: vec![],
             annotation: TypeAnnotation::Union {
                 types: vec![
                     TypeAnnotation::Singleton {
@@ -1878,6 +1894,7 @@ mod tests {
             let prev = format!("L{}", level - 1);
             registry.register_test_alias(AliasInfo {
                 name: format!("L{level}").into(),
+                params: vec![],
                 annotation: TypeAnnotation::Union {
                     types: vec![
                         TypeAnnotation::Simple(ident(&prev)),
@@ -2289,6 +2306,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "RestartStrategy".into(),
+            params: vec![],
             annotation: expansion,
             is_internal: false,
             package: None,
@@ -2321,6 +2339,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "A".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("Integer")),
             is_internal: false,
             package: None,
@@ -2330,6 +2349,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
+            params: vec![],
             annotation: TypeAnnotation::Simple(ident("A")),
             is_internal: false,
             package: None,

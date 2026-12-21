@@ -3629,7 +3629,8 @@ type Pub = Priv | String
 - Alias names share the class/protocol namespace: declaring an alias with the same name as an existing class or protocol (or vice versa) is a compile error.
 - The RHS accepts any type annotation: unions (`|`), singletons (`#foo`), generics (`List(Integer)`), difference (`\`), intersection (`&`), and combinations of these.
 - Aliases may reference other aliases; a reference cycle — including self-reference and cycles that span multiple files — is a compile error at declaration time (`type Ab = Bc | Integer` / `type Bc = Ab | Symbol` → `type alias cycle: 'Ab' → 'Bc' → 'Ab'`). Cross-file cycles (where each half of the cycle is declared in a separate file) are detected when pre-loaded aliases are merged with module-local aliases.
-- Parametric aliases (`type Option(T) = T | Nil`) and recursive aliases (`type JsonValue = ... | List(JsonValue)`) are **not yet supported** — both need deferred (lazy) resolution in place of the eager expansion aliases use today. `type Name(...) = ...` is reserved syntax for the future parametric form.
+- A parametric alias declares its parameters like a class does: `type Option(T) = T | Nil`, `type Table(V) = Dictionary(String, V)` (ADR 0164). The declaration is checked: a duplicate parameter, a parameter with the name of a class, protocol or alias, and a parameter given type arguments (`type Apply(F, T) = F(T)`) are errors, and a parameter the right-hand side never uses is a warning. Until the next phase of ADR 0164 substitutes arguments, every parameter is `Dynamic`: `Option(Integer)` and a bare `Option` both mean `Dynamic | Nil`.
+- Recursive aliases (`type JsonValue = ... | List(JsonValue)`) are **not yet supported** — they need deferred (lazy) resolution in place of the eager expansion aliases use today, and are rejected as a cycle.
 - Doc comments (`///`) above a `type` declaration are preserved and shown by `Beamtalk help: <Alias>` and LSP hover.
 
 **Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type 'Timeout'() :: integer() | 'infinity'.`). See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
@@ -8780,7 +8781,7 @@ quietly ignored.
 | Form | Today | Reference |
 |------|-------|-----------|
 | Trait `aliasing:` clause (`uses: T aliasing: #{#new => #old}`) | Reserved. The parser consumes it for recovery and rejects it. | [ADR 0127](ADR/0127-traits-for-behavioural-reuse.md) |
-| Parametric aliases (`type Option(T) = T \| Nil`) and recursive aliases (`type Json = ... \| List(Json)`) | Rejected with a diagnostic; they need lazy alias resolution. | [Named Type Aliases](#named-type-aliases-type-declarations-adr-0108) |
+| Instantiating parametric aliases (`Option(Integer)` for `type Option(T) = T \| Nil`) and recursive aliases (`type Json = ... \| List(Json)`) | A parametric alias can be declared but its arguments are not substituted yet (every parameter is `Dynamic`); a recursive alias is rejected as a cycle. Both need lazy alias resolution (ADR 0164). | [Named Type Aliases](#named-type-aliases-type-declarations-adr-0108) |
 | Rest patterns in `match:` arms (`#[a, ...rest] -> ...`) | Supported in destructuring assignment only; in a `match:` arm the compiler reports "not yet supported". | [Rest Patterns in Destructuring](#rest-patterns-in-destructuring-bt-1251) |
 
 ## Namespace and Class Visibility

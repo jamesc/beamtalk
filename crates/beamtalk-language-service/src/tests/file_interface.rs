@@ -128,3 +128,21 @@ fn project_file_wins_duplicate_class_over_dependency_copy() {
     assert_eq!(dups.len(), 1);
     assert_eq!(dups[0].2, own, "project file must be the winner");
 }
+
+/// ADR 0164: adding or removing an alias's parameters changes its interface
+/// even when the right-hand side's text does not, so other files re-check.
+#[test]
+fn alias_parameters_are_part_of_the_interface() {
+    let (before, after) = interface_after(
+        "type Wrap = Dictionary(Key, Integer)\n",
+        "type Wrap(Key) = Dictionary(Key, Integer)\n",
+    );
+    assert_ne!(before, after);
+    let (before, after) = interface_after("type Box(T) = Integer\n", "type Box = Integer\n");
+    assert_ne!(before, after);
+    let (before, after) = interface_after(
+        "type Table(K, V) = Dictionary(K, V)\n",
+        "\ntype Table(K, V) = Dictionary(K, V)\n",
+    );
+    assert_eq!(before, after);
+}

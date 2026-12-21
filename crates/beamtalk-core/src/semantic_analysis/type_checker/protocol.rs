@@ -167,7 +167,7 @@ impl TypeChecker {
         path: &mut Vec<EcoString>,
         out: &mut Vec<EcoString>,
     ) {
-        match declared {
+        match &*self.as_alias_reference(declared) {
             DeclaredType::Intersection { left, right } => {
                 self.protocol_operands(left, hierarchy, protocol_registry, path, out);
                 self.protocol_operands(right, hierarchy, protocol_registry, path, out);

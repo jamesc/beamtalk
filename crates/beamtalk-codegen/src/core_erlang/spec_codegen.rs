@@ -171,9 +171,10 @@ fn alias_erlang_type_name(alias_name: &str) -> String {
 /// Builds a `user_type` reference to a named alias `-type` (e.g.
 /// `{'user_type', 0, 'restart_strategy', []}`), for use at annotation sites
 /// that reference the alias by name (ADR 0108 Codegen: "annotation sites
-/// reference it" rather than re-expanding inline). Aliases are never
-/// parametric (ADR 0108 defers `type Option(T) = ...`), so the argument list
-/// is always empty.
+/// reference it" rather than re-expanding inline). The alias's `-type` has
+/// arity 0 even for a parametric alias (ADR 0164: its parameters map to
+/// `any()` in the body), so the argument list is always empty and any type
+/// arguments at the use site are dropped.
 ///
 /// This is the *only* place a `user_type` term is emitted, so recording
 /// `alias_name` into `referenced` here — rather than as a
@@ -279,9 +280,9 @@ fn generic_type_to_spec(
         // If the base name is itself a registered alias (e.g. a
         // non-parametric `type MyList = List` applied as `MyList(Integer)`),
         // reference it by name instead — mirrors the `Simple` case in
-        // `type_annotation_to_spec`. The (illegitimate, since ADR 0108 defers
-        // parametric aliases) type argument is dropped, same as any other
-        // unresolvable generic application.
+        // `type_annotation_to_spec`. The type arguments are dropped on
+        // purpose: an alias's `-type` has arity 0, and a parametric alias's
+        // parameters are `any()` in its body (ADR 0164).
         _ => {
             if aliases.is_some_and(|registry| registry.has_alias(base_name)) {
                 alias_type_reference(base_name, referenced)
@@ -1674,6 +1675,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "A".into(),
+            params: vec![],
             annotation: a_expansion,
             is_internal: false,
             package: None,
@@ -1683,6 +1685,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
+            params: vec![],
             annotation: b_expansion.clone(),
             is_internal: false,
             package: None,
@@ -1712,6 +1715,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "Zeta".into(),
+            params: vec![],
             annotation: TypeAnnotation::simple("Integer", span()),
             is_internal: false,
             package: None,
@@ -1721,6 +1725,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "Alpha".into(),
+            params: vec![],
             annotation: TypeAnnotation::simple("String", span()),
             is_internal: false,
             package: None,
@@ -1763,6 +1768,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "Used".into(),
+            params: vec![],
             annotation: TypeAnnotation::simple("Integer", span()),
             is_internal: false,
             package: None,
@@ -1772,6 +1778,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "Unused".into(),
+            params: vec![],
             annotation: TypeAnnotation::simple("String", span()),
             is_internal: false,
             package: None,
@@ -1806,6 +1813,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "A".into(),
+            params: vec![],
             annotation: TypeAnnotation::union(
                 vec![
                     TypeAnnotation::singleton("x", span()),
@@ -1821,6 +1829,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "B".into(),
+            params: vec![],
             annotation: TypeAnnotation::union(
                 vec![
                     TypeAnnotation::simple("A", span()),
@@ -1836,6 +1845,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "Unrelated".into(),
+            params: vec![],
             annotation: TypeAnnotation::simple("Integer", span()),
             is_internal: false,
             package: None,
@@ -1874,6 +1884,7 @@ mod tests {
         let mut registry = AliasRegistry::new();
         registry.register_test_alias(AliasInfo {
             name: "A".into(),
+            params: vec![],
             annotation: TypeAnnotation::simple("Integer", span()),
             is_internal: false,
             package: None,
@@ -1883,6 +1894,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "C".into(),
+            params: vec![],
             annotation: TypeAnnotation::union(
                 vec![
                     TypeAnnotation::simple("A", span()),
@@ -1898,6 +1910,7 @@ mod tests {
         });
         registry.register_test_alias(AliasInfo {
             name: "D".into(),
+            params: vec![],
             annotation: TypeAnnotation::union(
                 vec![
                     TypeAnnotation::simple("A", span()),

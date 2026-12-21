@@ -70,6 +70,7 @@ fn alias_registry_tooling_resolution_reports_its_dependencies() {
     for (name, target) in [("Outer", "Inner"), ("Inner", "Integer")] {
         registry.register_test_alias(AliasInfo {
             name: name.into(),
+            params: vec![],
             annotation: TypeAnnotation::simple(target, Span::default()),
             is_internal: false,
             package: None,

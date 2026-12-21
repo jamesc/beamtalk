@@ -823,9 +823,10 @@ impl TypeChecker {
         declared: &DeclaredType,
         path: &mut Vec<EcoString>,
     ) -> Option<DeclaredType> {
-        match declared {
+        let declared = self.as_alias_reference(declared);
+        match &*declared {
             DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
-                Some(declared.clone())
+                Some(declared.into_owned())
             }
             DeclaredType::Union(members) => {
                 let mut any = false;

@@ -183,6 +183,7 @@ pub mod test_support {
         let mut registry = crate::semantic_analysis::AliasRegistry::new();
         registry.register_test_alias(crate::semantic_analysis::AliasInfo {
             name: name.into(),
+            params: vec![],
             annotation,
             is_internal: false,
             package: None,

@@ -40,6 +40,7 @@ fn annotated_assignment_with_chained_alias_records_transitive_referenced_aliases
     let mut alias_registry = AliasRegistry::new();
     alias_registry.register_test_alias(AliasInfo {
         name: "Compass".into(),
+        params: vec![],
         annotation: TypeAnnotation::Union {
             types: vec![
                 TypeAnnotation::Singleton {
@@ -61,6 +62,7 @@ fn annotated_assignment_with_chained_alias_records_transitive_referenced_aliases
     });
     alias_registry.register_test_alias(AliasInfo {
         name: "Direction".into(),
+        params: vec![],
         annotation: TypeAnnotation::simple("Compass", span()),
         is_internal: false,
         package: None,

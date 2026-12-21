@@ -1426,9 +1426,26 @@ handle_type_alias_definition_success_test() ->
         #{
             expansion => <<"#north | #south | #east | #west">>,
             doc_comment => undefined,
-            declared_in => <<"REPL">>
+            declared_in => <<"REPL">>,
+            params => []
         },
         maps:get(<<"Direction">>, beamtalk_repl_state:get_alias_table(NewState))
+    ).
+
+-doc "handle_type_alias_definition/3 keeps a parametric alias's parameters (ADR 0164).".
+handle_type_alias_definition_keeps_params_test() ->
+    State = beamtalk_repl_state:new(),
+    AliasInfo = #{
+        alias_name => <<"Table">>,
+        params => [<<"K">>, <<"V">>],
+        expansion => <<"Dictionary(K, V)">>,
+        doc_comment => undefined
+    },
+    {ok, <<"Table">>, _, _, NewState} =
+        beamtalk_repl_eval:handle_type_alias_definition(AliasInfo, [], State),
+    ?assertMatch(
+        #{params := [<<"K">>, <<"V">>]},
+        maps:get(<<"Table">>, beamtalk_repl_state:get_alias_table(NewState))
     ).
 
 -doc "handle_type_alias_definition/3 overwrites an existing entry on redefinition.".
@@ -1450,7 +1467,8 @@ handle_type_alias_definition_redefine_overwrites_test() ->
         #{
             expansion => <<"#north | #south | #east | #west">>,
             doc_comment => undefined,
-            declared_in => <<"REPL">>
+            declared_in => <<"REPL">>,
+            params => []
         },
         maps:get(<<"Direction">>, beamtalk_repl_state:get_alias_table(State2))
     ).

@@ -5,6 +5,7 @@
 //!
 //! **DDD Context:** Semantic Analysis
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::semantic_analysis::alias_registry::AliasRegistry;
@@ -401,6 +402,26 @@ impl TypeChecker {
         ))
     }
 
+    /// `ty` as an alias walker should see it: a parametric alias applied to
+    /// arguments (`Opt(Integer)`) is the bare alias name (`Opt`), every
+    /// parameter `Dynamic` until ADR 0164 phase 2 substitutes the arguments,
+    /// as the resolver reads it; any other type is unchanged. The checker's
+    /// `DeclaredType` alias walkers (block-parameter expansion, the
+    /// intersection, set-operator and protocol-operand walks) normalise
+    /// their input through this, so a parametric reference never reads as
+    /// an opaque generic class there. [`Self::expand_alias_structural`] does
+    /// not: it gives `None` for `Opt(Integer)`, and its argument-check caller
+    /// falls back to the resolver, which reads it the same way.
+    pub(in super::super) fn as_alias_reference<'a>(
+        &self,
+        ty: &'a DeclaredType,
+    ) -> Cow<'a, DeclaredType> {
+        match &self.alias_registry {
+            Some(registry) => registry.as_alias_reference(ty),
+            None => Cow::Borrowed(ty),
+        }
+    }
+
     /// The right-hand side of the alias `name` names, as declared, following
     /// a chain of aliases (`None` when `name` is not an alias). Records the
     /// aliases it expanded.
@@ -415,7 +436,7 @@ impl TypeChecker {
                 break;
             };
             self.referenced_aliases.insert(info.name.clone());
-            let next = DeclaredType::from(&info.annotation);
+            let next = info.declared_body();
             current = next.to_string();
             let is_alias_name = matches!(next, DeclaredType::Simple(_));
             expansion = Some(next);
@@ -500,7 +521,7 @@ impl TypeChecker {
         declared: &DeclaredType,
         path: &mut Vec<EcoString>,
     ) -> bool {
-        match declared {
+        match &*self.as_alias_reference(declared) {
             DeclaredType::Intersection { left, right } => {
                 self.operand_has_union(left, path) || self.operand_has_union(right, path)
             }
@@ -520,7 +541,7 @@ impl TypeChecker {
     /// One operand of [`Self::intersection_has_union_operand`]'s
     /// intersection: a union, or (an alias to) an intersection with one.
     fn operand_has_union(&mut self, operand: &DeclaredType, path: &mut Vec<EcoString>) -> bool {
-        match operand {
+        match &*self.as_alias_reference(operand) {
             DeclaredType::Union(_) => true,
             DeclaredType::Simple(name) if !path.contains(name) => {
                 let Some(expansion) = self.alias_expansion(name) else {
