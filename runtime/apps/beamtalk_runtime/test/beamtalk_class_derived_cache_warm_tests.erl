@@ -32,7 +32,9 @@ warm_tier_test_() ->
         {"a fetch makes no persistent_term write; the warm entry is written off-caller (BT-6104)",
             fun stale_replaced_off_caller/0},
         {"a key fetched once per generation is not promoted", fun single_fetch_not_promoted/0},
-        {"an unpromoted key still works with the table gone", fun table_gone_still_computes/0}
+        {"an unpromoted key still works with the table gone", fun table_gone_still_computes/0},
+        {"no promotion starts in the quiet window after an invalidate (BT-6608)",
+            fun no_promotion_in_quiet_window/0}
     ]}.
 
 served_without_ets() ->
@@ -134,6 +136,41 @@ stale_replaced_off_caller() ->
             end
         end
     ).
+
+%% BT-6608: `invalidate/0` advances the memo generation with a
+%% `persistent_term:put/2`, which would queue behind a promotion's global GC.
+%% So a hot key fetched right after an invalidation stays ETS-only for the
+%% quiet window (100 ms), and is promoted by a fetch after it.
+no_promotion_in_quiet_window() ->
+    Key = key(),
+    PtKey = {beamtalk_class_derived_cache, warm, Key},
+    ok = beamtalk_class_derived_cache:invalidate(),
+    T0 = erlang:monotonic_time(millisecond),
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, v} end),
+    Fetches = fetch_for(Key, T0 + 60),
+    %% Only fetches made inside the window prove anything: a test process held
+    %% up past it may legitimately promote.
+    case erlang:monotonic_time(millisecond) - T0 < 100 of
+        true -> ?assertEqual(undefined, persistent_term:get(PtKey, undefined));
+        false -> ok
+    end,
+    ?assert(Fetches > 0),
+    ok = await_warm(Key).
+
+%% Fetch `Key` (each an ETS hit that would promote it) until `Until` ms.
+fetch_for(Key, Until) ->
+    fetch_for(Key, Until, 0).
+
+fetch_for(Key, Until, N) ->
+    case erlang:monotonic_time(millisecond) >= Until of
+        true ->
+            N;
+        false ->
+            v = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
+            %% sleep: spread the fetches over the window; each would start a promotion.
+            timer:sleep(5),
+            fetch_for(Key, Until, N + 1)
+    end.
 
 %% Wait for the off-caller promotion of `Key` to land (BT-6104).
 await_warm(Key) ->
