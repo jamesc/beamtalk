@@ -3,7 +3,7 @@
 ## Status
 Accepted (2026-12-21)
 
-Reopens [ADR 0158](0158-class-row-as-single-store-for-class-facts.md) D3, D4 and D5, which deferred removing the per-class process, a pid-free class identity and moving `new` / `new:` out of the class process. The owner reopened them on 2026-12-21: removing the process helps a lot of performance work, and we lose almost nothing. If accepted, this ADR supersedes those three decisions; D1 (atomic row writes) and D2 (tagged class tuples) stand.
+Reopens [ADR 0158](0158-class-row-as-single-store-for-class-facts.md) D3, D4 and D5, which deferred removing the per-class process, a pid-free class identity and moving `new` / `new:` out of the class process. The owner reopened them on 2026-12-21: removing the process helps a lot of performance work, and we lose almost nothing. This ADR supersedes those three decisions; D1 (atomic row writes) and D2 (tagged class tuples) stand.
 
 ## Context
 
