@@ -3092,3 +3092,44 @@ fn parse_internal_binary_method() {
     assert_eq!(method.selector.name(), "+");
     assert!(method.is_internal);
 }
+
+#[test]
+fn empty_class_type_parameter_list_is_reported() {
+    // Same rule as `type Foo() = …` (ADR 0164 §1): `()` means what no list does.
+    let source = "Object subclass: Foo()\n  bar => 1\n";
+    let diagnostics = parse_err(source);
+    let empty: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.message == "empty type parameter list; write `Foo`")
+        .collect();
+    assert_eq!(empty.len(), 1, "{diagnostics:?}");
+    let span = empty[0].span;
+    assert_eq!(&source[span.start() as usize..span.end() as usize], "()");
+}
+
+#[test]
+fn empty_protocol_type_parameter_list_is_reported() {
+    let diagnostics = parse_err("Protocol define: Greeter()\n  greet\n");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message == "empty type parameter list; write `Greeter`"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn lowercase_class_type_parameter_is_reported() {
+    let diagnostics = parse_err("Object subclass: Box(t)\n  bar => 1\n");
+    assert!(
+        diagnostics.iter().any(|d| d.message
+            == "type parameter `t` of `Box` must start with an uppercase letter"),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn nonempty_class_type_parameter_list_is_accepted() {
+    let (_, diagnostics) = parse(lex_with_eof("Object subclass: Box(T)\n  bar => 1\n"));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
