@@ -2082,3 +2082,15 @@ The fix for the regression found in BT-5164. Three runs, interleaved: base `b464
 - **3e's time.** The vs-elixir harness traces garbage collection while it times a row, and on these rows that tracing is most of the time. Untraced, main's 3e was already faster than base's (388 vs 477 ns); traced, it rose to 1429 ns. The cause was allocation: `is_shadowed/1` built a `{beamtalk_class_shadow, runtime_fun, Class}` key tuple on every send (+4 words). The fix drops it, and the owner memo's key loses its leading tag (`{ClassPid, Selector}`, 2 words less per send). Traced 3e is back to 876 ns.
 - **Unchanged semantics.** A runtime fun still runs in the caller (BT-5161). A shadowed defining class takes the fun-store route after the derived flag misses: generation, derived flag, readiness, `runtime_fun` flag, then the fun store (one more read than main on that path, which also does an ETS lookup). Runtime-fun shadowing on an ancestor, `removeSelector:` and a hot reload each take effect between two sends of a class held in a variable (tests in `class_in_variable_test_`).
 
+
+## `(1 to: n) do:` with a writing block (BT-6595)
+
+A writing block over an Interval (`(1 to: 100) do: [:i | sum := sum + i]`) is an inlined fold over `beamtalk_collection:to_list/1` of the Interval. `to_list/1` had no Interval clause, so it listed the Interval through the generic branch: a dispatched `Interval>>do:` (`runToBy:step:do:`, a dispatched compare and add per step) posting each element through the caller's mailbox, about 150-230 ns an element. It now lists an Interval with `beamtalk_interval:from/3`, the walk `Interval>>asList` already uses. The compiled code is unchanged. Rows 11q (`(1 to: 100) do:` summing) and 11r (the same sum as a `whileTrue:` loop) were added; 11a (`1 to: 100 do:`) is the control. Seven rounds, before and after interleaved on one host. Full tables: [`benchmarks/vs-elixir/results/bench-bt6595.md`](../../benchmarks/vs-elixir/results/bench-bt6595.md).
+
+| Row | Operation | before ns | after ns | before red | after red | before words | after words |
+|---|---|--:|--:|--:|--:|--:|--:|
+| 11q | `(1 to: 100) do:` summing | 14890 | **1792** | 1529 | **415** | 1488 | **255** |
+| 11r | `[i <= 100] whileTrue:` summing | 999 | 994 | 305 | 305 | 8 | 8 |
+| 11a | `1 to: 100 do:` summing (control) | 204 | 203 | 103 | 103 | 7 | 7 |
+
+`(1 to: 100) do:` went from 15x to 1.8x the `whileTrue:` loop. What is left is the `to:` send that builds the Interval, the list (two words an element) and the `lists:foldl` closure call per element. Inlining `(a to: b) do:` into the counted loop that `a to: b do:` already compiles to would remove those too, but it needs a second copy of the body for the non-Integer fallback; it is not needed for the 3x target.

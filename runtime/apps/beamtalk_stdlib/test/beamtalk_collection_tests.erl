@@ -35,6 +35,13 @@ dictionary_setup() ->
     beamtalk_test_boot:wait_for_class('Dictionary', 50),
     ok.
 
+%% The generic `to_list/1` tests post through a Set's `do:`: wait for the
+%% `Set` class as well as the `Interval` canary.
+set_setup() ->
+    stdlib_setup(),
+    beamtalk_test_boot:wait_for_class('Set', 50),
+    ok.
+
 stdlib_teardown(_) -> ok.
 
 %%% ============================================================================
@@ -113,14 +120,21 @@ inject_into_count_test() ->
 %%% to_list/1 — non-list collection path
 %%% ============================================================================
 %%%
-%%% These tests exercise the non-list branch of to_list/1, which dispatches
-%%% `do:` on the receiver via beamtalk_primitive:send/3. Requires stdlib to
-%%% be loaded so that Interval (a Collection subclass) can respond to do:.
+%%% These tests exercise the non-list branches of to_list/1: an Interval's
+%%% native walk (BT-6595), and the generic branch, which dispatches `do:` on the
+%%% receiver via beamtalk_primitive:send/3 (a Set here). Requires stdlib to be
+%%% loaded so that Set (a Collection subclass) can respond to do:.
 
 to_list_non_list_test_() ->
-    {setup, fun stdlib_setup/0, fun stdlib_teardown/1, [
+    {setup, fun set_setup/0, fun stdlib_teardown/1, [
         {"to_list on Interval yields integers in range", fun to_list_interval_test/0},
         {"to_list on empty Interval yields empty list", fun to_list_empty_interval_test/0},
+        {"to_list on a stepped Interval follows the step", fun to_list_stepped_interval_test/0},
+        {"to_list on Interval does not dispatch per element",
+            fun to_list_interval_reductions_test/0},
+        {"to_list on Interval agrees with the Interval's own do:",
+            fun to_list_interval_agrees_with_do_test/0},
+        {"to_list on Set dispatches do:", fun to_list_set_test/0},
         {"inject_into on Interval sums the range", fun inject_into_interval_test/0},
         {"to_list leaves unrelated mailbox messages untouched",
             fun to_list_preserves_mailbox_test/0},
@@ -142,6 +156,63 @@ to_list_empty_interval_test() ->
     Result = beamtalk_collection:to_list(Interval),
     ?assertEqual([], Result).
 
+make_interval(From, To, Step) ->
+    #{'$beamtalk_class' => 'Interval', from => From, to => To, step => Step}.
+
+%% A Set takes the generic branch: no clause of its own.
+make_set(Elements) ->
+    #{'$beamtalk_class' => 'Set', elements => Elements}.
+
+to_list_stepped_interval_test() ->
+    ?assertEqual([1, 4, 7, 10], beamtalk_collection:to_list(make_interval(1, 11, 3))),
+    ?assertEqual([10, 7, 4, 1], beamtalk_collection:to_list(make_interval(10, 0, -3))),
+    ?assertEqual([], beamtalk_collection:to_list(make_interval(1, 10, -1))),
+    ?assertEqual([], beamtalk_collection:to_list(make_interval(1, 10, 0))).
+
+%% BT-6595: an Interval is listed by its own native walk, not by posting each
+%% element of a dispatched `do:` through the mailbox. The generic branch costs
+%% hundreds of reductions an element (a send, a compare and an add per step);
+%% the walk costs a few reductions in all.
+to_list_interval_reductions_test() ->
+    Interval = make_interval(1, 10000, 1),
+    {reductions, Before} = erlang:process_info(self(), reductions),
+    List = beamtalk_collection:to_list(Interval),
+    {reductions, After} = erlang:process_info(self(), reductions),
+    ?assertEqual(lists:seq(1, 10000), List),
+    ?assert(After - Before < 10000).
+
+%% The walk stands in for `Interval>>do:` (`runToBy:step:do:`): both list the
+%% same elements in the same order, including the empty and degenerate cases.
+to_list_interval_agrees_with_do_test() ->
+    Cases = [
+        {F, T, S}
+     || F <- [-3, 0, 1, 5], T <- [-4, 0, 1, 5, 9], S <- [-3, -1, 1, 2, 4]
+    ],
+    lists:foreach(
+        fun({F, T, S}) ->
+            Interval = make_interval(F, T, S),
+            Ref = make_ref(),
+            Owner = self(),
+            Block = fun(Each) ->
+                Owner ! {Ref, Each},
+                ok
+            end,
+            beamtalk_primitive:send(Interval, 'do:', [Block]),
+            ViaDo = drain_ref(Ref, []),
+            ?assertEqual({F, T, S, ViaDo}, {F, T, S, beamtalk_collection:to_list(Interval)})
+        end,
+        Cases
+    ).
+
+drain_ref(Ref, Acc) ->
+    receive
+        {Ref, Each} -> drain_ref(Ref, [Each | Acc])
+    after 0 -> lists:reverse(Acc)
+    end.
+
+to_list_set_test() ->
+    ?assertEqual([1, 2, 3], beamtalk_collection:to_list(make_set([1, 2, 3]))).
+
 inject_into_interval_test() ->
     Interval = make_interval(1, 10),
     %% Sum 1..10 = 55
@@ -155,7 +226,7 @@ inject_into_interval_test() ->
 to_list_preserves_mailbox_test() ->
     self() ! {decoy, 1},
     self() ! {decoy, 2},
-    ?assertEqual([1, 2, 3], beamtalk_collection:to_list(make_interval(1, 3))),
+    ?assertEqual([1, 2, 3], beamtalk_collection:to_list(make_set([1, 2, 3]))),
     ?assertEqual(
         {decoy, 1},
         receive
@@ -181,7 +252,7 @@ to_list_preserves_mailbox_test() ->
 %% The accumulator messages must all be consumed — a stray `'$bt_to_list'` tuple
 %% left behind would reach the enclosing process's handle_info/2.
 to_list_drains_mailbox_test() ->
-    ?assertEqual([1, 2, 3, 4, 5], beamtalk_collection:to_list(make_interval(1, 5))),
+    ?assertEqual([1, 2, 3, 4, 5], beamtalk_collection:to_list(make_set([1, 2, 3, 4, 5]))),
     ?assertEqual(
         empty,
         receive
