@@ -823,10 +823,9 @@ impl TypeChecker {
         declared: &DeclaredType,
         path: &mut Vec<EcoString>,
     ) -> Option<DeclaredType> {
-        let declared = self.as_alias_reference(declared);
-        match &*declared {
+        match declared {
             DeclaredType::Difference { .. } | DeclaredType::Intersection { .. } => {
-                Some(declared.into_owned())
+                Some(declared.clone())
             }
             DeclaredType::Union(members) => {
                 let mut any = false;
@@ -844,14 +843,16 @@ impl TypeChecker {
                     .collect();
                 any.then_some(DeclaredType::Union(expanded))
             }
-            DeclaredType::Simple(name) if !path.contains(name) => {
-                let expansion = self.alias_expansion(name)?;
-                path.push(name.clone());
+            _ => {
+                let (name, expansion) = self.alias_expansion(declared)?;
+                if path.contains(&name) {
+                    return None;
+                }
+                path.push(name);
                 let operator = self.spelled_operator_on_path(&expansion, path);
                 path.pop();
                 operator
             }
-            _ => None,
         }
     }
 

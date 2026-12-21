@@ -1,0 +1,37 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Parametric type aliases end to end (ADR 0164 phase 2). An instantiation
+// (`ParamAliasOpt(Integer)`) substitutes its arguments into the declared
+// body, so these annotations type-check without warnings, and the methods
+// of the fixture class (with parametric `-type` specs) load and run.
+// Aliases are erased: nothing changes at run time.
+//
+// Fixture: stdlib/test/fixtures/param_alias_user.bt
+
+TestCase subclass: ParametricAliasTest
+
+  testInstantiatedReturnType =>
+    self assert: (ParamAliasUser firstOr: #(4, 5)) equals: 4
+    self assert: (ParamAliasUser firstOr: #()) equals: nil
+
+  testInstantiatedDictionaryAlias =>
+    table :: ParamAliasTable(Integer) := #{"a" => 1}
+    self assert: (ParamAliasUser lookup: "a" in: table) equals: 1
+    self assert: (ParamAliasUser lookup: "b" in: table) equals: nil
+
+  testMethodLocalParameterThroughAnAlias =>
+    self assert: (ParamAliasUser orZero: 7) equals: 7
+    self assert: (ParamAliasUser orZero: nil) equals: 0
+
+  testBlockAliasTakesItsArgument =>
+    self assert: (ParamAliasUser apply: [:n | n * 2] to: 21) equals: 42
+
+  testNestedInstantiation =>
+    xs :: List(ParamAliasOpt(Integer)) := #(1, nil, 3)
+    self assert: xs size equals: 3
+    self assert: (ParamAliasUser describe: #("x")) equals: "#(""x"")"
+
+  testBareParametricAliasIsDynamic =>
+    o :: ParamAliasOpt := "anything"
+    self assert: o equals: "anything"

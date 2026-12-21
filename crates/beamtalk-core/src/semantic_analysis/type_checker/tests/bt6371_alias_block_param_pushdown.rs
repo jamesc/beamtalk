@@ -135,12 +135,11 @@ typed Object subclass: Walker
     assert_eq!(unannotated(src), Vec::<String>::new());
 }
 
-/// ADR 0164 phase 1: a parametric alias with arguments expands like its bare
-/// reference (every parameter `Dynamic`), as the resolver reads it, so the
-/// block-parameter push-down sees the alias's `Block(...)` body rather than a
-/// nominal class named after the alias.
+/// ADR 0164 §5: a parametric alias with arguments is instantiated, so the
+/// block-parameter push-down sees `Block(String, Integer)`; the bare
+/// reference has every parameter `Dynamic`.
 #[test]
-fn parametric_alias_with_arguments_expands_like_its_bare_reference() {
+fn parametric_alias_with_arguments_expands_to_its_instantiation() {
     use crate::semantic_analysis::alias_registry::AliasRegistry;
     let mut registry = AliasRegistry::new();
     registry.register_test_alias(
@@ -150,11 +149,9 @@ fn parametric_alias_with_arguments_expands_like_its_bare_reference() {
     let mut checker = TypeChecker::new();
     checker.set_alias_registry(std::sync::Arc::new(registry));
     let applied = checker.expand_declared_aliases(&DeclaredType::parse("Step(String)"), &hierarchy);
-    assert_eq!(applied.to_string(), "Block(Dynamic, Integer)");
-    assert_eq!(
-        applied,
-        checker.expand_declared_aliases(&DeclaredType::simple("Step"), &hierarchy)
-    );
+    assert_eq!(applied.to_string(), "Block(String, Integer)");
+    let bare = checker.expand_declared_aliases(&DeclaredType::simple("Step"), &hierarchy);
+    assert_eq!(bare.to_string(), "Block(Dynamic, Integer)");
 }
 
 /// A checker whose alias table holds `decls`, one declaration each.
@@ -169,19 +166,38 @@ fn checker_with_aliases(decls: &[&str]) -> TypeChecker {
     checker
 }
 
-/// ADR 0164 phase 1: every alias walker normalises a parametric alias with
-/// arguments to its bare name; anything else passes through unchanged.
+/// ADR 0164 §5: every alias walker reads a reference through
+/// `alias_expansion`: a parametric alias with arguments is its instantiated
+/// body, a bare one has `Dynamic` arguments, and a non-parametric alias given
+/// arguments or a class is no alias reference.
 #[test]
-fn as_alias_reference_strips_only_a_parametric_alias_s_arguments() {
-    let checker = checker_with_aliases(&["type Opt(T) = T | Nil", "type MyList = List"]);
-    let opt = DeclaredType::parse("Opt(Integer)");
+fn alias_expansion_instantiates_a_parametric_alias() {
+    let mut checker = checker_with_aliases(&[
+        "type Opt(T) = T | Nil",
+        "type MyList = List",
+        "type Pair(A, B) = Opt(A) | B",
+    ]);
+    let expand = |checker: &mut TypeChecker, ty: &str| {
+        checker
+            .alias_expansion(&DeclaredType::parse(ty))
+            .map(|(name, body)| (name.to_string(), body.to_string()))
+    };
     assert_eq!(
-        *checker.as_alias_reference(&opt),
-        DeclaredType::simple("Opt")
+        expand(&mut checker, "Opt(Integer)"),
+        Some(("Opt".into(), "Integer | Nil".into()))
     );
-    for unchanged in ["MyList(Integer)", "List(Integer)", "Opt", "Integer | Nil"] {
-        let ty = DeclaredType::parse(unchanged);
-        assert_eq!(*checker.as_alias_reference(&ty), ty, "{unchanged}");
+    assert_eq!(
+        expand(&mut checker, "Opt"),
+        Some(("Opt".into(), "Dynamic | Nil".into()))
+    );
+    // Simultaneous substitution: `Pair(B, Integer)` binds `A := B` and
+    // `B := Integer` at once, so the argument `B` is not rewritten.
+    assert_eq!(
+        expand(&mut checker, "Pair(B, Integer)"),
+        Some(("Pair".into(), "Opt(B) | Integer".into()))
+    );
+    for unchanged in ["MyList(Integer)", "List(Integer)", "Integer | Nil"] {
+        assert_eq!(expand(&mut checker, unchanged), None, "{unchanged}");
     }
 }
 

@@ -51,7 +51,6 @@
 //! - `docs/ADR/0068-parametric-types-and-protocols.md` — the namespace and
 //!   `TypeAnnotation` machinery this extends
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -168,30 +167,66 @@ impl AliasInfo {
 impl AliasInfo {
     /// The declared right-hand side as a [`DeclaredType`], each parameter
     /// bound to `Dynamic` (ADR 0164 §5: a bare parametric alias gets
-    /// `Dynamic` for every argument). Until phase 2 substitutes real
-    /// arguments, a reference with arguments resolves this way too. Binding
-    /// the parameters keeps them from being read through a caller's
-    /// substitution map (an enclosing class's own `T`) or as a nominal class
-    /// (`Key`). The one place an alias body becomes a type, for every alias
-    /// expander.
+    /// `Dynamic` for every argument). The same as
+    /// [`instantiate`](Self::instantiate) with no arguments.
     #[must_use]
     pub fn declared_body(&self) -> DeclaredType {
-        let bindings: Vec<(EcoString, DeclaredType)> = self
-            .params
-            .iter()
-            .map(|p| (p.clone(), DeclaredType::simple("Dynamic")))
-            .collect();
-        DeclaredType::from(&self.annotation).substitute(&bindings)
+        self.instantiate(&[])
+    }
+
+    /// The declared right-hand side with `args` substituted for the
+    /// parameters (ADR 0164 §5): `Option(T) = T | Nil` instantiated with
+    /// `Integer` is `Integer | Nil`. Substitution is simultaneous, so an
+    /// argument that mentions a name that is also a parameter (the caller's
+    /// own `T`) is never rewritten. A missing argument is `Dynamic`, and an
+    /// extra one is ignored; the use-site count warning reports both. The one
+    /// place an alias body becomes a type, for the resolver and every alias
+    /// expander.
+    #[must_use]
+    pub fn instantiate(&self, args: &[DeclaredType]) -> DeclaredType {
+        substitute_params(&self.declared_annotation(), &self.params, args)
+    }
+
+    /// The declared right-hand side as a [`DeclaredType`], parameters
+    /// unbound. Only for an expander that substitutes the arguments itself
+    /// after expanding the body ([`substitute_params`]); everything else
+    /// reads [`instantiate`](Self::instantiate).
+    #[must_use]
+    pub fn declared_annotation(&self) -> DeclaredType {
+        DeclaredType::from(&self.annotation)
     }
 
     /// Whether the alias declares type parameters (`type Option(T) = ...`).
-    /// A reference to it with arguments (`Option(Integer)`) means the alias,
-    /// never a nominal class named after it: until phase 2 substitutes the
-    /// arguments, every expander treats it like the bare reference.
+    /// A reference to it with arguments (`Option(Integer)`) is an
+    /// instantiation of the alias, never a nominal class named after it.
     #[must_use]
     pub fn is_parametric(&self) -> bool {
         !self.params.is_empty()
     }
+}
+
+/// `body` with `args` substituted for `params`, simultaneously (ADR 0164
+/// §5): a missing argument is `Dynamic` and an extra one is ignored. The one
+/// rule for binding an alias's arguments, shared by
+/// [`AliasInfo::instantiate`] and the export-time internal-alias expander.
+#[must_use]
+pub fn substitute_params(
+    body: &DeclaredType,
+    params: &[EcoString],
+    args: &[DeclaredType],
+) -> DeclaredType {
+    let bindings: Vec<(EcoString, DeclaredType)> = params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let arg = args
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| DeclaredType::simple("Dynamic"));
+            (p.clone(), arg)
+        })
+        .collect();
+    body.substitute(&bindings)
 }
 
 /// Registry of type alias declarations for compile-time annotation
@@ -868,23 +903,90 @@ impl AliasRegistry {
         self.aliases.get(name).map(|a| &**a)
     }
 
-    /// `ty` as an alias reference (ADR 0164 phase 1): a parametric alias
-    /// applied to arguments (`Opt(Integer)`) is the bare alias name (`Opt`),
-    /// every parameter `Dynamic` until phase 2 substitutes the arguments;
-    /// any other type, a non-parametric alias given arguments included, is
-    /// unchanged. The one statement of the rule: the resolver and the type
-    /// checker's alias walkers both read a reference through it, and the
-    /// export-time expander keeps the same set via
-    /// [`AliasInfo::is_parametric`].
+    /// The alias `ty` references and its instantiated right-hand side (ADR
+    /// 0164 §5), or `None` when `ty` references no alias. A bare name
+    /// (`Option`) instantiates with every parameter `Dynamic`; a parametric
+    /// alias given arguments (`Option(Integer)`) substitutes them. A
+    /// non-parametric alias given arguments (`JsonValue(Integer)`) is not an
+    /// alias reference: it keeps reading as a generic of that name, which
+    /// the use-site check warns about. The one statement of the rule: the
+    /// resolver and every alias walker read a reference through it.
     #[must_use]
-    pub fn as_alias_reference<'a>(&self, ty: &'a DeclaredType) -> Cow<'a, DeclaredType> {
+    pub fn instantiation(&self, ty: &DeclaredType) -> Option<(&AliasInfo, DeclaredType)> {
         match ty {
-            DeclaredType::Generic { base, .. }
-                if self.get(base).is_some_and(AliasInfo::is_parametric) =>
-            {
-                Cow::Owned(DeclaredType::Simple(base.clone()))
+            DeclaredType::Simple(name) => {
+                let info = self.get(name)?;
+                Some((info, info.declared_body()))
             }
-            _ => Cow::Borrowed(ty),
+            DeclaredType::Generic { base, parameters } => {
+                let info = self.get(base).filter(|info| info.is_parametric())?;
+                Some((info, info.instantiate(parameters)))
+            }
+            _ => None,
+        }
+    }
+
+    /// `ty` with every alias reachable through its `Simple` / `Union` /
+    /// `Generic` structure replaced by its instantiated right-hand side
+    /// ([`Self::instantiation`]), following chains, a union an alias expands
+    /// to inside a union flattened into it. `is_type_var` names the bare names
+    /// that are type variables of the signature being read, never looked up
+    /// as aliases (the resolver substitutes type parameters before it
+    /// consults the alias table). `on_expand` sees each alias expanded. Any
+    /// other node (`\`, `&`, a shape) is left as written. Bounded: an alias
+    /// cycle is a reported error, and the bound keeps this finite on one.
+    ///
+    /// The one structural expander for a callee's declared types: the block
+    /// parameter push-down and method-local type-parameter inference (ADR
+    /// 0164 §5) both read through it.
+    pub fn expand_structural(
+        &self,
+        ty: &DeclaredType,
+        is_type_var: &dyn Fn(&str) -> bool,
+        on_expand: &mut dyn FnMut(&EcoString),
+    ) -> DeclaredType {
+        self.expand_structural_bounded(ty, is_type_var, on_expand, 16)
+    }
+
+    fn expand_structural_bounded(
+        &self,
+        ty: &DeclaredType,
+        is_type_var: &dyn Fn(&str) -> bool,
+        on_expand: &mut dyn FnMut(&EcoString),
+        depth: u8,
+    ) -> DeclaredType {
+        if depth == 0 {
+            return ty.clone();
+        }
+        if let DeclaredType::Simple(name) = ty
+            && is_type_var(name)
+        {
+            return ty.clone();
+        }
+        if let Some((info, body)) = self.instantiation(ty) {
+            on_expand(&info.name);
+            return self.expand_structural_bounded(&body, is_type_var, on_expand, depth - 1);
+        }
+        match ty {
+            DeclaredType::Union(members) => {
+                let mut flat = Vec::with_capacity(members.len());
+                for member in members {
+                    match self.expand_structural_bounded(member, is_type_var, on_expand, depth - 1)
+                    {
+                        DeclaredType::Union(inner) => flat.extend(inner),
+                        other => flat.push(other),
+                    }
+                }
+                DeclaredType::Union(flat)
+            }
+            DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
+                base: base.clone(),
+                parameters: parameters
+                    .iter()
+                    .map(|p| self.expand_structural_bounded(p, is_type_var, on_expand, depth - 1))
+                    .collect(),
+            },
+            _ => ty.clone(),
         }
     }
 
@@ -909,8 +1011,13 @@ impl AliasRegistry {
     /// returned string is byte-identical to what hovering a parameter/local
     /// declared with the same alias type already renders.
     ///
-    /// Returns `None` when `name` is not a registered alias name —
-    /// including when `name` is a flattened multi-token annotation string
+    /// An instantiation of a parametric alias (`Option(Integer)`, ADR 0164
+    /// §5) is read back from the text and displays the same way:
+    /// `Option(Integer) (Integer | Nil)`.
+    ///
+    /// Returns `None` when `name` is not a registered alias name or an
+    /// instantiation of one — including when `name` is a flattened
+    /// multi-token annotation string
     /// (a union or generic, e.g. `"RestartStrategy | Foo"`) that merely
     /// *contains* an alias name as a substring: `ClassHierarchy`'s current
     /// storage is a single opaque `EcoString` per field/param with no
@@ -920,11 +1027,21 @@ impl AliasRegistry {
     #[must_use]
     pub fn resolve_display_name(&self, name: &str) -> Option<EcoString> {
         crate::semantic_analysis::consulted::record_name(name);
-        let info = self.aliases.get(name)?;
-        let reference = TypeAnnotation::Simple(Identifier {
-            name: info.name.clone(),
-            span: info.span,
-        });
+        let reference = if let Some(info) = self.aliases.get(name) {
+            TypeAnnotation::Simple(Identifier {
+                name: info.name.clone(),
+                span: info.span,
+            })
+        } else {
+            // ADR 0164 §5: an instantiation of a parametric alias
+            // (`Option(Integer)`) displays as `Option(Integer) (Integer | Nil)`.
+            let declared = DeclaredType::parse(name);
+            let DeclaredType::Generic { base, .. } = &declared else {
+                return None;
+            };
+            let info = self.get(base).filter(|info| info.is_parametric())?;
+            declared.to_annotation(info.span)
+        };
         let resolved = resolve_type_annotation(&reference, &HashMap::new(), None, Some(self));
         resolved.display_for_diagnostic()
     }

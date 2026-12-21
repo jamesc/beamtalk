@@ -1693,6 +1693,7 @@ impl TypeChecker {
             &subst,
             hierarchy,
             &method.defined_in,
+            self.alias_registry.as_deref(),
         );
 
         // Substitute when there are type args, method-local params, or a
