@@ -1767,6 +1767,8 @@ fn run_native_and_match_validators(
     result: &mut AnalysisResult,
     cx: &ValidatorContext<'_>,
 ) {
+    // BT-6659: a `when:` guard may hold only guard expressions
+    validators::check_match_guard_expressions(module, &mut result.diagnostics);
     // Native actor validation (ADR 0056)
     validators::check_native_state_fields(module, &result.class_hierarchy, &mut result.diagnostics);
     // BT-4577: a native actor's instance methods must be `self delegate`
