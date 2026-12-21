@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalSymbol — a MAL symbol: a name the evaluator looks up.
+///
+/// ## Examples
+/// ```beamtalk
+/// (MalSymbol name: "def!") name                  // => "def!"
+/// (MalSymbol name: "x") == (MalSymbol name: "x")  // => true
+/// ```
+typed Value subclass: MalSymbol
+  field: name :: String = ""

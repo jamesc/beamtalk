@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalVector — a MAL vector (`[1 2 3]`), with its metadata.
+///
+/// ## Examples
+/// ```beamtalk
+/// (MalVector items: #(1, 2)) items   // => #(1, 2)
+/// ```
+typed Value subclass: MalVector
+  field: items :: List(MalValue) = #()
+  field: meta :: MalValue = nil
+
+  /// A vector of `values` with no metadata.
+  class items: values :: List(MalValue) -> MalVector =>
+    MalVector items: values meta: nil

@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for the ADR 0164 §7 arity-change hot-reload E2E test
+// (tests/repl-protocol/cases/type_alias_recursive_repl.btscript).
+//
+// `orZero:` gives the parametric alias `HrOpt` one argument, which matches
+// its declaration `HrOpt(T)` at load time. Redefining it live as
+// `HrOpt(T, E)` must re-check this class and report the new count mismatch.
+
+Object subclass: HotReloadOptUser
+
+  orZero: x :: HrOpt(Integer) -> Integer => x isNil ifTrue: [0] ifFalse: [x]

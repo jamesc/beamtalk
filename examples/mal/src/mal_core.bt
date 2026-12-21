@@ -1,0 +1,360 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// MalCore — MAL's built-in functions, and the helpers the evaluator shares
+/// with them.
+///
+/// `namespaceWriting:reading:directory:` answers every built-in as a
+/// `MalFn` whose body is a block. `eval` is the one exception: it needs the session's
+/// environment, so the step that adds it (`Step6File`) defines it.
+///
+/// ## Examples
+/// ```beamtalk
+/// ns := MalCore namespaceWriting: [:text | nil] reading: [:prompt | nil] directory: "."
+/// (ns at: "+") call: #(1, 2)            // => 3
+/// (ns at: "count") call: #(#(1, 2, 3))  // => 3
+/// ```
+typed Object subclass: MalCore
+
+  /// The core namespace for a session that writes output with `write`,
+  /// reads a line after a prompt with `read`, and finds relative file names
+  /// in `directory`.
+  class namespaceWriting: write :: Block(String, Nil)
+      reading: read :: Block(String, String | Nil)
+      directory: directory :: String -> Dictionary(String, MalValue) =>
+    #{}
+      |> merge: self numbers
+      |> merge: self predicates
+      |> merge: self sequences
+      |> merge: self maps
+      |> merge: (self stringsWriting: write reading: read directory: directory)
+      |> merge: self atoms
+      |> merge: self metadata
+
+  // === Numbers ===
+  class numbers -> Dictionary(String, MalValue) =>
+    #{
+      "+" => self ints: [:a :: Integer :b :: Integer | a + b],
+      "-" => self ints: [:a :: Integer :b :: Integer | a - b],
+      "*" => self ints: [:a :: Integer :b :: Integer | a * b],
+      "/" => self ints: [:a :: Integer :b :: Integer | a div: b],
+      "<" => self ints: [:a :: Integer :b :: Integer | a < b],
+      "<=" => self ints: [:a :: Integer :b :: Integer | a <= b],
+      ">" => self ints: [:a :: Integer :b :: Integer | a > b],
+      ">=" => self ints: [:a :: Integer :b :: Integer | a >= b],
+      "=" => self fn: [:args :: List(MalValue) | self equal: args first to: (args at: 2)],
+      "time-ms" => self fn: [:_ :: List(MalValue) | Time nowMs]
+    }
+
+  // === Type predicates ===
+  class predicates -> Dictionary(String, MalValue) =>
+    #{
+      "nil?" => self test: [:v :: MalValue | v isNil],
+      "true?" => self test: [:v :: MalValue | v =:= true],
+      "false?" => self test: [:v :: MalValue | v =:= false],
+      "number?" => self test: [:v :: MalValue | v isKindOf: Integer],
+      "string?" => self test: [:v :: MalValue | v isKindOf: String],
+      "symbol?" => self test: [:v :: MalValue | v isKindOf: MalSymbol],
+      "keyword?" => self test: [:v :: MalValue | v isKindOf: MalKeyword],
+      "list?" => self test: [:v :: MalValue | self isList: v],
+      "vector?" => self test: [:v :: MalValue | v isKindOf: MalVector],
+      "sequential?" => self test: [:v :: MalValue | self isSequential: v],
+      "map?" => self test: [:v :: MalValue | v isKindOf: MalMap],
+      "atom?" => self test: [:v :: MalValue | v isKindOf: MalAtom],
+      "fn?" => self test: [:v :: MalValue |
+        v match: [
+          f :: MalFn -> f isMacro not;
+          _ -> false
+        ]
+      ],
+      "macro?" => self test: [:v :: MalValue |
+        v match: [
+          f :: MalFn -> f isMacro;
+          _ -> false
+        ]
+      ],
+      "symbol" => self fn: [:args :: List(MalValue) | MalSymbol name: (self string: args first)],
+      "keyword" => self fn: [:args :: List(MalValue) |
+        args first match: [
+          kw :: MalKeyword -> kw;
+          name -> MalKeyword name: (self string: name)
+        ]
+      ]
+    }
+
+  // === Lists and vectors ===
+  class sequences -> Dictionary(String, MalValue) =>
+    #{
+      "list" => self fn: [:args :: List(MalValue) | args],
+      "vector" => self fn: [:args :: List(MalValue) | MalVector items: args],
+      "vec" => self fn: [:args :: List(MalValue) | MalVector items: (self itemsOf: args first)],
+      "empty?" => self test: [:v :: MalValue | (self itemsOf: v) isEmpty],
+      "count" => self fn: [:args :: List(MalValue) | (self itemsOf: args first) size],
+      "cons" => self fn: [:args :: List(MalValue) | #(args first | (self itemsOf: (args at: 2)))],
+      "concat" => self fn: [:args :: List(MalValue) |
+        args reversed
+          inject: #()
+          into: [:acc :: List(MalValue) :each :: MalValue | (self itemsOf: each) ++ acc]
+      ],
+      "nth" => self fn: [:args :: List(MalValue) |
+        items := self itemsOf: args first
+        index := self int: (args at: 2)
+        (index >= 0 and: [index < items size])
+          ifTrue: [items at: index + 1]
+          ifFalse: [MalError signal: "nth: index {index} out of range"]
+      ],
+      "first" => self fn: [:args :: List(MalValue) |
+        (self itemsOf: args first) match: [
+          #() -> nil;
+          #(head | _) -> head
+        ]
+      ],
+      "rest" => self fn: [:args :: List(MalValue) |
+        (self itemsOf: args first) match: [
+          #() -> #();
+          #(_ | tail) -> tail
+        ]
+      ],
+      "apply" => self fn: [:args :: List(MalValue) |
+        f := self callable: args first
+        spread := args drop: 1
+        f call: (spread take: spread size - 1) ++ (self itemsOf: spread last)
+      ],
+      "map" => self fn: [:args :: List(MalValue) |
+        f := self callable: args first
+        (self itemsOf: (args at: 2)) collect: [:each :: MalValue | f call: #(each)]
+      ],
+      "conj" => self fn: [:args :: List(MalValue) |
+        args first match: [
+          v :: MalVector -> MalVector items: v items ++ (args drop: 1);
+          coll ->
+            (args drop: 1)
+              inject: (self itemsOf: coll)
+              into: [:acc :: List(MalValue) :each :: MalValue | #(each | acc)]
+        ]
+      ],
+      "seq" => self fn: [:args :: List(MalValue) | self seq: args first]
+    }
+
+  // === Hash-maps ===
+  class maps -> Dictionary(String, MalValue) =>
+    #{
+      "hash-map" => self fn: [:args :: List(MalValue) | self hashMap: args],
+      "assoc" => self fn: [:args :: List(MalValue) |
+        map := self map: args first
+        MalMap entries: (map entries merge: (self hashMap: (args drop: 1)) entries)
+      ],
+      "dissoc" => self fn: [:args :: List(MalValue) |
+        map := self map: args first
+        MalMap entries: ((args drop: 1)
+          inject: map entries
+          into: [:acc :: Dictionary(MalKey, MalValue) :k :: MalValue | acc removeKey: (self key: k)]
+        )
+      ],
+      "get" => self fn: [:args :: List(MalValue) |
+        args first match: [
+          nil -> nil;
+          map :: MalMap -> map entries at: (self key: (args at: 2)) ifAbsent: [nil];
+          other -> MalError signal: "get: not a map: " ++ (MalPrinter print: other readably: true)
+        ]
+      ],
+      "contains?" => self fn: [:args :: List(MalValue) |
+        (self map: args first) entries includesKey: (self key: (args at: 2))
+      ],
+      "keys" => self fn: [:args :: List(MalValue) | (self map: args first) entries keys],
+      "vals" => self fn: [:args :: List(MalValue) | (self map: args first) entries values]
+    }
+
+  // === Strings, input and output ===
+  class stringsWriting: write :: Block(String, Nil)
+      reading: read :: Block(String, String | Nil)
+      directory: directory :: String -> Dictionary(String, MalValue) =>
+    #{
+      "pr-str" => self fn: [:args :: List(MalValue) | self join: args readably: true],
+      "str" => self fn: [:args :: List(MalValue) |
+        (args collect: [:each :: MalValue | MalPrinter print: each readably: false]) join
+      ],
+      "prn" => self fn: [:args :: List(MalValue) |
+        write value: (self join: args readably: true) ++ "\n"
+        nil
+      ],
+      "println" => self fn: [:args :: List(MalValue) |
+        write value: (self join: args readably: false) ++ "\n"
+        nil
+      ],
+      "readline" => self fn: [:args :: List(MalValue) | read value: (self string: args first)],
+      "read-string" => self
+        fn: [:args :: List(MalValue) | MalReader read: (self string: args first)],
+      "slurp" => self
+        fn: [:args :: List(MalValue) | self slurp: (self string: args first) in: directory],
+      "throw" => self fn: [:args :: List(MalValue) | MalThrown throw: args first]
+    }
+
+  // === Atoms ===
+  class atoms -> Dictionary(String, MalValue) =>
+    #{
+      "atom" => self fn: [:args :: List(MalValue) | MalAtom holding: args first],
+      "deref" => self fn: [:args :: List(MalValue) | (self atom: args first) deref],
+      "reset!" => self fn: [:args :: List(MalValue) | (self atom: args first) reset: (args at: 2)],
+      "swap!" => self fn: [:args :: List(MalValue) |
+        atom := self atom: args first
+        f := self callable: (args at: 2)
+        atom reset: (f call: #(atom deref | (args drop: 2)))
+      ]
+    }
+
+  // === Metadata ===
+  class metadata -> Dictionary(String, MalValue) =>
+    #{
+      "meta" => self fn: [:args :: List(MalValue) |
+        args first match: [
+          f :: MalFn -> f meta;
+          l :: MalList -> l meta;
+          v :: MalVector -> v meta;
+          m :: MalMap -> m meta;
+          _ -> nil
+        ]
+      ],
+      "with-meta" => self fn: [:args :: List(MalValue) |
+        meta := args at: 2
+        args first match: [
+          f :: MalFn -> f withMeta: meta;
+          l :: MalList -> l withMeta: meta;
+          items :: List -> MalList items: items meta: meta;
+          v :: MalVector -> v withMeta: meta;
+          m :: MalMap -> m withMeta: meta;
+          other ->
+            MalError signal: "with-meta: no metadata on "
+              ++ (MalPrinter print: other readably: true)
+        ]
+      ]
+    }
+
+  // === Helpers the evaluator shares ===
+
+  /// Is `v` true in a condition? Everything but nil and false is.
+  class isTruthy: v :: MalValue -> Boolean => (v isNil or: [v =:= false]) not
+
+  /// Is `v` a list, with or without metadata?
+  class isList: v :: MalValue -> Boolean =>
+    (v isKindOf: List) or: [v isKindOf: MalList]
+
+  class isSequential: v :: MalValue -> Boolean =>
+    (self isList: v) or: [v isKindOf: MalVector]
+
+  /// The elements of a list or vector; nil has none.
+  class itemsOf: v :: MalValue -> List(MalValue) =>
+    v match: [
+      nil -> #();
+      items :: List -> items;
+      l :: MalList -> l items;
+      vector :: MalVector -> vector items;
+      other -> MalError signal: "not a sequence: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  /// `seq`: a non-empty list of the elements of a list, vector or string;
+  /// nil for an empty one.
+  class seq: v :: MalValue -> MalValue =>
+    items :: List(MalValue) := v match: [
+      s :: String -> s allMatches: "(?s)\\X";
+      other -> self itemsOf: other
+    ]
+    items isEmpty ifTrue: [nil] ifFalse: [items]
+
+  /// MAL's `=`: lists and vectors with equal elements are equal, and so are
+  /// maps with equal entries; metadata is not compared.
+  class equal: a :: MalValue to: b :: MalValue -> Boolean =>
+    ((self isSequential: a) and: [self isSequential: b])
+      ifTrue: [^self equalItems: (self itemsOf: a) to: (self itemsOf: b)]
+    {a, b} match: [
+      {x :: MalMap, y :: MalMap} -> self equalEntries: x entries to: y entries;
+      _ -> a =:= b
+    ]
+
+  class equalItems: xs :: List(MalValue) to: ys :: List(MalValue) -> Boolean =>
+    {xs, ys} match: [
+      {#(), #()} -> true;
+      {#(x | xrest), #(y | yrest)} -> (self equal: x to: y) and: [self equalItems: xrest to: yrest];
+      _ -> false
+    ]
+
+  class equalEntries: xs :: Dictionary(MalKey, MalValue)
+      to: ys :: Dictionary(MalKey, MalValue) -> Boolean =>
+    xs size =:= ys size and: [
+      xs keys allSatisfy: [:k :: MalKey |
+        (ys includesKey: k) and: [self equal: (xs at: k) to: (ys at: k)]
+      ]
+    ]
+
+  /// A map of alternating keys and values.
+  class hashMap: items :: List(MalValue) -> MalMap =>
+    MalMap entries: (self entriesFrom: items into: #{})
+
+  class entriesFrom: items :: List(MalValue)
+      into: acc :: Dictionary(MalKey, MalValue) -> Dictionary(MalKey, MalValue) =>
+    items match: [
+      #() -> acc;
+      #(k, v | rest) -> self entriesFrom: rest into: (acc at: (self key: k) put: v);
+      _ -> MalError signal: "odd number of hash-map arguments"
+    ]
+
+  // === Argument checks ===
+  class fn: block :: MalBlock -> MalFn => MalFn builtin: block
+
+  /// A built-in of two integers.
+  class ints: block :: Block(Integer, Integer, MalValue) -> MalFn =>
+    self fn: [:args :: List(MalValue) |
+      block value: (self int: args first) value: (self int: (args at: 2))
+    ]
+
+  /// A built-in predicate of one argument.
+  class test: block :: Block(MalValue, Boolean) -> MalFn =>
+    self fn: [:args :: List(MalValue) | block value: args first]
+
+  class int: v :: MalValue -> Integer =>
+    v match: [
+      n :: Integer -> n;
+      other -> MalError signal: "not a number: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  class string: v :: MalValue -> String =>
+    v match: [
+      s :: String -> s;
+      other -> MalError signal: "not a string: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  class key: v :: MalValue -> MalKey =>
+    v match: [
+      s :: String -> s;
+      kw :: MalKeyword -> kw;
+      other -> MalError signal: "not a hash-map key: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  class map: v :: MalValue -> MalMap =>
+    v match: [
+      m :: MalMap -> m;
+      other -> MalError signal: "not a hash-map: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  class atom: v :: MalValue -> MalAtom =>
+    v match: [
+      a :: MalAtom -> a;
+      other -> MalError signal: "not an atom: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  class callable: v :: MalValue -> MalFn =>
+    v match: [
+      f :: MalFn -> f;
+      other -> MalError signal: "not a function: " ++ (MalPrinter print: other readably: true)
+    ]
+
+  class join: values :: List(MalValue) readably: readably :: Boolean -> String =>
+    (values collect: [:each :: MalValue | MalPrinter print: each readably: readably]) join: " "
+
+  /// The contents of the file `name`, found in `directory` if it is relative.
+  class slurp: name :: String in: directory :: String -> String =>
+    path := (name startsWith: "/") ifTrue: [name] ifFalse: [directory ++ "/" ++ name]
+    (File readAll: path) match: [
+      Result ok: text -> text;
+      Result error: e -> MalError signal: "slurp: cannot read " ++ name ++ ": " ++ e message
+    ]
