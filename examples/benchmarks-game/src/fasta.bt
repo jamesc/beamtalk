@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// fasta from the Computer Language Benchmarks Game: generates three DNA
+/// sequences in FASTA format with a linear congruential generator.
+Value subclass: Fasta
+
+  class alu -> String =>
+    "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA"
+
+  class iub -> List =>
+    #({"a", 0.27}, {"c", 0.12}, {"g", 0.12}, {"t", 0.27}, {"B", 0.02}, {"D", 0.02}, {"H", 0.02}, {"K", 0.02}, {"M", 0.02}, {"N", 0.02}, {"R", 0.02}, {"S", 0.02}, {"V", 0.02}, {"W", 0.02}, {"Y", 0.02})
+
+  class homoSapiens -> List =>
+    #({"a", 0.3029549426680}, {"c", 0.1979883004921}, {"g", 0.1975473066391}, {"t", 0.3015094502008})
+
+  class lineLength -> Integer => 60
+
+  /// `total` letters of `sequence` repeated, in lines.
+  class repeat: sequence :: String total: total :: Integer -> String =>
+    doubled := sequence ++ sequence
+    offset := 0
+    left := total
+    out := ""
+    [left > 0] whileTrue: [
+      width := left < self lineLength ifTrue: [left] ifFalse: [self lineLength]
+      out := out ++ ((doubled drop: offset) take: width) ++ "\n"
+      offset := (offset + width) % sequence size
+      left := left - width]
+    out
+
+  /// The base whose cumulative frequency covers `prob`.
+  class choose: table :: List prob: prob :: Float -> String =>
+    p := prob
+    rest := table
+    [rest rest isEmpty not and: [p >= (rest first at: 2)]] whileTrue: [
+      p := p - (rest first at: 2)
+      rest := rest rest]
+    (rest first at: 1)
+
+  /// `total` random letters drawn from `table`, in lines. Answers the output
+  /// and the generator's next seed.
+  class random: table :: List total: total :: Integer seed: seed :: Integer -> Tuple =>
+    s := seed
+    left := total
+    out := ""
+    [left > 0] whileTrue: [
+      width := left < self lineLength ifTrue: [left] ifFalse: [self lineLength]
+      line := ""
+      width timesRepeat: [
+        s := (s * 3877 + 29573) % 139968
+        line := line ++ (self choose: table prob: s / 139968.0)]
+      out := out ++ line ++ "\n"
+      left := left - width]
+    {out, s}
+
+  class report: n :: Integer -> String =>
+    two := self random: self iub total: n * 3 seed: 42
+    three := self random: self homoSapiens total: n * 5 seed: (two at: 2)
+    ">ONE Homo sapiens alu\n" ++ (self repeat: self alu total: n * 2)
+      ++ ">TWO IUB ambiguity codes\n" ++ (two at: 1)
+      ++ ">THREE Homo sapiens frequency\n" ++ (three at: 1)
+
+  class main: args :: List(String) -> Nil =>
+    Console print: (self report: args first asStringUnchecked asInteger)

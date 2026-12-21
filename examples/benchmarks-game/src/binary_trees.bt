@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// binary-trees from the Computer Language Benchmarks Game.
+Value subclass: BinaryTrees
+
+  class minDepth -> Integer => 4
+
+  class bottomUp: depth :: Integer =>
+    depth =:= 0
+      ifTrue: [{nil, nil}]
+      ifFalse: [{self bottomUp: depth - 1, self bottomUp: depth - 1}]
+
+  class check: tree :: Tuple =>
+    left := tree at: 1
+    left isNil
+      ifTrue: [1]
+      ifFalse: [1 + (self check: left) + (self check: (tree at: 2))]
+
+  class sumChecks: iterations :: Integer depth: depth :: Integer =>
+    sum := 0
+    iterations timesRepeat: [sum := sum + (self check: (self bottomUp: depth))]
+    sum
+
+  class report: n :: Integer =>
+    maxDepth := n < (self minDepth + 2) ifTrue: [self minDepth + 2] ifFalse: [n]
+    stretch := maxDepth + 1
+    out := "stretch tree of depth " ++ stretch printString ++ "\t check: " ++ (self check: (self bottomUp: stretch)) printString ++ "\n"
+    longLived := self bottomUp: maxDepth
+    self minDepth to: maxDepth by: 2 do: [:d |
+      iterations := 1 bitShift: maxDepth - d + self minDepth
+      out := out ++ iterations printString ++ "\t trees of depth " ++ d printString ++ "\t check: " ++ (self sumChecks: iterations depth: d) printString ++ "\n"]
+    out ++ "long lived tree of depth " ++ maxDepth printString ++ "\t check: " ++ (self check: longLived) printString ++ "\n"
+
+  class main: args :: List(String) -> Nil =>
+    Console print: (self report: args first asStringUnchecked asInteger)

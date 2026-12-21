@@ -1,0 +1,57 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// n-body from the Computer Language Benchmarks Game.
+Value subclass: NBody
+
+  class solarMass -> Float => 4.0 * 3.14159265358979323 * 3.14159265358979323
+
+  class daysPerYear -> Float => 365.24
+
+  class bodies -> List =>
+    sm := self solarMass
+    dy := self daysPerYear
+    #(
+      (Body x: 0.0 y: 0.0 z: 0.0 vx: 0.0 vy: 0.0 vz: 0.0 mass: sm),
+      (Body x: 4.84143144246472090e0 y: -1.16032004402742839e0 z: -1.03622044471123109e-1 vx: 1.66007664274403694e-3 * dy vy: 7.69901118419740425e-3 * dy vz: -6.90460016972063023e-5 * dy mass: 9.54791938424326609e-4 * sm),
+      (Body x: 8.34336671824457987e0 y: 4.12479856412430479e0 z: -4.03523417114321381e-1 vx: -2.76742510726862411e-3 * dy vy: 4.99852801234917238e-3 * dy vz: 2.30417297573763929e-5 * dy mass: 2.85885980666130812e-4 * sm),
+      (Body x: 1.28943695621391310e1 y: -1.51111514016986312e1 z: -2.23307578892655734e-1 vx: 2.96460137564761618e-3 * dy vy: 2.37847173959480950e-3 * dy vz: -2.96589568540237556e-5 * dy mass: 4.36624404335156298e-5 * sm),
+      (Body x: 1.53796971148509165e1 y: -2.59193146099879641e1 z: 1.79258772950371181e-1 vx: 2.68067772490389322e-3 * dy vy: 1.62824170038242295e-3 * dy vz: -9.51592254519715870e-5 * dy mass: 5.15138902046611451e-5 * sm))
+
+  /// The system with the sun's velocity set so total momentum is zero.
+  class offsetMomentum: bodies :: List -> List =>
+    px := 0.0
+    py := 0.0
+    pz := 0.0
+    bodies do: [:b |
+      px := px + (b vx * b mass)
+      py := py + (b vy * b mass)
+      pz := pz + (b vz * b mass)]
+    sun := bodies first
+    #((Body x: sun x y: sun y z: sun z vx: 0.0 - px / self solarMass vy: 0.0 - py / self solarMass vz: 0.0 - pz / self solarMass mass: sun mass)) ++ bodies rest
+
+  class energy: bodies :: List -> Float =>
+    e := 0.0
+    rest := bodies
+    [rest isEmpty] whileFalse: [
+      b := rest first
+      rest := rest rest
+      e := e + (0.5 * b mass * (b vx * b vx + (b vy * b vy) + (b vz * b vz)))
+      rest do: [:o |
+        dx := b x - o x
+        dy := b y - o y
+        dz := b z - o z
+        e := e - (b mass * o mass / (dx * dx + (dy * dy) + (dz * dz)) sqrt)]]
+    e
+
+  class advance: bodies :: List dt: dt :: Float -> List =>
+    (bodies collect: [:b | b pulledBy: bodies dt: dt]) collect: [:b | b drift: dt]
+
+  class report: steps :: Integer -> String =>
+    bodies := self offsetMomentum: self bodies
+    before := Fixed nine: (self energy: bodies)
+    steps timesRepeat: [bodies := self advance: bodies dt: 0.01]
+    before ++ "\n" ++ (Fixed nine: (self energy: bodies)) ++ "\n"
+
+  class main: args :: List(String) -> Nil =>
+    Console print: (self report: args first asStringUnchecked asInteger)

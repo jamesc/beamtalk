@@ -1,0 +1,44 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// spectral-norm from the Computer Language Benchmarks Game.
+///
+/// Vectors are `Array`s of Floats; the matrix A is never stored.
+Value subclass: SpectralNorm
+
+  /// A(i, j) of the infinite matrix, with i and j counted from 0.
+  class a: i :: Integer j: j :: Integer -> Float =>
+    1.0 / ((((i + j) * (i + j + 1)) div: 2) + i + 1)
+
+  /// A times u (or A transposed times u when `transposed`).
+  class times: u :: Array transposed: transposed :: Boolean -> Array =>
+    n := u size
+    result := (0 to: n - 1) asList collect: [:i |
+      sum := 0.0
+      1 to: n do: [:k |
+        j := k - 1
+        sum := sum + ((transposed ifTrue: [self a: j j: i] ifFalse: [self a: i j: j]) * (u at: k))]
+      sum]
+    Array withAll: result
+
+  class atAu: u :: Array -> Array =>
+    self times: (self times: u transposed: false) transposed: true
+
+  class norm: n :: Integer -> Float =>
+    u := Array withAll: ((1 to: n) asList collect: [:i | 1.0])
+    v := u
+    10 timesRepeat: [
+      v := self atAu: u
+      u := self atAu: v]
+    vBv := 0.0
+    vv := 0.0
+    1 to: n do: [:i |
+      vBv := vBv + ((u at: i) * (v at: i))
+      vv := vv + ((v at: i) * (v at: i))]
+    (vBv / vv) sqrt
+
+  class report: n :: Integer -> String =>
+    (Fixed nine: (self norm: n)) ++ "\n"
+
+  class main: args :: List(String) -> Nil =>
+    Console print: (self report: args first asStringUnchecked asInteger)

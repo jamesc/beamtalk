@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// A linear fractional transformation (q*x + r) / (s*x + t) over big integers,
+/// the state of the pidigits spigot.
+Value subclass: Lft
+  field: q :: Integer = 1
+  field: r :: Integer = 0
+  field: s :: Integer = 0
+  field: t :: Integer = 1
+
+  /// The transformation that applies `other` first and then this one.
+  compose: other :: Lft -> Lft =>
+    Lft q: self q * other q + (self r * other s)
+        r: self q * other r + (self r * other t)
+        s: self s * other q + (self t * other s)
+        t: self s * other r + (self t * other t)
+
+  /// The integer part of this transformation applied to `x`.
+  extract: x :: Integer -> Integer =>
+    (self q * x + self r) div: (self s * x + self t)

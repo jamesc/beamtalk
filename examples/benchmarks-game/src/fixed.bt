@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Fixed-point formatting, since the stdlib has no `%.9f`.
+Value subclass: Fixed
+
+  /// `x` to nine decimal places, like C's `%.9f`.
+  class nine: x :: Float -> String =>
+    scaled := (x abs * 1000000000.0) rounded
+    whole := scaled div: 1000000000
+    frac := (scaled % 1000000000) printString padLeft: 9 with: "0"
+    sign := x < 0.0 ifTrue: ["-"] ifFalse: [""]
+    sign ++ whole printString ++ "." ++ frac

@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// pidigits from the Computer Language Benchmarks Game: a streaming spigot
+/// for the digits of pi, using arbitrary-precision integers.
+Value subclass: PiDigits
+
+  class lft: k :: Integer -> Lft =>
+    Lft q: k r: 4 * k + 2 s: 0 t: 2 * k + 1
+
+  /// The first `n` digits of pi, ten to a line, each line ending `\t:<count>`.
+  class report: n :: Integer -> String =>
+    out := ""
+    line := ""
+    count := 0
+    k := 1
+    z := Lft new
+    [count < n] whileTrue: [
+      y := z extract: 3
+      y =:= (z extract: 4)
+        ifTrue: [
+          line := line ++ y printString
+          count := count + 1
+          count % 10 =:= 0 ifTrue: [
+            out := out ++ line ++ "\t:" ++ count printString ++ "\n"
+            line := ""]
+          z := (Lft q: 10 r: -10 * y s: 0 t: 1) compose: z]
+        ifFalse: [
+          z := z compose: (self lft: k)
+          k := k + 1]]
+    line isEmpty
+      ifTrue: [out]
+      ifFalse: [out ++ (line padRight: 10) ++ "\t:" ++ count printString ++ "\n"]
+
+  class main: args :: List(String) -> Nil =>
+    Console print: (self report: args first asStringUnchecked asInteger)
