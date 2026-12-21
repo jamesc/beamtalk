@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6570: sends `super greet` from under `Bt6570LiveActorBase`.
+
+Bt6570LiveActorBase subclass: Bt6570LiveActorSub
+
+  greet -> Symbol => super greet

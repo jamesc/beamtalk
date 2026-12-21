@@ -93,6 +93,7 @@ never an `{error, _}` result: it propagates unchanged.
 ]).
 
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 -include_lib("kernel/include/logger.hrl").
 
@@ -169,6 +170,127 @@ super(increment, [], Self, State, 'LoggingCounter')
 """.
 -spec super(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 super(Selector, Args, Self, State, CurrentClass) ->
+    case super_target(CurrentClass, Selector) of
+        {_Convention, Owner, Module} ->
+            invoke_resolved(Owner, Module, Selector, Args, Self, State);
+        walk ->
+            super_walk(Selector, Args, Self, State, CurrentClass)
+    end.
+
+-doc """
+BT-6570: the memoised owner a `super` send of `Selector` from `CurrentClass`
+reaches, or `walk` when the send must take the full path (`super_walk/5`).
+
+`{value, Owner, Module}` when the owner's method takes no actor `State` and
+`Module` exports the state-less `dispatch/3` (`owner_convention/2`, the rule
+`inherited_target/2` uses), so a value-context send (`super_value/4`) may call
+`Module:dispatch/3` directly; `{owner, Owner, Module}` for every other owner.
+
+Memoised in the derived cache under `{super_owner, CurrentClass, Selector}`. A
+hit is the owner `super_walk/5` would reach, without its per-send class lookup,
+superclass read and second cache fetch: the compute reads the same facts (the
+class is acknowledged and has a process, its superclass row, and
+`resolve_owner/2` from that superclass), every one of which the cache's
+invalidation covers (a metadata write: method change, reload, redefinition,
+rename, removal; a dropped class pid: `flush_derived/0`). Only an owner is
+cached, like `defining_method`; every other outcome walks, so a missing class,
+a missing superclass, a recovery and every error keep their exact path. A hit
+re-checks the owner module's `dispatch/4` export, as `resolve_owner/2` does,
+for an out-of-band purge.
+
+A hit does not look the sending class up, so it does not restart a crashed
+one, as `super_walk/5`'s `ensure_class/1` does. The window is short: the
+class monitor's eager restart publishes (a metadata write) and a restart that
+does not happen flushes the cache (`flush_derived/0`), so the next send walks
+and recovers the class. Until then a hit runs the owner's compiled method,
+which needs no class process.
+""".
+-spec super_target(class_name(), selector()) ->
+    {value | owner, class_name(), module()} | walk.
+super_target(CurrentClass, Selector) ->
+    %% As `inherited_target/2`: `fetch/2` keeps a hit to the cache read; the
+    %% export is checked inline and a stale verdict repaired through `fetch/3`.
+    case super_verdict(CurrentClass, Selector) of
+        {_, _, Module} = Verdict ->
+            case erlang:function_exported(Module, dispatch, 4) of
+                true ->
+                    Verdict;
+                false ->
+                    beamtalk_class_derived_cache:fetch(
+                        {super_owner, CurrentClass, Selector},
+                        fun() -> compute_super_target(CurrentClass, Selector) end,
+                        fun
+                            ({_, _, M}) -> erlang:function_exported(M, dispatch, 4);
+                            (_) -> true
+                        end
+                    )
+            end;
+        walk ->
+            walk
+    end.
+
+%% The cached verdict alone, with no export check: `super_value/4` takes a
+%% `value` verdict as it stands, because its remote `Module:dispatch/3` call
+%% loads a purged module exactly as `inherited_target/2`'s `value` verdict
+%% does. Every other use goes through `super_target/2`.
+-spec super_verdict(class_name(), selector()) ->
+    {value | owner, class_name(), module()} | walk.
+super_verdict(CurrentClass, Selector) ->
+    %% The warm-tier read inline (as `beamtalk_class_instantiation:declared_fast/2`):
+    %% a hit allocates no compute closure and makes no call.
+    ?DERIVED_CACHE_WARM(
+        {super_owner, CurrentClass, Selector},
+        Verdict,
+        Verdict,
+        fetch_super_verdict(CurrentClass, Selector)
+    ).
+
+-spec fetch_super_verdict(class_name(), selector()) ->
+    {value | owner, class_name(), module()} | walk.
+fetch_super_verdict(CurrentClass, Selector) ->
+    beamtalk_class_derived_cache:fetch(
+        {super_owner, CurrentClass, Selector},
+        fun() -> compute_super_target(CurrentClass, Selector) end
+    ).
+
+-spec compute_super_target(class_name(), selector()) ->
+    {cache, {value | owner, class_name(), module()}} | {nocache, walk}.
+compute_super_target(CurrentClass, Selector) ->
+    case visible_class(CurrentClass) of
+        undefined ->
+            {nocache, walk};
+        _ClassPid ->
+            case beamtalk_class_metadata:lookup_superclass(CurrentClass) of
+                {ok, Super} when is_atom(Super), Super =/= none, Super =/= nil ->
+                    case resolve_owner(Super, Selector) of
+                        {owner, Owner, Module} ->
+                            case direct_value_owner(Owner, Module, Selector) of
+                                true -> {cache, {value, Owner, Module}};
+                                false -> {cache, {owner, Owner, Module}}
+                            end;
+                        _ ->
+                            {nocache, walk}
+                    end;
+                _ ->
+                    {nocache, walk}
+            end
+    end.
+
+%% Whether a value-context `super` send may call `Owner`'s `dispatch/3` in
+%% place of its `dispatch/4`: the owner's method takes no actor `State`
+%% (`owner_convention/2`, the rule `inherited_target/2` uses) and its
+%% `dispatch/4` is the plain adapter over `dispatch/3`. `Object`'s is not: it
+%% has state-aware reflection arms (`class`, `printString`, `fieldNames`, ...,
+%% the codegen's `generate_object_dispatch_4`), which a `super` send to an
+%% `Object` method keeps reaching through `invoke_resolved/6`.
+-spec direct_value_owner(class_name(), module(), selector()) -> boolean().
+direct_value_owner('Object', _Module, _Selector) ->
+    false;
+direct_value_owner(_Owner, Module, Selector) ->
+    owner_convention(Module, Selector) =:= value.
+
+-spec super_walk(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
+super_walk(Selector, Args, Self, State, CurrentClass) ->
     %% Look up the current class to get its superclass
     %% BT-6250: a crashed class is restarted; from inside a class process the
     %% resolver never restarts (it answers `undefined`, as before).
@@ -355,18 +477,59 @@ owner_convention(Module, Selector) ->
 -doc """
 Value-context `super` send.
 
-Walks the superclass chain exactly like `super/5`, but for value/primitive
+Resolves the owner exactly like `super/5`, but for value/primitive
 types whose methods lower to state-less funs
 (`fun(Args, Self) -> Result`). Such a fun has no `State` binding, so the
 generated code cannot thread one. This wrapper supplies an empty state to the
 shared hierarchy walk (state is meaningless for immutable value types) and
 unwraps the `{reply, Value, _State}` result to a plain value, re-raising any
 structured error.
+
+BT-6570: when the memoised verdict (`super_verdict/2`) is `value` and the
+receiver is not one `invoke_resolved/6` routes (`is_routed_receiver/1`), the
+owner's `dispatch/3` is called directly (`value_owner_call/5`), which answers
+and raises what the walk would.
 """.
 -spec super_value(selector(), args(), bt_self(), class_name()) -> term().
 super_value(Selector, Args, Self, CurrentClass) ->
+    case super_verdict(CurrentClass, Selector) of
+        {value, Owner, Module} ->
+            case is_routed_receiver(Self) of
+                false -> value_owner_call(Owner, Module, Selector, Args, Self);
+                true -> super_value_walk(Selector, Args, Self, CurrentClass)
+            end;
+        _ ->
+            super_value_walk(Selector, Args, Self, CurrentClass)
+    end.
+
+-spec super_value_walk(selector(), args(), bt_self(), class_name()) -> term().
+super_value_walk(Selector, Args, Self, CurrentClass) ->
     {reply, Result, _State} = super_reply(Selector, Args, Self, #{}, CurrentClass),
     Result.
+
+%% BT-6570: a value-context `super` send whose owner takes no actor `State`
+%% calls the owner's `dispatch/3` directly. It answers and raises exactly what
+%% `super_reply/5` would through `invoke_resolved/6` and the owner's
+%% `dispatch/4`: the owner is not `Object` (`direct_value_owner/3`, so its
+%% `dispatch/4` is the plain adapter) and `super_value/4` sends a receiver
+%% `invoke_resolved/6` routes (`is_routed_receiver/1`; a `Supervisor subclass:`
+%% compiles in value context) the old way, so none of that routing is
+%% skipped; an `error` is wrapped as `dispatch/4` wraps it
+%% (with no breadcrumb), and any other exception as `raised/4` treats it (an
+%% NLR or script exit passes through, anything else is wrapped with the
+%% dispatch breadcrumb), then raised as an error, as `super_reply/5` does.
+-spec value_owner_call(class_name(), module(), selector(), args(), bt_self()) -> term().
+value_owner_call(Owner, Module, Selector, Args, Self) ->
+    try
+        Module:dispatch(Selector, Args, Self)
+    catch
+        error:Reason:Stack ->
+            erlang:error(beamtalk_exception_handler:ensure_wrapped(error, Reason, Stack, #{}));
+        Type:Reason:Stack ->
+            {error, Error} =
+                raised(Type, Reason, Stack, dispatch_context(Selector, Self, #{}, Owner)),
+            beamtalk_exception_handler:reraise(Error)
+    end.
 
 -doc """
 `super/5` for a method-root actor `super` send (BT-4592): answers the
@@ -927,6 +1090,13 @@ ADR 0094 kind-headed `Supervisor(ClassName, pid)` / `DynamicSupervisor(...)`
 label — matching the REPL's canonical rendering — instead of the compiled
 `Object>>printString`'s bare class name.
 """.
+-spec is_routed_receiver(term()) -> boolean().
+%% BT-6570: the receivers `invoke_resolved/6` routes by receiver (to
+%% `beamtalk_object_ops`): the one test `super_value/4`'s fast path asks, so
+%% the fast path never skips a receiver `invoke_resolved/6` would route.
+is_routed_receiver(Self) ->
+    is_supervisor_instance(Self) orelse is_actor_instance(Self).
+
 -spec is_supervisor_instance(term()) -> boolean().
 is_supervisor_instance({beamtalk_supervisor, _ClassName, _Module, _Pid}) -> true;
 is_supervisor_instance(_) -> false.
