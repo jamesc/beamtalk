@@ -584,8 +584,8 @@ impl TypeChecker {
         value_expr: Option<&Expression>,
         headline: impl FnOnce(&str, &str) -> String,
     ) -> bool {
-        let aliases = self.alias_registry.clone();
-        let cx = TypeCx::new(hierarchy, None).with_aliases(aliases.as_deref());
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
         if !(expected.contains_shape(&cx) || actual.contains_shape(&cx)) {
             return false;
         }

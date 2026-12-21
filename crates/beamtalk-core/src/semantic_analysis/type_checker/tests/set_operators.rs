@@ -1370,7 +1370,7 @@ fn is_kind_of_bare_generic_narrows_to_the_instantiation() {
     let current =
         InferredType::union_of(&[result_of_string_error(), InferredType::known("Integer")]);
     assert_eq!(
-        TypeChecker::intersect_with_class(&current, &"Result".into(), &h, None),
+        TypeChecker::intersect_with_class(&current, &"Result".into(), &TypeCx::new(&h, None)),
         result_of_string_error()
     );
     assert_eq!(

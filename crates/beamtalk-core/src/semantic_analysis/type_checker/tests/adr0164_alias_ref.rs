@@ -299,6 +299,40 @@ fn a_context_starts_with_an_empty_memo_shared_with_its_views() {
 }
 
 #[test]
+fn every_context_the_checker_builds_has_its_alias_table_and_one_memo() {
+    // Handover 1 and 2 of phase 4a: the checker owns one memo per analysis
+    // and lends it, with the alias table, to every context it builds.
+    let reg = registry(&[JSON]);
+    let hierarchy = h();
+    let mut checker = TypeChecker::new();
+    checker.set_alias_registry(reg);
+    let d = decl(checker.alias_registry.as_deref().expect("set"), "Json");
+    checker
+        .cx(&hierarchy)
+        .unfold_memo()
+        .insert(d.clone(), vec![], InferredType::known("Integer"));
+    let parts = checker.cx_parts();
+    let resolution = checker.resolution_context(&hierarchy);
+    let views = [
+        checker.cx(&hierarchy),
+        checker.cx_with_protocols(&hierarchy, None),
+        checker.structural_cx(),
+        parts.cx(&hierarchy, None),
+        resolution.cx(None, None),
+    ];
+    for view in &views {
+        assert!(view.aliases().is_some_and(|a| a.has_alias("Json")));
+        assert_eq!(
+            view.unfold_memo().get(&d, &[]),
+            Some(InferredType::known("Integer"))
+        );
+    }
+    // A new checker is a new analysis: a new memo.
+    let fresh = TypeChecker::new();
+    assert_eq!(fresh.cx(&hierarchy).unfold_memo().len(), 0);
+}
+
+#[test]
 fn a_context_without_a_hierarchy_judges_against_an_empty_one() {
     let cx = TypeCx::structural();
     assert!(cx.nominal().is_none());

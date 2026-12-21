@@ -377,7 +377,8 @@ impl InferredType {
             for e in &neg_excludeds[1..] {
                 // Structural singleton merge only — no hierarchy or protocol
                 // registry needed (and neither is threaded through `union_of`).
-                merged = Self::intersect(&merged, e, provenance.clone(), &TypeCx::structural());
+                merged =
+                    Self::intersect(&merged, e, provenance.clone(), &TypeCx::singletons_only());
             }
             // Add back any excluded singleton that also appears bare (absorption).
             let remaining: Vec<Self> = if matches!(merged, Self::Never) {

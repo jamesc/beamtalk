@@ -127,8 +127,7 @@ impl TypeChecker {
                 && let Some(mismatch) = Self::detect_assignment_type_mismatch(
                     &position,
                     &declared,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 )
             {
                 self.emit_assignment_type_mismatch(&mismatch, binding.span.merge(class.span));
@@ -172,8 +171,7 @@ impl TypeChecker {
                 if let Some(mismatch) = Self::detect_assignment_type_mismatch(
                     d,
                     &declared,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 ) {
                     self.emit_assignment_type_mismatch(&mismatch, *span);
                 }
@@ -273,8 +271,7 @@ impl TypeChecker {
                 let refined = Self::intersect_with_class(
                     pos,
                     class_name,
-                    hierarchy,
-                    self.protocol_registry.as_deref(),
+                    &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                 );
                 // A position disjoint from `T` intersects to `Never`,
                 // which would silence every later check on the
@@ -892,10 +889,7 @@ impl TypeChecker {
                 aliases,
                 protocol_registry,
             );
-            Some(Self::non_nil_type(
-                &current_ty,
-                &TypeCx::structural().with_aliases(aliases.alias_registry()),
-            ))
+            Some(Self::non_nil_type(&current_ty, &aliases.cx(None, None)))
         } else {
             None
         }
@@ -973,8 +967,7 @@ impl TypeChecker {
                         let narrowed = Self::intersect_with_class(
                             &residual_scrutinee_ty,
                             &class.name,
-                            hierarchy,
-                            self.protocol_registry.as_deref(),
+                            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
                         );
                         // `_ :: T` (BT-5294) binds nothing to narrow.
                         if binding.name != "_" {
@@ -1065,7 +1058,7 @@ impl TypeChecker {
                             crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
                                 Span::default(),
                             ),
-                            &TypeCx::new(hierarchy, None),
+                            &self.cx(hierarchy),
                         );
                     }
                 }

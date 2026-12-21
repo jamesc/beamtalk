@@ -294,6 +294,7 @@ impl TypeChecker {
         class_name: &str,
         aliases: Option<&AliasRegistry>,
     ) -> HashMap<EcoString, InferredType> {
+        let cx = TypeCx::detached(Some(hierarchy), aliases);
         let mut method_subst = HashMap::new();
         // Bindings observed in a `Block(..., R)` param's *result* slot, kept
         // apart from argument-position bindings so alternative arms sharing
@@ -335,6 +336,7 @@ impl TypeChecker {
                 param_type,
                 arg_ty,
                 hierarchy,
+                &cx,
                 &is_method_local,
                 &mut method_subst,
             );
@@ -379,8 +381,7 @@ impl TypeChecker {
                 // shape that previously fell through to Dynamic.
                 let stripped;
                 let effective_arg = if matches!(arg_ty, InferredType::Union { .. }) {
-                    stripped =
-                        Self::non_nil_type(arg_ty, &TypeCx::structural().with_aliases(aliases));
+                    stripped = Self::non_nil_type(arg_ty, &cx.without_hierarchy());
                     &stripped
                 } else {
                     arg_ty
@@ -482,6 +483,7 @@ impl TypeChecker {
         param_type: &DeclaredType,
         arg_ty: &InferredType,
         hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
         is_method_local: &dyn Fn(&EcoString) -> bool,
         method_subst: &mut HashMap<EcoString, InferredType>,
     ) {
@@ -517,7 +519,7 @@ impl TypeChecker {
             arg_ty,
             &others_ty,
             TypeProvenance::Inferred(Span::default()),
-            &TypeCx::new(hierarchy, None),
+            cx,
         );
         if Self::is_concrete_binding(&bound) {
             Self::merge_method_local_binding(method_subst, var.clone(), bound);

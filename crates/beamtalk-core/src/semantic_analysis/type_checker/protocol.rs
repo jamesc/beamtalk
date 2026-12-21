@@ -21,7 +21,6 @@ use ecow::EcoString;
 use super::assignability::{assignable_with_variance, resolve_declared_boundary};
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker};
-use crate::semantic_analysis::type_checker::TypeCx;
 
 impl TypeChecker {
     /// Check protocol conformance for type annotations across a module.
@@ -771,7 +770,7 @@ impl TypeChecker {
         if !assignable_with_variance(
             &inferred,
             &resolved_declared,
-            &TypeCx::new(hierarchy, Some(protocol_registry)),
+            &self.cx_with_protocols(hierarchy, Some(protocol_registry)),
         ) {
             // Render `UndefinedObject` as `Nil` in user-facing messages.
             let declared_display = InferredType::class_name_for_diagnostic(declared_type.as_str());
@@ -913,14 +912,14 @@ impl TypeChecker {
                                 && !type_args.is_empty()
                                 // A shape is judged by the shape rules at the
                                 // argument check (ADR 0147), not again here.
-                                && !arg_type.contains_shape(&TypeCx::new(hierarchy, None))
+                                && !arg_type.contains_shape(&self.cx(hierarchy))
                                 && !self.declared_may_be_shape(expected_declared)
                             {
                                 let arg_str = arg_type.display_annotation();
                                 if !assignable_with_variance(
                                     arg_type,
                                     &expected_resolved,
-                                    &TypeCx::new(hierarchy, Some(protocol_registry)),
+                                    &self.cx_with_protocols(hierarchy, Some(protocol_registry)),
                                 ) {
                                     let param_pos = i + 1;
                                     // Render `UndefinedObject` as `Nil` in user-facing messages.

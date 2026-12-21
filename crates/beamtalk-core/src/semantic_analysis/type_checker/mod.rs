@@ -643,6 +643,11 @@ pub struct TypeChecker {
     /// class" — `beamtalk_recheck.erl`'s moduledoc), so a per-site index adds
     /// no value the flat set doesn't already provide for that purpose.
     pub(super) referenced_aliases: type_resolver::AliasDeps,
+    /// The unfoldings of recursive aliases made during this analysis (ADR
+    /// 0164 §4, §7), lent to every [`TypeCx`] the checker builds
+    /// ([`Self::cx`]), so one analysis unfolds each alias once. Dropped with
+    /// the checker; never stored.
+    pub(super) unfold_memo: std::rc::Rc<type_context::UnfoldMemo>,
     /// Native type registry for FFI call inference (ADR 0075).
     ///
     /// When set, enables return type inference and keyword mismatch warnings
@@ -739,6 +744,7 @@ impl TypeChecker {
             protocol_registry: None,
             alias_registry: None,
             referenced_aliases: type_resolver::AliasDeps::default(),
+            unfold_memo: std::rc::Rc::default(),
             native_type_registry: None,
             typed_class_context: None,
             skip_module_expression_lint: false,
@@ -775,6 +781,7 @@ impl TypeChecker {
             protocol_registry: None,
             alias_registry: None,
             referenced_aliases: type_resolver::AliasDeps::default(),
+            unfold_memo: std::rc::Rc::default(),
             native_type_registry: None,
             typed_class_context: None,
             skip_module_expression_lint: false,
@@ -814,6 +821,7 @@ impl TypeChecker {
             &self.referenced_aliases,
             Some(hierarchy),
         )
+        .with_unfold_memo(std::rc::Rc::clone(&self.unfold_memo))
     }
 
     /// Sets the native type registry for FFI call inference (ADR 0075).

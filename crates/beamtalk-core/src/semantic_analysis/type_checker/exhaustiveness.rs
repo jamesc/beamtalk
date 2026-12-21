@@ -98,7 +98,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         if matches!(current_ty, InferredType::Dynamic(_) | InferredType::Never)
-            || Self::type_admits_singleton(current_ty, singleton, hierarchy)
+            || Self::type_admits_singleton(current_ty, singleton, &self.cx(hierarchy))
         {
             return;
         }
@@ -189,14 +189,14 @@ impl TypeChecker {
     fn type_admits_singleton(
         ty: &InferredType,
         singleton: &narrowing::SingletonName,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> bool {
         let matched = singleton.to_type();
         let provenance = super::TypeProvenance::Inferred(Span::default());
         !matches!(
             // No protocol registry needed — a bare singleton is never a
             // protocol name.
-            InferredType::intersect(ty, &matched, provenance, &TypeCx::new(hierarchy, None)),
+            InferredType::intersect(ty, &matched, provenance, cx),
             InferredType::Never
         )
     }
@@ -322,11 +322,11 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         let residual = if Self::is_closed_singleton_union(scrutinee_ty) {
-            Self::singleton_match_residual(scrutinee_ty, arms)
+            Self::singleton_match_residual(scrutinee_ty, arms, &self.structural_cx())
         } else if Self::is_closed_leaf_type_union(scrutinee_ty, hierarchy)
             && Self::arms_use_nil_or_type_pattern(arms)
         {
-            Self::nil_or_type_match_residual(scrutinee_ty, arms, hierarchy)
+            Self::nil_or_type_match_residual(scrutinee_ty, arms, &self.cx(hierarchy))
         } else {
             return;
         };
@@ -385,11 +385,11 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         let residual = if Self::is_closed_singleton_union(scrutinee_ty) {
-            Self::singleton_match_residual(scrutinee_ty, arms)
+            Self::singleton_match_residual(scrutinee_ty, arms, &self.structural_cx())
         } else if Self::is_closed_leaf_type_union(scrutinee_ty, hierarchy)
             && Self::arms_use_nil_or_type_pattern(arms)
         {
-            Self::nil_or_type_match_residual(scrutinee_ty, arms, hierarchy)
+            Self::nil_or_type_match_residual(scrutinee_ty, arms, &self.cx(hierarchy))
         } else if Self::is_list_pattern_match(scrutinee_ty, arms) {
             // BT-5301: a `List` is `#()` or `#(h | t)`.
             self.check_list_asserted(arms, match_span);
@@ -642,7 +642,7 @@ impl TypeChecker {
         scrutinee_ty: &InferredType,
         selector: &str,
         variant_arms: &[&[(crate::ast::Identifier, Pattern)]],
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> bool {
         use crate::semantic_analysis::validators::{
             ConstructorArmCoverage, constructor_arm_coverage,
@@ -712,7 +712,7 @@ impl TypeChecker {
                 &payload,
                 &covered_ty,
                 super::TypeProvenance::Inferred(Span::default()),
-                &TypeCx::new(hierarchy, None),
+                cx,
             );
             matches!(residual, InferredType::Never)
         })
@@ -770,7 +770,12 @@ impl TypeChecker {
                     )
                 });
                 has_type_arm
-                    && !Self::result_variant_covered(scrutinee_ty, sel, &variant_arms, hierarchy)
+                    && !Self::result_variant_covered(
+                        scrutinee_ty,
+                        sel,
+                        &variant_arms,
+                        &self.cx(hierarchy),
+                    )
             })
             .collect();
         if unproven.is_empty() {
@@ -814,6 +819,7 @@ impl TypeChecker {
     fn singleton_match_residual(
         scrutinee_ty: &InferredType,
         arms: &[MatchArm],
+        cx: &TypeCx<'_>,
     ) -> Option<(EcoString, Vec<EcoString>)> {
         // An unguarded wildcard arm is full coverage — mirrors the
         // sealed-constructor-pattern check's suppression rule. An unguarded variable-binding arm (`x -> ...`)
@@ -846,8 +852,7 @@ impl TypeChecker {
         // Singleton scrutinees only (guaranteed by `is_closed_singleton_union`
         // callers) — singletons are never hierarchy entries, so no hierarchy
         // is needed here.
-        let residual =
-            InferredType::difference(scrutinee_ty, &covered_ty, provenance, &TypeCx::structural());
+        let residual = InferredType::difference(scrutinee_ty, &covered_ty, provenance, cx);
 
         // `Never` residual ⇒ every member is covered ⇒ exhaustive.
         if matches!(residual, InferredType::Never) {
@@ -876,7 +881,7 @@ impl TypeChecker {
     fn nil_or_type_match_residual(
         scrutinee_ty: &InferredType,
         arms: &[MatchArm],
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Option<(EcoString, Vec<EcoString>)> {
         // Same full-coverage rule as `singleton_match_residual`: an unguarded
         // wildcard or variable-binding arm always matches.
@@ -912,12 +917,7 @@ impl TypeChecker {
         // pass `hierarchy` so `difference` can reason about subclass
         // relationships: a `b :: Binary` arm covers a `String` member
         // (BT-4228, `String <: Binary`).
-        let residual = InferredType::difference(
-            scrutinee_ty,
-            &covered_ty,
-            provenance,
-            &TypeCx::new(hierarchy, None),
-        );
+        let residual = InferredType::difference(scrutinee_ty, &covered_ty, provenance, cx);
 
         // `Never` residual ⇒ every member is covered ⇒ exhaustive.
         if matches!(residual, InferredType::Never) {

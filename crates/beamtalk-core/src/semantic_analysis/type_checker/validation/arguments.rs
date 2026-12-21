@@ -26,7 +26,6 @@ use super::super::well_known::WellKnownClass;
 use super::super::{DynamicReason, InferredType, TypeChecker};
 use super::UnionArgCompat;
 use super::compat::AliasReference;
-use crate::semantic_analysis::type_checker::TypeCx;
 
 /// What identifies one argument of a call being checked against its
 /// parameter type: shared by the per-argument-kind helpers of
@@ -664,8 +663,8 @@ impl TypeChecker {
     ) -> bool {
         // ADR 0147: a shape on either side (an alias to one included) is
         // judged structurally; the nominal rules know no `#{...}` class.
-        let aliases = self.alias_registry.clone();
-        let cx = TypeCx::new(hierarchy, None).with_aliases(aliases.as_deref());
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
         let expected_resolved = (arg_ty.contains_shape(&cx)
             || class_subst.values().any(|t| t.contains_shape(&cx))
             || self.declared_may_be_shape(expected_declared))
@@ -757,41 +756,28 @@ impl TypeChecker {
         // `(A | B) & P`) distributes, so the conformance pass cannot split
         // its protocols out and leaves it alone; judge them here. Any other
         // `&` keeps its protocol operands for that pass (BT-5360).
-        let distributed_intersection =
-            if self.intersection_has_union_operand(expected_declared, &mut Vec::new()) {
-                let protocol_registry = self.protocol_registry.as_deref();
-                match &expected_resolved {
-                    InferredType::Union { members, .. } => {
-                        Self::union_accepts(arg_ty, members, hierarchy, protocol_registry)
-                    }
-                    resolved @ (InferredType::Known { .. }
-                    | InferredType::TypeVar { .. }
-                    | InferredType::Intersection { .. }) => Self::union_accepts(
-                        arg_ty,
-                        std::slice::from_ref(resolved),
-                        hierarchy,
-                        protocol_registry,
-                    ),
-                    _ => None,
+        let distributed_intersection = if self
+            .intersection_has_union_operand(expected_declared, &mut Vec::new())
+        {
+            let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
+            match &expected_resolved {
+                InferredType::Union { members, .. } => Self::union_accepts(arg_ty, members, &cx),
+                resolved @ (InferredType::Known { .. }
+                | InferredType::TypeVar { .. }
+                | InferredType::Intersection { .. }) => {
+                    Self::union_accepts(arg_ty, std::slice::from_ref(resolved), &cx)
                 }
-            } else {
-                None
-            };
-        let protocol_registry = self.protocol_registry.as_deref();
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let cx = self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref());
         let Some(fits) = distributed_intersection
-            .or_else(|| {
-                Self::set_operator_accepts(arg_ty, &expected_resolved, hierarchy, protocol_registry)
-            })
+            .or_else(|| Self::set_operator_accepts(arg_ty, &expected_resolved, &cx))
             .or_else(|| {
                 spelled
-                    .then(|| {
-                        Self::collapsed_operator_accepts(
-                            arg_ty,
-                            &expected_resolved,
-                            hierarchy,
-                            protocol_registry,
-                        )
-                    })
+                    .then(|| Self::collapsed_operator_accepts(arg_ty, &expected_resolved, &cx))
                     .flatten()
             })
         else {
@@ -883,18 +869,13 @@ impl TypeChecker {
                     &left,
                     &right,
                     provenance,
-                    &TypeCx::new(hierarchy, protocol_registry.as_deref()),
+                    &self.cx_with_protocols(hierarchy, protocol_registry.as_deref()),
                 )
             }
             DeclaredType::Difference { base, excluded } => {
                 let base = self.resolve_set_operator_operands(base, class_subst, hierarchy);
                 let excluded = self.resolve_set_operator_operands(excluded, class_subst, hierarchy);
-                InferredType::difference(
-                    &base,
-                    &excluded,
-                    provenance,
-                    &TypeCx::new(hierarchy, None),
-                )
+                InferredType::difference(&base, &excluded, provenance, &self.cx(hierarchy))
             }
             DeclaredType::Union(members) => {
                 let members: Vec<InferredType> = members
@@ -1008,8 +989,8 @@ impl TypeChecker {
             arg_exprs,
             ..
         } = *site;
-        let aliases = self.alias_registry.clone();
-        let cx = TypeCx::new(hierarchy, None).with_aliases(aliases.as_deref());
+        let parts = self.cx_parts();
+        let cx = parts.cx(hierarchy, None);
         if let Err(mismatch) = Self::shape_assignable(arg_ty, expected_resolved, &cx) {
             let param_pos = i + 1;
             let actual_display = arg_ty
@@ -1090,7 +1071,8 @@ impl TypeChecker {
             arg_ty,
             InferredType::Known { type_args, .. } if !type_args.is_empty()
         );
-        let judge = TypeCx::new(
+        let parts = self.cx_parts();
+        let judge = parts.cx(
             hierarchy,
             self.protocol_registry.as_deref().filter(|_| has_type_args),
         );
@@ -1193,8 +1175,7 @@ impl TypeChecker {
         let compat = Self::metatype_assignable(
             arg_ty,
             expected,
-            hierarchy,
-            self.protocol_registry.as_deref(),
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             Mode::Lenient,
         );
         // A class whose superclass chain leaves the hierarchy cannot be shown to
@@ -1283,7 +1264,7 @@ impl TypeChecker {
         let (compat, incompatible) = match classify_union_arg_assignable_each(
             &instance_members,
             |member| widen_symbol_literal_slots(expected, &[member]),
-            &TypeCx::new(hierarchy, None),
+            &self.cx(hierarchy),
         ) {
             UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => return,
             UnionArgCompat::SomeIncompatible {
@@ -1509,8 +1490,7 @@ impl TypeChecker {
             let Some(mismatch) = Self::detect_assignment_type_mismatch(
                 &element_ty,
                 element_declared,
-                hierarchy,
-                self.protocol_registry.as_deref(),
+                &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             ) else {
                 continue;
             };

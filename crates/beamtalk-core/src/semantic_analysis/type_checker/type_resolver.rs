@@ -301,6 +301,10 @@ pub(in crate::semantic_analysis) struct ResolutionContext<'a> {
     /// The class hierarchy, so a bare single-capital name is a type variable
     /// only when no class has that name (BT-6314). `None` decides by shape.
     hierarchy: Option<&'a ClassHierarchy>,
+    /// The unfold memo the judgements made over what this context resolved
+    /// share (ADR 0164 §4): the checker's own, or a fresh one for a pass
+    /// outside the checker.
+    unfold: std::rc::Rc<super::type_context::UnfoldMemo>,
 }
 
 /// The accumulating `referenced_aliases` set (ADR 0108 hot-reload re-check
@@ -338,12 +342,6 @@ impl AliasDeps {
 }
 
 impl<'a> ResolutionContext<'a> {
-    /// The alias table this context resolves through, for a judgement that
-    /// must unfold what it resolved (ADR 0164 §4).
-    pub(in crate::semantic_analysis) fn alias_registry(&self) -> Option<&'a AliasRegistry> {
-        self.alias_registry
-    }
-
     /// Constructs a context over a registry, a hierarchy and the dependency
     /// set to record into. Inside the checker, reach this through
     /// `TypeChecker::resolution_context`; a pass outside the checker builds
@@ -358,7 +356,32 @@ impl<'a> ResolutionContext<'a> {
             alias_registry,
             referenced_aliases,
             hierarchy,
+            unfold: std::rc::Rc::default(),
         }
+    }
+
+    /// This context sharing the unfold memo `unfold` (the checker's).
+    pub(in crate::semantic_analysis) fn with_unfold_memo(
+        mut self,
+        unfold: std::rc::Rc<super::type_context::UnfoldMemo>,
+    ) -> Self {
+        self.unfold = unfold;
+        self
+    }
+
+    /// The context of a judgement over what this context resolved: its alias
+    /// table and unfold memo, with `hierarchy` and `protocols` (ADR 0164 §4).
+    pub(in crate::semantic_analysis) fn cx<'b>(
+        &'b self,
+        hierarchy: Option<&'b ClassHierarchy>,
+        protocols: Option<&'b ProtocolRegistry>,
+    ) -> TypeCx<'b> {
+        TypeCx::with(
+            hierarchy,
+            protocols,
+            self.alias_registry,
+            std::rc::Rc::clone(&self.unfold),
+        )
     }
 
     /// [`resolve_type_annotation`], recording every alias name touched into
@@ -776,7 +799,7 @@ impl Resolver<'_> {
                     &base_ty,
                     &excluded_ty,
                     declared_type_provenance(self.ctx),
-                    &TypeCx::structural().with_aliases(self.alias_registry),
+                    &TypeCx::for_resolution(None, self.alias_registry),
                 )
             }
             DeclaredType::Intersection { left, right } => {
@@ -791,7 +814,7 @@ impl Resolver<'_> {
                     &left_ty,
                     &right_ty,
                     declared_type_provenance(self.ctx),
-                    &TypeCx::of(None, self.protocol_registry).with_aliases(self.alias_registry),
+                    &TypeCx::for_resolution(self.protocol_registry, self.alias_registry),
                 )
             }
             DeclaredType::ClassOf(class_name)

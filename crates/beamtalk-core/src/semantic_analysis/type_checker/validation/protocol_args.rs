@@ -12,7 +12,7 @@ use ecow::EcoString;
 
 use super::super::assignability::Mode;
 use super::super::diagnostic_facts::ClassObjectType;
-use super::super::{InferredType, TypeChecker};
+use super::super::{InferredType, TypeChecker, TypeCx};
 
 /// Outcome of walking a `Union`-typed argument's members against one
 /// expected simple type, via [`TypeChecker::classify_union_members`] +
@@ -103,14 +103,12 @@ impl TypeChecker {
     pub(in super::super) fn refused_class_object<'a>(
         members: &'a [InferredType],
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
         mode: Mode,
     ) -> Option<ClassObjectType<'a>> {
         members.iter().find_map(|member| {
             let class_object = ClassObjectType::of(member)?;
-            (!Self::metatype_assignable(member, declared, hierarchy, protocol_registry, mode))
-                .then_some(class_object)
+            (!Self::metatype_assignable(member, declared, cx, mode)).then_some(class_object)
         })
     }
 
@@ -134,8 +132,7 @@ impl TypeChecker {
         let refused = Self::refused_class_object(
             members,
             declared,
-            hierarchy,
-            self.protocol_registry.as_deref(),
+            &self.cx_with_protocols(hierarchy, self.protocol_registry.as_deref()),
             mode,
         )?;
         let (message, hint) = describe(refused);
