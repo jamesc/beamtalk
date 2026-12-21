@@ -9,17 +9,27 @@
 TestCase subclass: ExceptionKindClassTest
 
   testFieldAtPutOnError =>
-    r := [[Error signal: "x"] on: Error do: [:e | e fieldAt: #x put: 1]] on: RuntimeError do: [:e2 | "rt"]
+    r := [[Error signal: "x"] on: Error do: [:e | e fieldAt: #x put: 1]]
+      on: RuntimeError
+      do: [:e2 | "rt"]
     self assert: r equals: "rt"
 
   testFieldAtOnError =>
-    r := [[Error signal: "x"] on: Error do: [:e | e fieldAt: #nope]] on: RuntimeError do: [:e2 | "rt"]
+    r := [[Error signal: "x"] on: Error do: [:e | e fieldAt: #nope]]
+      on: RuntimeError
+      do: [:e2 | "rt"]
     self assert: r equals: "rt"
 
   testArityMismatchOnError =>
-    r := [[Error signal: "x"] on: Error do: [:e | e perform: #signal: withArguments: #()]] on: RuntimeError do: [:e2 | "rt"]
+    r := [[Error signal: "x"] on: Error do: [:e | e perform: #signal: withArguments: #()]]
+      on: RuntimeError
+      do: [:e2 | "rt"]
     self assert: r equals: "rt"
 
   testSignalKindOnError =>
-    r := [[Error signal: "x"] on: Error do: [:e | e class signalKind: #type_error class: #Error selector: #foo hint: "h"]] on: TypeError do: [:e2 | "te"]
+    r := [
+      [Error signal: "x"]
+        on: Error
+        do: [:e | e class signalKind: #type_error class: #Error selector: #foo hint: "h"]
+    ] on: TypeError do: [:e2 | "te"]
     self assert: r equals: "te"
