@@ -386,6 +386,28 @@ fn deciding_recursion_records_the_whole_reference_closure() {
 }
 
 #[test]
+fn an_expansion_too_large_to_check_is_rejected_not_passed() {
+    // `Dn` names `Dn-1` twice, so expanding `D17` visits 2^17 references:
+    // past the walk's budget. The unguarded `Rx` cycle sits behind it, so a
+    // walk that gave up silently would see no problem at all.
+    let mut infos = vec![alias_info("type D0 = Integer")];
+    for i in 1..=17 {
+        infos.push(alias_info(&format!(
+            "type D{i} = D{} | List(D{})",
+            i - 1,
+            i - 1
+        )));
+    }
+    infos.push(alias_info("type Rx = D17 | Rx"));
+    let (_, reports) = check_alias_infos(&infos);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(
+        reports[0].problems,
+        vec![AliasProblem::TooLarge { alias: "Rx".into() }]
+    );
+}
+
+#[test]
 fn non_recursive_aliases_are_untouched() {
     assert_eq!(
         errors(

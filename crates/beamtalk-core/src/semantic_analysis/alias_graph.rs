@@ -58,10 +58,11 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 /// trial copy of it.
 pub(crate) type AliasTable = HashMap<EcoString, Arc<AliasInfo>>;
 
-/// How many alias references one walk may expand before it stops looking
-/// further. Non-recursive aliases form a DAG, so every walk ends without
-/// it; the bound only keeps a pathological DAG (each alias naming the
-/// previous one twice) from taking exponential time.
+/// How many alias references one walk may expand. Non-recursive aliases
+/// form a DAG, so every walk ends without it; the bound only keeps a
+/// pathological DAG (each alias naming the previous one twice) from taking
+/// exponential time. A walk that runs out has not seen the whole body, so
+/// its component is rejected ([`AliasProblem::TooLarge`]), never passed.
 const EXPANSION_BUDGET: usize = 100_000;
 
 /// One strongly connected component of the alias reference graph.
@@ -157,8 +158,16 @@ impl AliasGraph {
                 recursive: &recursive,
                 component: &members,
             };
-            summarise_component(&ctx, &component.members, &mut summaries);
-            let problems = check_component(&ctx, &component.members, &summaries);
+            let problems = if summarise_component(&ctx, &component.members, &mut summaries) {
+                check_component(&ctx, &component.members, &summaries)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| {
+                vec![AliasProblem::TooLarge {
+                    alias: component.members[0].clone(),
+                }]
+            });
             reports.push(ComponentReport {
                 members: component.members.clone(),
                 cycle: self.naming_cycle(&component.members),
@@ -453,6 +462,7 @@ struct PositionWalk<'a, 'c> {
     summaries: &'c HashMap<EcoString, ParamSummary>,
     root_params: &'a [EcoString],
     budget: usize,
+    exhausted: bool,
     via: Vec<EcoString>,
     events: Vec<Event>,
 }
@@ -509,6 +519,7 @@ impl<'a> PositionWalk<'a, '_> {
         at: Position,
     ) {
         if self.budget == 0 {
+            self.exhausted = true;
             return;
         }
         self.budget -= 1;
@@ -562,36 +573,39 @@ impl<'a> PositionWalk<'a, '_> {
     }
 }
 
-/// Runs the position walk over `member`'s body.
+/// Runs the position walk over `member`'s body; `None` when it ran out of
+/// budget before seeing all of it.
 fn position_events(
     ctx: &CheckContext<'_>,
     member: &EcoString,
     summaries: &HashMap<EcoString, ParamSummary>,
-) -> Vec<Event> {
+) -> Option<Vec<Event>> {
     let (Some(info), Some(body)) = (ctx.aliases.get(member), ctx.bodies.get(member)) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let mut walk = PositionWalk {
         ctx,
         summaries,
         root_params: &info.params,
         budget: EXPANSION_BUDGET,
+        exhausted: false,
         via: Vec::new(),
         events: Vec::new(),
     };
     walk.walk(body, &None, Position::TOP);
-    walk.events
+    (!walk.exhausted).then_some(walk.events)
 }
 
 /// Computes the [`ParamSummary`] of every member of a component, as the
 /// least fixpoint over the members' bodies (a member's summary depends on
 /// the summaries of the members it refers to). Every summary it reads of
-/// another component is already final.
+/// another component is already final. `false` when a walk ran out of
+/// budget, so the summaries are incomplete.
 fn summarise_component(
     ctx: &CheckContext<'_>,
     members: &[EcoString],
     summaries: &mut HashMap<EcoString, ParamSummary>,
-) {
+) -> bool {
     for member in members {
         let arity = ctx.aliases.get(member).map_or(0, |i| i.params.len());
         summaries.insert(member.clone(), vec![BTreeSet::new(); arity]);
@@ -599,7 +613,10 @@ fn summarise_component(
     loop {
         let mut found: Vec<(EcoString, usize, Position)> = Vec::new();
         for member in members {
-            for event in position_events(ctx, member, summaries) {
+            let Some(events) = position_events(ctx, member, summaries) else {
+                return false;
+            };
+            for event in events {
                 if let Event::Param { index, at } = event {
                     found.push((member.clone(), index, at));
                 }
@@ -612,7 +629,7 @@ fn summarise_component(
             }
         }
         if !changed {
-            return;
+            return true;
         }
     }
 }
@@ -653,6 +670,10 @@ pub enum AliasProblem {
     },
     /// 3c: `alias`'s body has `Self`.
     SelfType { alias: EcoString },
+    /// Expanding the aliases the component's bodies use took more than
+    /// [`EXPANSION_BUDGET`] steps, so the checks could not see all of it.
+    /// `alias` is the component's smallest member.
+    TooLarge { alias: EcoString },
 }
 
 /// The §3 verdict on one recursive component.
@@ -711,7 +732,8 @@ fn problem_alias(problem: &AliasProblem) -> &EcoString {
         | AliasProblem::NotBare { alias, .. }
         | AliasProblem::Excluded { alias }
         | AliasProblem::SetOperand { alias, .. }
-        | AliasProblem::SelfType { alias } => alias,
+        | AliasProblem::SelfType { alias }
+        | AliasProblem::TooLarge { alias } => alias,
     }
 }
 
@@ -875,6 +897,17 @@ fn problem_diagnostic(
             format!("`Self` cannot be used in the recursive type alias `{alias}`"),
             None,
         ),
+        AliasProblem::TooLarge { alias } => (
+            format!(
+                "recursive type alias `{alias}` is too large to check: expanding the aliases \
+                 it uses takes more than {EXPANSION_BUDGET} steps"
+            ),
+            Some(
+                "simplify the non-recursive aliases it refers to, for example by naming a \
+                 repeated part once"
+                    .to_string(),
+            ),
+        ),
     };
     let diagnostic = Diagnostic::error(message, span).with_category(DiagnosticCategory::Type);
     match hint {
@@ -883,19 +916,20 @@ fn problem_diagnostic(
     }
 }
 
-/// The §3 checks over one recursive component, its summaries computed.
+/// The §3 checks over one recursive component, its summaries computed;
+/// `None` when a walk ran out of budget.
 fn check_component(
     ctx: &CheckContext<'_>,
     members: &[EcoString],
     summaries: &HashMap<EcoString, ParamSummary>,
-) -> Vec<AliasProblem> {
+) -> Option<Vec<AliasProblem>> {
     // Unguarded edges, each with the aliases expanded along it.
     let mut unguarded: HashMap<EcoString, Vec<(EcoString, Vec<EcoString>)>> = HashMap::new();
     let mut operator_problems = Vec::new();
     let mut regularity_problems = Vec::new();
     for member in members {
         let mut seen_self = false;
-        for event in position_events(ctx, member, summaries) {
+        for event in position_events(ctx, member, summaries)? {
             match event {
                 Event::Param { .. } => {}
                 Event::SelfType => {
@@ -934,7 +968,7 @@ fn check_component(
                 }
             }
         }
-        regularity_problems.extend(regularity(ctx, member));
+        regularity_problems.extend(regularity(ctx, member)?);
     }
 
     let mut problems = Vec::new();
@@ -965,25 +999,27 @@ fn check_component(
     }
     problems.extend(regularity_problems);
     problems.extend(operator_problems);
-    problems
+    Some(problems)
 }
 
 /// 3b over `member`'s body: every reference to a member of the component,
 /// after non-recursive aliases are expanded, gives the target its full
-/// number of arguments, each a bare parameter of `member`.
-fn regularity(ctx: &CheckContext<'_>, member: &EcoString) -> Vec<AliasProblem> {
+/// number of arguments, each a bare parameter of `member`. `None` when the
+/// walk ran out of budget.
+fn regularity(ctx: &CheckContext<'_>, member: &EcoString) -> Option<Vec<AliasProblem>> {
     let (Some(info), Some(body)) = (ctx.aliases.get(member), ctx.bodies.get(member)) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let mut walk = RegularityWalk {
         ctx,
         alias: member,
         root_params: &info.params,
         budget: EXPANSION_BUDGET,
+        exhausted: false,
         problems: Vec::new(),
     };
     walk.walk(body, &None);
-    walk.problems
+    (!walk.exhausted).then_some(walk.problems)
 }
 
 struct RegularityWalk<'a, 'c> {
@@ -991,6 +1027,7 @@ struct RegularityWalk<'a, 'c> {
     alias: &'c EcoString,
     root_params: &'a [EcoString],
     budget: usize,
+    exhausted: bool,
     problems: Vec<AliasProblem>,
 }
 
@@ -1044,6 +1081,7 @@ impl<'a> RegularityWalk<'a, '_> {
         env: &Env<'a>,
     ) {
         if self.budget == 0 {
+            self.exhausted = true;
             return;
         }
         self.budget -= 1;
@@ -1094,6 +1132,7 @@ impl<'a> RegularityWalk<'a, '_> {
     /// under check.
     fn is_bare(&mut self, ty: &'a DeclaredType, env: &Env<'a>) -> bool {
         if self.budget == 0 {
+            self.exhausted = true;
             return false;
         }
         self.budget -= 1;
