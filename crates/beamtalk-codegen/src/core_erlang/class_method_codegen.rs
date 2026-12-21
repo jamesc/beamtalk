@@ -175,7 +175,11 @@ impl CoreErlangGenerator {
         docvec![
             "\n",
             fname(UNDEFINED_FUNCTION_HANDLER, 2),
-            " = fun (FunName, Args) ->",
+            " = fun (",
+            leaf::var("FunName"),
+            ", ",
+            leaf::var("Args"),
+            ") ->",
             nest(
                 INDENT,
                 docvec![
