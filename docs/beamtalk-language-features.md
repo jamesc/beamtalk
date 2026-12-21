@@ -1628,6 +1628,11 @@ also auto-indexed for `SystemNavigation` source-text queries.
 with the same `>>` patcher used for instance methods (see *Live Patching* and
 *Same-File Extension Methods* below), e.g. `Counter class >> limit => 100`.
 The class-side dispatch path picks up the new class method immediately (ADR 0084).
+Installing a runtime `classMethods:` fun over a selector the class's current compiled
+module already exports is accepted, with a warning in the log (naming the class, the
+selector and the module): dynamic sends (`Class sel`, `perform:`) run the fun, but the
+class's own compiled self-sends keep running the compiled method until the next reload
+(ADR 0166).
 Separately, a runtime class-method fun (a builder `classMethods:` fun) is
 removable: `X class removeSelector: #sel` takes it back (BT-4438; see
 *Removing methods* below). To add or replace a method on a running class from
