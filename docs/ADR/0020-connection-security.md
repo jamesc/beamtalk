@@ -407,6 +407,8 @@ This is deferred to a future ADR when Kubernetes deployment becomes a priority. 
 - **Rejected:** Erlang lacks first-class Unix socket support (requires `afunix` driver or NIF). Maintaining two transports (UDS local, TCP remote) doubles protocol surface. Cookie auth on TCP provides comparable security. See "Why TCP" in Context section.
 
 ### SSH tunneling for remote attach
+*Amended by [ADR 0165](0165-ssh-transport-for-remote-workspaces.md): `ssh://` addresses now run the tools on the workspace's host over the system `ssh`, so the cookie never leaves it.*
+
 - `beamtalk workspace attach` could SSH to the remote host and forward the REPL port
 - **Rejected:** Adds SSH as a dependency, doesn't help with web terminal, doesn't integrate with Erlang distribution. Fine as a user-level workaround but not a platform feature.
 

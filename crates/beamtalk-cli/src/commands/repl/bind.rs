@@ -42,7 +42,8 @@ pub fn validate_network_binding(addr: Ipv4Addr, confirm_network: bool) -> Result
     if is_non_loopback(addr) && !confirm_network {
         Err(miette!(
             "⚠️  Binding to {addr} exposes the workspace to the network.\n\
-             Use --confirm-network to proceed, or use --bind tailscale for secure remote access."
+             Prefer `beamtalk repl ssh://host/<dir>` for remote access, which needs no --bind. \
+             Otherwise use --confirm-network to proceed, or --bind tailscale."
         ))
     } else {
         Ok(())
@@ -61,8 +62,9 @@ pub fn cleartext_warning(addr: Ipv4Addr) -> Option<String> {
         format!(
             "warning: binding to {addr} serves the REPL over unencrypted ws://. \
              The auth cookie and all eval traffic can be read or hijacked by anyone \
-             on the network path. Use a trusted network, a Tailscale/WireGuard/SSH \
-             tunnel, or bind to 127.0.0.1."
+             on the network path. Prefer `beamtalk repl ssh://host/<dir>` (no --bind \
+             needed, the cookie stays on the host), or use a Tailscale/WireGuard \
+             network, or bind to 127.0.0.1."
         )
     })
 }
@@ -124,6 +126,7 @@ mod tests {
         assert!(w.contains("192.168.1.5"));
         assert!(w.contains("unencrypted"));
         assert!(w.contains("cookie"));
+        assert!(w.contains("ssh://"));
         assert!(cleartext_warning(Ipv4Addr::UNSPECIFIED).is_some());
     }
 
