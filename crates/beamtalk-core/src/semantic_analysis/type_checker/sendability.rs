@@ -198,7 +198,7 @@ fn is_primitive_sendable(class_name: &str) -> bool {
 /// already-determined shallow tier rather than over-warning. The cap counts
 /// from the root or from the latest recursive alias entered (ADR 0164 §4), and
 /// each alias is entered once per walk, so a walk's stack is at most
-/// `MAX_COMPOSE_DEPTH × (aliases reached + 1)` frames.
+/// `MAX_COMPOSE_DEPTH × (aliases reached + 1)` composition levels deep.
 const MAX_COMPOSE_DEPTH: u8 = 12;
 
 /// Derive the sendability tier of an inferred type. **The single source of
