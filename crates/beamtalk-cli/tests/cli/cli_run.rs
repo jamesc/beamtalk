@@ -1161,3 +1161,73 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
         String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(200)])
     );
 }
+
+/// BT-6642: a process blocked in `Console readLine` must not stop another
+/// process writing with `Console printLine:`. A reader loop forwards each
+/// stdin line to an actor that prints it; every answer must reach stdout
+/// before the next line is piped in, and the last answer must survive EOF.
+#[test]
+fn run_console_print_line_is_not_blocked_by_read_line_in_another_process_bt_6642() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "Registry",
+        "Actor subclass: Registry\n\
+         \n\
+         \x20\x20receive: line :: String -> Nil =>\n\
+         \x20\x20\x20\x20Console printLine: \"actor got {line}\"\n\
+         \x20\x20\x20\x20nil\n\
+         \n\
+         \x20\x20class demo -> Nil =>\n\
+         \x20\x20\x20\x20r := Registry spawn\n\
+         \x20\x20\x20\x20line := Console readLine\n\
+         \x20\x20\x20\x20[line notNil] whileTrue: [\n\
+         \x20\x20\x20\x20\x20\x20r receive: line!\n\
+         \x20\x20\x20\x20\x20\x20line := Console readLine]\n\
+         \x20\x20\x20\x20Timer sleep: 300\n\
+         \x20\x20\x20\x20nil\n",
+    );
+
+    let mut child = beamtalk_run_child(project.path());
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+
+    // Wait for the build and boot: the program signals nothing on stdout, so
+    // feed the first line and give the first answer a generous deadline.
+    for (i, word) in ["a", "b", "c"].iter().enumerate() {
+        writeln!(stdin, "{word}").unwrap();
+        stdin.flush().unwrap();
+        let limit = if i == 0 { 120 } else { 5 };
+        let got = rx
+            .recv_timeout(Duration::from_secs(limit))
+            .unwrap_or_else(|_| panic!("no answer for {word:?} before the next line"));
+        assert_eq!(got, format!("actor got {word}"));
+    }
+    drop(stdin); // EOF
+    let status = child.wait().unwrap();
+    assert!(status.success(), "exit status {status:?}");
+    assert!(rx.try_recv().is_err(), "unexpected extra stdout");
+}
+
+fn beamtalk_run_child(project: &std::path::Path) -> std::process::Child {
+    use std::process::Stdio;
+    let mut cmd = cli_common::beamtalk_run_std();
+    cmd.current_dir(project)
+        .args(["Registry", "demo"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    cmd.spawn().expect("spawn beamtalk run")
+}
