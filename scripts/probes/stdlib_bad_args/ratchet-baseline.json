@@ -472,6 +472,26 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Digest class>>constantTimeEqual:to: #0 on Digest ~ Binary": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "Digest class>>constantTimeEqual:to: #0 on Digest ~ String": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "Digest class>>constantTimeEqual:to: #1 on Digest ~ Binary": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
+  "Digest class>>constantTimeEqual:to: #1 on Digest ~ String": {
+   "class": "False",
+   "display": "false",
+   "status": "ok"
+  },
   "Digest class>>hmacSha256:key: #0 on Digest ~ Binary": {
    "class": "Binary",
    "display": "<<B2 D3 11 50 4D F6 DF CA B3 50 22 96 5B C3 04 F5 75 2E 46 C7 84 D5 4F DD F1 34 35 40 C4 8C 94 05>>",
@@ -1869,6 +1889,11 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "DateTime class>>fromTimestampMillis: #0 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "DateTime class>>parse:format: #0 on DateTime": {
    "form": "arg",
    "kind": "#type_error",
@@ -1920,6 +1945,46 @@
    "status": "error"
   },
   "DateTime class>>year:month:day:hour:minute:second: #5 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #0 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #1 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #2 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #3 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #4 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #5 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #6 on DateTime": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime class>>year:month:day:hour:minute:second:millisecond:offsetMinutes: #7 on DateTime": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -1979,7 +2044,17 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "DateTime>>addMilliseconds: #0 on DateTime fromTimestamp: 0": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "DateTime>>addSeconds: #0 on DateTime fromTimestamp: 0": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "DateTime>>diffMilliseconds: #0 on DateTime fromTimestamp: 0": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -2075,6 +2150,16 @@
    "status": "error"
   },
   "Dictionary>>select: #0 on #{#a => 1, #b => 2}": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Digest class>>constantTimeEqual:to: #0 on Digest": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Digest class>>constantTimeEqual:to: #1 on Digest": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
