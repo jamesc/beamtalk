@@ -14,6 +14,16 @@
 %% Slot 1 of the counter array is the generation (slot 2 counts warm keys, slot 3 flags a promotion in flight).
 -define(DERIVED_CACHE_GEN_SLOT, 1).
 
+%% BT-6608: the generation per-process memos are tagged with
+%% (`beamtalk_class_derived_cache:generation/0`). A small negative integer in
+%% `persistent_term`, so a read is one BIF and replacing it costs no global GC
+%% (the old value is an immediate). `undefined` means no generation: memoise
+%% nothing. Read it inline with `?DERIVED_CACHE_GENERATION` on a hot path.
+-define(DERIVED_CACHE_GENERATION_KEY, {beamtalk_class_derived_cache, memo_generation}).
+-define(DERIVED_CACHE_GENERATION,
+    persistent_term:get(?DERIVED_CACHE_GENERATION_KEY, undefined)
+).
+
 %% `Hit` runs with `Value` bound when `Key` has a warm entry for the current
 %% generation; `Miss` runs otherwise (no counter yet, no entry, stale entry).
 %% `Miss` appears in several branches, so pass a call, not a large expression.

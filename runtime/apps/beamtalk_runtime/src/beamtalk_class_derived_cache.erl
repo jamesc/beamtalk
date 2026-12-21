@@ -156,10 +156,66 @@ only reclaims memory.
 
 The counter is an `atomics` ref held in `persistent_term` (written once, at
 first `new/0`; never updated, so no global GC). Slot 1 is the generation,
-slot 2 the warm-tier key count. Its initial value is a
+slot 2 the warm-tier key count, slot 3 the promotion claim, slot 4 the time
+of the last `invalidate/0` and slot 5 the time of the last promotion
+(BT-6608). Its initial value is a
 node-unique multiple of 2^32, so in the (start-up only) race where two
 processes both create it, entries tagged under the losing counter can never
 match the winning one.
+
+## The memo generation (BT-6608)
+
+`generation/0`, the tag every per-process memo outside this module carries
+(the Value send path, `beamtalk_default_method`), is not the counter above but
+a second one: a small negative integer in `persistent_term` under
+`?DERIVED_CACHE_GENERATION_KEY`. A hit then reads one BIF
+(`persistent_term:get/2`, ~11 ns) where the counter costs two
+(`persistent_term:get/2` for the ref, then `atomics:get/2`): about 40% of an
+untyped Value send's cost was that read (ADR 0166, Decision 3). Replacing a
+`persistent_term` value whose old value is an immediate does no global GC, so
+the advance itself is a few microseconds for every process on the node.
+
+What it costs a writer (the trade for the send path's saving). An
+`invalidate/0` used to be an `atomics:add/3` and an ETS flush, about 9 us.
+Now it also waits for the advance, and two things in that wait grow with how
+busy the node's schedulers are: the spawned helper has to be scheduled, and
+the `persistent_term:put/2` returns only once every scheduler has passed a
+thread-progress point. Measured on a 4-vCPU container: about 10 us on an idle
+node, about 250 to 400 us with every scheduler busy (a no-op
+`spawn_monitor/1` round trip 90 to 170 us, the put 150 to 200 us). Loading the
+runtime and the whole stdlib takes as long as before.
+
+`persistent_term` puts are also serialised, so the advance can queue behind a
+global GC already in flight, and the warm tier's promotions are such GCs (one
+per hot key after each invalidation). So no promotion starts within
+`?PROMOTION_QUIET_MS` of an `invalidate/0`: the writes of a burst (a reload, a
+project sync) do not alternate with GCs, and a key is promoted by its first
+fetch after the window. Writes that keep coming faster than the window would
+otherwise switch the warm tier off for as long as they last, so one promotion
+still starts when none has for `?PROMOTION_MAX_GAP_MS`. (In the node's first
+100 ms both times read 0, so promotions wait then too: harmless.) With two processes fetching 50 hot keys in a loop and
+1,000 (50,000) other processes, 200 invalidations 2 ms apart took a median of
+720 us (692 us) each without the window and 598 us (383 us) with it. A write
+that lands after the window can still wait for the one promotion in flight.
+(On a node upgraded in place from a version whose counter array has no slots 4
+and 5, there is no window.)
+
+`invalidate/0` advances it after the counter, so it obeys the same rule: it
+moves on every write, after the write has landed. It counts *down* from -1,
+so it can never equal a counter value (those are non-negative) still held by a
+memo written by an older version of this module before a hot code upgrade.
+
+Unlike `atomics:add/3`, a read-then-put of a `persistent_term` is not atomic,
+and two writers interleaving it could leave the key at an *older* value after
+a later `invalidate/0` returned (a stale memo would then hit). So every advance
+runs under one lock: a registered name, held by a short-lived process
+(`advance_memo_generation/0`) that `invalidate/0` waits for. A name is
+released when its holder exits, so a writer killed mid-advance can never leave
+the lock held, and the advance completes even if the caller dies.
+
+After a hot code upgrade from a version without the key, `generation/0`
+answers `undefined` (memoise nothing, every send takes the slow path) until
+the next `invalidate/0` creates it.
 
 Facts that also depend on code-loading state (whether a module is loaded)
 are not tracked by this invalidation; callers that cache such facts must
@@ -199,11 +255,25 @@ so they share an owner and heir and are lost together.
 -define(PROMOTED_SLOT, 2).
 %% 1 while a promotion is in flight, else 0 (`promote_off_caller/4`).
 -define(PROMOTING_SLOT, 3).
+%% When the last `invalidate/0` ran, in ms since the node started (BT-6608).
+-define(INVALIDATED_AT_SLOT, 4).
+%% No promotion starts this soon after an `invalidate/0` (BT-6608): a burst of
+%% class writes must not alternate with the global GCs promotions cost, since
+%% each write's memo-generation put would queue behind one.
+-define(PROMOTION_QUIET_MS, 100).
+%% When the last promotion started, in ms since the node started (BT-6608).
+-define(PROMOTED_AT_SLOT, 5).
+%% ... but one promotion still starts if none has for this long, so writes
+%% that keep coming do not switch the warm tier off.
+-define(PROMOTION_MAX_GAP_MS, 1000).
 %% Upper bound on warm-tier keys. A key is only ever replaced, never erased
 %% (an erase is a global GC too), so this bounds the literal area a node that
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
 -define(MAX_PROMOTED, 4096).
 -define(PT_KEY(Key), ?DERIVED_CACHE_WARM_KEY(Key)).
+%% The lock `advance_memo_generation/0` holds while it advances the memo
+%% generation (see the moduledoc).
+-define(MEMO_GEN_LOCK, beamtalk_class_derived_cache_memo_generation).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -214,6 +284,14 @@ same process, at the same time, and with the same heir as the metadata table.
 -spec new() -> ok.
 new() ->
     ensure_generation(),
+    %% Only when missing: `new/0` runs in every class's `init/1`, and an
+    %% advance flushes every memo on the node. A recreated metadata table
+    %% invalidates (`beamtalk_class_metadata:new/0`), which advances it.
+    ok =
+        case ?DERIVED_CACHE_GENERATION of
+            undefined -> advance_memo_generation();
+            _ -> ok
+        end,
     beamtalk_ets_heir:ensure_shared_table(?TABLE, [
         set, public, named_table, {read_concurrency, true}
     ]).
@@ -230,13 +308,16 @@ invalidate() ->
             ok;
         Ref ->
             atomics:add(Ref, ?GEN_SLOT, 1),
+            note_invalidated(Ref),
             try
                 ets:delete_all_objects(?TABLE),
                 ok
             catch
                 error:badarg -> ok
             end
-    end.
+    end,
+    %% Whether or not the counter exists: a memo may be tagged with this one.
+    advance_memo_generation().
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -415,12 +496,20 @@ promote(warm, Key, Gen, Ref, Value) ->
 %% that loses the claim does nothing; its key is promoted by a later fetch.
 -spec promote_off_caller(term(), integer(), atomics:atomics_ref(), term()) -> ok.
 promote_off_caller(Key, Gen, Ref, Value) ->
+    case promotion_quiet(Ref) of
+        true -> ok;
+        false -> claim_and_promote(Key, Gen, Ref, Value)
+    end.
+
+-spec claim_and_promote(term(), integer(), atomics:atomics_ref(), term()) -> ok.
+claim_and_promote(Key, Gen, Ref, Value) ->
     %% `badarg`: a counter array made by an older version of this module (two
     %% slots, kept across an in-place code load: `persistent_term` survives it)
     %% has no `?PROMOTING_SLOT`. Promotion is an optimisation, so such a node
     %% runs ETS-only until it restarts.
     try atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
         ok ->
+            note_promoted(Ref),
             _ = spawn(fun() ->
                 try
                     promote_current(Key, Gen, Ref, Value)
@@ -494,19 +583,53 @@ delete_module_code(Module) ->
     Deleted.
 
 -doc """
-The current cache generation, or `undefined` before `new/0`.
+The current memo generation, or `undefined` before `new/0`.
 
-Every `invalidate/0` bumps it, so a caller that memoises a derived fact
+Every `invalidate/0` changes it, so a caller that memoises a derived fact
 somewhere cheaper than this module's ETS table (BT-4416: a per-process memo
 on the `equals:` send path, where one ETS read is most of the cost) can tag
 the memo with the generation read *before* computing it and treat a
-mismatch as a miss.
+mismatch as a miss. A hot path reads it inline with
+`?DERIVED_CACHE_GENERATION` (`beamtalk_class_derived_cache.hrl`), one
+`persistent_term:get/2` (BT-6608, see the moduledoc).
 """.
 -spec generation() -> integer() | undefined.
 generation() ->
-    case persistent_term:get(?GEN_KEY, undefined) of
-        undefined -> undefined;
-        Ref -> atomics:get(Ref, ?GEN_SLOT)
+    ?DERIVED_CACHE_GENERATION.
+
+-doc """
+Move the memo generation on by one, creating it if it is missing (see the
+moduledoc). Runs in a short-lived process that holds `?MEMO_GEN_LOCK`, and
+returns once the new value is visible.
+""".
+-spec advance_memo_generation() -> ok.
+advance_memo_generation() ->
+    {Pid, MRef} = spawn_monitor(fun advance_memo_generation_locked/0),
+    receive
+        {'DOWN', MRef, process, Pid, normal} ->
+            ok;
+        {'DOWN', MRef, process, Pid, Reason} ->
+            %% Never expected; a write that could not advance the generation
+            %% must not return as if it had.
+            erlang:error({memo_generation_not_advanced, Reason})
+    end.
+
+%% Take the lock (spinning while another advance holds it), then read and
+%% put. Exiting releases the lock.
+-spec advance_memo_generation_locked() -> ok.
+advance_memo_generation_locked() ->
+    try register(?MEMO_GEN_LOCK, self()) of
+        true ->
+            Next =
+                case ?DERIVED_CACHE_GENERATION of
+                    undefined -> -1;
+                    Gen -> Gen - 1
+                end,
+            persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Next)
+    catch
+        error:badarg ->
+            erlang:yield(),
+            advance_memo_generation_locked()
     end.
 
 -doc """
@@ -531,6 +654,49 @@ inherits_from(Class, Ancestor) ->
 %% Internal
 %%====================================================================
 
+%% Record when this `invalidate/0` ran, for `promotion_quiet/1`. An array
+%% made by an older version of this module has no such slot (`badarg`).
+-spec note_invalidated(atomics:atomics_ref()) -> ok.
+note_invalidated(Ref) ->
+    try
+        atomics:put(Ref, ?INVALIDATED_AT_SLOT, node_ms())
+    catch
+        error:badarg -> ok
+    end.
+
+%% Whether no promotion should start now: an `invalidate/0` ran within
+%% `?PROMOTION_QUIET_MS` (a promotion's global GC could make the next one's
+%% memo-generation put wait), and one has started within
+%% `?PROMOTION_MAX_GAP_MS` (so writes that keep coming do not switch the warm
+%% tier off). Only a delay: the key is promoted by a later fetch. An array
+%% made by an older version of this module has no such slots (`badarg`).
+-spec promotion_quiet(atomics:atomics_ref()) -> boolean().
+promotion_quiet(Ref) ->
+    try
+        Now = node_ms(),
+        Now - atomics:get(Ref, ?INVALIDATED_AT_SLOT) < ?PROMOTION_QUIET_MS andalso
+            Now - atomics:get(Ref, ?PROMOTED_AT_SLOT) < ?PROMOTION_MAX_GAP_MS
+    catch
+        error:badarg -> false
+    end.
+
+%% Record when a promotion started, for `promotion_quiet/1`.
+-spec note_promoted(atomics:atomics_ref()) -> ok.
+note_promoted(Ref) ->
+    try
+        atomics:put(Ref, ?PROMOTED_AT_SLOT, node_ms())
+    catch
+        error:badarg -> ok
+    end.
+
+%% Milliseconds since the node started: non-negative, so it fits the unsigned
+%% counter array.
+-spec node_ms() -> non_neg_integer().
+node_ms() ->
+    erlang:convert_time_unit(
+        erlang:monotonic_time() - erlang:system_info(start_time), native, millisecond
+    ).
+
 -spec compute_and_store(term(), integer(), fun(() -> {cache | nocache, Value})) -> Value.
 compute_and_store(Key, Gen, Compute) ->
     case Compute() of
@@ -549,7 +715,7 @@ compute_and_store(Key, Gen, Compute) ->
 ensure_generation() ->
     case persistent_term:get(?GEN_KEY, undefined) of
         undefined ->
-            Ref = atomics:new(3, [{signed, false}]),
+            Ref = atomics:new(5, [{signed, false}]),
             %% Masked so the shifted value always fits the unsigned 64-bit cell.
             atomics:put(
                 Ref, ?GEN_SLOT, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32
