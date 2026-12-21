@@ -158,9 +158,17 @@ The saving is paid for on the write side. A class write (`invalidate/0`) now wai
 |---|--:|--:|
 | c5: class method, class in a variable (`fetch_cold`) | 243.7 ns | 225.6 ns (−7.5%) |
 | c1, c2, c3, x1 (no derived-cache read on the path) | 15.7, 20.6, 18.3, 13.0 ns | 15.7, 20.6, 18.3, 12.9 ns (unchanged) |
-| binary-trees 18 | 4.62 s | 4.06 s (−12%) |
+| binary-trees 18 | 4.62 s | 4.06 s (−12%, but see below: code layout, not this change) |
 
 c4 is not a row in `bench-dispatch`. The write side is unchanged: `invalidate/0` makes the one memo-generation put it already made, and now advances it before the ETS flush.
+
+**binary-trees does not run this code; its before/after numbers measure code layout (BT-6661).** On an 18-core Apple M5 Max, the Benchmarks Game harness (depth 20, start-up subtracted, best of 5, two alternated rounds) measured the same change as about 17% *slower* on binary-trees (all cores 1.02 s → 1.20 s, one core 9.45 s → 10.69 s), where the 4-vCPU container above had measured it 12% *faster*. Neither number is the change:
+
+- **Same calls in both builds.** `tprof` call counts over a whole depth-14 run (`+S 1`) are identical with and without this change, apart from the renamed `fetch_ets` and `promote` (126 and 1 calls, all at start-up). The hot loop is `class_bottomUp:`, `class_check:`, `Tuple at:` and two `persistent_term:get/2` per self-send (the Decision 4 shadow-flag read). It makes no derived-cache call and reads no `atomics` slot, before or after. Microstate accounting puts the time in the emulator (about 12.5 s of a depth-20 one-core run); GC is about 0.5 s in both builds, with the same number of collections.
+- **The time follows the layout, not the build.** Loading one unrelated module of N trivial functions at boot, before anything else (`ERL_AFLAGS="-s padN start"`), moves where the JIT puts every module loaded after it. On *one* build, that alone moves binary-trees depth 18 on one scheduler from 3.30 s to 4.63 s (+40%), and each pad size gives the same time when repeated. This change makes the runtime modules a different size, so it moves the layout the same way. Over 19 pad sizes (depth 18, `+S 1`, 4-vCPU container): before 3.23 s best, about 3.26 s median; after 3.23 s best, about 3.30 s median. Each build has a few slow layouts (3.5 to 4.9 s), at different pad sizes. Unpadded, depth 20 on one scheduler happened to be 20.6 s before and 11.5 s after; with a 37-function pad, 11.5 s before and 12.8 s after.
+- **c5 keeps its gain.** Same container, `bench-dispatch time 9`, three alternated rounds: c5 240 to 245 ns before, 218 to 229 ns after (28 → 27 reductions per call, the one `atomics:get/2` removed). c1, which reads no derived cache either, moved too (17.9 → 15.6 ns), which is the same layout effect.
+
+So the change stays as it is, and the hot-reload rules above are unchanged. One run per build cannot compare two builds on binary-trees: compare the best (or the median) over several layouts, or compare call counts.
 
 **3a. A lint for sends on the elements of a bare generic.** `beamtalk lint` reports a send whose receiver is untyped only because a parameter, return, field or local declaration names a generic class with no type arguments, such as `List` or `Dictionary`. It names the annotation to change:
 
