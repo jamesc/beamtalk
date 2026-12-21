@@ -1,9 +1,0 @@
-# Copyright 2026 James Casey
-# SPDX-License-Identifier: Apache-2.0
-
-[package]
-name = "benchmarks_game"
-version = "0.1.0"
-description = "The Computer Language Benchmarks Game programs in Beamtalk, timed against Erlang and Elixir"
-
-[dependencies]

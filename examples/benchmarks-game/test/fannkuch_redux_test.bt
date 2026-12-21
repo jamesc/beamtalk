@@ -1,7 +1,0 @@
-// Copyright 2026 James Casey
-// SPDX-License-Identifier: Apache-2.0
-
-TestCase subclass: FannkuchReduxTest
-
-  testSmall =>
-    self assert: (FannkuchRedux report: 7) equals: "228\nPfannkuchen(7) = 16\n"
