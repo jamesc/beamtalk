@@ -431,6 +431,8 @@ All of it is done inside the class's own `{rename_class, _}` handler, so by the 
   (`beamtalk_class_metadata:reparent/3`), and the subclass's process is told by a cast
   so its own later publishes keep `NewName`. The rows are re-pointed before `OldName`'s
   row is dropped, so a walk up from a subclass finds a row at one name or the other.
+  A subclass defined while the rename runs is re-pointed by a second pass after the
+  drop; one defined after the drop names `OldName`, as a define after the rename would.
   A walk that read `OldName` from a subclass just before and looks it up just after
   the drop follows the rename record (`beamtalk_behaviour_intrinsics:walk_step/5`).
 
@@ -1397,6 +1399,13 @@ call_rename_class(
             %% BT-4808: only this class's own row and dependents; a class that
             %% registered `OldName` since the unregister keeps its own.
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),
+            %% A subclass defined meanwhile (a define of it does not wait for the rename) is
+            %% re-pointed too: one whose row landed before the drop above is found now; one
+            %% defined after it names a superclass no class holds, as a define after the
+            %% rename would.
+            ok = reparent_subclasses(
+                beamtalk_class_metadata:match_subclasses(OldName) -- Subclasses, OldName, NewName
+            ),
             beamtalk_class_monitor:unwatch(OldName),
             beamtalk_class_monitor:watch(NewName, self()),
             ok = beamtalk_class_registry:clear_renaming(OldName, self()),
