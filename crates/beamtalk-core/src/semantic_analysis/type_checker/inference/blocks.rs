@@ -15,6 +15,7 @@
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
+use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
 use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
 use crate::semantic_analysis::type_checker::narrowing::visitors::{
@@ -25,7 +26,8 @@ use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use crate::semantic_analysis::type_checker::{
     DynamicReason, EnvKey, InferredType, TypeChecker, TypeEnv,
 };
-use crate::source_analysis::{Severity, Span};
+use crate::source_analysis::{Diagnostic, DiagnosticCategory, Severity, Span};
+use ecow::EcoString;
 
 /// The `then:` selector (`Object >> then:`, ADR 0145 § 2, BT-4515).
 ///
@@ -36,16 +38,29 @@ use crate::source_analysis::{Severity, Span};
 pub(in crate::semantic_analysis::type_checker) const THEN_SELECTOR: &str = "then:";
 
 impl TypeChecker {
-    /// Infer argument types for `on:do:` with exception class propagation.
+    /// Infer argument types for `on:do:` with exception class propagation
+    /// (BT-2045, BT-6554).
     ///
-    /// When the first argument is a class reference (e.g., `Exception`, `Error`),
-    /// the handler block's parameter is typed as that class instead of
-    /// `Dynamic(UnannotatedParam)`.
+    /// When the first argument is statically a class (a class reference, or
+    /// an expression whose type is a known class's metatype), the handler's
+    /// parameter type is that class's instance type: an untyped handler
+    /// parameter is inferred as it, so
+    /// `[...] on: Error do: [:e | e message]` gives `e :: Error`. Otherwise
+    /// the handler's parameter type is `Exception` (every caught value is
+    /// wrapped as one), and an untyped parameter stays `Dynamic`, since the
+    /// filter may name a subclass with selectors `Exception` lacks.
     ///
-    /// `[...] on: Error do: [:e | e message]` → `e :: Error`
+    /// A handler whose parameter type is unrelated to that type (neither a
+    /// superclass nor a subclass of it) can never receive the exception, so
+    /// it is warned about, but only when the receiver is a `Block`: a user
+    /// class may define its own `on:do:` (an event or subscription API) whose
+    /// handler has nothing to do with exceptions. This is the one `Block` slot
+    /// checked this tightly: other `Block` parameter slots accept both
+    /// directions (BT-6545).
     pub(in crate::semantic_analysis::type_checker) fn infer_args_for_on_do(
         &mut self,
         arguments: &[Expression],
+        receiver_ty: &InferredType,
         hierarchy: &ClassHierarchy,
         env: &mut TypeEnv,
         in_abstract_method: bool,
@@ -66,42 +81,150 @@ impl TypeChecker {
 
         // `on: (Error) do: ([:e | ...])` gets the same contextual block-param
         // typing: the checker reads the operand-normalised tree (BT-4238).
+        let exception_ty = Self::on_do_exception_type(ex_class_arg, &ex_class_ty, hierarchy);
 
-        // Extract class name from ClassReference for block param typing
-        let exception_class_name = if let Expression::ClassReference { name, .. } = ex_class_arg {
-            Some(name.name.clone())
-        } else {
-            None
-        };
-
-        // If handler is a block and we have a class name, type the block param
-        let handler_ty = if let (Some(class_name), Expression::Block(block)) =
-            (&exception_class_name, handler_arg)
-        {
-            let param_types = if block.parameters.is_empty() {
-                vec![]
+        // If handler is a block and the exception class is static, type the
+        // block param as its instance type.
+        let handler_ty =
+            if let (Some(exception_ty), Expression::Block(block)) = (&exception_ty, handler_arg) {
+                let param_types: Vec<InferredType> = block
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| {
+                        if i == 0 {
+                            exception_ty.clone()
+                        } else {
+                            // Any additional params beyond the first stay Dynamic
+                            InferredType::Dynamic(DynamicReason::UnannotatedParam)
+                        }
+                    })
+                    .collect();
+                self.infer_block_with_typed_params(
+                    block,
+                    handler_arg.span(),
+                    &param_types,
+                    hierarchy,
+                    env,
+                    in_abstract_method,
+                )
             } else {
-                // Type the first (and typically only) block parameter as the exception class
-                let mut types = vec![InferredType::known(class_name.clone())];
-                // Any additional params beyond the first stay Dynamic
-                for _ in 1..block.parameters.len() {
-                    types.push(InferredType::Dynamic(DynamicReason::UnannotatedParam));
-                }
-                types
+                self.infer_expr(handler_arg, hierarchy, env, in_abstract_method)
             };
-            self.infer_block_with_typed_params(
-                block,
-                handler_arg.span(),
-                &param_types,
-                hierarchy,
-                env,
-                in_abstract_method,
-            )
-        } else {
-            self.infer_expr(handler_arg, hierarchy, env, in_abstract_method)
-        };
+
+        if Self::is_block_receiver(receiver_ty) {
+            let expected = exception_ty.unwrap_or_else(|| InferredType::known("Exception"));
+            self.check_on_do_handler_param(handler_arg, &handler_ty, &expected, hierarchy);
+        }
 
         vec![ex_class_ty, handler_ty]
+    }
+
+    /// Whether a send of `selector` to `receiver_ty` may be `Block>>on:do:`,
+    /// the exception handler: the selector is `on:do:` and the receiver a
+    /// `Block` (possibly nilable, `Block(...) | Nil`) or of unknown type. Any other receiver's `on:do:` (an event or
+    /// subscription API on a user class) is an ordinary send typed from its
+    /// declared signature (BT-6554).
+    pub(in crate::semantic_analysis::type_checker) fn is_exception_on_do(
+        selector: Option<WellKnownSelector>,
+        receiver_ty: &InferredType,
+    ) -> bool {
+        selector == Some(WellKnownSelector::OnDo)
+            && match Self::non_nil_type(receiver_ty) {
+                InferredType::Dynamic(_) => true,
+                InferredType::Known { class_name, .. } => class_name == "Block",
+                _ => false,
+            }
+    }
+
+    /// Whether `receiver_ty` is statically a `Block`, possibly nilable
+    /// (`Block(...) | Nil`): the receivers whose `on:do:` handler is checked.
+    fn is_block_receiver(receiver_ty: &InferredType) -> bool {
+        matches!(
+            Self::non_nil_type(receiver_ty),
+            InferredType::Known { class_name, .. } if class_name == "Block"
+        )
+    }
+
+    /// The instance type of an `on:do:` exception-class argument when it is
+    /// statically a class: a class reference, or an expression typed as a
+    /// known class's metatype. `None` otherwise (a symbol kind filter, a
+    /// variable of unknown type, a `,`-joined set, which Beamtalk has no
+    /// `ExceptionSet` for).
+    fn on_do_exception_type(
+        ex_class_arg: &Expression,
+        ex_class_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<InferredType> {
+        if let Expression::ClassReference { name, .. } = ex_class_arg {
+            return Some(InferredType::known(name.name.clone()));
+        }
+        match ex_class_ty {
+            InferredType::Meta { class_name, .. } if hierarchy.has_class(class_name) => {
+                Some(InferredType::known(class_name.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Warn when an `on:do:` handler's parameter type is unrelated to the
+    /// exception type `expected` (BT-6554): neither is assignable to the
+    /// other, so the handler can never receive what it declares. The handler
+    /// is a block literal with an annotated first parameter, or any
+    /// expression typed `Block(P, R)`.
+    fn check_on_do_handler_param(
+        &mut self,
+        handler_arg: &Expression,
+        handler_ty: &InferredType,
+        expected: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) {
+        let InferredType::Known {
+            class_name,
+            type_args,
+            ..
+        } = handler_ty
+        else {
+            return;
+        };
+        if class_name != "Block" || type_args.len() < 2 {
+            return;
+        }
+        let param_ty = &type_args[0];
+        if matches!(param_ty, InferredType::Dynamic(_)) {
+            return;
+        }
+        let related = assignable(param_ty, expected, hierarchy, Mode::Lenient)
+            || assignable(expected, param_ty, hierarchy, Mode::Lenient);
+        if related {
+            return;
+        }
+        let span = match handler_arg {
+            Expression::Block(block) => block
+                .parameters
+                .first()
+                .and_then(|p| p.type_annotation.as_ref().map(|_| p.span))
+                .unwrap_or_else(|| handler_arg.span()),
+            other => other.span(),
+        };
+        let param_display = param_ty
+            .display_for_diagnostic()
+            .unwrap_or_else(|| EcoString::from("Dynamic"));
+        let expected_display = expected
+            .display_for_diagnostic()
+            .unwrap_or_else(|| EcoString::from("Exception"));
+        self.diagnostics.push(
+            Diagnostic::warning(
+                format!(
+                    "`on:do:` handler parameter type `{param_display}` is unrelated to the exception class `{expected_display}`: the handler never receives a `{param_display}`"
+                ),
+                span,
+            )
+            .with_hint(format!(
+                "Type the parameter `{expected_display}` (or a superclass of it), or leave it untyped"
+            ))
+            .with_category(DiagnosticCategory::Type),
+        );
     }
 
     /// Infer argument types for `ifNotNil:` / `ifNil:ifNotNil:` /
