@@ -136,6 +136,30 @@ sealed typed Collection(E) subclass: Array(E)
   /// ```
   collect: block :: Block(E, R) -> Array(R) => @primitive
 
+  /// Like `collect:`, but evaluates `block` for every element concurrently.
+  ///
+  /// Overrides `Collection>>parallelCollect:` so the result is typed
+  /// `Array(R)`, the block's result type, exactly as `collect:` is.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// #[1, 2, 3] parallelCollect: [:x | x * 2]  // => #[2, 4, 6]
+  /// ```
+  parallelCollect: block :: Block(E, R) -> Array(R) =>
+    Array withAll: (self parallelValues: block)
+
+  /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.
+  ///
+  /// Overrides `Collection>>parallelCollect:maxConcurrency:` for the same
+  /// typing reason as `parallelCollect:`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// #[1, 2, 3] parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #[2, 4, 6]
+  /// ```
+  parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Array(R) =>
+    Array withAll: (self parallelValues: block maxConcurrency: maxConcurrency)
+
   /// Select elements for which `block` returns true, returning a new Array.
   ///
   /// ## Examples

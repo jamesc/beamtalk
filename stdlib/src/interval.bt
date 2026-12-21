@@ -130,6 +130,31 @@ typed Collection(Integer) subclass: Interval
   /// ```
   collect: block :: Block(Integer, R) -> List(R) => self asList collect: block
 
+  /// Like `collect:`, but evaluates `block` for every element concurrently.
+  ///
+  /// Overrides `Collection>>parallelCollect:` so the result is typed
+  /// `List(R)`, the block's result type, exactly as `collect:` is.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (1 to: 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)
+  /// ```
+  parallelCollect: block :: Block(Integer, R) -> List(R) =>
+    self parallelValues: block
+
+  /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`.
+  ///
+  /// Overrides `Collection>>parallelCollect:maxConcurrency:` for the same
+  /// typing reason as `parallelCollect:`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (1 to: 3) parallelCollect: [:x | x * 2] maxConcurrency: 2  // => #(2, 4, 6)
+  /// ```
+  parallelCollect: block :: Block(Integer, R)
+      maxConcurrency: maxConcurrency :: Integer -> List(R) =>
+    self parallelValues: block maxConcurrency: maxConcurrency
+
   /// Select elements for which `block` returns true.
   ///
   /// Overrides `Collection>>select:` — see `collect:` for why the result is
