@@ -130,13 +130,13 @@ c increment  // now adds 10 instead of 1
 The quickest way to get started — downloads a prebuilt binary for your platform:
 
 ```bash
-curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh
+curl -fsSL https://beamtalk.dev/install.sh | sh
 ```
 
 This installs to `~/.beamtalk/bin/`. You can customise the location:
 
 ```bash
-curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh -s -- --prefix /usr/local
+curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --prefix /usr/local
 ```
 
 **Prerequisite:** [Erlang/OTP 28+](https://www.erlang.org/downloads) must be installed with `erl` on PATH — the supported window (current major + previous major, today 28–29) is declared once in [`otp-support.toml`](otp-support.toml); `beamtalk doctor` checks against it.
@@ -353,7 +353,7 @@ workflow. For AI agent contributors, see **[AGENTS.md](AGENTS.md)**.
 
 📚 **[Documentation Index](docs/README.md)** — Start here for a guided tour
 🌐 **[API Reference](https://www.beamtalk.dev/apidocs/)** — Standard library API docs (auto-generated)
-📖 **[Documentation Site](https://jamesc.github.io/beamtalk/)** — Full docs including language features, principles, and architecture
+📖 **[Documentation Site](https://www.beamtalk.dev/)** — Full docs including language features, principles, and architecture
 
 ### Core Documents
 

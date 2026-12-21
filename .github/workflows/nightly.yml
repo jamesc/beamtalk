@@ -848,7 +848,7 @@ jobs:
           > [!WARNING]
           > Nightly builds are untested beyond the standard test suite. Use \`--nightly\` with install.sh:
           > \`\`\`sh
-          > curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh -s -- --nightly
+          > curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --nightly
           > \`\`\`
           NOTES
           # install.sh + checksum from this commit, as edge does (BT-5375).
