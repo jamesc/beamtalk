@@ -408,7 +408,7 @@ lossy_utf8(Bin, Acc) ->
         {Tag, Good, Rest} when Tag =:= error; Tag =:= incomplete ->
             %% Drop one byte of the bad sequence and carry on after it.
             <<_, Tail/binary>> = Rest,
-            lossy_utf8(Tail, <<Acc/binary, Good/binary, "\xEF\xBF\xBD">>)
+            lossy_utf8(Tail, <<Acc/binary, Good/binary, 16#FFFD/utf8>>)
     end.
 
 -spec raise_invalid_utf8(atom(), binary(), non_neg_integer()) -> no_return().
