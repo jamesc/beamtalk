@@ -198,11 +198,10 @@ class_of_unknown_test() ->
 
 send_to_integer_test() ->
     %% Integer dispatch
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
     ?assertEqual(50, beamtalk_primitive:send(42, '+', [8])),
-    ?assertEqual(
-        beamtalk_primitive:class_of_object_by_name('Integer'),
-        beamtalk_primitive:send(42, 'class', [])
-    ).
+    %% BT-6604: a class object, not the bare class-name atom.
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Integer', _}, beamtalk_primitive:send(42, 'class', [])).
 
 send_to_string_test() ->
     %% String dispatch (BT-4173: tagged receiver, tagged result)

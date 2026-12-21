@@ -25,6 +25,7 @@
 
 use super::value_accessors::AutoSlotMethods;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, INDENT, join, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, Expression};
 
@@ -154,9 +155,13 @@ pub(in crate::core_erlang) fn value_core_reflection_arms(
             "class",
             docvec![
                 "        <'class'> when 'true' ->\n",
-                "            call 'beamtalk_primitive':'class_of_object_by_name'(",
-                leaf::atom(class_name.to_string()),
-                ")\n",
+                "            ",
+                form::call(
+                    "beamtalk_primitive",
+                    "class_of_object_by_name",
+                    [leaf::atom(class_name.to_string())],
+                ),
+                "\n",
             ],
         ),
         (

@@ -208,11 +208,11 @@ erlang_proxy_creates_module_proxy_test() ->
     ?assertEqual(lists, maps:get(module, Result)).
 
 erlang_proxy_class_test() ->
+    ok = boot_erlang_class(),
     ErlangObj = #{'$beamtalk_class' => 'Erlang'},
-    ?assertEqual(
-        beamtalk_primitive:class_of_object_by_name('Erlang'),
-        beamtalk_primitive:send(ErlangObj, 'class', [])
-    ).
+    Result = beamtalk_primitive:send(ErlangObj, 'class', []),
+    %% BT-6604: a class object, not the bare class-name atom.
+    ?assertMatch({?BT_CLASS_OBJECT_TAG, 'Erlang', _}, Result).
 
 erlang_proxy_print_string_test() ->
     ok = boot_erlang_class(),

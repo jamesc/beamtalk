@@ -312,11 +312,8 @@ test_super_finds_inherited() ->
     Result = beamtalk_dispatch:super(class, [], Self, State, 'Counter'),
 
     %% Object's dispatch/4 handles 'class' by reading $beamtalk_class from State
-    ?assertMatch(
-        {reply, _, _}, Result
-    ),
     ?assertEqual(
-        beamtalk_primitive:class_of_object_by_name('Counter'), element(2, Result)
+        {reply, beamtalk_primitive:class_of_object_by_name('Counter'), State}, Result
     ).
 
 %%% ============================================================================
