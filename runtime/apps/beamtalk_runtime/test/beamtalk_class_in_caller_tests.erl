@@ -738,7 +738,9 @@ class_in_variable_test_() ->
                     'Bt5267ReadsLeaf', class_info('Bt5267ReadsRoot', #{})
                 ),
                 try
-                    Generation = {beamtalk_class_derived_cache, generation},
+                    %% BT-6629: the memo generation, one key (the retired counter was
+                    %% a second read, then `atomics:get/2`).
+                    Generation = {beamtalk_class_derived_cache, memo_generation},
                     %% Own method: the receiving class is the definer.
                     ?assertEqual(
                         [Generation, tag('Bt5267ReadsRoot')],

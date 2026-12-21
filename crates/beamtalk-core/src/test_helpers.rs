@@ -705,6 +705,71 @@ pub mod test_support {
         result
     }
 
+    /// The warnings `erlc +from_core` prints for `modules`, compiled into a
+    /// fresh temporary directory (BT-6560). `Ok(Some(""))` means no warning;
+    /// `Ok(None)` when `erlc` is absent and not required.
+    ///
+    /// This is the check a "compiles with `+warnings_as_errors`" test needs, and
+    /// `+warnings_as_errors` itself cannot make it: OTP's `core_lint` returns
+    /// `{ok, [{File, []}]}` for every Core Erlang file, a non-empty list holding
+    /// no warning, and `compile` counts the list, not the messages, so
+    /// `erlc +from_core +warnings_as_errors` fails (silently) on any module,
+    /// even a hand-written `'f'/0 = fun () -> 'ok'`. The printed warnings are
+    /// the real ones (`sys_core_fold`: a clause that can never match, ...).
+    ///
+    /// # Errors
+    ///
+    /// The `erlc` output when a module does not compile, or when `erlc` cannot
+    /// be spawned.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the temporary directory or a `.core` file cannot be written.
+    pub fn erlc_warnings_in_temp_dir(
+        prefix: &str,
+        modules: &[(String, String)],
+    ) -> Result<Option<String>, String> {
+        let dir = super::unique_temp_dir(prefix);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut warnings = String::new();
+        let mut result = Ok(true);
+        for (name, code) in modules {
+            let file = dir.join(format!("{name}.core"));
+            std::fs::write(&file, code).expect("write core");
+            let output = std::process::Command::new("erlc")
+                .arg("+from_core")
+                .arg("-o")
+                .arg(&dir)
+                .arg(&file)
+                .output();
+            match output {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !erlang_required() => {
+                    result = Ok(false);
+                    break;
+                }
+                Err(e) => {
+                    result = Err(format!("failed to invoke erlc: {e}"));
+                    break;
+                }
+                Ok(o) => {
+                    let text = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&o.stdout),
+                        String::from_utf8_lossy(&o.stderr)
+                    );
+                    if o.status.success() {
+                        warnings.push_str(&text);
+                    } else {
+                        result = Err(text);
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        result.map(|ran| ran.then_some(warnings))
+    }
+
     fn tool_available(tool: &str, flag: &str) -> bool {
         match std::process::Command::new(tool).arg(flag).output() {
             Ok(_) => true,

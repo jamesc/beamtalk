@@ -14,7 +14,7 @@ conversion), and sit on hot dispatch paths.
 Added for BT-4064: a dynamic send to a tagged-map Value instance used to
 rebuild the class's module name from strings and walk its superclass chain
 (to rule out `Exception`) on **every** send, ~1 µs per getter. With this
-cache the steady-state cost is one `persistent_term`/`atomics` read and one
+cache the steady-state cost is one `persistent_term` read and one
 ETS read.
 
 ## API
@@ -101,7 +101,7 @@ A hit used to cost one generation read plus one `ets:lookup/2`, which copies
 the stored value out of the table. A key that is fetched a second time in
 the same generation is now also *promoted* into `persistent_term` under
 `{beamtalk_class_derived_cache, warm, Key}` as `{Generation, Value}`. Steady state is then
-`persistent_term:get` (no copy) + `atomics:get` + `persistent_term:get`: no ETS
+`persistent_term:get` (no copy) + `persistent_term:get` of the generation (BT-6629): no ETS
 access at all. A warm entry is served only when its generation equals the
 current one, exactly the rule ETS entries follow, so every invalidation
 argument below holds unchanged for it.
@@ -145,7 +145,7 @@ Invalidation is global, not per class: a derived fact about
 class C can depend on any of C's ancestors' rows, and class writes are rare
 (load / reload time), so a global flush is both correct and cheap.
 
-Correctness against concurrent readers comes from a generation counter, not
+Correctness against concurrent readers comes from a generation, not
 from the flush. A reader takes the generation *before* it reads the
 metadata it derives from and stores the entry tagged with that generation; a
 hit requires the stored generation to equal the current one. If a write
@@ -154,22 +154,34 @@ entry stale on arrival, so a computation that saw pre-write data can never
 be served after the write. The `ets:delete_all_objects/1` in `invalidate/0`
 only reclaims memory.
 
-The counter is an `atomics` ref held in `persistent_term` (written once, at
-first `new/0`; never updated, so no global GC). Slot 1 is the generation,
-slot 2 the warm-tier key count, slot 3 the promotion claim, slot 4 the time
-of the last `invalidate/0` and slot 5 the time of the last promotion
-(BT-6608). Its initial value is a
-node-unique multiple of 2^32, so in the (start-up only) race where two
-processes both create it, entries tagged under the losing counter can never
-match the winning one.
+Every tier (the ETS rows, the warm entries and the per-process memos outside
+this module) is tagged with one generation, the memo generation below (BT-6629).
+It is a small negative integer in `persistent_term`, so reading it is one BIF
+and the ETS tier, the warm tier and `fetch_cold` each cost that one read.
+
+The `atomics` ref in `persistent_term` under `?DERIVED_CACHE_GEN_KEY` (written
+once, at first `new/0`; never updated, so no global GC) no longer holds the
+generation that anything reads. Slot 1, the retired counter, is still bumped by
+`invalidate/0`, for a hot code upgrade: a caller module (`beamtalk_dispatch`,
+`beamtalk_class_instantiation`) inlines the warm-tier hit rule from the
+`.hrl`, so after an in-place load it can still run the old rule, which compares
+a warm entry's tag against slot 1. An entry the old version stored is tagged
+with a counter value and must not outlive a class write there. The new rule
+cannot serve one (its generation is negative, the counter's values are not),
+and an old caller cannot serve a new entry (negative, never equal to the
+counter). Drop slot 1 and its bump in a later release, once no node can run an
+old caller. The other slots are live: slot 2 counts the warm-tier keys, slot 3
+is the promotion claim, slot 4 the time of the last `invalidate/0` and slot 5
+the time of the last promotion (BT-6608); they are read only when a stale or
+missing warm entry is being promoted, never on a hit.
 
 ## The memo generation (BT-6608)
 
-`generation/0`, the tag every per-process memo outside this module carries
-(the Value send path, `beamtalk_default_method`), is not the counter above but
-a second one: a small negative integer in `persistent_term` under
-`?DERIVED_CACHE_GENERATION_KEY`. A hit then reads one BIF
-(`persistent_term:get/2`, ~11 ns) where the counter costs two
+`generation/0` is the tag every per-process memo outside this module carries
+(the Value send path, `beamtalk_default_method`) and, since BT-6629, the one
+this module's own ETS and warm tiers carry. It is a small negative integer in
+`persistent_term` under `?DERIVED_CACHE_GENERATION_KEY`. A hit reads one BIF
+(`persistent_term:get/2`, ~11 ns). The retired counter cost two
 (`persistent_term:get/2` for the ref, then `atomics:get/2`): about 40% of an
 untyped Value send's cost was that read (ADR 0166, Decision 3). Replacing a
 `persistent_term` value whose old value is an immediate does no global GC, so
@@ -200,10 +212,12 @@ that lands after the window can still wait for the one promotion in flight.
 (On a node upgraded in place from a version whose counter array has no slots 4
 and 5, there is no window.)
 
-`invalidate/0` advances it after the counter, so it obeys the same rule: it
-moves on every write, after the write has landed. It counts *down* from -1,
-so it can never equal a counter value (those are non-negative) still held by a
-memo written by an older version of this module before a hot code upgrade.
+`invalidate/0` advances it, after the write has landed and before it flushes
+ETS: a reader that read the old value stores an entry that is stale on arrival,
+whether it lands before or after the flush. It counts *down* from -1, so a
+*newer* generation is the smaller one (compare with `=<`, never `>=`), and it
+can never equal a counter value (those are non-negative) still held by an entry
+or memo written by an older version of this module before a hot code upgrade.
 
 Unlike `atomics:add/3`, a read-then-put of a `persistent_term` is not atomic,
 and two writers interleaving it could leave the key at an *older* value after
@@ -214,8 +228,10 @@ released when its holder exits, so a writer killed mid-advance can never leave
 the lock held, and the advance completes even if the caller dies.
 
 After a hot code upgrade from a version without the key, `generation/0`
-answers `undefined` (memoise nothing, every send takes the slow path) until
-the next `invalidate/0` creates it.
+answers `undefined` until the next `invalidate/0` creates it: memoise nothing,
+every send takes the slow path, and `fetch/2,3` and `fetch_cold/2,3` compute on
+every call (BT-6629, they used to be unaffected). A class load or reload, which
+is what an upgrade is followed by, creates it.
 
 Facts that also depend on code-loading state (whether a module is loaded)
 are not tracked by this invalidation; callers that cache such facts must
@@ -304,20 +320,24 @@ them stale has landed (see the moduledoc).
 invalidate() ->
     case persistent_term:get(?GEN_KEY, undefined) of
         undefined ->
-            %% No counter yet: nothing can have been cached against it.
             ok;
         Ref ->
+            %% Nothing reads slot 1 any more (BT-6629); it is bumped so a
+            %% caller module not yet upgraded in place cannot serve a warm
+            %% entry an older version stored (see the moduledoc).
             atomics:add(Ref, ?GEN_SLOT, 1),
-            note_invalidated(Ref),
-            try
-                ets:delete_all_objects(?TABLE),
-                ok
-            catch
-                error:badarg -> ok
-            end
+            note_invalidated(Ref)
     end,
-    %% Whether or not the counter exists: a memo may be tagged with this one.
-    advance_memo_generation().
+    %% Advance first, then flush: an entry stored after the flush by a reader
+    %% that read the old generation is stale on arrival. Advance whether or not
+    %% the counter array exists: a memo may be tagged with this generation.
+    ok = advance_memo_generation(),
+    try
+        ets:delete_all_objects(?TABLE),
+        ok
+    catch
+        error:badarg -> ok
+    end.
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -346,12 +366,12 @@ process restarts.
 """.
 -spec fetch_cold(term(), fun(() -> {cache | nocache, Value})) -> Value.
 fetch_cold(Key, Compute) ->
-    case persistent_term:get(?GEN_KEY, undefined) of
+    case ?DERIVED_CACHE_GENERATION of
         undefined ->
             {_, Value} = Compute(),
             Value;
-        Ref ->
-            fetch_ets(Key, atomics:get(Ref, ?GEN_SLOT), Ref, Compute, always, cold)
+        Gen ->
+            fetch_ets(Key, Gen, Compute, always, cold)
     end.
 
 -doc """
@@ -365,12 +385,12 @@ without a class write (e.g. the loaded-module list), so repairs are frequent.
 """.
 -spec fetch_cold(term(), fun(() -> {cache | nocache, Value}), fun((Value) -> boolean())) -> Value.
 fetch_cold(Key, Compute, Valid) ->
-    case persistent_term:get(?GEN_KEY, undefined) of
+    case ?DERIVED_CACHE_GENERATION of
         undefined ->
             {_, Value} = Compute(),
             Value;
-        Ref ->
-            fetch_ets(Key, atomics:get(Ref, ?GEN_SLOT), Ref, Compute, Valid, cold)
+        Gen ->
+            fetch_ets(Key, Gen, Compute, Valid, cold)
     end.
 
 -doc """
@@ -389,23 +409,22 @@ fetch(Key, Compute, Valid) ->
 -spec fetch_valid(term(), fun(() -> {cache | nocache, Value}), fun((Value) -> boolean()) | always) ->
     Value.
 fetch_valid(Key, Compute, Valid) ->
-    case persistent_term:get(?GEN_KEY, undefined) of
+    %% Read the generation before computing (see the moduledoc).
+    case ?DERIVED_CACHE_GENERATION of
         undefined ->
             {_, Value} = Compute(),
             Value;
-        Ref ->
-            %% Read the generation before computing (see the moduledoc).
-            Gen = atomics:get(Ref, ?GEN_SLOT),
+        Gen ->
             case persistent_term:get(?PT_KEY(Key), undefined) of
                 {Gen, Value} when Valid =:= always ->
                     Value;
                 {Gen, Value} ->
                     case Valid(Value) of
                         true -> Value;
-                        false -> recompute(Key, Gen, Ref, Compute, warm)
+                        false -> recompute(Key, Gen, Compute, warm)
                     end;
                 _ ->
-                    fetch_ets(Key, Gen, Ref, Compute, Valid, warm)
+                    fetch_ets(Key, Gen, Compute, Valid, warm)
             end
     end.
 
@@ -413,23 +432,22 @@ fetch_valid(Key, Compute, Valid) ->
 -spec fetch_ets(
     term(),
     integer(),
-    atomics:atomics_ref(),
     fun(() -> {cache | nocache, Value}),
     term(),
     warm | cold
 ) -> Value.
-fetch_ets(Key, Gen, Ref, Compute, Valid, Tier) ->
+fetch_ets(Key, Gen, Compute, Valid, Tier) ->
     try ets:lookup(?TABLE, Key) of
         [{_, Gen, Value}] when Valid =:= always ->
-            promote(Tier, Key, Gen, Ref, Value),
+            promote(Tier, Key, Gen, Value),
             Value;
         [{_, Gen, Value}] ->
             case Valid(Value) of
                 true ->
-                    promote(Tier, Key, Gen, Ref, Value),
+                    promote(Tier, Key, Gen, Value),
                     Value;
                 false ->
-                    recompute(Key, Gen, Ref, Compute, Tier)
+                    recompute(Key, Gen, Compute, Tier)
             end;
         _ ->
             compute_and_store(Key, Gen, Compute)
@@ -440,10 +458,10 @@ fetch_ets(Key, Gen, Ref, Compute, Valid, Tier) ->
 %% A hit that failed its `Valid` check: recompute, and overwrite both tiers so
 %% the repair is paid once.
 -spec recompute(
-    term(), integer(), atomics:atomics_ref(), fun(() -> {cache | nocache, Value}), warm | cold
+    term(), integer(), fun(() -> {cache | nocache, Value}), warm | cold
 ) ->
     Value.
-recompute(Key, Gen, Ref, Compute, Tier) ->
+recompute(Key, Gen, Compute, Tier) ->
     case Compute() of
         {cache, Value} ->
             try
@@ -451,7 +469,7 @@ recompute(Key, Gen, Ref, Compute, Tier) ->
             catch
                 error:badarg -> ok
             end,
-            Tier =:= warm andalso store_warm(Key, Gen, Ref, Value),
+            Tier =:= warm andalso store_warm(Key, Gen, Value),
             Value;
         {nocache, Value} ->
             Value
@@ -460,24 +478,34 @@ recompute(Key, Gen, Ref, Compute, Tier) ->
 %% Promote an ETS hit into the warm tier. Skipped when the entry already holds
 %% this generation: another process promoted it, and a rewrite would only cost a
 %% global GC (an older-generation process must never overwrite a newer entry).
--spec promote(warm | cold, term(), integer(), atomics:atomics_ref(), term()) -> ok.
-promote(cold, _Key, _Gen, _Ref, _Value) ->
+-spec promote(warm | cold, term(), integer(), term()) -> ok.
+promote(cold, _Key, _Gen, _Value) ->
     ok;
-promote(warm, Key, Gen, Ref, Value) ->
+promote(warm, Key, Gen, Value) ->
     case persistent_term:get(?PT_KEY(Key), undefined) of
         {Gen, _} ->
             ok;
-        undefined ->
-            %% A new key. With the budget spent it will never be admitted, so do
-            %% not spawn and copy `Value` for it on every hit: the tier degrades
-            %% to ETS-only, as the moduledoc says.
-            case atomics:get(Ref, ?PROMOTED_SLOT) >= ?MAX_PROMOTED of
-                true -> ok;
-                false -> promote_off_caller(Key, Gen, Ref, Value)
-            end;
-        _Stale ->
-            promote_off_caller(Key, Gen, Ref, Value)
+        Held ->
+            %% The counter array holds the promotion budget and claim. Without
+            %% it (never expected: `new/0` makes it before the generation) the
+            %% tier is ETS-only.
+            case persistent_term:get(?GEN_KEY, undefined) of
+                undefined -> ok;
+                Ref -> promote_held(Held, Key, Gen, Ref, Value)
+            end
     end.
+
+-spec promote_held(term(), term(), integer(), atomics:atomics_ref(), term()) -> ok.
+promote_held(undefined, Key, Gen, Ref, Value) ->
+    %% A new key. With the budget spent it will never be admitted, so do not
+    %% spawn and copy `Value` for it on every hit: the tier degrades to
+    %% ETS-only, as the moduledoc says.
+    case atomics:get(Ref, ?PROMOTED_SLOT) >= ?MAX_PROMOTED of
+        true -> ok;
+        false -> promote_off_caller(Key, Gen, Ref, Value)
+    end;
+promote_held(_Stale, Key, Gen, Ref, Value) ->
+    promote_off_caller(Key, Gen, Ref, Value).
 
 %% Make the promotion in another process, never in the caller (BT-6104).
 %%
@@ -535,10 +563,13 @@ claim_and_promote(Key, Gen, Ref, Value) ->
 %% still be current (a class write since then makes the entry stale on arrival).
 -spec promote_current(term(), integer(), atomics:atomics_ref(), term()) -> ok.
 promote_current(Key, Gen, Ref, Value) ->
-    case atomics:get(Ref, ?GEN_SLOT) of
+    case ?DERIVED_CACHE_GENERATION of
         Gen ->
             case persistent_term:get(?PT_KEY(Key), undefined) of
-                {Held, _} when Held >= Gen -> ok;
+                %% The generation counts down (BT-6629): a held entry of `Gen`
+                %% or a smaller one is as new or newer. An entry an older
+                %% version tagged with the non-negative counter is older.
+                {Held, _} when is_integer(Held), Held =< Gen -> ok;
                 _ -> store_warm(Key, Gen, Ref, Value)
             end;
         _Newer ->
@@ -550,6 +581,13 @@ promote_current(Key, Gen, Ref, Value) ->
 %% A new key is admitted only below `?MAX_PROMOTED`; an existing key is always
 %% replaced. `Gen` is the generation read before `Value` was derived, so a write
 %% that lands now makes the entry stale on arrival.
+-spec store_warm(term(), integer(), term()) -> ok.
+store_warm(Key, Gen, Value) ->
+    case persistent_term:get(?GEN_KEY, undefined) of
+        undefined -> ok;
+        Ref -> store_warm(Key, Gen, Ref, Value)
+    end.
+
 -spec store_warm(term(), integer(), atomics:atomics_ref(), term()) -> ok.
 store_warm(Key, Gen, Ref, Value) ->
     PtKey = ?PT_KEY(Key),

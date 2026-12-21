@@ -1738,9 +1738,16 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
         3,
         "every miss arm should fall back to class_of_object/1. Got:\n{code}"
     );
+    // Only the `classOf:` body: the value class's own `dispatch/3` `class`
+    // arm (BT-6604) legitimately calls `class_of_object_by_name`.
+    let class_of_body = code
+        .split("'classOf:'/2 = fun")
+        .nth(1)
+        .and_then(|rest| rest.split("'dispatch'/3 = fun").next())
+        .expect("classOf:/2 body");
     assert_lacks(
         "the inline path builds no tag at runtime",
-        &code,
+        class_of_body,
         &["class_of_object_by_name", "class_object_tag"],
     );
     super::assert_compiles_through_erlc("test", &code);

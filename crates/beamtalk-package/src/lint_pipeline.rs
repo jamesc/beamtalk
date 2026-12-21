@@ -385,6 +385,7 @@ pub fn analyse_file_with_types(
     diags.extend(beamtalk_lint::run_lint_passes_with_hierarchy(
         module,
         &analysis.class_hierarchy,
+        &analysis.result.type_map,
     ));
     // BT-6344: the `long-line` lint reads the text, not the tree, and the
     // package's `[format] line-length`; `[diagnostics] long-line = "off"`
