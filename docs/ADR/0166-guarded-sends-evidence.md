@@ -6,6 +6,7 @@ This file holds the measurements behind [ADR 0166](0166-type-guided-guarded-send
 
 - Beamtalk `0.10.0-edge+37b2e17`, OTP 28 with the JIT (`emu_flavor` `jit`), a 4-vCPU virtualised Intel Xeon, Linux 6.18. A shared cloud container: compare rows within one run, not across machines.
 - Every Beamtalk package built with `beamtalk build --optimize` (the dispatch numbers need the optimised BEAM profile, BT-6099).
+- Compiler options: the packages' own `.beam` files come from `beamtalk build --optimize`, whose `compile_info` options are `[debug_info, from_core, clint]`. Every hand-patched `.core` row (and its unpatched "recompiled" base) was recompiled with plain `erlc file.core` (options `[from_core]`), and `gd_bench.erl` with plain `erlc` (no options). Patched and base rows in one comparison always share the same `erlc` options.
 - No tracing in any timed run. Call counts come from a separate `call_count` run (`just bench-dispatch count`).
 
 ## Micro-benchmark
