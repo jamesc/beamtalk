@@ -245,3 +245,62 @@ fn alias_only_file_compiles_to_a_module() {
     };
     assert!(map_get(m, "module_name").is_some(), "{response:?}");
 }
+
+// -------------------------------------------------------------------
+// BT-6589: `project_alias_declarations` (aliases of the project's files)
+// -------------------------------------------------------------------
+
+#[test]
+fn project_alias_declarations_lists_parameters_recursion_and_doc() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(
+        dir.path().join("beamtalk.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/types.bt"),
+        "/// A pair.\ntype Pair(K, V) = Tuple(K, V)\ntype Tree = Integer | List(Tree)\n",
+    )
+    .unwrap();
+    let request = Map::from([
+        (atom("command"), atom("project_alias_declarations")),
+        (atom("project_root"), binary(&dir.path().to_string_lossy())),
+    ]);
+    let response = handle_project_alias_declarations(&request);
+    let Term::Map(ref m) = response else {
+        panic!("Expected map response");
+    };
+    assert_eq!(map_get(m, "status"), Some(&atom("ok")));
+    let Some(Term::List(rows)) = map_get(m, "aliases") else {
+        panic!("Expected aliases list: {response:?}");
+    };
+    let row = |name: &str| -> &Map {
+        rows.elements
+            .iter()
+            .find_map(|t| match t {
+                Term::Map(r)
+                    if map_get(r, "name").and_then(term_to_string).as_deref() == Some(name) =>
+                {
+                    Some(r)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no row for {name}: {response:?}"))
+    };
+    let pair = row("Pair");
+    assert_eq!(map_get(pair, "recursive"), Some(&atom("false")));
+    assert_eq!(
+        map_get(pair, "doc").and_then(term_to_string).as_deref(),
+        Some("A pair.")
+    );
+    assert_eq!(
+        map_get(pair, "source_file")
+            .and_then(term_to_string)
+            .as_deref(),
+        Some("src/types.bt")
+    );
+    assert_eq!(map_get(row("Tree"), "recursive"), Some(&atom("true")));
+    assert!(map_get(row("Tree"), "doc").is_none());
+}

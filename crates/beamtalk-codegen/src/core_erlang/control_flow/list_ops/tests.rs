@@ -5,6 +5,11 @@ use crate::core_erlang::tests::{
     assert_has, assert_lacks, assert_sort_comparator_write_refused, codegen,
 };
 
+/// The exit arm of a direct-params loop in a method with no actor `State` to
+/// extend (a cell-mode actor method, a class or value-type method): it hands
+/// the loop's locals back in one fresh map expression (BT-6581).
+const DIRECT_PARAMS_EXIT: &str = "{'nil', ~{'__local__";
+
 #[test]
 fn test_list_do_pure_answers_nil_not_foreach_ok() {
     // BT-4619: `lists:foreach/2` answers `ok`; `do:` is declared `-> Nil`,
@@ -285,7 +290,7 @@ fn test_search_op_with_local_mutation_uses_tuple_acc_table() {
 /// quartet. A search op with a local mutation nested inside a direct-params loop is a
 /// local-threading producer in the loop frame (ADR 0131): the outer loop is a `letrec`, the
 /// inner op takes the mutation-threading `lists:foldl` path (never the pure fast path), and
-/// the direct-params outer loop rebuilds `StateAcc` exactly once at exit (`ExitSA`).
+/// the direct-params outer loop rebuilds `StateAcc` exactly once at exit ([`DIRECT_PARAMS_EXIT`]).
 #[test]
 fn test_search_op_nested_in_direct_params_loop_table() {
     // (label, sent expression, extra must-contain, must-not-contain)
@@ -320,7 +325,11 @@ fn test_search_op_nested_in_direct_params_loop_table() {
             "Actor subclass: Ctr\n  state: x = 0\n\n  run: items =>\n    count := 0\n    seen := 0\n    1 to: 3 do: [:i |\n      count := count + 1\n      {expr}\n    ]\n    count\n"
         );
         let code = codegen(&src);
-        assert_has(label, &code, &["letrec", "'lists':'foldl'", "ExitSA"]);
+        assert_has(
+            label,
+            &code,
+            &["letrec", "'lists':'foldl'", DIRECT_PARAMS_EXIT],
+        );
         assert_has(label, &code, has);
         assert_lacks(label, &code, lacks);
     }
@@ -1285,11 +1294,11 @@ fn test_select_nested_in_direct_params_loop() {
         &code,
         &["'lists':'filter'"],
     );
-    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit (ExitSA).
+    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1322,11 +1331,11 @@ fn test_reject_nested_in_direct_params_loop() {
         &code,
         &["call 'erlang':'not'"],
     );
-    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit (ExitSA).
+    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1358,11 +1367,11 @@ fn test_do_nested_in_direct_params_loop() {
         &code,
         &["'lists':'foreach'"],
     );
-    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit (ExitSA).
+    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1447,11 +1456,11 @@ fn test_collect_nested_in_direct_params_loop() {
         &code,
         &["'lists':'reverse'"],
     );
-    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit (ExitSA).
+    // Direct-params outer loop rebuilds `StateAcc` exactly once at exit.
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1492,7 +1501,7 @@ fn test_count_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1537,7 +1546,7 @@ fn test_flat_map_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1567,7 +1576,7 @@ fn test_inject_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1607,7 +1616,7 @@ fn test_take_while_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1647,7 +1656,7 @@ fn test_drop_while_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1682,7 +1691,7 @@ fn test_partition_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1717,7 +1726,7 @@ fn test_group_by_nested_in_direct_params_loop() {
     assert_has(
         "Direct-params outer loop should rebuild StateAcc at exit",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
 }
 
@@ -1812,7 +1821,7 @@ fn test_actor_match_in_direct_params_loop_keeps_scratch_private() {
     assert_has(
         "Outer loop should be direct-params (rebuild StateAcc at exit)",
         &code,
-        &["ExitSA"],
+        &[DIRECT_PARAMS_EXIT],
     );
     crate::core_erlang::tests::assert_compiles_through_erlc("test", &code);
 }

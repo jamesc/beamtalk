@@ -53,7 +53,8 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
-    scan_source_dependencies/1
+    scan_source_dependencies/1,
+    project_alias_declarations/1
 ]).
 
 -doc """
@@ -614,6 +615,15 @@ from the real parser rather than a regex (BT-4861) — see
     {ok, #{classes := [map()], native_refs := [binary()]}} | {error, atom(), binary()}.
 scan_source_dependencies(Source) ->
     beamtalk_compiler_server:scan_source_dependencies(Source).
+
+-doc """
+The `type` aliases declared by the source files of the project at
+`ProjectRoot` (BT-6589), for `:help <Alias>` on an alias from a loaded file —
+see `beamtalk_compiler_port:project_alias_declarations/2'.
+""".
+-spec project_alias_declarations(binary()) -> {ok, [map()]} | {error, atom(), binary()}.
+project_alias_declarations(ProjectRoot) ->
+    beamtalk_compiler_server:project_alias_declarations(ProjectRoot).
 
 -doc """
 Field-level default-value presence for `ClassName''s `state:'/`field:'

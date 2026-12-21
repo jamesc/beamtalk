@@ -69,7 +69,8 @@ to avoid temp files on disk.
     find_definition_selector_spans/5,
     build_class_module_index_in_source/3,
     module_name_for_path/3,
-    scan_source_dependencies/1
+    scan_source_dependencies/1,
+    project_alias_declarations/1
 ]).
 
 %% gen_server callbacks
@@ -108,6 +109,7 @@ to avoid temp files on disk.
     {build_class_module_index_in_source, 4},
     {module_name_for_path, 4},
     {scan_source_dependencies, 2},
+    {project_alias_declarations, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
     {complete_method_source, 3}
@@ -745,6 +747,19 @@ real grammar (BT-4861) — see `beamtalk_compiler_port:scan_source_dependencies/
 scan_source_dependencies(Source) ->
     safe_call(
         {port_call, scan_source_dependencies, [Source]}, ?CALL_TIMEOUT_MS, ?SPAN_DOWN, ?SPAN_TIMEOUT
+    ).
+
+-doc """
+The `type` aliases declared by the source files of the project at
+`ProjectRoot` (BT-6589) — see `beamtalk_compiler_port:project_alias_declarations/2'.
+""".
+-spec project_alias_declarations(binary()) -> {ok, [map()]} | {error, atom(), binary()}.
+project_alias_declarations(ProjectRoot) ->
+    safe_call(
+        {port_call, project_alias_declarations, [ProjectRoot]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
     ).
 
 -doc """
