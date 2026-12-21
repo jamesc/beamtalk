@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
+use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
@@ -416,17 +416,9 @@ impl TypeChecker {
         &self,
         ty: &'a DeclaredType,
     ) -> Cow<'a, DeclaredType> {
-        match ty {
-            DeclaredType::Generic { base, .. }
-                if self
-                    .alias_registry
-                    .as_ref()
-                    .and_then(|registry| registry.get(base))
-                    .is_some_and(AliasInfo::is_parametric) =>
-            {
-                Cow::Owned(DeclaredType::Simple(base.clone()))
-            }
-            _ => Cow::Borrowed(ty),
+        match &self.alias_registry {
+            Some(registry) => registry.as_alias_reference(ty),
+            None => Cow::Borrowed(ty),
         }
     }
 

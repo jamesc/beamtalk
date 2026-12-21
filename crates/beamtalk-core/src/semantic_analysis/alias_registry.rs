@@ -51,6 +51,7 @@
 //! - `docs/ADR/0068-parametric-types-and-protocols.md` — the namespace and
 //!   `TypeAnnotation` machinery this extends
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -865,6 +866,26 @@ impl AliasRegistry {
     pub fn get(&self, name: &str) -> Option<&AliasInfo> {
         crate::semantic_analysis::consulted::record_name(name);
         self.aliases.get(name).map(|a| &**a)
+    }
+
+    /// `ty` as an alias reference (ADR 0164 phase 1): a parametric alias
+    /// applied to arguments (`Opt(Integer)`) is the bare alias name (`Opt`),
+    /// every parameter `Dynamic` until phase 2 substitutes the arguments;
+    /// any other type, a non-parametric alias given arguments included, is
+    /// unchanged. The one statement of the rule: the resolver and the type
+    /// checker's alias walkers both read a reference through it, and the
+    /// export-time expander keeps the same set via
+    /// [`AliasInfo::is_parametric`].
+    #[must_use]
+    pub fn as_alias_reference<'a>(&self, ty: &'a DeclaredType) -> Cow<'a, DeclaredType> {
+        match ty {
+            DeclaredType::Generic { base, .. }
+                if self.get(base).is_some_and(AliasInfo::is_parametric) =>
+            {
+                Cow::Owned(DeclaredType::Simple(base.clone()))
+            }
+            _ => Cow::Borrowed(ty),
+        }
     }
 
     /// Best-effort alias-aware display for a bare type name pulled from

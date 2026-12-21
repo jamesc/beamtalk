@@ -18,12 +18,13 @@
 //! **References:**
 //! - ADRs: 0025 (gradual typing), 0068 (parametric types and protocols)
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ecow::EcoString;
 
 use crate::ast::TypeAnnotation;
-use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
+use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
@@ -569,6 +570,15 @@ impl Resolver<'_> {
     /// AST path) — every call site resolves through this one recursion.
     #[allow(clippy::too_many_lines)] // one match arm per DeclaredType variant — see resolve_declared_type's doc
     fn resolve(&mut self, dt: &DeclaredType) -> InferredType {
+        // ADR 0164 phase 1: a parametric alias applied to arguments
+        // (`Option(Integer)`) resolves like its bare reference, every
+        // parameter `Dynamic`, until phase 2 substitutes the arguments —
+        // never as a nominal class named after the alias.
+        if let Some(registry) = self.alias_registry
+            && let Cow::Owned(bare) = registry.as_alias_reference(dt)
+        {
+            return self.resolve(&bare);
+        }
         match dt {
             DeclaredType::Simple(name) => {
                 if WellKnownClass::from_str(name) == Some(WellKnownClass::Never) {
@@ -677,18 +687,6 @@ impl Resolver<'_> {
                     type_args: vec![],
                     provenance: declared_type_provenance(self.ctx),
                 }
-            }
-            // ADR 0164 phase 1: a parametric alias applied to arguments
-            // (`Option(Integer)`) resolves like its bare reference, every
-            // parameter `Dynamic`, until phase 2 substitutes the arguments —
-            // never as a nominal class named after the alias.
-            DeclaredType::Generic { base, .. }
-                if self
-                    .alias_registry
-                    .and_then(|registry| registry.get(base))
-                    .is_some_and(AliasInfo::is_parametric) =>
-            {
-                self.resolve(&DeclaredType::Simple(base.clone()))
             }
             DeclaredType::Generic { base, parameters } => {
                 let type_args: Vec<InferredType> =

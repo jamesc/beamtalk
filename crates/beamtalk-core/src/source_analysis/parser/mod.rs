@@ -2604,9 +2604,10 @@ impl Parser {
     /// `type` is a *contextual* keyword: it only introduces a type alias when
     /// followed by an uppercase-leading identifier and then either a bare `=`
     /// (a `BinarySelector("=")` token, not `TokenKind::Assign` which is `:=`)
-    /// or the `(` that opens a parameter list. `type Foo(...)` is no valid
-    /// expression (an uppercase unary send followed by a parenthesised
-    /// expression), so the `(` alone is enough to commit.
+    /// or the `(` that opens a parameter list on the name's line. `type
+    /// Foo(...)` on one line is no valid expression (an uppercase unary send
+    /// followed by a parenthesised expression), so that `(` is enough to
+    /// commit; a `(` that starts the next line begins a new statement.
     /// Anywhere else — `type := 5`, `foo type`, `type printString` — this
     /// predicate returns `false` and `type` parses as an ordinary identifier,
     /// exactly as it does today. An optional leading `internal` modifier
