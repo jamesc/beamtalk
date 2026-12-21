@@ -289,6 +289,7 @@ pub(crate) fn compute_completions_with_analysis(
     if let Some(alias_registry) = alias_registry {
         add_alias_name_completions(module, alias_registry, current_package, &mut completions);
     }
+    add_alias_param_completions(module, offset, &mut completions);
     // Add message completions from class hierarchy (context-aware, type-filtered)
     add_hierarchy_completions(
         module,
@@ -799,6 +800,25 @@ fn add_alias_name_completions(
                 Completion::new(name.as_str(), CompletionKind::Class).with_documentation(doc),
             );
         }
+    }
+}
+
+/// Inside a `type` declaration, its own type parameters (ADR 0164 §8): a
+/// parameter is in scope only on its alias's right-hand side, so it is
+/// offered there and nowhere else.
+fn add_alias_param_completions(module: &Module, offset: u32, completions: &mut Vec<Completion>) {
+    let Some(alias) = module
+        .type_aliases
+        .iter()
+        .find(|alias| offset >= alias.name.span.end() && offset <= alias.span.end())
+    else {
+        return;
+    };
+    for param in &alias.params {
+        completions.push(
+            Completion::new(param.name.name.as_str(), CompletionKind::Class)
+                .with_detail(format!("type parameter of `{}`", alias.name.name)),
+        );
     }
 }
 

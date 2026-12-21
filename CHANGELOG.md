@@ -36,6 +36,7 @@
 
 ### Tooling
 
+- **Editor navigation for type alias parameters (ADR 0164).** In `type Table(K, V) = Dictionary(K, List(V))`, go-to-definition on a `K` or `V` in the right-hand side jumps to its parameter, find-references lists the parameter and its uses, and completion inside the right-hand side offers the alias's own parameters.
 - **`ssh://` remote workspaces (ADR 0165, #6804, #6807, #6809).** `beamtalk repl ssh://[user@]host[:port]/<dir>`, `beamtalk workspace attach ssh://...` and `beamtalk-mcp --remote ssh://...` run the remote `beamtalk` over the system `ssh`; the cookie stays on the host. `--remote-command` / `BEAMTALK_REMOTE_COMMAND` name the remote program. See `docs/development/remote-access.md`.
 - **`beamtalk -C <dir>` and `beamtalk-mcp -C <dir>`** run as if started in that directory, like `git -C` (#6801).
 - **Fix: `beamtalk check` on a source directory with no `beamtalk.toml` no longer creates `build/` inside it (BT-6555, #6805).**
