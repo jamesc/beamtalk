@@ -450,7 +450,11 @@ beamtalk repl --foreground   # Start node in foreground (debug mode; starts epmd
 beamtalk repl --idle-timeout 600  # Stop the workspace after 10 idle minutes
 beamtalk repl --port 9090    # Use a specific port
 beamtalk repl --node mynode  # Use a specific node name
+beamtalk repl ssh://devbox/src/app   # Run the REPL on a remote host over ssh
+beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C`)
 ```
+
+**Remote workspaces (ADR 0165).** `beamtalk repl` and `beamtalk workspace attach` accept an `ssh://[user@]host[:port]/<dir>` address and `beamtalk-mcp` takes `--remote ssh://...`; the remote `beamtalk` runs `-C <dir>` on that host over the system `ssh`, so the workspace cookie never leaves it. `--remote-command <path>` (or `BEAMTALK_REMOTE_COMMAND`) names the remote program. See [Remote Access](development/remote-access.md).
 
 **Session idle period.** A REPL session whose client disconnected stays resumable for 4 hours, then the workspace stops it. A session no client ever attached to (a dist-attached LiveView) is stopped after the same period without an eval. Change the period with the `BEAMTALK_SESSION_IDLE_SECONDS` environment variable of the workspace node, or with `{beamtalk_workspace, [{session_idle_seconds, N}]}` in `sys.config` (which wins). This is separate from `--idle-timeout`, which stops the whole workspace node.
 

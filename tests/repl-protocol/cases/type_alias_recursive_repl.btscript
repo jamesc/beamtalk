@@ -22,19 +22,19 @@ doc size
 type HrLoop = HrLoop | Integer
 // => ERROR: is not guarded by a type constructor
 
-// A rejected redefinition leaves the table unchanged: `HrJson` still holds
-// nested lists afterwards.
+// A rejected redefinition leaves the table unchanged: `:help` still shows
+// the first declaration, and `HrJson` still holds nested lists.
 type HrJson = HrJson | Integer
 // => ERROR: is not guarded by a type constructor
+
+:help HrJson
+// => "type HrJson = Nil | Integer | String | List(HrJson)__Declared in: REPL"
 
 again :: HrJson := #(#(#(1)))
 // => _
 
 again size
 // => 1
-
-:help HrJson
-// => "type HrJson = Nil | Integer | String | List(HrJson)__Declared in: REPL"
 
 // ===========================================================================
 // Hot reload through the reference closure (ADR 0164 §7): the fixture class
