@@ -500,12 +500,18 @@ dispatch_stack_trace_empty_when_missing_test() ->
         beamtalk_exception_handler:dispatch('stackTrace', [], Ex)
     ).
 
-dispatch_class_test() ->
-    Ex = make_test_exception(),
-    ?assertEqual(
-        'RuntimeError',
-        beamtalk_exception_handler:dispatch('class', [], Ex)
-    ).
+dispatch_class_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('RuntimeError')
+        end,
+        fun(_) -> ok end, fun() ->
+            Ex = make_test_exception(),
+            Expected = beamtalk_primitive:class_of_object_by_name('RuntimeError'),
+            ?assert(is_tuple(Expected)),
+            ?assertEqual(Expected, beamtalk_exception_handler:dispatch('class', [], Ex))
+        end}.
 
 dispatch_signal_raises_test() ->
     Ex = make_test_exception(),

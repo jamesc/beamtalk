@@ -1161,3 +1161,91 @@ fn run_console_read_all_answers_the_rest_of_stdin_bt_6630() {
         String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(200)])
     );
 }
+
+/// BT-6643: `File open: "/dev/stdin" do: [:h | h lines do: …]` answers each
+/// line as it arrives on a pipe, not all of them at end of input. The reader
+/// hands each line to an actor that sends to a not-yet-loaded class
+/// (`Helper twice:`), the shape that first looked like a code-loading stall.
+/// The test writes one line, waits for both of its outputs, and only then
+/// writes the next, so a reader that waits for end of input never answers.
+/// Linux only: elsewhere `File` keeps reading a pipe to end of input (see
+/// `beamtalk_file_stream_reader:wants_stream_reader/1`).
+#[cfg(target_os = "linux")]
+#[test]
+fn run_file_lines_of_piped_stdin_arrive_before_end_of_input_bt_6643() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "Helper",
+        "Value subclass: Helper\n\
+         \x20\x20class twice: s :: String -> String => s ++ s\n",
+    );
+    write_run_fixture(
+        project.path(),
+        "Registry",
+        "Server subclass: Registry\n\
+         \x20\x20state: n :: Integer = 0\n\
+         \x20\x20receive: line :: String -> Nil =>\n\
+         \x20\x20\x20\x20Console printLine: \"got {line}\"\n\
+         \x20\x20\x20\x20Console printLine: \"h {Helper twice: line}\"\n\
+         \x20\x20\x20\x20nil\n\
+         \x20\x20class serve: r :: Registry -> Nil =>\n\
+         \x20\x20\x20\x20File open: \"/dev/stdin\" do: [:h :: FileHandle | h lines do: [:line :: String | r receive: line!]]\n\
+         \x20\x20\x20\x20nil\n\
+         \x20\x20class demo -> Object => Registry serve: Registry spawn\n",
+    );
+
+    let mut child = cli_common::beamtalk_run_std()
+        .current_dir(project.path())
+        .args(["Registry", "demo"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn beamtalk run");
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+
+    let mut seen = Vec::new();
+    let mut expect = |want: &str, limit: Duration, child: &mut std::process::Child| match rx
+        .recv_timeout(limit)
+    {
+        Ok(line) => {
+            seen.push(line.clone());
+            if line != want {
+                let _ = child.kill();
+                panic!("expected {want:?}, got {line:?}; saw {seen:?}");
+            }
+        }
+        Err(e) => {
+            let _ = child.kill();
+            panic!("no {want:?} within {limit:?} ({e}) while stdin stays open; saw {seen:?}");
+        }
+    };
+
+    // The first wait covers the build as well as the read.
+    stdin.write_all(b"a\n").expect("write a");
+    stdin.flush().expect("flush a");
+    expect("got a", Duration::from_mins(1), &mut child);
+    expect("h aa", Duration::from_secs(15), &mut child);
+    stdin.write_all(b"b\n").expect("write b");
+    stdin.flush().expect("flush b");
+    expect("got b", Duration::from_secs(15), &mut child);
+    expect("h bb", Duration::from_secs(15), &mut child);
+    drop(stdin);
+    let status = child.wait().expect("wait for beamtalk run");
+    assert!(status.success(), "beamtalk run exited with {status}");
+}

@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6638: `x perform: #class` answers the class object (as `x class` does)
+// for receivers whose `class` is hand-written in the runtime: exceptions,
+// stack frames, compiled methods and Erlang proxies.
+
+TestCase subclass: PerformClassRuntimeKindsTest
+
+  testException =>
+    ex := [Error signal: "x"] on: Error do: [:e | e]
+    self assert: (ex perform: #class) equals: ex class
+    self assert: (ex perform: #class) equals: Error
+    self assert: (ex perform: #class withArguments: #()) equals: Error
+
+  testStackFrame =>
+    frame := [1 / 0] on: Exception do: [:e | e stackTrace first]
+    self assert: (frame perform: #class) equals: frame class
+    self assert: (frame perform: #class) equals: StackFrame
+
+  testCompiledMethod =>
+    m := Counter >> #getValue
+    self assert: (m perform: #class) equals: m class
+    self assert: (m perform: #class) equals: CompiledMethod
+
+  testErlangProxy =>
+    p := Erlang lists
+    self assert: (p perform: #class) equals: p class
+    self assert: (p perform: #class) equals: ErlangModule

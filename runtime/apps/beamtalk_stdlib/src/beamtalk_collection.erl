@@ -579,6 +579,11 @@ to_list(#{?BT_CLASS_TAG_KEY := 'Queue'} = Self) ->
     %% Native O(n) walk; the generic path below posts every element through
     %% the caller's mailbox.
     beamtalk_queue:asList(Self);
+to_list(#{?BT_CLASS_TAG_KEY := 'Interval', from := From, to := To, step := Step}) ->
+    %% BT-6595: `Interval>>asList`'s own native walk. The generic path below
+    %% posts every element through the mailbox after a dispatched compare and
+    %% add per step (~230 ns an element).
+    beamtalk_interval:from(From, To, Step);
 to_list(Self) ->
     Ref = make_ref(),
     Owner = self(),

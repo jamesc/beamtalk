@@ -64,9 +64,18 @@ argument_count_missing_arity_defaults_to_zero_test() ->
     },
     ?assertEqual(0, beamtalk_compiled_method_ops:dispatch('argumentCount', [], Method)).
 
-class_returns_compiled_method_test() ->
-    Method = test_method(),
-    ?assertEqual('CompiledMethod', beamtalk_compiled_method_ops:dispatch('class', [], Method)).
+class_returns_compiled_method_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('CompiledMethod')
+        end,
+        fun(_) -> ok end, fun() ->
+            Method = test_method(),
+            Expected = beamtalk_primitive:class_of_object_by_name('CompiledMethod'),
+            ?assert(is_tuple(Expected)),
+            ?assertEqual(Expected, beamtalk_compiled_method_ops:dispatch('class', [], Method))
+        end}.
 
 print_string_test() ->
     Method = test_method(),
