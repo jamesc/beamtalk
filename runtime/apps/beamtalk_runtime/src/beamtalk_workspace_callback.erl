@@ -48,6 +48,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     report_late_hot_reload_failure/3,
     with_class_edit_lock/2,
     with_free_class_edit_lock/2,
+    with_free_class_edit_lock/3,
     with_discovered_classes_edit_lock/2
 ]).
 
@@ -88,7 +89,7 @@ the workspace's compile-and-install pipeline. This module is that seam:
     emit_result() | {appended, non_neg_integer()}.
 -callback report_late_hot_reload_failure(atom(), pid(), {error, term()}) -> ok.
 -callback with_class_edit_lock(atom(), fun(() -> T)) -> T.
--callback with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
+-callback with_free_class_edit_lock([atom()], fun(() -> T), integer()) -> T.
 -callback with_discovered_classes_edit_lock(
     fun(() -> {[atom() | binary()], P}), fun((P) -> T)
 ) -> T.
@@ -244,8 +245,18 @@ runs.
 """.
 -spec with_free_class_edit_lock([atom()], fun(() -> T)) -> T.
 with_free_class_edit_lock(ClassNames, Fun) when is_list(ClassNames) ->
+    with_free_class_edit_lock(ClassNames, Fun, erlang:monotonic_time(millisecond)).
+
+-doc """
+`with_free_class_edit_lock/2` for a registration that began at the monotonic time
+`StartedAt` (ms): the time it has already spent (a ClassBuilder define's wait for a rename
+of its superclass, BT-6558) comes off its queue deadline, so the whole registration still
+answers inside the builder actor's 5 s call.
+""".
+-spec with_free_class_edit_lock([atom()], fun(() -> T), integer()) -> T.
+with_free_class_edit_lock(ClassNames, Fun, StartedAt) when is_list(ClassNames) ->
     case registered_module() of
-        {ok, Module} -> Module:with_free_class_edit_lock(ClassNames, Fun);
+        {ok, Module} -> Module:with_free_class_edit_lock(ClassNames, Fun, StartedAt);
         none -> Fun()
     end.
 
