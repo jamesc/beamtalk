@@ -1,19 +1,17 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6570: a `super` send in a Value class costs a small multiple of a
-// self-send, and still answers and raises what it did. Before the fix every
+// BT-6570: a `super` send in a Value class still answers and raises what it
+// did. The wall-clock check that it costs a small multiple of a self-send
+// (BT-6596) is in runtime/perf/super_send_bench, run by `just test-perf-smoke`.
+// Before the fix every
 // `super` send resolved its class through the registry, the restart limit's
 // application env and two cache reads (~21x a self-send); its owner is now
 // memoised per (sending class, selector). The live invalidation cases (reload,
 // a live `>>`, removal, reparenting) are in
 // tests/repl-protocol/cases/super_send_live.btscript.
-//
-// Serial: the timing must not share the node with other test classes.
 
 TestCase subclass: SuperSendCostTest
-
-  class serial -> Boolean => true
 
   testSuperSendAnswersTheOwnersResult =>
     self assert: (Bt6570SuperSub new foo: 42) equals: 42
@@ -49,19 +47,3 @@ TestCase subclass: SuperSendCostTest
   testSuperToAnObjectMethodFromAValue =>
     s := Bt6570SuperSub new
     self assert: s superPrintString equals: s printString
-
-  testSuperSendIsASmallMultipleOfASelfSend =>
-    // Under cover instrumentation (the nightly coverage run) the runtime half
-    // of a super send is instrumented and a self-send is not: no ratio holds.
-    (Erlang code which: #beamtalk_dispatch) == #cover_compiled ifTrue: [^nil]
-    s := Bt6570SuperSub new
-    n := 100000
-    // Warm both paths, then take the best of five of each, so a scheduler
-    // hiccup in one run cannot fail the test.
-    s timeSuper: n
-    s timeSelf: n
-    supers := (1 to: 5) collect: [:i | s timeSuper: n]
-    selfs := (1 to: 5) collect: [:i | s timeSelf: n]
-    ratio := supers min / (selfs min max: 1)
-    // ~3.5x today; ~21x before BT-6570.
-    self assert: ratio < 5

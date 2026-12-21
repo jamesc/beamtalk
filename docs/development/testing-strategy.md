@@ -37,7 +37,7 @@ just test-rust           # fast tier: cargo-nextest over every test binary (minu
 just test-rust-shard 2   # one `slice:2/N` shard of the fast tier, as CI's `test-rust (2)` runs it (N = the `test-rust` row's `shards` in `scripts/ci/ci-table.toml`)
 just check-rust-linux-partition  # proves the N shards together run every fast-tier test exactly once
 just test-benches-smoke  # criterion benches in test mode, one pass each (~1-2 min serial); nightly only, not in `ci` (BT-3886)
-just test-perf-smoke     # runtime/perf escripts run once with tiny counts, so they cannot rot silently (BT-5059); nightly only, not in `ci`
+just test-perf-smoke     # runtime/perf escripts run once with tiny counts, so they cannot rot silently (BT-5059), plus the super-vs-self timing ratio (BT-6596); nightly only, not in `ci`
 just test-corpus         # slow tier: the state-threading agreement/corpus proofs (~10 min); `ci-changed` runs it only when `scripts/ci/corpus-gate.sh` matches the diff (the compiler crates, `stdlib/`, `examples/`, the runtime's shared test fixtures); CI runs it (`corpus.yml`) on every push to `main` and on a PR labelled `ci:corpus`, whatever the paths
 just test-stdlib         # Bootstrap expression tests (fast, ~14s)
 just test-bunit          # BUnit TestCase tests (grows continuously — see "BUnit Tests" below for a count command)
