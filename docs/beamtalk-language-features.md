@@ -7280,6 +7280,23 @@ Node current actors unwrap size
 // => 3  (number of live actors; see Node introspection below)
 ```
 
+### Text and bytes (`Console`)
+
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8).
+
+**Writing bytes.** `Console print:` and `printLine:` write *text*, so a `Binary` that is not valid UTF-8 cannot go through them. Use `Console writeBytes:` for an image, gzip data or a binary protocol: it writes the `Binary` to stdout unchanged, whatever its byte values, and returns `nil`. A `String` is a `Binary`, so `writeBytes:` writes its UTF-8 bytes; any other value raises `type_error`. There is no byte path for stderr.
+
+```beamtalk
+Console writeBytes: (Binary fromBytes: #(104, 105, 10))
+// => nil
+```
+
+`writeBytes:` switches the device to latin1 (a byte pass-through) for the one write and then restores the previous encoding. The switch, write and restore run in a helper process under a node-local lock, so a caller that is killed mid-write cannot leave stdout in latin1 and concurrent `writeBytes:` calls take turns. Text another process prints during the write is written as latin1: code points up to U+00FF come out as single non-UTF-8 bytes, and a code point above U+00FF cannot be encoded, so that other write may fail with an `io_error`. The lock is node-wide, so a device that never answers stalls every `writeBytes:` caller. In the REPL the capture device refuses the switch and re-encodes as UTF-8, so a byte above 0x7F is not written unchanged there: use `writeBytes:` from `beamtalk run` programs and scripts.
+
+**Invalid UTF-8 on input.** Not detected yet. When a stdin line is not valid UTF-8 the BEAM decodes it as latin1 before `Console readLine` sees it, so `0xFF` reads as `ÿ` and the result is a valid but wrong `String`. Strict and lossy decoding of raw input is future work; it needs the raw bytes, which the shared `user` io device does not give. Until then, read input that may not be UTF-8 from a file with `File readBinary:`, where the decode is explicit (`Binary asString` answers an error `Result` naming the bad offset).
+
+**Windows.** Piped and redirected output is UTF-8 bytes on every platform; the reader decodes it. The console's own code page is a property of the console, not of the process, and Beamtalk does not change it (a deliberate choice for now: no `SetConsoleOutputCP` in the CLI, no `chcp` around the BEAM in the `.cmd` launcher; it will be revisited if a Windows user reports a problem): on a legacy code page (conhost with an OEM page) non-ASCII output can be shown wrongly even though the bytes are right. Run `chcp 65001` first, or use Windows Terminal. Windows PowerShell 5.1 decodes a native command's output with `[Console]::OutputEncoding`, so set `[Console]::OutputEncoding = [Text.UTF8Encoding]::new()` before running `beamtalk run`; PowerShell 7 needs nothing.
+
 ### `Transcript` — The REPL's shared log
 
 `Transcript` is a sealed, stateless class-side facade (ADR 0129 §5). It has no

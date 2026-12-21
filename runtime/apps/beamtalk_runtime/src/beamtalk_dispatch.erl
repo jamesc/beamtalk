@@ -1090,13 +1090,13 @@ ADR 0094 kind-headed `Supervisor(ClassName, pid)` / `DynamicSupervisor(...)`
 label — matching the REPL's canonical rendering — instead of the compiled
 `Object>>printString`'s bare class name.
 """.
--spec is_routed_receiver(term()) -> boolean().
-%% BT-6570: the receivers `invoke_resolved/6` routes by receiver (to
-%% `beamtalk_object_ops`): the one test `super_value/4`'s fast path asks, so
-%% the fast path never skips a receiver `invoke_resolved/6` would route.
-is_routed_receiver(Self) ->
-    is_supervisor_instance(Self) orelse is_actor_instance(Self).
-
 -spec is_supervisor_instance(term()) -> boolean().
 is_supervisor_instance({beamtalk_supervisor, _ClassName, _Module, _Pid}) -> true;
 is_supervisor_instance(_) -> false.
+
+%% BT-6570: the receivers `invoke_resolved/6` routes by receiver (to
+%% `beamtalk_object_ops`): the one test `super_value/4`'s fast path asks, so
+%% the fast path never skips a receiver `invoke_resolved/6` would route.
+-spec is_routed_receiver(term()) -> boolean().
+is_routed_receiver(Self) ->
+    is_supervisor_instance(Self) orelse is_actor_instance(Self).

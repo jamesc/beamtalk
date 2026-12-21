@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6588 fixture
+
+Bt6588ABase subclass: Bt6588AMid
+
+  describe => "mid"
