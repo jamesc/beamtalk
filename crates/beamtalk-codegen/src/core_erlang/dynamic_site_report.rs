@@ -266,7 +266,7 @@ impl CoreErlangGenerator {
             StaysDynamic::ModuleLess => format!("module-less — {class} has no compiled module"),
             StaysDynamic::NotValueKind => format!("actor — {class} instances are actor references"),
             StaysDynamic::ExceptionFamily => {
-                format!("exception — {class} dispatches through bt@stdlib@exception")
+                format!("exception — {class} is dispatched by the runtime's exception path")
             }
             StaysDynamic::CrossFileParent => {
                 format!("cross-file-parent — {class}'s ancestry is not fully known")

@@ -1053,8 +1053,12 @@ export class WorkspaceTreeDataProvider
   // description, mirroring how a class's instance count is shown; the doc
   // comment (if any) and internal flag surface in the tooltip only, so the
   // row itself stays a single compact line.
+  // ADR 0164: a parametric alias is labelled with its parameter list
+  // (`Table(K, V)`), and a recursive alias says so in its tooltip.
   private _typeAliasItem(node: TypeAliasItemNode): vscode.TreeItem {
-    const item = new vscode.TreeItem(node.info.name, vscode.TreeItemCollapsibleState.None);
+    const params = node.info.params ?? [];
+    const head = params.length > 0 ? `${node.info.name}(${params.join(", ")})` : node.info.name;
+    const item = new vscode.TreeItem(head, vscode.TreeItemCollapsibleState.None);
     item.iconPath = new vscode.ThemeIcon("symbol-interface");
     const hasSource = this._hasNavigableAliasSource(node.info);
     item.contextValue = hasSource ? "type-alias-item" : "type-alias-item-no-source";
@@ -1068,9 +1072,12 @@ export class WorkspaceTreeDataProvider
     if (node.info.expansion) {
       item.description = `= ${node.info.expansion}`;
     }
-    const tooltipLines = [`**type ${node.info.name}** = \`${node.info.expansion ?? "?"}\``];
+    const tooltipLines = [`**type ${head}** = \`${node.info.expansion ?? "?"}\``];
     if (node.info.doc) {
       tooltipLines.push("", node.info.doc);
+    }
+    if (node.info.recursive) {
+      tooltipLines.push("", "_recursive_");
     }
     if (node.info.internal) {
       tooltipLines.push("", "_internal — package-private_");

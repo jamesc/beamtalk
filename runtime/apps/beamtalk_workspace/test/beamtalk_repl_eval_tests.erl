@@ -1516,6 +1516,17 @@ format_alias_help_stdlib_declared_in_test() ->
         Result
     ).
 
+-doc "format_alias_help/2 shows a parametric alias's declaration with its parameters (ADR 0164).".
+format_alias_help_parametric_alias_test() ->
+    Entry = #{
+        params => [<<"K">>, <<"V">>],
+        expansion => <<"Dictionary(K, V)">>,
+        doc_comment => undefined,
+        declared_in => <<"REPL">>
+    },
+    Result = beamtalk_repl_eval:format_alias_help(<<"Table">>, Entry),
+    ?assertEqual(<<"type Table(K, V) = Dictionary(K, V)\n\nDeclared in: REPL">>, Result).
+
 -doc "maybe_help_for_alias/2 answers a bare `Beamtalk help: <Alias>` for a known alias.".
 maybe_help_for_alias_found_test() ->
     State0 = beamtalk_repl_state:new(),

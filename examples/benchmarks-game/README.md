@@ -32,7 +32,7 @@ program does, and its expected output is built that way.
 Machine: Intel Xeon (virtualised), 4 cores, Linux 6.18, OTP 28,
 Beamtalk 0.10.0 (edge). Each time is the wall clock of one OS process with its
 output discarded, minus the wall clock of a program that does nothing, started the
-same way (VM start-up and loading the code: 0.91 s Beamtalk, 0.13 s Erlang), best of two runs. Run it yourself with `just bench` (about ten
+same way (VM start-up and loading the code: 0.91 s Beamtalk, 0.13 s Erlang), best of two runs (`--runs 2`; the script defaults to 3). Run it yourself with `just bench` (about ten
 minutes) or `just bench smoke` (under a minute).
 
 | Program | Input | Beamtalk | Erlang | Beamtalk / Erlang |

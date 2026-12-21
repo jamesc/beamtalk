@@ -1,0 +1,66 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6576: JSONTestSuite (Nicolas Seriot, MIT) run against `Json parse:`.
+//
+// The files live in test/fixtures/json_test_suite/ (see its LICENSE).
+// `y_` files must parse, `n_` files must be rejected with a `Result error`
+// (never a raise, crash or hang), and `i_` (implementation-defined) files
+// must return a `Result` either way. The `i_` choices are pinned below and
+// documented in the `Json` class comment.
+
+TestCase subclass: JsonTestSuiteTest
+
+  /// Files in the vendored suite whose name starts with `prefix`, sorted.
+  internal suiteFiles: prefix :: String -> List(String) =>
+    names := (File listDirectory: "test/fixtures/json_test_suite") unwrap
+    (names select: [:n | n startsWith: prefix]) sort
+
+  /// Parse one suite file; the Result, never a raise.
+  internal parseFile: name :: String =>
+    bytes := (File readBinary: "test/fixtures/json_test_suite/{name}") unwrap
+    Json parse: bytes
+
+  testSuiteIsVendoredInFull =>
+    self assert: (self suiteFiles: "y_") size equals: 95
+    self assert: (self suiteFiles: "n_") size equals: 188
+    self assert: (self suiteFiles: "i_") size equals: 35
+
+  testEveryYFileParses =>
+    failures := (self suiteFiles: "y_") reject: [:n | (self parseFile: n) isOk]
+    self assert: failures equals: #()
+
+  testEveryNFileIsRejectedWithStructuredError =>
+    accepted := (self suiteFiles: "n_") reject: [:n | (self parseFile: n) isError]
+    self assert: accepted equals: #()
+
+  testNFileErrorsAreParseErrors =>
+    wrongKind := (self suiteFiles: "n_")
+      reject: [:n | (self parseFile: n) error kind =:= #parse_error]
+    self assert: wrongKind equals: #()
+
+  testIFilesNeverRaise =>
+    // Reaching the end proves no raise; every result is a Result.
+    results := (self suiteFiles: "i_") collect: [:n | (self parseFile: n) isOk]
+    self assert: results size equals: 35
+
+  testIFilesAcceptedSet =>
+    // Pinned implementation-defined choices; see the Json class comment.
+    accepted := (self suiteFiles: "i_") select: [:n | (self parseFile: n) isOk]
+    self
+      assert: accepted
+      equals: #(
+        "i_number_double_huge_neg_exp.json", "i_number_real_underflow.json",
+        "i_number_too_big_neg_int.json", "i_number_too_big_pos_int.json",
+        "i_number_very_big_negative_int.json", "i_structure_500_nested_arrays.json"
+      )
+
+  testDeepBalancedNestingParses =>
+    // i_structure_500_nested_arrays scaled up: no depth limit, no stack blowup.
+    deep := ("[" repeat: 100000) ++ ("]" repeat: 100000)
+    self assert: (Json parse: deep) isOk equals: true
+
+  testNoSuiteInputIsSlow =>
+    start := Time monotonic: #millisecond
+    (self suiteFiles: "") do: [:n | self parseFile: n]
+    self assert: (Time monotonic: #millisecond) - start < 1000

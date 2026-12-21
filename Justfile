@@ -784,6 +784,14 @@ test-examples: build-stdlib build-bins run-test-examples
 run-test-examples:
     @{{py}} -I scripts/ci/just_recipes.py run-examples
 
+# Build and test examples/conduit (the RealWorld API). It depends on the `http`
+# package, fetched from GitHub, so `test-examples` leaves it out (examples CI stays
+# offline) and CI does not run it. `examples/conduit/run-api-tests` runs the
+# RealWorld API suite against it.
+[unix]
+test-conduit: build-stdlib build-bins
+    @{{py}} -I scripts/ci/just_recipes.py run-examples --package conduit
+
 # Multi-node end-to-end run of examples/cluster (BT-5143): starts three release
 # nodes on this host, runs the scenario, asserts it, removes the nodes.
 # Same-host only (loopback distribution); see examples/cluster/README.md.

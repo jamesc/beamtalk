@@ -229,15 +229,21 @@ record_classes() ->
 exception_family_routed() ->
     #{<<"exception_root">> := RootBin} = fixture(),
     Root = binary_to_atom(RootBin, utf8),
+    %% BT-6571: each is dispatched by its own module, which chains up to
+    %% bt@stdlib@exception, so a subclass's own methods are understood.
     lists:foreach(
-        fun(Class) ->
+        fun({Class, Module}) ->
             ?assert(beamtalk_exception_handler:is_exception_class(Class)),
             ?assertEqual(
-                {module, 'bt@stdlib@exception'},
+                {module, Module},
                 beamtalk_primitive:tagged_map_dispatch(#{'$beamtalk_class' => Class})
             )
         end,
-        [Root, 'Error', 'RuntimeError']
+        [
+            {Root, 'bt@stdlib@exception'},
+            {'Error', 'bt@stdlib@error'},
+            {'RuntimeError', 'bt@stdlib@runtime_error'}
+        ]
     ).
 
 reserved_tuples_are_not_tuples() ->

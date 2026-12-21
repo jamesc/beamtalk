@@ -72,6 +72,10 @@ _hrtPoll := 0. [((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloa
 type HrOpt(T) = T | Nil
 // => "HrOpt"
 
+// `:help` shows the declaration as written, parameters included (§8).
+:help HrOpt
+// => "type HrOpt(T) = T | Nil__Declared in: REPL"
+
 :load tests/repl-protocol/fixtures/hot_reload_alias_arity.bt
 // => Loaded: HotReloadOptUser
 

@@ -1,0 +1,123 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Validation — the RealWorld field rules for request bodies.
+///
+/// Each check answers a Dictionary from field name to a List of messages,
+/// empty when the input is valid; `ApiReply invalid:` turns a non-empty
+/// one into a 422. A field that must be present and non-empty reports
+/// `"can't be blank"` when it is missing, null, not a string, or only
+/// whitespace.
+///
+/// ## Examples
+/// ```beamtalk
+/// Validation registration: #{"username" => "ann", "email" => "ann@x.io", "password" => "password1"}
+/// // => #{}
+/// Validation registration: #{"username" => "", "email" => "nope", "password" => "password1"}
+/// // => #{"email" => #("is invalid"), "username" => #("can't be blank")}
+/// Validation userUpdate: #{"password" => "short"}
+/// // => #{"password" => #("is too short (minimum is 8 characters)")}
+/// ```
+Object subclass: Validation
+
+  // === Messages ===
+  class blank -> String => "can't be blank"
+
+  class invalid -> String => "is invalid"
+
+  class tooShort -> String => "is too short (minimum is 8 characters)"
+
+  class taken -> String => "has already been taken"
+
+  class minimumPasswordLength -> Integer => 8
+
+  // === Request bodies ===
+
+  /// `POST /api/users`.
+  class registration: params :: Dictionary -> Dictionary =>
+    errors := self text: "username" in: params errors: #{}
+    errors := self email: params errors: errors
+    self password: params errors: errors
+
+  /// `POST /api/users/login`: only blank and malformed input; a wrong
+  /// password is a 401, not a validation error.
+  class login: params :: Dictionary -> Dictionary =>
+    errors := self email: params errors: #{}
+    self text: "password" in: params errors: errors
+
+  /// `PUT /api/user`: only the fields present are checked; `bio` and
+  /// `image` may be null or empty.
+  class userUpdate: params :: Dictionary -> Dictionary =>
+    errors := #{}
+    (params includesKey: "username")
+      ifTrue: [errors := self text: "username" in: params errors: errors]
+    (params includesKey: "email") ifTrue: [errors := self email: params errors: errors]
+    (params includesKey: "password") ifTrue: [errors := self password: params errors: errors]
+    #("bio", "image")
+      inject: errors
+      into: [:acc :field | self optionalText: field in: params errors: acc]
+
+  /// `POST /api/articles`.
+  class article: params :: Dictionary -> Dictionary =>
+    errors := #("title", "description", "body")
+      inject: #{}
+      into: [:acc :field | self text: field in: params errors: acc]
+    (params includesKey: "tagList") ifTrue: [self tagList: params errors: errors] ifFalse: [errors]
+
+  /// `PUT /api/articles/:slug`: present fields only; `tagList` may be an
+  /// empty list but not null.
+  class articleUpdate: params :: Dictionary -> Dictionary =>
+    errors := #("title", "description", "body")
+      inject: #{}
+      into: [:acc :field |
+        (params includesKey: field) ifTrue: [self text: field in: params errors: acc] ifFalse: [acc]
+      ]
+    (params includesKey: "tagList") ifTrue: [self tagList: params errors: errors] ifFalse: [errors]
+
+  /// `POST /api/articles/:slug/comments`.
+  class comment: params :: Dictionary -> Dictionary =>
+    self text: "body" in: params errors: #{}
+
+  // === Field rules ===
+
+  /// Whether `value` is missing for a required text field.
+  class isBlank: value :: Object -> Boolean =>
+    (value isKindOf: String) not or: [value trim isEmpty]
+
+  class isEmail: value :: String -> Boolean =>
+    value matchesRegex: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+
+  class text: field :: String in: params :: Dictionary errors: errors :: Dictionary -> Dictionary =>
+    (self isBlank: (params at: field ifAbsent: [nil]))
+      ifTrue: [self add: self blank to: field in: errors]
+      ifFalse: [errors]
+
+  class optionalText: field :: String
+      in: params :: Dictionary
+      errors: errors :: Dictionary -> Dictionary =>
+    value := params at: field ifAbsent: [nil]
+    (value isNil or: [value isKindOf: String])
+      ifTrue: [errors]
+      ifFalse: [self add: self invalid to: field in: errors]
+
+  class email: params :: Dictionary errors: errors :: Dictionary -> Dictionary =>
+    value := params at: "email" ifAbsent: [nil]
+    (self isBlank: value) ifTrue: [^self add: self blank to: "email" in: errors]
+    (self isEmail: value) ifTrue: [errors] ifFalse: [self add: self invalid to: "email" in: errors]
+
+  class password: params :: Dictionary errors: errors :: Dictionary -> Dictionary =>
+    value := params at: "password" ifAbsent: [nil]
+    (self isBlank: value) ifTrue: [^self add: self blank to: "password" in: errors]
+    value size < self minimumPasswordLength
+      ifTrue: [self add: self tooShort to: "password" in: errors]
+      ifFalse: [errors]
+
+  class tagList: params :: Dictionary errors: errors :: Dictionary -> Dictionary =>
+    tags := params at: "tagList"
+    ((tags isKindOf: List) and: [tags allSatisfy: [:t | t isKindOf: String]])
+      ifTrue: [errors]
+      ifFalse: [self add: "must be a list of strings" to: "tagList" in: errors]
+
+  /// `errors` with `message` appended to `field`'s messages.
+  class add: message :: String to: field :: String in: errors :: Dictionary -> Dictionary =>
+    errors at: field put: ((errors at: field ifAbsent: [#()]) add: message)
