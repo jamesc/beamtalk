@@ -31,7 +31,8 @@ Object protocol messages are handled via beamtalk_object_ops.
 """.
 -spec dispatch(atom(), list(), map()) -> term().
 dispatch('class', _Args, _Self) ->
-    'Erlang';
+    %% BT-6638: the class object, not the bare atom.
+    beamtalk_primitive:class_of_object_by_name('Erlang');
 dispatch('printString', _Args, _Self) ->
     <<"Erlang">>;
 dispatch(Selector, Args, Self) ->
