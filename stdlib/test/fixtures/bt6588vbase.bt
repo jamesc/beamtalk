@@ -4,4 +4,5 @@
 // BT-6588 fixture
 
 Value subclass: Bt6588VBase
+
   describe => "base"

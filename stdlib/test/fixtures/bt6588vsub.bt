@@ -4,5 +4,7 @@
 // BT-6588 fixture
 
 Bt6588VMid subclass: Bt6588VSub
+
   superClass => super class
+
   superPrint => super printString

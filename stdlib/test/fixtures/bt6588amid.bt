@@ -4,4 +4,5 @@
 // BT-6588 fixture
 
 Bt6588ABase subclass: Bt6588AMid
+
   describe => "mid"
