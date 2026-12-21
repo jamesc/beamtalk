@@ -71,6 +71,10 @@ TestCase subclass: StringConcatTest
     n := 42
     self assert: n printString ++ "-" ++ n printString equals: "42-42"
 
+  testSuperSendHeadsAChain =>
+    // `super ++ x ++ "!"` sends `++` to super, then appends to its result.
+    self assert: (Bt6580ConcatSub new shout: "x") equals: "base:x!"
+
   testListsStillAppend =>
     self assert: (self cat: #(1, 2) with: #(3)) equals: #(1, 2, 3)
     self assert: (self cat: #(1) with: #() with: #(3)) equals: #(1, 3)

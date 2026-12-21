@@ -1357,6 +1357,18 @@ fn test_concat_chain_with_inert_operands_is_one_construction() {
 }
 
 #[test]
+fn test_concat_chain_stops_at_a_super_send() {
+    // `super ++ x ++ "!"`: the inner `++` is a super send, not the operator, so
+    // the chain must not absorb it (a bare `super` operand does not compile).
+    let src = "Object subclass: Sub\n  shout: x => super ++ x ++ \"!\"\n";
+    let code = codegen_error(src).map_or_else(|| codegen(src), |e| panic!("{e:?}"));
+    let shout = &code[code.find("'shout:'/2 = fun").expect("shout: compiled")..];
+    let shout = &shout[..shout.find("\n\n").unwrap_or(shout.len())];
+    assert_has("super send of ++", shout, &["'++'"]);
+    assert_eq!(construction_segment_counts(shout), vec![2], "{shout}");
+}
+
+#[test]
 fn test_concat_chain_with_a_send_after_the_second_operand_stays_nested() {
     // BT-6580: `a ++ b ++ c size printString` must check `b` before it
     // evaluates the third operand, so the chain is not flattened.

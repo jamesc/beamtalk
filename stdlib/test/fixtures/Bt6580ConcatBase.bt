@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6580: a class with its own `++`, for string_concat_test.bt's
+// `super ++ x ++ "y"` case (Bt6580ConcatSub).
+
+Value subclass: Bt6580ConcatBase
+
+  ++ other => "base:" ++ other

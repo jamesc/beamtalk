@@ -1266,8 +1266,9 @@ impl CoreErlangGenerator {
     /// operand before the first step's check, where nested sends evaluate an
     /// operand after the previous step, so every operand after the second must
     /// be one whose evaluation runs no code and cannot raise
-    /// ([`is_inert_concat_operand`]). An inner send that dispatches to `self`
-    /// or that an enclosing sequencer precompiled stays an opaque operand.
+    /// ([`is_inert_concat_operand`]). An inner send that is not lowered as the
+    /// `++` operator (a `super` send, a send that dispatches to `self`) or that
+    /// an enclosing sequencer precompiled stays an opaque operand.
     fn concat_chain<'e>(
         &self,
         left: &'e Expression,
@@ -1288,6 +1289,7 @@ impl CoreErlangGenerator {
             };
             if structural_binary(op) != Some(StructuralBinary::Concat)
                 || arguments.len() != 1
+                || matches!(receiver.as_ref(), Expression::Super(_))
                 || super::expr_shape::binary_send_dispatches_to_self(
                     &self.shape_ctx(),
                     receiver,
@@ -1356,7 +1358,7 @@ impl CoreErlangGenerator {
             let unwrap = self.string_operand_binary_doc(spans[i - 1], &operands[i]);
             let step = docvec![form::let_prefix(var(bins[i].clone()), unwrap), body];
             body = self.at_concat_step(spans[i - 1], |this| {
-                this.with_proven_operand_check("String", "++", &operands[i], step)
+                this.with_call_site_arg_checks("String", "++", None, &[(0, &operands[i])], step)
             });
         }
         let first = self.string_operand_binary_doc(spans[0], &operands[0]);
@@ -1389,7 +1391,7 @@ impl CoreErlangGenerator {
                 docvec![form::let_prefix(var(accs[i - 1].clone()), append), body]
             };
             body = self.at_concat_step(spans[i - 1], |this| {
-                this.with_proven_operand_check("List", "++", &operands[i], step)
+                this.with_call_site_arg_checks("List", "++", None, &[(0, &operands[i])], step)
             });
         }
         body
