@@ -15,8 +15,10 @@
 use crate::ast::{Expression, WellKnownSelector};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
 use crate::semantic_analysis::method_validators::block_arity_diagnostic;
+use crate::semantic_analysis::type_checker::BareGenericDeclaration;
 use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::assignability::{Mode, assignable_in};
+use crate::semantic_analysis::type_checker::bare_generic::BareGenericFact;
 use crate::semantic_analysis::type_checker::narrowing::facts::{CondFacts, Facts};
 use crate::semantic_analysis::type_checker::narrowing::refinement::RefinementLayer;
 use crate::semantic_analysis::type_checker::narrowing::visitors::{
@@ -852,6 +854,8 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         in_abstract_method: bool,
     ) -> TypeEnv {
+        // ADR 0166 §3a: the parameters that are elements of a bare generic.
+        let bare_params = self.block_param_bare_generics.get(&block.span).cloned();
         let build = |widenings: &[super::loop_head::LoopHeadWidening]| {
             let mut block_env = Self::block_child_env(block, env);
             Self::apply_loop_head_widenings(widenings, &mut block_env);
@@ -863,8 +867,14 @@ impl TypeChecker {
                     (*narrowed_type).clone(),
                 ));
             }
-            for (param, ty) in block.parameters.iter().zip(param_types) {
+            for (i, (param, ty)) in block.parameters.iter().zip(param_types).enumerate() {
                 block_env.set_local(param.name.clone(), ty.clone());
+                if let Some(Some(decl)) = bare_params.as_ref().and_then(|p| p.get(i)) {
+                    let fact = BareGenericFact::Element(decl.clone());
+                    if fact.holds_for(ty) {
+                        block_env.mark_bare_generic(EnvKey::local(param.name.clone()), fact);
+                    }
+                }
             }
             block_env
         };
@@ -1021,6 +1031,7 @@ impl TypeChecker {
         env: &mut TypeEnv,
         in_abstract_method: bool,
         is_class_side_send: bool,
+        bare_receiver: Option<&BareGenericDeclaration>,
     ) -> Vec<InferredType> {
         // ADR 0083: a metatype receiver `Meta{C}` is class-side — normalize it
         // to a bare `Known{C}` so the method lookup below resolves `C`'s
@@ -1222,6 +1233,18 @@ impl TypeChecker {
 
                     if type_params.len() >= 2 {
                         // All but last are block parameter types, last is return type
+                        let declared_params = &type_params[..type_params.len() - 1];
+                        if let Some(origins) = Self::bare_generic_block_params(
+                            bare_receiver,
+                            declared_params,
+                            &method.defined_in,
+                            &|name| {
+                                class_subst.contains_key(name) || method_subst.contains_key(name)
+                            },
+                            hierarchy,
+                        ) {
+                            self.block_param_bare_generics.insert(block.span, origins);
+                        }
                         let mut block_param_types: Vec<InferredType> = type_params
                             [..type_params.len() - 1]
                             .iter()

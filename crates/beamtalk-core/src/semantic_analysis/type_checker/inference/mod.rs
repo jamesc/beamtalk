@@ -99,6 +99,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
     ) {
         let module: &Module = module;
+        self.module_bare_generics = super::bare_generic::index_module(module, hierarchy);
         // Test-only instrumentation — see `CHECK_MODULE_CALL_COUNT`'s doc.
         #[cfg(any(test, feature = "test"))]
         super::CHECK_MODULE_CALL_COUNT.with(|c| c.set(c.get() + 1));
@@ -413,6 +414,7 @@ impl TypeChecker {
             self.protocol_registry.as_deref(),
             &mut ctx,
         );
+        Self::mark_bare_generic_params(&method.parameters, &mut method_env, hierarchy);
         self.stash_return_position_block_pushdown(method, hierarchy);
         self.block_written_locals =
             super::binary_string_compare::block_written_locals(&method.body);
@@ -1031,6 +1033,7 @@ impl TypeChecker {
         if self.self_send_epoch != epoch_before {
             env.clear_self_field_narrowings();
         }
+        self.note_bare_generic_read(expr, &ty, env, hierarchy);
         self.post_process_expr_type(expr, &ty);
         ty
     }

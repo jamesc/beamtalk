@@ -212,6 +212,12 @@ const CEILINGS: &[(&str, usize)] = &[
         "beamtalk-core/src/semantic_analysis/block_facts/value_position.rs",
         3,
     ),
+    // ADR 0166 §3a: `bare_generic_of_assignment`, an assignment value
+    // (`b := (xs first)` keeps its parentheses).
+    (
+        "beamtalk-core/src/semantic_analysis/type_checker/bare_generic.rs",
+        1,
+    ),
     // BT-4257: `is_raw_binary`, read on assignment values and send operands
     // alike.
     (

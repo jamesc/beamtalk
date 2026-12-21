@@ -133,7 +133,8 @@ stale_replaced_off_caller() ->
         fun() ->
             new = beamtalk_class_derived_cache:fetch(Key, fun() -> error(recomputed) end),
             case persistent_term:get(PtKey, undefined) of
-                {Gen, new} when Gen > Gen0 -> true;
+                %% The generation counts down (BT-6629): newer is smaller.
+                {Gen, new} when Gen < Gen0 -> true;
                 _ -> false
             end
         end

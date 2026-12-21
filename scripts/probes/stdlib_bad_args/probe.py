@@ -253,8 +253,8 @@ def gen_beamtalk(cases):
         out.append(f"  class case{c['id']} => {call}")
     out.append("")
     out.append("  class main: args =>")
-    # Program args arrive as Binary (not String), so decode the decimal digits by hand.
-    out.append("    args do: [:s | self runCase: (s inject: 0 into: [:acc :b | acc * 10 + (b - 48)])]")
+    # Program args arrive as Strings; `asInteger` parses the whole decimal id.
+    out.append("    args do: [:s | self runCase: s asInteger]")
     out.append("  class runCase: n => self perform: (\"case\" ++ n printString) asAtom")
     return "\n".join(out) + "\n"
 
