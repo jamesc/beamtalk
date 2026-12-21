@@ -15,8 +15,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, equality_oper
 use ecow::{EcoString, eco_format};
 
 use super::super::assignability::{
-    Mode, assignable, assignable_in, class_only, classify_union_arg_assignable_each,
-    resolve_declared_boundary, widen_symbol_literal_slots,
+    Mode, assignable_in, class_only, classify_union_arg_assignable_each, resolve_declared_boundary,
+    widen_symbol_literal_slots,
 };
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::known_remote;
@@ -635,9 +635,9 @@ impl TypeChecker {
                 // A shape argument was replaced by the `Dictionary` stand-in
                 // above, so it is unreachable here.
                 // An unbound type variable accepts any argument (BT-6314).
-                // A recursive alias reference (ADR 0164 §4) is judged once it
-                // can be unfolded (phase 4b); until then it is skipped like
-                // `Dynamic`.
+                // A recursive alias reference (ADR 0164 §4) as the argument's
+                // own type is skipped like `Dynamic`; judging it by its
+                // unfolding here is left to phase 5.
                 InferredType::TypeVar { .. }
                 | InferredType::Dynamic(_)
                 | InferredType::Never
@@ -1097,10 +1097,10 @@ impl TypeChecker {
                 expected,
                 hierarchy,
                 self.protocol_registry.as_deref(),
-            ) || assignable(
+            ) || assignable_in(
                 &InferredType::meta(actual_ty.clone()),
                 expected,
-                hierarchy,
+                &self.cx(hierarchy),
                 Mode::Lenient,
             ));
         if !instance_compat && !class_literal_compat {

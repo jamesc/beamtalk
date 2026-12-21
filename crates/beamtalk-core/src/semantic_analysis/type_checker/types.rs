@@ -75,6 +75,11 @@ pub enum DynamicReason {
     /// can tell "opaque `Self`" from "no information" without re-reading
     /// the annotation.
     SelfUnresolved,
+    /// A recursive alias reference (ADR 0164 §7) whose declaration is no
+    /// longer the current one: the alias was removed or redeclared (a later
+    /// REPL turn) after the reference was made. It unfolds to `Dynamic` until
+    /// the hot-reload re-check replaces it.
+    AliasRedefined,
     /// Fallback — no specific reason available.
     Unknown,
 }
@@ -94,6 +99,7 @@ impl DynamicReason {
             Self::ExplicitDynamic => Some("explicitly declared Dynamic"),
             Self::DynamicBranch => Some("dynamic branch"),
             Self::UnresolvedSelector => Some("unresolved selector"),
+            Self::AliasRedefined => Some("type alias redefined"),
             Self::SelfUnresolved | Self::Unknown => None,
         }
     }
@@ -439,22 +445,21 @@ pub enum InferredType {
     /// (a recursive alias has no finite expansion).
     ///
     /// Only a recursive alias becomes an `AliasRef`; every other alias is
-    /// still expanded eagerly and tagged [`TypeProvenance::Aliased`]. No
-    /// producer exists yet: recursive aliases are still rejected, and the
-    /// resolver, `unfold` and the coinductive `assignable` arrive together
-    /// (ADR 0164 phase 4b).
+    /// still expanded eagerly and tagged [`TypeProvenance::Aliased`]. The
+    /// resolver produces one for a reference to a recursive alias without
+    /// parameters; `TypeCx::unfold` reads its body.
     ///
     /// **Equality** compares `decl`, `name` and `args`, never the unfolded
     /// body: two `AliasRef`s are equal only when they name the same
     /// declaration with the same arguments. **Display** prints the name
     /// (with its arguments, when there are any), never the body.
     ///
-    /// **Code that inspects types.** Until phase 4b head-normalises an
-    /// `AliasRef` at the entry points (`assignable`, `difference`,
-    /// `intersect`, narrowing), a site that matches particular variants and
-    /// lets the rest fall through sees an `AliasRef` as an opaque type it
-    /// knows nothing about, which is the gradual answer. Sites where that is
-    /// not the right answer handle `AliasRef` explicitly.
+    /// **Code that inspects types.** The entry points (`assignable`,
+    /// `shape_assignable`, `difference`, `intersect`, `contains_shape`,
+    /// `non_nil_type`) head-normalise an `AliasRef` through
+    /// `TypeCx::head_normal`. A site that matches particular variants and
+    /// lets the rest fall through sees one as an opaque type it knows
+    /// nothing about, which is the gradual answer.
     AliasRef {
         /// The alias name (`JsonValue`).
         name: EcoString,

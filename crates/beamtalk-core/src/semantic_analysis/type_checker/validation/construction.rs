@@ -12,7 +12,7 @@ use crate::semantic_analysis::string_utils::edit_distance;
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 use ecow::{EcoString, eco_format};
 
-use super::super::assignability::{Mode, assignable, class_only};
+use super::super::assignability::{Mode, assignable_in, class_only};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::well_known::WellKnownClass;
@@ -244,8 +244,9 @@ impl TypeChecker {
             // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
-            // A recursive alias reference (ADR 0164 §4) is skipped like
-            // `Dynamic` until it can be unfolded (phase 4b).
+            // A recursive alias reference (ADR 0164 §4) as the value's own
+            // type is skipped like `Dynamic`; judging it by its unfolding
+            // here is left to phase 5.
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
             | InferredType::Never
@@ -772,10 +773,10 @@ impl TypeChecker {
         let value_type_text = value_ty.source_name();
         match &value_ty {
             InferredType::Known { .. } | InferredType::Singleton { .. }
-                if !assignable(
+                if !assignable_in(
                     &class_only(&value_ty),
                     &declared_resolved,
-                    hierarchy,
+                    &self.cx(hierarchy),
                     Mode::Strict,
                 ) =>
             {
@@ -798,7 +799,12 @@ impl TypeChecker {
             InferredType::Union { members, .. } => {
                 let Some((compat, total, incompatible)) =
                     Self::classify_union_members_with(members, |member, _| {
-                        assignable(member, &declared_resolved, hierarchy, Mode::Strict)
+                        assignable_in(
+                            member,
+                            &declared_resolved,
+                            &self.cx(hierarchy),
+                            Mode::Strict,
+                        )
                     })
                 else {
                     return; // Contains Dynamic — skip.

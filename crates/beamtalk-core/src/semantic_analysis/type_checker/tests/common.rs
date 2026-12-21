@@ -941,7 +941,7 @@ pub(super) fn find_send_inferred_ty<'a>(
 // ---- The structured rule on declared text (the string rules are gone) ----
 
 /// `actual` and `expected` read once through the boundary and judged by
-/// [`assignable`](super::super::assignability::assignable), strictly: the
+/// [`assignable_alias_free`](super::super::assignability::assignable_alias_free), strictly: the
 /// replacement for the deleted string rule `assignable`.
 pub(super) fn strict_text(actual: &str, expected: &str, hierarchy: &ClassHierarchy) -> bool {
     assignable_text(
@@ -968,11 +968,11 @@ fn assignable_text(
     hierarchy: &ClassHierarchy,
     mode: super::super::assignability::Mode,
 ) -> bool {
-    use super::super::assignability::{assignable, resolve_declared_boundary};
+    use super::super::assignability::{assignable_alias_free, resolve_declared_boundary};
     let read = |text: &str| {
         resolve_declared_boundary(&DeclaredType::parse(text), hierarchy, None, None, None).0
     };
-    assignable(&read(actual), &read(expected), hierarchy, mode)
+    assignable_alias_free(&read(actual), &read(expected), hierarchy, mode)
 }
 
 /// The replacement for `assignable_with_variance`: declared text judged

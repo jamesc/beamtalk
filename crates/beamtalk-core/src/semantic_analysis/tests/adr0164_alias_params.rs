@@ -162,14 +162,19 @@ fn unbound_parameter_message_keeps_the_declared_parameters() {
 }
 
 #[test]
-fn recursive_aliases_stay_rejected() {
+fn recursive_aliases_with_parameters_stay_rejected() {
+    // ADR 0164 phase 4b accepts a recursive alias without parameters; one
+    // with parameters waits for phase 7.
     let errs = errors("type Tree(T) = T | List(Tree(T))\n");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(errs[0].starts_with("type alias cycle"), "{errs:?}");
+    assert!(
+        errs[0].ends_with("with parameters are not supported yet"),
+        "{errs:?}"
+    );
 
     let errs = errors("type JsonTree = Nil | Integer | List(JsonTree)\n");
-    assert_eq!(errs.len(), 1, "{errs:?}");
-    assert!(errs[0].starts_with("type alias cycle"), "{errs:?}");
+    assert!(errs.is_empty(), "{errs:?}");
 }
 
 #[test]

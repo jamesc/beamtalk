@@ -1,7 +1,7 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! BT-6313 (ADR 0161 step 2, re-baselined by step 5): [`assignable`] against
+//! BT-6313 (ADR 0161 step 2, re-baselined by step 5): [`assignable_alias_free`] against
 //! the independent structured reference (`ref_assignable`, in
 //! `bt6064_compat_differential.rs`) and the production rules that still judge
 //! a pair on their own, over a **fixed, checked-in universe**.
@@ -53,8 +53,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::super::assignability::{
-    Mode, assignable, assignable_in, assignable_with_variance, resolve_declared_boundary,
-    return_refinement,
+    Mode, assignable_alias_free, assignable_in, assignable_with_variance,
+    resolve_declared_boundary, return_refinement,
 };
 use super::bt6064_compat_differential::{
     CLASS_OBJECTS, SEEDS, collect_builtin_types, kind, ref_assignable, ref_class_object,
@@ -303,12 +303,12 @@ fn assignable_agrees_with_the_reference() {
             let checks = [
                 (
                     "lenient",
-                    assignable(a, e, h, Mode::Lenient),
+                    assignable_alias_free(a, e, h, Mode::Lenient),
                     ref_assignable(a, e, h, true),
                 ),
                 (
                     "strict",
-                    assignable(a, e, h, Mode::Strict),
+                    assignable_alias_free(a, e, h, Mode::Strict),
                     ref_assignable(a, e, h, false),
                 ),
                 (

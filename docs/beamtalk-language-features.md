@@ -3630,7 +3630,15 @@ type Pub = Priv | String
 - The RHS accepts any type annotation: unions (`|`), singletons (`#foo`), generics (`List(Integer)`), difference (`\`), intersection (`&`), and combinations of these.
 - Aliases may reference other aliases. An alias whose references lead back to itself, directly or through other aliases (in other files too), is *recursive*, and is checked at declaration time (ADR 0164 §3): every cycle must pass through a type constructor such as `List(…)`, `Block(…)` or a map-shape field (`type Loop = Loop | Integer` → ``type alias cycle: `Loop` → `Loop` is not guarded by a type constructor``; `|`, `&`, `\` and other aliases do not guard); a recursive reference passes the referring alias's own parameters, written bare (`Tree(T)`, not `Tree(List(T))` or a bare `Tree`); nothing recursive may appear on the right of `\` or as a direct operand of `&` or `\`; and a recursive body cannot use `Self`.
 - A parametric alias declares its parameters like a class does: `type Option(T) = T | Nil`, `type Table(V) = Dictionary(String, V)` (ADR 0164). The declaration is checked: a duplicate parameter, a parameter with the name of a class, protocol or alias, and a parameter given type arguments (`type Apply(F, T) = F(T)`) are errors, and a parameter the right-hand side never uses is a warning. A reference substitutes its arguments into the body: `Option(Integer)` means `Integer | Nil`. A bare `Option`, or a missing argument, makes the parameter `Dynamic`, so a bare `Option` means `Dynamic | Nil`; an extra argument is ignored. A missing or an extra argument is a warning (``type alias `Option` takes 1 type argument but was given 2``); a bare `Option` is not.
-- Recursive aliases (`type JsonValue = ... | List(JsonValue)`) are **not yet supported**: they need deferred (lazy) resolution in place of the eager expansion aliases use today. One that passes the checks above is still rejected, with ``type alias cycle: `JsonValue` → `JsonValue`: recursive type aliases are not supported yet``.
+- A recursive alias without parameters is supported (ADR 0164 §4): `type Nested = Integer | String | List(Nested)`. A reference to one is resolved lazily, and the checker unfolds it one level at a time where it needs to look inside, so `#(1, #("two"))` is a `Nested` and `#(#sym)` is not. Two recursive aliases with the same structure are interchangeable even when declared independently. A recursive alias *with* parameters (`type Tree(T) = T | List(Tree(T))`) is not supported yet, and is rejected with ``type alias cycle: `Tree` → `Tree`: recursive type aliases with parameters are not supported yet``. An `internal` recursive alias cannot appear in any signature the package exports (an internal class's or an internal method's included): an exported signature spells out internal aliases, and a recursive one has no finite spelling. Make the alias public instead.
+
+```beamtalk
+type Nested = Integer | String | List(Nested)
+// => "Nested"
+n :: Nested := #(1, #("two"))
+// => #(1, #("two"))
+```
+
 - Doc comments (`///`) above a `type` declaration are preserved and shown by `Beamtalk help: <Alias>` and LSP hover.
 
 **Erlang interop.** Codegen emits a named Erlang `-type` attribute for each alias declared in a module, and method `-spec` attributes reference it via `user_type` instead of expanding to `any()`. Erlang/Elixir consumers of a compiled Beamtalk module see idiomatic Dialyzer types (e.g. `-type 'Timeout'() :: integer() | 'infinity'.`). See [Dialyzer Spec Generation](#dialyzer-spec-generation) for details.
@@ -8784,7 +8792,7 @@ quietly ignored.
 | Form | Today | Reference |
 |------|-------|-----------|
 | Trait `aliasing:` clause (`uses: T aliasing: #{#new => #old}`) | Reserved. The parser consumes it for recovery and rejects it. | [ADR 0127](ADR/0127-traits-for-behavioural-reuse.md) |
-| Recursive aliases (`type Json = ... \| List(Json)`) | A recursive alias is checked (guarded, regular) but still rejected: it needs lazy alias resolution (ADR 0164). | [Named Type Aliases](#named-type-aliases-type-declarations-adr-0108) |
+| Recursive aliases with parameters (`type Tree(T) = T \| List(Tree(T))`) | Checked (guarded, regular) but rejected with a diagnostic. A recursive alias without parameters is supported (ADR 0164). | [Named Type Aliases](#named-type-aliases-type-declarations-adr-0108) |
 | Rest patterns in `match:` arms (`#[a, ...rest] -> ...`) | Supported in destructuring assignment only; in a `match:` arm the compiler reports "not yet supported". | [Rest Patterns in Destructuring](#rest-patterns-in-destructuring-bt-1251) |
 
 ## Namespace and Class Visibility

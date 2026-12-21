@@ -649,6 +649,12 @@ impl TypeChecker {
         cx: &TypeCx<'_>,
     ) -> InferredType {
         match ty {
+            // ADR 0164 §4: a recursive alias whose unfolding is a union loses
+            // its nil members like any other union.
+            InferredType::AliasRef { .. } => match cx.head_normal(ty) {
+                normal @ InferredType::Union { .. } => Self::non_nil_type(&normal, cx),
+                _ => ty.clone(),
+            },
             InferredType::Union { .. } => {
                 let provenance = crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
                     Span::default(),

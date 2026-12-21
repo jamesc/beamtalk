@@ -11,7 +11,7 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
 use super::super::TypeChecker;
-use super::super::assignability::{Mode, assignable, resolve_declared_boundary};
+use super::super::assignability::{Mode, assignable_in, resolve_declared_boundary};
 use super::super::diagnostic_facts::OverrideReturnWidening;
 
 impl TypeChecker {
@@ -128,7 +128,7 @@ impl TypeChecker {
                 resolved
             };
             let (child_r, parent_r) = (read(child_t), read(parent_t));
-            let compatible = assignable(&parent_r, &child_r, hierarchy, Mode::Lenient);
+            let compatible = assignable_in(&parent_r, &child_r, &self.cx(hierarchy), Mode::Lenient);
             if !compatible {
                 let param_pos = i + 1;
                 self.diagnostics.push(

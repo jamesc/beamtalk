@@ -4,7 +4,7 @@
 //! ADR 0161 (BT-6064 spec): the one type-compatibility rule, over
 //! [`InferredType`].
 //!
-//! [`assignable`] answers "is a value of type `actual` accepted where
+//! [`assignable_in`] answers "is a value of type `actual` accepted where
 //! `expected` is declared?" on the structured type: a union is a
 //! [`InferredType::Union`], never a `|` scanned out of a name; a type argument
 //! is a type, never a re-parsed substring. Text is turned into an
@@ -66,12 +66,13 @@ use super::shape_assignability::ShapeMismatch;
 use super::validation::UnionArgCompat;
 use super::{InferredType, TypeChecker, TypeStringContext, type_resolver};
 use crate::semantic_analysis::type_checker::TypeCx;
+use crate::semantic_analysis::type_checker::type_context::{Assumed, Judgement};
 
 impl TypeChecker {
     /// Is a value declared `actual` accepted where `expected` is declared?
     /// Both are read once through [`resolve_declared_boundary`] (no alias or
     /// protocol registry: an alias or protocol name is judged as any class
-    /// name) and judged by [`assignable`] leniently. For the callers outside
+    /// name) and judged by [`assignable_alias_free`] leniently. For the callers outside
     /// the type checker that hold declared types only, e.g. trait expansion.
     pub(crate) fn declared_assignable(
         actual: &DeclaredType,
@@ -81,13 +82,13 @@ impl TypeChecker {
         let read = |declared: &DeclaredType| {
             resolve_declared_boundary(declared, hierarchy, None, None, None).0
         };
-        assignable(&read(actual), &read(expected), hierarchy, Mode::Lenient)
+        assignable_alias_free(&read(actual), &read(expected), hierarchy, Mode::Lenient)
     }
 }
 
-/// Which unknown-class rule [`assignable`] applies.
+/// Which unknown-class rule [`assignable_alias_free`] applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     /// Argument and return rule: a class unknown to the hierarchy is
     /// compatible.
     Lenient,
@@ -135,12 +136,15 @@ pub(super) fn resolve_declared_boundary(
     )
 }
 
-/// Is a value of type `actual` accepted where `expected` is declared?
+/// [`assignable_in`] for types read without an alias table: one that holds a
+/// recursive alias reference judges it gradually, never by its unfolding.
+/// The checker judges its own types with `assignable_in` and its
+/// [`TypeChecker::cx`](super::TypeChecker), which lends the table.
 ///
 /// See the module doc for the modes and the decisions this applies. Protocols
 /// are judged nominally; use [`assignable_in`] with a registry to judge them
 /// structurally.
-pub(super) fn assignable(
+pub(super) fn assignable_alias_free(
     actual: &InferredType,
     expected: &InferredType,
     hierarchy: &ClassHierarchy,
@@ -149,7 +153,29 @@ pub(super) fn assignable(
     assignable_in(actual, expected, &TypeCx::alias_free(hierarchy, None), mode)
 }
 
-/// [`assignable`] with the registries in a [`TypeCx`].
+/// The coinductive step of [`assignable_in`] for a pair with an alias
+/// reference on either side (ADR 0164 §4, Amadio–Cardelli): equal references
+/// are assignable; a pair assumed on the current derivation path holds; a
+/// pair proven false earlier in the query fails; otherwise the pair is
+/// assumed while both sides are head-normalised and judged. The assumption is
+/// popped on the way out, so a branch of a union that fails leaves nothing
+/// behind for a later branch, and only a `false` is remembered.
+fn alias_arm(actual: &InferredType, expected: &InferredType, cx: &TypeCx<'_>, mode: Mode) -> bool {
+    if actual == expected {
+        return true;
+    }
+    match cx.assume(actual, expected, Judgement::Assignable(mode)) {
+        Assumed::Holds => true,
+        Assumed::Refuted => false,
+        Assumed::Pushed => {
+            let holds = assignable_in(&cx.head_normal(actual), &cx.head_normal(expected), cx, mode);
+            cx.discharge(holds);
+            holds
+        }
+    }
+}
+
+/// [`assignable_alias_free`] with the registries in a [`TypeCx`].
 pub(super) fn assignable_in(
     actual: &InferredType,
     expected: &InferredType,
@@ -161,12 +187,12 @@ pub(super) fn assignable_in(
         Singleton, TypeVar, Union,
     };
     match (actual, expected) {
-        // ADR 0164 §4: a recursive alias reference (`AliasRef`) is gradual
-        // too. Without unfolding (phase 4b head-normalises it here, under
-        // path-scoped assumptions) the answer is the one given when the
-        // unfold bound is exceeded. Settled here, so no arm below, and no
-        // helper they call, sees one.
-        (Dynamic(_) | Never | AliasRef { .. }, _) | (_, Dynamic(_) | AliasRef { .. }) => true,
+        (Dynamic(_) | Never, _) | (_, Dynamic(_)) => true,
+        // ADR 0164 §4: a recursive alias reference is judged coinductively,
+        // on its head-normal form under the assumptions of the current
+        // derivation path. Settled here, so no arm below, and no helper they
+        // call, sees one at the top.
+        (AliasRef { .. }, _) | (_, AliasRef { .. }) => alias_arm(actual, expected, cx, mode),
         // A symbol singleton is below only itself and `Symbol`'s ancestors: no
         // class is below it, and a class object is no singleton.
         (_, Never)
@@ -363,7 +389,7 @@ pub(super) fn class_slot_assignable(
     expected: &str,
     hierarchy: &ClassHierarchy,
 ) -> bool {
-    assignable(
+    assignable_alias_free(
         &InferredType::known(actual),
         &InferredType::known(expected),
         hierarchy,
@@ -775,7 +801,7 @@ fn class_object_arm(
     }
 }
 
-/// [`assignable`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
+/// [`assignable_alias_free`] in [`Mode::Strict`] with variance (ADR 0068 Phase 2f,
 /// `assignable_with_variance`): a covariant class (a sealed value
 /// class) compares its arguments covariantly, a protocol-typed argument by
 /// conformance; anything else is the strict rule.
