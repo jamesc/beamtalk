@@ -1,9 +1,0 @@
-# Copyright 2026 James Casey
-# SPDX-License-Identifier: Apache-2.0
-
-[package]
-name = "mal"
-version = "0.1.0"
-description = "MAL (Make a Lisp) written in Beamtalk"
-
-[dependencies]

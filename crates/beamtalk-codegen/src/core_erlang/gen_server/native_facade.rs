@@ -219,10 +219,9 @@ impl CoreErlangGenerator {
             docs.push(Self::generate_dispatch_function(method, &class_name));
         }
 
-        // Generate class-side method standalone functions
-        if let Some(class) = module.classes.first()
-            && !class.class_methods.is_empty()
-        {
+        // Generate class-side method standalone functions (and the
+        // undefined-function handler, which every class module has)
+        if let Some(class) = module.classes.first() {
             docs.push(self.generate_class_method_functions(class)?);
         }
 

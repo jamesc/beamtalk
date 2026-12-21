@@ -1,8 +1,0 @@
-// Copyright 2026 James Casey
-// SPDX-License-Identifier: Apache-2.0
-
-/// Baseline — does nothing. `bench/bench.py` times it to subtract the cost of
-/// starting the VM and loading the package from each Beamtalk measurement.
-Value subclass: Baseline
-
-  class main: _args :: List(String) -> Nil => nil
