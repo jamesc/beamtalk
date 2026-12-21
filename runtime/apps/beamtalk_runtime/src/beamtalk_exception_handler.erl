@@ -278,16 +278,9 @@ signal_matches(ErrorClass, ClassName) ->
 
 -spec signal_matches_slow(atom(), atom()) -> boolean().
 signal_matches_slow(ErrorClass, ClassName) ->
-    beamtalk_class_derived_cache:fetch({signal_match, ErrorClass, ClassName}, fun() ->
-        %% As `beamtalk_class_derived_cache:inherits_from/2`: only a registered
-        %% class is cached, so arbitrary names cannot grow the table.
-        Cacheable =
-            case beamtalk_class_metadata:lookup_superclass(ErrorClass) of
-                {ok, _} -> cache;
-                not_found -> nocache
-            end,
-        Class = signal_exception_class(ErrorClass),
-        {Cacheable, beamtalk_class_registry:inherits_from(Class, ClassName)}
+    Key = {signal_match, ErrorClass, ClassName},
+    beamtalk_class_derived_cache:fetch_registered(Key, ErrorClass, fun() ->
+        beamtalk_class_registry:inherits_from(signal_exception_class(ErrorClass), ClassName)
     end).
 
 -doc """

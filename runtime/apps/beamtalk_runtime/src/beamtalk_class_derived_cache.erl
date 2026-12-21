@@ -258,6 +258,7 @@ so they share an owner and heir and are lost together.
     fetch_cold/2,
     fetch_cold/3,
     generation/0,
+    fetch_registered/3,
     inherits_from/2
 ]).
 
@@ -688,13 +689,24 @@ inherits_from(Class, Ancestor) ->
 
 -spec inherits_from_slow(atom(), atom()) -> boolean().
 inherits_from_slow(Class, Ancestor) ->
-    fetch({inherits_from, Class, Ancestor}, fun() ->
+    fetch_registered({inherits_from, Class, Ancestor}, Class, fun() ->
+        beamtalk_class_registry:inherits_from(Class, Ancestor)
+    end).
+
+-doc """
+`fetch/2` for a fact about `Class`, cached only while `Class` is registered
+(has a superclass in its metadata row), so asking about arbitrary names cannot
+grow the table. `Compute` answers the bare value.
+""".
+-spec fetch_registered(term(), atom(), fun(() -> Value)) -> Value.
+fetch_registered(Key, Class, Compute) ->
+    fetch(Key, fun() ->
         Cacheable =
             case beamtalk_class_metadata:lookup_superclass(Class) of
                 {ok, _} -> cache;
                 not_found -> nocache
             end,
-        {Cacheable, beamtalk_class_registry:inherits_from(Class, Ancestor)}
+        {Cacheable, Compute()}
     end).
 
 %%====================================================================
