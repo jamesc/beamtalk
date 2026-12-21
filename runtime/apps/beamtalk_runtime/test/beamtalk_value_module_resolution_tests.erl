@@ -682,11 +682,14 @@ fast_inherited_follows_superclass_reload() ->
             {bt_error, does_not_understand, ?FPARENT, base, _}, fast_outcome(Self, base)
         ),
         ?assertEqual({v1, x}, fast_send(Self, x)),
-        %% the superclass becomes an Exception: the subclass follows it
+        %% the superclass becomes an Exception: the subclass follows it, still
+        %% dispatched by its own module (BT-6571)
+        ?assertMatch({_, {value, ?FMOD}}, memo(?FCLASS)),
         ok = beamtalk_test_class_row:merge_identity(
             ?FPARENT, ?FPARENT, [], 'Exception', false
         ),
-        ?assertEqual({module, 'bt@stdlib@exception'}, beamtalk_primitive:tagged_map_dispatch(Self))
+        ?assertEqual({module, ?FMOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
+        ?assertMatch({_, {exception, ?FMOD}}, memo(?FCLASS))
     after
         beamtalk_test_proc:stop(CPid),
         beamtalk_test_proc:stop(PPid)

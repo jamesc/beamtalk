@@ -1,6 +1,7 @@
 <!-- btfixture: fixtures/parser.bt -->
 <!-- btfixture: fixtures/validator.bt -->
 <!-- btfixture: fixtures/validation_error.bt -->
+<!-- btfixture: fixtures/retryable_error.bt -->
 
 ## Error Handling
 
