@@ -837,15 +837,8 @@ mod generated {
         Ok(())
     }
 
-    fn cases() -> u32 {
-        std::env::var("ALIAS_GRAPH_CASES")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(512)
-    }
-
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(cases()))]
+        #![proptest_config(ProptestConfig::with_cases(512))]
 
         #[test]
         fn section_3_accepts_exactly_the_guarded_regular_graphs(graph in graph()) {
