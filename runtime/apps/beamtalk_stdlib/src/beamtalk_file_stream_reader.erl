@@ -57,6 +57,11 @@ Linux.
 
 -export([open/1, wants_stream_reader/1]).
 
+-ifdef(TEST).
+%% Expose the device-number classifier for EUnit.
+-export([terminal_device/1]).
+-endif.
+
 -record(st, {
     owner_mon :: reference(),
     raw :: file:fd(),
@@ -74,12 +79,13 @@ Linux.
 -doc """
 Whether a read-only open of `PathStr` should use `open/1`.
 
-True on Linux for a FIFO, and for a device that cannot seek (a terminal): the
-reads that would otherwise wait for a full chunk. `read_file_info/1` follows a
-symlink such as `/dev/stdin`. False for a regular file, a directory, a path
-that does not exist (the caller reports the open error), and a seekable
-device (`/dev/null`, a block device), which keeps `position` and `seek:`
-through `file:open/2`.
+True on Linux for a FIFO or a terminal: the reads that would otherwise wait
+for a full chunk. `read_file_info/1` follows a symlink such as `/dev/stdin`.
+False for a regular file, a directory, a path that does not exist (the caller
+reports the open error), and any other device (`/dev/null`, a disk, a tape),
+which keeps `position` and `seek:` through `file:open/2`. The decision uses
+metadata only: opening a device just to probe it has side effects on some
+(a tape rewinds on close, a watchdog stays armed).
 
 Linux only. The port switches its descriptor to `O_NONBLOCK`, a flag of the
 open file description. On Linux, opening `/dev/stdin` (`/proc/self/fd/0`)
@@ -96,7 +102,7 @@ wants_stream_reader(PathStr) ->
         {unix, linux} ->
             case file:read_file_info(PathStr) of
                 {ok, #file_info{type = other}} -> true;
-                {ok, #file_info{type = device}} -> not seekable(PathStr);
+                {ok, #file_info{type = device, minor_device = Rdev}} -> terminal_device(Rdev);
                 _ -> false
             end;
         _ ->
@@ -104,25 +110,20 @@ wants_stream_reader(PathStr) ->
     end.
 
 -doc """
-Whether a device answers a position query. A terminal answers `espipe`;
-`/dev/null`, `/dev/zero` and block devices answer a position.
+Whether a Linux device number names a terminal.
+
+For a device, `#file_info.minor_device` holds the whole `st_rdev`; the major
+number is decoded as glibc's `gnu_dev_major` does. The majors are the
+terminal ones from the kernel's `devices.txt`: BSD pty slaves (3), virtual
+consoles and serial ports (4), `/dev/tty` and `/dev/console` (5), Unix98 pty
+slaves (136-143), USB modems (166), USB serial (188) and low-density serial
+ports (204). A terminal not in this list keeps `file:open/2`, which still
+reads it, only a whole chunk at a time.
 """.
--spec seekable(file:filename_all()) -> boolean().
-seekable(PathStr) ->
-    case file:open(PathStr, [read, binary, raw]) of
-        {ok, Raw} ->
-            try
-                case file:position(Raw, cur) of
-                    {ok, _} -> true;
-                    {error, _} -> false
-                end
-            after
-                file:close(Raw)
-            end;
-        {error, _} ->
-            %% Let the real open report the error.
-            true
-    end.
+-spec terminal_device(non_neg_integer()) -> boolean().
+terminal_device(Rdev) ->
+    Major = ((Rdev bsr 8) band 16#fff) bor ((Rdev bsr 32) band (bnot 16#fff)),
+    lists:member(Major, [3, 4, 5, 166, 188, 204]) orelse (Major >= 136 andalso Major =< 143).
 
 -doc """
 Open `PathStr` for reading and answer the reader process as an I/O device.

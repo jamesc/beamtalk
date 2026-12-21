@@ -84,7 +84,8 @@ start_writer(Fifo, First, Rest) ->
 writer_result() ->
     receive
         {writer_done, Acked} -> Acked
-    after 5000 -> writer_never_finished
+        %% Longer than the writer's own 2 s wait, shorter than EUnit's 5 s limit.
+    after 3000 -> writer_never_finished
     end.
 
 line_strings(Lines) ->
@@ -187,7 +188,7 @@ reader_closes_when_its_owner_exits_test() ->
         Reader =
             receive
                 {reader, Fd} -> Fd
-            after 5000 -> error(no_reader)
+            after 2000 -> error(no_reader)
             end,
         ReaderMon = erlang:monitor(process, Reader),
         receive
@@ -195,19 +196,34 @@ reader_closes_when_its_owner_exits_test() ->
         end,
         receive
             {'DOWN', ReaderMon, process, Reader, Reason} -> ?assertEqual(normal, Reason)
-        after 5000 -> error(reader_outlived_owner)
+        after 2000 -> error(reader_outlived_owner)
         end,
         Writer ! ack,
         writer_result()
     end).
 
 seekable_devices_keep_file_open_test() ->
-    %% `/dev/null` is a character device that answers a position, so it keeps
+    %% `/dev/null` is a character device but not a terminal, so it keeps
     %% `position` and `seek:` through `file:open/2`.
     case os:type() of
         {unix, _} -> ?assertNot(beamtalk_file_stream_reader:wants_stream_reader("/dev/null"));
         _ -> ok
     end.
+
+terminal_majors_test() ->
+    %% `st_rdev` of /dev/pts/0 (136:0), /dev/tty (5:0), /dev/ttyS0 (4:64),
+    %% /dev/null (1:3), /dev/sda (8:0); and a major above 255 (encoded high).
+    Rdev = fun(Major, Minor) ->
+        ((Major band 16#fff) bsl 8) bor ((Major band (bnot 16#fff)) bsl 32) bor
+            (Minor band 16#ff) bor ((Minor band (bnot 16#ff)) bsl 12)
+    end,
+    ?assert(beamtalk_file_stream_reader:terminal_device(Rdev(136, 0))),
+    ?assert(beamtalk_file_stream_reader:terminal_device(Rdev(143, 1000))),
+    ?assert(beamtalk_file_stream_reader:terminal_device(Rdev(5, 0))),
+    ?assert(beamtalk_file_stream_reader:terminal_device(Rdev(4, 64))),
+    ?assertNot(beamtalk_file_stream_reader:terminal_device(Rdev(1, 3))),
+    ?assertNot(beamtalk_file_stream_reader:terminal_device(Rdev(8, 0))),
+    ?assertNot(beamtalk_file_stream_reader:terminal_device(Rdev(4096 + 136, 0))).
 
 open_of_a_missing_path_answers_the_posix_reason_test() ->
     ?assertEqual(
