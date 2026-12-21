@@ -31,8 +31,8 @@ clean:
 # Full CI check (fmt + lint + build + test)
 ci: fmt lint build test
 
-# Time the ports against the Game's Erlang programs and our Elixir transliterations
+# Time the ports against the Game's Erlang programs;
 # of them; prints the README table. Not part of `ci`. Takes about ten minutes at the
-# default sizes; `just bench smoke` takes a minute. Needs `erl`, `erlc`, `elixir`, `elixirc`.
+# default sizes; `just bench smoke` takes a minute. Needs `erl` and `erlc`.
 bench scale="default" *programs:
     python3 bench/bench.py --scale {{scale}} {{programs}}

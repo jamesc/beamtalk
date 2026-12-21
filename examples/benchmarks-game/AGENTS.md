@@ -1,7 +1,7 @@
 # benchmarks-game — Agent Guide
 
 The Computer Language Benchmarks Game programs in Beamtalk, timed against the
-Game's Erlang programs and Elixir transliterations of them. See `README.md` for the
+Game's Erlang programs. See `README.md` for the
 results.
 
 ## Workspace Structure
@@ -20,7 +20,7 @@ benchmarks-game/
 │   └── baseline.bt          # does nothing; bench.py subtracts its run time
 ├── test/                    # BUnit: every program against the Game's expected output
 ├── bench/bench.py           # the timing script (`just bench`); never run in CI
-└── reference/               # the Game's Erlang programs and Elixir transliterations
+└── reference/               # the Game's Erlang programs
 ```
 
 ## Rules for this package
@@ -32,8 +32,9 @@ benchmarks-game/
   CI runs `beamtalk test` here and nothing else.
 - Gather output pieces in a List and join once with `String fromIolist:`;
   `text := text ++ piece` in a loop is quadratic (see the README's hot spots).
-- `reference/erlang` is copied from the Game and stays unchanged; the Elixir files
-  are transliterations of it. Both are under the Game's license (`reference/LICENSE`).
+- `reference/erlang` is copied from the Game and stays unchanged. It is under the Game's
+  3-clause BSD license (`reference/LICENSE`). The Game's current site has no Elixir
+  programs, so there is no Elixir column.
 - Beamtalk strings and `Binary` are different to `=:=` and as `Dictionary` keys even
   with the same bytes: `part:size:` answers a Binary, so `asStringUnchecked` it
   before using it as a key next to String literals.

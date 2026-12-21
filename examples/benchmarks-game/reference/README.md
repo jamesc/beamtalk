@@ -3,7 +3,7 @@
 What `bench/bench.py` times the Beamtalk ports against. Both sets are under the
 Game's revised BSD license ([`LICENSE`](LICENSE)).
 
-- `erlang/` — the Game's own Erlang programs, copied unchanged from
+`erlang/` holds the Game's own Erlang programs, copied unchanged from
   `https://benchmarksgame-team.pages.debian.net/benchmarksgame/program/<name>-erlang-<n>.html`
   with the page markup removed:
 
@@ -25,7 +25,4 @@ Game's revised BSD license ([`LICENSE`](LICENSE)).
   Most of them spread the work over every core (`rpc:pmap`, a process per row,
   a worker per pattern), which the Beamtalk ports do not.
 
-- `elixir/` — the Game's current site has no Elixir programs, so these are
-  transliterations of the Erlang ones above into idiomatic Elixir, following the
-  same algorithms but single process (none of them spawns). They print what the
-  Game's expected output files contain for the small inputs.
+The Game's current site has no Elixir programs, so there is no Elixir comparison.

@@ -1,6 +1,6 @@
 The programs in erlang/ are copied from The Computer Language Benchmarks Game,
-https://benchmarksgame-team.pages.debian.net/benchmarksgame/ , and the programs
-in elixir/ are transliterations of them. Both are under the Game's license:
+https://benchmarksgame-team.pages.debian.net/benchmarksgame/ , and are under the
+Game's license:
 
 Revised BSD license
 

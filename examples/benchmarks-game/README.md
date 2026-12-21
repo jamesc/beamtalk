@@ -3,7 +3,8 @@
 The ten programs of the [Computer Language Benchmarks
 Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/), written
 idiomatically in Beamtalk (no FFI for the work itself) and timed next to the
-Game's Erlang programs and Elixir versions of them, on the same machine.
+Game's published Erlang programs, on the same VM and machine. (The Game's current
+site has no Elixir programs, so there is no Elixir comparison.)
 
 Each program is a class with `report:`, which answers the program's whole output,
 and `main:`, which prints it:
@@ -28,25 +29,24 @@ program does, and its expected output is built that way.
 
 ## Timings
 
-Machine: Intel Xeon (virtualised), 4 cores, Linux 6.18, OTP 28, Elixir 1.20,
+Machine: Intel Xeon (virtualised), 4 cores, Linux 6.18, OTP 28,
 Beamtalk 0.10.0 (edge). Each time is the wall clock of one OS process with its
 output discarded, minus the wall clock of a program that does nothing, started the
-same way (VM start-up and loading the code: 0.91 s Beamtalk, 0.13 s Erlang,
-0.20 s Elixir), best of two runs. Run it yourself with `just bench` (about ten
+same way (VM start-up and loading the code: 0.91 s Beamtalk, 0.13 s Erlang), best of two runs. Run it yourself with `just bench` (about ten
 minutes) or `just bench smoke` (under a minute).
 
-| Program | Input | Beamtalk | Erlang | Elixir | Beamtalk / Erlang |
-|---|---|---|---|---|---|
-| binary-trees | 20 | 19.05s | 1.28s | 2.19s | 14.8x |
-| fannkuch-redux | 10 | 4.96s | 0.24s | 2.51s | 20.3x |
-| fasta | 1,000,000 | 5.47s | 1.58s | 1.45s | 3.5x |
-| k-nucleotide | 250,000 | 7.33s | 0.58s | 4.08s | 12.6x |
-| mandelbrot | 2,000 | 10.11s | 0.52s | 1.72s | 19.4x |
-| n-body | 1,000,000 | 19.85s | 0.93s | 2.92s | 21.2x |
-| pidigits | 10,000 | 3.00s | 3.65s | 1.97s | 0.8x |
-| regex-redux | 500,000 | 2.64s | 1.18s | 2.44s | 2.2x |
-| reverse-complement | 250,000 | 2.13s | 0.20s | 2.32s | 10.4x |
-| spectral-norm | 2,000 | 13.65s | 5.57s | 5.93s | 2.5x |
+| Program | Input | Beamtalk | Erlang | Beamtalk / Erlang |
+|---|---|---|---|---|
+| binary-trees | 20 | 19.05s | 1.28s | 14.8x |
+| fannkuch-redux | 10 | 4.96s | 0.24s | 20.3x |
+| fasta | 1,000,000 | 5.47s | 1.58s | 3.5x |
+| k-nucleotide | 250,000 | 7.33s | 0.58s | 12.6x |
+| mandelbrot | 2,000 | 10.11s | 0.52s | 19.4x |
+| n-body | 1,000,000 | 19.85s | 0.93s | 21.2x |
+| pidigits | 10,000 | 3.00s | 3.65s | 0.8x |
+| regex-redux | 500,000 | 2.64s | 1.18s | 2.2x |
+| reverse-complement | 250,000 | 2.13s | 0.20s | 10.4x |
+| spectral-norm | 2,000 | 13.65s | 5.57s | 2.5x |
 
 For k-nucleotide, regex-redux and reverse-complement the input is the N of
 `fasta N`, whose output the program reads from stdin.
@@ -64,50 +64,45 @@ Reading the ratios:
 - **The Erlang programs use every core and the Beamtalk ports use one.**
   binary-trees (`rpc:pmap`), fannkuch-redux, k-nucleotide, mandelbrot,
   regex-redux and reverse-complement are parallel in the Game's Erlang version. On
-  this 4-core machine part of their lead is just that. The Elixir versions are
-  single process, like the Beamtalk ports, so the Beamtalk / Elixir comparison is
-  the like-for-like one.
-- **The Game has no Elixir programs any more**, so the Elixir column is
-  transliterations of the Erlang programs (see [`reference/`](reference/README.md)).
-  They are single process and were not tuned.
+  this 4-core machine part of their lead is just that.
 - Ports are written the way a Beamtalk programmer would: immutable `Value`
   bodies in n-body, `Array` vectors in spectral-norm, a `Dictionary` of counts in
   k-nucleotide, and arbitrary-precision `Integer`s in pidigits. Output is built
   as a list of pieces and joined once with `String fromIolist:`, not with `++` in
-  a loop (see hot spot 1).
+  a loop (see hot spot 1, BT-6580).
 
 ## Hot spots
 
 Every program more than 3x slower than Erlang was profiled with `tprof` (call
 time) on a small input; the top finding of each is below. They are
-reported separately and are not fixed here.
+filed as BT-6580, BT-6581 and BT-6582 and are not fixed here.
 
-1. **`++` on a String in a loop is quadratic.** String `++` compiles to
+1. **`++` on a String in a loop is quadratic** (BT-6580). String `++` compiles to
    `iolist_to_binary([A, B])`, which copies the accumulator each time, so a loop
    that appends is O(n²): 80,000 appends of ten bytes take 807 ms, against 6 ms to
    gather them in a list and join once. A first version of reverse-complement that
    read stdin this way spent 74% of its time in `iolist_to_binary/1`: 8.4 s to read
    2.5 MB, and about 14 s overall against 2 s now.
-2. **Class-side self-sends pay a shadow-flag check on every call** (binary-trees,
+2. **Class-side self-sends pay a shadow-flag check on every call** (BT-6582) (binary-trees,
    mandelbrot, spectral-norm). `beamtalk_class_shadow_flags:body_route/2`,
    `direct_call_ok/2` and `shadow_free/2`, `beamtalk_class_dispatch:class_self_direct_ok/4`
    and `persistent_term:get/2` take about 45% of binary-trees (6.4 million
    `self bottomUp:` / `self check:` sends) and about 25% of spectral-norm.
-3. **Sends to values of unknown class are not dispatched directly** (fasta,
+3. **Sends to values of unknown class are not dispatched directly** (BT-6582) (fasta,
    k-nucleotide, fannkuch-redux). `Tuple at:`, `List first` / `rest` / `take:` and
    `Dictionary at:put:` / `at:ifAbsent:` on a block parameter or an `at:` result go
    through `beamtalk_primitive:send`, `module_for_value` and the class's
    `dispatch/3`: roughly a quarter to a third of fasta and of k-nucleotide.
-4. **Value accessors are dynamic sends in n-body.** `o x`, `o mass` inside
+4. **Value accessors are dynamic sends in n-body** (BT-6582). `o x`, `o mass` inside
    `bodies do: [:o | ...]` cost `beamtalk_primitive:send`,
    `beamtalk_class_derived_cache:generation/0`, `persistent_term:get/2` and
    `atomics:get/2` each time: about 25% of the run, on top of the arithmetic.
 5. **`whileTrue:` with `and:` in the condition runs the `and:` block as a closure,
-   and the loop threads its locals through `maps:put/3`** (mandelbrot): 2.2 million
+   and the loop threads its locals through `maps:put/3`** (BT-6581) (mandelbrot): 2.2 million
    closure calls and 575,000 map updates for 90,000 pixels, 70% of the run.
 6. **`String size` is O(n)** (it counts grapheme clusters), so
    `[offset < s size] whileTrue: [...]` is quadratic. That is the documented
-   Unicode behaviour; it cost reverse-complement 88% until `size` was hoisted out
+   Unicode behaviour, not a bug, so hoist `size` out of loops; it cost reverse-complement 88% until `size` was hoisted out
    of the loop. `part:size:` on a String is O(1), which k-nucleotide relies on.
 
 fannkuch-redux (20x) is dominated by `take:` / `drop:` on lists
@@ -116,7 +111,7 @@ program flips with pattern matching on the first twelve list elements and an
 unrolled `flip/2`, which the Beamtalk port has no equivalent of.
 Spectral-norm (2.5x), regex-redux (2.2x; 62% of it is the native `re` module) and
 pidigits (faster than the Game's Erlang program here, and slower than the
-Elixir one; not investigated) are within 3x and were not profiled.
+Beamtalk and Erlang are the same speed; not investigated) are within 3x and were not profiled.
 
 ## Gotchas found while porting
 
@@ -137,4 +132,4 @@ Elixir one; not investigated) are within 3x and were not profiled.
 
 See [`AGENTS.md`](AGENTS.md). In short: `src/` has one class per program plus a
 few helpers, `test/` the BUnit tests, `bench/bench.py` the timing script, and
-`reference/` the Game's Erlang programs with the Elixir transliterations.
+`reference/` the Game's Erlang programs.
