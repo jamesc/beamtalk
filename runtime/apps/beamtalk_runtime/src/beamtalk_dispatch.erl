@@ -97,13 +97,6 @@ never an `{error, _}` result: it propagates unchanged.
 
 -include_lib("kernel/include/logger.hrl").
 
-%% BT-6570: a supervisor or actor reference, which `invoke_resolved/6` routes
-%% by receiver (`is_supervisor_instance/1`, `is_actor_instance/1`).
--define(IS_REFERENCE_RECEIVER(Self),
-    (is_tuple(Self) andalso
-        (element(1, Self) =:= beamtalk_supervisor orelse element(1, Self) =:= beamtalk_object))
-).
-
 %%% ============================================================================
 %%% Types
 %%% ============================================================================
@@ -204,6 +197,13 @@ cached, like `defining_method`; every other outcome walks, so a missing class,
 a missing superclass, a recovery and every error keep their exact path. A hit
 re-checks the owner module's `dispatch/4` export, as `resolve_owner/2` does,
 for an out-of-band purge.
+
+A hit does not look the sending class up, so it does not restart a crashed
+one, as `super_walk/5`'s `ensure_class/1` does. The window is short: the
+class monitor's eager restart publishes (a metadata write) and a restart that
+does not happen flushes the cache (`flush_derived/0`), so the next send walks
+and recovers the class. Until then a hit runs the owner's compiled method,
+which needs no class process.
 """.
 -spec super_target(class_name(), selector()) ->
     {value | owner, class_name(), module()} | walk.
@@ -477,31 +477,43 @@ owner_convention(Module, Selector) ->
 -doc """
 Value-context `super` send.
 
-Walks the superclass chain exactly like `super/5`, but for value/primitive
+Resolves the owner exactly like `super/5`, but for value/primitive
 types whose methods lower to state-less funs
 (`fun(Args, Self) -> Result`). Such a fun has no `State` binding, so the
 generated code cannot thread one. This wrapper supplies an empty state to the
 shared hierarchy walk (state is meaningless for immutable value types) and
 unwraps the `{reply, Value, _State}` result to a plain value, re-raising any
 structured error.
+
+BT-6570: when the memoised verdict (`super_verdict/2`) is `value` and the
+receiver is not one `invoke_resolved/6` routes (`is_routed_receiver/1`), the
+owner's `dispatch/3` is called directly (`value_owner_call/5`), which answers
+and raises what the walk would.
 """.
 -spec super_value(selector(), args(), bt_self(), class_name()) -> term().
 super_value(Selector, Args, Self, CurrentClass) ->
     case super_verdict(CurrentClass, Selector) of
-        {value, Owner, Module} when not ?IS_REFERENCE_RECEIVER(Self) ->
-            value_owner_call(Owner, Module, Selector, Args, Self);
+        {value, Owner, Module} ->
+            case is_routed_receiver(Self) of
+                false -> value_owner_call(Owner, Module, Selector, Args, Self);
+                true -> super_value_walk(Selector, Args, Self, CurrentClass)
+            end;
         _ ->
-            {reply, Result, _State} = super_reply(Selector, Args, Self, #{}, CurrentClass),
-            Result
+            super_value_walk(Selector, Args, Self, CurrentClass)
     end.
+
+-spec super_value_walk(selector(), args(), bt_self(), class_name()) -> term().
+super_value_walk(Selector, Args, Self, CurrentClass) ->
+    {reply, Result, _State} = super_reply(Selector, Args, Self, #{}, CurrentClass),
+    Result.
 
 %% BT-6570: a value-context `super` send whose owner takes no actor `State`
 %% calls the owner's `dispatch/3` directly. It answers and raises exactly what
 %% `super_reply/5` would through `invoke_resolved/6` and the owner's
 %% `dispatch/4`: the owner is not `Object` (`direct_value_owner/3`, so its
-%% `dispatch/4` is the plain adapter) and `super_value/4` sends a supervisor
-%% or actor reference receiver (a `Supervisor subclass:` compiles in value
-%% context) the old way, so none of `invoke_resolved/6`'s display routing is
+%% `dispatch/4` is the plain adapter) and `super_value/4` sends a receiver
+%% `invoke_resolved/6` routes (`is_routed_receiver/1`; a `Supervisor subclass:`
+%% compiles in value context) the old way, so none of that routing is
 %% skipped; an `error` is wrapped as `dispatch/4` wraps it
 %% (with no breadcrumb), and any other exception as `raised/4` treats it (an
 %% NLR or script exit passes through, anything else is wrapped with the
@@ -1078,6 +1090,13 @@ ADR 0094 kind-headed `Supervisor(ClassName, pid)` / `DynamicSupervisor(...)`
 label — matching the REPL's canonical rendering — instead of the compiled
 `Object>>printString`'s bare class name.
 """.
+-spec is_routed_receiver(term()) -> boolean().
+%% BT-6570: the receivers `invoke_resolved/6` routes by receiver (to
+%% `beamtalk_object_ops`): the one test `super_value/4`'s fast path asks, so
+%% the fast path never skips a receiver `invoke_resolved/6` would route.
+is_routed_receiver(Self) ->
+    is_supervisor_instance(Self) orelse is_actor_instance(Self).
+
 -spec is_supervisor_instance(term()) -> boolean().
 is_supervisor_instance({beamtalk_supervisor, _ClassName, _Module, _Pid}) -> true;
 is_supervisor_instance(_) -> false.

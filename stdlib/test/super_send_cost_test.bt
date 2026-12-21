@@ -63,5 +63,5 @@ TestCase subclass: SuperSendCostTest
     supers := (1 to: 5) collect: [:i | s timeSuper: n]
     selfs := (1 to: 5) collect: [:i | s timeSelf: n]
     ratio := supers min / (selfs min max: 1)
-    // ~3.5x today; ~21x before BT-6570. The bound is generous on purpose.
+    // ~3.5x today; ~21x before BT-6570.
     self assert: ratio < 5
