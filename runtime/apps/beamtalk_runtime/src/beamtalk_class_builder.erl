@@ -136,7 +136,9 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
                 {error, _} = ArityErr ->
                     ArityErr;
                 ok ->
-                    warn_shadowed_compiled_class_methods(ClassName, ClassMethodSpecs),
+                    %% Probed before the registration (afterwards the class's module is
+                    %% the new row's), logged only once it succeeded (ADR 0166 decision 12).
+                    Shadowed = shadowed_compiled_class_methods(ClassName, ClassMethodSpecs),
                     SuperclassName = resolve_superclass_name(SuperclassRef),
                     %% The baseline for the check under the lock (BT-5850); a
                     %% change before this lookup is not detected.
@@ -148,6 +150,7 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
                         register_locked(ClassName, ClassInfo, SuperclassPid, BuilderPid, StartedAt)
                     of
                         {ok, ClassPid} ->
+                            warn_shadowed_compiled_class_methods(ClassName, Shadowed),
                             maybe_stop_builder(BuilderPid),
                             {ok, ClassPid};
                         {error, _} = Err ->
@@ -835,53 +838,57 @@ validate_class_method_arities(_ClassName, _Other) ->
     ok.
 
 -doc """
-ADR 0166 decision 12: warn when a `classMethods:` fun is installed under a selector
-that the class's current compiled module already exports.
+ADR 0166 decision 12: the `{Selector, Module}` pairs of `classMethods:` funs installed
+under a selector that the class's current compiled module already exports.
 
 Dynamic sends (`Class sel`, `perform:`) then run the fun, while the class's own
 compiled self-sends keep running the compiled method until the next reload. The fun
 is still installed (no restriction). One `erlang:function_exported/3` per fun, at
 install time only, never per send. A class with no registered module, or whose
-module is not loaded, logs nothing.
+module is not loaded, has none. Read before the registration: afterwards the class's
+module is the new row's (`warn_shadowed_compiled_class_methods/2` logs them).
 """.
--spec warn_shadowed_compiled_class_methods(atom(), term()) -> ok.
-warn_shadowed_compiled_class_methods(ClassName, ClassMethodSpecs) when
+-spec shadowed_compiled_class_methods(atom(), term()) -> [{atom(), module()}].
+shadowed_compiled_class_methods(ClassName, ClassMethodSpecs) when
     is_atom(ClassName), is_map(ClassMethodSpecs)
 ->
     case beamtalk_class_metadata:lookup_module(ClassName) of
         {ok, Module} when is_atom(Module), Module =/= undefined ->
-            lists:foreach(
-                fun
-                    ({Selector, Fun}) when is_atom(Selector), is_function(Fun) ->
-                        {arity, Arity} = erlang:fun_info(Fun, arity),
-                        FunName = beamtalk_class_dispatch:class_method_fun_name(Selector),
-                        case erlang:function_exported(Module, FunName, Arity) of
-                            true ->
-                                ?LOG_WARNING(
-                                    "Runtime class method replaces a compiled selector; "
-                                    "compiled self-sends keep running the compiled method "
-                                    "until the next reload",
-                                    #{
-                                        class => ClassName,
-                                        selector => Selector,
-                                        compiled_module => Module,
-                                        module => ?MODULE,
-                                        domain => [beamtalk, runtime]
-                                    }
-                                );
-                            false ->
-                                ok
-                        end;
-                    (_) ->
-                        ok
-                end,
-                lists:sort(maps:to_list(ClassMethodSpecs))
-            );
+            [
+                {Selector, Module}
+             || {Selector, Fun} <- lists:sort(maps:to_list(ClassMethodSpecs)),
+                is_atom(Selector),
+                is_function(Fun),
+                erlang:function_exported(
+                    Module,
+                    beamtalk_class_dispatch:class_method_fun_name(Selector),
+                    element(2, erlang:fun_info(Fun, arity))
+                )
+            ];
         _ ->
-            ok
+            []
     end;
-warn_shadowed_compiled_class_methods(_ClassName, _Other) ->
-    ok.
+shadowed_compiled_class_methods(_ClassName, _Other) ->
+    [].
+
+-spec warn_shadowed_compiled_class_methods(atom(), [{atom(), module()}]) -> ok.
+warn_shadowed_compiled_class_methods(ClassName, Shadowed) ->
+    lists:foreach(
+        fun({Selector, Module}) ->
+            ?LOG_WARNING(
+                "Runtime class method replaces a compiled selector; "
+                "compiled self-sends keep running the compiled method until the next reload",
+                #{
+                    class => ClassName,
+                    selector => Selector,
+                    compiled_module => Module,
+                    module => ?MODULE,
+                    domain => [beamtalk, runtime]
+                }
+            )
+        end,
+        Shadowed
+    ).
 
 -doc """
 The single class-method arity rule: a fun for `Selector` must have arity

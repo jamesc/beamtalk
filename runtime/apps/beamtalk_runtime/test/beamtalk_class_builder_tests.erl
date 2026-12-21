@@ -1735,7 +1735,7 @@ removal_in_flight_test_() ->
 class_bt6609Shadowed(_ClassSelf) -> compiled.
 
 shadow_warning_test_() ->
-    {foreach, fun setup/0, fun teardown/1, [
+    {foreach, fun shadow_setup/0, fun shadow_cleanup/1, [
         {"a fun over a selector the compiled module exports: one warning, still installed", fun() ->
                 Name = 'BT6609Shadow',
                 Fun = fun(_ClassSelf) -> runtime end,
@@ -1745,18 +1745,47 @@ shadow_warning_test_() ->
                 ?assertMatch(
                     {ok, _},
                     beamtalk_class_metadata:lookup_method_record(Name, class, bt6609Shadowed)
-                ),
-                teardown([Name])
+                )
             end},
         {"a fun under a selector the module does not export: no warning", fun() ->
-            Name = 'BT6609NoShadow',
-            Warned = shadow_warnings(Name, #{bt6609Other => fun(_ClassSelf) -> ok end}),
-            ?assertEqual([], Warned),
-            teardown([Name])
+            Warned = shadow_warnings(
+                'BT6609NoShadow', #{bt6609Other => fun(_ClassSelf) -> ok end}
+            ),
+            ?assertEqual([], Warned)
+        end},
+        {"a registration that fails logs no warning", fun() ->
+            Name = 'BT6609Refused',
+            Refusal = beamtalk_error:new(load_error, Name),
+            persistent_term:put({?MODULE, bt5956_refuse}, Refusal),
+            ?assertEqual(
+                [],
+                shadow_warnings(
+                    Name, #{bt6609Shadowed => fun(_ClassSelf) -> runtime end}, self()
+                )
+            ),
+            %% The refused install changed nothing.
+            ?assertEqual(
+                not_found,
+                beamtalk_class_metadata:lookup_method_record(Name, class, bt6609Shadowed)
+            )
         end}
     ]}.
 
+shadow_setup() ->
+    setup(),
+    beamtalk_workspace_callback:install(?MODULE).
+
+shadow_cleanup(_) ->
+    persistent_term:erase({?MODULE, bt5956_refuse}),
+    persistent_term:erase({?MODULE, bt5850_locked}),
+    persistent_term:erase({?MODULE, bt6558_started_at}),
+    beamtalk_workspace_callback:uninstall(),
+    teardown(['BT6609Shadow', 'BT6609NoShadow', 'BT6609Refused']).
+
 shadow_warnings(Name, ClassMethods) ->
+    shadow_warnings(Name, ClassMethods, undefined).
+
+shadow_warnings(Name, ClassMethods, BuilderPid) ->
     State = #{
         className => Name,
         superclassRef => 'Object',
@@ -1768,8 +1797,15 @@ shadow_warnings(Name, ClassMethods) ->
     {ok, _} = beamtalk_class_builder:register(State),
     Capture = beamtalk_test_log:start_capture(warning),
     try
-        %% ...then the runtime fun install over it.
-        {ok, _} = beamtalk_class_builder:register(State#{classMethods => ClassMethods}),
+        %% ...then the runtime fun install over it (refused when `BuilderPid` is set and
+        %% the stub edit lock refuses).
+        Installing = State#{classMethods => ClassMethods},
+        _ = beamtalk_class_builder:register(
+            case BuilderPid of
+                undefined -> Installing;
+                _ -> Installing#{builderPid => BuilderPid}
+            end
+        ),
         [
             {C, Sel, Mod}
          || #{level := warning, meta := #{class := C, selector := Sel, compiled_module := Mod}} <-
