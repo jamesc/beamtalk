@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6586: a does-not-understand sent to an exception is a RuntimeError,
+// not the receiver's exception class.
+
+TestCase subclass: ExceptionDnuClassTest
+
+  testDnuOnErrorIsRuntimeError =>
+    r := [[Error signal: "x"] on: Error do: [:e | e perform: #foo]] on: RuntimeError do: [:e | "rt"]
+    self assert: r equals: "rt"
+
+  testDnuOnNonExceptionUnchanged =>
+    r := [3 perform: #foo] on: RuntimeError do: [:e | "rt"]
+    self assert: r equals: "rt"
+
+  testUserSubclassStillCaughtByOwnClass =>
+    r := [MyCustomError signal: "x"] on: MyCustomError do: [:e | "own"]
+    self assert: r equals: "own"
