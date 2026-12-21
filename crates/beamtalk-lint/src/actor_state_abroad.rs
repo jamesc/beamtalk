@@ -1804,7 +1804,8 @@ Base subclass: Sub
         assert!(parse_diags.is_empty(), "{parse_diags:?}");
         let mut hierarchy = crate::module_hierarchy_for_test(&module);
         hierarchy.add_from_beam_meta(ClassHierarchy::extract_class_infos(&other));
-        crate::run_lint_passes_with_hierarchy(&module, &hierarchy)
+        let type_map = beamtalk_core::semantic_analysis::infer_types(&module, &hierarchy, None);
+        crate::run_lint_passes_with_hierarchy(&module, &hierarchy, &type_map)
             .into_iter()
             .filter(|d| {
                 d.category

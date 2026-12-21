@@ -681,6 +681,9 @@ impl TypeChecker {
         let target_written_by_block = matches!(target, Expression::Identifier(ident)
             if self.block_written_locals.contains(&ident.name));
 
+        // ADR 0166 §3a: read before the write below clears the target's fact.
+        let bare_generic =
+            self.bare_generic_of_assignment(target, value, type_annotation, hierarchy);
         let alias_facts = if matches!(target, Expression::Identifier(_)) && !target_written_by_block
         {
             self.alias_condition_facts(value, hierarchy, env)
@@ -719,6 +722,10 @@ impl TypeChecker {
                     && !facts.mentions(&key)
                 {
                     env.set_cond_alias(key.clone(), facts);
+                }
+                // ADR 0166 §3a: the write above cleared any bare-generic fact.
+                if let Some(fact) = bare_generic.filter(|f| f.holds_for(&ty)) {
+                    env.mark_bare_generic(key.clone(), fact);
                 }
                 // BT-4257: the write above cleared any raw-Binary fact.
                 if value_is_raw_binary && !target_written_by_block {

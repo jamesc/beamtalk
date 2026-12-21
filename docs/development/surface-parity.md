@@ -772,6 +772,23 @@ operation is surface-specific.
 - Severity `Warning` with category `LongLine`: `[diagnostics]` key `long-line`
   (`"off"` drops it, `"error"` makes it fail), no `@expect` category.
 
+### `untyped-element-send` lint (ADR 0166)
+
+A send to an element of a bare generic collection declaration (`bodies ::
+List`, with no element type) gets one `untyped-element-send` lint per
+declaration, at its annotation, with the count of sends it affects. The type
+checker in `beamtalk-core` records the provenance
+(`TypeMap::bare_generic_element`); `beamtalk-lint`'s `UntypedElementSendPass`
+reads it from the `TypeMap` the shared `lint_pipeline::analyse_file` hands
+to `run_lint_passes_with_hierarchy`. So CLI `lint` and MCP
+`lint`/`diagnostic_summary` report the same findings; `build`/`check`/`test`,
+REPL load and the LSP never see them. No operation is surface-specific.
+
+- Severity `Lint` with category `Lint`: `[diagnostics] lint = "off"` and
+  `@expect lint` cover it as they cover every lint; it has no key or `@expect`
+  category of its own. The opt-out is an explicit `Dynamic` element type
+  (`List(Dynamic)`).
+
 ### `actor-state-abroad` lint (ADR 0137, BT-4011)
 
 A block literal written in an actor's instance method that reads or writes a

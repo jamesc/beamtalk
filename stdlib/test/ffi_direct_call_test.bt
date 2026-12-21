@@ -78,7 +78,7 @@ TestCase subclass: FfiDirectCallTest
     self assert: proxied > 0
 
   proxyFrames: e :: Exception -> Integer =>
-    frames :: List := e details at: #erlang_stacktrace
+    frames :: List(Tuple) := e details at: #erlang_stacktrace
     (frames select: [:f | (f at: 1) =:= #beamtalk_erlang_proxy]) size
 
   digit: x :: Integer => Erlang beamtalk_character is_digit: x
