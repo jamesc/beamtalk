@@ -5,7 +5,7 @@
 # Beamtalk installer script
 #
 # Usage:
-#   curl -fsSL https://jamesc.github.io/beamtalk/install.sh | sh
+#   curl -fsSL https://beamtalk.dev/install.sh | sh
 #   curl ... | sh -s -- --version v0.1.0         # specific version
 #   curl ... | sh -s -- --nightly                # latest nightly build
 #   curl ... | sh -s -- --edge                   # latest main (linux-x86_64, macos-arm64)

@@ -343,10 +343,9 @@ impl CoreErlangGenerator {
             docs.push(self.generate_sealed_method_functions_doc(module)?);
         }
 
-        // Generate class-side method standalone functions
-        if let Some(class) = module.classes.first()
-            && !class.class_methods.is_empty()
-        {
+        // Generate class-side method standalone functions (and the
+        // undefined-function handler, which every class module has)
+        if let Some(class) = module.classes.first() {
             docs.push(self.generate_class_method_functions(class)?);
         }
 
@@ -459,7 +458,8 @@ impl CoreErlangGenerator {
     }
 
     /// Builds the export fragment for class-side method functions
-    /// (`, 'class_<sel>'/N` per primary class method) — the one place every
+    /// (`, 'class_<sel>'/N` per primary class method, then
+    /// `'$handle_undefined_function'/2`, ADR 0166 §6a) — the one place every
     /// module kind builds its class-method exports.
     pub(in crate::core_erlang) fn build_class_method_export_doc(
         module: &Module,
@@ -478,6 +478,16 @@ impl CoreErlangGenerator {
                 ),
             ]);
         }
+        // Every class module, with class methods or none: a reload can remove
+        // the last one while older code still calls it (ADR 0166 §6a).
+        // `generate_class_method_functions` emits the definition.
+        parts.push(docvec![
+            ", ",
+            fname(
+                crate::core_erlang::class_method_codegen::UNDEFINED_FUNCTION_HANDLER,
+                2
+            ),
+        ]);
         Document::Vec(parts)
     }
 

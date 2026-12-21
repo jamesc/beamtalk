@@ -12,6 +12,8 @@ invalidation by every `beamtalk_class_metadata` write.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 setup() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
@@ -149,3 +151,74 @@ generation_moves_on_invalidate_test() ->
     ?assert(is_integer(Gen0)),
     ok = beamtalk_class_derived_cache:invalidate(),
     ?assertNotEqual(Gen0, beamtalk_class_derived_cache:generation()).
+
+%% BT-6608: the memo generation is a `persistent_term` read-then-put, not an
+%% atomic add, so it is advanced under a lock. Concurrent writers must never
+%% leave it at an older value: each advance moves it down by exactly one, and
+%% a reader sampling it throughout never sees it go back up.
+memo_generation_never_moves_back_under_concurrent_writers_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Gen0 = beamtalk_class_derived_cache:generation(),
+    ?assert(Gen0 < 0),
+    Parent = self(),
+    Sampler = spawn_link(fun() -> sample_generation(Parent, Gen0, 0) end),
+    Writers = 8,
+    PerWriter = 50,
+    Pids = [
+        spawn_link(fun() ->
+            [ok = beamtalk_class_derived_cache:invalidate() || _ <- lists:seq(1, PerWriter)],
+            Parent ! {written, self()}
+        end)
+     || _ <- lists:seq(1, Writers)
+    ],
+    [?awaitMessage({written, P}) || P <- Pids],
+    Sampler ! {stop, self()},
+    ?awaitMessage({sampled, Sampler, Outcome, _Samples}),
+    ?assertEqual(ok, Outcome),
+    %% Other processes may invalidate meanwhile; they only move it further.
+    ?assert(beamtalk_class_derived_cache:generation() =< Gen0 - Writers * PerWriter).
+
+sample_generation(Parent, Last, N) ->
+    receive
+        {stop, Parent} -> Parent ! {sampled, self(), ok, N}
+    after 0 ->
+        Gen = beamtalk_class_derived_cache:generation(),
+        case Gen =< Last of
+            true -> sample_generation(Parent, Gen, N + 1);
+            false -> Parent ! {sampled, self(), {moved_back, Last, Gen}, N}
+        end
+    end.
+
+%% BT-6608: the lock is a registered name held by a short-lived process, not
+%% by the writer, so a writer killed in the middle of `invalidate/0` cannot
+%% leave it held and block every later class write.
+killed_writer_does_not_hold_the_memo_generation_lock_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    [
+        begin
+            Pid = spawn(fun() -> beamtalk_class_derived_cache:invalidate() end),
+            exit(Pid, kill)
+        end
+     || _ <- lists:seq(1, 100)
+    ],
+    Gen = beamtalk_class_derived_cache:generation(),
+    ok = beamtalk_class_derived_cache:invalidate(),
+    ?assert(beamtalk_class_derived_cache:generation() < Gen).
+
+%% BT-6608: after a hot upgrade from a version without the memo generation
+%% there is none: nothing is memoised against it, and the next class write
+%% creates it.
+missing_memo_generation_is_created_by_the_next_invalidate_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Gen0 = beamtalk_class_derived_cache:generation(),
+    try
+        persistent_term:erase(?DERIVED_CACHE_GENERATION_KEY),
+        ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
+        ok = beamtalk_class_derived_cache:invalidate(),
+        ?assertEqual(-1, beamtalk_class_derived_cache:generation())
+    after
+        %% Restore it below every value it has had, so no memo tagged during
+        %% the test (or before it) can match.
+        persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Gen0),
+        ok = beamtalk_class_derived_cache:invalidate()
+    end.

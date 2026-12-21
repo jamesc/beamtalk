@@ -376,6 +376,7 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "FoundFlag",
     "FoundItem",
     "From",
+    "FunName",
     "GroupMap",
     "H",
     "HfName",

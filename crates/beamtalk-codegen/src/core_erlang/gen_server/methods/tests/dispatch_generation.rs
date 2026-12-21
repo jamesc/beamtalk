@@ -44,9 +44,16 @@ fn test_generate_class_method_functions_empty_class() {
     let mut generator = CoreErlangGenerator::new("test");
     let class = make_actor_class("Counter");
     let doc = generator.generate_class_method_functions(&class).unwrap();
-    assert_eq!(
-        doc.to_pretty_string(),
-        "",
-        "class with no class methods should produce empty doc"
+    let output = doc.to_pretty_string();
+    // No class methods, but the undefined-function handler every class module
+    // has (ADR 0166 §6a): a reload can remove the last class method.
+    assert!(!output.contains("'class_"), "got: {output}");
+    assert!(
+        output.contains("'$handle_undefined_function'/2 = fun (FunName, Args) ->"),
+        "got: {output}"
+    );
+    assert!(
+        output.contains("call 'beamtalk_class_dispatch':'undefined_class_function'('test', 'Counter', FunName, Args)"),
+        "got: {output}"
     );
 }

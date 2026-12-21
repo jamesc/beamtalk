@@ -298,6 +298,7 @@ write_field_with_complex_key_test() ->
 %% BT-4067: module_info is the predefined function every module exports.
 is_predefined_function_test() ->
     ?assert(beamtalk_reflection:is_predefined_function(module_info)),
+    ?assert(beamtalk_reflection:is_predefined_function('$handle_undefined_function')),
     ?assertNot(beamtalk_reflection:is_predefined_function(dispatch)),
     ?assertNot(beamtalk_reflection:is_predefined_function('module_info:')).
 
