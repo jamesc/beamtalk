@@ -12,15 +12,15 @@ TestCase subclass: Bt6640UserBlockSelectorsTest
 
   testActorEnsure =>
     r := Bt6640Registry spawn
-    self assert: (r ensure: 1) equals: 101
+    self assert: (r ensure: [1]) equals: 101
 
   testActorWhileTrue =>
     r := Bt6640Registry spawn
-    self assert: (r whileTrue: 1) equals: 201
+    self assert: (r whileTrue: [1]) equals: 201
 
   testActorWhileFalse =>
     r := Bt6640Registry spawn
-    self assert: (r whileFalse: 1) equals: 301
+    self assert: (r whileFalse: [1]) equals: 301
 
   testActorValue =>
     r := Bt6640Registry spawn
