@@ -583,7 +583,8 @@ module_to_class(_) ->
 -doc "Dispatch a message to a StackFrame object.".
 -spec dispatch(atom(), list(), map()) -> term().
 dispatch('class', [], _Frame) ->
-    'StackFrame';
+    %% BT-6638: the class object, not the bare atom.
+    beamtalk_primitive:class_of_object_by_name('StackFrame');
 dispatch('method', [], #{function := Function}) ->
     Function;
 dispatch('receiverClass', [], #{class_name := ClassName}) ->
