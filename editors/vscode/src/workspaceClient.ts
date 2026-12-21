@@ -57,6 +57,10 @@ export interface ClassInfo {
  */
 export interface TypeAliasInfo {
   name: string;
+  /** Declared type parameter names (ADR 0164), `[]` for an alias without them. */
+  params?: string[];
+  /** Whether the alias is recursive: in a cycle of its alias reference graph (ADR 0164). */
+  recursive?: boolean;
   expansion?: string;
   doc?: string;
   source_file?: string;
@@ -479,6 +483,8 @@ export class WorkspaceClient {
     const resp = (await this._request({ op: "browse-type-aliases" })) as {
       value?: Array<{
         name: string;
+        params?: string[];
+        recursive?: boolean;
         expansion?: string | null;
         doc?: string | null;
         source_file?: string | null;
@@ -489,6 +495,8 @@ export class WorkspaceClient {
     };
     return (resp.value ?? []).map((a) => ({
       name: a.name,
+      params: a.params,
+      recursive: a.recursive,
       expansion: a.expansion ?? undefined,
       doc: a.doc ?? undefined,
       source_file: a.source_file ?? undefined,

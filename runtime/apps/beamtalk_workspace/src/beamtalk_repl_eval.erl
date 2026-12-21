@@ -311,7 +311,9 @@ maybe_help_for_alias(Expression, State) ->
 -doc """
 Render `:help <Alias>` output (ADR 0108 Phase 8).
 
-`type Name = <expansion>`, then — only when a doc comment is present — a
+`type Name = <expansion>` (with its parameter list, `type Table(K, V) =
+...`, for a parametric alias: ADR 0164), then — only when a doc comment is
+present — a
 blank line and the indented doc text, then a blank line and
 `Declared in: <declared_in>`. `declared_in` is `<<"REPL">>` for a
 session-declared alias (this issue's chosen convention, flagged in the PR
@@ -323,10 +325,8 @@ match `package => 'stdlib'`'s existing convention elsewhere (e.g.
 `format_stdlib_class_entry`) rather than a full `source_file` path.
 """.
 -spec format_alias_help(binary(), beamtalk_repl_state:alias_entry()) -> binary().
-format_alias_help(Name, #{
-    expansion := Expansion, doc_comment := DocComment, declared_in := DeclaredIn
-}) ->
-    Header = <<"type ", Name/binary, " = ", Expansion/binary>>,
+format_alias_help(Name, #{doc_comment := DocComment, declared_in := DeclaredIn} = Entry) ->
+    Header = beamtalk_repl_state:alias_declaration(Name, Entry),
     CommentBlock =
         case DocComment of
             undefined -> <<>>;

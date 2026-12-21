@@ -66,6 +66,11 @@ pub struct AliasMetadata {
     /// ...`), empty for an alias without them. Written to the `.app` row only
     /// when non-empty, so a reader that predates it sees no change.
     pub params: Vec<String>,
+    /// Whether the alias is recursive: in a cycle of its package's alias
+    /// reference graph, a self-reference included (ADR 0164 §2). Written to
+    /// the `.app` row only when true, so a reader that predates it sees no
+    /// change.
+    pub recursive: bool,
     /// The alias's right-hand-side, rendered to Beamtalk display form (e.g.
     /// `"#temporary | #transient | #permanent"`) via
     /// `beamtalk_core::unparse::unparse_type_annotation_display`.
@@ -302,9 +307,14 @@ pub(crate) fn format_type_aliases_entry(alias_metadata: &[AliasMetadata]) -> Str
                         .join(", ")
                 )
             };
+            let recursive = if a.recursive {
+                ", recursive => true"
+            } else {
+                ""
+            };
             format!(
                 "#{{name => '{name}', expansion => \"{expansion}\", doc => {doc}, \
-                 source_file => \"{source_file}\", internal => {internal}{params}}}",
+                 source_file => \"{source_file}\", internal => {internal}{params}{recursive}}}",
                 name = a.name,
                 expansion = escape_erlang_string(&a.expansion),
                 doc = doc,
@@ -827,6 +837,7 @@ mod tests {
             doc: None,
             source_file: "src/table.bt".to_string(),
             internal: false,
+            recursive: false,
         };
         let result = format_type_aliases_entry(&[alias("Table", &["K", "V"]), alias("Plain", &[])]);
         assert!(
@@ -843,6 +854,33 @@ mod tests {
     }
 
     #[test]
+    fn test_format_type_aliases_entry_marks_recursive_aliases() {
+        // ADR 0164: a recursive alias's row says so; any other row keeps
+        // its exact shape.
+        let alias = |name: &str, recursive: bool| AliasMetadata {
+            name: name.to_string(),
+            params: vec![],
+            recursive,
+            expansion: "Integer | List(Json)".to_string(),
+            doc: None,
+            source_file: "src/json.bt".to_string(),
+            internal: false,
+        };
+        let result = format_type_aliases_entry(&[alias("Json", true), alias("Plain", false)]);
+        assert!(
+            result.contains("internal => false, recursive => true}"),
+            "{result}"
+        );
+        assert!(
+            result.contains(
+                "#{name => 'Plain', expansion => \"Integer | List(Json)\", doc => undefined, \
+                 source_file => \"src/json.bt\", internal => false}"
+            ),
+            "{result}"
+        );
+    }
+
+    #[test]
     fn test_format_type_aliases_entry_with_doc() {
         let aliases = vec![AliasMetadata {
             name: "RestartStrategy".to_string(),
@@ -851,6 +889,7 @@ mod tests {
             doc: Some("Restart strategy for a supervised child.".to_string()),
             source_file: "src/restart_strategy.bt".to_string(),
             internal: false,
+            recursive: false,
         }];
         let result = format_type_aliases_entry(&aliases);
         assert!(
@@ -889,6 +928,7 @@ mod tests {
             doc: None,
             source_file: "src/public_tag.bt".to_string(),
             internal: false,
+            recursive: false,
         }];
         let result = format_type_aliases_entry(&aliases);
         assert!(
@@ -906,6 +946,7 @@ mod tests {
             doc: None,
             source_file: "src/timeout.bt".to_string(),
             internal: true,
+            recursive: false,
         }];
         let result = format_type_aliases_entry(&aliases);
         assert!(result.contains("doc => undefined"), "Got: {result}");
@@ -922,6 +963,7 @@ mod tests {
                 doc: None,
                 source_file: "src/z.bt".to_string(),
                 internal: false,
+                recursive: false,
             },
             AliasMetadata {
                 name: "Alpha".to_string(),
@@ -930,6 +972,7 @@ mod tests {
                 doc: None,
                 source_file: "src/a.bt".to_string(),
                 internal: false,
+                recursive: false,
             },
         ];
         let result = format_type_aliases_entry(&aliases);
@@ -949,6 +992,7 @@ mod tests {
             doc: None,
             source_file: "src/json.bt".to_string(),
             internal: false,
+            recursive: false,
         }];
         let result = format_app_file(&manifest, &[], &[], None, &[], &[], &[], &aliases, None);
         assert!(
