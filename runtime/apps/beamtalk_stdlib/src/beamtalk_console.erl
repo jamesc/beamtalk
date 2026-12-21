@@ -201,14 +201,18 @@ Read everything left on stdin as one String.
 
 Returns `""` when stdin is already at end of input (including a closed/absent
 stdin). Reads through the standard io server in large chunks
-(`io:get_chars/3`), never by taking over file descriptor 0, so a later
+(`io:get_chars/3`) with the device switched to binary mode for the read and
+restored afterwards, never by taking over file descriptor 0, so a later
 `readLine` and an attached REPL still work. Same error contract as `readLine`:
 a stdin that closes mid-read ends the read, a genuine read failure raises
 `#beamtalk_error{kind = io_error}`.
 """.
 -spec readAll() -> beamtalk_string:t().
 readAll() ->
-    read_all([]).
+    %% `standard_io` is in list mode in a Beamtalk process, where each 1 MB
+    %% chunk would come back as a million-element character list; binary mode
+    %% answers UTF-8 binaries, about 2x faster again (BT-6630).
+    with_device_option(standard_io, binary, true, false, fun() -> read_all([]) end).
 
 %%% ============================================================================
 %%% Internal helpers
@@ -350,37 +354,43 @@ previous encoding even if `Fun` raises. If the device refuses the switch
 """.
 -spec with_latin1_device(atom(), fun(() -> T)) -> T when T :: term().
 with_latin1_device(Device, Fun) ->
-    Previous = device_encoding(Device),
-    Switched = Previous =/= latin1 andalso set_encoding(Device, latin1) =:= ok,
+    with_device_option(Device, encoding, latin1, unicode, Fun).
+
+-doc """
+Run `Fun` with the io option `Key` of `Device` set to `Wanted`, then restore
+the previous value even if `Fun` raises. `Default` is the value assumed when
+the device does not report `Key`. If the device refuses the switch (or is
+gone) `Fun` runs as is, so `Fun` must cope with the unswitched device. A
+caller killed during `Fun` leaves the option switched.
+""".
+-spec with_device_option(atom(), atom(), term(), term(), fun(() -> T)) -> T when T :: term().
+with_device_option(Device, Key, Wanted, Default, Fun) ->
+    Previous = device_option(Device, Key, Default),
+    Switched = Previous =/= Wanted andalso set_option(Device, Key, Wanted) =:= ok,
     try
         Fun()
     after
         case Switched of
             true ->
-                _ = set_encoding(Device, Previous),
+                _ = set_option(Device, Key, Previous),
                 ok;
             false ->
                 ok
         end
     end.
 
--spec device_encoding(atom()) -> latin1 | unicode.
-device_encoding(Device) ->
+-spec device_option(atom(), atom(), term()) -> term().
+device_option(Device, Key, Default) ->
     try io:getopts(Device) of
-        Opts when is_list(Opts) ->
-            case proplists:get_value(encoding, Opts, unicode) of
-                latin1 -> latin1;
-                _ -> unicode
-            end;
-        _ ->
-            unicode
+        Opts when is_list(Opts) -> proplists:get_value(Key, Opts, Default);
+        _ -> Default
     catch
-        _:_ -> unicode
+        _:_ -> Default
     end.
 
--spec set_encoding(atom(), latin1 | unicode) -> ok | {error, term()}.
-set_encoding(Device, Encoding) ->
-    try io:setopts(Device, [{encoding, Encoding}]) of
+-spec set_option(atom(), atom(), term()) -> ok | {error, term()}.
+set_option(Device, Key, Value) ->
+    try io:setopts(Device, [{Key, Value}]) of
         ok -> ok;
         Other -> {error, Other}
     catch

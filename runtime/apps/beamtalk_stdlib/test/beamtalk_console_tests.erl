@@ -181,15 +181,18 @@ read_line_exit_from_io_server_returns_nil_test() ->
 %%% ============================================================================
 
 %% A mock io server whose reads answer Replies in order, then `eof` for ever.
-%% Each read request is reported to the test process as `{mock_read, Req}`.
+%% Each read request is reported to the test process as `{mock_read, Req}`,
+%% each option change as `{mock_setopts, Opts}`. `getopts` reports a list-mode
+%% device, as `standard_io` is in a Beamtalk process.
 mock_gl_seq(Owner, Replies) ->
     receive
         {io_request, From, ReplyAs, Req} ->
             {Reply, Rest} =
                 case Req of
                     getopts ->
-                        {[{encoding, unicode}], Replies};
-                    {setopts, _} ->
+                        {[{binary, false}, {encoding, unicode}], Replies};
+                    {setopts, Opts} ->
+                        Owner ! {mock_setopts, Opts},
                         {ok, Replies};
                     _ ->
                         Owner ! {mock_read, Req},
@@ -205,8 +208,9 @@ mock_gl_seq(Owner, Replies) ->
 with_mock_gl_seq(Replies, Fun) ->
     OldGL = group_leader(),
     Self = self(),
-    %% Reads reported by an earlier test in this process are not this test's.
+    %% Requests reported by an earlier test in this process are not this test's.
     _ = drain_reads(),
+    _ = drain_setopts(),
     MockGL = spawn(fun() -> mock_gl_seq(Self, Replies) end),
     group_leader(MockGL, self()),
     try
@@ -221,6 +225,24 @@ drain_reads() ->
         {mock_read, Req} -> [Req | drain_reads()]
     after 0 -> []
     end.
+
+drain_setopts() ->
+    receive
+        {mock_setopts, Opts} -> [Opts | drain_setopts()]
+    after 0 -> []
+    end.
+
+read_all_reads_in_binary_mode_and_restores_list_mode_test() ->
+    with_mock_gl_seq([<<"abc">>], fun() ->
+        ?assertEqual(str(<<"abc">>), beamtalk_console:readAll()),
+        ?assertEqual([[{binary, true}], [{binary, false}]], drain_setopts())
+    end).
+
+read_all_restores_list_mode_after_a_raise_test() ->
+    with_mock_gl_seq([<<"partial">>, {error, enotsup}], fun() ->
+        ?assertBtError(io_error, beamtalk_console:readAll()),
+        ?assertEqual([[{binary, true}], [{binary, false}]], drain_setopts())
+    end).
 
 read_all_at_eof_answers_empty_string_test() ->
     with_mock_gl_seq([], fun() ->
