@@ -17,8 +17,9 @@
 
 use crate::ast::{Expression, MessageSelector};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::assignability::{
-    Judge, Mode, assignable, classify_union_arg_assignable, erase_union_type_args,
+    Mode, assignable, classify_union_arg_assignable, erase_union_type_args,
 };
 use crate::semantic_analysis::type_checker::validation::UnionArgCompat;
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
@@ -390,7 +391,7 @@ impl TypeChecker {
                     let (compat, incompatible) = match classify_union_arg_assignable(
                         members,
                         &erase_union_type_args(&param.type_),
-                        &Judge::new(hierarchy, None),
+                        &TypeCx::new(hierarchy, None),
                     ) {
                         UnionArgCompat::AllCompatible | UnionArgCompat::Unclassifiable => {
                             continue;

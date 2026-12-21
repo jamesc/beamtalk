@@ -601,7 +601,7 @@ fn test_narrowing_union_with_nil_check() {
     // `type_resolver` — so the union-narrowing path is also
     // exercised end-to-end by the `ifNil:`/`ifTrue:ifFalse:` tests elsewhere.)
     let union = InferredType::simple_union(&["String", "UndefinedObject"]);
-    let narrowed = TypeChecker::non_nil_type(&union);
+    let narrowed = TypeChecker::non_nil_type(&union, &TypeCx::structural());
     assert_eq!(
         narrowed,
         InferredType::known("String"),
@@ -613,7 +613,7 @@ fn test_narrowing_union_with_nil_check() {
 fn test_narrowing_union_multi_member() {
     // String | Integer | UndefinedObject → String | Integer after non_nil
     let union = InferredType::simple_union(&["String", "Integer", "UndefinedObject"]);
-    let narrowed = TypeChecker::non_nil_type(&union);
+    let narrowed = TypeChecker::non_nil_type(&union, &TypeCx::structural());
     match narrowed {
         InferredType::Union { members, .. } => {
             assert_eq!(members.len(), 2);
@@ -658,7 +658,7 @@ fn test_union_with_generic_members() {
     );
 
     // non_nil_type should preserve generic args
-    let narrowed = TypeChecker::non_nil_type(&union);
+    let narrowed = TypeChecker::non_nil_type(&union, &TypeCx::structural());
     assert_eq!(
         narrowed, result_ty,
         "Narrowing away nil should preserve the full generic Result type"

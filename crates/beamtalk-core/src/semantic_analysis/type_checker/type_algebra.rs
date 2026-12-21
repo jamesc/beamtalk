@@ -13,6 +13,7 @@ use ecow::{EcoString, eco_format};
 
 use super::class_order::{Instance, class_is_below};
 use super::types::{DynamicReason, InferredType, TypeProvenance};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 impl InferredType {
     /// Builds a union type, simplifying when possible.
@@ -63,7 +64,11 @@ impl InferredType {
                 // like any other opaque member: kept as-is and deduplicated by
                 // structural equality, with no absorption/flattening law of its
                 // own (unlike `Negation`, which `union_of` actively simplifies).
-                | Self::Intersection { provenance, .. } => {
+                | Self::Intersection { provenance, .. }
+                // ADR 0164 §4: an alias reference is one member, never
+                // unfolded; two dedup only when equal (same declaration and
+                // arguments).
+                | Self::AliasRef { provenance, .. } => {
                     if matches!(best_provenance, TypeProvenance::Inferred(_))
                         && Self::provenance_wins_union_default(provenance)
                     {
@@ -372,7 +377,7 @@ impl InferredType {
             for e in &neg_excludeds[1..] {
                 // Structural singleton merge only — no hierarchy or protocol
                 // registry needed (and neither is threaded through `union_of`).
-                merged = Self::intersect(&merged, e, provenance.clone(), None, None);
+                merged = Self::intersect(&merged, e, provenance.clone(), &TypeCx::structural());
             }
             // Add back any excluded singleton that also appears bare (absorption).
             let remaining: Vec<Self> = if matches!(merged, Self::Never) {
@@ -495,9 +500,10 @@ impl InferredType {
         a: &Self,
         b: &Self,
         provenance: TypeProvenance,
-        hierarchy: Option<&ClassHierarchy>,
-        protocol_registry: Option<&ProtocolRegistry>,
+        cx: &TypeCx<'_>,
     ) -> Self {
+        let hierarchy = cx.nominal();
+        let protocol_registry = cx.protocols();
         match (a, b) {
             // Dynamic FIRST (before identity/Object): `intersect(Dynamic, P) = P`
             // refines the unknown, so `intersect(Dynamic, Object) = Object`.
@@ -505,6 +511,11 @@ impl InferredType {
             (_, Self::Dynamic(_)) => a.clone(),
             // Never annihilates.
             (Self::Never, _) | (_, Self::Never) => Self::Never,
+            // ADR 0164 §4: a recursive alias reference is head-normalised
+            // before the arms run once unfolding exists (phase 4b). Until
+            // then it refines like the unknown it is: the other operand.
+            (Self::AliasRef { .. }, _) => b.clone(),
+            (_, Self::AliasRef { .. }) => a.clone(),
             // Object (top) is the identity: `T ∩ Object = T`.
             (_, other) if Self::is_object(other) => a.clone(),
             (other, _) if Self::is_object(other) => b.clone(),
@@ -513,24 +524,22 @@ impl InferredType {
             // default (the `(Known, Negation)` case fires in Phase 2's `\`
             // syntax; missing it silently loses narrowing).
             (Self::Negation { base, excluded, .. }, _) => Self::difference(
-                &Self::intersect(base, b, provenance.clone(), hierarchy, protocol_registry),
+                &Self::intersect(base, b, provenance.clone(), cx),
                 excluded,
                 provenance,
-                hierarchy,
+                cx,
             ),
             (_, Self::Negation { base, excluded, .. }) => Self::difference(
-                &Self::intersect(a, base, provenance.clone(), hierarchy, protocol_registry),
+                &Self::intersect(a, base, provenance.clone(), cx),
                 excluded,
                 provenance,
-                hierarchy,
+                cx,
             ),
             // LHS-union distribution.
             (Self::Union { members, .. }, _) => {
                 let parts: Vec<Self> = members
                     .iter()
-                    .map(|m| {
-                        Self::intersect(m, b, provenance.clone(), hierarchy, protocol_registry)
-                    })
+                    .map(|m| Self::intersect(m, b, provenance.clone(), cx))
                     .collect();
                 Self::union_of(&parts)
             }
@@ -538,9 +547,7 @@ impl InferredType {
             (_, Self::Union { members, .. }) => {
                 let parts: Vec<Self> = members
                     .iter()
-                    .map(|m| {
-                        Self::intersect(a, m, provenance.clone(), hierarchy, protocol_registry)
-                    })
+                    .map(|m| Self::intersect(a, m, provenance.clone(), cx))
                     .collect();
                 Self::union_of(&parts)
             }
@@ -562,8 +569,7 @@ impl InferredType {
                 // reducing to `Never` (`Integer ∩ String = Never`), violating
                 // the stored-intersection invariant.
                 for m in members {
-                    let pair =
-                        Self::intersect(m, b, provenance.clone(), hierarchy, protocol_registry);
+                    let pair = Self::intersect(m, b, provenance.clone(), cx);
                     if matches!(pair, Self::Never) {
                         return Self::Never;
                     }
@@ -574,8 +580,7 @@ impl InferredType {
             }
             (_, Self::Intersection { members, .. }) => {
                 for m in members {
-                    let pair =
-                        Self::intersect(a, m, provenance.clone(), hierarchy, protocol_registry);
+                    let pair = Self::intersect(a, m, provenance.clone(), cx);
                     if matches!(pair, Self::Never) {
                         return Self::Never;
                     }
@@ -772,8 +777,9 @@ impl InferredType {
         a: &Self,
         b: &Self,
         provenance: TypeProvenance,
-        hierarchy: Option<&ClassHierarchy>,
+        cx: &TypeCx<'_>,
     ) -> Self {
+        let hierarchy = cx.nominal();
         match (a, b) {
             // `T \ Dynamic = T` and `T \ Never = T` (subtracting these removes
             // nothing), plus `Dynamic \ P = Dynamic` — here `a` *is* `Dynamic`,
@@ -784,13 +790,13 @@ impl InferredType {
             (Self::Never, _) => Self::Never,
             // RHS-union fold: subtract each removed member in turn.
             (_, Self::Union { members, .. }) => members.iter().fold(a.clone(), |acc, m| {
-                Self::difference(&acc, m, provenance.clone(), hierarchy)
+                Self::difference(&acc, m, provenance.clone(), cx)
             }),
             // LHS-union distribution: `(A | B) \ P = (A \ P) | (B \ P)`.
             (Self::Union { members, .. }, _) => {
                 let parts: Vec<Self> = members
                     .iter()
-                    .map(|m| Self::difference(m, b, provenance.clone(), hierarchy))
+                    .map(|m| Self::difference(m, b, provenance.clone(), cx))
                     .collect();
                 Self::union_of(&parts)
             }
@@ -846,7 +852,10 @@ impl InferredType {
             }
             // Nothing structurally removable — no-op (no hierarchy supplied,
             // or hierarchy-unrelated nominal classes; `Meta`/`Dynamic` are
-            // opaque to `Negation`).
+            // opaque to `Negation`). A recursive alias reference on either
+            // side lands here too (ADR 0164 §4): until phase 4b
+            // head-normalises it before these arms, nothing is removed from
+            // it and nothing it names is removed, the conservative answer.
             _ => a.clone(),
         }
     }

@@ -9,6 +9,7 @@
 
 use super::common::*;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// Type and DNU diagnostics only (the ones this feature produces).
 fn checker_diagnostics(source: &str) -> Vec<Diagnostic> {
@@ -492,8 +493,7 @@ fn intersection_of_protocol_metatypes_is_not_never() {
         &InferredType::protocol_meta("Labelled"),
         &InferredType::protocol_meta("Counted"),
         TypeProvenance::Inferred(span()),
-        None,
-        None,
+        &TypeCx::structural(),
     );
     assert!(
         matches!(resolved, InferredType::Intersection { ref members, .. } if members.len() == 2),

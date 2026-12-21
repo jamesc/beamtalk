@@ -12,6 +12,7 @@
 use crate::ast::{Expression, TypeAnnotation};
 use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::semantic_analysis::type_checker::assignability::{Mode, assignable};
 use crate::semantic_analysis::type_checker::binary_string_compare;
 use crate::semantic_analysis::type_checker::diagnostic_facts::{
@@ -211,7 +212,8 @@ impl TypeChecker {
                 .unwrap_or_else(|| inferred_ty.display_name()),
         };
         // ADR 0147: when a map shape is involved, say which key is at fault.
-        let shape_mismatch = Self::shape_mismatch_of(inferred_ty, declared, hierarchy);
+        let shape_mismatch =
+            Self::shape_mismatch_of(inferred_ty, declared, &TypeCx::new(hierarchy, None));
         Some(AssignmentTypeMismatch {
             shape_mismatch,
             declared_display: declared
@@ -343,16 +345,16 @@ impl TypeChecker {
     fn shape_mismatch_of(
         inferred_ty: &InferredType,
         declared: &InferredType,
-        hierarchy: &ClassHierarchy,
+        cx: &TypeCx<'_>,
     ) -> Option<ShapeMismatch> {
-        if !(inferred_ty.contains_shape() || declared.contains_shape()) {
+        if !(inferred_ty.contains_shape(cx) || declared.contains_shape(cx)) {
             return None;
         }
         Self::union_members(inferred_ty)
             .iter()
-            .filter(|member| !Self::shape_member_ok(member, declared, hierarchy))
+            .filter(|member| !Self::shape_member_ok(member, declared, cx))
             .find_map(|member| {
-                Self::shape_assignable(member, declared, hierarchy)
+                Self::shape_assignable(member, declared, cx)
                     .err()
                     .filter(|m| !matches!(m, ShapeMismatch::Incompatible))
             })
@@ -363,16 +365,12 @@ impl TypeChecker {
     /// member that is not itself a shape may also be the narrowing cast, i.e.
     /// some member of `declared` accepts it the other way (so a nullable
     /// `#{...} | Nil` annotation still casts a typed `Dictionary`).
-    fn shape_member_ok(
-        member: &InferredType,
-        declared: &InferredType,
-        hierarchy: &ClassHierarchy,
-    ) -> bool {
-        Self::shape_assignable(member, declared, hierarchy).is_ok()
-            || (!member.contains_shape()
+    fn shape_member_ok(member: &InferredType, declared: &InferredType, cx: &TypeCx<'_>) -> bool {
+        Self::shape_assignable(member, declared, cx).is_ok()
+            || (!member.contains_shape(cx)
                 && Self::union_members(declared)
                     .iter()
-                    .any(|d| Self::shape_assignable(d, member, hierarchy).is_ok()))
+                    .any(|d| Self::shape_assignable(d, member, cx).is_ok()))
     }
 
     /// The instance-type arm of [`Self::detect_assignment_type_mismatch`]
@@ -395,10 +393,11 @@ impl TypeChecker {
         // not silently narrowed); any other member (a typed `Dictionary`,
         // `Object`) may also go the other way, because an annotated local is
         // the narrowing cast (ADR 0147 § `Dictionary` to shape).
-        if inferred_ty.contains_shape() || declared.contains_shape() {
+        let cx = TypeCx::new(hierarchy, None);
+        if inferred_ty.contains_shape(&cx) || declared.contains_shape(&cx) {
             return Self::union_members(inferred_ty)
                 .iter()
-                .all(|member| Self::shape_member_ok(member, declared, hierarchy));
+                .all(|member| Self::shape_member_ok(member, declared, &cx));
         }
         let inferred_members = Self::union_members(inferred_ty);
         let declared_members = Self::union_members(declared);

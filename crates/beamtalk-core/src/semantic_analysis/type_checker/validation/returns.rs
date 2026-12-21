@@ -14,6 +14,7 @@ use super::super::assignability::{Mode, assignable};
 use super::super::diagnostic_facts::ClassObjectType;
 use super::super::type_resolver;
 use super::super::{DynamicReason, InferredType, TypeChecker};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// Where a checked return value comes from: the method's tail expression
 /// (anchored on the method, "body returns") or an early `^` (BT-5292:
@@ -150,12 +151,14 @@ impl TypeChecker {
             return;
         }
 
+        let aliases = self.alias_registry.clone();
+        let cx = TypeCx::new(hierarchy, None).with_aliases(aliases.as_deref());
         // ADR 0147: a shape in the body or the declared return type is judged
         // structurally. A `Dynamic` body keeps its dedicated hint path.
         if !matches!(body_type, InferredType::Dynamic(_))
-            && (expected.contains_shape() || body_type.contains_shape())
+            && (expected.contains_shape(&cx) || body_type.contains_shape(&cx))
         {
-            if let Err(mismatch) = Self::shape_assignable(body_type, &expected, hierarchy) {
+            if let Err(mismatch) = Self::shape_assignable(body_type, &expected, &cx) {
                 let show = |t: &InferredType| {
                     t.display_for_diagnostic()
                         .unwrap_or_else(|| EcoString::from("Dynamic"))
@@ -210,6 +213,9 @@ impl TypeChecker {
                 | InferredType::Intersection { .. }
                 // A shape body is judged before this match (ADR 0147).
                 | InferredType::Shape { .. }
+                // A recursive alias reference is compared once it can be
+                // unfolded (ADR 0164 phase 4b); until then it bails silently.
+                | InferredType::AliasRef { .. }
                 | InferredType::Singleton { .. }
                 | InferredType::Known { .. } => {}
             }
@@ -334,7 +340,10 @@ impl TypeChecker {
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
             // A shape is judged before this match (ADR 0147).
-            | InferredType::Shape { .. } => {}
+            | InferredType::Shape { .. }
+            // A recursive alias reference is compared once it can be
+            // unfolded (ADR 0164 phase 4b); until then it is skipped.
+            | InferredType::AliasRef { .. } => {}
         }
     }
 
@@ -463,7 +472,10 @@ impl TypeChecker {
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
             // A shape is judged by `shape_assignable` (ADR 0147).
-            | InferredType::Shape { .. } => true,
+            | InferredType::Shape { .. }
+            // A recursive alias reference: no reliable comparison before it
+            // can be unfolded (ADR 0164 phase 4b), so compatible.
+            | InferredType::AliasRef { .. } => true,
         }
     }
 

@@ -23,6 +23,7 @@ use ecow::{EcoString, eco_format};
 
 use super::well_known::WellKnownClass;
 use super::{InferredType, TypeChecker, narrowing};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 impl TypeChecker {
     /// ADR 0102 §2 group 2: emits the "comparison can never be
@@ -195,7 +196,7 @@ impl TypeChecker {
         !matches!(
             // No protocol registry needed — a bare singleton is never a
             // protocol name.
-            InferredType::intersect(ty, &matched, provenance, Some(hierarchy), None),
+            InferredType::intersect(ty, &matched, provenance, &TypeCx::new(hierarchy, None)),
             InferredType::Never
         )
     }
@@ -711,7 +712,7 @@ impl TypeChecker {
                 &payload,
                 &covered_ty,
                 super::TypeProvenance::Inferred(Span::default()),
-                Some(hierarchy),
+                &TypeCx::new(hierarchy, None),
             );
             matches!(residual, InferredType::Never)
         })
@@ -845,7 +846,8 @@ impl TypeChecker {
         // Singleton scrutinees only (guaranteed by `is_closed_singleton_union`
         // callers) — singletons are never hierarchy entries, so no hierarchy
         // is needed here.
-        let residual = InferredType::difference(scrutinee_ty, &covered_ty, provenance, None);
+        let residual =
+            InferredType::difference(scrutinee_ty, &covered_ty, provenance, &TypeCx::structural());
 
         // `Never` residual ⇒ every member is covered ⇒ exhaustive.
         if matches!(residual, InferredType::Never) {
@@ -910,8 +912,12 @@ impl TypeChecker {
         // pass `hierarchy` so `difference` can reason about subclass
         // relationships: a `b :: Binary` arm covers a `String` member
         // (BT-4228, `String <: Binary`).
-        let residual =
-            InferredType::difference(scrutinee_ty, &covered_ty, provenance, Some(hierarchy));
+        let residual = InferredType::difference(
+            scrutinee_ty,
+            &covered_ty,
+            provenance,
+            &TypeCx::new(hierarchy, None),
+        );
 
         // `Never` residual ⇒ every member is covered ⇒ exhaustive.
         if matches!(residual, InferredType::Never) {

@@ -31,6 +31,7 @@ use crate::source_analysis::Span;
 use super::is_generic_type_param;
 use super::well_known::WellKnownClass;
 use super::{DynamicReason, InferredType, ShapeFieldType, TypeProvenance, TypeStringContext};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// Substitution map from a generic type parameter name to its concrete
 /// [`InferredType`].
@@ -337,6 +338,12 @@ impl AliasDeps {
 }
 
 impl<'a> ResolutionContext<'a> {
+    /// The alias table this context resolves through, for a judgement that
+    /// must unfold what it resolved (ADR 0164 §4).
+    pub(in crate::semantic_analysis) fn alias_registry(&self) -> Option<&'a AliasRegistry> {
+        self.alias_registry
+    }
+
     /// Constructs a context over a registry, a hierarchy and the dependency
     /// set to record into. Inside the checker, reach this through
     /// `TypeChecker::resolution_context`; a pass outside the checker builds
@@ -769,7 +776,7 @@ impl Resolver<'_> {
                     &base_ty,
                     &excluded_ty,
                     declared_type_provenance(self.ctx),
-                    None,
+                    &TypeCx::structural().with_aliases(self.alias_registry),
                 )
             }
             DeclaredType::Intersection { left, right } => {
@@ -784,8 +791,7 @@ impl Resolver<'_> {
                     &left_ty,
                     &right_ty,
                     declared_type_provenance(self.ctx),
-                    None,
-                    self.protocol_registry,
+                    &TypeCx::of(None, self.protocol_registry).with_aliases(self.alias_registry),
                 )
             }
             DeclaredType::ClassOf(class_name)

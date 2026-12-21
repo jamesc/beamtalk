@@ -290,6 +290,7 @@ fn leaks(ty: &InferredType, name: &str) -> bool {
         }
         InferredType::Negation { base, excluded, .. } => leaks(base, name) || leaks(excluded, name),
         InferredType::Shape { fields, .. } => fields.iter().any(|f| leaks(&f.value, name)),
+        InferredType::AliasRef { args, .. } => any(args),
         InferredType::Singleton { .. }
         | InferredType::ProtocolMeta { .. }
         | InferredType::Dynamic(_)
@@ -386,6 +387,27 @@ fn internal_parametric_alias_with_arguments_is_expanded_for_export() {
             .to_string(),
         "Plain(Integer)"
     );
+}
+
+#[test]
+fn an_argument_repeating_a_union_member_is_not_exported_twice() {
+    // `Opt(Nil)` of `Opt(T) = T | Nil` is `Nil`, not `Nil | Nil`; a union
+    // argument is flattened into the body's union.
+    use crate::semantic_analysis::alias_expansion::InternalAliasExpander;
+    use crate::semantic_analysis::class_hierarchy::DeclaredType;
+    let module = parse_module("internal type Opt(T) = T | Nil\n");
+    let expander =
+        InternalAliasExpander::from_alias_infos(&AliasRegistry::extract_alias_infos(&module));
+    let expand = |text: &str| expander.expand(&DeclaredType::parse(text)).to_string();
+    assert_eq!(expand("Opt(Nil)"), "Nil");
+    assert_eq!(expand("Opt(Integer | Nil)"), "Integer | Nil");
+    assert_eq!(expand("List(Opt(Nil))"), "List(Nil)");
+    // The instantiation the resolver reads is flattened the same way.
+    let registry = alias_table(&["type Opt(T) = T | Nil"]);
+    let (_, body) = registry
+        .instantiation(&DeclaredType::parse("Opt(String | Nil)"))
+        .expect("an instantiation");
+    assert_eq!(body.to_string(), "String | Nil");
 }
 
 #[test]

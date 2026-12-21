@@ -20,6 +20,7 @@ use super::super::*;
 use super::common::*;
 
 use crate::semantic_analysis::ClassHierarchy;
+use crate::semantic_analysis::type_checker::TypeCx;
 use crate::source_analysis::Severity;
 use crate::test_helpers::test_support::wildcard_arm;
 
@@ -258,7 +259,7 @@ fn negation_scrutinee_is_silent() {
         &InferredType::known("Symbol"),
         &InferredType::singleton("foo"),
         TypeProvenance::Inferred(Span::default()),
-        None,
+        &TypeCx::structural(),
     );
     assert!(
         matches!(negation, InferredType::Negation { .. }),

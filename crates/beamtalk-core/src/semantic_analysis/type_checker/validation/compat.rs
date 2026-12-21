@@ -14,11 +14,12 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span};
 use ecow::EcoString;
 
 use super::super::assignability::{
-    Judge, Mode, assignable_in, resolve_declared_boundary, return_refinement,
+    Mode, assignable_in, resolve_declared_boundary, return_refinement,
 };
 use super::super::diagnostic_facts::{ClassObjectType, MetatypeNonconformance};
 use super::super::type_resolver;
 use super::super::{InferredType, TypeChecker};
+use crate::semantic_analysis::type_checker::TypeCx;
 
 /// What a caller holds when it asks whether a type reference names an alias:
 /// the declared type as the class stored it, or the type it resolved to.
@@ -63,7 +64,11 @@ impl TypeChecker {
         let read = |declared: &DeclaredType| {
             resolve_declared_boundary(declared, hierarchy, None, None, None).0
         };
-        return_refinement(&read(actual), &read(expected), &Judge::new(hierarchy, None))
+        return_refinement(
+            &read(actual),
+            &read(expected),
+            &TypeCx::new(hierarchy, None),
+        )
     }
 
     /// Whether a class object of `class_name` may fit `expected` although the
@@ -128,7 +133,7 @@ impl TypeChecker {
             && assignable_in(
                 value,
                 declared,
-                &Judge::new(hierarchy, protocol_registry),
+                &TypeCx::new(hierarchy, protocol_registry),
                 mode,
             )
     }
@@ -408,7 +413,10 @@ impl TypeChecker {
     /// aliases it expanded. The checker's `DeclaredType` alias walkers
     /// (block-parameter expansion, the intersection, set-operator and
     /// protocol-operand walks) all expand through this, so a parametric
-    /// reference never reads as an opaque generic class there.
+    /// reference never reads as an opaque generic class there. A reference to
+    /// a recursive alias is not expanded (ADR 0164 §4): the chain stops at
+    /// it, so it stays a name the resolver reads as the alias's lazy
+    /// reference (`None` when `ty` itself names one).
     ///
     /// [`AliasRegistry::instantiation`]: crate::semantic_analysis::alias_registry::AliasRegistry::instantiation
     pub(in super::super) fn alias_expansion(
@@ -418,13 +426,15 @@ impl TypeChecker {
         let registry = self.alias_registry.clone()?;
         let mut found: Option<(EcoString, DeclaredType)> = None;
         let mut current = ty.clone();
-        // An alias cycle is a reported compile error; the bound only keeps
-        // this loop finite on one.
+        // The bound is a backstop only: a recursive alias stops the chain.
         for _ in 0..16 {
             let Some((info, next)) = registry.instantiation(&current) else {
                 break;
             };
             self.referenced_aliases.insert(info.name.clone());
+            if registry.is_recursive(&info.name) {
+                break;
+            }
             let name = found
                 .as_ref()
                 .map_or_else(|| info.name.clone(), |(n, _)| n.clone());
@@ -464,7 +474,7 @@ impl TypeChecker {
         hierarchy: &ClassHierarchy,
         protocol_registry: Option<&ProtocolRegistry>,
     ) -> Option<bool> {
-        let cx = Judge::new(hierarchy, protocol_registry);
+        let cx = TypeCx::new(hierarchy, protocol_registry);
         // The gradual rules first, as for a union ([`Self::union_accepts`]).
         let fits_any = Self::fits_any_slot(value, hierarchy);
         match declared {
@@ -583,15 +593,15 @@ impl TypeChecker {
             InferredType::Union { members, .. } => members,
             other => std::slice::from_ref(other),
         };
-        if members.iter().any(InferredType::contains_shape)
-            || value_members.iter().any(InferredType::contains_shape)
+        let cx = TypeCx::new(hierarchy, protocol_registry);
+        if members.iter().any(|m| m.contains_shape(&cx))
+            || value_members.iter().any(|m| m.contains_shape(&cx))
         {
             return None;
         }
         if Self::fits_any_slot(value, hierarchy) {
             return Some(true);
         }
-        let cx = Judge::new(hierarchy, protocol_registry);
         Some(value_members.iter().all(|v| {
             members.iter().any(|d| {
                 // A class object is judged against a `\` member by its base.
@@ -631,7 +641,7 @@ impl TypeChecker {
                         || assignable_in(
                             value,
                             resolved,
-                            &Judge::new(hierarchy, protocol_registry),
+                            &TypeCx::new(hierarchy, protocol_registry),
                             Mode::Lenient,
                         ),
                 )
@@ -641,7 +651,7 @@ impl TypeChecker {
                     || assignable_in(
                         value,
                         resolved,
-                        &Judge::new(hierarchy, protocol_registry),
+                        &TypeCx::new(hierarchy, protocol_registry),
                         Mode::Lenient,
                     ),
             ),

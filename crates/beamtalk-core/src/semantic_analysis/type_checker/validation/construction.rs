@@ -247,12 +247,15 @@ impl TypeChecker {
             // `Intersection` (`P1 & P2`, ADR 0102) as the value's own
             // inferred type — skip conservatively.
             // A shape is judged before this match (ADR 0147).
+            // A recursive alias reference (ADR 0164 §4) is skipped like
+            // `Dynamic` until it can be unfolded (phase 4b).
             InferredType::TypeVar { .. }
             | InferredType::Dynamic(_)
             | InferredType::Never
             | InferredType::Negation { .. }
             | InferredType::Intersection { .. }
-            | InferredType::Shape { .. } => {}
+            | InferredType::Shape { .. }
+            | InferredType::AliasRef { .. } => {}
         }
     }
 

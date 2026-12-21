@@ -29,10 +29,12 @@
 //!
 //! [`AliasRegistry::add_pre_loaded`]: super::alias_registry::AliasRegistry::add_pre_loaded
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use ecow::EcoString;
 
+use super::alias_graph::{AliasGraph, AliasTable};
 use super::alias_registry::{AliasInfo, substitute_params};
 use super::class_hierarchy::{ClassInfo, DeclaredShapeField, DeclaredType, MethodInfo};
 use super::protocol_registry::ProtocolInfo;
@@ -43,6 +45,10 @@ use crate::ast_walker::walk_expression_mut;
 #[derive(Debug, Clone, Default)]
 pub struct InternalAliasExpander {
     aliases: HashMap<EcoString, InternalAlias>,
+    /// The internal aliases that are recursive (ADR 0164 §4): there is no
+    /// finite text to inline for one, so a reference to it is left as its
+    /// name.
+    recursive: HashSet<EcoString>,
 }
 
 /// One internal alias, as [`InternalAliasExpander`] expands it: its type
@@ -58,7 +64,20 @@ impl InternalAliasExpander {
     /// `is_internal` aliases are expanded.
     #[must_use]
     pub fn from_alias_infos(infos: &[AliasInfo]) -> Self {
+        // Recursion is decided over every alias of the package: a cycle
+        // through an internal alias may pass through public ones.
+        let table: AliasTable = infos
+            .iter()
+            .map(|info| (info.name.clone(), Arc::new(info.clone())))
+            .collect();
+        let graph = AliasGraph::build(&table, None, false);
+        let recursive = infos
+            .iter()
+            .filter(|info| info.is_internal && graph.is_recursive(&info.name))
+            .map(|info| info.name.clone())
+            .collect();
         Self {
+            recursive,
             aliases: infos
                 .iter()
                 .filter(|info| info.is_internal)
@@ -80,7 +99,9 @@ impl InternalAliasExpander {
     }
 
     /// Replaces every internal-alias reference in `ty` by its expansion.
-    /// An alias cycle is cut at the repeated name, which stays a bare name.
+    /// A reference to a recursive internal alias is not expanded (ADR 0164
+    /// §4): it stays its name. The cut of a repeated name on one path is a
+    /// backstop only.
     #[must_use]
     pub fn expand(&self, ty: &DeclaredType) -> DeclaredType {
         self.expand_shadowing(ty, &[])
@@ -188,7 +209,7 @@ impl InternalAliasExpander {
         shadowed: &[EcoString],
     ) -> Option<DeclaredType> {
         let (key, alias) = self.aliases.get_key_value(name)?;
-        if active.contains(&key) {
+        if active.contains(&key) || self.recursive.contains(key) {
             return None;
         }
         active.push(key);
@@ -376,6 +397,7 @@ mod tests {
 
     fn expander(pairs: &[(&str, DeclaredType)]) -> InternalAliasExpander {
         InternalAliasExpander {
+            recursive: HashSet::new(),
             aliases: pairs
                 .iter()
                 .map(|(n, t)| {
@@ -442,6 +464,40 @@ mod tests {
         assert_eq!(
             e.expand(&DeclaredType::simple("A")),
             DeclaredType::simple("A")
+        );
+    }
+
+    /// ADR 0164 §4: a recursive internal alias has no finite text to inline,
+    /// so a reference to it is left as its name, also when the cycle passes
+    /// through a public alias; an alias that only refers to one is expanded.
+    #[test]
+    fn a_recursive_internal_alias_stays_its_name() {
+        let parse = |text: &str| {
+            crate::semantic_analysis::AliasRegistry::from_source_text(text).expect("an alias")
+        };
+        let mut tree = parse("type Tree = Integer | List(Tree)");
+        tree.is_internal = true;
+        let mut node = parse("type Node = Integer | Forest");
+        node.is_internal = true;
+        let forest = parse("type Forest = List(Node)");
+        let mut wrap = parse("type Wrap = Tree | String");
+        wrap.is_internal = true;
+        let e = InternalAliasExpander::from_alias_infos(&[tree, node, forest, wrap]);
+        assert_eq!(
+            e.expand(&DeclaredType::simple("Tree")),
+            DeclaredType::simple("Tree")
+        );
+        assert_eq!(
+            e.expand(&DeclaredType::simple("Node")),
+            DeclaredType::simple("Node")
+        );
+        assert_eq!(
+            e.expand(&DeclaredType::parse("List(Tree)")).to_string(),
+            "List(Tree)"
+        );
+        assert_eq!(
+            e.expand(&DeclaredType::simple("Wrap")).to_string(),
+            "Tree | String"
         );
     }
 

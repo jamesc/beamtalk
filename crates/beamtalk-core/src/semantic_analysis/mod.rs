@@ -84,7 +84,7 @@ pub mod test_helpers;
 /// naming the project's real package (BT-3684).
 pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
-pub use alias_registry::{AliasInfo, AliasRegistry, SeededDiagnostic};
+pub use alias_registry::{AliasDecl, AliasInfo, AliasRegistry, SeededDiagnostic};
 pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
 pub use block_facts::analyze_block;

@@ -983,7 +983,8 @@ pub(super) fn variance_text(
     hierarchy: &ClassHierarchy,
     protocols: &crate::semantic_analysis::protocol_registry::ProtocolRegistry,
 ) -> bool {
-    use super::super::assignability::{Judge, assignable_with_variance, resolve_declared_boundary};
+    use super::super::TypeCx;
+    use super::super::assignability::{assignable_with_variance, resolve_declared_boundary};
     let read = |text: &str| {
         resolve_declared_boundary(
             &DeclaredType::parse(text),
@@ -997,6 +998,6 @@ pub(super) fn variance_text(
     assignable_with_variance(
         &read(actual),
         &read(expected),
-        &Judge::new(hierarchy, Some(protocols)),
+        &TypeCx::new(hierarchy, Some(protocols)),
     )
 }

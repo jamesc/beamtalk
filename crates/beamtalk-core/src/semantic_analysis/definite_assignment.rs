@@ -451,7 +451,9 @@ fn inferred_admits_nil(
             inferred_admits_nil(base, known_admits_nil, dynamic_admits_nil)
                 && !inferred_admits_nil(excluded, known_admits_nil, dynamic_admits_nil)
         }
-        InferredType::Dynamic(_) => dynamic_admits_nil,
+        // A recursive alias reference (ADR 0164 §4) is opaque until it is
+        // unfolded (phase 4b): it answers as `Dynamic` does.
+        InferredType::Dynamic(_) | InferredType::AliasRef { .. } => dynamic_admits_nil,
         // A map shape (ADR 0147) is a dictionary, never `nil`.
         // Unknown names admit nothing, and a type variable is unknown here.
         InferredType::TypeVar { .. }
