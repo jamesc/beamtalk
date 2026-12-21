@@ -211,7 +211,8 @@ stdlib_alias_seeded_into_fresh_session_test() ->
                     expansion => <<"#oneForOne | #oneForAll | #restForOne">>,
                     doc_comment => <<"Restart strategy for a supervised child.">>,
                     declared_in => <<"stdlib">>,
-                    params => []
+                    params => [],
+                    recursive => false
                 },
                 maps:get(<<"SupervisionStrategy">>, AliasTable)
             )
