@@ -1,0 +1,106 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6581: `whileTrue:`/`whileFalse:` loops with `and:`/`or:` conditions,
+// and a loop-body conditional that threads locals, in actor instance methods (the exit map extends the incoming state). The loops'
+// exits and the conditional's seed build their locals map in one map
+// expression; these pin the answers. Expected answers are in
+// stdlib/test/bt6581loop_exit_test.bt.
+
+Actor subclass: Bt6581loopExitActor
+  state: hits = 0
+
+  /// The mandelbrot inner loop: an `and:` condition over float locals, all
+  /// three locals read after the loop.
+  escape: cr :: Float im: ci :: Float =>
+    r := cr
+    i := ci
+    n := 49
+    [(r * r + (i * i)) <= 4.0 and: [n > 0]] whileTrue: [
+      t := r * r - (i * i) + cr
+      i := 2.0 * r * i + ci
+      r := t
+      n := n - 1
+    ]
+    #[n, (r * r + (i * i)) <= 4.0]
+
+  /// `or:` in the condition; both locals read after the loop.
+  orCondition =>
+    a := 0
+    b := 0
+    [a < 2 or: [b < 5]] whileTrue: [
+      a := a + 1
+      b := b + 2
+    ]
+    #[a, b]
+
+  /// `and:` short-circuits: its block runs only while the left side is true.
+  /// The block writes an outer local, so the condition is carried.
+  andShortCircuits =>
+    i := 0
+    probes := 0
+    [
+      i < 5 and: [
+        probes := probes + 1
+        true
+      ]
+    ] whileTrue: [i := i + 1]
+    #[i, probes]
+
+  /// `or:` short-circuits: its block runs only once the left side is false.
+  orShortCircuits =>
+    i := 0
+    probes := 0
+    [
+      i < 3 or: [
+        probes := probes + 1
+        i < 5
+      ]
+    ] whileTrue: [i := i + 1]
+    #[i, probes]
+
+  /// A non-literal block as the `and:` argument.
+  nonLiteralAndArgument =>
+    n := 0
+    more := [true]
+    [n < 4 and: more] whileTrue: [n := n + 1]
+    n
+
+  /// `whileFalse:` with an `and:` condition, two locals read after.
+  whileFalseAnd =>
+    i := 0
+    s := 0
+    [i >= 4 and: [s > 0]] whileFalse: [
+      i := i + 1
+      s := s + i
+    ]
+    #[i, s]
+
+  /// A loop that runs zero times leaves its locals as they were.
+  zeroIterations =>
+    i := 7
+    s := 1
+    [i < 0 and: [s > 0]] whileTrue: [
+      i := i + 1
+      s := s * 2
+    ]
+    #[i, s]
+
+  /// A conditional in a counted loop body that threads three locals (the
+  /// mandelbrot row shape), all read after the loop.
+  rowBits =>
+    bytes := #()
+    bits := 0
+    count := 0
+    0
+      to: 18
+      do: [:x |
+        bits := (bits bitShift: 1) + (x % 2)
+        count := count + 1
+        count =:= 8 ifTrue: [
+          bytes := #(bits) ++ bytes
+          bits := 0
+          count := 0
+        ]
+      ]
+    #[bytes reversed, bits, count]
