@@ -41,3 +41,17 @@ TestCase subclass: ConsoleTest
     self assert: (Console printLine: #(1, 2, 3)) equals: nil
 
   testPrintLineRendersFloat => self assert: (Console printLine: 3.5) equals: nil
+
+  // === Byte path (BT-6597) ===
+  // ASCII bytes only: the test runner shares this node's stdout. Bytes above
+  // 0x7F are covered end to end by `beamtalk run` in the CLI tests.
+  testWriteBytesReturnsNil =>
+    self assert: (Console writeBytes: (Binary fromBytes: #(98, 121, 116, 101, 115, 10))) equals: nil
+
+  testWriteBytesAcceptsString =>
+    self assert: (Console writeBytes: "console_test: writeBytes String\n") equals: nil
+
+  testWriteBytesRejectsNonBinary =>
+    // A `Dynamic` local skips the compile-time `Binary` parameter check.
+    notBytes :: Dynamic := 42
+    self should: [Console writeBytes: notBytes] raise: #type_error

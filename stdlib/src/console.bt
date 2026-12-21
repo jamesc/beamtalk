@@ -23,6 +23,12 @@
 /// (not the connected client) and `Console readLine` reads the server's stdin
 /// (typically closed) and returns `nil`. Inside the REPL, prefer `Transcript`.
 ///
+/// ## Text and bytes
+///
+/// Text I/O is UTF-8. `printLine:` writes a `String` as UTF-8 and `readLine`
+/// decodes UTF-8 from stdin. For raw bytes use `writeBytes:`. A stdin line
+/// that is not valid UTF-8 is not detected: the BEAM decodes it as latin1.
+///
 /// ## Closed streams
 ///
 /// A *closed, absent, or broken* device is benign: writes drop silently
@@ -83,6 +89,21 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// // => nil
   /// ```
   class error: aValue :: Object -> Nil => self delegate
+
+  /// Write a `Binary` to stdout unchanged. Returns nil.
+  ///
+  /// This is the byte path. `print:` and `printLine:` write text, which is
+  /// UTF-8; `writeBytes:` writes whatever bytes the `Binary` holds (an image,
+  /// gzip data, a binary protocol), including bytes above 0x7F that are not
+  /// valid UTF-8. A `String` is a `Binary`, so its UTF-8 bytes are written;
+  /// anything else raises `type_error`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Console writeBytes: (Binary fromBytes: #(104, 105, 10))
+  /// // => nil
+  /// ```
+  class writeBytes: bytes :: Binary -> Nil => self delegate
 
   /// Flush buffered output. Returns nil.
   ///

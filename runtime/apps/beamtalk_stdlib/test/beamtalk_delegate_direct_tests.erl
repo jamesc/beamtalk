@@ -121,6 +121,7 @@ exempt() ->
             {'bt@stdlib@console', class_flush},
             {'bt@stdlib@console', class_readLine},
             {'bt@stdlib@console', 'class_readLine:'},
+            {'bt@stdlib@console', 'class_writeBytes:'},
             {'bt@stdlib@system', 'class_setEnv:value:'},
             {'bt@stdlib@system', 'class_unsetEnv:'},
             {'bt@stdlib@system', 'class_getEnv:default:'},
