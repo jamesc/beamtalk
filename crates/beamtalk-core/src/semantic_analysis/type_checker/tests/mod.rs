@@ -126,6 +126,7 @@ mod dynamic_and_blocks;
 mod dynamic_iterable;
 mod ffi;
 mod ffi_nested_string;
+mod generic_class_arity;
 mod generic_inheritance;
 mod generic_preservation;
 mod generic_validation;

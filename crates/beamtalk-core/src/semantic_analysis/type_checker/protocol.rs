@@ -281,7 +281,39 @@ impl TypeChecker {
                 self.check_type_arguments_in_method(method, hierarchy, protocol_registry);
             }
 
-            // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`)
+            // `uses: P(A, B)`: the count must match the protocol's declared
+            // type parameters. A bare `uses: P` (no arguments written) stays
+            // silent, and a package-qualified use is skipped because a bare
+            // name lookup could hit a different package's protocol.
+            for use_ in &class.uses {
+                if use_.package.is_none() && !use_.type_args.is_empty() {
+                    self.check_named_type_arguments(
+                        &use_.protocol.name,
+                        &use_.type_args,
+                        use_.span,
+                        hierarchy,
+                        protocol_registry,
+                    );
+                }
+                for arg in &use_.type_args {
+                    self.check_type_arguments_in_annotation(arg, hierarchy, protocol_registry);
+                }
+            }
+
+            // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`):
+            // the count must match the superclass's declared type parameters
+            // (BT-6564). A package-qualified superclass is skipped, as for `uses:`.
+            if let (Some(superclass), None) = (&class.superclass, &class.superclass_package)
+                && !class.superclass_type_args.is_empty()
+            {
+                self.check_named_type_arguments(
+                    &superclass.name,
+                    &class.superclass_type_args,
+                    superclass.span,
+                    hierarchy,
+                    protocol_registry,
+                );
+            }
             for arg in &class.superclass_type_args {
                 // BT-6330: a bare alias argument (`Box(Small) subclass: B`) is
                 // not a `Generic` node, so the walk below never resolves it;
@@ -411,21 +443,125 @@ impl TypeChecker {
         given: usize,
         span: crate::source_analysis::Span,
     ) {
+        self.push_arity_warning("type alias ", name, params, given, span, "type");
+    }
+
+    /// Warns that the generic class or protocol `name` (declared with
+    /// `params`) was given `given` type arguments: "`Result` takes 2 type
+    /// arguments but was given 1" — the alias wording without "type alias".
+    fn push_class_arity_warning(
+        &mut self,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+    ) {
+        self.push_arity_warning("", name, params, given, span, "");
+    }
+
+    /// The one type-argument count warning, shared by aliases, classes and
+    /// protocols so the wording cannot drift.
+    fn push_arity_warning(
+        &mut self,
+        kind: &str,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+        declared_with: &str,
+    ) {
         let takes = params.len();
         let noun = if takes == 1 {
             "type argument"
         } else {
             "type arguments"
         };
+        let hint = if declared_with.is_empty() {
+            format!(
+                "`{name}({})` declares these type parameters",
+                params.join(", ")
+            )
+        } else {
+            format!(
+                "`{name}` is declared as `{declared_with} {name}({})`",
+                params.join(", ")
+            )
+        };
         self.diagnostics.push(
             Diagnostic::warning(
-                format!("type alias `{name}` takes {takes} {noun} but was given {given}"),
+                format!("{kind}`{name}` takes {takes} {noun} but was given {given}"),
+                span,
+            )
+            .with_category(DiagnosticCategory::Type)
+            .with_hint(hint),
+        );
+    }
+
+    /// Warns when a generic class or protocol (`params` non-empty) is given
+    /// `given` type arguments and the count differs from `params`.
+    fn check_arity(
+        &mut self,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+    ) {
+        if !params.is_empty() && params.len() != given {
+            self.push_class_arity_warning(name, params, given, span);
+        }
+    }
+
+    /// Warns on a type-argument count mismatch for a class or protocol named
+    /// outside an annotation (`uses: P(...)`, a superclass `C(...) subclass:`):
+    /// the wrong count on a generic one, or any arguments on one that has no
+    /// type parameters (the annotation form's wording). Variadic classes
+    /// (`Tuple`, `Block`) and unknown names are silent.
+    fn check_named_type_arguments(
+        &mut self,
+        name: &EcoString,
+        args: &[crate::ast::TypeAnnotation],
+        span: crate::source_analysis::Span,
+        hierarchy: &ClassHierarchy,
+        protocol_registry: &ProtocolRegistry,
+    ) {
+        if WellKnownClass::from_str(name).is_some_and(WellKnownClass::has_variadic_type_args) {
+            return;
+        }
+        let params = if let Some(class_info) = hierarchy.get_class(name) {
+            &class_info.type_params
+        } else if let Some(proto) = protocol_registry.get(name) {
+            &proto.type_params
+        } else {
+            return;
+        };
+        if params.is_empty() {
+            self.push_no_type_params_warning(name, args, span);
+        } else {
+            self.check_arity(name, params, args.len(), span);
+        }
+    }
+
+    /// Warns that `name`, which declares no type parameters, was given type
+    /// arguments. Shared by the annotation, `uses:` and superclass forms.
+    fn push_no_type_params_warning(
+        &mut self,
+        name: &str,
+        args: &[crate::ast::TypeAnnotation],
+        span: crate::source_analysis::Span,
+    ) {
+        let args_str = args
+            .iter()
+            .map(|p| p.type_name().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.diagnostics.push(
+            Diagnostic::warning(
+                format!("{name} has no type parameters but was given type arguments"),
                 span,
             )
             .with_category(DiagnosticCategory::Type)
             .with_hint(format!(
-                "`{name}` is declared as `type {name}({})`",
-                params.join(", ")
+                "Remove the type arguments: use {name} instead of {name}({args_str})"
             )),
         );
     }
@@ -488,33 +624,19 @@ impl TypeChecker {
                     }
                     !params.is_empty()
                 } else if let Some(class_info) = hierarchy.get_class(&base.name) {
+                    // A generic class given the wrong number of arguments
+                    // warns; a bare one (no `Generic` node) never gets here.
+                    self.check_arity(&base.name, &class_info.type_params, parameters.len(), *span);
                     !class_info.type_params.is_empty()
                 } else if let Some(proto_info) = protocol_registry.get(&base.name) {
+                    self.check_arity(&base.name, &proto_info.type_params, parameters.len(), *span);
                     !proto_info.type_params.is_empty()
                 } else {
                     true // Unknown type — don't warn (may be defined elsewhere)
                 };
 
                 if !has_type_params {
-                    let args_str = parameters
-                        .iter()
-                        .map(|p| p.type_name().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            format!(
-                                "{} has no type parameters but was given type arguments",
-                                base.name
-                            ),
-                            *span,
-                        )
-                        .with_category(DiagnosticCategory::Type)
-                        .with_hint(format!(
-                            "Remove the type arguments: use {0} instead of {0}({args_str})",
-                            base.name,
-                        )),
-                    );
+                    self.push_no_type_params_warning(&base.name, parameters, *span);
                 }
 
                 // Recurse into nested type annotations (e.g., `Result(Array(Integer), Error)`)
