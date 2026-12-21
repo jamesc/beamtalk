@@ -1078,7 +1078,7 @@ fn run_console_io_is_utf8_when_piped_bt_6585() {
     );
 }
 
-/// BT-6597: `Console writeBytes:` is the byte path. All 256 byte values reach a
+/// BT-6597: `Console writeBytes:` is the byte path. Bytes 1-255 reach a
 /// pipe unchanged, in order with surrounding text, whereas the same bytes
 /// through `print:` would be read as (invalid) UTF-8.
 #[test]

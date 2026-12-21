@@ -290,6 +290,44 @@ write_bytes_concurrent_writes_take_turns_test() ->
         ?assertEqual(Turn ++ Turn, Seen)
     end).
 
+write_bytes_writers_with_different_group_leaders_take_turns_test() ->
+    %% Two forwarding group leaders (as application masters are) in front of one
+    %% device: the encoding is shared, so the writes must still take turns.
+    with_mock_gl(eof, fun() ->
+        Self = self(),
+        Device = group_leader(),
+        Forward = fun Loop() ->
+            receive
+                Msg -> Device ! Msg
+            end,
+            Loop()
+        end,
+        Forwarders = [spawn(Forward), spawn(Forward)],
+        [
+            spawn(fun() ->
+                group_leader(F, self()),
+                beamtalk_console:writeBytes(<<128>>),
+                Self ! done
+            end)
+         || F <- Forwarders
+        ],
+        [
+            receive
+                done -> ok
+            after 5000 -> error(writer_timeout)
+            end
+         || _ <- Forwarders
+        ],
+        [exit(F, kill) || F <- Forwarders],
+        Seen = [R || R <- drain_mock_requests(), R =/= getopts, element(1, R) =/= get_line],
+        Turn = [
+            {setopts, [{encoding, latin1}]},
+            {put_chars, latin1, <<128>>},
+            {setopts, [{encoding, unicode}]}
+        ],
+        ?assertEqual(Turn ++ Turn, Seen)
+    end).
+
 write_bytes_non_binary_raises_type_error_test() ->
     ?assertBtError(type_error, beamtalk_console:writeBytes(42)),
     ?assertBtError(type_error, beamtalk_console:writeBytes([1, 2])).

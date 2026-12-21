@@ -257,10 +257,11 @@ write_bytes(Device, Bytes, Selector) ->
     {_Pid, MRef} = spawn_monitor(fun() ->
         Result =
             try
-                %% Keyed on the resolved device: devices do not share encoding
-                %% state, so a stuck device blocks only its own writers.
+                %% Node-wide key: processes with different group leaders (an
+                %% application master forwards to `user`) can share one device
+                %% and one encoding, so the key cannot be the group leader.
                 case
-                    beamtalk_fifo_lock:with_lock({?MODULE, group_leader()}, infinity, fun() ->
+                    beamtalk_fifo_lock:with_lock(?MODULE, infinity, fun() ->
                         with_latin1_device(Device, fun() ->
                             io:request(Device, {put_chars, latin1, Bytes})
                         end)
