@@ -1602,8 +1602,7 @@ mod tests {
         // expression (BT-6581).
         assert!(
             !code.contains("maps':'put'('__local__sum'"),
-            "direct-params: whileTrue: no maps:put for local sum. Got:
-{code}"
+            "direct-params: whileTrue: no maps:put for local sum. Got:\n{code}"
         );
         assert!(
             code.contains("{'nil', ~{'__local__sum' => Sum@}~}"),
