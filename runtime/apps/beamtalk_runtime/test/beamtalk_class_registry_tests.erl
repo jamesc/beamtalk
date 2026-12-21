@@ -3280,3 +3280,107 @@ snapshot_rows_removed_test() ->
         ]
     ],
     ?assertEqual(undefined, ets:info(beamtalk_class_state_snapshot)).
+
+%% BT-6544: a rename of a superclass carries its subclasses and its `uses:` list. Before the
+%% fix the subclass's row and process still named the old superclass, so `direct_subclasses/1`,
+%% `all_subclasses/1` and `inherits_from/2` of the new name answered nothing, an inherited
+%% send to the subclass was not understood, and the `uses:` list stayed under the old name.
+bt6544_rename_carries_subclasses_and_uses_test() ->
+    Old = 'BT6544RenameOld',
+    New = 'BT6544RenameNew',
+    Sub = 'BT6544RenameSub',
+    SubSub = 'BT6544RenameSubSub',
+    Proto = 'BT6544RenameProto',
+    ok = beamtalk_protocol_registry:init(),
+    Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
+    SubPid = bt6544_class(Sub, Old, #{}),
+    SubSubPid = bt6544_class(SubSub, Sub, #{}),
+    ok = beamtalk_protocol_registry:register_uses(Old, [Proto]),
+    try
+        ?assertEqual({ok, Pid}, beamtalk_object_class:rename(Old, New)),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
+        ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
+        ?assertEqual([Sub, SubSub], beamtalk_class_registry:all_subclasses(New)),
+        ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
+        ?assert(beamtalk_class_registry:inherits_from(Sub, New)),
+        ?assert(beamtalk_class_registry:inherits_from(SubSub, New)),
+        ?assertEqual(New, beamtalk_object_class:superclass(SubPid)),
+        %% `ping` is defined only on the renamed class.
+        ?assertMatch(
+            {reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6544_self, #{}, SubSub)
+        ),
+        ?assertEqual([Proto], beamtalk_protocol_registry:used_protocols(New)),
+        ?assertEqual([], beamtalk_protocol_registry:used_protocols(Old)),
+        ?assertEqual([New], beamtalk_protocol_registry:users_of(Proto)),
+        %% The subclass's own process follows too: a later republish of its row (an update
+        %% that names no superclass keeps the process's) does not bring the old name back.
+        %% The sync makes the renamer's cast handled before the update is sent.
+        ok = beamtalk_test_wait:sync(SubPid),
+        ?assertMatch({ok, _}, beamtalk_object_class:update_class(Sub, #{instance_methods => #{}})),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
+        ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New))
+    after
+        ok = beamtalk_protocol_registry:unregister_uses(New),
+        ok = beamtalk_protocol_registry:unregister_uses(Old),
+        lists:foreach(fun beamtalk_test_proc:stop/1, [SubSubPid, SubPid, Pid])
+    end.
+
+%% An unwatched ClassBuilder class under `Super` with the value-shaped methods `Methods`.
+bt6544_class(Name, Super, Methods) ->
+    {ok, Pid} = beamtalk_class_builder:register(#{
+        className => Name,
+        superclassRef => Super,
+        fieldSpecs => #{},
+        methodSpecs => Methods
+    }),
+    ok = beamtalk_class_monitor:unwatch(Name),
+    Pid.
+
+%% BT-6544 (review on #6808): a subclass of `Old` defined while the rename is moving the class
+%% (after the rename read `Old`'s subclasses, before it dropped `Old`'s row) is re-pointed too.
+%% The define is made while the renaming class is parked at `publish_class`.
+bt6544_subclass_defined_inside_the_rename_is_reparented_test() ->
+    Old = 'BT6544InsideOld',
+    New = 'BT6544InsideNew',
+    Sub = 'BT6544InsideSub',
+    Pid = bt6544_class(Old, 'Object', #{ping => fun(_Self) -> pong end}),
+    Test = self(),
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_link]),
+    ok = meck:expect(beamtalk_class_publish, publish_class, fun(Mode, View, Meta, Explicit, Xref) ->
+        case maps:get(name, View) =:= New andalso self() =:= Pid of
+            true ->
+                Test ! {bt6544_parked, self()},
+                ?awaitMessage(bt6544_go);
+            false ->
+                ok
+        end,
+        meck:passthrough([Mode, View, Meta, Explicit, Xref])
+    end),
+    SubPid =
+        try
+            _Renamer = spawn_link(fun() ->
+                Test ! {bt6544_renamed, beamtalk_object_class:rename(Old, New)}
+            end),
+            Parked =
+                begin
+                    ?awaitMessage({bt6544_parked, P}),
+                    P
+                end,
+            Defined = bt6544_class(Sub, Old, #{}),
+            Parked ! bt6544_go,
+            ?awaitMessage({bt6544_renamed, Result}),
+            ?assertEqual({ok, Pid}, Result),
+            Defined
+        after
+            meck:unload(beamtalk_class_publish)
+        end,
+    try
+        ok = beamtalk_test_wait:sync(SubPid),
+        ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_superclass(Sub)),
+        ?assertEqual([Sub], beamtalk_class_registry:direct_subclasses(New)),
+        ?assertEqual([], beamtalk_class_registry:direct_subclasses(Old)),
+        ?assertEqual(New, beamtalk_object_class:superclass(SubPid)),
+        ?assertMatch({reply, pong, _}, beamtalk_dispatch:lookup(ping, [], bt6544_self, #{}, Sub))
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, [SubPid, Pid])
+    end.

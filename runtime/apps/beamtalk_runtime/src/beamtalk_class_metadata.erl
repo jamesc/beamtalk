@@ -100,6 +100,8 @@ a table deleted between an existence check and the op (teardown/shutdown).
     new/0,
     flush_derived/0,
     publish/3,
+    %% BT-6544: a rename of the superclass re-points its subclasses' rows.
+    reparent/3,
     delete_if_owner/2,
     lookup_owner/1,
     %% BT-6484: whether readers by name see the class (a first start acknowledged).
@@ -1454,6 +1456,57 @@ lookup_is_abstract(Name) ->
     case field(Name, #class_metadata.is_abstract) of
         undefined -> not_found;
         IsAbstract -> {ok, IsAbstract}
+    end.
+
+-doc """
+Re-point `Name`'s row from the superclass `OldSuper` to `NewSuper`, the one field a
+rename of the superclass changes in its subclasses' rows (BT-6544). Answers
+`{ok, Owner}`, the row's owner, when the row named `OldSuper`, and `unchanged` when
+there is no row or it names another superclass.
+
+The field is replaced in one conditional `ets:select_replace/2`, so a row whose class
+re-parented itself meanwhile is left as it is. Unlike every other writer this one is
+not called by the row's own class alone: the renaming class calls it for each of its
+subclasses, so the subclass is re-pointed when the rename answers, then tells the
+subclass, which calls it again from its own process (`beamtalk_object_class`'s
+`superclass_renamed` cast). A republish by the subclass between the two calls can put
+the old name back for that moment; the second call puts the new one back.
+
+The subclass index gains the new edge before the row changes and loses the old one
+after, so a reader of either superclass's subclasses sees no gap.
+""".
+-spec reparent(class_name(), superclass(), superclass()) -> {ok, pid() | undefined} | unchanged.
+reparent(Name, OldSuper, NewSuper) ->
+    Owner = field(Name, #class_metadata.owner),
+    %% The key and the old superclass are bound in the head, so this is a one-key match.
+    Positions = lists:seq(2, record_info(size, class_metadata)),
+    Element = fun
+        (#class_metadata.name, _Old) -> Name;
+        (#class_metadata.superclass, true) -> OldSuper;
+        (#class_metadata.superclass, false) -> {const, NewSuper};
+        (Pos, _Old) -> list_to_atom([$$ | integer_to_list(Pos)])
+    end,
+    Head = list_to_tuple([class_metadata | [Element(Pos, true) || Pos <- Positions]]),
+    Body = list_to_tuple([class_metadata | [Element(Pos, false) || Pos <- Positions]]),
+    ok = insert_subclass_edge(NewSuper, Name, Owner),
+    Replaced =
+        try
+            ets:select_replace(?TABLE, [{Head, [], [{Body}]}])
+        catch
+            error:badarg -> 0
+        end,
+    case Replaced of
+        1 ->
+            ok = delete_subclass_edge(OldSuper, Name, '_'),
+            invalidate_derived({class, Name}),
+            {ok, Owner};
+        0 ->
+            %% Not re-pointed: drop the new edge again unless the row names `NewSuper`.
+            case field(Name, #class_metadata.superclass) of
+                NewSuper -> ok;
+                _ -> ok = delete_subclass_edge(NewSuper, Name, Owner)
+            end,
+            unchanged
     end.
 
 -doc """

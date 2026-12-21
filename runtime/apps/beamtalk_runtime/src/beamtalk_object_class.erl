@@ -416,6 +416,29 @@ brand-new registration would use, not a hand-rolled duplicate. `beamtalk_class_r
 is updated the same way `init/1`/`terminate/2` already do for a genuinely
 new/removed process.
 
+## What moves to `NewName`
+
+All of it is done inside the class's own `{rename_class, _}` handler, so by the time
+`rename/2` answers:
+
+- the class's row, rebuilt whole under `NewName`, with the facts that move with it
+  (constructors, process-bound selectors, the explicit `isConstructible:` value);
+- its registered name, pid-index entry, kept dead incarnations and class-monitor watch;
+- a rename record from `OldName` (and every record that led to `OldName`) to `NewName`,
+  so a class object that holds `OldName` follows the class;
+- its `uses:` list (`beamtalk_protocol_registry`; BT-6544);
+- every subclass's superclass (BT-6544): each row that named `OldName` names `NewName`
+  (`beamtalk_class_metadata:reparent/3`), and the subclass's process is told by a cast
+  so its own later publishes keep `NewName`. The rows are re-pointed before `OldName`'s
+  row is dropped, so a walk up from a subclass finds a row at one name or the other.
+  A subclass defined while the rename runs is re-pointed by a second pass after the
+  drop; one defined after the drop names `OldName`, as a define after the rename would.
+  A walk that read `OldName` from a subclass just before and looks it up just after
+  the drop follows the rename record (`beamtalk_behaviour_intrinsics:walk_step/5`).
+
+What the rename does not touch: other classes' source that names `OldName`
+(`beamtalk_class_refactor:classRenameTo/2` rewrites that), and the gap below.
+
 Known, accepted gap (scoped like ADR 0114's other documented gaps): the
 native-backing-module reverse index (written by `beamtalk_class_metadata:publish/3`) and
 `beamtalk_compiler_server`'s ambient class cache are not migrated here —
@@ -1328,6 +1351,9 @@ call_rename_class(
     %% to it) or relabel a row, and a read of the tables then would move that one with this.
     Leading = beamtalk_class_registry:renames_leading_to(OldName),
     DeadPids = beamtalk_class_registry:dead_pids_named(OldName),
+    %% BT-6544: so are the rows that name the class, its subclasses and its `uses:` list.
+    Subclasses = beamtalk_class_metadata:match_subclasses(OldName),
+    Uses = beamtalk_protocol_registry:used_protocols(OldName),
     %% BT-6501: marked before the name goes, so a reader that finds the class alive and
     %% nameless waits for the rename (`beamtalk_class_registry:recover_class/1`).
     ok = beamtalk_class_registry:mark_renaming(OldName, self()),
@@ -1366,9 +1392,20 @@ call_rename_class(
             %% object taken before both recovers to this class, and none is
             %% left naming `OldName` for a later, unrelated class of that name.
             beamtalk_class_registry:move_class_pids(DeadPids, OldName, NewName),
+            %% BT-6544: the subclasses and the `uses:` list follow, before the old row
+            %% goes, so a walk up from a subclass finds a row at either name.
+            ok = move_uses(OldName, NewName, Uses),
+            ok = reparent_subclasses(Subclasses, OldName, NewName),
             %% BT-4808: only this class's own row and dependents; a class that
             %% registered `OldName` since the unregister keeps its own.
             _ = beamtalk_class_metadata:delete_if_owner(OldName, self()),
+            %% A subclass defined meanwhile (a define of it does not wait for the rename) is
+            %% re-pointed too: one whose row landed before the drop above is found now; one
+            %% defined after it names a superclass no class holds, as a define after the
+            %% rename would.
+            ok = reparent_subclasses(
+                beamtalk_class_metadata:match_subclasses(OldName) -- Subclasses, OldName, NewName
+            ),
             beamtalk_class_monitor:unwatch(OldName),
             beamtalk_class_monitor:watch(NewName, self()),
             ok = beamtalk_class_registry:clear_renaming(OldName, self()),
@@ -1387,6 +1424,33 @@ call_rename_class(
             ok = beamtalk_class_registry:clear_renaming(OldName, self()),
             {reply, {error, {already_registered, NewName}}, State}
     end.
+
+%% BT-6544: the `uses:` list a rename read under `OldName` moves to `NewName`. No class can
+%% register `OldName` before the rename finishes (its first start waits, BT-6520), so the
+%% rows under `OldName` are still this class's.
+-spec move_uses(class_name(), class_name(), [atom()]) -> ok.
+move_uses(OldName, NewName, Uses) ->
+    ok = beamtalk_protocol_registry:register_uses(NewName, Uses),
+    ok = beamtalk_protocol_registry:unregister_uses(OldName),
+    beamtalk_protocol_registry:invalidate_conforms_cache().
+
+%% BT-6544: each subclass that named `OldName` names `NewName`: its row now
+%% (`beamtalk_class_metadata:reparent/3`), and its process when it handles the
+%% `superclass_renamed` cast, so its next publish keeps the new name. A cast, not a call: a
+%% subclass's process can be inside a call to this class, which waits on this handler.
+-spec reparent_subclasses([class_name()], class_name(), class_name()) -> ok.
+reparent_subclasses(Subclasses, OldName, NewName) ->
+    lists:foreach(
+        fun(Subclass) ->
+            case beamtalk_class_metadata:reparent(Subclass, OldName, NewName) of
+                {ok, Owner} when is_pid(Owner) ->
+                    gen_server:cast(Owner, {superclass_renamed, OldName, NewName});
+                _ ->
+                    ok
+            end
+        end,
+        Subclasses
+    ).
 
 %% The `Meta` shape `publish_class/5` reads, rebuilt from the facts a rename
 %% carried over from the old row.
@@ -1577,8 +1641,18 @@ call_new(
             end
     end.
 
-%% Nothing casts to a class process (`beamtalk_message_dispatch:cast/3` answers `ok`
-%% for a class receiver without sending), so every cast is ignored.
+%% BT-6544: the superclass was renamed (`reparent_subclasses/3`). The process takes the new
+%% name, so its next publish keeps it, and re-points its row again in case a publish of its own
+%% put the old name back after the renaming class re-pointed it. A class that has re-parented
+%% itself since keeps its superclass.
+handle_cast(
+    {superclass_renamed, OldName, NewName},
+    #class_state{name = ClassName, superclass = OldName} = State
+) ->
+    _ = beamtalk_class_metadata:reparent(ClassName, OldName, NewName),
+    {noreply, State#class_state{superclass = NewName}};
+%% Nothing else casts to a class process (`beamtalk_message_dispatch:cast/3` answers `ok`
+%% for a class receiver without sending), so every other cast is ignored.
 handle_cast(_Msg, State) ->
     {noreply, State}.
 

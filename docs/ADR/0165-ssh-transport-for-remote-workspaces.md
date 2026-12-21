@@ -254,7 +254,7 @@ Affected components: `beamtalk-cli` (`repl`, `workspace attach`, `-C`), `beamtal
 
 **Epic:** BT-6548
 **Issues:** BT-6549 (phase 0, wire check), BT-6550 (phase 1, `-C`), BT-6551 (phase 2, address parser and argv builder; shares the option-like host check with git URLs, BT-5425), BT-6552 (phase 3, `ssh://` on `repl`, `attach` and `beamtalk-mcp --remote`), BT-6553 (phase 4, docs)
-**Status:** Planned
+**Status:** Phases 0–4 implemented (BT-6549 to BT-6553). Not yet verified: a Windows client and VS Code Remote-SSH (BT-6556).
 
 ## Future Work: the local-client bridge
 

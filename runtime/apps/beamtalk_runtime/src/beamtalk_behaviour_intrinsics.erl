@@ -2474,8 +2474,11 @@ rename_hops(ancestor) -> ?HELD_READ_ATTEMPTS.
 %% BT-6533: each level is resolved by name (`walk_class/1`). While a rename of the class is
 %% in flight, the class still holds the old name (its row is in place) but no longer has it
 %% registered; the walk visits the row's live owner under the old name, as a walk before the
-%% rename would. An ancestor (a superclass named in a subclass's row, which a rename does
-%% not rewrite) is the class wherever it has moved: once the rename has dropped the old row,
+%% rename would. An ancestor (a superclass named in a subclass's row) is the class wherever it
+%% has moved. A finished rename has re-pointed the subclass's row (BT-6544), but a walk that
+%% read the old name from that row just before can look it up just after the rename dropped
+%% the old row, and a subclass's own republish can put the old name back for a moment (see
+%% `beamtalk_class_metadata:reparent/3`). So, once the rename has dropped the old row,
 %% the step follows the rename record to the new name
 %% (`beamtalk_class_registry:current_name/1`, `Hops` times at most) and visits the class
 %% there, so the walk answers for the whole chain under the ancestor's old name or its new
