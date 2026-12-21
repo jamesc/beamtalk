@@ -15,7 +15,7 @@ use crate::core_erlang::{CodeGenContext, CoreErlangGenerator, Result};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Expression, MessageSelector};
+use beamtalk_core::ast::{Expression, MessageSelector, WellKnownSelector};
 
 impl CoreErlangGenerator {
     /// Generates code for a super message send.
@@ -82,6 +82,13 @@ impl CoreErlangGenerator {
             // ADR 0130 §3: `super` passes nothing and rebinds nothing.
             let tv = self.class_self_send_value(&args_preamble, call_doc);
             return Ok(self.close_threaded_value_doc(tv));
+        }
+
+        // BT-6588: `super class` keeps `self` as the receiver, so it is `self class`.
+        // The `class` arm of a superclass's compiled `dispatch` answers that
+        // module's own class (a bare name), which would describe the ancestor.
+        if matches!(selector.well_known(), Some(WellKnownSelector::Class)) && arguments.is_empty() {
+            return Ok(Self::class_of_object_call_doc(leaf::var("Self")));
         }
 
         let class_name = self.class_name();

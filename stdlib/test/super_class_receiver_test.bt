@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6588: `super class` keeps `self` as the receiver, so it answers the
+// receiver's class, not the ancestor whose compiled `class` arm it reaches.
+
+TestCase subclass: SuperClassReceiverTest
+
+  testValueChain =>
+    self assert: Bt6588VSub new superClass equals: Bt6588VSub
+    self assert: Bt6588VSub new class equals: Bt6588VSub
+
+  testValueChainPrintString =>
+    self assert: Bt6588VSub new superPrint equals: Bt6588VSub new printString
+
+  testActorChain =>
+    a := Bt6588ASub spawn
+    self assert: a superClass equals: Bt6588ASub
+    self assert: a class equals: Bt6588ASub
