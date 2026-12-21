@@ -146,6 +146,29 @@ impl CoreErlangGenerator {
             && self.typed_send_target(receiver, selector).is_ok()
     }
 
+    /// BT-6640: whether a selector-only block intrinsic (`on:do:`,
+    /// `ensure:`, `whileTrue:`, `whileFalse:`) leaves the send to ordinary
+    /// dispatch because the receiver's trusted static class can never be a
+    /// `Block`: a user-defined `on: x do: y` on an actor or value class is that
+    /// class's own method, not exception handling. Block literals, `Block`-typed
+    /// receivers, ancestors of `Block` (`Object`, ...), protocols and receivers
+    /// of unknown type keep the intrinsic.
+    fn block_intrinsic_yields_to_user_send(&self, receiver: &Expression) -> bool {
+        if matches!(receiver, Expression::Block(_)) {
+            return false;
+        }
+        let Ok(class) = self.trusted_static_class(receiver) else {
+            return false;
+        };
+        let Some(hierarchy) = self.class_hierarchy.as_ref() else {
+            return false;
+        };
+        let class = class.as_str();
+        hierarchy.has_class(class)
+            && !self.is_protocol_class(class)
+            && !hierarchy.is_subclass_of("Block", class)
+    }
+
     /// Whether `class` names a protocol in scope.
     fn is_protocol_class(&self, class: &str) -> bool {
         self.protocol_registry
@@ -282,6 +305,18 @@ impl CoreErlangGenerator {
     ) -> Result<Option<Lowered>> {
         // Well-known block-application / loop / exception selectors.
         // The classifier handles arity matching — intercept before the FFI path.
+        if matches!(
+            selector.well_known(),
+            Some(
+                WellKnownSelector::OnDo
+                    | WellKnownSelector::WhileTrue
+                    | WellKnownSelector::WhileFalse
+                    | WellKnownSelector::Ensure
+            )
+        ) && self.block_intrinsic_yields_to_user_send(receiver)
+        {
+            return Ok(None);
+        }
         match selector.well_known() {
             Some(
                 WellKnownSelector::ValueColon

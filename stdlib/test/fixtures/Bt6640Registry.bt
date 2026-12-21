@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6640: fixture for bt6640_user_block_selectors_test.bt.
+
+Actor subclass: Bt6640Registry
+  state: handlers :: Dictionary(String, Block(Integer, Integer)) = #{}
+
+  on: name :: String do: block :: Block(Integer, Integer) -> Integer =>
+    self.handlers := self.handlers at: name put: block
+    self.handlers size
+
+  ensure: x :: Integer -> Integer => x + 100
+
+  whileTrue: x :: Integer -> Integer => x + 200
+
+  whileFalse: x :: Integer -> Integer => x + 300
