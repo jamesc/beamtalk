@@ -896,10 +896,8 @@ fast_warm_sender_sees_other_process_reregistration() ->
     Sender = spawn_link(fun() -> sender_loop(Parent, Self) end),
     Ask = fun() ->
         Sender ! {send, self()},
-        receive
-            {sent, Sender, Answer} -> Answer
-        after 5000 -> erlang:error(sender_timeout)
-        end
+        ?awaitMessage({sent, Sender, Answer}),
+        Answer
     end,
     try
         ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),

@@ -157,7 +157,8 @@ only reclaims memory.
 The counter is an `atomics` ref held in `persistent_term` (written once, at
 first `new/0`; never updated, so no global GC). Slot 1 is the generation,
 slot 2 the warm-tier key count, slot 3 the promotion claim, slot 4 the time
-of the last `invalidate/0` (BT-6608). Its initial value is a
+of the last `invalidate/0` and slot 5 the time of the last promotion
+(BT-6608). Its initial value is a
 node-unique multiple of 2^32, so in the (start-up only) race where two
 processes both create it, entries tagged under the losing counter can never
 match the winning one.
@@ -189,12 +190,14 @@ global GC already in flight, and the warm tier's promotions are such GCs (one
 per hot key after each invalidation). So no promotion starts within
 `?PROMOTION_QUIET_MS` of an `invalidate/0`: the writes of a burst (a reload, a
 project sync) do not alternate with GCs, and a key is promoted by its first
-fetch after the window. With two processes fetching 50 hot keys in a loop and
+fetch after the window. Writes that keep coming faster than the window would
+otherwise switch the warm tier off for as long as they last, so one promotion
+still starts when none has for `?PROMOTION_MAX_GAP_MS`. With two processes fetching 50 hot keys in a loop and
 1,000 (50,000) other processes, 200 invalidations 2 ms apart took a median of
 720 us (692 us) each without the window and 598 us (383 us) with it. A write
 that lands after the window can still wait for the one promotion in flight.
-(On a node upgraded in place from a version whose counter array has no slot 4,
-there is no window.)
+(On a node upgraded in place from a version whose counter array has no slots 4
+and 5, there is no window.)
 
 `invalidate/0` advances it after the counter, so it obeys the same rule: it
 moves on every write, after the write has landed. It counts *down* from -1,
@@ -257,6 +260,11 @@ so they share an owner and heir and are lost together.
 %% class writes must not alternate with the global GCs promotions cost, since
 %% each write's memo-generation put would queue behind one.
 -define(PROMOTION_QUIET_MS, 100).
+%% When the last promotion started, in ms since the node started (BT-6608).
+-define(PROMOTED_AT_SLOT, 5).
+%% ... but one promotion still starts if none has for this long, so writes
+%% that keep coming do not switch the warm tier off.
+-define(PROMOTION_MAX_GAP_MS, 1000).
 %% Upper bound on warm-tier keys. A key is only ever replaced, never erased
 %% (an erase is a global GC too), so this bounds the literal area a node that
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
@@ -487,7 +495,7 @@ promote(warm, Key, Gen, Ref, Value) ->
 %% that loses the claim does nothing; its key is promoted by a later fetch.
 -spec promote_off_caller(term(), integer(), atomics:atomics_ref(), term()) -> ok.
 promote_off_caller(Key, Gen, Ref, Value) ->
-    case recently_invalidated(Ref) of
+    case promotion_quiet(Ref) of
         true -> ok;
         false -> claim_and_promote(Key, Gen, Ref, Value)
     end.
@@ -500,6 +508,7 @@ claim_and_promote(Key, Gen, Ref, Value) ->
     %% runs ETS-only until it restarts.
     try atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
         ok ->
+            note_promoted(Ref),
             _ = spawn(fun() ->
                 try
                     promote_current(Key, Gen, Ref, Value)
@@ -644,7 +653,7 @@ inherits_from(Class, Ancestor) ->
 %% Internal
 %%====================================================================
 
-%% Record when this `invalidate/0` ran, for `recently_invalidated/1`. An array
+%% Record when this `invalidate/0` ran, for `promotion_quiet/1`. An array
 %% made by an older version of this module has no such slot (`badarg`).
 -spec note_invalidated(atomics:atomics_ref()) -> ok.
 note_invalidated(Ref) ->
@@ -654,15 +663,29 @@ note_invalidated(Ref) ->
         error:badarg -> ok
     end.
 
-%% Whether an `invalidate/0` ran within `?PROMOTION_QUIET_MS`, so a promotion
-%% (a global GC) could make the next one's memo-generation put wait. Only a
-%% delay: the key is promoted by its first fetch after the window.
--spec recently_invalidated(atomics:atomics_ref()) -> boolean().
-recently_invalidated(Ref) ->
+%% Whether no promotion should start now: an `invalidate/0` ran within
+%% `?PROMOTION_QUIET_MS` (a promotion's global GC could make the next one's
+%% memo-generation put wait), and one has started within
+%% `?PROMOTION_MAX_GAP_MS` (so writes that keep coming do not switch the warm
+%% tier off). Only a delay: the key is promoted by a later fetch. An array
+%% made by an older version of this module has no such slots (`badarg`).
+-spec promotion_quiet(atomics:atomics_ref()) -> boolean().
+promotion_quiet(Ref) ->
     try
-        node_ms() - atomics:get(Ref, ?INVALIDATED_AT_SLOT) < ?PROMOTION_QUIET_MS
+        Now = node_ms(),
+        Now - atomics:get(Ref, ?INVALIDATED_AT_SLOT) < ?PROMOTION_QUIET_MS andalso
+            Now - atomics:get(Ref, ?PROMOTED_AT_SLOT) < ?PROMOTION_MAX_GAP_MS
     catch
         error:badarg -> false
+    end.
+
+%% Record when a promotion started, for `promotion_quiet/1`.
+-spec note_promoted(atomics:atomics_ref()) -> ok.
+note_promoted(Ref) ->
+    try
+        atomics:put(Ref, ?PROMOTED_AT_SLOT, node_ms())
+    catch
+        error:badarg -> ok
     end.
 
 %% Milliseconds since the node started: non-negative, so it fits the unsigned
@@ -691,7 +714,7 @@ compute_and_store(Key, Gen, Compute) ->
 ensure_generation() ->
     case persistent_term:get(?GEN_KEY, undefined) of
         undefined ->
-            Ref = atomics:new(4, [{signed, false}]),
+            Ref = atomics:new(5, [{signed, false}]),
             %% Masked so the shifted value always fits the unsigned 64-bit cell.
             atomics:put(
                 Ref, ?GEN_SLOT, (erlang:unique_integer([positive]) band 16#FFFFFFFF) bsl 32

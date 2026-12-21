@@ -34,7 +34,9 @@ warm_tier_test_() ->
         {"a key fetched once per generation is not promoted", fun single_fetch_not_promoted/0},
         {"an unpromoted key still works with the table gone", fun table_gone_still_computes/0},
         {"no promotion starts in the quiet window after an invalidate (BT-6608)",
-            fun no_promotion_in_quiet_window/0}
+            fun no_promotion_in_quiet_window/0},
+        {"writes faster than the quiet window still let a promotion through (BT-6608)",
+            fun promotion_under_sustained_writes/0}
     ]}.
 
 served_without_ets() ->
@@ -142,20 +144,58 @@ stale_replaced_off_caller() ->
 %% So a hot key fetched right after an invalidation stays ETS-only for the
 %% quiet window (100 ms), and is promoted by a fetch after it.
 no_promotion_in_quiet_window() ->
+    no_promotion_in_quiet_window(3).
+
+%% A run only proves something if its fetches and the check all happened
+%% inside the window; a test process held up past it may legitimately
+%% promote, so retry, and fail if no run could check.
+no_promotion_in_quiet_window(0) ->
+    erlang:error(quiet_window_never_checked);
+no_promotion_in_quiet_window(Attempts) ->
     Key = key(),
     PtKey = {beamtalk_class_derived_cache, warm, Key},
+    %% Start outside any promotion gap, so only the quiet window holds it back.
     ok = beamtalk_class_derived_cache:invalidate(),
     T0 = erlang:monotonic_time(millisecond),
     _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, v} end),
-    Fetches = fetch_for(Key, T0 + 60),
-    %% Only fetches made inside the window prove anything: a test process held
-    %% up past it may legitimately promote.
-    case erlang:monotonic_time(millisecond) - T0 < 100 of
-        true -> ?assertEqual(undefined, persistent_term:get(PtKey, undefined));
-        false -> ok
-    end,
-    ?assert(Fetches > 0),
-    ok = await_warm(Key).
+    Fetches = fetch_for(Key, T0 + 30),
+    Warm = persistent_term:get(PtKey, undefined),
+    case erlang:monotonic_time(millisecond) - T0 < 60 of
+        true ->
+            ?assert(Fetches > 0),
+            ?assertEqual(undefined, Warm),
+            ok = await_warm(Key);
+        false ->
+            no_promotion_in_quiet_window(Attempts - 1)
+    end.
+
+%% BT-6608: the quiet window restarts with every `invalidate/0`, so writes
+%% that keep coming faster than it must not switch the warm tier off: one
+%% promotion still starts when none has for a second.
+promotion_under_sustained_writes() ->
+    Key = key(),
+    PtKey = {beamtalk_class_derived_cache, warm, Key},
+    _ = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, v} end),
+    Deadline = erlang:monotonic_time(millisecond) + 3000,
+    ?assert(write_and_fetch_until_warm(Key, PtKey, Deadline)).
+
+write_and_fetch_until_warm(Key, PtKey, Deadline) ->
+    case persistent_term:get(PtKey, undefined) of
+        {_, v} ->
+            true;
+        undefined ->
+            case erlang:monotonic_time(millisecond) >= Deadline of
+                true ->
+                    false;
+                false ->
+                    ok = beamtalk_class_derived_cache:invalidate(),
+                    v = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, v} end),
+                    v = beamtalk_class_derived_cache:fetch(Key, fun() -> {cache, v} end),
+                    %% sleep: class writes 50 ms apart, inside the 100 ms quiet window.
+                    timer:sleep(50),
+                    write_and_fetch_until_warm(Key, PtKey, Deadline)
+            end
+    end.
 
 %% Fetch `Key` (each an ETS hit that would promote it) until `Until` ms.
 fetch_for(Key, Until) ->
