@@ -15,13 +15,18 @@ TestCase subclass: SuperSendRatioTest
 
   testSuperSendIsASmallMultipleOfASelfSend =>
     s := Bt6570SuperSub new
-    n := 100000
-    // Warm both paths, then take the best of five of each, so a scheduler
-    // hiccup in one run cannot fail the test.
+    // Each round is ~40ms+, far above the timer's resolution.
+    n := 300000
+    // Warm both paths, then take 7 interleaved rounds (interleaving spreads
+    // slow drift, such as CPU frequency changes, over both sides) and compare
+    // the medians, so a scheduler hiccup or one lucky round cannot decide it.
     s timeSuper: n
     s timeSelf: n
-    supers := (1 to: 5) collect: [:i | s timeSuper: n]
-    selfs := (1 to: 5) collect: [:i | s timeSelf: n]
-    ratio := supers min / (selfs min max: 1)
+    supers := List new
+    selfs := List new
+    1 to: 7 do: [:i |
+      supers := supers add: (s timeSuper: n)
+      selfs := selfs add: (s timeSelf: n)]
+    ratio := (supers sort at: 4) / ((selfs sort at: 4) max: 1)
     // ~3.5x today; ~21x before BT-6570.
     self assert: ratio < 5
