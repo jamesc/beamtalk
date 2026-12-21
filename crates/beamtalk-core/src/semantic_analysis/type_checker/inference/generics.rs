@@ -14,11 +14,13 @@
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use std::collections::{HashMap, HashSet};
 
+use crate::semantic_analysis::alias_registry::AliasRegistry;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::type_checker::type_resolver;
 use crate::semantic_analysis::type_checker::{
-    DynamicReason, InferredType, TypeChecker, TypeStringContext,
+    DynamicReason, InferredType, TypeChecker, TypeProvenance, TypeStringContext,
 };
+use crate::source_analysis::Span;
 use ecow::EcoString;
 
 impl TypeChecker {
@@ -273,12 +275,21 @@ impl TypeChecker {
     /// `Result(T, E)`, `Array(T)`, `Dictionary(K, V)`. For each declared type parameter
     /// in the param type, if it is method-local (not a class-level type param and not a
     /// known class name), it is matched positionally against the argument's actual `type_args`.
+    ///
+    /// ADR 0164 §5: with `aliases`, a declared parameter type is read with
+    /// its aliases expanded first ([`AliasRegistry::expand_structural`]), so
+    /// `x :: Option(T)` is matched as `T | Nil`; a union whose one type
+    /// variable is method-local binds it to the argument less the union's
+    /// other members (`Integer | Nil` against `T | Nil` binds `T := Integer`).
+    ///
+    /// [`AliasRegistry::expand_structural`]: crate::semantic_analysis::alias_registry::AliasRegistry::expand_structural
     pub(in crate::semantic_analysis::type_checker) fn infer_method_local_params(
         method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
         arg_types: &[InferredType],
         class_subst: &HashMap<EcoString, InferredType>,
         hierarchy: &ClassHierarchy,
         class_name: &str,
+        aliases: Option<&AliasRegistry>,
     ) -> HashMap<EcoString, InferredType> {
         let mut method_subst = HashMap::new();
         // Bindings observed in a `Block(..., R)` param's *result* slot, kept
@@ -309,6 +320,35 @@ impl TypeChecker {
             let Some(arg_ty) = arg_types.get(i) else {
                 continue;
             };
+            let expanded;
+            let param_type = match aliases {
+                Some(registry) => {
+                    expanded = registry.expand_structural(
+                        param_type,
+                        &|name| type_resolver::names_type_var(name, Some(hierarchy)),
+                        &mut |_| {},
+                    );
+                    &expanded
+                }
+                None => param_type,
+            };
+            let is_method_local = |name: &EcoString| {
+                matches!(
+                    type_resolver::resolve_bare_declared_name(name, hierarchy),
+                    InferredType::TypeVar { .. }
+                ) && !class_type_params.contains(name)
+            };
+
+            // A union with one type-variable member, method-local (`T | Nil`,
+            // from `x :: Option(T)`): the variable is the argument less the
+            // union's other members.
+            if let DeclaredType::Union(members) = param_type
+                && let Some(bound) =
+                    Self::bind_union_type_var(members, arg_ty, hierarchy, &is_method_local)
+            {
+                let (name, ty) = bound;
+                Self::merge_method_local_binding(&mut method_subst, name, ty);
+            }
 
             // Handle plain (non-parametric) type param parameters.
             // e.g., `inject: initial :: A` — if A is method-local, map it to the arg type.
@@ -354,13 +394,6 @@ impl TypeChecker {
                     &stripped
                 } else {
                     arg_ty
-                };
-
-                let is_method_local = |name: &EcoString| {
-                    matches!(
-                        type_resolver::resolve_bare_declared_name(name, hierarchy),
-                        InferredType::TypeVar { .. }
-                    ) && !class_type_params.contains(name)
                 };
 
                 if WellKnownClass::Block.is(declared_base.as_str()) {
@@ -431,6 +464,51 @@ impl TypeChecker {
         }
 
         method_subst
+    }
+
+    /// The binding a union-typed parameter (`T | Nil`) gives its one type
+    /// variable, when that variable is method-local: the argument less the
+    /// union's other members, through the shared `difference` (ADR 0164 §5).
+    /// `None` when the union has no type variable or more than one, or the
+    /// argument leaves no concrete type for it.
+    fn bind_union_type_var(
+        members: &[DeclaredType],
+        arg_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+        is_method_local: &dyn Fn(&EcoString) -> bool,
+    ) -> Option<(EcoString, InferredType)> {
+        let is_type_var = |m: &DeclaredType| match m {
+            DeclaredType::Simple(name) => type_resolver::names_type_var(name, Some(hierarchy)),
+            _ => false,
+        };
+        let mut vars = members.iter().filter(|m| is_type_var(m));
+        let (Some(DeclaredType::Simple(var)), None) = (vars.next(), vars.next()) else {
+            return None;
+        };
+        if !is_method_local(var) {
+            return None;
+        }
+        let others: Vec<DeclaredType> = members
+            .iter()
+            .filter(|m| !is_type_var(m))
+            .cloned()
+            .collect();
+        // The other members are already alias-expanded: the caller read the
+        // parameter through `expand_structural`.
+        let others_ty = type_resolver::resolve_declared_type_without_aliases(
+            &DeclaredType::Union(others),
+            &HashMap::new(),
+            None,
+            TypeStringContext::Declared,
+            Some(hierarchy),
+        );
+        let bound = InferredType::difference(
+            arg_ty,
+            &others_ty,
+            TypeProvenance::Inferred(Span::default()),
+            Some(hierarchy),
+        );
+        Self::is_concrete_binding(&bound).then(|| (var.clone(), bound))
     }
 
     /// Split an argument passed to a `Block(...)` param into its parameter

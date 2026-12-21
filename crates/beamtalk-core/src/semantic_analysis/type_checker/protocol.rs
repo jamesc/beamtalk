@@ -167,7 +167,7 @@ impl TypeChecker {
         path: &mut Vec<EcoString>,
         out: &mut Vec<EcoString>,
     ) {
-        match &*self.as_alias_reference(declared) {
+        match declared {
             DeclaredType::Intersection { left, right } => {
                 self.protocol_operands(left, hierarchy, protocol_registry, path, out);
                 self.protocol_operands(right, hierarchy, protocol_registry, path, out);
@@ -175,10 +175,11 @@ impl TypeChecker {
             DeclaredType::Union(_) => {}
             DeclaredType::Simple(name) if path.contains(name) => {}
             other => {
-                if let DeclaredType::Simple(name) = other
-                    && let Some(expansion) = self.alias_expansion(name)
-                {
-                    path.push(name.clone());
+                if let Some((name, expansion)) = self.alias_expansion(other) {
+                    if path.contains(&name) {
+                        return;
+                    }
+                    path.push(name);
                     self.protocol_operands(&expansion, hierarchy, protocol_registry, path, out);
                     path.pop();
                     return;
@@ -399,6 +400,35 @@ impl TypeChecker {
         });
     }
 
+    /// Warns that the parametric alias `name` (declared with `params`) was
+    /// given `given` type arguments (ADR 0164 § Error examples): "type alias
+    /// `Option` takes 1 type argument but was given 2".
+    fn push_alias_arity_warning(
+        &mut self,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+    ) {
+        let takes = params.len();
+        let noun = if takes == 1 {
+            "type argument"
+        } else {
+            "type arguments"
+        };
+        self.diagnostics.push(
+            Diagnostic::warning(
+                format!("type alias `{name}` takes {takes} {noun} but was given {given}"),
+                span,
+            )
+            .with_category(DiagnosticCategory::Type)
+            .with_hint(format!(
+                "`{name}` is declared as `type {name}({})`",
+                params.join(", ")
+            )),
+        );
+    }
+
     /// Check the type arguments within a single type annotation.
     ///
     /// For `TypeAnnotation::Generic`, warns when the base has no type
@@ -438,10 +468,24 @@ impl TypeChecker {
                 // `Block(E, Boolean)` describes a closure signature, and
                 // `Tuple(T1, …, Tn)` is the positional tuple type the checker
                 // itself infers for tuple literals and FFI specs (BT-4220).
+                let alias = self
+                    .alias_registry
+                    .as_deref()
+                    .and_then(|registry| registry.get(&base.name))
+                    .map(|info| (info.name.clone(), info.params.clone()));
                 let has_type_params = if WellKnownClass::from_str(&base.name)
                     .is_some_and(WellKnownClass::has_variadic_type_args)
                 {
                     true
+                } else if let Some((name, params)) = &alias {
+                    // ADR 0164 §5: a parametric alias given the wrong
+                    // number of arguments warns (a missing one is
+                    // `Dynamic`, an extra one ignored); one without
+                    // parameters takes the class wording below.
+                    if !params.is_empty() && params.len() != parameters.len() {
+                        self.push_alias_arity_warning(name, params, parameters.len(), *span);
+                    }
+                    !params.is_empty()
                 } else if let Some(class_info) = hierarchy.get_class(&base.name) {
                     !class_info.type_params.is_empty()
                 } else if let Some(proto_info) = protocol_registry.get(&base.name) {

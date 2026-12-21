@@ -18,13 +18,12 @@
 //! **References:**
 //! - ADRs: 0025 (gradual typing), 0068 (parametric types and protocols)
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 
 use crate::ast::TypeAnnotation;
-use crate::semantic_analysis::alias_registry::AliasRegistry;
+use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 use crate::source_analysis::Span;
@@ -270,8 +269,13 @@ pub(in crate::semantic_analysis) fn resolve_declared_type_in_with_alias_deps(
 ) -> (InferredType, Vec<EcoString>) {
     let mut walk = Resolver::new(subst, protocol_registry, alias_registry, ctx, hierarchy);
     let resolved = walk.resolve(dt);
-    let mut touched: Vec<EcoString> = walk.memo.into_keys().collect();
+    let mut touched: Vec<EcoString> = walk
+        .memo
+        .into_keys()
+        .chain(walk.instance_memo.into_values().map(|(name, _)| name))
+        .collect();
     touched.sort();
+    touched.dedup();
     (resolved, touched)
 }
 
@@ -504,6 +508,11 @@ struct Resolver<'a> {
     hierarchy: Option<&'a ClassHierarchy>,
     expanding: Vec<EcoString>,
     memo: HashMap<EcoString, InferredType>,
+    /// Parametric alias instantiations already resolved in this call, keyed
+    /// by the reference as written (`Option(Integer)`), with the alias name
+    /// for dependency recording (ADR 0164 §5). Kept apart from `memo`, whose
+    /// keys are alias names.
+    instance_memo: HashMap<EcoString, (EcoString, InferredType)>,
 }
 
 impl<'a> Resolver<'a> {
@@ -522,11 +531,54 @@ impl<'a> Resolver<'a> {
             hierarchy,
             expanding: Vec::new(),
             memo: HashMap::new(),
+            instance_memo: HashMap::new(),
         }
     }
 }
 
 impl Resolver<'_> {
+    /// `info` instantiated with `args` (ADR 0164 §5): the arguments are
+    /// resolved first, so an alias an argument names is recorded as a
+    /// dependency even when its parameter is unused, then substituted
+    /// (simultaneously, [`AliasInfo::instantiate`]) into the declared body,
+    /// which is resolved. The result is tagged `Aliased` with the
+    /// instantiation's display name, `Option(Integer)`. `dt` (the reference as
+    /// written) keys `instance_memo`: every name in it resolves the same way
+    /// for the whole call.
+    fn resolve_alias_instance(
+        &mut self,
+        info: &AliasInfo,
+        dt: &DeclaredType,
+        args: &[DeclaredType],
+    ) -> InferredType {
+        let key = EcoString::from(dt.to_string());
+        if let Some((_, cached)) = self.instance_memo.get(&key) {
+            return cached.clone();
+        }
+        let resolved_args: Vec<InferredType> = args.iter().map(|a| self.resolve(a)).collect();
+        if self.expanding.contains(&info.name) {
+            // As for a bare reference: a cycle that slipped past
+            // declaration-time checking resolves to `Dynamic`, never a hang.
+            return InferredType::Dynamic(DynamicReason::Unknown);
+        }
+        let arg_names: Vec<String> = (0..info.params.len())
+            .map(|i| {
+                resolved_args.get(i).map_or_else(
+                    || "Dynamic".to_string(),
+                    |a| a.display_as_alias_argument().to_string(),
+                )
+            })
+            .collect();
+        let display = eco_format!("{}({})", info.name, arg_names.join(", "));
+        self.expanding.push(info.name.clone());
+        let resolved = self.resolve(&info.instantiate(args));
+        self.expanding.pop();
+        let resolved = resolved.tag_alias_expansion(display, Span::default());
+        self.instance_memo
+            .insert(key, (info.name.clone(), resolved.clone()));
+        resolved
+    }
+
     /// The actual resolution recursion, guarded by `expanding` — the stack of
     /// alias names currently being expanded on the current path — and cached by
     /// `memo` — every alias name already *fully* resolved earlier in this same
@@ -570,14 +622,14 @@ impl Resolver<'_> {
     /// AST path) — every call site resolves through this one recursion.
     #[allow(clippy::too_many_lines)] // one match arm per DeclaredType variant — see resolve_declared_type's doc
     fn resolve(&mut self, dt: &DeclaredType) -> InferredType {
-        // ADR 0164 phase 1: a parametric alias applied to arguments
-        // (`Option(Integer)`) resolves like its bare reference, every
-        // parameter `Dynamic`, until phase 2 substitutes the arguments —
-        // never as a nominal class named after the alias.
-        if let Some(registry) = self.alias_registry
-            && let Cow::Owned(bare) = registry.as_alias_reference(dt)
+        // ADR 0164 §5: a parametric alias applied to arguments
+        // (`Option(Integer)`) is an instantiation of the alias, never a
+        // nominal class named after it.
+        if let DeclaredType::Generic { base, parameters } = dt
+            && let Some(registry) = self.alias_registry
+            && let Some(info) = registry.get(base).filter(|info| info.is_parametric())
         {
-            return self.resolve(&bare);
+            return self.resolve_alias_instance(info, dt, parameters);
         }
         match dt {
             DeclaredType::Simple(name) => {

@@ -3274,6 +3274,34 @@ mod tests {
     }
 
     #[test]
+    fn hover_on_parametric_alias_instantiation_shows_its_arguments_and_expansion() {
+        // ADR 0164 §8: a non-recursive instantiation shows its display name
+        // with the arguments, then the expansion.
+        let source = "type Option(T) = T | Nil\n\n\
+                       Object subclass: Probe\n  run: x :: Option(Integer) => x\n";
+        let tokens = lex_with_eof(source);
+        let (module, _) = parse(tokens);
+        let hierarchy = ClassHierarchy::build(&module).0;
+        let alias_registry = alias_registry_for(&module, &hierarchy);
+        let offset = source.rfind("=> x").unwrap() + "=> ".len();
+        let hover = compute_hover(
+            &module,
+            source,
+            pos_at(source, offset),
+            &hierarchy,
+            None,
+            Some(&std::sync::Arc::new(alias_registry)),
+            None,
+        )
+        .expect("should get hover for an instantiation-typed param");
+        assert!(
+            hover.contents.contains("Option(Integer) (Integer | Nil)"),
+            "Got: {}",
+            hover.contents
+        );
+    }
+
+    #[test]
     fn hover_without_alias_registry_does_not_resolve_alias() {
         // Sanity check for the `alias_registry: None` default (real LSP
         // callers today — see `language_service::mod::hover`'s doc): without

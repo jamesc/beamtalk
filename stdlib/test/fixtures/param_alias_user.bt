@@ -1,0 +1,27 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ParamAliasUser — fixture for parametric_alias_test.bt (ADR 0164 phase 2).
+// Its methods are typed with instantiations of parametric aliases declared
+// here, so they get parametric `-type` specs and the class loads.
+
+type ParamAliasOpt(T) = T | Nil
+type ParamAliasTable(V) = Dictionary(String, V)
+type ParamAliasPair(A, B) = ParamAliasOpt(A) | List(B)
+type ParamAliasStep(X) = Block(X, X)
+
+Object subclass: ParamAliasUser
+  class firstOr: xs :: List(Integer) -> ParamAliasOpt(Integer) =>
+    xs isEmpty ifTrue: [nil] ifFalse: [xs first]
+
+  class lookup: key :: String in: table :: ParamAliasTable(Integer) -> ParamAliasOpt(Integer) =>
+    table at: key ifAbsent: [nil]
+
+  class orZero: x :: ParamAliasOpt(T) -> T | Integer =>
+    x ifNil: [0] ifNotNil: [:v | v]
+
+  class apply: step :: ParamAliasStep(Integer) to: n :: Integer -> Integer =>
+    step value: n
+
+  class describe: p :: ParamAliasPair(Integer, String) -> String =>
+    p printString

@@ -309,15 +309,21 @@ fn leaks_sees_a_nested_type_variable_and_nominal_class() {
 }
 
 #[test]
-fn parametric_alias_with_arguments_resolves_like_its_bare_reference() {
-    // Not a nominal class named `Option` (ADR 0164 §5; phase 2 substitutes
-    // the argument).
+fn parametric_alias_with_arguments_is_instantiated() {
+    // Not a nominal class named `Option` (ADR 0164 §5): the argument is
+    // substituted into the body.
     let registry = alias_table(&["type Option(T) = T | Nil"]);
     let none = HashMap::new();
     let applied = resolve("Option(Integer)", &none, &registry);
     assert!(!leaks(&applied, "Option"), "{applied:?}");
     assert!(!leaks(&applied, "T"), "{applied:?}");
-    assert_eq!(applied, resolve("Option", &none, &registry));
+    assert_eq!(
+        applied,
+        InferredType::union_of(&[
+            InferredType::known("Integer"),
+            InferredType::known("UndefinedObject")
+        ])
+    );
 }
 
 #[test]
@@ -346,8 +352,9 @@ fn multi_letter_alias_parameter_is_not_a_nominal_class() {
 
 #[test]
 fn non_parametric_alias_applied_to_arguments_is_unchanged() {
-    // Only parametric aliases take the new path; `MyList(Integer)` on a
-    // non-parametric alias keeps today's behaviour (phase 2 adds a warning).
+    // Only parametric aliases are instantiated; `MyList(Integer)` on a
+    // non-parametric alias keeps today's behaviour, with the class-wording
+    // warning (`adr0164_alias_instantiation`).
     let registry = alias_table(&["type MyList = List"]);
     let resolved = resolve("MyList(Integer)", &HashMap::new(), &registry);
     assert_eq!(resolved.as_known().map(EcoString::as_str), Some("MyList"));
@@ -356,9 +363,9 @@ fn non_parametric_alias_applied_to_arguments_is_unchanged() {
 #[test]
 fn internal_parametric_alias_with_arguments_is_expanded_for_export() {
     // An exported signature must not carry an internal alias: a consumer
-    // package has no `Opt` and would read `Opt(Integer)` as a nominal class,
-    // while inside the package it means the bare `Opt` (every parameter
-    // `Dynamic`).
+    // package has no `Opt` and would read `Opt(Integer)` as a nominal class.
+    // Inside the package it is the instantiation; the bare `Opt` has every
+    // parameter `Dynamic` (ADR 0164 §5).
     use crate::semantic_analysis::alias_expansion::InternalAliasExpander;
     use crate::semantic_analysis::class_hierarchy::DeclaredType;
     let module = parse_module("internal type Opt(T) = T | Nil\ninternal type Plain = Integer\n");
@@ -366,7 +373,12 @@ fn internal_parametric_alias_with_arguments_is_expanded_for_export() {
         InternalAliasExpander::from_alias_infos(&AliasRegistry::extract_alias_infos(&module));
     let bare = expander.expand(&DeclaredType::simple("Opt"));
     assert_eq!(bare.to_string(), "Dynamic | Nil");
-    assert_eq!(expander.expand(&DeclaredType::parse("Opt(Integer)")), bare);
+    assert_eq!(
+        expander
+            .expand(&DeclaredType::parse("Opt(Integer)"))
+            .to_string(),
+        "Integer | Nil"
+    );
     // A non-parametric alias given arguments keeps today's behaviour.
     assert_eq!(
         expander

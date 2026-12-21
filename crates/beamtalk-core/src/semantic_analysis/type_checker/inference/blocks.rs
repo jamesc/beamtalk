@@ -961,65 +961,33 @@ impl TypeChecker {
     }
 
     /// BT-6371: `dt` with every alias reachable through its `Simple` /
-    /// `Union` / `Generic` structure replaced by the alias's declared
-    /// right-hand side (following alias chains), so [`Self::find_block_arm`]
-    /// and the block-parameter push-down see the structured `Block(...)`
-    /// type. Records each alias it expands into `referenced_aliases`.
+    /// `Union` / `Generic` structure replaced by the alias's instantiated
+    /// right-hand side ([`AliasRegistry::expand_structural`]), so
+    /// [`Self::find_block_arm`] and the block-parameter push-down see the
+    /// structured `Block(...)` type. Records each alias it expands into
+    /// `referenced_aliases`.
     ///
     /// A callee's type variable (`E`, `T`, `A`: a single capital that names no
-    /// class) is never looked up as an alias: the resolver substitutes type
-    /// parameters before it consults the alias table, so `type E = String` in
-    /// the caller must not retype `List(E)`'s block parameter. A union an
-    /// alias expands to inside a union is flattened, so `find_block_arm` sees
-    /// every member at the top level.
+    /// class) is never looked up as an alias, so `type E = String` in the
+    /// caller must not retype `List(E)`'s block parameter.
+    ///
+    /// [`AliasRegistry::expand_structural`]: crate::semantic_analysis::alias_registry::AliasRegistry::expand_structural
     pub(in crate::semantic_analysis::type_checker) fn expand_declared_aliases(
         &mut self,
         dt: &DeclaredType,
         hierarchy: &ClassHierarchy,
     ) -> DeclaredType {
-        self.expand_declared_aliases_bounded(dt, hierarchy, 16)
-    }
-
-    fn expand_declared_aliases_bounded(
-        &mut self,
-        dt: &DeclaredType,
-        hierarchy: &ClassHierarchy,
-        depth: u8,
-    ) -> DeclaredType {
-        if depth == 0 || self.alias_registry.is_none() {
+        let Some(registry) = self.alias_registry.clone() else {
             return dt.clone();
-        }
-        match &*self.as_alias_reference(dt) {
-            DeclaredType::Simple(name) => {
-                if type_resolver::names_type_var(name, Some(hierarchy)) {
-                    return dt.clone();
-                }
-                match self.alias_expansion(name) {
-                    Some(expanded) => {
-                        self.expand_declared_aliases_bounded(&expanded, hierarchy, depth - 1)
-                    }
-                    None => dt.clone(),
-                }
-            }
-            DeclaredType::Union(members) => {
-                let mut flat = Vec::with_capacity(members.len());
-                for member in members {
-                    match self.expand_declared_aliases_bounded(member, hierarchy, depth - 1) {
-                        DeclaredType::Union(inner) => flat.extend(inner),
-                        other => flat.push(other),
-                    }
-                }
-                DeclaredType::Union(flat)
-            }
-            DeclaredType::Generic { base, parameters } => DeclaredType::Generic {
-                base: base.clone(),
-                parameters: parameters
-                    .iter()
-                    .map(|p| self.expand_declared_aliases_bounded(p, hierarchy, depth - 1))
-                    .collect(),
+        };
+        let referenced = &mut self.referenced_aliases;
+        registry.expand_structural(
+            dt,
+            &|name| type_resolver::names_type_var(name, Some(hierarchy)),
+            &mut |name| {
+                referenced.insert(name.clone());
             },
-            _ => dt.clone(),
-        }
+        )
     }
 
     /// Infer argument types, propagating block parameter types from the callee
@@ -1235,6 +1203,7 @@ impl TypeChecker {
             &class_subst,
             hierarchy,
             &method.defined_in,
+            self.alias_registry.as_deref(),
         );
 
         // Phase 2: Re-infer block arguments with typed params
@@ -1454,6 +1423,7 @@ impl TypeChecker {
                 &class_subst,
                 hierarchy,
                 &method.defined_in,
+                self.alias_registry.as_deref(),
             );
 
             for (i, arg) in arguments.iter().enumerate() {
