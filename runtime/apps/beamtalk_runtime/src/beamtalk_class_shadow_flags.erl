@@ -239,6 +239,7 @@ actual transitions write (set when unset, erase when set); both are rare
     is_set/2,
     is_shadowed/1,
     direct_call_ok/2,
+    derived_key/1,
     body_route/2,
     shadow_free/2,
     invalidate/1,
@@ -537,6 +538,19 @@ method.
 -spec is_shadowed(atom()) -> boolean().
 is_shadowed(ClassName) ->
     is_set(runtime_fun, ClassName).
+
+-doc """
+The `persistent_term` key of `ClassName`'s derived direct-call flag (ADR 0166
+Decision 4): its metaclass tag. Compiled class-side self-sends read it inline
+(`persistent_term:get(Key, false)`); the compiler spells the same atom
+(`util::metaclass_tag`), and the shared fixture
+`test/fixtures/derived_key.cases` pins both spellings. The key is `true`
+exactly when `body_route/2` answers `compiled`; absent means "ask
+`beamtalk_class_dispatch:class_self_direct_ok/4`", which installs it.
+""".
+-spec derived_key(atom()) -> atom().
+derived_key(ClassName) ->
+    beamtalk_class_registry:class_object_tag(ClassName).
 
 -doc """
 True exactly when the class is ready and nothing shadows its compiled class

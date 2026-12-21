@@ -130,6 +130,85 @@ direct_call_ok_test_() ->
                 beamtalk_test_proc:stop(Pid)
             end
         end},
+        {"ADR 0166: the derived key a compiled self-send reads is derived_key/1", fun() ->
+            %% The compiler spells the key as the metaclass tag
+            %% (`util::metaclass_tag`); the Rust side asserts its emitted read
+            %% against the same fixture
+            %% (`class_self_send_read_key_matches_derived_key_fixture`).
+            Cases = beamtalk_test_corpus:load_json_fixture([
+                "runtime",
+                "apps",
+                "beamtalk_runtime",
+                "test",
+                "fixtures",
+                "class_registered_name_conformance.json"
+            ]),
+            ?assert(length(Cases) > 0),
+            lists:foreach(
+                fun(#{<<"class">> := Class, <<"tag">> := Tag}) ->
+                    Name = binary_to_atom(Class, utf8),
+                    ?assertEqual(
+                        binary_to_atom(Tag, utf8), beamtalk_class_shadow_flags:derived_key(Name)
+                    )
+                end,
+                Cases
+            ),
+            %% The key the module installs is that key.
+            Name = 'Bt6606Install',
+            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            try
+                install(Name),
+                ?assertEqual(
+                    true,
+                    persistent_term:get(beamtalk_class_shadow_flags:derived_key(Name), false)
+                )
+            after
+                beamtalk_test_proc:stop(Pid)
+            end
+        end},
+        {"ADR 0166: a derived key of true implies class_self_direct_ok answers true", fun() ->
+            %% The inline read replaces the guard on a hit, so it must never
+            %% say `true` where the guard says `false`, in any class state.
+            Name = 'Bt6606Implies',
+            Key = beamtalk_class_shadow_flags:derived_key(Name),
+            Check = fun() ->
+                case persistent_term:get(Key, false) of
+                    true ->
+                        ?assert(
+                            beamtalk_class_dispatch:class_self_direct_ok(
+                                Name, Key, Name, testSelf
+                            )
+                        );
+                    _ ->
+                        ok
+                end
+            end,
+            Pid = beamtalk_test_class:start(Name, class_info(#{})),
+            MetaObj = beamtalk_class_object:new_meta(Name, Pid),
+            try
+                Check(),
+                install(Name),
+                ?assertEqual(true, persistent_term:get(Key, false)),
+                Check(),
+                %% A runtime fun raises the shadow and erases the key first.
+                ok = beamtalk_test_class_row:install_class_fun(Pid, bt6606_patched, fun(_) -> ok end),
+                ?assertEqual(false, persistent_term:get(Key, false)),
+                Check(),
+                ?assertNot(beamtalk_class_dispatch:class_self_direct_ok(Name, Key, Name, testSelf)),
+                %% A reload and a class-side removeSelector: erase it.
+                {ok, _} = beamtalk_object_class:update_class(Name, #{module => ?HELPER, meta => #{}}),
+                Check(),
+                absent = beamtalk_class_refactor:classRemoveSelectorIfAbsent(
+                    MetaObj, bt6606_absent, fun() -> absent end
+                ),
+                ?assertEqual(false, persistent_term:get(Key, false)),
+                Check()
+            after
+                beamtalk_test_proc:stop(Pid)
+            end,
+            %% Row removal.
+            ?assertEqual(false, persistent_term:get(Key, false))
+        end},
         {"row removal drops the derived flag", fun() ->
             Name = 'Bt4299Delete',
             Pid = beamtalk_test_class:start(Name, class_info(#{})),

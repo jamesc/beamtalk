@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0166 Decision 4: a subclass overriding the selector a parent's class
+// method self-sends, so the template-method receiver check must still miss.
+
+GscSelfSend subclass: GscSelfSendChild
+
+  class base -> Symbol => #override
