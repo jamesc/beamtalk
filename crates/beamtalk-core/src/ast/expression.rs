@@ -959,6 +959,10 @@ pub struct KeywordPart {
 /// `Debug` omits [`KeywordPart::receiver_not_block`]: it is an analysis result,
 /// not syntax, so the parser AST dumps the snapshot tests pin do not change
 /// with it.
+#[allow(
+    clippy::missing_fields_in_debug,
+    reason = "receiver_not_block is analysis output; leaving it out keeps the pinned parser AST dumps stable"
+)]
 impl std::fmt::Debug for KeywordPart {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeywordPart")
