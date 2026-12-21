@@ -96,12 +96,21 @@ On success: registers the class with the runtime and returns `{ok, ClassPid}`.
 Hot reload: if the class already exists, updates it and returns `{ok, ClassPid}`.
 On failure: returns `{error, #beamtalk_error{}}` without stopping any process.
 
+A superclass named by a class that is being renamed in place is waited for, and the class is
+then defined under the renamed superclass (BT-6558, `superclass_after_rename/1`).
+
 ADR 0038 Phase 1: Backing for `@intrinsic classBuilderRegister`.
 """.
 -spec register(map()) -> {ok, pid()} | {error, #beamtalk_error{}}.
 register(BuilderState) when is_map(BuilderState) ->
+    case superclass_after_rename(maps:get(superclassRef, BuilderState, nil)) of
+        {ok, SuperclassRef} -> register_under(BuilderState, SuperclassRef);
+        {error, _} = Refused -> Refused
+    end.
+
+-spec register_under(map(), term()) -> {ok, pid()} | {error, #beamtalk_error{}}.
+register_under(BuilderState, SuperclassRef) ->
     ClassName = maps:get(className, BuilderState, nil),
-    SuperclassRef = maps:get(superclassRef, BuilderState, nil),
     FieldSpecs = maps:get(fieldSpecs, BuilderState, #{}),
     MethodSpecs = maps:get(methodSpecs, BuilderState, #{}),
     Modifiers = maps:get(modifiers, BuilderState, []),
@@ -146,6 +155,42 @@ register(BuilderState) when is_map(BuilderState) ->
 %%% ============================================================================
 %%% Internal functions
 %%% ============================================================================
+
+%% BT-6558: a superclass named by a rename that is in flight (`mark_renaming/2`) is waited for
+%% (`beamtalk_class_registry:await_rename/1`, bounded as a reader's wait is) and then resolved
+%% by its current name (`current_name/1`, which follows the rename record), so the define
+%% answers as if it ran after the rename: the subclass names the renamed class. Without the
+%% wait, a subclass row that landed after the rename's second re-point pass kept the old name,
+%% and an unrelated class defined later under that name silently became its superclass.
+%% A rename that failed leaves the old name held, so the old name is kept; a name renamed
+%% again meanwhile is followed, and a rename of the new name is waited for in turn.
+%% A superclass given as a pid or a class object needs no wait: its name is asked of the
+%% class process (`resolve_superclass_name/1`), which answers after its rename handler.
+%% Past the deadline the define is refused, and nothing changed.
+-spec superclass_after_rename(term()) -> {ok, term()} | {error, #beamtalk_error{}}.
+superclass_after_rename(Name) when is_atom(Name), Name =/= nil ->
+    case beamtalk_class_registry:rename_in_flight(Name) of
+        false ->
+            {ok, Name};
+        true ->
+            case beamtalk_class_registry:await_rename(Name) of
+                ok ->
+                    case beamtalk_class_registry:current_name(Name) of
+                        {ok, Name} -> {ok, Name};
+                        {ok, Current} -> superclass_after_rename(Current);
+                        not_found -> {ok, Name}
+                    end;
+                {error, timeout} ->
+                    Error1 = beamtalk_error:new(class_unavailable, Name, 'superclass:'),
+                    {error,
+                        beamtalk_error:with_hint(
+                            Error1,
+                            <<"a rename of the superclass did not finish in time; nothing changed, try again">>
+                        )}
+            end
+    end;
+superclass_after_rename(Ref) ->
+    {ok, Ref}.
 
 %% A class built by a Beamtalk `ClassBuilder` (`register` sends the builder's
 %% own pid as `builderPid`) is registered as an edit of the workspace's single
