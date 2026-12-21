@@ -1,0 +1,50 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// ApiReply — what a Conduit operation answers: an HTTP status and a JSON body.
+///
+/// The domain (`ConduitDb`) answers ApiReplies so that the HTTP layer
+/// (`ConduitApi`) only has to serialise them. Error replies use the
+/// RealWorld error shape, `{"errors": {"<field>": ["<message>"]}}`.
+///
+/// ## Examples
+/// ```beamtalk
+/// (ApiReply notFound: "article") status            // => 404
+/// (ApiReply notFound: "article") body              // => #{"errors" => #{"article" => #("not found")}}
+/// (ApiReply ok: #{"tags" => #()}) isError          // => false
+/// ApiReply noContent body                          // => nil
+/// ```
+Value subclass: ApiReply
+  field: status :: Integer = 200
+  field: body :: Dictionary | Nil = nil
+
+  class ok: body :: Dictionary -> ApiReply => self status: 200 body: body
+
+  class created: body :: Dictionary -> ApiReply => self status: 201 body: body
+
+  class noContent -> ApiReply => self status: 204 body: nil
+
+  /// An error reply: `errors` maps each field to its messages.
+  class status: status :: Integer errors: errors :: Dictionary -> ApiReply =>
+    self status: status body: #{"errors" => errors}
+
+  class status: status :: Integer field: field :: String message: message :: String -> ApiReply =>
+    self status: status errors: (#{} at: field put: (#() add: message))
+
+  /// 422: the request failed validation.
+  class invalid: errors :: Dictionary -> ApiReply =>
+    self status: 422 errors: errors
+
+  /// 401: no usable token.
+  class unauthorized: message :: String -> ApiReply =>
+    self status: 401 field: "token" message: message
+
+  /// 403: the resource belongs to someone else.
+  class forbidden: resource :: String -> ApiReply =>
+    self status: 403 field: resource message: "forbidden"
+
+  /// 404 for `resource` (`"article"`, `"profile"`, `"comment"`).
+  class notFound: resource :: String -> ApiReply =>
+    self status: 404 field: resource message: "not found"
+
+  isError -> Boolean => self.status >= 400

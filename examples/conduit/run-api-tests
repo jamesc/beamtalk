@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+#
+# Run the RealWorld API test suite (Hurl) against this Conduit server.
+#
+#   ./run-api-tests              build, start a server on $PORT, run every suite file, stop it
+#   ./run-api-tests auth.hurl    run only the named files from specs/api/hurl/
+#   HOST=http://localhost:8000 ./run-api-tests
+#                                test a server that is already running
+#
+# The suite comes from gothinkster/realworld at a pinned commit, checked out
+# under _build/realworld. Hurl is used from PATH when present; otherwise the
+# pinned npm package is installed under _build/hurl (needs node and npm).
+set -euo pipefail
+
+# The suite version this example passes: gothinkster/realworld specs/api/hurl.
+REALWORLD_REPO="https://github.com/gothinkster/realworld"
+REALWORLD_COMMIT="4248dbe042138a357578c15a655a38c12abba353" # 2026-11-20
+HURL_VERSION="8.1.0"
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+BUILD="$DIR/_build"
+SPEC="$BUILD/realworld"
+PORT="${PORT:-8000}"
+
+log() { echo "run-api-tests: $*" >&2; }
+
+fetch_suite() {
+  if [ "$(git -C "$SPEC" rev-parse HEAD 2>/dev/null || true)" = "$REALWORLD_COMMIT" ]; then
+    return
+  fi
+  log "fetching the RealWorld suite at $REALWORLD_COMMIT"
+  rm -rf "$SPEC"
+  mkdir -p "$SPEC"
+  git -C "$SPEC" init -q
+  git -C "$SPEC" fetch -q --depth 1 "$REALWORLD_REPO" "$REALWORLD_COMMIT"
+  git -C "$SPEC" checkout -q FETCH_HEAD
+}
+
+find_hurl() {
+  if command -v hurl >/dev/null 2>&1; then
+    HURL_BIN="$(dirname "$(command -v hurl)")"
+    return
+  fi
+  HURL_BIN="$BUILD/hurl/node_modules/.bin"
+  if [ ! -x "$HURL_BIN/hurl" ]; then
+    command -v npm >/dev/null 2>&1 || {
+      log "hurl is not on PATH and npm is not available to install it (https://hurl.dev)"
+      exit 1
+    }
+    log "installing hurl $HURL_VERSION under _build/hurl"
+    mkdir -p "$BUILD/hurl"
+    npm install --prefix "$BUILD/hurl" --no-save --no-audit --no-fund \
+      "@orangeopensource/hurl@$HURL_VERSION" >&2
+  fi
+}
+
+SERVER_PID=""
+stop_server() {
+  [ -n "$SERVER_PID" ] || return 0
+  # `beamtalk run` and its BEAM node share the process group set up by setsid.
+  kill -TERM -- "-$SERVER_PID" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    kill -0 -- "-$SERVER_PID" 2>/dev/null || return 0
+    sleep 0.5
+  done
+  kill -KILL -- "-$SERVER_PID" 2>/dev/null || true
+}
+
+start_server() {
+  log "building"
+  (cd "$DIR" && beamtalk build) >&2
+  log "starting the server on port $PORT (log: _build/conduit-server.log)"
+  setsid bash -c "cd '$DIR' && exec beamtalk run Conduit main: '$PORT'" \
+    >"$BUILD/conduit-server.log" 2>&1 &
+  SERVER_PID=$!
+  trap stop_server EXIT
+  for _ in $(seq 1 120); do
+    if curl -sf "http://localhost:$PORT/api/tags" >/dev/null 2>&1; then
+      return
+    fi
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    sleep 0.5
+  done
+  log "the server did not start; see _build/conduit-server.log"
+  cat "$BUILD/conduit-server.log" >&2
+  exit 1
+}
+
+mkdir -p "$BUILD"
+fetch_suite
+find_hurl
+
+if [ -z "${HOST:-}" ]; then
+  start_server
+  HOST="http://localhost:$PORT"
+fi
+
+FILES=()
+for f in "$@"; do
+  FILES+=("$SPEC/specs/api/hurl/$(basename "$f")")
+done
+
+PATH="$HURL_BIN:$PATH" HOST="$HOST" "$SPEC/specs/api/run-api-tests-hurl.sh" ${FILES[@]+"${FILES[@]}"}

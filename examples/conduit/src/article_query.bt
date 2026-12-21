@@ -1,0 +1,40 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// ArticleQuery — the filters and page of `GET /api/articles` and the feed.
+///
+/// `tag`, `author` and `favorited` are nil when not given. `limit`
+/// defaults to 20 and `offset` to 0; a value that is not a non-negative
+/// integer keeps the default.
+///
+/// ## Examples
+/// ```beamtalk
+/// q := ArticleQuery fromParams: #{"tag" => "bt", "limit" => "2", "offset" => "x"}
+/// q tag                       // => "bt"
+/// q limit                     // => 2
+/// q offset                    // => 0
+/// q page: #(1, 2, 3, 4)       // => #(1, 2)
+/// (q withOffset: 3) page: #(1, 2, 3, 4)   // => #(4)
+/// ```
+Value subclass: ArticleQuery
+  field: tag :: String | Nil = nil
+  field: author :: String | Nil = nil
+  field: favorited :: String | Nil = nil
+  field: limit :: Integer = 20
+  field: offset :: Integer = 0
+
+  /// The query from a request's query parameters.
+  class fromParams: params :: Dictionary -> ArticleQuery =>
+    self new: #{
+      #tag => (params at: "tag" ifAbsent: [nil]),
+      #author => (params at: "author" ifAbsent: [nil]),
+      #favorited => (params at: "favorited" ifAbsent: [nil]),
+      #limit => (self count: (params at: "limit" ifAbsent: [nil]) default: 20),
+      #offset => (self count: (params at: "offset" ifAbsent: [nil]) default: 0)
+    }
+
+  class count: text :: String | Nil default: default :: Integer -> Integer =>
+    (text notNil and: [text matchesRegex: "^[0-9]+$"]) ifTrue: [text asInteger] ifFalse: [default]
+
+  /// The `limit` items of `items` starting at `offset`.
+  page: items :: List -> List => (items drop: self.offset) take: self.limit

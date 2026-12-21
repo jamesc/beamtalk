@@ -1,0 +1,89 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BUnit tests for Validation: the RealWorld field rules and messages.
+
+TestCase subclass: ValidationTest
+
+  validUser -> Dictionary =>
+    #{"username" => "ann", "email" => "ann@example.com", "password" => "password1"}
+
+  testValidRegistrationHasNoErrors =>
+    self assert: (Validation registration: self validUser) equals: #{}
+
+  testRegistrationRequiresEveryField =>
+    errors := Validation registration: #{}
+    self assert: (errors at: "username") equals: #("can't be blank")
+    self assert: (errors at: "email") equals: #("can't be blank")
+    self assert: (errors at: "password") equals: #("can't be blank")
+
+  testWhitespaceIsBlank =>
+    errors := Validation registration: (self validUser at: "username" put: "   ")
+    self assert: (errors at: "username") equals: #("can't be blank")
+
+  testNullIsBlank =>
+    errors := Validation registration: (self validUser at: "email" put: nil)
+    self assert: (errors at: "email") equals: #("can't be blank")
+
+  testMalformedEmailIsInvalid =>
+    #("ann", "ann@", "ann@example", "a b@example.com") do: [:bad |
+      errors := Validation registration: (self validUser at: "email" put: bad)
+      self assert: (errors at: "email") equals: #("is invalid")
+    ]
+
+  testShortPasswordIsRejected =>
+    errors := Validation registration: (self validUser at: "password" put: "short7c")
+    self assert: (errors at: "password") equals: #("is too short (minimum is 8 characters)")
+
+  testEightCharacterPasswordIsAccepted =>
+    self
+      assert: (Validation registration: (self validUser at: "password" put: "bonjour1"))
+      equals: #{}
+
+  testLoginDoesNotCheckPasswordLength =>
+    self assert: (Validation login: #{"email" => "ann@example.com", "password" => "x"}) equals: #{}
+
+  testLoginRequiresAnEmail =>
+    errors := Validation login: #{"email" => "", "password" => "password1"}
+    self assert: (errors at: "email") equals: #("can't be blank")
+
+  testUserUpdateChecksOnlyPresentFields =>
+    self assert: (Validation userUpdate: #{"bio" => "hi"}) equals: #{}
+
+  testUserUpdateAllowsNullBioAndImage =>
+    self assert: (Validation userUpdate: #{"bio" => nil, "image" => nil}) equals: #{}
+
+  testUserUpdateRejectsNullEmail =>
+    errors := Validation userUpdate: #{"email" => nil}
+    self assert: (errors at: "email") equals: #("can't be blank")
+
+  testUserUpdateRejectsNullPassword =>
+    errors := Validation userUpdate: #{"password" => nil}
+    self assert: (errors at: "password") equals: #("can't be blank")
+
+  testArticleRequiresTitleDescriptionAndBody =>
+    errors := Validation article: #{"title" => "", "description" => "d"}
+    self assert: errors keys sort equals: #("body", "title")
+
+  testArticleTagListMustBeStrings =>
+    errors := Validation article: #{
+      "title" => "t",
+      "description" => "d",
+      "body" => "b",
+      "tagList" => #(1)
+    }
+    self assert: (errors includesKey: "tagList")
+
+  testArticleUpdateAllowsAnEmptyTagList =>
+    self assert: (Validation articleUpdate: #{"tagList" => #()}) equals: #{}
+
+  testArticleUpdateRejectsANullTagList =>
+    self assert: ((Validation articleUpdate: #{"tagList" => nil}) includesKey: "tagList")
+
+  testArticleUpdateRejectsABlankTitle =>
+    errors := Validation articleUpdate: #{"title" => ""}
+    self assert: (errors at: "title") equals: #("can't be blank")
+
+  testCommentRequiresABody =>
+    errors := Validation comment: #{"body" => ""}
+    self assert: (errors at: "body") equals: #("can't be blank")

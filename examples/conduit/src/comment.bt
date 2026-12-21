@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// Comment — a comment on an article.
+///
+/// ## Examples
+/// ```beamtalk
+/// c := Comment new: #{#id => 5, #articleId => 1, #authorId => 7, #body => "Nice"}
+/// (c asJsonWithAuthor: #{}) at: "id"   // => 5
+/// ```
+Value subclass: Comment
+  field: id :: Integer = 0
+  field: articleId :: Integer = 0
+  field: authorId :: Integer = 0
+  field: body :: String = ""
+  field: createdAt :: Integer = 0
+  field: updatedAt :: Integer = 0
+
+  /// The `comment` object; `author` is the author's profile as the viewer
+  /// sees it.
+  asJsonWithAuthor: author :: Dictionary -> Dictionary =>
+    #{
+      "id" => self.id,
+      "createdAt" => (Timestamp iso: self.createdAt),
+      "updatedAt" => (Timestamp iso: self.updatedAt),
+      "body" => self.body,
+      "author" => author
+    }
