@@ -312,7 +312,7 @@ with_latin1_device(Device, Fun) ->
 
 -spec device_encoding(atom()) -> latin1 | unicode.
 device_encoding(Device) ->
-    case catch io:getopts(Device) of
+    try io:getopts(Device) of
         Opts when is_list(Opts) ->
             case proplists:get_value(encoding, Opts, unicode) of
                 latin1 -> latin1;
@@ -320,6 +320,8 @@ device_encoding(Device) ->
             end;
         _ ->
             unicode
+    catch
+        _:_ -> unicode
     end.
 
 -spec set_encoding(atom(), latin1 | unicode) -> ok | {error, term()}.
