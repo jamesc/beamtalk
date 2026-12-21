@@ -29,8 +29,17 @@ erlang_self() ->
 %% dispatch/3 — builtin selectors
 %%====================================================================
 
-dispatch_class_returns_erlang_test() ->
-    ?assertEqual('Erlang', beamtalk_erlang_class:dispatch('class', [], erlang_self())).
+dispatch_class_returns_erlang_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('Erlang')
+        end,
+        fun(_) -> ok end, fun() ->
+            Expected = beamtalk_primitive:class_of_object_by_name('Erlang'),
+            ?assert(is_tuple(Expected)),
+            ?assertEqual(Expected, beamtalk_erlang_class:dispatch('class', [], erlang_self()))
+        end}.
 
 dispatch_print_string_returns_erlang_test() ->
     ?assertEqual(<<"Erlang">>, beamtalk_erlang_class:dispatch('printString', [], erlang_self())).

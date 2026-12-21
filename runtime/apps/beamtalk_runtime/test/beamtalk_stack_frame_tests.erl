@@ -92,8 +92,17 @@ make_nil_frame() ->
         class_name => nil
     }.
 
-dispatch_class_test() ->
-    ?assertEqual('StackFrame', beamtalk_stack_frame:dispatch('class', [], make_test_frame())).
+dispatch_class_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('StackFrame')
+        end,
+        fun(_) -> ok end, fun() ->
+            Expected = beamtalk_primitive:class_of_object_by_name('StackFrame'),
+            ?assert(is_tuple(Expected)),
+            ?assertEqual(Expected, beamtalk_stack_frame:dispatch('class', [], make_test_frame()))
+        end}.
 
 dispatch_method_test() ->
     ?assertEqual('+', beamtalk_stack_frame:dispatch('method', [], make_test_frame())).

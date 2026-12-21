@@ -134,7 +134,8 @@ lookup(increment, [], Self, State, 'Counter')
 
 %% Call Counter class (inherited from Object)
 lookup(class, [], Self, State, 'Counter')
-    -> {reply, 'Counter', State}  % walks to Object, finds method
+    -> {reply, ClassObject, State}  % walks to Object, finds method; the class
+                                    % object (BT-6604), not the atom 'Counter'
 
 %% Call Counter unknownMethod (not found anywhere)
 lookup(unknownMethod, [], Self, State, 'Counter')
