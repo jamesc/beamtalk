@@ -337,6 +337,32 @@ fn seeding_runs_the_checks() {
 }
 
 #[test]
+fn a_seeded_single_alias_problem_names_its_file() {
+    let mut chain = alias_info("type Chain = Self | List(Chain)");
+    chain.file = Some("src/chain.bt".into());
+    let mut loop_ = alias_info("type Loop = Loop | Integer");
+    loop_.file = Some("src/loop.bt".into());
+    let mut registry = AliasRegistry::new();
+    let seeded = registry.add_pre_loaded_attributed(
+        vec![std::sync::Arc::new(chain), std::sync::Arc::new(loop_)],
+        &ClassHierarchy::with_builtins(),
+        &ProtocolRegistry::new(),
+        None,
+    );
+    let attributed: Vec<(Option<&str>, Option<&str>)> = seeded
+        .iter()
+        .map(|s| (s.alias.as_deref(), s.file.as_deref()))
+        .collect();
+    // `Chain`'s `Self` is about `Chain`; the unguarded cycle names a path.
+    assert!(
+        attributed.contains(&(Some("Chain"), Some("src/chain.bt"))),
+        "{seeded:?}"
+    );
+    assert!(attributed.contains(&(None, None)), "{seeded:?}");
+    assert_eq!(attributed.len(), 2, "{seeded:?}");
+}
+
+#[test]
 fn redefinition_runs_the_checks_and_keeps_the_old_binding() {
     let hierarchy = ClassHierarchy::with_builtins();
     let protocols = ProtocolRegistry::new();

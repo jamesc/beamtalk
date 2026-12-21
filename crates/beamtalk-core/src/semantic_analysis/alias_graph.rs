@@ -693,9 +693,22 @@ impl ComponentReport {
     /// accepts it, the one error saying recursive aliases are not supported
     /// yet (ADR 0164 phase 4b lifts it).
     pub(crate) fn diagnostics(&self, aliases: &AliasTable) -> Vec<Diagnostic> {
+        self.attributed_diagnostics(aliases)
+            .into_iter()
+            .map(|(_, diagnostic)| diagnostic)
+            .collect()
+    }
+
+    /// [`Self::diagnostics`], each with the one alias it is about: `None` for
+    /// a cycle (guarded or not), which names several aliases.
+    pub(crate) fn attributed_diagnostics(
+        &self,
+        aliases: &AliasTable,
+    ) -> Vec<(Option<EcoString>, Diagnostic)> {
         let span_of = |name: &EcoString| aliases.get(name).map(|i| i.span).unwrap_or_default();
         if self.problems.is_empty() {
-            return vec![
+            return vec![(
+                None,
                 Diagnostic::error(
                     format!(
                         "type alias cycle: {}: recursive type aliases are not supported yet",
@@ -708,11 +721,18 @@ impl ComponentReport {
                      (ADR 0164 adds recursive aliases)",
                 )
                 .with_category(DiagnosticCategory::Type),
-            ];
+            )];
         }
         self.problems
             .iter()
-            .map(|problem| problem_diagnostic(problem, aliases, span_of(problem_alias(problem))))
+            .map(|problem| {
+                let alias = problem_alias(problem);
+                let about = match problem {
+                    AliasProblem::Unguarded { .. } => None,
+                    _ => Some(alias.clone()),
+                };
+                (about, problem_diagnostic(problem, aliases, span_of(alias)))
+            })
             .collect()
     }
 

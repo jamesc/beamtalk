@@ -75,8 +75,9 @@ use crate::semantic_analysis::type_checker::{
 use crate::source_analysis::{Diagnostic, DiagnosticCategory, DiagnosticSubject, Span};
 
 /// A diagnostic from seeding pre-loaded aliases, with the alias it is about
-/// and the file that alias is declared in (`None` for a cycle, which names
-/// several aliases, and for an alias whose file is unknown).
+/// and the file that alias is declared in (`None` for a recursive-alias
+/// cycle, which names several aliases, and for an alias whose file is
+/// unknown).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeededDiagnostic {
     /// The diagnostic; its span lies in `file`.
@@ -670,18 +671,19 @@ impl AliasRegistry {
     /// running the component analysis ([`AliasGraph`]) over the *whole*
     /// accumulated `self.aliases` map (module-local declarations already
     /// registered, plus every pre-loaded batch seeded so far, including this
-    /// one) and reporting every rejected recursive component, deduplicated against [`Self::reported_components`] the same
-    /// way `register_module` is. Without this, a cycle spanning aliases from
-    /// two separately-compiled files — each half only visible to the other
-    /// via `pre_loaded_aliases` — could go entirely unreported: relying on a
+    /// one) and reporting every rejected recursive component, deduplicated
+    /// against [`Self::reported_components`] the same way `register_module`
+    /// is. Without this, a recursive alias spanning two separately-compiled
+    /// files — each half only visible to the other via
+    /// `pre_loaded_aliases` — could go entirely unreported: relying on a
     /// *later* `register_module` call to re-scan the merged map doesn't
     /// cover every caller, since `register_module` only runs when the
     /// current module declares at least one alias of its own (see
     /// `semantic_analysis::mod.rs`'s `analyse_full`), and some callers (e.g.
     /// `project_index.rs`, `lint.rs`) call `add_pre_loaded` without ever
     /// calling `register_module` on that registry at all. Non-fatal, exactly
-    /// like `register_module`'s check: a cyclic alias still seeds into the
-    /// table (`resolve_type_annotation`'s `expanding` guard keeps
+    /// like `register_module`'s check: a rejected recursive alias still
+    /// seeds into the table (`resolve_type_annotation`'s `expanding` guard keeps
     /// expansion safe either way).
     pub fn add_pre_loaded(
         &mut self,
@@ -717,8 +719,8 @@ impl AliasRegistry {
 
     /// [`Self::add_pre_loaded_shared`], pairing each diagnostic with the file
     /// its span lies in: the [`AliasInfo::file`] of the alias it is about
-    /// (`None` for a cycle, which names several aliases, and for an alias whose
-    /// file is unknown). All of [`Self::add_pre_loaded`]'s rules apply.
+    /// (`None` for a recursive-alias cycle, which names several aliases, and
+    /// for an alias whose file is unknown). All of [`Self::add_pre_loaded`]'s rules apply.
     pub fn add_pre_loaded_attributed(
         &mut self,
         aliases: impl IntoIterator<Item = Arc<AliasInfo>>,
@@ -832,16 +834,21 @@ impl AliasRegistry {
         );
         let graph = AliasGraph::build(&self.aliases, None, false);
         for report in graph.check(&self.aliases) {
-            let report_diagnostics = report.diagnostics(&self.aliases);
+            let attributed = report.attributed_diagnostics(&self.aliases);
+            let report_diagnostics: Vec<Diagnostic> =
+                attributed.iter().map(|(_, d)| d.clone()).collect();
             if self
                 .reported_components
                 .insert(report.key(&report_diagnostics))
             {
-                diagnostics.extend(report_diagnostics.into_iter().map(|diagnostic| {
+                diagnostics.extend(attributed.into_iter().map(|(alias, diagnostic)| {
                     SeededDiagnostic {
                         diagnostic,
-                        file: None,
-                        alias: None,
+                        file: alias
+                            .as_ref()
+                            .and_then(|a| self.aliases.get(a))
+                            .and_then(|info| info.file.clone()),
+                        alias,
                     }
                 }));
             }
