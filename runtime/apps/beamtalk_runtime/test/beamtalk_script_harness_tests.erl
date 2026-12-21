@@ -13,6 +13,7 @@ cannot run under EUnit, so these tests set the flag directly.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include("beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 setup() ->
@@ -169,3 +170,30 @@ raw_trace_prefers_the_exceptions_own_frames_test() ->
     Out = iolist_to_binary(beamtalk_script_harness:raw_trace(#{raw_mfa => true}, Exc, Catch)),
     ?assertNotEqual(nomatch, binary:match(Out, <<"[maps:get/2]">>)),
     ?assertEqual(nomatch, binary:match(Out, <<"dispatch/4">>)).
+
+%%% ============================================================================
+%%% entry_args/1 — program arguments are Strings, not Binaries (BT-6569)
+%%% ============================================================================
+
+entry_args_test_() ->
+    [
+        ?_assertEqual(
+            [[{beamtalk_string, <<"a">>}, {beamtalk_string, <<"caf\303\251">>}]],
+            beamtalk_script_harness:entry_args([[<<"a">>, <<"caf\303\251">>]])
+        ),
+        ?_assertEqual(
+            'String',
+            beamtalk_primitive:class_of(
+                hd(hd(beamtalk_script_harness:entry_args([[<<"a">>]])))
+            )
+        ),
+        ?_assertEqual([[]], beamtalk_script_harness:entry_args([[]])),
+        ?_assertEqual([], beamtalk_script_harness:entry_args([])),
+        ?_test(
+            ?assertBtError(
+                invalid_argument,
+                'Program',
+                beamtalk_script_harness:entry_args([[<<255, 254>>]])
+            )
+        )
+    ].

@@ -524,7 +524,7 @@ dispatch_sync(ClassNameBin, SelectorBin, Argv, Context) ->
                     true -> [Argv];
                     false -> []
                 end,
-            try send_entry(Receiver, Selector, DispatchArgs) of
+            try send_entry(Receiver, Selector, beamtalk_script_harness:entry_args(DispatchArgs)) of
                 RawResult ->
                     case maybe_await_future(RawResult) of
                         {future_rejected, FutureReason} ->
