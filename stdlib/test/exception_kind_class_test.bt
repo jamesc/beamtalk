@@ -33,3 +33,21 @@ TestCase subclass: ExceptionKindClassTest
         do: [:e | e class signalKind: #type_error class: #Error selector: #foo hint: "h"]
     ] on: TypeError do: [:e2 | "te"]
     self assert: r equals: "te"
+
+  // BT-6622: a type_error raised on an instance of a user TypeError subclass is
+  // classed TypeError, while signalling the subclass keeps its class.
+  testTypeErrorOnSubclassInstanceIsTypeError =>
+    r := [
+      [Bt6622TypeError signal: "x"]
+        on: Bt6622TypeError
+        do: [:e | e class signalKind: #type_error class: #Bt6622TypeError selector: #foo hint: "h"]
+    ] on: Exception do: [:e2 | e2 class]
+    self assert: r equals: TypeError
+
+  testSignalKeepsSubclass =>
+    self
+      assert: ([Bt6622TypeError signal] on: Exception do: [:e | e class])
+      equals: Bt6622TypeError
+    self
+      assert: ([Bt6622TypeError signal: "x"] on: Exception do: [:e | e class])
+      equals: Bt6622TypeError

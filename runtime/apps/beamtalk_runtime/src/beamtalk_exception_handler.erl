@@ -28,7 +28,8 @@ called on an instance of a user-defined Exception subclass (e.g.,
 `#beamtalk_error.class' field. `wrap/1' and `matches_class_name/2' use
 `exception_class/1', which trusts `error.class' only for kinds produced by
 signalling (`signal', and the kinds `class_to_kind/1' produces when the class
-inherits from the kind's class). For every other kind `error.class' is the
+inherits from the kind's class and `signal_message/3'/`signal_from_class/1'
+marked the error `signalled_class', BT-6622). For every other kind `error.class' is the
 class the error was raised on (possibly an exception), so `kind_to_class/1'
 decides (BT-6598).
 
@@ -271,12 +272,16 @@ exception_class(#beamtalk_error{kind = signal, class = ErrorClass}) ->
         true -> ErrorClass;
         false -> kind_to_class(signal)
     end;
-exception_class(#beamtalk_error{kind = Kind, class = ErrorClass}) ->
-    %% A kind comes from signalling exactly when `class_to_kind/1` maps its class
-    %% back to it, so the set is derived from the tables, never listed here.
+exception_class(#beamtalk_error{kind = Kind, class = ErrorClass, details = Details}) ->
+    %% `signal_message/3` and `signal_from_class/1` mark the errors they build
+    %% (`signalled_class`): only then is `class` the signalled class rather than
+    %% the receiver the error was raised on (BT-6622). A kind comes from
+    %% signalling when `class_to_kind/1` maps its class back to it, so the set is
+    %% derived from the tables, never listed here.
     KindClass = kind_to_class(Kind),
     case
-        class_to_kind(KindClass) =:= Kind andalso
+        is_map(Details) andalso maps:get(signalled_class, Details, false) andalso
+            class_to_kind(KindClass) =:= Kind andalso
             beamtalk_class_registry:inherits_from(ErrorClass, KindClass)
     of
         true -> ErrorClass;
@@ -984,7 +989,10 @@ dispatch('reason', [], _) ->
 dispatch('details', [], #{error := #beamtalk_error{details = Details}}) ->
     %% BT-4174: a nested raw record answers as an Exception object.
     %% BT-4159: `signal_reason` is surfaced by `reason`, not `details`.
-    maps:map(fun(_Key, Value) -> wrap_detail(Value) end, maps:remove(signal_reason, Details));
+    maps:map(
+        fun(_Key, Value) -> wrap_detail(Value) end,
+        maps:without([signal_reason, signalled_class], Details)
+    );
 dispatch('details', [], _) ->
     #{};
 dispatch('printString', [], #{error := Error}) ->
@@ -1313,7 +1321,7 @@ signal_message(Message, ExceptionClass, Details) ->
         selector = undefined,
         message = to_message(Message),
         hint = undefined,
-        details = Details
+        details = Details#{signalled_class => true}
     },
     raise_signal(Error).
 
@@ -1357,7 +1365,7 @@ signal_from_class(ClassName) ->
         selector = undefined,
         message = beamtalk_primitive:string_from_binary(atom_to_binary(ClassName, utf8)),
         hint = undefined,
-        details = #{}
+        details = #{signalled_class => true}
     },
     raise_signal(Error).
 

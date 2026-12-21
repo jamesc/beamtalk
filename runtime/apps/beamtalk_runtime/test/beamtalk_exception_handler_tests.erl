@@ -1724,3 +1724,40 @@ capture_stacktrace_drops_frame_arguments_test() ->
         [{m, f, 2, [{line, 3}]}],
         beamtalk_exception_handler:capture_stacktrace([{m, f, Args, [{line, 3}]}])
     ).
+
+%% BT-6622: the errors `signal_from_class/1` and `signal_message/3` build record
+%% that `class` is the signalled class; `details` never shows the marker.
+signalled_class_marker_test() ->
+    lists:foreach(
+        fun(Raise) ->
+            #{error := #beamtalk_error{details = Details}} =
+                (catch_signal(Raise)),
+            ?assertEqual(true, maps:get(signalled_class, Details)),
+            ?assertEqual(
+                'TypeError',
+                maps:get('$beamtalk_class', catch_signal(Raise))
+            )
+        end,
+        [
+            fun() -> beamtalk_exception_handler:signal_from_class('TypeError') end,
+            fun() -> beamtalk_exception_handler:signal_message(<<"x">>, 'TypeError') end
+        ]
+    ),
+    %% An error raised on a receiver carries no marker, so is classed by kind.
+    Receiver = #beamtalk_error{
+        kind = type_error,
+        class = 'TypeError',
+        message = {beamtalk_string, <<"m">>},
+        details = #{}
+    },
+    ?assertMatch(
+        #{'$beamtalk_class' := 'TypeError'},
+        beamtalk_exception_handler:wrap(Receiver)
+    ).
+
+catch_signal(Fun) ->
+    try
+        Fun()
+    catch
+        error:Wrapped -> Wrapped
+    end.
