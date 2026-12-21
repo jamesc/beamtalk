@@ -77,6 +77,25 @@ pub fn tuple<'a>(items: impl IntoIterator<Item = Document<'a>>) -> Document<'a> 
     docvec!["{", comma_separated(items), "}"]
 }
 
+/// `~{K => V, …}~`: a new map built in one expression. It means what
+/// `maps:put(K, V, …)` chained over `maps:new()` means, but compiles to a
+/// single map instruction whatever optimisation passes run, where each
+/// `maps:put` is a remote call when `erlc` skips the SSA optimiser (BT-6581).
+///
+/// There is deliberately no `~{… | Base}~` update form here: `erlc` accepts
+/// one only where `Base` is known to be a map (the Erlang front end inserts
+/// that check; hand-written Core Erlang does not), so an update of an
+/// arbitrary variable fails the BEAM validator. Extend a map with `maps:put`.
+#[must_use]
+pub fn map_literal<'a>(
+    entries: impl IntoIterator<Item = (Document<'a>, Document<'a>)>,
+) -> Document<'a> {
+    let pairs = entries
+        .into_iter()
+        .map(|(key, value)| docvec![key, " => ", value]);
+    docvec!["~{", comma_separated(pairs), "}~"]
+}
+
 /// `<A, B>` — a multi-value expression, as in the result of a `case` clause
 /// that feeds a [`let_values`], or a clause's pattern list.
 #[must_use]
@@ -403,6 +422,15 @@ mod tests {
             primop("raw_raise", [v("T"), v("E"), v("S")]).to_pretty_string(),
             "primop 'raw_raise'(T, E, S)"
         );
+    }
+
+    #[test]
+    fn map_literal_builds_a_map() {
+        assert_eq!(
+            map_literal([(leaf::atom("a"), v("A")), (leaf::atom("b"), v("B"))]).to_pretty_string(),
+            "~{'a' => A, 'b' => B}~"
+        );
+        assert_eq!(map_literal([]).to_pretty_string(), "~{}~");
     }
 
     #[test]
