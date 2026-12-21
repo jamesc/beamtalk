@@ -1,7 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Proposed (2026-12-21). The maintainer has decided the open questions (recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21)); acceptance waits on an independent `/review-adr`. Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Proposed (2026-12-21). The maintainer has decided the open questions, including those raised by the independent `/review-adr` (recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21)); acceptance is the maintainer's final step. Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
@@ -139,6 +139,8 @@ Coverage comes from annotations that name element types. This ADR adds no new in
 
 Today the dynamic-site report says why a send is dynamic but not where the missing type came from: `o mass` at `body.bt:26` reports `Dynamic (unannotated parameter)` and `b := rest first` in `nbody.bt` reports `untyped`, though both come from a bare `List` annotation.
 
+**Sizing once the generation read is fixed.** The 85.7 ns of an untyped Value send includes about 41 ns for `beamtalk_class_derived_cache:generation/0`, which maintainer decision 4 fixes in its own runtime issue. After that fix an untyped Value send costs about 45 ns, so an annotation saves about 36 ns per send instead of about 77 ns: still 5x, but about half of today's gain. Scaling n-body by that ratio (an estimate, not a measurement): the generation fix alone takes n-body 200,000 from 3.72 s to about 2.6 s, and `List(Body)` then takes it to 1.69 s, about −35% instead of −55%. The generation fix's PR measures both orders; this ADR's numbers are against today's dynamic path.
+
 **3a. A lint for sends on the elements of a bare generic.** `beamtalk lint` reports a send whose receiver is untyped only because a parameter, return, field or local declaration names a generic class with no type arguments, such as `List` or `Dictionary`. It names the annotation to change:
 
 ```
@@ -155,7 +157,16 @@ warning[untyped-element-send]: 'mass' on an element of `bodies :: List` is a dyn
 
 - It is a lint, not a compiler warning: on by default in `beamtalk lint` at lint severity, never reported by `beamtalk build`. Like every lint, an unsuppressed finding makes `beamtalk lint` exit non-zero, with or without `--warnings-as-errors` (`commands/lint.rs`). Annotations stay optional (ADR 0025); see [Migration Path](#migration-path) for the existing bare generics.
 - It cannot reuse the dynamic-site report: `StaysDynamic` is `pub(in crate::core_erlang)` in `beamtalk-codegen`, and the lint pipeline (`beamtalk-package`'s `lint_pipeline.rs`, then `beamtalk-lint`) does not depend on codegen. Instead the type checker in `beamtalk-core` records new provenance: for a block parameter of an iteration (`do:`, `collect:`, `select:`, `inject:into:` and the other collection blocks), a `first`/`last`/`at:`/`detect:` result, and a local assigned from one of those, whose type is an unsubstituted type parameter (`E`, or `Dynamic` from an erased argument), it records the bare-generic declaration the type came from. The lint reads that provenance. It does not call `typed_send_target`, so it cannot know whether the send would be guarded once annotated (a heterogeneous or abstract element type would still be dynamic).
-- It fires on any bare generic whose elements are sent messages, including heterogeneous, abstract-typed and actor collections, where the annotation gains nothing. That is the price of not depending on codegen; suppression (Migration Path) covers those cases.
+- It fires on any bare generic whose elements are sent messages, including heterogeneous, abstract-typed and actor collections, where the annotation gains nothing. That is the price of not depending on codegen.
+- **The opt-out is an explicit element type, with no new syntax** (maintainer decision 7). `List(Object)` (likewise `Dictionary(K, Object)`, `Set(Object)`) says "any element" on purpose. The element type is then a declared class, not an unsubstituted parameter, so the lint does not fire:
+
+  ```
+  // a heterogeneous queue: the annotation says so, and the lint stays quiet
+  drain: jobs :: List(Object) =>
+    jobs do: [:j | j run]
+  ```
+
+  One cost, found while checking this spelling: a send to an `Object`-typed receiver that `Object` does not define is reported as a `Dnu` hint (`Object does not understand 'mass'`), one per send. It is a hint, so `beamtalk lint` still exits zero. `List(Dynamic)` is valid today and silent; whether the documented spelling should be `List(Dynamic)` instead is for the maintainer to confirm before the lint lands.
 - It runs in the shared `beamtalk-package` lint pipeline, so the CLI and MCP `lint` give the same answer. `docs/development/surface-parity.md` gets a row.
 - It reports each annotation once, with the count of sends it affects, so one bare `List` does not produce thirty findings.
 
@@ -202,13 +213,17 @@ Instance-side typed sends need no shadowing rule. They call `dispatch/3`, the ta
 
 **Decided: keep the `runtime_fun` flag (R1, Decision 4's one read) now.** It is correct today and needs no new mechanism.
 
-**Decided: go read-free (R2) only if a survey finds no package relying on a `ClassBuilder` fun that shadows a compiled class selector.** The floor (no guard) would take binary-trees from 0.53 s to 0.36 s, another −32% on top of Decision 4. The options:
+**Decided: go read-free (R2) only if a survey finds no package relying on a `ClassBuilder` fun that shadows a compiled class selector.** **And decided: when a reload adds a compiled method with the same selector as a runtime fun, the compiled method wins, and R2 adds no new language restriction** (maintainer decision 8). The floor (no guard) would take binary-trees from 0.53 s to 0.36 s, another −32% on top of Decision 4. The options:
 
 | | What | Read per send | Cost |
 |---|---|---|---|
 | **R1** | Keep the flag, as one inline read (Decision 4) | 1 | None beyond Decision 4 |
-| **R2** | Forbid a runtime fun from shadowing a selector compiled into the class's current module. A `ClassBuilder` registration (`classMethods:`, `addClassMethod:body:`) that names such a selector raises a structured `#beamtalk_error{}`. The class self-send guard is then only the inline name match | 0 | A language change: a live edit of that kind has to go through source (ADR 0157's executor recompiles the module). Readiness (`not_ready` before `mark_ready/0`) has to be shown not to matter for an exact-class compiled self-send |
+| **R2** | A compiled class selector is never shadowed by a runtime fun: the class self-send guard is then only the inline name match. No `ClassBuilder` registration is refused (no new restriction) | 0 | The survey has to show that no package installs a fun over a selector the class's compiled module already exports (the order below that the reload rule does not cover). Readiness (`not_ready` before `mark_ready/0`) has to be shown not to matter for an exact-class compiled self-send |
 | **R3** | Shadowing a compiled selector loads a forwarding stub (BT-5268's front module) | 0 | Rejected: needs the compiler in releases or a dependency on the BEAM literal-table format (BT-5268 A, A′+) |
+
+**The reload order is today's behaviour.** ADR 0084's "disk wins" already makes the compiled method win when a reload arrives after a fun: a pure compiled reload purges the class's runtime funs and closes the gate (`beamtalk_object_class:apply_class_info/2`, then `beamtalk_class_metadata:publish_with/5` step 5). R2 writes that down; it changes nothing on reload.
+
+**The other order is what the survey settles.** A `ClassBuilder` registration that installs a fun for a selector the class's *current* compiled module exports would, read-free, be reached by dynamic sends but not by compiled self-sends. With no new restriction, R2 is sound only if no package does that. Recommendation: if the survey finds none, R2 lands with the registry-model property below as the guard against it appearing; if it finds one, R1 stays.
 
 Since BT-6239 removed `put_class_method`, the only installer of a class-method fun is a `ClassBuilder` registration. No class in `stdlib/src` registers one; the callers are in `stdlib/test`. Whether any of them, or any package, shadows a selector of a compiled class is what R2's survey (an implementation step) has to establish.
 
@@ -228,7 +243,7 @@ Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a re
 | A runtime class-method fun is installed (ADR 0084) | Not applicable: instance sends go through `dispatch/3`, the dynamic path's own target | The flag is raised and the derived key erased before the fun is visible, so the read misses (Decision 5) |
 | A class moves to another module (REPL only) or is removed | ADR 0025 amendment §2's accepted caveat: stale sites reach the old module until recompiled. A release keeps a class's module name (it derives from the package and the class), so a relup is not affected | Same |
 
-**6a. A removed class method must not raise `undef`.** Today the derived key does not protect against this: `derive/1` reads readiness and the `runtime_fun` flag only, so after the reload's erase the next send re-derives `true` and calls the export that is gone. The window is small (old code still running a class method across a reload that removed a selector it self-sends) but it is a real gap, found by reading the code. It has not been reproduced yet. Every compiled class module gets a `'$handle_undefined_function'/2` export: a call to an undefined `class_<sel>` with `[ClassSelf | Args]` becomes `beamtalk_class_dispatch:class_self_send(ClassSelf, Sel, Args)`, which finds the inherited method or raises `does_not_understand`. Any other undefined function raises `undef` as before. It costs nothing on the hit path; the error handler calls it only after a miss.
+**6a. A removed class method must not raise `undef`.** (The design is here; the work is its own implementation issue, starting with a test that fails on `main`: maintainer decision 9.) Today the derived key does not protect against this: `derive/1` reads readiness and the `runtime_fun` flag only, so after the reload's erase the next send re-derives `true` and calls the export that is gone. The window is small (old code still running a class method across a reload that removed a selector it self-sends) but it is a real gap, found by reading the code. It has not been reproduced yet. Every compiled class module gets a `'$handle_undefined_function'/2` export: a call to an undefined `class_<sel>` with `[ClassSelf | Args]` becomes `beamtalk_class_dispatch:class_self_send(ClassSelf, Sel, Args)`, which finds the inherited method or raises `does_not_understand`. Any other undefined function raises `undef` as before. It costs nothing on the hit path; the error handler calls it only after a miss.
 
 - **It cannot loop.** If resolution comes back to the same missing `Mod:Fun`, the handler raises `does_not_understand` instead of calling it again.
 - **Hashed names stay `undef`.** A class method whose selector is too long for an atom compiles to `class_kw_<hash>` (`selector_mangler.rs`, `safe_class_method_selector`), which cannot be mapped back to a selector, so a call to a missing one still raises `undef`.
@@ -238,7 +253,7 @@ Hot loading a module (a dev reload, a `beamtalk` workspace edit, a relup in a re
 
 - **The derived cache** (`beamtalk_class_derived_cache`) is what the *dynamic* path pays for. Typed sends never read it. Decision 3 lowers how often it is read; it does not change it. The generation guards the class-to-module memo; typed sends pin the module at compile time instead (ADR 0025 amendment §2).
 - **The shadow flags** keep their protocol. Decision 4 moves one read inline and keeps the miss path; R2 would make the flag unnecessary for compiled self-sends; `body_route/2`'s other caller (the in-caller class send in `beamtalk_class_dispatch`) and the static call keys would keep it.
-- **ADR 0162's class-registry model** is where the class-side rule should be proved. (Reload and redefinition are ADR 0025 amendment §2's subject and Decision 6's, not ADR 0162's.) Add the property: "for every interleaving of register, reload, `ClassBuilder` install, class-side `removeSelector:`, row removal and kill, when the derived key reads `true`, the walk (`class_self_dispatch_local/4`) resolves to the class's own compiled method". Under R2, add: "no reachable state has a runtime fun for a selector the class's current module exports". A failure is replayed and classified as AGENTS.md requires.
+- **ADR 0162's class-registry model** is where the class-side rule should be proved. (Reload and redefinition are ADR 0025 amendment §2's subject and Decision 6's, not ADR 0162's.) Add the property: "for every interleaving of register, reload, `ClassBuilder` install, class-side `removeSelector:`, row removal and kill, when the derived key reads `true`, the walk (`class_self_dispatch_local/4`) resolves to the class's own compiled method". Under R2, add: "after a reload, no runtime fun remains for a selector the new module exports" (the compiled-wins rule), and have the model's generator report any `ClassBuilder` install over a compiled selector, which R2's survey assumes does not happen. A failure is replayed and classified as AGENTS.md requires.
 
 ### 8. Code size
 
@@ -257,11 +272,11 @@ What it would buy, measured:
 | Drop the exact-class guard where the type is known | **No.** A hot-loaded subclass would run the parent's method, and annotations are not proofs (ADR 0025), so a wrong value would run the wrong method silently | n-body 200k 1.69 s → 1.45 s (−14%, hand-patched `.core`), but unsound |
 | Drop the `runtime_fun` read from class-side self-sends | Yes: with no installs, nothing can shadow a compiled class method | binary-trees 0.53 s → 0.36 s (−32%), spectral-norm 0.58 s → 0.53 s (−9%) on top of Decision 4 |
 
-The only measurable gain is the third row, and it is exactly R2 (Decision 5). R2 gets it in every mode, by refusing the one install that could shadow a compiled class selector. A release-only mode would get it only in releases, and at a cost:
+The only measurable gain is the third row, and it is exactly R2 (Decision 5). R2 gets it in every mode, with no refusal: compiled wins on reload (as today), and the survey shows nothing installs a fun over a compiled selector. A release-only mode would get it only in releases, and at a cost:
 
 - **The same source would compile to different code, and a refused install would behave differently, in a release than in the REPL, `beamtalk run` and `beamtalk test`.** AGENTS.md ("No image mechanics") rules out anything whose meaning differs between those. Tests would not run the code that ships.
 - **ADR 0125 already makes releases mostly static.** There is no compiler and there are no sources, so `>>`, `compile:source:` and `Class >> sel` are already refused there. What closed-world adds on top is refusing `ClassBuilder` class-method funs, the one install a release can still do.
-- **What it would have to refuse:** a `ClassBuilder` `register` with class methods over a compiled class raises a structured `#beamtalk_error{}` naming the selector and the mode, never a silent no-op. Under R2 that error exists in every mode instead.
+- **What it would have to refuse:** a `ClassBuilder` `register` with class methods over a compiled class would raise a structured `#beamtalk_error{}` naming the selector and the mode, never a silent no-op. R2 refuses nothing (maintainer decision 8).
 
 **Recommendation: drop the closed-world mode.** Its only gain is available through R2 with one meaning everywhere. If the owner rejects R2 because runtime-fun shadowing is wanted in development, then a release-only R2 is the closed-world mode, with the costs above.
 
@@ -284,6 +299,14 @@ Each implementation issue reports, on its PR, the same numbers before and after:
 
 The closed-world release mode (Decision 9) was not adopted; the recommendation to drop it stands.
 
+Decided after the independent `/review-adr`:
+
+6. **The lint is on by default** in `beamtalk lint`, and the PR that turns it on clears every existing finding ([Migration Path](#migration-path)).
+7. **The opt-out is an explicit element type:** `List(Object)`, `Dictionary(K, Object)` and so on. No new syntax (Decision 3a, which also records the `Dnu`-hint cost and `List(Dynamic)` as the alternative to confirm).
+8. **R2's rule:** when a reload adds a compiled method with the same selector as a runtime fun, the compiled method wins, as ADR 0084 already does on reload. No new language restriction (Decision 5).
+9. **Decision 6a is its own implementation issue,** starting with a reload test that fails on `main`. The ADR keeps §6a as its design.
+10. **Decision 3's sizing is restated** against the dynamic path after the generation fix (Decision 3).
+
 ## Prior Art
 
 - **Self, Strongtalk, V8, HotSpot:** polymorphic inline caches patch the call site with the classes it has seen, and an optimising tier inlines behind class guards, deoptimising when an assumption breaks. BEAM code cannot be patched, so a call site cannot learn. That is the parked adaptive tier.
@@ -298,9 +321,9 @@ Adopted: guards from static facts with a generic fallback, the export table for 
 ## User Impact
 
 - **Newcomer:** nothing changes unless they run `beamtalk lint`, which tells them that `List(Body)` makes the loop faster and why. Untyped code keeps working as before.
-- **Smalltalk developer:** message sends keep their meaning: overrides, `doesNotUnderstand:` and live redefinition behave the same. Only R2 changes semantics (a `ClassBuilder` class method could no longer shadow a compiled one), which is why it is gated on a survey of existing uses.
+- **Smalltalk developer:** message sends keep their meaning: overrides, `doesNotUnderstand:` and live redefinition behave the same. R2 adds no restriction: a reload's compiled method already wins over a runtime fun (ADR 0084), and R2 is gated on a survey showing nothing installs a fun over a compiled selector.
 - **Erlang/BEAM developer:** the generated code stays readable: a `case` on the receiver and a remote call. Typed sends remain visible in `.core` and in `observer`/`recon` as calls to `Mod:dispatch/3`.
-- **Production operator:** hot code loading keeps working in every mode, releases included, and a removed class method no longer risks an `undef` in code still running (Decision 6a). There is no second release mode to choose (Decision 9). Programs with class-side self-sends in hot loops get faster (Buccaneer saves an estimated 0.35 µs per HTTP/1 request). No new runtime machinery, no compiler in releases.
+- **Production operator:** hot code loading keeps working in every mode, releases included, and a removed class method no longer risks an `undef` in code still running (Decision 6a). There is no second release mode to choose (Decision 9). Programs with class-side self-sends in hot loops get faster (Buccaneer saves an estimated 0.33 µs per HTTP/1 request). No new runtime machinery, no compiler in releases.
 - **Tooling developer:** the lint is one more `beamtalk lint` rule through the shared pipeline, so the CLI and the MCP `lint` give the same answer. (The LSP does not run lint passes.) The new provenance in the type map is available to any tool that reads it.
 
 ## Steelman Analysis
@@ -318,7 +341,7 @@ Adopted: guards from static facts with a generic fallback, the export table for 
 ### "Go read-free now (R2)"
 - **Production operator:** "Another 32% on binary-trees. Shadowing a compiled class method with a builder fun is a development trick, not something production code does."
 - **Smalltalk purist (against):** "Any method can be replaced at run time; forbidding one kind of replacement is a step away from a live system."
-- That tension is why R2 is gated on a survey (maintainer decision 1).
+- That tension is why R2 forbids nothing (maintainer decision 8) and is gated on a survey (maintainer decision 1).
 
 ### Tension points
 - Newcomers and the language designer want speed without annotations (the selector guess); operators and the BEAM veteran want predictable code with no guessing. Decision 3 picks predictability now.
@@ -371,11 +394,11 @@ Not reopened. R2 is the cheaper route to read-free class *self*-sends; static cl
 In order of value for risk:
 
 1. **Collapse the class self-send guard to one inline read** (S; codegen in `dispatch_codegen/class_reference.rs`, `generate_class_method_self_send`, which also emits own-class literal sends; an exported `derived_key/1` in `beamtalk_class_shadow_flags`, the conformance test, harness row x1). No semantic change.
-2. **`'$handle_undefined_function'/2` in every class module** for a removed class method (S; Decision 6a, with the reload-under-a-running-loop test). Independent of the others.
+2. **`'$handle_undefined_function'/2` in every class module** for a removed class method (S; its own issue, maintainer decision 9; Decision 6a's design). The first commit is the reload-under-a-running-loop test, failing on `main`. Independent of the others.
 3. **Annotate the Benchmarks Game ports** (S; `List(Body)`, `List(Tuple)`; re-run the README table).
 4. **The `untyped-element-send` lint** (M; new bare-generic provenance in `beamtalk-core`'s type checker, a `beamtalk-lint` pass that reads it, the shared pipeline, the surface-parity row, and the Migration Path sweep in the same PR).
 5. **The class-side rule in the registry model** (M): extend the existing registry model (`beamtalk_class_registry_model_tests.erl`, BT-6425) with class-fun install, class-side `removeSelector:`, reload and a class-side send reader, and add Decision 7's property.
-6. **R2, gated on its survey:** survey of `ClassBuilder` class methods over compiled classes, the structured error, read-free self-sends, and the R2 property (M).
+6. **R2, gated on its survey:** survey of `ClassBuilder` class methods over compiled classes, read-free self-sends, and the R2 property (M). No structured error: R2 adds no restriction (maintainer decision 8).
 
 Separate issues, not part of this ADR's decision:
 
@@ -388,7 +411,7 @@ Separate issues, not part of this ADR's decision:
 The PR that turns the lint on also clears every finding it raises in `stdlib/src`, `stdlib/test`, `examples` and Buccaneer, by annotating the element type or suppressing the finding. A grep (an upper bound) finds about 102 bare-generic annotations in 38 files of `stdlib/src` and about 151 in `examples`. `just lint-beamtalk` stays green on that PR.
 
 - **Annotate** where the elements have one class or a small union (`List(Body)`, `Dictionary(String, Integer)`).
-- **Suppress** where the annotation gains nothing (heterogeneous, abstract-typed or actor elements). **Spelling: TBD (open question to the maintainer).** The ADR will name the per-site suppression and the package-level opt-out once decided.
+- **Opt out** where the annotation gains nothing (heterogeneous, abstract-typed or actor elements) by naming the element type `Object`: `List(Object)`, `Dictionary(String, Object)` (maintainer decision 7). There is no suppression comment and no package-level switch.
 - Packages outside this repository see new findings on their first `beamtalk lint` after upgrading, and clear them the same way.
 
 ## References
