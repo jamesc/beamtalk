@@ -198,14 +198,7 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
   parallelCollect: block :: Block(E, R) -> Self =>
-    // Built the same way `collect:` builds its own result (`inject:into:`
-    // seeded by a `#()` List literal, not `self collect:`) — `Self` doesn't
-    // resolve to a concrete List type from inside this abstract class, so
-    // going through `self collect:` here would type as `Collection`, not
-    // `List(Block)`, and `Parallel all:` requires the latter.
-    blocks := (self inject: #() into: [:acc :each | acc addFirst: [block value: each]]) reversed
-    results := Parallel all: blocks
-    self species withAll: (results collect: [:r | r unwrap])
+    self species withAll: (self parallelValues: block)
 
   /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`
   /// processes at a time instead of spawning one per element.
@@ -236,9 +229,28 @@ abstract typed Value subclass: Collection(E)
       ^TypeError signal: "maxConcurrency must be a positive Integer, got: "
         ++ maxConcurrency printString
     ]
+    self species withAll: (self parallelValues: block maxConcurrency: maxConcurrency)
+
+  /// The results of `block` on every element, evaluated concurrently, as a
+  /// `List(R)` in element order. Shared by `parallelCollect:` here and by the
+  /// `List(R)` / `Array(R)` overrides, so the result typing lives in the
+  /// override's declared return type (as with `collect:`) and the spawning
+  /// logic lives once.
+  internal parallelValues: block :: Block(E, R) -> List(R) =>
+    // Built the same way `collect:` builds its own result (`inject:into:`
+    // seeded by a `#()` List literal, not `self collect:`) — `Self` doesn't
+    // resolve to a concrete List type from inside this abstract class, so
+    // going through `self collect:` here would type as `Collection`, not
+    // `List(Block)`, and `Parallel all:` requires the latter.
+    blocks := (self inject: #() into: [:acc :each | acc addFirst: [block value: each]]) reversed
+    results := Parallel all: blocks
+    results collect: [:r | r unwrap]
+
+  /// Chunked form of `parallelValues:` (see `parallelCollect:maxConcurrency:`).
+  internal parallelValues: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> List(R) =>
     blocks := (self inject: #() into: [:acc :each | acc addFirst: [block value: each]]) reversed
     results := self runChunked: blocks maxConcurrency: maxConcurrency
-    self species withAll: (results collect: [:r | r unwrap])
+    results collect: [:r | r unwrap]
 
   /// Runs `blocks` in consecutive `Parallel all:` chunks of at most
   /// `maxConcurrency` elements, preserving overall order.
