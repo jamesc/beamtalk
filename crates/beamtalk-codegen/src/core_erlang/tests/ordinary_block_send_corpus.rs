@@ -156,7 +156,14 @@ fn ordinary_block_send_corpus_is_diagnosed_or_compiles() {
                 compiled.push((name, core));
             }
             Ok(Err(e)) => panic!("row '{name}': codegen refused an ordinary send: {e}\n{src}"),
-            Err(_) => panic!("row '{name}': codegen panicked\n{src}"),
+            Err(payload) => {
+                let message = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_default();
+                panic!("row '{name}': codegen panicked: {message}\n{src}");
+            }
         }
     }
     assert!(
