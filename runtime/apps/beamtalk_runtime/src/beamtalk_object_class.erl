@@ -437,6 +437,9 @@ All of it is done inside the class's own `{rename_class, _}` handler, so by the 
   superclass before the rename marked the class) is re-pointed by a second pass after
   the drop. Such a row that lands after the second pass still names `OldName`: its
   define read the superclass before the rename began, and its publish carries that read.
+  Known, accepted gap (BT-6561): a define that read `OldName` just before the rename set its
+  mark and publishes after the second pass cannot be told from one that read it earlier, so it
+  keeps `OldName`; if another class later takes that name, the subclass inherits from it.
   A walk that read `OldName` from a subclass just before and looks it up just after
   the drop follows the rename record (`beamtalk_behaviour_intrinsics:walk_step/5`).
 
