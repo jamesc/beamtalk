@@ -21,6 +21,7 @@
 ### Standard Library
 
 - **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.
+- **`JsonValue` is recursive (ADR 0164).** `type JsonValue = Nil | Boolean | Integer | Float | String | List(JsonValue) | Dictionary(String, JsonValue)`: the elements of a JSON array and the values of a JSON object are `JsonValue`s instead of `Dynamic`, so a send no JSON value understands on one now warns. No new diagnostics in the stdlib, the examples, the learning guide or the ten package repositories (BT-6542).
 - **`Queue` is a `Collection`.** It answers `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:`, `includes:` and `do:` front first, plus `asList` and `Queue withAll:`. `collect:`, `select:` and `reject:` answer a new `Queue` (BT-6407, #6670).
 - **`SelectorAudit` and `SystemNavigation` helper methods are marked `internal`,** so `:help` shows them as `[internal]`; the documented API is unchanged (BT-6408, #6669).
 - **`Integer asInteger` and `Float asFloat`** answer the receiver, so a `Number` can be normalised with either conversion (BT-6405).
