@@ -1,0 +1,107 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6595: a writing block over an Interval (`(a to: b) do: [:i | s := ...]`)
+// folds over `beamtalk_collection:to_list/1` of the Interval, which now lists
+// it with the Interval's own native walk instead of posting each element of a
+// dispatched `do:` through the mailbox (~230 ns an element). The answers must
+// not change: each case checks the writing fold against the expected
+// elements, and against the Interval's own `do:` (reached by a non-literal
+// block, which runs as a closure through `Interval>>do:`).
+
+TestCase subclass: Bt6595IntervalWritingDoTest
+
+  // The writing fold: the block writes the captured `seen`.
+  writingDo: interval =>
+    seen := #()
+    interval do: [:i | seen := seen add: i]
+    seen
+
+  writingSum: interval =>
+    sum := 0
+    interval do: [:i | sum := sum + i]
+    sum
+
+  // The Interval's own `do:`: `inject:into:` with a block held in a
+  // variable is not inlined, so it runs `Collection>>inject:into:` over
+  // `Interval>>do:`.
+  ownDo: interval =>
+    block := [:acc :i | acc add: i]
+    interval inject: #() into: block
+
+  // Untyped, so a Float bound reaches `to:` at runtime.
+  from: a to: b => a to: b
+
+  assertAgrees: interval =>
+    self assert: (self writingDo: interval) equals: (self ownDo: interval)
+
+  testUnitStep =>
+    self assert: (self writingDo: (1 to: 5)) equals: #(1, 2, 3, 4, 5)
+    self assertAgrees: (1 to: 5)
+
+  testSum => self assert: (self writingSum: (1 to: 100)) equals: 5050
+
+  testSingleElement =>
+    self assert: (self writingDo: (5 to: 5)) equals: #(5)
+    self assertAgrees: (5 to: 5)
+
+  testEmpty =>
+    self assert: (self writingDo: (1 to: 0)) equals: #()
+    self assert: (self writingSum: (1 to: 0)) equals: 0
+    self assertAgrees: (1 to: 0)
+
+  testByStep =>
+    self assert: (self writingDo: (1 to: 10 by: 3)) equals: #(1, 4, 7, 10)
+    self assertAgrees: (1 to: 10 by: 3)
+
+  testByStepNotExact =>
+    self assert: (self writingDo: (1 to: 11 by: 3)) equals: #(1, 4, 7, 10)
+    self assertAgrees: (1 to: 11 by: 3)
+
+  testNegativeStep =>
+    self assert: (self writingDo: (10 to: 1 by: -3)) equals: #(10, 7, 4, 1)
+    self assertAgrees: (10 to: 1 by: -3)
+
+  testWrongDirectionIsEmpty =>
+    self assert: (self writingDo: (1 to: 10 by: -1)) equals: #()
+    self assertAgrees: (1 to: 10 by: -1)
+
+  testNegativeBounds =>
+    self assert: (self writingDo: (-3 to: 1)) equals: #(-3, -2, -1, 0, 1)
+    self assertAgrees: (-3 to: 1)
+
+  testInlineIntervalLiteral =>
+    seen := #()
+    (2 to: 8 by: 2) do: [:i | seen := seen add: i]
+    self assert: seen equals: #(2, 4, 6, 8)
+
+  testInjectIntoWritingBlock =>
+    calls := 0
+    total := (1 to: 10)
+      inject: 0
+      into: [:acc :i |
+        calls := calls + 1
+        acc + i
+      ]
+    self assert: total equals: 55
+    self assert: calls equals: 10
+
+  testCollectWritingBlock =>
+    sum := 0
+    doubled := (1 to: 4) collect: [:i |
+      sum := sum + i
+      i * 2
+    ]
+    self assert: doubled equals: #(2, 4, 6, 8)
+    self assert: sum equals: 10
+
+  testNonLiteralBlockStillRunsOwnDo =>
+    self assert: (self ownDo: (1 to: 10 by: 4)) equals: #(1, 5, 9)
+
+  // A Float limit or start is refused before any iteration, as before: the
+  // fold only changes how a built Interval is listed.
+  testFloatLimitRaises =>
+    self should: [self writingSum: (self from: 1 to: 2.5)] raise: #type_error
+
+  testFloatStartRaises =>
+    self should: [self writingSum: (self from: 1.5 to: 3)] raise: #does_not_understand

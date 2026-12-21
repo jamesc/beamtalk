@@ -440,6 +440,31 @@ sealed Object subclass: VbBench
       ]
     last
 
+  // BT-6595: the same sum over an Interval, `(1 to: 100) do:` writing the
+  // captured `sum`.
+  class sumIntervalDo: n :: Integer -> Integer =>
+    last := 0
+    n timesRepeat: [
+      sum := 0
+      (1 to: 100) do: [:i | sum := sum + i]
+      last := sum
+    ]
+    last
+
+  // BT-6595: the same sum as a `whileTrue:` loop, the yardstick for 11q.
+  class sumWhile: n :: Integer -> Integer =>
+    last := 0
+    n timesRepeat: [
+      sum := 0
+      i := 1
+      [i <= 100] whileTrue: [
+        sum := sum + i
+        i := i + 1
+      ]
+      last := sum
+    ]
+    last
+
   class add: n :: Integer a: a :: Integer -> Integer =>
     last := 0
     n timesRepeat: [last := a + 1]
