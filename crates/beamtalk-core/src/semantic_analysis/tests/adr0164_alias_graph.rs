@@ -501,6 +501,35 @@ fn non_recursive_aliases_are_untouched() {
     );
 }
 
+/// A package with a very long chain of aliases must not overflow the stack
+/// while the graph is walked, and the components still come dependencies
+/// first (the chain's tail first).
+#[test]
+fn a_very_deep_alias_chain_does_not_overflow_the_stack() {
+    const DEPTH: usize = 100_000;
+    let aliases: Vec<AliasInfo> = (0..DEPTH)
+        .map(|i| {
+            let rhs = if i + 1 == DEPTH {
+                "Integer".to_string()
+            } else {
+                format!("A{}", i + 1)
+            };
+            alias_info(&format!("type A{i} = {rhs}\n"))
+        })
+        .collect();
+    let (graph, reports) = check_alias_infos(&aliases);
+    assert!(reports.is_empty(), "no alias of a chain is recursive");
+    let components = graph.components();
+    assert_eq!(components.len(), DEPTH);
+    assert!(components.iter().all(|c| !c.recursive));
+    let order: Vec<String> = components
+        .iter()
+        .map(|c| c.members[0].to_string())
+        .collect();
+    let expected: Vec<String> = (0..DEPTH).rev().map(|i| format!("A{i}")).collect();
+    assert_eq!(order, expected);
+}
+
 // --- Property test: §3 accepts exactly the guarded, regular graphs ------
 
 mod generated {

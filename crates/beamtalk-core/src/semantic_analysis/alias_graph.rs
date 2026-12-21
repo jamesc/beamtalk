@@ -215,7 +215,35 @@ struct Tarjan<'a> {
 }
 
 impl Tarjan<'_> {
-    fn connect(&mut self, name: &EcoString) {
+    /// Visits `root` and its descendants. Iterative, with an explicit frame
+    /// stack, so a very long alias chain cannot overflow the thread stack.
+    fn connect(&mut self, root: &EcoString) {
+        let mut frames = vec![self.enter(root)];
+        while let Some(frame) = frames.last_mut() {
+            if let Some(succ) = frame.successors.get(frame.next_child).cloned() {
+                frame.next_child += 1;
+                let name = frame.name.clone();
+                if !self.index.contains_key(&succ) {
+                    let child = self.enter(&succ);
+                    frames.push(child);
+                } else if self.on_stack.contains(&succ) {
+                    let low = self.low[&name].min(self.index[&succ]);
+                    self.low.insert(name, low);
+                }
+                continue;
+            }
+            let Some(done) = frames.pop() else { break };
+            self.finish(&done);
+            if let Some(parent) = frames.last() {
+                let low = self.low[&parent.name].min(self.low[&done.name]);
+                self.low.insert(parent.name.clone(), low);
+            }
+        }
+    }
+
+    /// Numbers `name`, pushes it on the component stack and collects its
+    /// distinct successors.
+    fn enter(&mut self, name: &EcoString) -> VisitFrame {
         if self.record {
             crate::semantic_analysis::consulted::record_name(name);
         }
@@ -232,18 +260,16 @@ impl Tarjan<'_> {
         let mut seen = HashSet::new();
         successors.retain(|s| seen.insert(s.clone()));
         self.edges.insert(name.clone(), successors.clone());
-
-        for succ in &successors {
-            if !self.index.contains_key(succ) {
-                self.connect(succ);
-                let low = self.low[name].min(self.low[succ]);
-                self.low.insert(name.clone(), low);
-            } else if self.on_stack.contains(succ) {
-                let low = self.low[name].min(self.index[succ]);
-                self.low.insert(name.clone(), low);
-            }
+        VisitFrame {
+            name: name.clone(),
+            successors,
+            next_child: 0,
         }
+    }
 
+    /// Closes `frame`'s component when it is the component's root.
+    fn finish(&mut self, frame: &VisitFrame) {
+        let name = &frame.name;
         if self.low[name] == self.index[name] {
             let mut members = Vec::new();
             while let Some(member) = self.stack.pop() {
@@ -255,10 +281,17 @@ impl Tarjan<'_> {
                 }
             }
             members.sort();
-            let recursive = members.len() > 1 || successors.contains(name);
+            let recursive = members.len() > 1 || frame.successors.contains(name);
             self.components.push(AliasComponent { members, recursive });
         }
     }
+}
+
+/// One pending visit in [`Tarjan::connect`]'s explicit stack.
+struct VisitFrame {
+    name: EcoString,
+    successors: Vec<EcoString>,
+    next_child: usize,
 }
 
 /// Collects the names, among `ann`'s referenced identifiers, that are
