@@ -1077,3 +1077,72 @@ fn run_console_io_is_utf8_when_piped_bt_6585() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// BT-6597: `Console writeBytes:` is the byte path. All 256 byte values reach a
+/// pipe unchanged, in order with surrounding text, whereas the same bytes
+/// through `print:` would be read as (invalid) UTF-8.
+#[test]
+fn run_console_write_bytes_reaches_pipe_unchanged_bt_6597() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "ByteProbe",
+        "Object subclass: ByteProbe\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20Console print: \"caf\u{e9}|\"\n\
+         \x20\x20\x20\x20Console writeBytes: (Binary fromBytes: ((1 to: 255) collect: [:i | i]))\n\
+         \x20\x20\x20\x20Console print: \"|caf\u{e9}\"\n",
+    );
+
+    let out = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["ByteProbe", "main:", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    let mut expected = b"caf\xc3\xa9|".to_vec();
+    expected.extend((1u8..=255).collect::<Vec<u8>>());
+    expected.extend_from_slice(b"|caf\xc3\xa9");
+    assert_eq!(out.stdout, expected, "stdout bytes: {:?}", out.stdout);
+}
+
+/// BT-6597: invalid UTF-8 on stdin. `readLine` raises an `io_error` that names
+/// the bad byte; `readLineLossy` answers U+FFFD for it. Without the policy the
+/// byte arrived as `U+00FF` (a valid but wrong String).
+#[test]
+fn run_console_invalid_utf8_stdin_policy_bt_6597() {
+    let project = cli_common::fixture_project();
+    write_run_fixture(
+        project.path(),
+        "BadInput",
+        "Object subclass: BadInput\n\
+         \n\
+         \x20\x20class main: args =>\n\
+         \x20\x20\x20\x20details := [Console readLine. #()] on: Error do: [:e | e details]\n\
+         \x20\x20\x20\x20Console printLine: (details at: #reason) printString\n\
+         \x20\x20\x20\x20Console printLine: (details at: #offset) printString\n\
+         \x20\x20\x20\x20Console printLine: (details at: #byte) printString\n\
+         \x20\x20\x20\x20Console printLine: Console readLineLossy size printString\n",
+    );
+
+    let out = cli_common::beamtalk_run()
+        .current_dir(project.path())
+        .args(["BadInput", "main:", "x"])
+        // Line 1: "ab" + 0xFF + "cd" (strict read raises). Line 2 is the lossy
+        // read: "x" + 0xFE + "y" is 3 characters, the middle one U+FFFD.
+        .write_stdin(&b"ab\xffcd\nx\xfey\n"[..])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "#invalid_utf8\n2\n255\n3\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

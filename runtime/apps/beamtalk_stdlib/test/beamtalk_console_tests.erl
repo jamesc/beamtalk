@@ -41,22 +41,38 @@ directly.
 mock_gl(Response) ->
     spawn(fun() -> mock_gl_loop(Response) end).
 
+%% Reads (`get_line`) answer Response. `getopts` / `setopts` and prompt writes
+%% (`put_chars`) succeed, as a real device does; every request is reported to
+%% the test process as `{mock_gl, Req}` so tests can assert on it.
 mock_gl_loop(Response) ->
+    Owner = persistent_term:get({?MODULE, owner}, undefined),
     receive
-        {io_request, From, ReplyAs, _Req} ->
-            From ! {io_reply, ReplyAs, Response},
+        {io_request, From, ReplyAs, Req} ->
+            Reply =
+                case Req of
+                    getopts -> [{encoding, unicode}];
+                    {setopts, _} -> ok;
+                    {put_chars, _, _} -> ok;
+                    {put_chars, _, _, _, _} -> ok;
+                    _ -> Response
+                end,
+            Owner =/= undefined andalso (Owner ! {mock_gl, Req}),
+            From ! {io_reply, ReplyAs, Reply},
             mock_gl_loop(Response)
     end.
 
 %% Run Fun with a mock group_leader that replies with Response to all io requests.
 with_mock_gl(Response, Fun) ->
     OldGL = group_leader(),
+    _ = drain_mock_requests(),
+    persistent_term:put({?MODULE, owner}, self()),
     MockGL = mock_gl(Response),
     group_leader(MockGL, self()),
     try
         Fun()
     after
         group_leader(OldGL, self()),
+        persistent_term:erase({?MODULE, owner}),
         exit(MockGL, kill)
     end.
 
@@ -157,6 +173,122 @@ read_line_exit_from_io_server_returns_nil_test() ->
     %% A dead io server causes io:get_line to raise exit:_ — caught by read/2.
     with_dying_gl(fun() ->
         ?assertEqual(nil, beamtalk_console:readLine())
+    end).
+
+read_line_invalid_utf8_error_names_the_bad_byte_test() ->
+    %% BT-6597: "ab" then 0xFF: offset 2, byte 255, reason invalid_utf8.
+    with_mock_gl(<<"ab", 255, "cd\n">>, fun() ->
+        ?assertError(
+            #{
+                error := #beamtalk_error{
+                    kind = io_error,
+                    details = #{reason := invalid_utf8, offset := 2, byte := 255},
+                    hint = {beamtalk_string, <<"Use readLineLossy", _/binary>>}
+                }
+            },
+            beamtalk_console:readLine()
+        )
+    end).
+
+read_line_invalid_utf8_truncated_sequence_raises_test() ->
+    %% A lead byte with no continuation is not valid either.
+    with_mock_gl(<<"x", 16#E2, 16#82, $\n>>, fun() ->
+        ?assertBtError(io_error, beamtalk_console:readLine())
+    end).
+
+read_line_lossy_replaces_invalid_bytes_test() ->
+    with_mock_gl(<<"ab", 255, "cd\n">>, fun() ->
+        ?assertEqual(str(<<"ab", 16#EF, 16#BF, 16#BD, "cd">>), beamtalk_console:readLineLossy())
+    end).
+
+read_line_lossy_keeps_valid_utf8_test() ->
+    with_mock_gl(<<"caf", 16#C3, 16#A9, $\n>>, fun() ->
+        ?assertEqual(str(<<"café"/utf8>>), beamtalk_console:readLineLossy())
+    end).
+
+read_line_lossy_prompt_variant_test() ->
+    with_mock_gl(<<255, $\n>>, fun() ->
+        ?assertEqual(
+            str(<<16#EF, 16#BF, 16#BD>>), beamtalk_console:readLineLossy(<<"? ">>)
+        )
+    end).
+
+read_line_lossy_eof_returns_nil_test() ->
+    with_mock_gl(eof, fun() ->
+        ?assertEqual(nil, beamtalk_console:readLineLossy())
+    end).
+
+read_line_switches_device_to_latin1_and_restores_test() ->
+    %% The raw read happens with the device in latin1; the previous encoding
+    %% comes back afterwards, also when the line is invalid.
+    with_mock_gl(<<255, $\n>>, fun() ->
+        ?assertBtError(io_error, beamtalk_console:readLine()),
+        Seen = drain_mock_requests(),
+        ?assertEqual(
+            [{setopts, [{encoding, latin1}]}, {setopts, [{encoding, unicode}]}],
+            [R || {setopts, _} = R <- Seen]
+        )
+    end).
+
+drain_mock_requests() ->
+    receive
+        {mock_gl, Req} -> [Req | drain_mock_requests()]
+    after 0 -> []
+    end.
+
+%%% ============================================================================
+%%% lossy_utf8/1
+%%% ============================================================================
+
+lossy_utf8_valid_is_unchanged_test() ->
+    ?assertEqual(<<"héllo"/utf8>>, beamtalk_console:lossy_utf8(<<"héllo"/utf8>>)).
+
+lossy_utf8_replaces_each_bad_byte_test() ->
+    ?assertEqual(
+        <<"a", 16#FFFD/utf8, 16#FFFD/utf8, "b">>,
+        beamtalk_console:lossy_utf8(<<"a", 255, 254, "b">>)
+    ).
+
+lossy_utf8_incomplete_tail_test() ->
+    ?assertEqual(
+        <<"a", 16#FFFD/utf8, 16#FFFD/utf8>>,
+        beamtalk_console:lossy_utf8(<<"a", 16#E2, 16#82>>)
+    ).
+
+%%% ============================================================================
+%%% writeBytes/1 — the byte path
+%%% ============================================================================
+
+write_bytes_sends_latin1_put_chars_unchanged_test() ->
+    %% All 256 byte values go to the device as one latin1 put_chars request
+    %% with the device switched to latin1 around it.
+    Bytes = list_to_binary(lists:seq(0, 255)),
+    with_mock_gl(eof, fun() ->
+        ?assertEqual(nil, beamtalk_console:writeBytes(Bytes)),
+        Seen = drain_mock_requests(),
+        ?assertEqual(
+            [
+                {setopts, [{encoding, latin1}]},
+                {put_chars, latin1, Bytes},
+                {setopts, [{encoding, unicode}]}
+            ],
+            [R || R <- Seen, element(1, R) =/= get_line, R =/= getopts]
+        )
+    end).
+
+write_bytes_accepts_string_test() ->
+    with_mock_gl(eof, fun() ->
+        ?assertEqual(nil, beamtalk_console:writeBytes(str(<<"café"/utf8>>))),
+        ?assert(lists:member({put_chars, latin1, <<"café"/utf8>>}, drain_mock_requests()))
+    end).
+
+write_bytes_non_binary_raises_type_error_test() ->
+    ?assertBtError(type_error, beamtalk_console:writeBytes(42)),
+    ?assertBtError(type_error, beamtalk_console:writeBytes([1, 2])).
+
+write_bytes_to_dying_device_returns_nil_test() ->
+    with_dying_gl(fun() ->
+        ?assertEqual(nil, beamtalk_console:writeBytes(<<128, 255>>))
     end).
 
 %%% ============================================================================
