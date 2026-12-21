@@ -29,11 +29,13 @@
 //!   tier), generic `type_args` (`List(Port)` → `HandleScoped`), and user
 //!   `handleScope:` declarations.
 
+use std::cell::RefCell;
+
 use ecow::EcoString;
 
 use crate::ast::ClassKind;
 use crate::semantic_analysis::ClassHierarchy;
-use crate::semantic_analysis::alias_registry::AliasRegistry;
+use crate::semantic_analysis::alias_registry::{AliasDecl, AliasRegistry};
 
 use super::type_resolver;
 use super::{AliasDeps, InferredType, ResolutionContext};
@@ -193,7 +195,10 @@ fn is_primitive_sendable(class_name: &str) -> bool {
 /// Recursion cap for structural composition — guards against Value types with
 /// self-referential fields (`Value subclass: Tree` with a `Tree` field). At the
 /// cap, composition contributes nothing (`Sendable`), biasing toward the
-/// already-determined shallow tier rather than over-warning.
+/// already-determined shallow tier rather than over-warning. The cap counts
+/// from the root or from the latest recursive alias entered (ADR 0164 §4), and
+/// each alias is entered once per walk, so a walk's stack is at most
+/// `MAX_COMPOSE_DEPTH × (aliases reached + 1)` composition levels deep.
 const MAX_COMPOSE_DEPTH: u8 = 12;
 
 /// Derive the sendability tier of an inferred type. **The single source of
@@ -218,7 +223,14 @@ pub(in crate::semantic_analysis) fn tier_of_recording(
     alias_registry: Option<&AliasRegistry>,
     alias_deps: &AliasDeps,
 ) -> Tier {
-    tier_of_depth(ty, hierarchy, 0, alias_registry, alias_deps)
+    tier_of_depth(
+        ty,
+        hierarchy,
+        0,
+        alias_registry,
+        alias_deps,
+        &RefCell::default(),
+    )
 }
 
 /// [`tier_of_recording`] for a test that has no dependency set to carry out.
@@ -239,6 +251,7 @@ fn tier_of_depth(
     depth: u8,
     alias_registry: Option<&AliasRegistry>,
     alias_deps: &AliasDeps,
+    seen: &RefCell<Vec<AliasDecl>>,
 ) -> Tier {
     if depth >= MAX_COMPOSE_DEPTH {
         return Tier::Sendable;
@@ -265,12 +278,13 @@ fn tier_of_depth(
             depth,
             alias_registry,
             alias_deps,
+            seen,
         ),
         // A union value may be *any* member — take the weakest so a hazardous
         // member is not masked by a sendable one.
         InferredType::Union { members, .. } => members
             .iter()
-            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps))
+            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps, seen))
             .reduce(Tier::join)
             .unwrap_or(Tier::Unknown),
         // An intersection value satisfies *every* member at once, so its
@@ -279,23 +293,47 @@ fn tier_of_depth(
         // safer co-member. Same weakest-wins rule as a union.
         InferredType::Intersection { members, .. } => members
             .iter()
-            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps))
+            .map(|m| tier_of_depth(m, hierarchy, depth + 1, alias_registry, alias_deps, seen))
             .reduce(Tier::join)
             .unwrap_or(Tier::Unknown),
         // A map shape (ADR 0147) is a dictionary at runtime: grade it as the
         // `Dictionary(K, V)` it behaves as, so its field values (or `Object`
         // when open) decide the tier exactly as a plain dictionary's would.
         InferredType::Shape { .. } => ty.dictionary_view().map_or(Tier::Unknown, |view| {
-            tier_of_depth(&view, hierarchy, depth, alias_registry, alias_deps)
+            tier_of_depth(&view, hierarchy, depth, alias_registry, alias_deps, seen)
         }),
         // `A \ B` is still an `A`.
         InferredType::Negation { base, .. } => {
-            tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps)
+            tier_of_depth(base, hierarchy, depth, alias_registry, alias_deps, seen)
         }
         // A recursive alias reference (ADR 0164 §4) is graded through its
-        // unfolding, each body once (phase 5); until then there is no
-        // knowledge to grade on.
-        InferredType::AliasRef { .. } => Tier::Unknown,
+        // unfolding. Every composition here is a `join`, so the tier is the
+        // join over every member the alias can reach, and each body needs
+        // grading once per walk: a reference met again anywhere in the walk
+        // answers `Sendable`, the identity of `join`, while the first visit's
+        // tier already reaches the root. The body is graded from depth 0, so
+        // `MAX_COMPOSE_DEPTH` never cuts that first visit short wherever it
+        // happens; the walk stays finite because each alias is entered once.
+        InferredType::AliasRef {
+            name, args, decl, ..
+        } => {
+            if seen.borrow().contains(decl) {
+                return Tier::Sendable;
+            }
+            let Some(aliases) = alias_registry else {
+                return Tier::Unknown;
+            };
+            // A stale declaration (§7), or arguments (phase 7): nothing to
+            // grade on.
+            if !args.is_empty() || aliases.decl(name).as_ref() != Some(decl) {
+                return Tier::Unknown;
+            }
+            seen.borrow_mut().push(decl.clone());
+            alias_deps.insert(name.clone());
+            let body =
+                type_resolver::resolve_alias_body(decl.info(), aliases, None, Some(hierarchy));
+            tier_of_depth(&body, hierarchy, 0, alias_registry, alias_deps, seen)
+        }
     }
 }
 
@@ -306,6 +344,7 @@ fn tier_of_known(
     depth: u8,
     alias_registry: Option<&AliasRegistry>,
     alias_deps: &AliasDeps,
+    seen: &RefCell<Vec<AliasDecl>>,
 ) -> Tier {
     let name = class_name.as_str();
     // The builtin hazard table takes precedence over class kind: `Pid` is
@@ -345,6 +384,7 @@ fn tier_of_known(
             depth + 1,
             alias_registry,
             alias_deps,
+            seen,
         ));
     }
 
@@ -382,6 +422,7 @@ fn tier_of_known(
                         depth + 1,
                         alias_registry,
                         alias_deps,
+                        seen,
                     )
                 }
                 // An untyped field carries no static tier — treat as Unknown.
@@ -663,6 +704,107 @@ mod tests {
         // Without the registry, the alias name stays opaque — the
         // fallback this test guards against regressing back to.
         assert_eq!(tier_of(&known("Wrapper"), &h, None), Tier::Unknown);
+    }
+
+    /// The tier of the reference `name` under the aliases `decls`.
+    fn tier_of_alias_ref(decls: &[&str], name: &str) -> Tier {
+        let mut registry = AliasRegistry::new();
+        for decl in decls {
+            registry.register_test_alias(AliasRegistry::from_source_text(decl).expect("an alias"));
+        }
+        let reference = AliasRegistry::from_source_text(&format!("type Probe = {name}"))
+            .expect("an annotation")
+            .annotation;
+        let ty = type_resolver::resolve_type_annotation_with_alias_deps_in(
+            &reference,
+            &std::collections::HashMap::new(),
+            None,
+            Some(&registry),
+            None,
+        )
+        .0;
+        assert!(matches!(ty, InferredType::AliasRef { .. }), "{ty:?}");
+        tier_of(&ty, &hierarchy(), Some(&registry))
+    }
+
+    /// ADR 0164 §4: a recursive alias is graded through its unfolding, and a
+    /// reference met again in the same walk is assumed sendable, so the walk
+    /// ends and the tier is that of the members.
+    #[test]
+    fn a_recursive_alias_of_sendable_members_is_sendable() {
+        assert_eq!(
+            tier_of_alias_ref(&["type Tree = Nil | Integer | String | List(Tree)"], "Tree"),
+            Tier::Sendable
+        );
+        assert_eq!(
+            tier_of_alias_ref(
+                &["type Doc = Nil | List(Item)", "type Item = Integer | Doc"],
+                "Doc"
+            ),
+            Tier::Sendable
+        );
+    }
+
+    /// An alias first met deep in an annotation is still graded in full, so
+    /// a later, shallower visit answered from that walk hides nothing.
+    #[test]
+    fn a_deep_visit_does_not_hide_the_hazard_of_a_shallow_one() {
+        // `Wire` first at depth 11 (ten `List`s under a union member), where
+        // its `Port` member falls past the cap, then directly at depth 1.
+        let deep = format!("{}Wire{}", "List(".repeat(10), ")".repeat(10));
+        let mut registry = AliasRegistry::new();
+        registry.register_test_alias(
+            AliasRegistry::from_source_text("type Wire = Port | List(Wire)").expect("an alias"),
+        );
+        let reference = AliasRegistry::from_source_text(&format!("type Probe = {deep} | Wire"))
+            .expect("an annotation")
+            .annotation;
+        let ty = type_resolver::resolve_type_annotation_with_alias_deps_in(
+            &reference,
+            &std::collections::HashMap::new(),
+            None,
+            Some(&registry),
+            None,
+        )
+        .0;
+        assert_eq!(
+            tier_of(&ty, &hierarchy(), Some(&registry)),
+            Tier::HandleScoped(HandleScope::Process)
+        );
+    }
+
+    /// Each alias body is walked once per top-level walk, not once per path:
+    /// twenty mutually recursive aliases that each name all twenty would
+    /// take some 28 million unfoldings if the walk revisited them per path.
+    #[test]
+    fn a_mutually_recursive_alias_group_is_walked_once_per_alias() {
+        let names: Vec<String> = (1..=20).map(|i| format!("A{i}")).collect();
+        let lists: Vec<String> = names.iter().map(|n| format!("List({n})")).collect();
+        let decls: Vec<String> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let leaf = if i == names.len() - 1 {
+                    "Port"
+                } else {
+                    "Integer"
+                };
+                format!("type {n} = {leaf} | {}", lists.join(" | "))
+            })
+            .collect();
+        let decls: Vec<&str> = decls.iter().map(String::as_str).collect();
+        assert_eq!(
+            tier_of_alias_ref(&decls, "A1"),
+            Tier::HandleScoped(HandleScope::Process)
+        );
+    }
+
+    #[test]
+    fn a_recursive_alias_with_a_hazardous_member_takes_its_tier() {
+        assert_eq!(
+            tier_of_alias_ref(&["type Wire = Port | List(Wire)"], "Wire"),
+            Tier::HandleScoped(HandleScope::Process)
+        );
     }
 
     /// BT-3542: this checker's kind-based fallback (the `match kind { ... }`

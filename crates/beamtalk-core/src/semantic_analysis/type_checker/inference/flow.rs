@@ -920,6 +920,13 @@ impl TypeChecker {
         in_abstract_method: bool,
     ) -> InferredType {
         let scrutinee_ty = self.infer_expr(value, hierarchy, env, in_abstract_method);
+        // ADR 0164 §4: a recursive alias reference is matched on its
+        // head-normal form, so ADR 0102, 0106 and 0107 apply to it as to the
+        // spelled-out union; the residuals keep their inner references.
+        let scrutinee_ty = self
+            .cx(hierarchy)
+            .head_normal_if_alias(&scrutinee_ty)
+            .unwrap_or(scrutinee_ty);
         // ADR 0102 §4 (advisory `Warning`) vs.
         // ADR 0106 (opt-in asserted `Error`, `matchExhaustive:`).
         // Distinct from (and does not replace) the

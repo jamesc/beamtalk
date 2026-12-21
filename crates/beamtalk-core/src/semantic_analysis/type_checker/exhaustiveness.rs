@@ -235,21 +235,48 @@ impl TypeChecker {
     /// compile error enforces, factored out so every class treated as
     /// "closed" here is one a `Type` arm may legally test; the sealed
     /// `Binary` hierarchy is a legal arm but deliberately not a closed leaf,
-    /// BT-4228).
+    /// BT-4228). When every arm is a `nil`, `Type`, wildcard or variable
+    /// pattern (`arms_are_by_class`), a member's type arguments do not
+    /// matter: a `Type` arm names a bare class and covers every
+    /// instantiation of it (`l :: List` covers `List(Tree)`), which is what
+    /// lets a recursive alias, whose recursion always sits under a
+    /// constructor, be matched exhaustively (ADR 0164 §4). Otherwise a
+    /// generic member is left to the checks that read its arms' structure
+    /// (`#(h | t)` list patterns, `Result ok:` / `Result error:`), as before.
     ///
     /// Disjoint from [`is_closed_singleton_union`](Self::is_closed_singleton_union)
     /// by construction: `is_concrete_leaf_class` never accepts a `#`-prefixed
     /// name, so a bare-symbol union is never also recognised here (and vice
     /// versa) — call sites check the singleton gate first, this one second.
-    fn is_closed_leaf_type_union(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
+    fn is_closed_leaf_type_union(
+        ty: &InferredType,
+        arms: &[MatchArm],
+        hierarchy: &ClassHierarchy,
+    ) -> bool {
+        let by_class = Self::arms_are_by_class(arms);
         matches!(ty, InferredType::Union { members, .. }
         if !members.is_empty() && members.iter().all(|m| matches!(
             m,
             InferredType::Known { class_name, type_args, .. }
-                if type_args.is_empty()
+                if (by_class || type_args.is_empty())
                     && (class_name.as_str() == WellKnownClass::UndefinedObject.as_str()
                         || is_concrete_leaf_class(class_name, hierarchy))
         )))
+    }
+
+    /// Whether every arm matches by class alone: a `nil`, `Type`, wildcard
+    /// or variable pattern, none that destructures (ADR 0164 §4, see
+    /// [`is_closed_leaf_type_union`](Self::is_closed_leaf_type_union)).
+    fn arms_are_by_class(arms: &[MatchArm]) -> bool {
+        arms.iter().all(|arm| {
+            matches!(
+                arm.pattern,
+                Pattern::Nil(_)
+                    | Pattern::Type { .. }
+                    | Pattern::Wildcard(_)
+                    | Pattern::Variable(_)
+            )
+        })
     }
 
     /// ADR 0107 Phase A: `true` when at least one arm is an
@@ -323,7 +350,7 @@ impl TypeChecker {
     ) {
         let residual = if Self::is_closed_singleton_union(scrutinee_ty) {
             Self::singleton_match_residual(scrutinee_ty, arms, &self.structural_cx())
-        } else if Self::is_closed_leaf_type_union(scrutinee_ty, hierarchy)
+        } else if Self::is_closed_leaf_type_union(scrutinee_ty, arms, hierarchy)
             && Self::arms_use_nil_or_type_pattern(arms)
         {
             Self::nil_or_type_match_residual(scrutinee_ty, arms, &self.cx(hierarchy))
@@ -386,7 +413,7 @@ impl TypeChecker {
     ) {
         let residual = if Self::is_closed_singleton_union(scrutinee_ty) {
             Self::singleton_match_residual(scrutinee_ty, arms, &self.structural_cx())
-        } else if Self::is_closed_leaf_type_union(scrutinee_ty, hierarchy)
+        } else if Self::is_closed_leaf_type_union(scrutinee_ty, arms, hierarchy)
             && Self::arms_use_nil_or_type_pattern(arms)
         {
             Self::nil_or_type_match_residual(scrutinee_ty, arms, &self.cx(hierarchy))

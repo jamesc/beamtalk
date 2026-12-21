@@ -44,6 +44,7 @@ use crate::semantic_analysis::protocol_registry::ProtocolRegistry;
 
 use super::assignability::Mode;
 use super::{DynamicReason, InferredType};
+use crate::source_analysis::Span;
 
 /// The unfoldings of recursive aliases made during one analysis, keyed by
 /// declaration and arguments (ADR 0164 §4, §7), and the assumption stack of
@@ -370,8 +371,35 @@ impl<'a> TypeCx<'a> {
             self.protocols,
             self.hierarchy,
         );
+        // The unfolding is, by construction, the alias's expansion, so it
+        // is tagged with its name: a diagnostic or hover over it shows the
+        // name and the one level (`Tree (Nil | Integer | List(Tree))`, §8).
+        let body = body.tag_alias_expansion(name.clone(), Span::default());
         self.unfold.insert(decl.clone(), args.clone(), body.clone());
         Some(body)
+    }
+
+    /// Whether `ty` has an alias reference where [`Self::head_normal`] would
+    /// unfold one: at its top, or among the members of a top-level union.
+    #[must_use]
+    pub(crate) fn is_alias_headed(ty: &InferredType) -> bool {
+        match ty {
+            InferredType::AliasRef { .. } => true,
+            InferredType::Union { members, .. } => members
+                .iter()
+                .any(|m| matches!(m, InferredType::AliasRef { .. })),
+            _ => false,
+        }
+    }
+
+    /// [`Self::head_normal`] of `ty` when it is alias-headed
+    /// ([`Self::is_alias_headed`]), `None` otherwise: for a consumer that
+    /// judges a type by its head (a send's receiver, a match's scrutinee, a
+    /// value against a declared type) and leaves every other type as it is,
+    /// without cloning it (ADR 0164 §4).
+    #[must_use]
+    pub(crate) fn head_normal_if_alias(&self, ty: &InferredType) -> Option<InferredType> {
+        Self::is_alias_headed(ty).then(|| self.head_normal(ty))
     }
 
     /// `ty` with its top-level alias reference, and the alias references

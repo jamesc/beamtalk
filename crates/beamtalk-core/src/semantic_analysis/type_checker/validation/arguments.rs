@@ -598,7 +598,7 @@ impl TypeChecker {
             // alias — this reuses the existing, tested `Known`/`Union`
             // compatibility and diagnostic paths unchanged rather than
             // special-casing alias names here.
-            let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty);
+            let resolved_arg_ty = self.resolve_alias_named_arg(arg_ty, hierarchy);
             let arg_ty = resolved_arg_ty.as_ref().unwrap_or(arg_ty);
             match arg_ty {
                 InferredType::Known { .. } | InferredType::Singleton { .. } => self
@@ -635,9 +635,8 @@ impl TypeChecker {
                 // A shape argument was replaced by the `Dictionary` stand-in
                 // above, so it is unreachable here.
                 // An unbound type variable accepts any argument (BT-6314).
-                // A recursive alias reference (ADR 0164 §4) as the argument's
-                // own type is skipped like `Dynamic`; judging it by its
-                // unfolding here is left to phase 5.
+                // A recursive alias reference (ADR 0164 §4) was head-normalised
+                // by `resolve_alias_named_arg` above, so none reaches here.
                 InferredType::TypeVar { .. }
                 | InferredType::Dynamic(_)
                 | InferredType::Never
@@ -943,9 +942,19 @@ impl TypeChecker {
     }
 
     /// When `arg_ty` is a bare `Known` type naming a registered alias,
-    /// the alias's expansion; `None` otherwise. Records the alias
-    /// dependencies the expansion touched.
-    fn resolve_alias_named_arg(&mut self, arg_ty: &InferredType) -> Option<InferredType> {
+    /// the alias's expansion; when it is headed by a recursive alias
+    /// reference, its head-normal form (ADR 0164 §4); `None` otherwise.
+    /// Records the alias dependencies the expansion touched.
+    fn resolve_alias_named_arg(
+        &mut self,
+        arg_ty: &InferredType,
+        hierarchy: &ClassHierarchy,
+    ) -> Option<InferredType> {
+        // A recursive alias reference (ADR 0164 §4) is judged by its
+        // head-normal form, tagged with the alias's name for the diagnostic.
+        if let Some(normal) = self.cx(hierarchy).head_normal_if_alias(arg_ty) {
+            return Some(normal);
+        }
         match arg_ty {
             InferredType::Known { class_name, .. } => self
                 .alias_registry

@@ -2341,4 +2341,153 @@ mod tests {
             "the linter should reject the unused `V`: {unprefixed}"
         );
     }
+    /// The alias table `decls` registers, and the rendered `{Name, Body,
+    /// Vars}` terms of the `-type`s emitted for the aliases `referenced`
+    /// (and every alias they reach).
+    fn alias_type_terms(decls: &[&str], referenced: &[&str]) -> Vec<String> {
+        let registry = decls
+            .iter()
+            .map(|decl| AliasRegistry::from_source_text(decl).expect("an alias"))
+            .fold(AliasRegistry::new(), |mut registry, info| {
+                registry.register_test_alias(info);
+                registry
+            });
+        let referenced = RefCell::new(
+            referenced
+                .iter()
+                .map(|name| EcoString::from(*name))
+                .collect::<HashSet<_>>(),
+        );
+        generate_alias_type_attrs(&registry, &referenced)
+            .iter()
+            .map(alias_type_term)
+            .collect()
+    }
+
+    const JSON_VALUE: &str = "type JsonValue = Nil | Boolean | Integer | Float | String \
+                              | List(JsonValue) | Dictionary(String, JsonValue)";
+
+    /// ADR 0164 §6: a recursive alias emits a recursive `-type`: its own
+    /// reference is a `user_type` of itself, and a mutually recursive pair
+    /// emits both types, each naming the other. A recursive occurrence
+    /// under a widened constructor (`Dictionary` is `map()`) is lost, which
+    /// stays a sound over-approximation.
+    #[test]
+    fn a_recursive_alias_emits_a_recursive_type() {
+        assert_eq!(
+            alias_type_terms(&[JSON_VALUE], &["JsonValue"]),
+            ["{'json_value', {'type', 0, 'union', [{'atom', 0, 'nil'}, \
+              {'type', 0, 'boolean', []}, {'type', 0, 'integer', []}, \
+              {'type', 0, 'float', []}, {'type', 0, 'binary', []}, \
+              {'type', 0, 'list', [{'user_type', 0, 'json_value', []}]}, \
+              {'type', 0, 'map', 'any'}]}, []}"]
+        );
+        assert_eq!(
+            alias_type_terms(
+                &["type Doc = Nil | List(Item)", "type Item = Integer | Doc"],
+                &["Doc"]
+            ),
+            [
+                "{'doc', {'type', 0, 'union', [{'atom', 0, 'nil'}, \
+                 {'type', 0, 'list', [{'user_type', 0, 'item', []}]}]}, []}",
+                "{'item', {'type', 0, 'union', [{'type', 0, 'integer', []}, \
+                 {'user_type', 0, 'doc', []}]}, []}",
+            ]
+        );
+    }
+
+    /// Compiles a module declaring the `-type`s `terms` and the Erlang
+    /// `functions` (with their `-spec`s) under `warnings_as_errors`, then runs
+    /// Dialyzer over it (with a PLT built from the module alone, so the run
+    /// takes a second, not the minutes an OTP PLT would). Answers
+    /// `"compile: …"` when the compile fails, otherwise the formatted
+    /// Dialyzer warnings, each starting `warning: ` on a new line, minus the
+    /// unknown-function ones a module-only PLT always gives.
+    fn dialyze_module(terms: &[String], functions: &str, exports: &str) -> String {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let dir_text = dir
+            .path()
+            .to_str()
+            .expect("a UTF-8 path")
+            .replace('\\', "/");
+        let functions = functions.replace('"', "\\\"");
+        let types = terms.join(", ");
+        // Each `.`-terminated form of `functions` is parsed in turn.
+        let eval = format!(
+            "Ts = [{types}], \
+             {{ok, Toks, _}} = erl_scan:string(\"{functions}\"), \
+             Split = fun Split([], [], Acc) -> lists:reverse(Acc); \
+                         Split([{{dot, _}} = D | Rest], Cur, Acc) -> \
+                             Split(Rest, [], [lists:reverse([D | Cur]) | Acc]); \
+                         Split([T | Rest], Cur, Acc) -> Split(Rest, [T | Cur], Acc) end, \
+             Fs = [begin {{ok, F}} = erl_parse:parse_form(Form), F end \
+                   || Form <- Split(Toks, [], [])], \
+             Forms = [{{attribute, 1, module, alias_dialyzer}}, \
+                      {{attribute, 1, export, [{exports}]}}, \
+                      {{attribute, 1, export_type, [{{N, length(Vs)}} || {{N, _, Vs}} <- Ts]}}] \
+                     ++ [{{attribute, 1, type, T}} || T <- Ts] ++ Fs, \
+             case compile:forms(Forms, [warnings_as_errors, return, debug_info]) of \
+                 {{ok, Mod, Bin, _}} -> \
+                     Beam = \"{dir_text}/\" ++ atom_to_list(Mod) ++ \".beam\", \
+                     Plt = \"{dir_text}/own.plt\", \
+                     ok = file:write_file(Beam, Bin), \
+                     _ = dialyzer:run([{{analysis_type, plt_build}}, {{files, [Beam]}}, \
+                                       {{output_plt, Plt}}]), \
+                     Ws = dialyzer:run([{{files, [Beam]}}, {{analysis_type, succ_typings}}, \
+                                        {{init_plt, Plt}}]), \
+                     [io:format(\"warning: ~s~n\", [string:trim(dialyzer:format_warning(W))]) \
+                      || {{Tag, _, _}} = W <- Ws, Tag =/= warn_unknown]; \
+                 Other -> io:format(\"compile: ~p~n\", [Other]) \
+             end, \
+             halt()."
+        );
+        let output = std::process::Command::new("erl")
+            .args(["-noshell", "-eval", &eval])
+            .output()
+            .expect("run erl");
+        assert!(
+            output.status.success(),
+            "erl failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// ADR 0164 §6: the emitted recursive `-type` passes the Erlang linter
+    /// with warnings as errors, and Dialyzer checks a module that uses it:
+    /// silent on a function that answers the type, a warning on one that
+    /// answers a pid, which the type does not admit (so the run cannot
+    /// pass vacuously).
+    #[test]
+    fn a_recursive_alias_type_passes_the_linter_and_dialyzer() {
+        use beamtalk_core::test_helpers::test_support::erlang_available;
+        let terms = alias_type_terms(
+            &[
+                JSON_VALUE,
+                "type Doc = Nil | List(Item)",
+                "type Item = Integer | Doc",
+            ],
+            &["JsonValue", "Doc"],
+        );
+        if !erlang_available() {
+            return;
+        }
+        assert!(lint_accepts_types(&terms), "{terms:?}");
+        let functions = "\
+            -spec depth(json_value()) -> non_neg_integer().\n\
+            depth(L) when is_list(L) -> 1 + lists:max([0 | [depth(X) || X <- L]]);\n\
+            depth(_) -> 0.\n\
+            -spec leaf() -> doc().\n\
+            leaf() -> [1, [2, nil], nil].\n\
+            -spec bad() -> json_value().\n\
+            bad() -> self().\n";
+        let warnings = dialyze_module(&terms, functions, "{depth, 1}, {leaf, 0}, {bad, 0}");
+        assert!(!warnings.starts_with("compile:"), "{warnings}");
+        let reported: Vec<&str> = warnings
+            .lines()
+            .filter(|line| line.starts_with("warning: "))
+            .collect();
+        assert_eq!(reported.len(), 1, "{warnings}");
+        assert!(reported[0].contains("bad/0"), "{warnings}");
+    }
 }

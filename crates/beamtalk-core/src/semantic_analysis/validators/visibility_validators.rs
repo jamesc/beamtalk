@@ -169,22 +169,23 @@ pub fn check_class_visibility(
 /// state and methods of an internal class, an internal method, a
 /// standalone method on an internal or unknown class, and every protocol
 /// signature and provided method. Like that check, it
-/// runs only for a package (`current_package`), and skips a provision
-/// flattened in from another package's protocol.
+/// runs only for a package (`current_package`). A method flattened into a
+/// class from a protocol (`uses:`) is skipped in the class: it is the
+/// protocol's provided method, checked once with the protocol, in the
+/// protocol's own file (and not at all when the protocol is another
+/// package's).
 pub fn check_internal_recursive_alias_exports(
     module: &Module,
     hierarchy: &ClassHierarchy,
     alias_registry: &AliasRegistry,
     current_package: Option<&str>,
-    provision_packages: &HashMap<EcoString, EcoString>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let Some(current_pkg) = current_package else {
+    if current_package.is_none() {
         return;
-    };
-    let is_foreign_provision = |class: &crate::ast::ClassDefinition, method: &MethodDefinition| {
-        foreign_provision_package(class, method, hierarchy, provision_packages, current_pkg)
-            .is_some()
+    }
+    let is_provision = |class: &crate::ast::ClassDefinition, method: &MethodDefinition| {
+        provision_origin(class, method, hierarchy).is_some()
     };
     for class in &module.classes {
         let class_name = &class.name.name;
@@ -204,7 +205,7 @@ pub fn check_internal_recursive_alias_exports(
             }
         }
         for method in class.methods.iter().chain(class.class_methods.iter()) {
-            if (class.is_internal || method.is_internal) && !is_foreign_provision(class, method) {
+            if (class.is_internal || method.is_internal) && !is_provision(class, method) {
                 check_method_internal_recursive_alias_export(
                     method,
                     class_name,
@@ -427,20 +428,30 @@ fn foreign_provision_package<'a>(
     provision_packages: &'a HashMap<EcoString, EcoString>,
     current_pkg: &str,
 ) -> Option<&'a EcoString> {
+    let origin = provision_origin(class, method, hierarchy)?;
+    provision_packages
+        .get(&origin)
+        .filter(|pkg| pkg.as_str() != current_pkg)
+}
+
+/// The protocol `method` of `class` was flattened in from (ADR 0127), when
+/// it is a provision rather than a method the class declares.
+fn provision_origin(
+    class: &crate::ast::ClassDefinition,
+    method: &MethodDefinition,
+    hierarchy: &ClassHierarchy,
+) -> Option<EcoString> {
     if method.is_class_method {
         return None;
     }
     let selector = method.selector.name();
-    let origin = hierarchy
+    hierarchy
         .get_class(&class.name.name)?
         .methods
         .iter()
         .find(|m| m.selector == selector)?
         .origin
-        .as_ref()?;
-    provision_packages
-        .get(origin)
-        .filter(|pkg| pkg.as_str() != current_pkg)
+        .clone()
 }
 
 /// E0401 for flattened provisions: their references are checked against the
@@ -1900,7 +1911,6 @@ mod tests {
             &h,
             &alias_registry,
             Some("json"),
-            &HashMap::new(),
             &mut diags,
         );
         diags
