@@ -178,8 +178,8 @@ raw_trace_prefers_the_exceptions_own_frames_test() ->
 entry_args_test_() ->
     [
         ?_assertEqual(
-            [[{beamtalk_string, <<"a">>}, {beamtalk_string, <<"caf\303\251">>}]],
-            beamtalk_script_harness:entry_args([[<<"a">>, <<"caf\303\251">>]])
+            [[{beamtalk_string, <<"a">>}, {beamtalk_string, <<"caf", 16#C3, 16#A9>>}]],
+            beamtalk_script_harness:entry_args([[<<"a">>, <<"caf", 16#C3, 16#A9>>]])
         ),
         ?_assertEqual(
             'String',
