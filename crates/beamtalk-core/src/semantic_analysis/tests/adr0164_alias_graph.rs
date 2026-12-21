@@ -530,6 +530,32 @@ fn a_very_deep_alias_chain_does_not_overflow_the_stack() {
     assert_eq!(order, expected);
 }
 
+/// A recursive alias over a very long chain of non-recursive aliases must
+/// not overflow the stack in the position or regularity walks: they expand
+/// the chain one alias per level, so they fail closed with `TooLarge` once
+/// the nesting passes their depth limit.
+#[test]
+fn a_recursive_alias_over_a_very_deep_chain_does_not_overflow_the_stack() {
+    const DEPTH: usize = 100_000;
+    let mut aliases: Vec<AliasInfo> = vec![alias_info("type R = A0 | Array(R)\n")];
+    aliases.extend((0..DEPTH).map(|i| {
+        let rhs = if i + 1 == DEPTH {
+            "Integer".to_string()
+        } else {
+            format!("A{}", i + 1)
+        };
+        alias_info(&format!("type A{i} = {rhs}\n"))
+    }));
+    let (_graph, reports) = check_alias_infos(&aliases);
+    assert!(
+        reports
+            .iter()
+            .flat_map(|r| &r.problems)
+            .any(|p| matches!(p, AliasProblem::TooLarge { .. })),
+        "the walk past the depth limit is rejected as too large: {reports:?}"
+    );
+}
+
 // --- Property test: §3 accepts exactly the guarded, regular graphs ------
 
 mod generated {

@@ -65,6 +65,14 @@ pub(crate) type AliasTable = HashMap<EcoString, Arc<AliasInfo>>;
 /// its component is rejected ([`AliasProblem::TooLarge`]), never passed.
 const EXPANSION_BUDGET: usize = 100_000;
 
+/// How deeply one walk may nest alias expansions. The position and
+/// regularity walks expand a non-recursive alias by recursing, once per
+/// alias of a chain, so the budget (a count of steps, not of levels) does
+/// not keep a very long chain from overflowing the stack. A walk that
+/// reaches this depth fails closed like one that runs out of budget
+/// ([`AliasProblem::TooLarge`]).
+const EXPANSION_DEPTH_LIMIT: usize = 256;
+
 /// One strongly connected component of the alias reference graph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AliasComponent {
@@ -505,6 +513,7 @@ struct PositionWalk<'a, 'c> {
     summaries: &'c HashMap<EcoString, ParamSummary>,
     root_params: &'a [EcoString],
     budget: usize,
+    depth: usize,
     exhausted: bool,
     via: Vec<EcoString>,
     events: Vec<Event>,
@@ -615,9 +624,15 @@ impl<'a> PositionWalk<'a, '_> {
             args,
             env: env.clone(),
         });
+        if self.depth >= EXPANSION_DEPTH_LIMIT {
+            self.exhausted = true;
+            return;
+        }
+        self.depth += 1;
         self.via.push(name.clone());
         self.walk(body, &Some(frame), at);
         self.via.pop();
+        self.depth -= 1;
     }
 }
 
@@ -636,6 +651,7 @@ fn position_events(
         summaries,
         root_params: &info.params,
         budget: EXPANSION_BUDGET,
+        depth: 0,
         exhausted: false,
         via: Vec::new(),
         events: Vec::new(),
@@ -1086,6 +1102,7 @@ fn regularity(ctx: &CheckContext<'_>, member: &EcoString) -> Option<Vec<AliasPro
         alias: member,
         root_params: &info.params,
         budget: EXPANSION_BUDGET,
+        depth: 0,
         exhausted: false,
         problems: Vec::new(),
     };
@@ -1098,6 +1115,7 @@ struct RegularityWalk<'a, 'c> {
     alias: &'c EcoString,
     root_params: &'a [EcoString],
     budget: usize,
+    depth: usize,
     exhausted: bool,
     problems: Vec<AliasProblem>,
 }
@@ -1196,7 +1214,13 @@ impl<'a> RegularityWalk<'a, '_> {
             args,
             env: env.clone(),
         });
+        if self.depth >= EXPANSION_DEPTH_LIMIT {
+            self.exhausted = true;
+            return;
+        }
+        self.depth += 1;
         self.walk(body, &Some(frame));
+        self.depth -= 1;
     }
 
     /// Whether `ty`, read in `env`, expands to a bare parameter of the alias
@@ -1231,7 +1255,14 @@ impl<'a> RegularityWalk<'a, '_> {
                     args,
                     env: env.clone(),
                 });
-                self.is_bare(body, &Some(frame))
+                if self.depth >= EXPANSION_DEPTH_LIMIT {
+                    self.exhausted = true;
+                    return false;
+                }
+                self.depth += 1;
+                let bare = self.is_bare(body, &Some(frame));
+                self.depth -= 1;
+                bare
             }
         }
     }
