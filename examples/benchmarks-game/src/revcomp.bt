@@ -1,0 +1,67 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+/// reverse-complement from the Computer Language Benchmarks Game: reads
+/// FASTA sequences and writes each one reversed and complemented.
+Value subclass: Revcomp
+
+  class lineLength -> Integer => 60
+
+  /// IUB code to its complement, for both cases.
+  class complements -> Dictionary =>
+    pairs := #(
+      {"A", "T"},
+      {"C", "G"},
+      {"G", "C"},
+      {"T", "A"},
+      {"U", "A"},
+      {"M", "K"},
+      {"R", "Y"},
+      {"W", "W"},
+      {"S", "S"},
+      {"Y", "R"},
+      {"K", "M"},
+      {"V", "B"},
+      {"H", "D"},
+      {"D", "H"},
+      {"B", "V"},
+      {"N", "N"}
+    )
+    table := Dictionary new
+    pairs do: [:pair |
+      table := table at: (pair at: 1) put: (pair at: 2)
+      table := table at: (pair at: 1) lowercase put: (pair at: 2)
+    ]
+    table
+
+  /// The reverse complement of `sequence`, in lines of sixty letters.
+  class wrap: sequence :: String table: table :: Dictionary -> String =>
+    flipped := (sequence reversed collect: [:c | table at: c ifAbsent: [c]])
+    total := flipped size
+    out := #()
+    offset := 0
+    [offset < total] whileTrue: [
+      width := total - offset < self lineLength ifTrue: [total - offset] ifFalse: [self lineLength]
+      out := #("\n", (flipped part: offset size: width) asStringUnchecked) ++ out
+      offset := offset + self lineLength
+    ]
+    String fromIolist: out reversed
+
+  class report: input :: String -> String =>
+    table := self complements
+    out := #()
+    sequence := #()
+    input lines do: [:line |
+      (line startsWith: ">")
+        ifTrue: [
+          out := #("\n", line, (self wrap: (String fromIolist: sequence reversed) table: table))
+            ++ out
+          sequence := #()
+        ]
+        ifFalse: [sequence := #(line) ++ sequence]
+    ]
+    out := #((self wrap: (String fromIolist: sequence reversed) table: table)) ++ out
+    String fromIolist: out reversed
+
+  class main: _args :: List(String) -> Nil =>
+    Console print: (self report: FastaInput readStdin)

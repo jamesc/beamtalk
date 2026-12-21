@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: SpectralNormTest
+
+  testSmall => self assert: (SpectralNorm report: 100) equals: "1.274219991\n"
