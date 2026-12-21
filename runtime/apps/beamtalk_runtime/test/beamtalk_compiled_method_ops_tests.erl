@@ -63,11 +63,20 @@ dispatch_doc_returns_nil_when_absent_test() ->
 dispatch_argument_count_test() ->
     ?assertEqual(1, beamtalk_compiled_method_ops:dispatch('argumentCount', [], test_method())).
 
-dispatch_class_test() ->
-    ?assertEqual(
-        'CompiledMethod',
-        beamtalk_compiled_method_ops:dispatch('class', [], test_method())
-    ).
+dispatch_class_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('CompiledMethod')
+        end,
+        fun(_) -> ok end, fun() ->
+            Expected = beamtalk_primitive:class_of_object_by_name('CompiledMethod'),
+            ?assert(is_tuple(Expected)),
+            ?assertEqual(
+                Expected,
+                beamtalk_compiled_method_ops:dispatch('class', [], test_method())
+            )
+        end}.
 
 dispatch_print_string_test() ->
     Result = beamtalk_compiled_method_ops:dispatch('printString', [], test_method()),

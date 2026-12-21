@@ -97,9 +97,18 @@ class_of_via_primitive_test() ->
 %%% dispatch/3 — Object protocol
 %%% ===================================================================
 
-dispatch_class_test() ->
-    Proxy = beamtalk_erlang_proxy:new(lists),
-    ?assertEqual('ErlangModule', beamtalk_erlang_proxy:dispatch('class', [], Proxy)).
+dispatch_class_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('ErlangModule')
+        end,
+        fun(_) -> ok end, fun() ->
+            Proxy = beamtalk_erlang_proxy:new(lists),
+            Expected = beamtalk_primitive:class_of_object_by_name('ErlangModule'),
+            ?assert(is_tuple(Expected)),
+            ?assertEqual(Expected, beamtalk_erlang_proxy:dispatch('class', [], Proxy))
+        end}.
 
 dispatch_print_string_test() ->
     Proxy = beamtalk_erlang_proxy:new(lists),
@@ -179,9 +188,17 @@ send_erlang_module_proxy_test() ->
     Result = beamtalk_primitive:send(Proxy, 'reverse:', [[a, b, c]]),
     ?assertEqual([c, b, a], Result).
 
-send_erlang_module_class_test() ->
-    Proxy = beamtalk_erlang_proxy:new(lists),
-    ?assertEqual('ErlangModule', beamtalk_primitive:send(Proxy, 'class', [])).
+send_erlang_module_class_test_() ->
+    {setup,
+        fun() ->
+            ok = beamtalk_class_shadow_flags:mark_ready(),
+            ok = beamtalk_test_boot:boot_real_stdlib('ErlangModule')
+        end,
+        fun(_) -> ok end, fun() ->
+            Proxy = beamtalk_erlang_proxy:new(lists),
+            Expected = beamtalk_primitive:class_of_object_by_name('ErlangModule'),
+            ?assertEqual(Expected, beamtalk_primitive:send(Proxy, 'class', []))
+        end}.
 
 send_erlang_module_print_string_test() ->
     Proxy = beamtalk_erlang_proxy:new(lists),

@@ -101,7 +101,8 @@ actionable error messages.
 """.
 -spec dispatch(atom(), list(), map()) -> term().
 dispatch('class', _Args, _Self) ->
-    'ErlangModule';
+    %% BT-6638: the class object, not the bare atom.
+    beamtalk_primitive:class_of_object_by_name('ErlangModule');
 dispatch('printString', _Args, Self) ->
     Module = maps:get(module, Self),
     %% BT-4173: printString answers a String.
