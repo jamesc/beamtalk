@@ -274,11 +274,10 @@ impl CoreErlangGenerator {
             BeamtalkErrorChain::new("pattern_mismatch", leaf::atom("Object"))
                 .selector(leaf::atom(selector))
                 .hint(leaf::binary_lit(hint))
-                .details(docvec![
-                    "~{'value'=>",
+                .details(form::map_literal([(
+                    leaf::atom("value"),
                     leaf::var(value_var.to_string()),
-                    "}~"
-                ])
+                )]))
                 .build(
                     vec![
                         ErrorBinding::plain(err0),

@@ -333,7 +333,7 @@ mod tests {
             "ValueType doWithKey: single-local path should fold a bare accumulator. Got:\n{code}"
         );
         assert!(
-            code.contains("{'nil', _PkSt"),
+            code.contains("{'nil', _InitMap"),
             "ValueType doWithKey: closed form answers the carrier. Got:\n{code}"
         );
     }

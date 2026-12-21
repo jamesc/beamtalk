@@ -14,7 +14,6 @@ use crate::core_erlang::CoreErlangGenerator;
 use crate::core_erlang::sentinel_tags;
 
 use beamtalk_cerl_doc::Document;
-use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 
@@ -72,13 +71,10 @@ impl CoreErlangGenerator {
                 leaf::var(type_var.clone()),
                 leaf::var(reason_var.clone()),
                 leaf::var(built_var.clone()),
-                docvec![
-                    "~{'selector' => ",
-                    leaf::atom(selector_atom),
-                    ", 'class' => ",
-                    leaf::var(class_var.clone()),
-                    "}~"
-                ],
+                form::map_literal([
+                    (leaf::atom("selector"), leaf::atom(selector_atom)),
+                    (leaf::atom("class"), leaf::var(class_var.clone())),
+                ]),
             ],
         ));
         let layout = form::Layout::Flat;

@@ -616,31 +616,27 @@ impl CoreErlangGenerator {
                 .iter()
                 .filter(|name| name.len() <= MAX_ATOM_BYTES)
                 .map(|name| {
-                    docvec![
-                        "~{'class' => ",
-                        leaf::atom(name.clone()),
-                        ", 'line' => ",
-                        leaf::int_lit(i64::from(origin_line)),
-                        "}~",
-                    ]
+                    form::map_literal([
+                        (leaf::atom("class"), leaf::atom(name.clone())),
+                        (leaf::atom("line"), leaf::int_lit(i64::from(origin_line))),
+                    ])
                 })
                 .collect();
             docvec!["[", join(ref_docs, &Document::Str(", ")), "]"]
         };
 
-        docvec![
-            "~{'class_side' => ",
-            leaf::atom(class_side.to_string()),
-            ", 'selector' => ",
-            leaf::atom(selector.to_string()),
-            ", 'line' => ",
-            leaf::int_lit(i64::from(origin_line)),
-            ", 'sends' => [], 'references' => ",
-            refs_doc,
-            ", 'source_status' => 'synthetic', 'synthetic_origin' => ",
-            leaf::int_lit(i64::from(origin_line)),
-            "}~",
-        ]
+        form::map_literal([
+            (leaf::atom("class_side"), leaf::atom(class_side.to_string())),
+            (leaf::atom("selector"), leaf::atom(selector.to_string())),
+            (leaf::atom("line"), leaf::int_lit(i64::from(origin_line))),
+            (leaf::atom("sends"), Document::Str("[]")),
+            (leaf::atom("references"), refs_doc),
+            (leaf::atom("source_status"), leaf::atom("synthetic")),
+            (
+                leaf::atom("synthetic_origin"),
+                leaf::int_lit(i64::from(origin_line)),
+            ),
+        ])
     }
 }
 
