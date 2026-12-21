@@ -30,7 +30,8 @@ typed Value subclass: Step0Repl
   /// The entry point: run this step on standard input and output.
   class main: args :: List(String) -> Nil =>
     // The arguments arrive as bare Binaries, not the Strings they are
-    // declared as, so convert them first.
+    // declared as, so convert them first (BT-6569; drop the conversion once
+    // it is fixed).
     MalSession run: self arguments: (args collect: [:arg :: String | arg asStringUnchecked])
 
   /// An evaluator that writes with `writer`, reads with `reader`, and finds

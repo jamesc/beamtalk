@@ -14,7 +14,8 @@
 /// will have, and each method here treats the form as an ordinary call; the
 /// step that adds a form overrides its method. So the forms are dispatched
 /// by one `match:` on the name, not by a chain of `super` sends through the
-/// steps, which would cost a `super` send per step on every evaluation.
+/// steps, which would cost a `super` send per step on every evaluation
+/// (`super` costs about five times a self-send: BT-6570).
 ///
 /// ## Examples
 /// ```beamtalk

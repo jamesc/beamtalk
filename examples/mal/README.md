@@ -170,20 +170,24 @@ the BEAM and the compiled package.
 
 ## Language issues found
 
-Each of these was hit while writing this, and reported for filing:
+Each of these was hit while writing this, and is filed:
 
 - **Command-line arguments arrive as binaries, not `String`.** `main:` is
   declared to take `List(String)`, but `++` on an argument fails with
   "Type error in 'string_to_binary'". `Step0Repl class>>main:` converts each
-  one with `asStringUnchecked`.
+  one with `asStringUnchecked`. Filed as BT-6569; the conversion can go once
+  it is fixed.
 - **`super` sends cost about five times a self-send**, in `Value` and
   `Actor` classes alike (about 0.75 µs against 0.13 µs on an actor and
-  0.035 µs on a value). That shaped the special-form dispatch above.
+  0.035 µs on a value). That shaped the special-form dispatch above. Filed
+  as BT-6570; the dispatch is worth keeping either way, as it puts every
+  special form in one place.
 - **An `Error` subclass's instance methods are not understood by the
   exceptions it raises.** `MyErr signal: "x"` raises an exception whose
   class is `MyErr`, but `e respondsTo: #extra` is false for a method `extra`
   that `MyErr` defines. So `MalThrown` carries its value as the exception's
-  `reason` (`signal:reason:`), not in a method of its own.
+  `reason` (`signal:reason:`), not in a method of its own. Filed as
+  BT-6571; once it is fixed, `MalThrown` can have a `value` method.
 
 And some rules that shaped the code without being bugs:
 
