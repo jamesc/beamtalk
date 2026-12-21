@@ -1274,10 +1274,17 @@ fn test_generate_string_concatenation_operator() {
     )];
     let doc = generator.generate_binary_op("++", &left, &right).unwrap();
     let output = doc.to_pretty_string();
+    // BT-6580: a binary construction, which the BEAM can append to in place;
+    // `iolist_to_binary` copied the accumulator on every append.
     assert_has(
-        "Should use iolist_to_binary for string concatenation",
+        "Should build the result with one binary construction",
         &output,
-        &["iolist_to_binary"],
+        &["#{#<_ConcatBin", ">('all',8,'binary',['unsigned'|['big']])"],
+    );
+    assert_lacks(
+        "Should not copy through iolist_to_binary",
+        &output,
+        &["iolist_to_binary", "binary_to_list"],
     );
     // BT-4173: tagged operands unwrap to bytes; the result re-tags.
     assert_has(
@@ -1288,12 +1295,111 @@ fn test_generate_string_concatenation_operator() {
     assert_has(
         "Should tag the concatenated result as a String",
         &output,
-        &["string_from_binary"],
+        &["{'beamtalk_string', #{"],
     );
+}
+
+fn concat_ident(name: &str, at: u32) -> Expression {
+    Expression::Identifier(Identifier {
+        name: name.into(),
+        span: Span::new(at, at + u32::try_from(name.len()).unwrap()),
+    })
+}
+
+fn concat_send(left: Expression, right: Expression, span: Span) -> Expression {
+    Expression::MessageSend {
+        receiver: Box::new(left),
+        selector: MessageSelector::Binary("++".into()),
+        arguments: vec![right],
+        is_cast: false,
+        span,
+    }
+}
+
+/// The number of segments in each binary construction of `output`.
+fn construction_segment_counts(output: &str) -> Vec<usize> {
+    output
+        .split("#{")
+        .skip(1)
+        .map(|rest| {
+            let body = &rest[..rest.find("}#").expect("closed construction")];
+            body.matches("('all',8,'binary'").count()
+        })
+        .filter(|&n| n > 0)
+        .collect()
+}
+
+#[test]
+fn test_concat_chain_with_inert_operands_is_one_construction() {
+    // BT-6580: `text ++ line ++ "\n"` parses as `(text ++ line) ++ "\n"`; it
+    // builds ONE three-part binary, not a two-part one appended to again.
+    let mut generator = CoreErlangGenerator::new("test");
+    let inner = concat_send(
+        concat_ident("text", 0),
+        concat_ident("line", 8),
+        Span::new(0, 12),
+    );
+    let nl = vec![Expression::Literal(
+        Literal::String("\n".into()),
+        Span::new(16, 20),
+    )];
+    let output = generator
+        .generate_binary_op("++", &inner, &nl)
+        .unwrap()
+        .to_pretty_string();
+    assert_eq!(construction_segment_counts(&output), vec![3], "{output}");
+    assert_eq!(
+        output.matches("call 'erlang':'is_list'").count(),
+        1,
+        "{output}"
+    );
+    assert_lacks("no iolist_to_binary", &output, &["iolist_to_binary"]);
+}
+
+#[test]
+fn test_concat_chain_with_a_send_after_the_second_operand_stays_nested() {
+    // BT-6580: `a ++ b ++ c size printString` must check `b` before it
+    // evaluates the third operand, so the chain is not flattened.
+    let mut generator = CoreErlangGenerator::new("test");
+    let inner = concat_send(concat_ident("a", 0), concat_ident("b", 5), Span::new(0, 6));
+    let third = vec![Expression::MessageSend {
+        receiver: Box::new(concat_ident("c", 10)),
+        selector: MessageSelector::Unary("printString".into()),
+        arguments: vec![],
+        is_cast: false,
+        span: Span::new(10, 23),
+    }];
+    let output = generator
+        .generate_binary_op("++", &inner, &third)
+        .unwrap()
+        .to_pretty_string();
+    assert_eq!(construction_segment_counts(&output), vec![2, 2], "{output}");
+}
+
+#[test]
+fn test_concat_chain_with_a_send_as_second_operand_is_one_construction() {
+    // The second operand is evaluated before any step's check in nested form
+    // too, so it may run code: `"x" ++ n printString ++ "y"` is one construction.
+    let mut generator = CoreErlangGenerator::new("test");
+    let lit =
+        |s: &str, at: u32| Expression::Literal(Literal::String(s.into()), Span::new(at, at + 3));
+    let second = Expression::MessageSend {
+        receiver: Box::new(concat_ident("n", 7)),
+        selector: MessageSelector::Unary("printString".into()),
+        arguments: vec![],
+        is_cast: false,
+        span: Span::new(7, 20),
+    };
+    let inner = concat_send(lit("x", 0), second, Span::new(0, 20));
+    let output = generator
+        .generate_binary_op("++", &inner, &[lit("y", 24)])
+        .unwrap()
+        .to_pretty_string();
+    assert_eq!(construction_segment_counts(&output), vec![3], "{output}");
     assert_lacks(
-        "Binaries are iodata; no binary_to_list needed",
+        "a string-literal head proves String: no is_list test",
         &output,
-        &["binary_to_list"],
+        &["is_list"],
     );
 }
 
@@ -1398,7 +1504,7 @@ fn test_concat_op_list_literal_uses_list_append() {
 fn test_concat_op_identifier_left_uses_runtime_dispatch() {
     // Left operand is an identifier (type unknown at compile time) →
     // should emit a runtime is_list check that dispatches to either
-    // erlang:'++' or iolist_to_binary depending on the runtime value.
+    // erlang:'++' or a binary construction depending on the runtime value.
     let mut generator = CoreErlangGenerator::new("test");
     let left = Expression::Identifier(Identifier {
         name: "xs".into(),
@@ -1421,9 +1527,9 @@ fn test_concat_op_identifier_left_uses_runtime_dispatch() {
         &["'erlang':'++'"],
     );
     assert_has(
-        "Runtime dispatch must include the binary path iolist_to_binary",
+        "Runtime dispatch must include the String path, a binary construction",
         &output,
-        &["iolist_to_binary"],
+        &["{'beamtalk_string', #{"],
     );
 }
 

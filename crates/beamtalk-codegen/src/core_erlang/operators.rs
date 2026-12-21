@@ -15,7 +15,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf::{atom, var};
-use beamtalk_core::ast::Expression;
+use beamtalk_core::ast::{Expression, MessageSelector};
 use beamtalk_core::semantic_analysis::number_coercion::{OperatorFamily, reflected_operator};
 use beamtalk_core::source_analysis::Span;
 
@@ -370,7 +370,7 @@ impl CoreErlangGenerator {
     /// Maps Beamtalk binary operators to Erlang's built-in operators:
     /// - Arithmetic: `+`, `-`, `*`, `/`, `%` (rem), `**` (exponentiation)
     /// - Comparison: `==`, `=:=` (strict), `/=` (inequality), `=/=` (strict inequality), `<`, `>`, `<=`, `>=`
-    /// - Concatenation: `++` (list append via `erlang:'++'`, string via `iolist_to_binary`)
+    /// - Concatenation: `++` (list append via `erlang:'++'`, String via one binary construction)
     ///
     /// # Arguments
     ///
@@ -1256,39 +1256,155 @@ impl CoreErlangGenerator {
         Ok(self.close_prelude(&preamble, call_doc, "PowRes"))
     }
 
-    /// BT-4851: `string_from_binary(iolist_to_binary([string_to_binary(L),
-    /// string_to_binary(R)]))`, with the send's line on each call that can
-    /// raise. Shared by the literal-string and runtime-dispatch arms.
-    fn string_concat_doc(
+    /// The operands of the left-nested `++` chain ending in `left ++ right`
+    /// (`a ++ b ++ c` parses as `(a ++ b) ++ c`), first operand first, each
+    /// after the first paired with the span of the send that appends it
+    /// (`None` for the outermost send: its span is the current one).
+    ///
+    /// BT-6580: a chain is lowered as one construction, so an inner `++` is
+    /// absorbed only when that cannot be observed. The chain evaluates every
+    /// operand before the first step's check, where nested sends evaluate an
+    /// operand after the previous step, so every operand after the second must
+    /// be one whose evaluation runs no code and cannot raise
+    /// ([`is_inert_concat_operand`]). An inner send that dispatches to `self`
+    /// or that an enclosing sequencer precompiled stays an opaque operand.
+    fn concat_chain<'e>(
         &self,
-        left: Document<'static>,
-        right: Document<'static>,
-    ) -> Document<'static> {
-        let l = self.annotate_current_send_call(docvec![
-            "call 'beamtalk_primitive':'string_to_binary'(",
-            left,
-            ")"
-        ]);
-        let r = self.annotate_current_send_call(docvec![
-            "call 'beamtalk_primitive':'string_to_binary'(",
-            right,
-            ")"
-        ]);
-        let io = self.annotate_current_send_call(docvec![
-            "call 'erlang':'iolist_to_binary'([",
-            l,
-            ", ",
-            r,
-            "])"
-        ]);
-        docvec!["call 'beamtalk_primitive':'string_from_binary'(", io, ")"]
+        left: &'e Expression,
+        right: &'e Expression,
+    ) -> (&'e Expression, Vec<(&'e Expression, Option<Span>)>) {
+        let mut steps: Vec<(&'e Expression, Option<Span>)> = vec![(right, None)];
+        let mut head = left;
+        while steps.iter().all(|(e, _)| is_inert_concat_operand(e)) {
+            let Expression::MessageSend {
+                receiver,
+                selector: MessageSelector::Binary(op),
+                arguments,
+                is_cast: false,
+                span,
+            } = head
+            else {
+                break;
+            };
+            if structural_binary(op) != Some(StructuralBinary::Concat)
+                || arguments.len() != 1
+                || super::expr_shape::binary_send_dispatches_to_self(
+                    &self.shape_ctx(),
+                    receiver,
+                    op,
+                )
+                || self.precompiled_subexprs_contains(head)
+            {
+                break;
+            }
+            steps.push((&arguments[0], Some(*span)));
+            head = receiver;
+        }
+        steps.reverse();
+        (head, steps)
     }
 
-    /// Generates `++` concatenation with runtime type dispatch.
+    /// `lower` with the current send span set to `span` (the span of an inner
+    /// send of a flattened `++` chain), or unchanged for `None`.
+    fn at_concat_step<T>(&mut self, span: Option<Span>, lower: impl FnOnce(&mut Self) -> T) -> T {
+        match span {
+            Some(span) => self.with_current_span(span, lower),
+            None => lower(self),
+        }
+    }
+
+    /// `string_to_binary(Operand)`, carrying the line of the send it belongs
+    /// to (BT-4851: the call that raises on a non-String operand).
+    fn string_operand_binary_doc(
+        &mut self,
+        span: Option<Span>,
+        operand: &str,
+    ) -> Document<'static> {
+        self.at_concat_step(span, |this| {
+            this.annotate_current_send_call(form::call(
+                "beamtalk_primitive",
+                "string_to_binary",
+                [var(operand.to_string())],
+            ))
+        })
+    }
+
+    /// The String arm of a `++` chain whose operands are bound to `operands`
+    /// (BT-6580): each operand unwrapped in turn, after its step's argument
+    /// check, then ONE binary construction of all the parts, re-tagged.
     ///
-    /// Lists use `erlang:'++'`, strings use `iolist_to_binary`.
-    /// When the receiver type is known at compile time (literal), we emit
-    /// the optimal path directly. Otherwise, a runtime `is_list` check selects.
+    /// `<<Acc/binary, Part/binary>>` is what lets the BEAM append in place:
+    /// when `Acc` was itself built by a construction and nothing else has
+    /// appended to it, the runtime reuses its over-allocated buffer, so
+    /// `text := text ++ part` in a loop is linear. `iolist_to_binary/1` always
+    /// copied both, which made that loop quadratic.
+    ///
+    /// The first `string_to_binary` raises for a non-String first operand
+    /// (the left operand's class is not proven before it), so each later
+    /// operand's check runs in a branch that has proven `String`.
+    fn string_concat_chain_doc(
+        &mut self,
+        operands: &[String],
+        spans: &[Option<Span>],
+    ) -> Document<'static> {
+        let bins: Vec<String> = operands
+            .iter()
+            .map(|_| self.fresh_temp_var("ConcatBin"))
+            .collect();
+        let mut body = super::primitives::tagged_string_of_binaries(&bins);
+        for i in (1..operands.len()).rev() {
+            let unwrap = self.string_operand_binary_doc(spans[i - 1], &operands[i]);
+            let step = docvec![form::let_prefix(var(bins[i].clone()), unwrap), body];
+            body = self.at_concat_step(spans[i - 1], |this| {
+                this.with_proven_operand_check("String", "++", &operands[i], step)
+            });
+        }
+        let first = self.string_operand_binary_doc(spans[0], &operands[0]);
+        docvec![form::let_prefix(var(bins[0].clone()), first), body]
+    }
+
+    /// The List arm of a `++` chain whose operands are bound to `operands`:
+    /// `erlang:'++'` step by step, left-nested as the source is, each step
+    /// behind its argument check.
+    fn list_concat_chain_doc(
+        &mut self,
+        operands: &[String],
+        spans: &[Option<Span>],
+    ) -> Document<'static> {
+        let accs: Vec<String> = (1..operands.len())
+            .map(|_| self.fresh_temp_var("ConcatAcc"))
+            .collect();
+        let last = operands.len() - 1;
+        let mut body = Document::Nil;
+        for i in (1..operands.len()).rev() {
+            let acc = if i == 1 {
+                operands[0].clone()
+            } else {
+                accs[i - 2].clone()
+            };
+            let append = form::call("erlang", "++", [var(acc), var(operands[i].clone())]);
+            let step = if i == last {
+                append
+            } else {
+                docvec![form::let_prefix(var(accs[i - 1].clone()), append), body]
+            };
+            body = self.at_concat_step(spans[i - 1], |this| {
+                this.with_proven_operand_check("List", "++", &operands[i], step)
+            });
+        }
+        body
+    }
+
+    /// Generates `++`: List append or String concatenation.
+    ///
+    /// A left-nested chain (`a ++ b ++ c`, see [`Self::concat_chain`]) is
+    /// lowered as one: every operand is bound in order, then the first
+    /// operand's class picks the arm. A list literal proves `List`, a string
+    /// literal proves `String`; otherwise a run-time `is_list` test chooses,
+    /// and a first operand that is neither raises from `string_to_binary` in
+    /// the String arm, as it always has. Lists append with `erlang:'++'`;
+    /// Strings build one binary (`string_concat_chain_doc`), which the BEAM
+    /// can append to in place (BT-6580).
     fn generate_concat_op(
         &mut self,
         left: &Expression,
@@ -1296,98 +1412,65 @@ impl CoreErlangGenerator {
     ) -> Result<Document<'static>> {
         use beamtalk_core::ast::Literal;
 
-        // Compile-time optimization: detect known types from AST
+        let (head, steps) = self.concat_chain(left, right);
         let is_list = matches!(
-            left,
+            head,
             Expression::ListLiteral { .. } | Expression::Literal(Literal::List(_), _)
         );
-        let is_string = matches!(left, Expression::Literal(Literal::String(_), _));
+        let is_string = matches!(head, Expression::Literal(Literal::String(_), _));
 
-        // Capture both operands preserving evaluation order. When
-        // either operand has an open scope, BOTH are force-hoisted into the
-        // preamble so left-to-right evaluation order is preserved.
-        let exprs: [&Expression; 2] = [left, right];
-        let (preamble, mut docs) = self.thread_subexprs(&exprs, "ConcatOp")?;
-        let right_code = docs.pop().expect("right operand");
-        let left_code = docs.pop().expect("left operand");
+        // Capture every operand preserving evaluation order. When any operand
+        // has an open scope, all of them are force-hoisted into the preamble
+        // so left-to-right evaluation order is preserved.
+        let exprs: Vec<&Expression> = std::iter::once(head)
+            .chain(steps.iter().map(|(e, _)| *e))
+            .collect();
+        let spans: Vec<Option<Span>> = steps.iter().map(|(_, span)| *span).collect();
+        let (preamble, docs) = self.thread_subexprs(&exprs, "ConcatOp")?;
+        let operands: Vec<String> = docs
+            .iter()
+            .map(|_| self.fresh_temp_var("ConcatArg"))
+            .collect();
 
-        // BT-4173: `String` is the tagged term `{beamtalk_string, Bin}`.
-        // Unwrap both operands to bytes, concatenate, and re-tag the result.
-        // (Raw binaries are valid iodata, so no `binary_to_list` is needed.)
-        // BT-4851: the calls that can raise (`string_to_binary` on a non-String
-        // operand, `iolist_to_binary`) carry the send's line; the OTP compiler
-        // takes a frame's location from the failing `call` node (BT-4836).
-        // ADR 0160 §2a: the right operand is checked in the arm that proves
-        // the left operand's class: a list literal or `is_list` arm proves
-        // `List`, a string literal or the `String` tag proves `String`. The
-        // runtime non-list arm is unproven (it may be a raw binary), so only a
-        // tagged `String` is checked there.
-        let arms = if is_list {
-            vec![ProvenArm {
-                class: "List",
-                static_proof: true,
-            }]
+        // ADR 0160 §2a: each step's right operand is checked in the arm that
+        // proves the first operand's class (every step's result has that
+        // class).
+        let chain = if is_list {
+            self.list_concat_chain_doc(&operands, &spans)
         } else if is_string {
-            vec![ProvenArm {
-                class: "String",
-                static_proof: true,
-            }]
+            self.string_concat_chain_doc(&operands, &spans)
         } else {
-            vec![
-                ProvenArm {
-                    class: "List",
-                    static_proof: false,
-                },
-                ProvenArm {
-                    class: "String",
-                    static_proof: false,
-                },
-            ]
+            let list_arm = self.list_concat_chain_doc(&operands, &spans);
+            let string_arm = self.string_concat_chain_doc(&operands, &spans);
+            form::case_of(
+                form::call("erlang", "is_list", [var(operands[0].clone())]),
+                [
+                    form::clause([atom("true")], None, list_arm, form::Layout::Flat),
+                    form::clause([atom("false")], None, string_arm, form::Layout::Flat),
+                ],
+                form::Layout::Flat,
+            )
         };
-        let call_doc = self.with_operand_arm_checks(
-            "++",
-            arms,
-            left_code,
-            right_code,
-            |this, left_code, right_code| {
-                if is_list {
-                    // List concatenation: erlang:'++'
-                    docvec!["call 'erlang':'++'(", left_code, ", ", right_code, ")",]
-                } else if is_string {
-                    // String concatenation: iolist_to_binary
-                    this.string_concat_doc(left_code, right_code)
-                } else {
-                    // Runtime dispatch: check is_list at runtime.
-                    // AGENTS.md: built entirely with Document/docvec!, no format!().
-                    let left_var = this.fresh_temp_var("ConcatLeft");
-                    let right_var = this.fresh_temp_var("ConcatRight");
-                    let string_arm =
-                        this.string_concat_doc(var(left_var.clone()), var(right_var.clone()));
-                    docvec![
-                        "let ",
-                        var(left_var.clone()),
-                        " = ",
-                        left_code,
-                        " in let ",
-                        var(right_var.clone()),
-                        " = ",
-                        right_code,
-                        " in case call 'erlang':'is_list'(",
-                        var(left_var.clone()),
-                        ") of <'true'> when 'true' -> call 'erlang':'++'(",
-                        var(left_var),
-                        ", ",
-                        var(right_var),
-                        ") <'false'> when 'true' -> ",
-                        string_arm,
-                        " end",
-                    ]
-                }
-            },
-        );
+        let bindings: Vec<Document<'static>> = docs
+            .into_iter()
+            .zip(&operands)
+            .map(|(doc, name)| form::let_prefix(var(name.clone()), doc))
+            .collect();
+        let call_doc = docvec![Document::Vec(bindings), chain];
 
         Ok(self.close_prelude(&preamble, call_doc, "ConcatRes"))
     }
+}
+
+/// BT-6580: whether evaluating `expr` as a `++` operand runs no code and
+/// cannot raise, so a flattened chain may evaluate it ahead of the earlier
+/// steps. A literal, a variable read (including `self`) or a class
+/// reference; anything that sends, assigns or builds a block is not.
+fn is_inert_concat_operand(expr: &Expression) -> bool {
+    matches!(
+        expr,
+        Expression::Literal(..) | Expression::Identifier(_) | Expression::ClassReference { .. }
+    )
 }
 
 #[cfg(test)]

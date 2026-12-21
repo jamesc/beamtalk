@@ -62,7 +62,7 @@ echo "cases=$cases tests=$((cases * 4))"
 | <= | erlang:'=<' | binary_operators | ✓ |
 | >= | erlang:'>=' | binary_operators | ✓ |
 | ** | math:pow + round | binary_operators | ✓ |
-| ++ | iolist_to_binary | ws_stdlib_string, binary_operators | ✓ |
+| ++ | binary construction (`#{…}#`) | ws_stdlib_string, binary_operators | ✓ |
 
 **Coverage**: 15/15 operators (100%)
 - All documented operators are fully implemented and tested

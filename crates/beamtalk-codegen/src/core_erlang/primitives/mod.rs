@@ -51,6 +51,17 @@ pub(crate) fn wrap_string_result(inner: Document<'static>) -> Document<'static> 
     ]
 }
 
+/// `{'beamtalk_string', #{#<B1>(…binary…), …}#}` — the `String` whose bytes
+/// are the binaries bound to `binaries`, in order: one construction, which the
+/// BEAM can append to in place when the first part came from a construction
+/// (BT-6580). Shared by the `++` operator lowering and the `String>>++`
+/// primitive.
+pub(crate) fn tagged_string_of_binaries(binaries: &[String]) -> Document<'static> {
+    leaf::tag_string(leaf::binary_construction(
+        binaries.iter().map(|b| leaf::binary_var_segment(b.clone())),
+    ))
+}
+
 /// Core Erlang expression for `printString` — delegates to the runtime's
 /// `beamtalk_primitive:print_string/1` which formats any value for display,
 /// then wraps the rendered bytes as a `String` (BT-4170).
@@ -447,7 +458,9 @@ mod tests {
             &["Other".to_string()],
         ));
         let output = result.unwrap();
-        assert!(output.contains("iolist_to_binary"));
+        // BT-6580: one binary construction, not `iolist_to_binary`.
+        assert!(output.contains("{'beamtalk_string', #{"), "{output}");
+        assert!(!output.contains("iolist_to_binary"), "{output}");
     }
 
     #[test]

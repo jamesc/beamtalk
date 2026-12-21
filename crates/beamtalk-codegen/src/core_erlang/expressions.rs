@@ -137,15 +137,7 @@ impl CoreErlangGenerator {
         }
 
         // Build the binary literal: #{seg1,seg2,...}#
-        let mut binary_doc_parts: Vec<Document<'static>> = vec![Document::Str("#{")];
-        for (i, part) in binary_parts.into_iter().enumerate() {
-            if i > 0 {
-                binary_doc_parts.push(Document::Str(","));
-            }
-            binary_doc_parts.push(part);
-        }
-        binary_doc_parts.push(Document::Str("}#"));
-        let binary_doc = leaf::tag_string(Document::Vec(binary_doc_parts));
+        let binary_doc = leaf::tag_string(leaf::binary_construction(binary_parts));
 
         // Wrap with let-bindings
         let mut doc = Document::Vec(Vec::new());
@@ -222,11 +214,7 @@ impl CoreErlangGenerator {
             ") in ",
         ];
         // Add as binary segment: #<Var>('all',8,'binary',['unsigned'|['big']])
-        let reference = docvec![
-            "#<",
-            leaf::var(str_var),
-            ">('all',8,'binary',['unsigned'|['big']])",
-        ];
+        let reference = leaf::binary_var_segment(str_var);
         (prefix, reference)
     }
 
@@ -293,17 +281,11 @@ impl CoreErlangGenerator {
             }
         }
 
-        let mut binary_doc_parts: Vec<Document<'static>> = vec![Document::Str("#{")];
-        for (i, part) in binary_parts.into_iter().enumerate() {
-            if i > 0 {
-                binary_doc_parts.push(Document::Str(","));
-            }
-            binary_doc_parts.push(part);
-        }
-        binary_doc_parts.push(Document::Str("}#"));
-
         let mut value_doc = Document::Vec(inline_prefixes);
-        value_doc = docvec![value_doc, leaf::tag_string(Document::Vec(binary_doc_parts))];
+        value_doc = docvec![
+            value_doc,
+            leaf::tag_string(leaf::binary_construction(binary_parts))
+        ];
 
         Ok(threaded_ir::ThreadedValue {
             prelude,

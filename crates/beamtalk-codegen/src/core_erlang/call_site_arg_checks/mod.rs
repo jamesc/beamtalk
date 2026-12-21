@@ -148,6 +148,23 @@ impl CoreErlangGenerator {
             .is_empty()
     }
 
+    /// `body`, behind the ADR 0160 §2a check of `operand` as the one argument
+    /// of `selector` in a branch that has proven the receiver is exactly a
+    /// `proven_class` (so the error names that class). `body` unchanged when
+    /// nothing is checked. For a lowering that proves the receiver's class
+    /// itself, step by step (a flattened `++` chain, BT-6580), rather than
+    /// through [`Self::with_operand_arm_checks`]'s arms.
+    pub(in crate::core_erlang) fn with_proven_operand_check(
+        &self,
+        proven_class: &str,
+        selector: &str,
+        operand: &str,
+        body: Document<'static>,
+    ) -> Document<'static> {
+        let plan = self.call_site_check_plan(proven_class, selector, None, &[(0, operand)]);
+        Self::apply_check_plan(plan, body)
+    }
+
     /// Wraps `arm` in `plan`: each test in turn, then `arm`; a failing test
     /// raises.
     fn apply_check_plan(plan: CheckPlan, arm: Document<'static>) -> Document<'static> {

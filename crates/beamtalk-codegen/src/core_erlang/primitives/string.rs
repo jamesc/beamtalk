@@ -5,10 +5,14 @@
 //!
 //! **DDD Context:** Compilation — Code Generation
 
-use super::{call_self_p0, generate_ordering_comparison_bif, param, wrap_string_result};
+use super::{
+    call_self_p0, generate_ordering_comparison_bif, param, tagged_string_of_binaries,
+    wrap_string_result,
+};
 use crate::core_erlang::operators::OrderingKind;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 
 /// `call 'beamtalk_primitive':'string_to_binary'(Self)` — unwrap the `String`
@@ -62,13 +66,12 @@ pub(crate) fn generate_string_bif(selector: &str, params: &[String]) -> Option<D
 fn generate_string_transform_bif(selector: &str, params: &[String]) -> Option<Document<'static>> {
     let p0 = param(params, 0, "_Arg0");
     match selector {
-        "++" => Some(wrap_string_result(docvec![
-            "call 'erlang':'iolist_to_binary'([",
-            unwrap_self(),
-            ", ",
-            unwrap_var(p0),
-            "])"
-        ])),
+        // BT-6580: one binary construction, not `iolist_to_binary`.
+        "++" => Some(docvec![
+            form::let_prefix(leaf::var("_SelfBin"), unwrap_self()),
+            form::let_prefix(leaf::var("_OtherBin"), unwrap_var(p0)),
+            tagged_string_of_binaries(&["_SelfBin".to_string(), "_OtherBin".to_string()]),
+        ]),
         "length" => Some(docvec!["call 'string':'length'(", unwrap_self(), ")"]),
         "at:" => Some(call_self_p0("beamtalk_string", "at", p0)),
         // Grapheme-aware element accessors; both raise
@@ -343,7 +346,7 @@ mod tests {
                     "test_concat",
                     "++",
                     &["Other"],
-                    "call 'beamtalk_primitive':'string_from_binary'(call 'erlang':'iolist_to_binary'([call 'beamtalk_primitive':'string_to_binary'(Self), call 'beamtalk_primitive':'string_to_binary'(Other)]))",
+                    "let _SelfBin = call 'beamtalk_primitive':'string_to_binary'(Self) in let _OtherBin = call 'beamtalk_primitive':'string_to_binary'(Other) in {'beamtalk_string', #{#<_SelfBin>('all',8,'binary',['unsigned'|['big']]),#<_OtherBin>('all',8,'binary',['unsigned'|['big']])}#}",
                 ),
                 (
                     "test_length",

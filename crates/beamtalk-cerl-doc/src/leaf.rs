@@ -277,6 +277,42 @@ pub fn tag_string(binary: Document<'static>) -> Document<'static> {
     docvec!["{'beamtalk_string', ", binary, "}"]
 }
 
+/// `#<Name>('all',8,'binary',['unsigned'|['big']])` — one segment that splices
+/// the whole binary bound to the variable `name` into an enclosing `#{…}#`.
+///
+/// The variable must hold a binary (a bitstring whose size is a multiple of
+/// 8); construction raises `badarg` otherwise. String interpolation and String
+/// `++` (BT-6580) splice their parts through here.
+///
+/// ```text
+/// binary_var_segment("B") => #<B>('all',8,'binary',['unsigned'|['big']])
+/// ```
+#[must_use]
+pub fn binary_var_segment(name: impl Into<String>) -> Document<'static> {
+    docvec!["#<", var(name), ">('all',8,'binary',['unsigned'|['big']])"]
+}
+
+/// `#{S1,S2,…}#` — a binary construction of the given segments, in order.
+///
+/// ```text
+/// binary_construction([binary_var_segment("A"), binary_var_segment("B")])
+///   => #{#<A>('all',8,'binary',['unsigned'|['big']]),#<B>('all',8,'binary',['unsigned'|['big']])}#
+/// ```
+#[must_use]
+pub fn binary_construction(
+    segments: impl IntoIterator<Item = Document<'static>>,
+) -> Document<'static> {
+    let mut parts: Vec<Document<'static>> = vec![Document::Str("#{")];
+    for (i, segment) in segments.into_iter().enumerate() {
+        if i > 0 {
+            parts.push(Document::Str(","));
+        }
+        parts.push(segment);
+    }
+    parts.push(Document::Str("}#"));
+    Document::Vec(parts)
+}
+
 /// `#<104>(8,1,'integer',['unsigned'|['big']]),#<105>(…)` — the *unwrapped*
 /// inner byte segments of a Core Erlang binary literal, with **no** surrounding
 /// `#{…}#`.
@@ -402,6 +438,16 @@ pub fn whitespace(count: usize) -> Document<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_construction_of_var_segments() {
+        assert_eq!(
+            binary_construction([binary_var_segment("A"), binary_var_segment("B")])
+                .to_pretty_string(),
+            "#{#<A>('all',8,'binary',['unsigned'|['big']]),#<B>('all',8,'binary',['unsigned'|['big']])}#"
+        );
+        assert_eq!(binary_construction([]).to_pretty_string(), "#{}#");
+    }
 
     #[test]
     fn atom_trivial() {
