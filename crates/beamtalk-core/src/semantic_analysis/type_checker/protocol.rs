@@ -280,6 +280,24 @@ impl TypeChecker {
                 self.check_type_arguments_in_method(method, hierarchy, protocol_registry);
             }
 
+            // `uses: P(A, B)`: the count must match the protocol's declared
+            // type parameters. A bare `uses: P` (no arguments written) stays
+            // silent, and a package-qualified use is skipped because a bare
+            // name lookup could hit a different package's protocol.
+            for use_ in &class.uses {
+                if use_.package.is_none() && !use_.type_args.is_empty() {
+                    self.check_protocol_arity(
+                        &use_.protocol.name,
+                        use_.type_args.len(),
+                        use_.span,
+                        protocol_registry,
+                    );
+                }
+                for arg in &use_.type_args {
+                    self.check_type_arguments_in_annotation(arg, hierarchy, protocol_registry);
+                }
+            }
+
             // Check superclass type args (e.g., `Logger(Integer) subclass: SpecialLogger`)
             for arg in &class.superclass_type_args {
                 // BT-6330: a bare alias argument (`Box(Small) subclass: B`) is
@@ -410,23 +428,85 @@ impl TypeChecker {
         given: usize,
         span: crate::source_analysis::Span,
     ) {
+        self.push_arity_warning("type alias ", name, params, given, span, "type");
+    }
+
+    /// Warns that the generic class or protocol `name` (declared with
+    /// `params`) was given `given` type arguments: "`Result` takes 2 type
+    /// arguments but was given 1" — the alias wording without "type alias".
+    fn push_class_arity_warning(
+        &mut self,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+    ) {
+        self.push_arity_warning("", name, params, given, span, "");
+    }
+
+    /// The one type-argument count warning, shared by aliases, classes and
+    /// protocols so the wording cannot drift.
+    fn push_arity_warning(
+        &mut self,
+        kind: &str,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+        declared_with: &str,
+    ) {
         let takes = params.len();
         let noun = if takes == 1 {
             "type argument"
         } else {
             "type arguments"
         };
+        let hint = if declared_with.is_empty() {
+            format!(
+                "`{name}({})` declares these type parameters",
+                params.join(", ")
+            )
+        } else {
+            format!(
+                "`{name}` is declared as `{declared_with} {name}({})`",
+                params.join(", ")
+            )
+        };
         self.diagnostics.push(
             Diagnostic::warning(
-                format!("type alias `{name}` takes {takes} {noun} but was given {given}"),
+                format!("{kind}`{name}` takes {takes} {noun} but was given {given}"),
                 span,
             )
             .with_category(DiagnosticCategory::Type)
-            .with_hint(format!(
-                "`{name}` is declared as `type {name}({})`",
-                params.join(", ")
-            )),
+            .with_hint(hint),
         );
+    }
+
+    /// Warns when a generic class or protocol (`params` non-empty) is given
+    /// `given` type arguments and the count differs from `params`.
+    fn check_arity(
+        &mut self,
+        name: &EcoString,
+        params: &[EcoString],
+        given: usize,
+        span: crate::source_analysis::Span,
+    ) {
+        if !params.is_empty() && params.len() != given {
+            self.push_class_arity_warning(name, params, given, span);
+        }
+    }
+
+    /// [`Self::check_arity`] for a protocol looked up by name (`uses:`).
+    fn check_protocol_arity(
+        &mut self,
+        name: &EcoString,
+        given: usize,
+        span: crate::source_analysis::Span,
+        protocol_registry: &ProtocolRegistry,
+    ) {
+        if let Some(proto) = protocol_registry.get(name) {
+            self.check_arity(name, &proto.type_params, given, span);
+        }
     }
 
     /// Check the type arguments within a single type annotation.
@@ -487,8 +567,12 @@ impl TypeChecker {
                     }
                     !params.is_empty()
                 } else if let Some(class_info) = hierarchy.get_class(&base.name) {
+                    // A generic class given the wrong number of arguments
+                    // warns; a bare one (no `Generic` node) never gets here.
+                    self.check_arity(&base.name, &class_info.type_params, parameters.len(), *span);
                     !class_info.type_params.is_empty()
                 } else if let Some(proto_info) = protocol_registry.get(&base.name) {
+                    self.check_arity(&base.name, &proto_info.type_params, parameters.len(), *span);
                     !proto_info.type_params.is_empty()
                 } else {
                     true // Unknown type — don't warn (may be defined elsewhere)
