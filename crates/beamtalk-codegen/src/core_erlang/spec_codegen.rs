@@ -192,7 +192,7 @@ fn annotation_spec(
 /// idiomatic Erlang, matching the ADR 0108 goal of a more idiomatic FFI
 /// boundary for Erlang/Elixir consumers.
 ///
-/// A name that erl_lint treats as a built-in type (`Timeout` → `timeout()`)
+/// A name that `erl_lint` treats as a built-in type (`Timeout` → `timeout()`)
 /// cannot be redefined, so it gets a `bt_` prefix (`bt_timeout`). Only
 /// clashing names are mangled; every other alias keeps its plain `snake_case`
 /// name. Both the definition and every reference go through this function,
@@ -2425,9 +2425,9 @@ mod tests {
     const JSON_VALUE: &str = "type JsonValue = Nil | Boolean | Integer | Float | String \
                               | List(JsonValue) | Dictionary(String, JsonValue)";
 
-    /// An alias whose snake_case name is an Erlang built-in type is
+    /// An alias whose `snake_case` name is an Erlang built-in type is
     /// mangled (`bt_` prefix) in its definition and every reference, and
-    /// erl_lint accepts the result; non-clashing names are unchanged.
+    /// `erl_lint` accepts the result; non-clashing names are unchanged.
     #[test]
     fn builtin_clashing_alias_names_are_mangled() {
         use beamtalk_core::test_helpers::test_support::erlang_available;
