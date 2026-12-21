@@ -434,6 +434,34 @@ fn an_expansion_too_large_to_check_is_rejected_not_passed() {
 }
 
 #[test]
+fn a_component_reading_an_unfinished_summary_is_too_large_too() {
+    // `Big(T)` exposes `T`, but its summary never finishes: `D17` exhausts
+    // the walk first. `Ux = Big(Ux)` is unguarded through it, and must not be
+    // judged against the unfinished (empty) summary.
+    let mut infos = vec![alias_info("type D0 = Integer")];
+    for i in 1..=17 {
+        infos.push(alias_info(&format!(
+            "type D{i} = D{} | List(D{})",
+            i - 1,
+            i - 1
+        )));
+    }
+    infos.push(alias_info("type Big(T) = D17 | T | List(Big(T))"));
+    infos.push(alias_info("type Ux = Big(Ux)"));
+    let (_, reports) = check_alias_infos(&infos);
+    let problems: Vec<_> = reports.iter().map(|r| r.problems.clone()).collect();
+    assert_eq!(
+        problems,
+        vec![
+            vec![AliasProblem::TooLarge {
+                alias: "Big".into()
+            }],
+            vec![AliasProblem::TooLarge { alias: "Ux".into() }],
+        ]
+    );
+}
+
+#[test]
 fn non_recursive_aliases_are_untouched() {
     assert_eq!(
         errors(

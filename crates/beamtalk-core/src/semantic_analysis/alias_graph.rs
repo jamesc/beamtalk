@@ -149,6 +149,7 @@ impl AliasGraph {
             })
             .collect();
         let mut summaries: HashMap<EcoString, ParamSummary> = HashMap::new();
+        let mut unsummarised: HashSet<EcoString> = HashSet::new();
         let mut reports = Vec::new();
         for component in self.components.iter().filter(|c| c.recursive) {
             let members: HashSet<EcoString> = component.members.iter().cloned().collect();
@@ -157,17 +158,22 @@ impl AliasGraph {
                 bodies: &bodies,
                 recursive: &recursive,
                 component: &members,
+                unsummarised: &unsummarised,
             };
-            let problems = if summarise_component(&ctx, &component.members, &mut summaries) {
+            let summarised = summarise_component(&ctx, &component.members, &mut summaries);
+            let checked = if summarised {
                 check_component(&ctx, &component.members, &summaries)
             } else {
                 None
-            }
-            .unwrap_or_else(|| {
+            };
+            let problems = checked.unwrap_or_else(|| {
                 vec![AliasProblem::TooLarge {
                     alias: component.members[0].clone(),
                 }]
             });
+            if !summarised {
+                unsummarised.extend(component.members.iter().cloned());
+            }
             reports.push(ComponentReport {
                 members: component.members.clone(),
                 cycle: self.naming_cycle(&component.members),
@@ -402,6 +408,10 @@ struct CheckContext<'a> {
     bodies: &'a HashMap<EcoString, DeclaredType>,
     recursive: &'a HashSet<EcoString>,
     component: &'a HashSet<EcoString>,
+    /// Members of earlier components whose summaries never finished
+    /// ([`AliasProblem::TooLarge`]): reading one is as good as running out
+    /// of budget, since the summary may miss positions.
+    unsummarised: &'a HashSet<EcoString>,
 }
 
 /// A non-recursive alias being expanded: its parameters bound to the
@@ -540,6 +550,10 @@ impl<'a> PositionWalk<'a, '_> {
                 });
             } else {
                 self.via.push(name.clone());
+            }
+            if self.ctx.unsummarised.contains(name) {
+                self.exhausted = true;
+                return;
             }
             // Each argument is wherever the alias's body puts the parameter
             // it is bound to; an argument for no parameter is dropped.
