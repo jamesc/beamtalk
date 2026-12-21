@@ -81,8 +81,8 @@ use crate::core_erlang::sentinel_tags;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::leaf::{atom, int_lit};
 use beamtalk_cerl_doc::{Document, join};
-use beamtalk_core::ast::{ClassDefinition, MethodDefinition, TypeAnnotation, to_module_name};
-use beamtalk_core::semantic_analysis::alias_registry::AliasRegistry;
+use beamtalk_core::ast::{ClassDefinition, MethodDefinition, TypeAnnotation};
+use beamtalk_core::semantic_analysis::alias_registry::{AliasRegistry, alias_erlang_type_name};
 
 /// Converts a `TypeAnnotation` to its Core Erlang abstract type representation.
 ///
@@ -184,75 +184,6 @@ fn annotation_spec(
         | TypeAnnotation::ClassOf { .. } => Document::Str("{'type', 0, 'any', []}"),
     }
 }
-
-/// Converts an alias name to its generated Erlang `-type` name.
-///
-/// Mirrors [`to_module_name`]'s `CamelCase` → `snake_case` convention (e.g.
-/// `RestartStrategy` → `restart_strategy`) so the emitted `-type` reads as
-/// idiomatic Erlang, matching the ADR 0108 goal of a more idiomatic FFI
-/// boundary for Erlang/Elixir consumers.
-///
-/// A name that `erl_lint` treats as a built-in type (`Timeout` → `timeout()`)
-/// cannot be redefined, so it gets a `bt__` prefix (`bt__timeout`). Only
-/// clashing names are mangled; every other alias keeps its plain `snake_case`
-/// name. Both the definition and every reference go through this function,
-/// so they always agree.
-fn alias_erlang_type_name(alias_name: &str) -> String {
-    let name = to_module_name(alias_name);
-    if ERLANG_BUILTIN_TYPE_NAMES.contains(&name.as_str()) {
-        format!("bt__{name}")
-    } else {
-        name
-    }
-}
-
-/// Names (any arity) of Erlang's built-in types, which `-type` may not
-/// redefine (`erl_internal:is_type/2` plus the type-system keywords).
-const ERLANG_BUILTIN_TYPE_NAMES: &[&str] = &[
-    "any",
-    "arity",
-    "atom",
-    "binary",
-    "bitstring",
-    "bool",
-    "boolean",
-    "byte",
-    "char",
-    "dynamic",
-    "float",
-    "fun",
-    "function",
-    "identifier",
-    "integer",
-    "iodata",
-    "iolist",
-    "list",
-    "map",
-    "maybe_improper_list",
-    "mfa",
-    "module",
-    "neg_integer",
-    "nil",
-    "no_return",
-    "node",
-    "non_neg_integer",
-    "none",
-    "nonempty_binary",
-    "nonempty_bitstring",
-    "nonempty_improper_list",
-    "nonempty_list",
-    "nonempty_maybe_improper_list",
-    "nonempty_string",
-    "number",
-    "pid",
-    "port",
-    "pos_integer",
-    "reference",
-    "string",
-    "term",
-    "timeout",
-    "tuple",
-];
 
 /// Builds a `user_type` reference to a named alias `-type` (e.g.
 /// `{'user_type', 0, 'restart_strategy', []}`), for use at annotation sites
@@ -2462,6 +2393,7 @@ mod tests {
     /// built-in type OTP documents is in the list.
     #[test]
     fn builtin_type_names_conform_to_erl_internal() {
+        use beamtalk_core::semantic_analysis::alias_registry::ERLANG_BUILTIN_TYPE_NAMES;
         use beamtalk_core::test_helpers::test_support::erlang_available;
         if !erlang_available() {
             return;

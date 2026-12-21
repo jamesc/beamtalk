@@ -57,7 +57,7 @@ use std::sync::Arc;
 
 use ecow::EcoString;
 
-use crate::ast::{Identifier, Module, TypeAliasDefinition, TypeAnnotation};
+use crate::ast::{Identifier, Module, TypeAliasDefinition, TypeAnnotation, to_module_name};
 use crate::ast_walker::for_each_type_child;
 use crate::semantic_analysis::alias_graph::AliasGraph;
 #[cfg(doc)]
@@ -504,6 +504,75 @@ impl PartialEq for RecursionCache {
 
 impl Eq for RecursionCache {}
 
+/// Converts an alias name to its generated Erlang `-type` name.
+///
+/// Mirrors [`to_module_name`]'s `CamelCase` → `snake_case` convention (e.g.
+/// `RestartStrategy` → `restart_strategy`) so the emitted `-type` reads as
+/// idiomatic Erlang, matching the ADR 0108 goal of a more idiomatic FFI
+/// boundary for Erlang/Elixir consumers.
+///
+/// A name that `erl_lint` treats as a built-in type (`Timeout` → `timeout()`)
+/// cannot be redefined, so it gets a `bt__` prefix (`bt__timeout`). Only
+/// clashing names are mangled; every other alias keeps its plain `snake_case`
+/// name. Both the definition and every reference go through this function,
+/// so they always agree.
+pub fn alias_erlang_type_name(alias_name: &str) -> String {
+    let name = to_module_name(alias_name);
+    if ERLANG_BUILTIN_TYPE_NAMES.contains(&name.as_str()) {
+        format!("bt__{name}")
+    } else {
+        name
+    }
+}
+
+/// Names (any arity) of Erlang's built-in types, which `-type` may not
+/// redefine (`erl_internal:is_type/2` plus the type-system keywords).
+pub const ERLANG_BUILTIN_TYPE_NAMES: &[&str] = &[
+    "any",
+    "arity",
+    "atom",
+    "binary",
+    "bitstring",
+    "bool",
+    "boolean",
+    "byte",
+    "char",
+    "dynamic",
+    "float",
+    "fun",
+    "function",
+    "identifier",
+    "integer",
+    "iodata",
+    "iolist",
+    "list",
+    "map",
+    "maybe_improper_list",
+    "mfa",
+    "module",
+    "neg_integer",
+    "nil",
+    "no_return",
+    "node",
+    "non_neg_integer",
+    "none",
+    "nonempty_binary",
+    "nonempty_bitstring",
+    "nonempty_improper_list",
+    "nonempty_list",
+    "nonempty_maybe_improper_list",
+    "nonempty_string",
+    "number",
+    "pid",
+    "port",
+    "pos_integer",
+    "reference",
+    "string",
+    "term",
+    "timeout",
+    "tuple",
+];
+
 impl AliasRegistry {
     /// Creates an empty alias registry.
     #[must_use]
@@ -579,6 +648,28 @@ impl AliasRegistry {
                     .with_hint(
                         "Remove the duplicate definition — each type alias can only be \
                          defined once",
+                    )
+                    .with_category(DiagnosticCategory::Type),
+                );
+                continue;
+            }
+
+            // Two aliases of this module whose generated Erlang `-type` names
+            // are equal (`MyType`/`My_type`, `BT__Timeout`/`Timeout`) would
+            // emit the same `-type` twice: report it, never rename silently.
+            let erl_name = alias_erlang_type_name(name);
+            if let Some(first) = registered
+                .iter()
+                .find(|r| alias_erlang_type_name(&r.name.name) == erl_name)
+            {
+                diagnostics.push(
+                    Diagnostic::error(
+                        format!(
+                            "type alias `{name}` maps to the same Erlang type name \
+                             `{erl_name}()` as `{}`; rename one",
+                            first.name.name
+                        ),
+                        alias_def.name.span,
                     )
                     .with_category(DiagnosticCategory::Type),
                 );
