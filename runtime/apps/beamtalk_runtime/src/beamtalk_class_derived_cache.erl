@@ -161,6 +161,35 @@ node-unique multiple of 2^32, so in the (start-up only) race where two
 processes both create it, entries tagged under the losing counter can never
 match the winning one.
 
+## The memo generation (BT-6608)
+
+`generation/0`, the tag every per-process memo outside this module carries
+(the Value send path, `beamtalk_default_method`), is not the counter above but
+a second one: a small negative integer in `persistent_term` under
+`?DERIVED_CACHE_GENERATION_KEY`. A hit then reads one BIF
+(`persistent_term:get/2`, ~11 ns) where the counter costs two
+(`persistent_term:get/2` for the ref, then `atomics:get/2`): about 40% of an
+untyped Value send's cost was that read (ADR 0166, Decision 3). Replacing a
+`persistent_term` value whose old value is an immediate does no global GC, so
+`invalidate/0` stays cheap for every process on the node.
+
+`invalidate/0` advances it after the counter, so it obeys the same rule: it
+moves on every write, after the write has landed. It counts *down* from -1,
+so it can never equal a counter value (those are non-negative) still held by a
+memo written by an older version of this module before a hot code upgrade.
+
+Unlike `atomics:add/3`, a read-then-put of a `persistent_term` is not atomic,
+and two writers interleaving it could leave the key at an *older* value after
+a later `invalidate/0` returned (a stale memo would then hit). So every advance
+runs under one lock: a registered name, held by a short-lived process
+(`advance_memo_generation/0`) that `invalidate/0` waits for. A name is
+released when its holder exits, so a writer killed mid-advance can never leave
+the lock held, and the advance completes even if the caller dies.
+
+After a hot code upgrade from a version without the key, `generation/0`
+answers `undefined` (memoise nothing, every send takes the slow path) until
+the next `invalidate/0` creates it.
+
 Facts that also depend on code-loading state (whether a module is loaded)
 are not tracked by this invalidation; callers that cache such facts must
 re-validate them on a hit with `fetch/3` (see
@@ -204,6 +233,9 @@ so they share an owner and heir and are lost together.
 %% creates many short-lived classes can accumulate. Keys past it stay ETS-only.
 -define(MAX_PROMOTED, 4096).
 -define(PT_KEY(Key), ?DERIVED_CACHE_WARM_KEY(Key)).
+%% The lock `advance_memo_generation/0` holds while it advances the memo
+%% generation (see the moduledoc).
+-define(MEMO_GEN_LOCK, beamtalk_class_derived_cache_memo_generation).
 
 -doc """
 Ensure the cache table and generation counter exist (idempotent).
@@ -214,6 +246,7 @@ same process, at the same time, and with the same heir as the metadata table.
 -spec new() -> ok.
 new() ->
     ensure_generation(),
+    ok = advance_memo_generation(),
     beamtalk_ets_heir:ensure_shared_table(?TABLE, [
         set, public, named_table, {read_concurrency, true}
     ]).
@@ -236,7 +269,9 @@ invalidate() ->
             catch
                 error:badarg -> ok
             end
-    end.
+    end,
+    %% Whether or not the counter exists: a memo may be tagged with this one.
+    advance_memo_generation().
 
 -doc """
 Return the cached value for `Key`, computing it with `Compute` on a miss.
@@ -494,19 +529,53 @@ delete_module_code(Module) ->
     Deleted.
 
 -doc """
-The current cache generation, or `undefined` before `new/0`.
+The current memo generation, or `undefined` before `new/0`.
 
-Every `invalidate/0` bumps it, so a caller that memoises a derived fact
+Every `invalidate/0` changes it, so a caller that memoises a derived fact
 somewhere cheaper than this module's ETS table (BT-4416: a per-process memo
 on the `equals:` send path, where one ETS read is most of the cost) can tag
 the memo with the generation read *before* computing it and treat a
-mismatch as a miss.
+mismatch as a miss. A hot path reads it inline with
+`?DERIVED_CACHE_GENERATION` (`beamtalk_class_derived_cache.hrl`), one
+`persistent_term:get/2` (BT-6608, see the moduledoc).
 """.
 -spec generation() -> integer() | undefined.
 generation() ->
-    case persistent_term:get(?GEN_KEY, undefined) of
-        undefined -> undefined;
-        Ref -> atomics:get(Ref, ?GEN_SLOT)
+    ?DERIVED_CACHE_GENERATION.
+
+-doc """
+Move the memo generation on by one, creating it if it is missing (see the
+moduledoc). Runs in a short-lived process that holds `?MEMO_GEN_LOCK`, and
+returns once the new value is visible.
+""".
+-spec advance_memo_generation() -> ok.
+advance_memo_generation() ->
+    {Pid, MRef} = spawn_monitor(fun advance_memo_generation_locked/0),
+    receive
+        {'DOWN', MRef, process, Pid, normal} ->
+            ok;
+        {'DOWN', MRef, process, Pid, Reason} ->
+            %% Never expected; a write that could not advance the generation
+            %% must not return as if it had.
+            erlang:error({memo_generation_not_advanced, Reason})
+    end.
+
+%% Take the lock (spinning while another advance holds it), then read and
+%% put. Exiting releases the lock.
+-spec advance_memo_generation_locked() -> ok.
+advance_memo_generation_locked() ->
+    try register(?MEMO_GEN_LOCK, self()) of
+        true ->
+            Next =
+                case ?DERIVED_CACHE_GENERATION of
+                    undefined -> -1;
+                    Gen -> Gen - 1
+                end,
+            persistent_term:put(?DERIVED_CACHE_GENERATION_KEY, Next)
+    catch
+        error:badarg ->
+            erlang:yield(),
+            advance_memo_generation_locked()
     end.
 
 -doc """

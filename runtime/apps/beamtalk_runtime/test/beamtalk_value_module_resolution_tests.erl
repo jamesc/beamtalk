@@ -37,6 +37,7 @@ metadata or atom-construction call.
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 %% A class name whose `bt@pkg_hot_value` / `bt@stdlib@pkg_hot_value`
 %% convention modules do not exist, registered with package-qualified modules.
@@ -127,6 +128,10 @@ untyped_value_send_test_() ->
             fun fast_warm_send_makes_no_function_exported_probe/0},
         {"BT-5988: unloading a warm class module and bumping the generation re-resolves",
             fun fast_unload_then_invalidate_is_seen_by_next_send/0},
+        {"BT-6608: a warm untyped Value send reads the generation with one BIF",
+            fun fast_warm_send_reads_generation_once/0},
+        {"BT-6608: a warm sender's next send sees a re-registration made by another process",
+            fun fast_warm_sender_sees_other_process_reregistration/0},
         {"BT-6571: an exception class's own dispatch/3 answers its sends",
             fun fast_exception_class_dispatches_through_own_module/0}
     ]}.
@@ -576,17 +581,25 @@ no_generation_memoises_nothing() ->
     %% call computes, the answer is still right, and nothing is memoised.
     Pid = beamtalk_test_class:start(?CLASS, class_info(?MOD)),
     Self = #{'$beamtalk_class' => ?CLASS, x => 7},
-    GenKey = {beamtalk_class_derived_cache, generation},
+    GenKey = ?DERIVED_CACHE_GEN_KEY,
     Ref = persistent_term:get(GenKey),
+    %% BT-6608: per-process memos are tagged with the memo generation, which
+    %% is also missing right after a hot upgrade from a version without it.
+    MemoGenKey = ?DERIVED_CACHE_GENERATION_KEY,
+    MemoGen = persistent_term:get(MemoGenKey),
     try
         erase({beamtalk_primitive, tagged_class_dispatch, ?CLASS}),
         persistent_term:erase(GenKey),
+        persistent_term:erase(MemoGenKey),
         ?assertEqual(undefined, beamtalk_class_derived_cache:generation()),
         ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertEqual({value, ?CLASS, ?MOD}, beamtalk_primitive:tagged_map_dispatch(Self)),
         ?assertEqual(undefined, memo(?CLASS))
     after
         persistent_term:put(GenKey, Ref),
+        %% Put back the value it had, so the `invalidate/0` below moves it to
+        %% one no memo has ever been tagged with.
+        persistent_term:put(MemoGenKey, MemoGen),
         beamtalk_class_derived_cache:invalidate(),
         beamtalk_test_proc:stop(Pid)
     end.
@@ -840,6 +853,77 @@ fast_unload_then_invalidate_is_seen_by_next_send() ->
         ?assertEqual({v1, x}, fast_send(Self, x))
     after
         beamtalk_test_proc:stop(Pid)
+    end.
+
+fast_warm_send_reads_generation_once() ->
+    %% BT-6608 (ADR 0166 Decision 3): the memo generation is one
+    %% `persistent_term:get/2` of a small integer. The counter it replaced cost
+    %% a `persistent_term:get/2` of the atomics ref and an `atomics:get/2`,
+    %% about 40% of the send.
+    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
+    try
+        ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
+        Patterns = [
+            {beamtalk_message_dispatch, send, 3},
+            {persistent_term, get, '_'},
+            {atomics, get, 2}
+        ],
+        {Result, Calls} = calls_during(Patterns, fun() ->
+            [fast_send(Self, x) || _ <- lists:seq(1, 3)]
+        end),
+        ?assertEqual(lists:duplicate(3, {v1, x}), Result),
+        Warm = lists:last(split_at_each_send(Calls)),
+        ?assertEqual(
+            [
+                {beamtalk_message_dispatch, send, [Self, x, []]},
+                {persistent_term, get, [?DERIVED_CACHE_GENERATION_KEY, undefined]}
+            ],
+            Warm
+        )
+    after
+        beamtalk_test_proc:stop(Pid)
+    end.
+
+fast_warm_sender_sees_other_process_reregistration() ->
+    %% The memo lives in the sender's dictionary; only the generation reaches
+    %% it. Once a class write in another process has returned, the sender's
+    %% next send must answer from the new module, and a removal of the module
+    %% must not leave it calling the deleted code.
+    Pid = beamtalk_test_class:start(?FCLASS, class_info(?FMOD)),
+    Self = #{'$beamtalk_class' => ?FCLASS, x => 7},
+    Parent = self(),
+    Sender = spawn_link(fun() -> sender_loop(Parent, Self) end),
+    Ask = fun() ->
+        Sender ! {send, self()},
+        receive
+            {sent, Sender, Answer} -> Answer
+        after 5000 -> erlang:error(sender_timeout)
+        end
+    end,
+    try
+        ok = fast_load(?FMOD, ?FCLASS, v1, [x], none),
+        ok = fast_load(?FMOD2, ?FCLASS, other, [x], none),
+        ?assertEqual({ok, {v1, x}}, Ask()),
+        ?assertEqual({ok, {v1, x}}, Ask()),
+        ok = beamtalk_test_class_row:merge_identity(?FCLASS, ?FMOD2, [], none, false),
+        ?assertEqual({ok, {other, x}}, Ask()),
+        ?assertEqual({ok, {other, x}}, Ask()),
+        _ = code:purge(?FMOD2),
+        true = beamtalk_class_derived_cache:delete_module_code(?FMOD2),
+        _ = code:purge(?FMOD2),
+        ?assertMatch({bt_error, does_not_understand, ?FCLASS, x, _}, Ask())
+    after
+        unlink(Sender),
+        exit(Sender, kill),
+        beamtalk_test_proc:stop(Pid)
+    end.
+
+sender_loop(Parent, Self) ->
+    receive
+        {send, Parent} ->
+            Parent ! {sent, self(), fast_outcome(Self, x)},
+            sender_loop(Parent, Self)
     end.
 
 %% Split a call list into one list per top-level beamtalk_message_dispatch:send/3.

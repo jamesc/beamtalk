@@ -139,7 +139,16 @@ Coverage comes from annotations that name element types. This ADR adds no new in
 
 Today the dynamic-site report says why a send is dynamic but not where the missing type came from: `o mass` at `body.bt:26` reports `Dynamic (unannotated parameter)` and `b := rest first` in `nbody.bt` reports `untyped`, though both come from a bare `List` annotation.
 
-**Sizing once the generation read is fixed.** The 85.7 ns of an untyped Value send includes about 41 ns for `beamtalk_class_derived_cache:generation/0`, which maintainer decision 4 fixes in its own runtime issue. After that fix an untyped Value send costs about 45 ns, so an annotation saves about 36 ns per send instead of about 77 ns: still 5x, but about half of today's gain. Scaling n-body by that ratio (an estimate, not a measurement): the generation fix alone takes n-body 200,000 from 3.72 s to about 2.6 s, and `List(Body)` then takes it to 1.69 s, about −35% instead of −55%. The generation fix's PR measures both orders; this ADR's numbers are against today's dynamic path.
+**Sizing once the generation read is fixed (measured).** Maintainer decision 4's runtime issue replaced the generation read on the dynamic Value send path: per-process memos are now tagged with a small integer in `persistent_term` (one `persistent_term:get/2`; replacing an immediate costs no global GC), advanced under a lock on every class write, instead of a `persistent_term:get/2` of an `atomics` ref plus an `atomics:get/2` (`beamtalk_class_derived_cache`, "The memo generation"). Measured on the same 4-vCPU container as the table above, OTP 28, the package built `--optimize`, timed in process (VM start-up excluded), best of 3 in two interleaved rounds:
+
+| Measurement | Before the fix | After the fix |
+|---|--:|--:|
+| `just bench-dispatch time 9`, p3: untyped Value getter `o x` | 92.8 ns | 57.8 ns |
+| ... p1: typed sealed Value getter `p x` (unchanged path) | 8.9 ns | 8.8 ns |
+| n-body 200,000, `bodies :: List` (today's source) | 3.70 s | 3.08 s (−17%) |
+| n-body 200,000, `List(Body)` (7 annotations in `nbody.bt` and `body.bt`) | 1.70 s | 1.71 s |
+
+So an annotation now saves about 49 ns per Value send instead of about 84 ns (still 6.5x the typed send), and `List(Body)` takes n-body from 3.08 s to 1.71 s: −45%, against −54% on the old dynamic path. The estimate this section made before the fix (3.72 s → about 2.6 s from the fix alone) was too optimistic: it assumed the whole 41 ns of the isolated read would leave every send. The fix removes 35 ns from p3, and about 28 ns per send in n-body (0.62 s over about 22 million dynamic Value sends: n-body makes about 130 dynamic sends per step, about 110 of them, by the source, to a `Body`). Coverage stays the lever: after the fix the untyped program is still 1.8x the annotated one.
 
 **3a. A lint for sends on the elements of a bare generic.** `beamtalk lint` reports a send whose receiver is untyped only because a parameter, return, field or local declaration names a generic class with no type arguments, such as `List` or `Dictionary`. It names the annotation to change:
 

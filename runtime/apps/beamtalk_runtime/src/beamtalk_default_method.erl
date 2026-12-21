@@ -25,6 +25,7 @@ each class, its own methods, then the superclass.
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 -export([
     is_default/2,
@@ -54,7 +55,7 @@ sends.
 """.
 -spec is_default(atom(), atom()) -> boolean().
 is_default(Class, Selector) ->
-    Gen = beamtalk_class_derived_cache:generation(),
+    Gen = ?DERIVED_CACHE_GENERATION,
     MemoKey = {?MODULE, Class, Selector},
     case get(MemoKey) of
         Gen when Gen =/= undefined ->
