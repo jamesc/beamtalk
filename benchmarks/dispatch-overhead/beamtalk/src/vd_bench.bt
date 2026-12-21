@@ -125,6 +125,10 @@ sealed Object subclass: VdBench
     n timesRepeat: [last := c double: 21]
     last
 
+  // x1: one call into the open class; its method loops on `self double:`.
+  class classSelfSendOpen: n :: Integer c: c -> Integer =>
+    c doubleLoop: n
+
   // === String / Binary keyword primitives (BT-6210): untyped receiver, so the call
   // goes through dispatch/3 into the argument-guarded callee ===
   class strAt: n :: Integer s: s -> Object =>

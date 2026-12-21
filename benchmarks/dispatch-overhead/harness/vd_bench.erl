@@ -49,6 +49,7 @@ rows() ->
         {"c2", class_side, "class method on a sealed class", 100000, 'classSealedPlain:', []},
         {"c3", class_side, "class method on an open class", 100000, 'classOpen:', []},
         {"c5", class_side, "class method, class in a variable", 100000, 'classInVariable:c:', [open_math]},
+        {"x1", class_side, "class-side self-send in an open class: self double:", 100000, 'classSelfSendOpen:c:', [open_math]},
         {"f1", ffi, "FFI, integer result: erlang:phash2", 100000, 'ffiInt:a:', [int]},
         {"f2", ffi, "FFI, binary result: integer_to_binary", 100000, 'ffiBinary:a:', [int]},
         {"f3", ffi, "FFI, binary argument: iolist_size", 100000, 'ffiIolistSize:s:', [string]},

@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0166 Decision 4: a class whose own class-side self-sends read the derived
+// key inline. See class_self_send_derived_key_test.bt.
+
+Object subclass: GscSelfSend
+
+  class base -> Symbol => #compiled
+
+  class viaSelf -> Symbol => self base
+
+  class viaName -> Symbol => GscSelfSend base
+
+  class tag: x :: Integer -> Integer => x + (self bump: 1)
+
+  class bump: n :: Integer -> Integer => n * 10

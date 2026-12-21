@@ -1033,7 +1033,11 @@ A class-side `self foo` (where the class itself defines `foo`, sealed or not:
 BT-4301 retired the unguarded sealed form) compiles to
 `case class_self_direct_ok(element(2, ClassSelf), 'Cls class', 'Cls', foo) of
 true -> class_foo(ClassSelf, ...) ; false -> class_self_send(ClassSelf, ...)
-end`. The direct call is only equivalent to the walk when the receiving class
+end`, behind one inline read of the derived key
+(`persistent_term:get('Cls class', false)`, ADR 0166 Decision 4,
+`beamtalk_class_shadow_flags:derived_key/1`) that answers `true` without calling
+this function; this guard is the miss arm (and `TestCase`'s only path), which
+installs the key. The direct call is only equivalent to the walk when the receiving class
 is exactly the compiling class (`ReceiverName =:= ClassName`: `element(2,
 ClassSelf)` is the class name, ADR 0158 D2) AND nothing would
 shadow the compiled method that the walk honours: a runtime-installed

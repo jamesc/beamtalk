@@ -1,0 +1,42 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0166 Decision 4 (BT-6606): a compiled class-side self-send answers its
+// guard with one inline read of the class's derived key, and falls back to
+// `class_self_direct_ok/4` on a miss. Every case below must give the answer the
+// hierarchy walk gives:
+// - the first send (key absent) and later sends (key present) agree;
+// - a runtime class-method fun over the selector raises the shadow and erases
+//   the key before it is visible, so the next self-send reaches the fun, and
+//   removing it restores the compiled method;
+// - a subclass override is reached by an inherited method's `self` send (the
+//   exact-class name match misses);
+// - an explicit own-class send (`GscSelfSend base`) gets the same answers.
+//
+// Fixtures: fixtures/gsc_self_send.bt, fixtures/gsc_self_send_child.bt.
+
+TestCase subclass: ClassSelfSendDerivedKeyTest
+
+  testColdAndWarmSendsAgree =>
+    self assert: GscSelfSend viaSelf equals: #compiled
+    self assert: GscSelfSend viaSelf equals: #compiled
+    self assert: GscSelfSend viaName equals: #compiled
+    self assert: (GscSelfSend tag: 4) equals: 14
+    self assert: (GscSelfSend tag: 4) equals: 14
+
+  testRuntimeFunShadowIsReachedByWarmSelfSends =>
+    self assert: GscSelfSend viaSelf equals: #compiled
+    self assert: GscSelfSend viaName equals: #compiled
+    RuntimeFunShadow install: #GscSelfSend selector: #base fun: [:classSelf | #fromRuntimeFun]
+    [
+      self assert: GscSelfSend viaSelf equals: #fromRuntimeFun
+      self assert: GscSelfSend viaName equals: #fromRuntimeFun
+    ] ensure: [GscSelfSend class removeSelector: #base]
+    self assert: GscSelfSend viaSelf equals: #compiled
+    self assert: GscSelfSend viaName equals: #compiled
+
+  testSubclassOverrideIsReachedThroughAnInheritedSelfSend =>
+    self assert: GscSelfSend viaSelf equals: #compiled
+    self assert: GscSelfSendChild viaSelf equals: #override
+    self assert: GscSelfSend viaSelf equals: #compiled
+    self assert: GscSelfSendChild viaName equals: #compiled
