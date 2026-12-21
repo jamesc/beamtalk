@@ -1466,20 +1466,39 @@ value_type_send(Self, Class, Module, Selector, Args) ->
                         {ok, Fun} ->
                             erlang:apply(Fun, [Self | Args]);
                         none ->
-                            case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
-                                {ok, Result} ->
-                                    Result;
-                                false ->
-                                    beamtalk_error:raise(
-                                        beamtalk_error:new(
-                                            does_not_understand,
-                                            Class,
-                                            Selector,
-                                            <<"Value type does not understand this message">>
-                                        )
-                                    )
-                            end
+                            module_less_inherited_send(Self, Class, Selector, Args)
                     end
+            end
+    end.
+
+-doc """
+A send to a module-less (builder-built) instance whose class holds no fun for
+`Selector` (BT-6663): resolve it up the superclass chain exactly as a compiled
+subclass would (`beamtalk_dispatch:lookup/5`, so a compiled superclass's method
+is found, and found in its current loaded code, which keeps hot reload of the
+superclass working). The Object protocol still answers first (as before); a chain miss is the `does_not_understand` for the receiver's class.
+""".
+-spec module_less_inherited_send(map(), atom(), atom(), list()) -> term().
+module_less_inherited_send(Self, Class, Selector, Args) ->
+    case beamtalk_object_ops:try_dispatch(Selector, Args, Self) of
+        {ok, Result} ->
+            Result;
+        false ->
+            case beamtalk_dispatch:lookup(Selector, Args, Self, Self, Class) of
+                {reply, Result, _State} ->
+                    Result;
+                {error, #beamtalk_error{}} ->
+                    %% A walk miss (no definer, or an unregistered class).
+                    beamtalk_error:raise(
+                        beamtalk_error:new(
+                            does_not_understand,
+                            Class,
+                            Selector,
+                            <<"Value type does not understand this message">>
+                        )
+                    );
+                {error, Error} ->
+                    beamtalk_exception_handler:reraise(Error)
             end
     end.
 
@@ -1623,6 +1642,8 @@ value_type_responds_to(Class, Module, Selector) ->
                 %% Module-less classes report their fun-backed instance
                 %% methods (and inherited ones) as understood.
                 runtime_instance_method(Class, Selector) =/= none orelse
+                %% ... and those a compiled superclass defines (BT-6663).
+                beamtalk_dispatch:responds_to(Selector, Class) orelse
                 beamtalk_object_ops:has_method(Selector)
     end.
 
