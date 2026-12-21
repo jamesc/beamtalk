@@ -194,6 +194,11 @@ pub(in crate::server) fn ast_declarations_for_cursor(
     file: &Utf8PathBuf,
     position: BtPosition,
 ) -> Vec<BtLocation> {
+    // ADR 0164 §8: a type alias's own parameter is declared once, in its
+    // alias's parameter list.
+    if let Some(decl) = svc.alias_param_declaration_at(file, position) {
+        return vec![decl];
+    }
     let Some(query) = svc.references_query_at(file, position) else {
         // ADR 0108 Phase 8: `references_query_at` is always
         // `None` for a type-alias name (see its doc — aliases have no

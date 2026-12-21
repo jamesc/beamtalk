@@ -374,3 +374,37 @@ Actor subclass: Probe
         hits[0]
     );
 }
+
+// ---- Hot-reload dependencies (ADR 0164 §7) ----
+
+/// The aliases checking `source` against `registry` recorded as referenced
+/// (`beamtalk_alias_xref` is fed from them, and a live redefinition of any of
+/// them re-checks the class).
+fn referenced_by_checking(source: &str, registry: &AliasRegistry) -> Vec<String> {
+    let module = parse_ok(source);
+    let hierarchy = ClassHierarchy::build(&module).0;
+    let protocols = ProtocolRegistry::new();
+    let mut checker = TypeChecker::new();
+    checker.set_alias_registry(registry.clone());
+    checker.check_type_arguments_in_module(&module, &hierarchy, &protocols);
+    checker.check_module_with_protocols_and_aliases(&module, &hierarchy, &protocols, registry);
+    let mut referenced: Vec<String> = checker
+        .take_referenced_aliases()
+        .into_iter()
+        .map(|n| n.to_string())
+        .collect();
+    referenced.sort();
+    referenced
+}
+
+#[test]
+fn a_parameter_typed_by_an_instantiation_records_the_alias() {
+    // An arity change (`Opt(T)` -> `Opt(T, E)`) reaches this method only if
+    // its annotation recorded `Opt`.
+    let registry = alias_table(&["type Opt(T) = T | Nil"]);
+    let got = referenced_by_checking(
+        "Object subclass: B\n  orZero: x :: Opt(Integer) -> Integer =>\n    x isNil ifTrue: [0] ifFalse: [x]\n",
+        &registry,
+    );
+    assert_eq!(got, vec!["Opt".to_string()]);
+}

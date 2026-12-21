@@ -6402,7 +6402,7 @@ pub(super) fn generated_stdlib_alias_sources() -> Vec<&'static str> {
         "type EtsTableType = #set | #orderedSet | #bag | #duplicateBag",
         "type ExceptionKind =\n  | #does_not_understand | #arity_mismatch | #immutable_value | #runtime_error\n  | #index_out_of_bounds | #empty_collection | #empty_queue | #not_found | #class_not_found\n  | #class_unavailable | #no_superclass | #class_already_exists | #selector_not_found\n  | #dispatch_error | #callback_failed | #actor_dead | #invalid_continuation | #invalid_defer\n  | #future_not_awaited | #future_expired | #internal_error | #key_error | #pattern_mismatch\n  | #unknown_field | #argument_error | #resource_error | #process_not_found | #timeout_error\n  | #type_error | #instantiation_error | #erlang_exit | #erlang_throw | #signal | #node_down\n  | #remote_code_mismatch | #not_serialisable | #shape_version_ahead | #shape_migration_failed\n  | #wire_version_unsupported | #insecure_distribution | #invalid_node_name\n  | #uninitialized_state_error | #stateful_block_dispatch",
         "type FileMode = #read | #write | #append | #readWrite",
-        "type JsonValue = Nil | Boolean | Integer | Float | String | List | Dictionary",
+        "type JsonValue =\n  | Nil\n  | Boolean\n  | Integer\n  | Float\n  | String\n  | List(JsonValue)\n  | Dictionary(String, JsonValue)",
         "type LogFormat = #text | #json",
         "type LogLevel = #emergency | #alert | #critical | #error | #warning | #notice | #info | #debug",
         "type RegexOption = #caseless | #multiline | #dotall | #extended | #ungreedy",

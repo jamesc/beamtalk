@@ -1,0 +1,22 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for the ADR 0164 §7 hot-reload E2E test
+// (tests/repl-protocol/cases/type_alias_recursive_repl.btscript).
+//
+// `labelFor:` names only `HrTree`, a recursive alias declared in the REPL
+// session as `HrLeaf | List(HrTree)`. Its `matchExhaustive:` is sound
+// against `HrLeaf = Integer | Float` at load time. The annotation records
+// the whole reference closure of `HrTree` (`HrTree` and `HrLeaf`), so a
+// live redefinition of `HrLeaf` alone re-checks this class. The file is
+// loaded rather than typed at the prompt because only a file compile
+// registers alias-name -> class edges in `beamtalk_alias_xref`.
+
+Object subclass: HotReloadTreeWalker
+
+  labelFor: t :: HrTree -> Integer =>
+    t matchExhaustive: [
+      i :: Integer -> i;
+      f :: Float -> 0;
+      l :: List -> l size
+    ]
