@@ -11,6 +11,9 @@ Collection subclass: SelfDrivenCollection
   class of: aList :: List -> SelfDrivenCollection =>
     SelfDrivenCollection new: #{#items => aList}
 
+  // The species builder `collect:`/`select:`/`reject:` answer through (BT-6635).
+  class withAll: list :: List -> SelfDrivenCollection => self of: list
+
   size -> Integer => self.items size
 
   do: block :: Block -> Nil =>

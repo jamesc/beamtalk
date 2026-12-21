@@ -1732,6 +1732,12 @@ fn run_class_aware_validators(
         &result.class_hierarchy,
         &mut result.diagnostics,
     );
+    // BT-6635: a concrete class must define the abstract methods it inherits
+    validators::check_inherited_abstract_methods(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
     // Error on -> Nil return type on Value instance methods
     validators::check_value_nil_return(module, &result.class_hierarchy, &mut result.diagnostics);
     // Validate supervisionPolicy overrides + warn for children without explicit policy

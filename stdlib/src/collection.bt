@@ -6,9 +6,12 @@
 /// Provides the shared iteration and query protocol for List, Set,
 /// Dictionary, Tuple, and String. Cannot be instantiated directly.
 ///
-/// Subclasses must implement `size` and `do:` at minimum.
+/// Subclasses must implement `size`, `do:`, `printString` and `class withAll:`.
 /// All other iteration methods have default implementations built
-/// in pure Beamtalk on those two primitives.
+/// in pure Beamtalk on those. `collect:`, `select:` and `reject:` answer the
+/// receiver's own class via `self species withAll:`; a class that only needs
+/// iteration, with derived results as a `List`, `uses: Enumerable`
+/// instead.
 ///
 /// ## Protocol
 /// ```beamtalk
@@ -18,33 +21,21 @@
 /// ```
 abstract typed Value subclass: Collection(E)
 
-  /// Factory method — create a collection of this type from a list.
+  /// Factory method — build a collection of the receiver's class from a list.
   ///
-  /// Default implementation returns the list as-is, giving `List` results
-  /// for custom user-defined Collection subclasses. Sealed built-in types
-  /// (List, Set, Array, Tuple, String) override this to produce their own type.
+  /// Required: every concrete `Collection` subclass defines `class withAll:`,
+  /// because `collect:`, `select:` and `reject:` answer the receiver's own
+  /// class through `self species withAll:`. The compiler warns about a
+  /// concrete subclass that does not define it. A class that only needs
+  /// iteration `uses: Enumerable` instead, whose derived methods answer a
+  /// `List`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// List withAll: #(1, 2, 3)         // => #(1, 2, 3)
   /// Array withAll: #(1, 2, 3)        // => #[1, 2, 3]
   /// ```
-  /// unchecked(list): the declared `List(E)` is narrower than the contract: this default has always
-  /// answered an `Array`, `Interval` or `Set` as is (ADR 0160 decision 3), which a `List` guard
-  /// would reject. The body checks for a `Collection` by hand, in the one wording, so
-  /// `Collection withAll: 42` raises.
-  class withAll: list :: List(E) -> Self @unchecked(list) =>
-    list match: [
-      collection :: Collection -> list;
-      other :: Object ->
-        (self
-          rejectArgument: list
-          selector: #withAll:
-          position: 1
-          parameter: #list
-          expected: #Collection
-        )
-    ]
+  class withAll: _list :: List(E) -> Self => self subclassResponsibility
 
   // === Abstract protocol (subclasses must implement) ===
 

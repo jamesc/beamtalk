@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-815: Tests that a user-defined Collection subclass (implementing only
-// do: and size) correctly inherits the abstract Collection protocol
+// do:, size and class withAll:) correctly inherits the abstract Collection protocol.
+// collect:/select:/reject: answer a NumberList (BT-6635), compared here as lists.
 
 TestCase subclass: CustomCollectionTest
   field: col = nil
@@ -18,15 +19,15 @@ TestCase subclass: CustomCollectionTest
     self assert: (self.col inject: #() into: [:acc :x | acc addFirst: x]) equals: #(3, 2, 1)
 
   testInheritedCollect =>
-    self assert: (self.col collect: [:x | x * 2]) equals: #(2, 4, 6)
+    self assert: (self.col collect: [:x | x * 2]) asList equals: #(2, 4, 6)
 
   testInheritedSelect =>
     col := NumberList new: #{#items => #(1, 2, 3, 4)}
-    self assert: (col select: [:x | x > 2]) equals: #(3, 4)
+    self assert: (col select: [:x | x > 2]) asList equals: #(3, 4)
 
   testInheritedReject =>
     col := NumberList new: #{#items => #(1, 2, 3, 4)}
-    self assert: (col reject: [:x | x > 2]) equals: #(1, 2)
+    self assert: (col reject: [:x | x > 2]) asList equals: #(1, 2)
 
   testInheritedIncludes =>
     self assert: (self.col includes: 2)
@@ -61,9 +62,9 @@ TestCase subclass: CustomCollectionTest
 
   testEmptyCollectionEdgeCases =>
     self assert: (self.empty inject: 0 into: [:acc :x | acc + x]) equals: 0
-    self assert: (self.empty collect: [:x | x * 2]) equals: #()
-    self assert: (self.empty select: [:x | x > 0]) equals: #()
-    self assert: (self.empty reject: [:x | x > 0]) equals: #()
+    self assert: (self.empty collect: [:x | x * 2]) asList equals: #()
+    self assert: (self.empty select: [:x | x > 0]) asList equals: #()
+    self assert: (self.empty reject: [:x | x > 0]) asList equals: #()
     self deny: (self.empty includes: 1)
     // BT-3028: `detect:` answers `E`, so a no-match raises rather than
     // answering nil — an empty receiver is just the degenerate no-match case.

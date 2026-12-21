@@ -336,6 +336,7 @@ pub(crate) fn parse_method_infos_from_map(
                 // reloaded class cannot say whether a method answers its
                 // receiver; `false` keeps `discarded-update` conservative.
                 answers_receiver: false,
+                is_abstract: false,
                 // `__beamtalk_meta` carries neither parameter names nor the
                 // `@unchecked` set (ADR 0160): a reloaded class has no
                 // generated argument checks to key on them.

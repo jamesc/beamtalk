@@ -82,6 +82,7 @@ fn test_actor_inheriting_terminate_override_from_cross_file_ancestor_traps_exit(
             primitive: None,
             constant_value: None,
             answers_receiver: false,
+            is_abstract: false,
             param_names: vec![],
             unchecked_params: std::collections::BTreeSet::new(),
         }],

@@ -431,36 +431,6 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Array: must keep
-  /// returning what it returns today.
-  testCollectionClassWithAllP1WithArray =>
-    recv := self id: Collection
-    x0 := self id: (Array withAll: #(1, 2))
-    call := [recv withAll: x0]
-    out := self describeClass: call
-    expected := "ok:Array"
-    self assert: out equals: expected
-
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Interval: must keep
-  /// returning what it returns today.
-  testCollectionClassWithAllP1WithInterval =>
-    recv := self id: Collection
-    x0 := self id: (1 to: 3)
-    call := [recv withAll: x0]
-    out := self describeValue: call
-    expected := "ok:Interval=(1 to: 3)"
-    self assert: out equals: expected
-
-  /// Collection class `withAll:`, parameter `list` :: `List(E)`, passed a Set: must keep returning
-  /// what it returns today.
-  testCollectionClassWithAllP1WithSet =>
-    recv := self id: Collection
-    x0 := self id: (Set withAll: #(1, 2))
-    call := [recv withAll: x0]
-    out := self describeValue: call
-    expected := "ok:Set=Set(1, 2)"
-    self assert: out equals: expected
-
   /// Collection `do:`, parameter `_block` :: `Block(E, Object)`, passed a user object implementing
   /// value: must keep returning what it returns today.
   testCollectionDoP1WithUserObjectImpl =>
@@ -826,6 +796,29 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: #{#a => 1, #b => 2}
     x0 := self id: (ArgRatchetThunk new)
     call := [recv collect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// Dictionary `parallelCollect:`, parameter `block` :: `Block(V, R)`, passed a user object
+  /// implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is migrated, so a
+  /// non-block now raises type_error.
+  testDictionaryParallelCollectP1WithUserObjectImpl =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: (ArgRatchetThunk new)
+    call := [recv parallelCollect: x0]
+    out := self describeClass: call
+    expected := "error:#type_error"
+    self assert: out equals: expected
+
+  /// Dictionary `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(V, R)`, passed a
+  /// user object implementing value: EXPECTED TO CHANGE (ADR 0160 decision 6): Dictionary is
+  /// migrated, so a non-block now raises type_error.
+  testDictionaryParallelCollectMaxConcurrencyP1WithUserObjectImpl =>
+    recv := self id: #{#a => 1, #b => 2}
+    x0 := self id: (ArgRatchetThunk new)
+    x1 := self id: 10
+    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self describeClass: call
     expected := "error:#type_error"
     self assert: out equals: expected
