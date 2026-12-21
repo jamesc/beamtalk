@@ -1,7 +1,7 @@
 # ADR 0166: Type-Guided Guarded Sends: Widen Coverage, Keep the Shape, Collapse the Class-Side Guard
 
 ## Status
-Proposed (2026-12-21). The maintainer has decided the open questions, including those raised by the independent `/review-adr` (recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21)); acceptance is the maintainer's final step. Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
+Accepted (2026-12-21). An independent `/review-adr` changed the lint's design (provenance in the type checker instead of codegen's reasons) and R2 (no new restriction, a warning at install time); the maintainer's decisions are recorded under [Maintainer decisions](#maintainer-decisions-2026-12-21). Nothing here is implemented. The numbers come from throwaway prototypes that are not in the repository; the method, the raw numbers and the prototype code are in the companion file, [ADR 0166 Evidence](0166-guarded-sends-evidence.md).
 
 ## Context
 
@@ -156,17 +156,17 @@ warning[untyped-element-send]: 'mass' on an element of `bodies :: List` is a dyn
 ```
 
 - It is a lint, not a compiler warning: on by default in `beamtalk lint` at lint severity, never reported by `beamtalk build`. Like every lint, an unsuppressed finding makes `beamtalk lint` exit non-zero, with or without `--warnings-as-errors` (`commands/lint.rs`). Annotations stay optional (ADR 0025); see [Migration Path](#migration-path) for the existing bare generics.
-- It cannot reuse the dynamic-site report: `StaysDynamic` is `pub(in crate::core_erlang)` in `beamtalk-codegen`, and the lint pipeline (`beamtalk-package`'s `lint_pipeline.rs`, then `beamtalk-lint`) does not depend on codegen. Instead the type checker in `beamtalk-core` records new provenance: for a block parameter of an iteration (`do:`, `collect:`, `select:`, `inject:into:` and the other collection blocks), a `first`/`last`/`at:`/`detect:` result, and a local assigned from one of those, whose type is an unsubstituted type parameter (`E`, or `Dynamic` from an erased argument), it records the bare-generic declaration the type came from. The lint reads that provenance. It does not call `typed_send_target`, so it cannot know whether the send would be guarded once annotated (a heterogeneous or abstract element type would still be dynamic).
+- It cannot reuse the dynamic-site report: `StaysDynamic` is `pub(in crate::core_erlang)` in `beamtalk-codegen`, and the lint pipeline (`beamtalk-package`'s `lint_pipeline.rs`, then `beamtalk-lint`) does not depend on codegen. Instead the type checker in `beamtalk-core` records new provenance: for a block parameter of an iteration (`do:`, `collect:`, `select:`, `inject:into:` and the other collection blocks), a `first`/`last`/`at:`/`detect:` result, and a local assigned from one of those, whose type is an unsubstituted type parameter (`E`, or `Dynamic` from an erased argument, but never an explicit `Dynamic` argument such as `List(Dynamic)`), it records the bare-generic declaration the type came from. The lint reads that provenance. It does not call `typed_send_target`, so it cannot know whether the send would be guarded once annotated (a heterogeneous or abstract element type would still be dynamic).
 - It fires on any bare generic whose elements are sent messages, including heterogeneous, abstract-typed and actor collections, where the annotation gains nothing. That is the price of not depending on codegen.
-- **The opt-out is an explicit element type, with no new syntax** (maintainer decision 7). `List(Object)` (likewise `Dictionary(K, Object)`, `Set(Object)`) says "any element" on purpose. The element type is then a declared class, not an unsubstituted parameter, so the lint does not fire:
+- **The opt-out is an explicit `Dynamic` element type, with no new syntax** (maintainer decisions 7 and 11). `List(Dynamic)` (likewise `Dictionary(K, Dynamic)`, `Set(Dynamic)`) says "any element, sent dynamically" on purpose. The element type is then declared, not an unsubstituted parameter, so the lint does not fire:
 
   ```
   // a heterogeneous queue: the annotation says so, and the lint stays quiet
-  drain: jobs :: List(Object) =>
+  drain: jobs :: List(Dynamic) =>
     jobs do: [:j | j run]
   ```
 
-  One cost, found while checking this spelling: a send to an `Object`-typed receiver that `Object` does not define is reported as a `Dnu` hint (`Object does not understand 'mass'`), one per send. It is a hint, so `beamtalk lint` still exits zero. `List(Dynamic)` is valid today and silent; whether the documented spelling should be `List(Dynamic)` instead is for the maintainer to confirm before the lint lands.
+  `List(Dynamic)` is valid today and gives no diagnostic. `List(Object)` was rejected: a send to an `Object`-typed element that `Object` does not define gets a `Dnu` hint (`Object does not understand 'mass'`), one per send.
 - It runs in the shared `beamtalk-package` lint pipeline, so the CLI and MCP `lint` give the same answer. `docs/development/surface-parity.md` gets a row.
 - It reports each annotation once, with the count of sends it affects, so one bare `List` does not produce thirty findings.
 
@@ -225,12 +225,7 @@ Instance-side typed sends need no shadowing rule. They call `dispatch/3`, the ta
 
 **The other order is what the survey settles.** A `ClassBuilder` registration that installs a fun for a selector the class's *current* compiled module exports would, read-free, be reached by dynamic sends but not by compiled self-sends. With no new restriction, R2 is sound only if no package does that. A survey and a model-test report cover this repository at one point in time; they do not cover packages outside it or code written later. So under R2 such an install is **accepted and divergent**: dynamic sends (`Class sel`, `perform:`) run the fun, and the class's own compiled self-sends keep running the compiled method, until the next reload purges the fun.
 
-That divergence needs one of two answers before R2 lands (open for the maintainer):
-
-- **Accept it** and document it in `beamtalk-language-features.md` next to ADR 0084: a runtime fun over a compiled class selector is not seen by that class's own compiled self-sends.
-- **Warn at install time:** the `ClassBuilder` registration logs a warning naming the class and selector and still installs the fun. This refuses nothing, so it is not a new restriction, and it costs one export check per install, never per send.
-
-Recommendation: warn at install time. If the survey finds such an install, R1 stays and the question does not arise.
+**Decided: warn at install time** (maintainer decision 12). When a `ClassBuilder` registration (or any other installer of a runtime class-method fun) installs a fun for a selector that the class's current compiled module exports, the runtime logs a warning (`?LOG_WARNING`, domain `[beamtalk, runtime]`) naming the class, the selector and the module, and still installs the fun. Nothing is refused, so this is no new restriction. It costs one `erlang:function_exported/3` check per install, never per send. `beamtalk-language-features.md` documents the divergence next to ADR 0084: a runtime fun over a compiled class selector is not seen by that class's own compiled self-sends. Rejected: accepting the divergence silently. If the survey finds such an install, R1 stays and the warning is still useful.
 
 Since BT-6239 removed `put_class_method`, the only installer of a class-method fun is a `ClassBuilder` registration. No class in `stdlib/src` registers one; the callers are in `stdlib/test`. Whether any of them, or any package, shadows a selector of a compiled class is what R2's survey (an implementation step) has to establish.
 
@@ -309,10 +304,15 @@ The closed-world release mode (Decision 9) was not adopted; the recommendation t
 Decided after the independent `/review-adr`:
 
 6. **The lint is on by default** in `beamtalk lint`, and the PR that turns it on clears every existing finding ([Migration Path](#migration-path)).
-7. **The opt-out is an explicit element type:** `List(Object)`, `Dictionary(K, Object)` and so on. No new syntax (Decision 3a, which also records the `Dnu`-hint cost and `List(Dynamic)` as the alternative to confirm).
+7. **The opt-out is an explicit element type,** with no new syntax (Decision 3a). Its spelling is decision 11.
 8. **R2's rule:** when a reload adds a compiled method with the same selector as a runtime fun, the compiled method wins, as ADR 0084 already does on reload. No new language restriction (Decision 5).
 9. **Decision 6a is its own implementation issue,** starting with a reload test that fails on `main`. The ADR keeps §6a as its design.
 10. **Decision 3's sizing is restated** against the dynamic path after the generation fix (Decision 3).
+
+Decided at acceptance:
+
+11. **The opt-out spelling is `List(Dynamic)`** (likewise `Dictionary(K, Dynamic)`). `List(Object)` was rejected because it gives a `Dnu` hint on every element send.
+12. **R2's install-order divergence gets a warning at install time:** installing a runtime class-method fun over a selector the class's current compiled module exports logs a warning and still installs the fun (Decision 5). No new restriction.
 
 ## Prior Art
 
@@ -405,7 +405,8 @@ In order of value for risk:
 3. **Annotate the Benchmarks Game ports** (S; `List(Body)`, `List(Tuple)`; re-run the README table).
 4. **The `untyped-element-send` lint** (M; new bare-generic provenance in `beamtalk-core`'s type checker, a `beamtalk-lint` pass that reads it, the shared pipeline, the surface-parity row, and the Migration Path sweep in the same PR).
 5. **The class-side rule in the registry model** (M): extend the existing registry model (`beamtalk_class_registry_model_tests.erl`, BT-6425) with class-fun install, class-side `removeSelector:`, reload and a class-side send reader, and add Decision 7's property.
-6. **R2, gated on its survey:** survey of `ClassBuilder` class methods over compiled classes, read-free self-sends, and the R2 property (M). No structured error: R2 adds no restriction (maintainer decision 8).
+6. **The install-time warning** (S; maintainer decision 12): installing a runtime class-method fun over a selector the class's current compiled module exports logs a warning and still installs the fun. Tested with an EUnit case that captures the log event (a `ClassBuilder` registration over a compiled class selector warns once and the fun is installed; one over a selector the module does not export does not warn), plus the `beamtalk-language-features.md` note. Independent of R2: it is useful under R1 too.
+7. **R2, gated on its survey:** survey of `ClassBuilder` class methods over compiled classes, read-free self-sends, and the R2 property (M). No structured error: R2 adds no restriction (maintainer decision 8).
 
 Separate issues, not part of this ADR's decision:
 
@@ -418,7 +419,7 @@ Separate issues, not part of this ADR's decision:
 The PR that turns the lint on also clears every finding it raises in `stdlib/src`, `stdlib/test`, `examples` and Buccaneer, by annotating the element type or suppressing the finding. A grep (an upper bound) finds about 102 bare-generic annotations in 38 files of `stdlib/src` and about 151 in `examples`. `just lint-beamtalk` stays green on that PR.
 
 - **Annotate** where the elements have one class or a small union (`List(Body)`, `Dictionary(String, Integer)`).
-- **Opt out** where the annotation gains nothing (heterogeneous, abstract-typed or actor elements) by naming the element type `Object`: `List(Object)`, `Dictionary(String, Object)` (maintainer decision 7). There is no suppression comment and no package-level switch.
+- **Opt out** where the annotation gains nothing (heterogeneous, abstract-typed or actor elements) by naming the element type `Dynamic`: `List(Dynamic)`, `Dictionary(String, Dynamic)` (maintainer decision 11). There is no suppression comment and no package-level switch.
 - Packages outside this repository see new findings on their first `beamtalk lint` after upgrading, and clear them the same way.
 
 ## References
