@@ -40,6 +40,18 @@ load_class_module(Module, ClassName) ->
     ),
     beamtalk_test_module:load(lists:flatten(Source)).
 
+%% A class module that has the handler and still defines `class_foo/1`.
+load_class_module_with_foo(Module, ClassName) ->
+    Source = io_lib:format(
+        "-module(~p).\n"
+        "-export(['$handle_undefined_function'/2, class_foo/1]).\n"
+        "'$handle_undefined_function'(F, A) ->\n"
+        "    beamtalk_class_dispatch:undefined_class_function(~p, ~p, F, A).\n"
+        "class_foo(ClassSelf) -> {own_foo, element(2, ClassSelf)}.\n",
+        [Module, Module, ClassName]
+    ),
+    beamtalk_test_module:load(lists:flatten(Source)).
+
 %% A plain module that exports `class_foo/1` (an ancestor's compiled method).
 load_ancestor_module(Module) ->
     Source = io_lib:format(
@@ -85,6 +97,8 @@ undefined_class_function_test_() ->
             fun removed_override_reaches_ancestor/0},
         {"a selector no class defines raises does_not_understand",
             fun removed_selector_is_not_understood/0},
+        {"the walk starts at the receiver, a subclass of the module's class",
+            fun walk_starts_at_receiver/0},
         {"a function that is not class_<selector> raises undef", fun non_class_function_undef/0},
         {"a hashed class_kw_<hash> name raises undef", fun hashed_name_undef/0},
         {"a first argument that is not a class object raises undef", fun non_class_object_undef/0},
@@ -130,6 +144,30 @@ removed_selector_is_not_understood() ->
     beamtalk_test_class:with_class(Pid, fun() ->
         ClassSelf = class_self(ClassName),
         ?assertBtError(does_not_understand, ClassName, foo, Module:class_foo(ClassSelf))
+    end).
+
+%% The runtime's own apply of a method it resolved to `Base` (a receiver
+%% `Child` that inherits it) reaches `Base`'s module after a reload removed the
+%% method there. The send is to `Child`: `Child`'s override answers, and with
+%% none the does-not-understand names `Child`.
+walk_starts_at_receiver() ->
+    BaseName = beamtalk_test_unique:atom("BT6612RecvBase"),
+    BaseModule = beamtalk_test_unique:atom("bt6612_recv_base"),
+    ChildName = beamtalk_test_unique:atom("BT6612RecvChild"),
+    ChildModule = beamtalk_test_unique:atom("bt6612_recv_child"),
+    PlainName = beamtalk_test_unique:atom("BT6612RecvPlain"),
+    PlainModule = beamtalk_test_unique:atom("bt6612_recv_plain"),
+    load_class_module(BaseModule, BaseName),
+    load_class_module_with_foo(ChildModule, ChildName),
+    load_class_module(PlainModule, PlainName),
+    BasePid = start_class(BaseName, none, BaseModule, [bar]),
+    ChildPid = start_class(ChildName, BaseName, ChildModule, [foo]),
+    PlainPid = start_class(PlainName, BaseName, PlainModule, [bar]),
+    beamtalk_test_class:with_class([ChildPid, PlainPid, BasePid], fun() ->
+        ?assertEqual({own_foo, ChildName}, BaseModule:class_foo(class_self(ChildName))),
+        ?assertBtError(
+            does_not_understand, PlainName, foo, BaseModule:class_foo(class_self(PlainName))
+        )
     end).
 
 non_class_function_undef() ->
