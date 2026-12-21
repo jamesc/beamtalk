@@ -2485,8 +2485,13 @@ survives_owner_names_only_writing_ops_test() ->
 job_dies_with_its_owner_without_terminate_test() ->
     %% BT-5933 review: an owner that dies without `terminate/3` must not leave
     %% its job running or registered.
+    %% BT-6626: the two waits below must fit inside EUnit's 5 s test limit
+    %% together. They used to be 5 s each, so a loaded runner that missed the
+    %% first one hit the limit first and reported an opaque `{timeout, ...}`.
+    %% The owner is monitored too, so a failed `start/3` in it (a crash, not
+    %% a missing job) fails at once with its reason.
     Test = self(),
-    Owner = spawn(fun() ->
+    {Owner, OwnerRef} = spawn_monitor(fun() ->
         {ok, Pid, _} = beamtalk_repl_jobs:start(Test, <<"req-owner">>, fun() ->
             receive
                 never -> ok
@@ -2499,14 +2504,15 @@ job_dies_with_its_owner_without_terminate_test() ->
     end),
     Job =
         receive
-            {job, P} -> P
-        after 5000 -> error(no_job)
+            {job, P} -> P;
+            {'DOWN', OwnerRef, process, Owner, Reason} -> error({owner_failed_to_start_job, Reason})
+        after 2000 -> error(no_job)
         end,
     MonRef = erlang:monitor(process, Job),
     exit(Owner, kill),
     receive
         {'DOWN', MonRef, process, Job, killed} -> ok
-    after 5000 -> error(job_outlived_owner)
+    after 2000 -> error(job_outlived_owner)
     end,
     ?assertEqual(not_found, beamtalk_repl_jobs:interrupt(Test, <<"req-owner">>)).
 
