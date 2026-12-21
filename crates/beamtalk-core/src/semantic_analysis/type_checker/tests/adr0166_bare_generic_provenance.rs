@@ -76,3 +76,46 @@ fn bare_non_collection_generic_is_not_tracked() {
     let source = "Object subclass: S\n  m: r :: Result => r value foo\n";
     assert_eq!(element_of(source, span_of(source, "r value", 0)), None);
 }
+
+/// An identifier read inferred a second time, once its binding no longer
+/// carries a bare-generic fact (a write cleared it), forgets the record the
+/// earlier inference left: the last inference wins, as for its type.
+#[test]
+fn reinferred_identifier_without_a_fact_clears_its_stale_record() {
+    use crate::semantic_analysis::class_hierarchy::ClassHierarchy;
+    use crate::semantic_analysis::type_checker::bare_generic::{
+        BareGenericDeclaration, BareGenericFact,
+    };
+
+    let hierarchy = ClassHierarchy::with_builtins();
+    let read = Identifier::new("got", Span::new(10, 13));
+    let expr = Expression::Identifier(read.clone());
+    let decl = BareGenericDeclaration {
+        annotation_span: Span::new(1, 5),
+        label: "xs :: List".into(),
+        class_name: "List".into(),
+        parameterised: "List(E)".into(),
+    };
+    let mut checker = TypeChecker::new();
+    let dynamic = InferredType::Dynamic(DynamicReason::Unknown);
+
+    // First inference: `got` is an element of `xs`.
+    let mut env = TypeEnv::new();
+    env.set_local("got", dynamic.clone());
+    env.mark_bare_generic(
+        EnvKey::local(EcoString::from("got")),
+        BareGenericFact::Element(decl),
+    );
+    checker.note_bare_generic_read(&expr, &dynamic, &env, &hierarchy);
+    assert!(checker.type_map().bare_generic_element(read.span).is_some());
+
+    // Second inference: a write reassigned `got` from a typed source.
+    let mut env = TypeEnv::new();
+    env.set_local("got", InferredType::known("Integer"));
+    checker.note_bare_generic_read(&expr, &InferredType::known("Integer"), &env, &hierarchy);
+    assert_eq!(
+        checker.type_map().bare_generic_element(read.span),
+        None,
+        "the earlier inference's record must not survive"
+    );
+}

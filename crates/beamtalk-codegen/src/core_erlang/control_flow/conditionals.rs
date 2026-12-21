@@ -67,7 +67,7 @@ use super::super::threaded_ir::{
 use super::super::{CodeGenContext, CoreErlangGenerator, Result};
 use super::analysis::ThreadedFamilies;
 use super::family_slots::{self, FamilyVersionStep};
-use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
+use crate::core_erlang::carrier::ThreadedCarrier;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -908,7 +908,7 @@ impl CoreErlangGenerator {
         producer: bool,
     ) -> Result<ThreadedValue> {
         let carrier = self.fresh_temp_var("CF");
-        let value = ValueRef::Doc(docvec![CarrierRef::new(carrier.clone()).value(),]);
+        let value = ValueRef::CarrierValue(carrier.clone());
         // The method root and a registered frame (a `BranchArm`, a loop or fold
         // body) lower the construct's `LocalRebind`s.
         let rebinds_locals = self.lowers_as_conditional_producer(frame, producer);

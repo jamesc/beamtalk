@@ -738,10 +738,7 @@ impl CoreErlangGenerator {
         if let Some(rebind) = self.extract_vt_loop_family_slot(&carrier, &self_families, span) {
             prelude.push(ThreadedStmt::Statement(docvec![rebind, " "], span));
         }
-        Ok((
-            prelude,
-            ValueRef::Doc(CarrierRef::new(carrier.clone()).value()),
-        ))
+        Ok((prelude, ValueRef::CarrierValue(carrier.clone())))
     }
 
     /// The prelude every local-threading producer ends with (ADR 0131 §1): the
