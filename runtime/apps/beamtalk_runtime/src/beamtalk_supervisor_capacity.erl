@@ -407,7 +407,12 @@ child_capacity_monitor_loop(Tid, SupPid, SupRef) ->
             _ = monitor(process, Pid),
             child_capacity_monitor_loop(Tid, SupPid, SupRef);
         {'DOWN', _Ref, process, Pid, _Reason} ->
-            release_child_slot(Tid, Pid),
+            _ = release_child_slot(Tid, Pid),
+            child_capacity_monitor_loop(Tid, SupPid, SupRef);
+        {beamtalk_sup_sync, From, Ref} when is_pid(From) ->
+            %% Every DOWN queued before this message has been fully
+            %% released by now (take and decrement both done).
+            From ! {Ref, synced},
             child_capacity_monitor_loop(Tid, SupPid, SupRef);
         _Other ->
             child_capacity_monitor_loop(Tid, SupPid, SupRef)
@@ -419,7 +424,7 @@ Free one child's capacity slot, exactly once: `ets:take/2` removes the
 decrement floors at zero so a double release (which the take already rules
 out) could never wedge the counter negative and fail the pool open.
 """.
--spec release_child_slot(ets:tid(), pid()) -> ok.
+-spec release_child_slot(ets:tid(), pid()) -> released | not_taken.
 release_child_slot(Tid, Pid) ->
     Taken =
         try
@@ -435,9 +440,9 @@ release_child_slot(Tid, Pid) ->
                 catch
                     _:_ -> ok
                 end,
-            ok;
+            released;
         _ ->
-            ok
+            not_taken
     end.
 
 -doc """
@@ -451,6 +456,30 @@ still releases the slot, asynchronously).
 -spec release_child_capacity(pid(), pid()) -> ok.
 release_child_capacity(SupPid, ChildPid) ->
     case child_capacity_state(SupPid) of
-        {ok, {Tid, _MonPid}} -> release_child_slot(Tid, ChildPid);
-        undefined -> ok
+        {ok, {Tid, MonPid}} ->
+            case release_child_slot(Tid, ChildPid) of
+                released -> ok;
+                not_taken -> await_monitor_release(MonPid)
+            end;
+        undefined ->
+            ok
+    end.
+
+-doc """
+The row was already taken, so the monitor's DOWN handler is releasing this
+child's slot; `ets:take/2` and the decrement are two steps, so the slot may
+not be free yet. Wait until the monitor has drained its mailbox up to this
+message: it handles messages in order, so the release is then complete. A
+dead monitor releases nothing more, so there is nothing to wait for.
+""".
+-spec await_monitor_release(pid()) -> ok.
+await_monitor_release(MonPid) ->
+    Ref = erlang:monitor(process, MonPid),
+    MonPid ! {beamtalk_sup_sync, self(), Ref},
+    receive
+        {Ref, synced} ->
+            erlang:demonitor(Ref, [flush]),
+            ok;
+        {'DOWN', Ref, process, MonPid, _} ->
+            ok
     end.
