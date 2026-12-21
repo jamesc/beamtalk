@@ -334,6 +334,19 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// ```
   asBase64Url -> String => self delegate
 
+  /// Encode as a URL-safe (RFC 4648 §5) base64 string with no `=` padding.
+  ///
+  /// This is the form JWT (RFC 7515 §2) and PKCE use. `fromBase64Url:`
+  /// decodes both this and the padded form from `asBase64Url`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (Binary fromBytes: #(251, 239)) asBase64Url           // => "--8="
+  /// (Binary fromBytes: #(251, 239)) asBase64UrlUnpadded   // => "--8"
+  /// (Binary fromBytes: #(104, 101, 108, 108, 111)) asBase64UrlUnpadded   // => "aGVsbG8"
+  /// ```
+  asBase64UrlUnpadded -> String => self delegate
+
   /// Encode as a lowercase hexadecimal string.
   ///
   /// ## Examples

@@ -22,6 +22,7 @@ DateTime objects are represented as tagged maps:
   hour          => 0..23,
   minute        => 0..59,
   second        => 0..59,
+  millisecond   => 0..999,    %% sub-second part (BT-6590); 0 for whole seconds
   offsetMinutes => integer()   %% UTC offset of the wall-clock fields above
 }
 ```
@@ -47,14 +48,15 @@ adopted.
 
 %% Class methods
 -export([now/0, 'monotonicNow'/0]).
--export([year/3, year/6, year/7]).
--export([fromTimestamp/1, fromString/1]).
+-export([year/3, year/6, year/7, year/8]).
+-export([fromTimestamp/1, fromTimestampMillis/1, fromString/1]).
 -export([parse/2]).
 
 %% Instance methods
--export([year/1, month/1, day/1, weekday/1, hour/1, minute/1, second/1, 'offsetMinutes'/1]).
--export(['asTimestamp'/1, 'asString'/1, 'printString'/1]).
--export([addSeconds/2, addDays/2, addDuration/2, diffSeconds/2]).
+-export([year/1, month/1, day/1, weekday/1, hour/1, minute/1, second/1, millisecond/1, 'offsetMinutes'/1]).
+-export(['asTimestamp'/1, 'asTimestampMillis'/1, 'asString'/1, 'printString'/1]).
+-export([addSeconds/2, addMilliseconds/2, addDays/2, addDuration/2, diffSeconds/2]).
+-export([diffMilliseconds/2]).
 -export([
     '<'/2,
     '-'/2,
@@ -82,8 +84,7 @@ adopted.
 -doc "Current UTC time as a DateTime.".
 -spec now() -> t().
 now() ->
-    {{Y, Mo, D}, {H, Mi, S}} = calendar:universal_time(),
-    make_datetime(Y, Mo, D, H, Mi, S).
+    from_timestamp_millis_with_offset(os:system_time(millisecond), 0, now).
 
 -doc "Monotonic clock value in nanoseconds (Integer, not a DateTime).".
 -spec 'monotonicNow'() -> integer().
@@ -153,16 +154,54 @@ year(Y, Mo, D, H, Mi, S, Off) when
     validate_offset(Off, 'year:month:day:hour:minute:second:offsetMinutes:'),
     make_datetime(Y, Mo, D, H, Mi, S, Off).
 
+-doc """
+Construct a DateTime from year, month, day, hour, minute, second,
+millisecond (0-999) and a fixed UTC offset in minutes.
+""".
+-spec year(
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    Millisecond :: integer(),
+    OffsetMinutes :: integer()
+) -> t().
+year(Y, Mo, D, H, Mi, S, Ms, Off) when
+    is_integer(Y),
+    is_integer(Mo),
+    is_integer(D),
+    is_integer(H),
+    is_integer(Mi),
+    is_integer(S),
+    is_integer(Ms),
+    is_integer(Off)
+->
+    Sel = 'year:month:day:hour:minute:second:millisecond:offsetMinutes:',
+    validate_date(Y, Mo, D, Sel),
+    validate_time(H, Mi, S, Sel),
+    validate_millisecond(Ms, Sel),
+    validate_offset(Off, Sel),
+    make_datetime(Y, Mo, D, H, Mi, S, Ms, Off).
+
 -doc "Construct a DateTime from a Unix epoch timestamp (seconds); UTC (offsetMinutes 0).".
 -spec fromTimestamp(integer()) -> t().
 fromTimestamp(Ts) when is_integer(Ts) ->
     from_timestamp_with_offset(Ts, 0, 'fromTimestamp:').
 
+-doc "Construct a DateTime from a Unix epoch timestamp in milliseconds; UTC (offsetMinutes 0).".
+-spec fromTimestampMillis(integer()) -> t().
+fromTimestampMillis(Ms) when is_integer(Ms) ->
+    from_timestamp_millis_with_offset(Ms, 0, 'fromTimestampMillis:').
+
 -doc """
 Parse a strict ISO 8601 string into a DateTime.
 
 Accepts an optional UTC offset suffix: `Z` (UTC), or `+HH:MM`/`-HH:MM`. The
-parsed wall-clock fields and offset round-trip through `asString`.
+parsed wall-clock fields and offset round-trip through `asString`. An
+optional fractional second (`.f`, one or more digits) follows the seconds; it
+is truncated to millisecond precision.
 
 ## Examples
 ```beamtalk
@@ -175,14 +214,14 @@ DateTime fromString: "2026-07-25T14:30:00+02:00"
 fromString(Arg) ->
     Str = beamtalk_text:unwrap_or_raise_arg(Arg, 'DateTime class', 'fromString:', 1, str),
     case parse_iso8601(Str) of
-        {ok, Y, Mo, D, H, Mi, S, Off} ->
+        {ok, Y, Mo, D, H, Mi, S, Ms, Off} ->
             validate_offset(Off, 'fromString:'),
-            make_datetime(Y, Mo, D, H, Mi, S, Off);
+            make_datetime(Y, Mo, D, H, Mi, S, Ms, Off);
         error ->
             beamtalk_error:raise_type_error(
                 'DateTime',
                 'fromString:',
-                <<"Expected ISO 8601 format: YYYY-MM-DDThh:mm:ss(Z|+hh:mm|-hh:mm)">>
+                <<"Expected ISO 8601 format: YYYY-MM-DDThh:mm:ss[.fff](Z|+hh:mm|-hh:mm)">>
             )
     end.
 
@@ -247,6 +286,10 @@ minute(#{minute := V}) -> V.
 -spec second(t()) -> integer().
 second(#{second := V}) -> V.
 
+-doc "Millisecond component (0-999); 0 for a whole-second DateTime.".
+-spec millisecond(t()) -> 0..999.
+millisecond(Self) -> maps:get(millisecond, Self, 0).
+
 -doc "UTC offset (in minutes) of this DateTime's wall-clock fields (0 for UTC).".
 -spec 'offsetMinutes'(t()) -> integer().
 'offsetMinutes'(Self) -> maps:get(offsetMinutes, Self, 0).
@@ -271,7 +314,19 @@ second(#{second := V}) -> V.
     GregSec = calendar:datetime_to_gregorian_seconds({{Y, Mo, D}, {H, Mi, S}}),
     GregSec - ?EPOCH_GREGORIAN - (Off * 60).
 
--doc "Format as ISO 8601 string, with a `Z` suffix for UTC or a `+hh:mm`/`-hh:mm` offset suffix.".
+-doc """
+Convert to Unix epoch timestamp in milliseconds — the instant, honoring
+offsetMinutes.
+""".
+-spec 'asTimestampMillis'(t()) -> integer().
+'asTimestampMillis'(Self) ->
+    'asTimestamp'(Self) * 1000 + millisecond(Self).
+
+-doc """
+Format as ISO 8601 string, with a `Z` suffix for UTC or a `+hh:mm`/`-hh:mm`
+offset suffix. A non-zero millisecond part is printed as `.fff` after the
+seconds; whole-second values print exactly as before.
+""".
 -spec 'asString'(t()) -> beamtalk_string:t().
 'asString'(
     #{
@@ -288,12 +343,19 @@ second(#{second := V}) -> V.
         "~4..0B-~2..0B-~2..0BT~2..0B:~2..0B:~2..0B",
         [Y, Mo, D, H, Mi, S]
     ),
-    beamtalk_primitive:string_from_binary(iolist_to_binary([DatePart, format_offset_suffix(Off)])).
+    FracPart =
+        case millisecond(Self) of
+            0 -> <<>>;
+            Ms -> beamtalk_error:chars_to_binary(io_lib:format(".~3..0B", [Ms]))
+        end,
+    beamtalk_primitive:string_from_binary(
+        iolist_to_binary([DatePart, FracPart, format_offset_suffix(Off)])
+    ).
 
 -doc "Convert to the equivalent UTC (offsetMinutes 0) DateTime, same instant.".
 -spec 'toUtc'(t()) -> t().
 'toUtc'(Self) ->
-    from_timestamp_with_offset('asTimestamp'(Self), 0, 'toUtc').
+    from_timestamp_millis_with_offset('asTimestampMillis'(Self), 0, 'toUtc').
 
 -doc """
 Convert to an equivalent DateTime expressed at a different fixed UTC offset
@@ -309,7 +371,7 @@ offsetMinutes change.
 -spec toOffset(t(), OffsetMinutes :: integer()) -> t().
 toOffset(Self, Off) when is_integer(Off) ->
     validate_offset(Off, 'toOffset:'),
-    from_timestamp_with_offset('asTimestamp'(Self), Off, 'toOffset:').
+    from_timestamp_millis_with_offset('asTimestampMillis'(Self), Off, 'toOffset:').
 
 -doc "Human-readable representation.".
 -spec 'printString'(t()) -> beamtalk_string:t().
@@ -360,6 +422,11 @@ format(Self, PatternArg) ->
 addSeconds(Self, Secs) when is_integer(Secs) ->
     add_seconds(Self, Secs, 'addSeconds:').
 
+-doc "Add milliseconds, return new DateTime. Preserves self's offsetMinutes.".
+-spec addMilliseconds(t(), Ms :: integer()) -> t().
+addMilliseconds(Self, Ms) when is_integer(Ms) ->
+    add_milliseconds(Self, Ms, 'addMilliseconds:').
+
 -doc "Add days, return new DateTime.".
 -spec addDays(t(), Days :: integer()) -> t().
 addDays(Self, Days) when is_integer(Days) ->
@@ -368,12 +435,12 @@ addDays(Self, Days) when is_integer(Days) ->
 -doc """
 Add a Duration, return a new DateTime.
 
-DateTime has second resolution; any sub-second milliseconds in the
-Duration are truncated toward zero.
+The Duration's milliseconds are added exactly (DateTime has millisecond
+resolution).
 """.
 -spec addDuration(t(), beamtalk_duration:t()) -> t().
 addDuration(Self, #{?BT_CLASS_TAG_KEY := 'Duration'} = D) ->
-    add_seconds(Self, beamtalk_duration:'asSeconds'(D), 'addDuration:');
+    add_milliseconds(Self, beamtalk_duration:'asMilliseconds'(D), 'addDuration:');
 addDuration(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', 'addDuration:', 1, d, 'Duration', Other).
 
@@ -384,16 +451,26 @@ Difference between two DateTimes as a Duration.
 """.
 -spec '-'(t(), t()) -> beamtalk_duration:t().
 '-'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    beamtalk_duration:seconds(diffSeconds(Self, Other));
+    beamtalk_duration:milliseconds(diffMilliseconds(Self, Other));
 '-'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', '-', 1, other, 'DateTime', Other).
 
--doc "Difference in seconds between this and another DateTime.".
+-doc """
+Difference in whole seconds between this and another DateTime (the exact
+millisecond difference truncated toward zero).
+""".
 -spec diffSeconds(t(), t()) -> integer().
 diffSeconds(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) - 'asTimestamp'(Other);
+    diffMilliseconds(Self, Other) div 1000;
 diffSeconds(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', 'diffSeconds:', 1, other, 'DateTime', Other).
+
+-doc "Difference in milliseconds between this and another DateTime.".
+-spec diffMilliseconds(t(), t()) -> integer().
+diffMilliseconds(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
+    'asTimestampMillis'(Self) - 'asTimestampMillis'(Other);
+diffMilliseconds(_, Other) ->
+    beamtalk_error:raise_arg_type('DateTime', 'diffMilliseconds:', 1, other, 'DateTime', Other).
 
 %%% ============================================================================
 %%% Instance Methods — Comparison
@@ -401,7 +478,7 @@ diffSeconds(_, Other) ->
 
 -spec '<'(t(), t()) -> boolean().
 '<'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) < 'asTimestamp'(Other);
+    'asTimestampMillis'(Self) < 'asTimestampMillis'(Other);
 '<'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', '<', 1, other, 'DateTime', Other).
 
@@ -412,7 +489,7 @@ diffSeconds(_, Other) ->
 %% `sameInstant:` → strips to `sameInstant`, arity 2
 -spec 'sameInstant'(t(), t()) -> boolean().
 'sameInstant'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) =:= 'asTimestamp'(Other);
+    'asTimestampMillis'(Self) =:= 'asTimestampMillis'(Other);
 'sameInstant'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', 'sameInstant:', 1, other, 'DateTime', Other).
 
@@ -420,7 +497,7 @@ diffSeconds(_, Other) ->
 %% function (not `not sameInstant:`) so a wrong argument names `differentInstant:`.
 -spec 'differentInstant'(t(), t()) -> boolean().
 'differentInstant'(Self, #{?BT_CLASS_TAG_KEY := 'DateTime'} = Other) ->
-    'asTimestamp'(Self) =/= 'asTimestamp'(Other);
+    'asTimestampMillis'(Self) =/= 'asTimestampMillis'(Other);
 'differentInstant'(_, Other) ->
     beamtalk_error:raise_arg_type('DateTime', 'differentInstant:', 1, other, 'DateTime', Other).
 
@@ -449,6 +526,19 @@ make_datetime(Y, Mo, D, H, Mi, S) ->
     integer()
 ) -> t().
 make_datetime(Y, Mo, D, H, Mi, S, Off) ->
+    make_datetime(Y, Mo, D, H, Mi, S, 0, Off).
+
+-spec make_datetime(
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    integer(),
+    integer()
+) -> t().
+make_datetime(Y, Mo, D, H, Mi, S, Ms, Off) ->
     #{
         ?BT_CLASS_TAG_KEY => 'DateTime',
         year => Y,
@@ -457,8 +547,16 @@ make_datetime(Y, Mo, D, H, Mi, S, Off) ->
         hour => H,
         minute => Mi,
         second => S,
+        millisecond => Ms,
         offsetMinutes => Off
     }.
+
+-doc "Add `Ms` milliseconds to `Self`, preserving its offset; `Selector` names the caller in errors.".
+-spec add_milliseconds(t(), integer(), atom()) -> t().
+add_milliseconds(Self, Ms, Selector) ->
+    from_timestamp_millis_with_offset(
+        'asTimestampMillis'(Self) + Ms, maps:get(offsetMinutes, Self, 0), Selector
+    ).
 
 -doc "Add `Secs` seconds to `Self`, preserving its offset; `Selector` names the caller in errors.".
 -spec add_seconds(t(), integer(), atom()) -> t().
@@ -479,6 +577,14 @@ from_timestamp_with_offset(Ts, OffsetMinutes, Selector) ->
         ),
     {{Y, Mo, D}, {H, Mi, S}} = calendar:gregorian_seconds_to_datetime(GregSec),
     make_datetime(Y, Mo, D, H, Mi, S, OffsetMinutes).
+
+-doc "Build a DateTime for the instant `TsMs` (Unix epoch milliseconds), expressed at `OffsetMinutes`.".
+-spec from_timestamp_millis_with_offset(integer(), integer(), atom()) -> t().
+from_timestamp_millis_with_offset(TsMs, OffsetMinutes, Selector) ->
+    %% Floor division, so a pre-epoch instant keeps a non-negative millisecond.
+    Secs = TsMs div 1000 - case TsMs rem 1000 < 0 of true -> 1; false -> 0 end,
+    Dt = from_timestamp_with_offset(Secs, OffsetMinutes, Selector),
+    Dt#{millisecond := TsMs - Secs * 1000}.
 
 -spec format_offset_suffix(integer()) -> binary().
 format_offset_suffix(0) ->
@@ -515,6 +621,15 @@ validate_time(H, Mi, S, Selector) ->
     Msg = beamtalk_error:chars_to_binary(io_lib:format("Invalid time: ~tp:~tp:~tp", [H, Mi, S])),
     beamtalk_error:raise_type_error('DateTime', Selector, Msg).
 
+-spec validate_millisecond(integer(), atom()) -> ok.
+validate_millisecond(Ms, _Selector) when Ms >= 0, Ms =< 999 ->
+    ok;
+validate_millisecond(Ms, Selector) ->
+    Msg = beamtalk_error:chars_to_binary(
+        io_lib:format("Invalid millisecond: ~tp (must be 0-999)", [Ms])
+    ),
+    beamtalk_error:raise_type_error('DateTime', Selector, Msg).
+
 -spec validate_offset(integer(), atom()) -> ok.
 validate_offset(Off, _Selector) when is_integer(Off), Off >= -720, Off =< 840 ->
     ok;
@@ -528,26 +643,29 @@ validate_offset(Off, Selector) ->
     beamtalk_error:raise_type_error('DateTime', Selector, Msg).
 
 -spec parse_iso8601(binary()) ->
-    {ok, integer(), integer(), integer(), integer(), integer(), integer(), integer()}
+    {ok, integer(), integer(), integer(), integer(), integer(), integer(), integer(), integer()}
     | error.
 parse_iso8601(Str) ->
     %% Accept YYYY-MM-DDThh:mm:ss with an optional Z or +hh:mm/-hh:mm offset suffix.
     case
         re:run(
             Str,
-            <<"^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(Z|[+-]\\d{2}:\\d{2})?\\z">>,
+            <<"^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d+))?(Z|[+-]\\d{2}:\\d{2})?\\z">>,
             [{capture, all_but_first, binary}]
         )
     of
-        {match, [YB, MoB, DB, HB, MiB, SB | OffCaptures]} ->
+        {match, [YB, MoB, DB, HB, MiB, SB | Rest]} ->
             %% NOTE: re:run/PCRE drops a trailing unmatched optional capture group
             %% entirely from the result list, rather than returning an empty
-            %% binary for it — so OffCaptures is [] (no offset) or [OffB].
-            OffB =
-                case OffCaptures of
-                    [] -> <<>>;
-                    [B] -> B
+            %% binary for it; an unmatched group before a matched one is <<>>.
+            %% So Rest is [], [Frac], [Frac, Off] with <<>> for an absent Frac.
+            {FracB, OffB} =
+                case Rest of
+                    [] -> {<<>>, <<>>};
+                    [F] -> {F, <<>>};
+                    [F, B] -> {F, B}
                 end,
+            Ms = fraction_to_millis(FracB),
             Y = binary_to_integer(YB),
             Mo = binary_to_integer(MoB),
             D = binary_to_integer(DB),
@@ -558,7 +676,7 @@ parse_iso8601(Str) ->
                 {ok, Off} ->
                     case calendar:valid_date(Y, Mo, D) of
                         true when H >= 0, H =< 23, Mi >= 0, Mi =< 59, S >= 0, S =< 59 ->
-                            {ok, Y, Mo, D, H, Mi, S, Off};
+                            {ok, Y, Mo, D, H, Mi, S, Ms, Off};
                         _ ->
                             error
                     end;
@@ -568,6 +686,14 @@ parse_iso8601(Str) ->
         nomatch ->
             error
     end.
+
+%% Digits after the decimal point, truncated (not rounded) to milliseconds.
+-spec fraction_to_millis(binary()) -> 0..999.
+fraction_to_millis(<<>>) ->
+    0;
+fraction_to_millis(Frac) ->
+    Padded = <<Frac/binary, "000">>,
+    binary_to_integer(binary:part(Padded, 0, 3)).
 
 -spec parse_offset_suffix(binary()) -> {ok, integer()} | error.
 parse_offset_suffix(<<>>) ->
