@@ -195,6 +195,9 @@ pub(super) struct MethodMeta {
     /// Whether the body answers its receiver on every path (BT-4739,
     /// `MethodInfo::answers_receiver`).
     pub(super) answers_receiver: bool,
+    /// Whether the body is exactly `self subclassResponsibility` (BT-6635,
+    /// `MethodInfo::is_abstract`).
+    pub(super) is_abstract: bool,
 }
 
 /// Convert an AST method definition to `MethodMeta`; `class_side` selects the
@@ -237,6 +240,7 @@ fn method_def_to_meta(
         primitive: m.quoted_primitive_name().map(ToString::to_string),
         constant_value: MethodInfo::recorded_constant(m, class_side),
         answers_receiver: m.answers_receiver(),
+        is_abstract: m.is_abstract_body(),
     }
 }
 
@@ -284,6 +288,7 @@ pub(super) fn synthesize_value_auto_methods(
         primitive: None,
         constant_value: None,
         answers_receiver: false,
+        is_abstract: false,
     };
     methods.extend(synthesized.instance.into_iter().map(to_meta));
     let ctor = synthesized.constructor?;

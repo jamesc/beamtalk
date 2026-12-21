@@ -24,6 +24,19 @@ typed Collection(Integer) subclass: Interval
   field: to :: Integer = 0
   field: step :: Integer = 1
 
+  /// Refuses to build: an Interval is an arithmetic progression, so it cannot
+  /// be built from arbitrary elements. Every inherited method that would build
+  /// one through `self species withAll:` (`collect:`, `select:`, `reject:`,
+  /// both `parallelCollect:` forms) is overridden to answer a `List`. Use
+  /// `List withAll:`, or `to:` / `to:by:` for a range, instead.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Interval withAll: #(1, 2, 3)   // => ERROR: an Interval cannot be built from arbitrary elements
+  /// ```
+  class withAll: _list :: List(Integer) -> Interval =>
+    self error: "an Interval cannot be built from arbitrary elements; use List withAll:, or to: / to:by: for a range"
+
   /// Number of elements in the interval.
   ///
   /// Returns 0 when the step direction does not move from toward to.
