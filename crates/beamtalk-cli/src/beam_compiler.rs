@@ -227,7 +227,7 @@ impl BeamCompiler {
         // -boot no_dot_erlang: skips .erlang config file
         debug!("Spawning BEAM node with beamtalk_build_worker");
         let mut child = beamtalk_package::native_type_specs::spawn_build_worker_node(&pa_args)
-            .wrap_err("Failed to start BEAM node for compilation.\nIs Erlang/OTP installed?")?;
+            .wrap_err("Failed to start BEAM node for compilation")?;
 
         self.drive_compilation_protocol(&mut child, core_files)
     }

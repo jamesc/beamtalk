@@ -1628,6 +1628,11 @@ also auto-indexed for `SystemNavigation` source-text queries.
 with the same `>>` patcher used for instance methods (see *Live Patching* and
 *Same-File Extension Methods* below), e.g. `Counter class >> limit => 100`.
 The class-side dispatch path picks up the new class method immediately (ADR 0084).
+Installing a runtime `classMethods:` fun over a selector the class's current compiled
+module already exports is accepted, with a warning in the log (naming the class, the
+selector and the module): dynamic sends (`Class sel`, `perform:`) run the fun, but the
+class's own compiled self-sends keep running the compiled method until the next reload
+(ADR 0166).
 Separately, a runtime class-method fun (a builder `classMethods:` fun) is
 removable: `X class removeSelector: #sel` takes it back (BT-4438; see
 *Removing methods* below). To add or replace a method on a running class from
@@ -7283,6 +7288,8 @@ Node current actors unwrap size
 ### Text and bytes (`Console`)
 
 Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8).
+
+**Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
 **Writing bytes.** `Console print:` and `printLine:` write *text*, so a `Binary` that is not valid UTF-8 cannot go through them. Use `Console writeBytes:` for an image, gzip data or a binary protocol: it writes the `Binary` to stdout unchanged, whatever its byte values, and returns `nil`. A `String` is a `Binary`, so `writeBytes:` writes its UTF-8 bytes; any other value raises `type_error`. There is no byte path for stderr.
 
