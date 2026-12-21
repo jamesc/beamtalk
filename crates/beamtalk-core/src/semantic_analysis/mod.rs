@@ -24,6 +24,7 @@ use trait_expansion::ProtocolDefMap;
 pub mod actor_secrets;
 pub mod actor_spawn;
 pub mod alias_expansion;
+pub mod alias_graph;
 pub mod alias_registry;
 mod analysed_module;
 mod block_analyzer;
