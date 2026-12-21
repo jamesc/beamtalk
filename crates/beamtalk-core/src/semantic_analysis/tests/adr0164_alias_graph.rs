@@ -530,6 +530,71 @@ fn a_very_deep_alias_chain_does_not_overflow_the_stack() {
     assert_eq!(order, expected);
 }
 
+/// A recursive alias over a very long chain of non-recursive aliases must
+/// not overflow the stack in the position or regularity walks: they expand
+/// the chain one alias per level, so they fail closed with `TooLarge` once
+/// the nesting passes their depth limit.
+#[test]
+fn a_recursive_alias_over_a_very_deep_chain_does_not_overflow_the_stack() {
+    const DEPTH: usize = 100_000;
+    let mut aliases: Vec<AliasInfo> = vec![alias_info("type R = A0 | Array(R)\n")];
+    aliases.extend((0..DEPTH).map(|i| {
+        let rhs = if i + 1 == DEPTH {
+            "Integer".to_string()
+        } else {
+            format!("A{}", i + 1)
+        };
+        alias_info(&format!("type A{i} = {rhs}\n"))
+    }));
+    let (_graph, reports) = check_alias_infos(&aliases);
+    assert!(
+        reports
+            .iter()
+            .flat_map(|r| &r.problems)
+            .any(|p| matches!(p, AliasProblem::TooLarge { .. })),
+        "the walk past the depth limit is rejected as too large: {reports:?}"
+    );
+}
+
+/// `A0 -> A1 -> ... -> Integer`, `len` aliases long, after `head`.
+fn chain_of(head: &str, len: usize) -> Vec<AliasInfo> {
+    let mut aliases = vec![alias_info(head)];
+    aliases.extend((0..len).map(|i| {
+        let rhs = if i + 1 == len {
+            "Integer".to_string()
+        } else {
+            format!("A{}", i + 1)
+        };
+        alias_info(&format!("type A{i} = {rhs}\n"))
+    }));
+    aliases
+}
+
+fn too_large(reports: &[crate::semantic_analysis::alias_graph::ComponentReport]) -> bool {
+    reports
+        .iter()
+        .flat_map(|r| &r.problems)
+        .any(|p| matches!(p, AliasProblem::TooLarge { .. }))
+}
+
+/// A chain just under the depth limit is still checked and accepted; one
+/// well past it is not. Pins the limit against off-by-one changes.
+#[test]
+fn a_chain_just_under_the_depth_limit_is_accepted() {
+    let (_g, reports) = check_alias_infos(&chain_of("type R = A0 | Array(R)\n", 200));
+    assert!(!too_large(&reports), "{reports:?}");
+    assert!(reports.iter().all(|r| r.problems.is_empty()), "{reports:?}");
+}
+
+/// The regularity walk's own guards: `R`'s parameter is unused, so the
+/// position walk never reads the argument `A0`, but the bare-parameter test
+/// of the regularity walk expands its whole chain.
+#[test]
+fn the_regularity_walk_fails_closed_on_a_deep_argument_chain() {
+    let (_g, reports) = check_alias_infos(&chain_of("type R(T) = Array(R(A0))\n", 100_000));
+    assert!(too_large(&reports), "{reports:?}");
+}
+
 // --- Property test: §3 accepts exactly the guarded, regular graphs ------
 
 mod generated {
