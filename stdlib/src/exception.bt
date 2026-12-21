@@ -6,7 +6,10 @@
 /// Anything outside this set falls back to classifying as plain `Error`, so
 /// `signalKind:class:selector:hint:` restricts its `kind` argument to this
 /// type to catch a typo (e.g. `#idx_out_of_bounds`) at compile time instead
-/// of silently landing in the wrong catch hierarchy at runtime.
+/// of silently landing in the wrong catch hierarchy at runtime. The error is
+/// classed by its kind (`signal`, `type_error` and `instantiation_error` keep a
+/// subclass of their own class); the `class` argument names the receiver and
+/// never picks the class an `on:do:` handler matches.
 type ExceptionKind =
   | #does_not_understand | #arity_mismatch | #immutable_value | #runtime_error
   | #index_out_of_bounds | #empty_collection | #empty_queue | #not_found | #class_not_found
