@@ -596,6 +596,7 @@ mod number_comparison_right_operand_corpus;
 mod on_do_emission;
 mod open_reach;
 mod operand_evaluation_order;
+mod ordinary_block_send_corpus;
 mod paren_arm_statements;
 mod paren_peel_guard;
 mod paren_transparency;

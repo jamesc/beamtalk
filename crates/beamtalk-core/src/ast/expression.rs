@@ -909,6 +909,19 @@ impl MessageSelector {
         super::well_known::WellKnownSelector::from_selector(self)
     }
 
+    /// BT-6640: whether semantic analysis found the receiver of this send
+    /// can never be a `Block`, making a Block-intrinsic selector
+    /// (`on:do:`, `ensure:`, `whileTrue:`, `whileFalse:`) an ordinary message
+    /// send. The one fact every state-threading classifier and the code
+    /// generator read; see [`KeywordPart::receiver_not_block`].
+    #[must_use]
+    pub fn is_ordinary_send(&self) -> bool {
+        match self {
+            Self::Keyword(parts) => parts.first().is_some_and(|p| p.receiver_not_block),
+            Self::Unary(_) | Self::Binary(_) => false,
+        }
+    }
+
     /// Whether this selector evaluates a block: the `value` family
     /// ([`WellKnownSelector::is_block_value`](super::well_known::WellKnownSelector::is_block_value))
     /// or `valueWithArguments:`. `valueWithArguments:` has no
@@ -933,6 +946,14 @@ pub struct KeywordPart {
     pub keyword: EcoString,
     /// Source location of this keyword.
     pub span: Span,
+    /// BT-6640: set on the first keyword of a send by semantic analysis, after
+    /// type checking, when the receiver's trusted static class can never be a
+    /// `Block` (`r on: k do: [...]` with `r :: Registry`). Such a send is an
+    /// ordinary message send to a user-defined method, whatever its selector:
+    /// no Block intrinsic and no state-threading construct applies. `false`
+    /// until then, and for every receiver whose type is unknown. Read it
+    /// through [`MessageSelector::is_ordinary_send`].
+    pub receiver_not_block: bool,
 }
 
 impl KeywordPart {
@@ -942,6 +963,7 @@ impl KeywordPart {
         Self {
             keyword: keyword.into(),
             span,
+            receiver_not_block: false,
         }
     }
 }

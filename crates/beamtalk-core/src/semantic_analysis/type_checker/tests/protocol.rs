@@ -164,6 +164,7 @@ fn test_behaviour_protocol_can_understand_no_warning() {
         MessageSelector::Keyword(vec![crate::ast::KeywordPart {
             keyword: "canUnderstand:".into(),
             span: span(),
+            receiver_not_block: false,
         }]),
         vec![Expression::Literal(Literal::Symbol("+".into()), span())],
     )]);

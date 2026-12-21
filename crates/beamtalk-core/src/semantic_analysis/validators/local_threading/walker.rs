@@ -1203,8 +1203,11 @@ impl<'d> Walker<'d> {
         // receiver takes the ordinary path.)
         // Not for an actor self-send of a collection message, which is
         // dispatched (`is_actor_self_send_fold`).
+        // BT-6640: an ordinary send to a receiver that can never be a Block
+        // is no construct, whatever its selector.
         let construct_send = inlined
             && !dispatched
+            && !selector.is_ordinary_send()
             && (is_section1_selector(&sel)
                 || crate::semantic_analysis::block_facts::is_result_try_do(receiver, &sel));
         // BT-4430: an `on:do:`/`ensure:` whose protected body or handler is not
@@ -1259,7 +1262,9 @@ impl<'d> Walker<'d> {
                 // parenthesized literal is the same literal (BT-3942).
                 _ if block_literal_of_other_arity(receiver, selector, arguments.len())
                     .is_some() => {}
-                Expression::Block(block) if !receiver_has_channel(&sel) => {
+                Expression::Block(block)
+                    if selector.is_ordinary_send() || !receiver_has_channel(&sel) =>
+                {
                     self.report_literal(block, &Escape::Receiver(sel.clone()));
                 }
                 Expression::Block(block) if exception_not_inlined => {

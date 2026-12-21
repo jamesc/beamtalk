@@ -497,7 +497,7 @@ fn analyze_expression(
             // (see below), not the isolated-closure treatment the generic
             // `Expression::Block` arm gives an ordinary block operand.
             let selector_name = selector.name();
-            if is_exception_selector_name(&selector_name) {
+            if !selector.is_ordinary_send() && is_exception_selector_name(&selector_name) {
                 if let Expression::Block(block) = receiver.as_ref() {
                     propagate_inline_block_writes(block, analysis, ctx);
                 } else {
@@ -525,7 +525,7 @@ fn analyze_expression(
             // context are considered captured from the method scope. This prevents
             // variables introduced within the outer block body (e.g. `newI := i + 1`
             // before an `ifTrue: [^newI]`) from being misclassified as outer captures.
-            if is_inline_propagating_selector(&selector_name)
+            if (!selector.is_ordinary_send() && is_inline_propagating_selector(&selector_name))
                 || is_result_try_do(receiver, &selector_name)
             {
                 for arg in arguments {

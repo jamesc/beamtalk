@@ -39,3 +39,19 @@ TestCase subclass: Bt6640UserBlockSelectorsTest
     b := [1 / 0]
     self assert: (b on: Error do: [:e | 7]) equals: 7
     self assert: ([1 / 0] on: Error do: [:e | 8]) equals: 8
+
+  testValueEnsure =>
+    r := Bt6640Router new
+    self assert: (r ensure: [1]) equals: 101
+
+  testValueWhileTrue =>
+    r := Bt6640Router new
+    self assert: (r whileTrue: [1]) equals: 201
+
+  testValueWhileFalse =>
+    r := Bt6640Router new
+    self assert: (r whileFalse: [1]) equals: 301
+
+  testSelfOnDoInsideDefiningActor =>
+    r := Bt6640Registry spawn
+    self assert: r viaSelf equals: 1

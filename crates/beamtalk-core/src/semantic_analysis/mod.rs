@@ -44,6 +44,7 @@ pub mod module_validator;
 pub mod name_resolver;
 mod namespace_collision;
 pub mod number_coercion;
+pub(crate) mod ordinary_block_sends;
 pub mod package_context;
 pub(crate) mod pattern_bindings;
 pub mod primitive_validator;
@@ -659,7 +660,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     // qualifiers, Phase 7) read this.
     let written_module = module;
     let FlattenedModule {
-        module: prepared_module,
+        module: mut prepared_module,
         peeled_parens,
         hierarchy,
         hierarchy_diagnostics,
@@ -684,10 +685,6 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         stdlib_mode,
     );
     let module: &Module = &prepared_module;
-
-    // Pre-codegen semantic facts, computed once here on the pre-writeback AST
-    // (a pure walk with no hierarchy/type dependency) instead of by codegen.
-    result.semantic_facts = facts::compute_semantic_facts(module);
 
     install_class_hierarchy(
         &mut result,
@@ -724,7 +721,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
     );
 
     resolve_types_and_blocks(
-        module,
+        &mut prepared_module,
         &mut result,
         known_vars,
         native_type_registry,
@@ -732,6 +729,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         current_package,
     );
 
+    let module: &Module = &prepared_module;
     run_validators(
         module,
         &mut result,
@@ -785,7 +783,7 @@ fn cross_file_class_view<'p>(
 
 /// Phases 1-3: name resolution, type checking, then block context analysis.
 fn resolve_types_and_blocks(
-    module: &Module,
+    module: &mut Module,
     result: &mut AnalysisResult,
     known_vars: &[&str],
     native_type_registry: Option<std::sync::Arc<type_checker::NativeTypeRegistry>>,
@@ -817,6 +815,18 @@ fn resolve_types_and_blocks(
         skip_module_expression_lint,
         current_package,
     );
+    // BT-6640: with types known, mark the sends of a Block-intrinsic selector
+    // whose receiver can never be a Block, *before* anything classifies them.
+    ordinary_block_sends::mark_ordinary_block_sends(
+        module,
+        &type_map,
+        &result.class_hierarchy,
+        &result.protocol_registry,
+    );
+    // Pre-codegen semantic facts, computed once here on the prepared AST
+    // instead of by codegen. After the marking above, which classification
+    // reads.
+    result.semantic_facts = facts::compute_semantic_facts(module);
     analyse_block_contexts(module, result, scope, type_map, &known_remote_spans);
 }
 

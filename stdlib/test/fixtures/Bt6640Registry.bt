@@ -31,3 +31,5 @@ Actor subclass: Bt6640Registry
   onWrite: block :: Block(Integer) -> Integer =>
     self.total := self.total + 1
     block value: 1
+
+  viaSelf -> Integer => self on: "k" do: [:n :: Integer | n]
