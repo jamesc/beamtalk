@@ -1736,25 +1736,24 @@ class_bt6609Shadowed(_ClassSelf) -> compiled.
 
 shadow_warning_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
-        {"a fun over a selector the compiled module exports: one warning, still installed",
-            fun() ->
+        {"a fun over a selector the compiled module exports: one warning, still installed", fun() ->
                 Name = 'BT6609Shadow',
                 Fun = fun(_ClassSelf) -> runtime end,
                 Warned = shadow_warnings(Name, #{bt6609Shadowed => Fun}),
                 ?assertEqual([{Name, bt6609Shadowed, ?MODULE}], Warned),
                 %% Nothing is refused: the fun is the installed class method.
                 ?assertMatch(
-                    {ok, _}, beamtalk_class_metadata:lookup_method_record(Name, class, bt6609Shadowed)
+                    {ok, _},
+                    beamtalk_class_metadata:lookup_method_record(Name, class, bt6609Shadowed)
                 ),
                 teardown([Name])
             end},
-        {"a fun under a selector the module does not export: no warning",
-            fun() ->
-                Name = 'BT6609NoShadow',
-                Warned = shadow_warnings(Name, #{bt6609Other => fun(_ClassSelf) -> ok end}),
-                ?assertEqual([], Warned),
-                teardown([Name])
-            end}
+        {"a fun under a selector the module does not export: no warning", fun() ->
+            Name = 'BT6609NoShadow',
+            Warned = shadow_warnings(Name, #{bt6609Other => fun(_ClassSelf) -> ok end}),
+            ?assertEqual([], Warned),
+            teardown([Name])
+        end}
     ]}.
 
 shadow_warnings(Name, ClassMethods) ->
