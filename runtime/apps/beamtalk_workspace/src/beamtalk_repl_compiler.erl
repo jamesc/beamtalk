@@ -471,7 +471,8 @@ declaration to later turns and to the compiler server's ambient cache with
 its parameter list, and a whitelist here once dropped it, turning
 `type Opt(T) = T | Nil` into `type Opt = T | Nil` for every later compile.
 """.
--spec type_alias_definition_result(map()) -> {ok, type_alias_definition, map(), list()}.
+-spec type_alias_definition_result(map()) ->
+    {ok, type_alias_definition, map(), [beamtalk_repl_protocol:warning()]}.
 type_alias_definition_result(AliasInfo) ->
     {ok, type_alias_definition, maps:remove(warnings, AliasInfo),
         maps:get(warnings, AliasInfo, [])}.
