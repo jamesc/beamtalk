@@ -9,13 +9,19 @@
 ### Language
 
 - **A type annotation naming an unknown class now warns** (``unknown type `Strng` (did you mean `String`?)``), in every class, typed or not. A typo used to make the annotation an unknown type that the checker accepts everywhere, so the method was silently untyped. Every position is checked: parameters, returns, state, block parameters, typed locals, `type` alias bodies, superclass and `uses:` type arguments, and the parts of a composite type. Classes from other files of the package and from dependencies resolve. The warning is in the `unresolved_class` category: `@expect unresolved_class` silences it for a class that exists only at runtime, and it is not promoted by `--warnings-as-errors` (BT-6523).
+- **`type` aliases take parameters, and the declaration is checked (ADR 0164 phase 1, BT-6536, #6803).** `type Pair(A, B) = ...` parses, and `beamtalk fmt` writes it back. A duplicate parameter, a parameter named like a class, protocol or alias, and a parameter that takes type arguments are errors; an unused parameter warns. Until phase 2 every parameter resolves to `Dynamic`, so `Option(Integer)` and a bare `Option` mean the same thing; arguments are not substituted yet.
+- **Type checker: a `Block` argument's parameters are checked contravariantly (BT-6545, #6800).** A `Block(Object, Boolean)` is accepted where a `Block(Integer, Boolean)` is expected. The reverse direction stays accepted, because several stdlib slots are declared loose on purpose.
+- **Type checker: an `on:do:` handler's parameter type follows the exception class (#6806).** `[...] on: TypeError do: [:e | e message]` infers `e :: TypeError`; a handler parameter declared with an unrelated class warns.
+- **Type checker: a send to a protocol-typed receiver infers the protocol's declared return type and checks its arguments (#6793, #6798).** The editor now agrees with `beamtalk build` for a protocol defined in the open file.
+- **A source file may declare only `type` aliases.** `build`, `check`, `test`, REPL/MCP load and `:sync` accept it (BT-6524, #6787).
+- **Class objects order by name (BT-6521, #6783).** `<`, `<=`, `>` and `>=` on classes compare `name`, so `Beamtalk allClasses sort` works.
 
 - **Recursive type aliases are checked before they are accepted (ADR 0164 phase 3).** The alias reference graph is split into its strongly connected components, in a batch build, when seeding aliases from other files and on every live redefinition. A recursive alias is still rejected, but now with the reason: a cycle not guarded by a type constructor (``type alias cycle: `Loop` → `Loop` is not guarded by a type constructor``, naming any alias along it that does not guard), a recursive reference whose arguments are not the alias's own parameters written bare (``recursive reference `Nest(List(T))`: each argument must be a parameter of `Nest`, written bare``), a recursive alias on the right of `\` or as a direct operand of `&` or `\`, or `Self` in a recursive body. One that passes these checks reports ``type alias cycle: `Tree` → `Tree`: recursive type aliases are not supported yet`` until recursive aliases are accepted (BT-6538).
 
 ### Standard Library
 
+- **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.
 - **`JsonValue` is recursive (ADR 0164).** `type JsonValue = Nil | Boolean | Integer | Float | String | List(JsonValue) | Dictionary(String, JsonValue)`: the elements of a JSON array and the values of a JSON object are `JsonValue`s instead of `Dynamic`, so a send no JSON value understands on one now warns. No new diagnostics in the stdlib, the examples, the learning guide or the ten package repositories (BT-6542).
-
 - **`Queue` is a `Collection`.** It answers `collect:`, `select:`, `reject:`, `detect:ifNone:`, `inject:into:`, `includes:` and `do:` front first, plus `asList` and `Queue withAll:`. `collect:`, `select:` and `reject:` answer a new `Queue` (BT-6407, #6670).
 - **`SelectorAudit` and `SystemNavigation` helper methods are marked `internal`,** so `:help` shows them as `[internal]`; the documented API is unchanged (BT-6408, #6669).
 - **`Integer asInteger` and `Float asFloat`** answer the receiver, so a `Number` can be normalised with either conversion (BT-6405).
@@ -31,12 +37,18 @@
 
 ### Tooling
 
+- **`ssh://` remote workspaces (ADR 0165, #6804, #6807, #6809).** `beamtalk repl ssh://[user@]host[:port]/<dir>`, `beamtalk workspace attach ssh://...` and `beamtalk-mcp --remote ssh://...` run the remote `beamtalk` over the system `ssh`; the cookie stays on the host. `--remote-command` / `BEAMTALK_REMOTE_COMMAND` name the remote program. See `docs/development/remote-access.md`.
+- **`beamtalk -C <dir>` and `beamtalk-mcp -C <dir>`** run as if started in that directory, like `git -C` (#6801).
+- **Fix: `beamtalk check` on a source directory with no `beamtalk.toml` no longer creates `build/` inside it (BT-6555, #6805).**
+- **Fix: the `load_project` summary counts only loaded files (#6792).** A failed file now reads "Reloaded 1 of 2 files (1 failed)" instead of counting as reloaded.
+- **Workspace: the first `sync` after start reloads only files edited since the build (#6788).** It used to recompile every project file.
 - **MCP `save_method` and `try_method` take an optional `side` (`instance` or `class`),** and `compile:source:` / `tryCompile:source:` sent to a metaclass (`Counter class compile: #sel source: "..."`) install a class-side method (BT-5165, #6676).
 - **Property options on every test surface (ADR 0163, BT-6453, BT-6454).** `beamtalk test` takes `--property-seed N|random`, `--property-cases N`, `--property-replay TOKEN` and `--property-timeout-cap S` (variables `BEAMTALK_PROPERTY_SEED`, `BEAMTALK_PROPERTY_CASES`). The `test` operation and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`, and `TestCase class run:replay:` replays a token from Beamtalk. `--format json` carries `property_seed` and, for a failing property, a `property` object with its `token`. A property test's deadline is extended while it makes progress, and a timeout names the case reached.
 - **Nightly property soak (BT-6456).** A scheduled CI job runs the property tests with a random seed and a large case count (`just test-properties-soak`; see `docs/development/testing-strategy.md`).
 
 ### Runtime
 
+- **Fix: renaming a class carries its subclasses and its `uses:` list (#6808), and hierarchy walks and class-object reads follow a rename of an ancestor (#6802, #6786, #6782).** Before, `B classSubclasses` answered `[]` after `A renameTo: #B`, and a subclass instance stopped understanding inherited messages.
 - **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.
 - **Fix: removing a class no longer races a restart or a crash.** `removeFromSystem` tolerates a class that dies between unwatch and stop (BT-6420, #6684); a lazy class recovery no longer revives a class removed while it restarted (BT-6427, #6688, #6689); `update_class/2` recovers a crashed class instead of exiting (BT-6419, #6683).
 - **Fix: a direct FFI call reports the caller's source line in a stack trace (BT-6410, #6672).** An error raised under an inline Erlang call that package builds compile to the direct form (or its run-time guard fallback) left the method's frame without a line; the frame now carries the line of the send.
