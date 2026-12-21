@@ -32,7 +32,7 @@ use crate::Location;
 use beamtalk_core::ast::{
     ClassDefinition, Expression, Identifier, MethodDefinition, Module, ParameterDefinition,
     Pattern, ProtocolDefinition, ProtocolMethodSignature, StateDeclaration, TypeAliasDefinition,
-    TypeAnnotation,
+    TypeAnnotation, TypeParamDecl,
 };
 use beamtalk_core::ast_walker::{
     WalkNode, for_each_root_expr, walk_expression_and_patterns, walk_sends,
@@ -289,6 +289,50 @@ fn collect_alias_definition_refs(
         results.push(Location::new(file_path.clone(), alias.name.span));
     }
     collect_type_annotation_refs(&alias.annotation, name, file_path, results);
+}
+
+/// The type alias declaration and its own type parameter under the cursor at
+/// `offset`: on the parameter in the declaration's parameter list, or on a
+/// use of it in the right-hand side (ADR 0164 §1: a parameter is in scope
+/// only on its alias's right-hand side). `None` anywhere else, so a name
+/// that is not one of the enclosing alias's parameters takes the ordinary
+/// class/alias path.
+pub(crate) fn alias_param_at(
+    module: &Module,
+    offset: u32,
+) -> Option<(&TypeAliasDefinition, &TypeParamDecl)> {
+    let covers = |span: Span| offset >= span.start() && offset < span.end();
+    module.type_aliases.iter().find_map(|alias| {
+        alias.params.iter().find_map(|param| {
+            if covers(param.name.span) {
+                return Some((alias, param));
+            }
+            let mut uses = Vec::new();
+            collect_type_annotation_refs(
+                &alias.annotation,
+                &param.name.name,
+                &Utf8PathBuf::new(),
+                &mut uses,
+            );
+            uses.iter()
+                .any(|l| covers(l.span))
+                .then_some((alias, param))
+        })
+    })
+}
+
+/// Every reference to the type parameter `param` of `alias`: its
+/// declaration in the parameter list, then each use in the right-hand side
+/// (ADR 0164 §8). A parameter is visible nowhere else, so these are all of
+/// them.
+pub(crate) fn alias_param_references(
+    alias: &TypeAliasDefinition,
+    param: &TypeParamDecl,
+    file_path: &Utf8PathBuf,
+) -> Vec<Location> {
+    let mut results = vec![Location::new(file_path.clone(), param.name.span)];
+    collect_type_annotation_refs(&alias.annotation, &param.name.name, file_path, &mut results);
+    results
 }
 
 /// Emit references to `name` inside a `state:` or `class:` declaration's type

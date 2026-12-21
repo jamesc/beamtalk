@@ -414,7 +414,9 @@ compiler_success_test_() ->
         {"build_class_module_index returns map", fun build_class_module_index_ok/0},
         {"compile_expression protocol definition succeeds", fun compile_expression_protocol_ok/0},
         {"compile_for_codegen protocol rejected", fun compile_for_codegen_protocol_rejected/0},
-        {"compile_expression_trace with known vars succeeds", fun compile_trace_known_vars_ok/0}
+        {"compile_expression_trace with known vars succeeds", fun compile_trace_known_vars_ok/0},
+        {"compile_expression_via_port keeps a type alias's params",
+            fun compile_via_port_type_alias_keeps_params/0}
     ]}.
 
 compile_expression_standard_ok() ->
@@ -597,3 +599,32 @@ compile_trace_known_vars_ok() ->
         "x + 1", trace_kv_mod, #{x => 10, '__skip__' => true}
     ),
     ?assertMatch({ok, _Binary, _ResultExpr, _Warnings}, Result).
+
+%% ADR 0164: the port's whole alias map reaches the REPL, parameters
+%% included. A key whitelist here once dropped `params`, so a parametric
+%% alias was replayed to later turns without its parameter list.
+compile_via_port_type_alias_keeps_params() ->
+    Result = beamtalk_repl_compiler:compile_expression_via_port(
+        "type Opt(T) = T | Nil", type_alias_params_mod, #{}
+    ),
+    ?assertMatch({ok, type_alias_definition, _, _}, Result),
+    {ok, type_alias_definition, Info, _Warnings} = Result,
+    ?assertEqual(<<"Opt">>, maps:get(alias_name, Info)),
+    ?assertEqual([<<"T">>], maps:get(params, Info)),
+    ?assertEqual(<<"T | Nil">>, maps:get(expansion, Info)).
+
+%% Only `warnings` is split out of the port's alias map; any other key the
+%% port sends, today's or a later one, is kept.
+type_alias_definition_result_keeps_every_key_but_warnings_test() ->
+    Info = #{
+        alias_name => <<"Opt">>,
+        params => [<<"T">>],
+        expansion => <<"T | Nil">>,
+        doc_comment => undefined,
+        some_later_key => 1,
+        warnings => [w]
+    },
+    ?assertEqual(
+        {ok, type_alias_definition, maps:remove(warnings, Info), [w]},
+        beamtalk_repl_compiler:type_alias_definition_result(Info)
+    ).

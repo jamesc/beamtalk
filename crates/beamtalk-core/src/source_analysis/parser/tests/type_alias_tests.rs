@@ -382,6 +382,65 @@ fn bounded_alias_parameter_is_reported() {
 }
 
 #[test]
+fn empty_alias_parameter_list_is_reported() {
+    // Decided 2026-12-21: `()` adds nothing a bare alias does not say.
+    let source = "type Foo() = Integer";
+    let diagnostics = parse_err(source);
+    let empty: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.message == "empty type parameter list; write `type Foo = …`")
+        .collect();
+    assert_eq!(empty.len(), 1, "{diagnostics:?}");
+    let span = empty[0].span;
+    assert_eq!(&source[span.start() as usize..span.end() as usize], "()");
+}
+
+#[test]
+fn empty_alias_parameter_list_still_parses_the_declaration() {
+    let (module, _) = parse(lex_with_eof("type Foo() = Integer | Nil"));
+    assert_eq!(module.type_aliases.len(), 1);
+    assert_eq!(module.type_aliases[0].name.name, "Foo");
+    assert!(module.type_aliases[0].params.is_empty());
+}
+
+#[test]
+fn lowercase_alias_parameter_is_reported() {
+    // Decided 2026-12-21: parameters are spelled like a class's.
+    let source = "type Box(t) = List(t)";
+    let diagnostics = parse_err(source);
+    let lowercase: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.message == "type parameter `t` of `Box` must start with an uppercase letter")
+        .collect();
+    assert_eq!(lowercase.len(), 1, "{diagnostics:?}");
+    let span = lowercase[0].span;
+    assert_eq!(&source[span.start() as usize..span.end() as usize], "t");
+}
+
+#[test]
+fn each_lowercase_alias_parameter_is_reported() {
+    let diagnostics = parse_err("type Pair(k, V, v2) = Dictionary(k, V)");
+    let names: Vec<&str> = diagnostics
+        .iter()
+        .filter(|d| d.message.contains("must start with an uppercase letter"))
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "type parameter `k` of `Pair` must start with an uppercase letter",
+            "type parameter `v2` of `Pair` must start with an uppercase letter",
+        ]
+    );
+}
+
+#[test]
+fn uppercase_alias_parameters_are_accepted() {
+    let module = parse_ok("type Table(K, Value) = Dictionary(K, Value)");
+    assert_eq!(param_names(&module.type_aliases[0]), vec!["K", "Value"]);
+}
+
+#[test]
 fn single_letter_parametric_alias_name_is_still_reserved() {
     let diagnostics = parse_err("type O(T) = T | Nil");
     assert!(

@@ -123,7 +123,8 @@ type Tree(T) = T | List(Tree(T))
 ```
 
 * Parameters follow the class rule (ADR 0068): uppercase identifiers, conventionally one letter, separated by
-  commas, no bounds. A parameter is in scope only on its alias's right-hand side.
+  commas, no bounds. A parameter is in scope only on its alias's right-hand side. A lowercase parameter and an
+  empty list (`type Foo() = …`) are errors (decided questions 11 and 12).
 * `type` stays a contextual keyword. The lookahead becomes `type` + uppercase identifier + (`=` or `(`).
 * A recursive alias needs no marker. Recursion is a property of the reference graph, which the checker computes.
 * Uses look like generic class uses: `x :: Option(Integer)`, `-> Tree(String)`, `List(Option(Symbol))`.
@@ -729,8 +730,12 @@ recommendation. They are kept here with their answers.
 10. **Argument-count warning for generic classes.** *Decided:* yes, as its own small issue with the alias wording,
     gated by measuring how many new warnings it adds. As for aliases, it applies only when one or more arguments
     are given: a bare generic with no arguments (`Result`, `Tree`) stays silent.
+11. **An empty parameter list** (`type Foo() = …`). *Decided (2026-12-21):* a parse error, "empty type parameter
+    list; write `type Foo = …`". The same question for classes is a separate issue.
+12. **Lowercase parameter names** (`type Box(t) = …`). *Decided (2026-12-21):* an error, "type parameter `t` of
+    `Box` must start with an uppercase letter".
 
-**Open questions:** none. All ten were decided on 2026-12-20.
+**Open questions:** none. The first ten were decided on 2026-12-20, and 11 and 12 on 2026-12-21.
 
 ## Implementation Tracking
 

@@ -5,7 +5,16 @@
 /// JSON objects become Dictionary, arrays become List, strings become
 /// String, numbers become Integer or Float, booleans stay true/false,
 /// and null becomes nil — see `Json`'s class comment for the full mapping.
-type JsonValue = Nil | Boolean | Integer | Float | String | List | Dictionary
+/// The alias is recursive (ADR 0164): an array's elements and an object's
+/// values are themselves `JsonValue`s.
+type JsonValue =
+  | Nil
+  | Boolean
+  | Integer
+  | Float
+  | String
+  | List(JsonValue)
+  | Dictionary(String, JsonValue)
 /// Json — JSON encoding and decoding.
 ///
 /// Provides class methods for parsing JSON strings into Beamtalk values
