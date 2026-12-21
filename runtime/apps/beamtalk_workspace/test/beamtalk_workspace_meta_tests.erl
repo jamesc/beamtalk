@@ -140,7 +140,9 @@ project_root_adopts_loaded_project_when_current_root_is_not_a_project_test() ->
         ?assertEqual(list_to_binary(Project), Root),
         %% A root that is a project is not replaced by a second load.
         Other = filename:absname(beamtalk_test_fs:tmp_dir("bt6625_other")),
-        ok = file:write_file(filename:join(Other, "beamtalk.toml"), <<"[package]\nname = \"o\"\n">>),
+        ok = file:write_file(
+            filename:join(Other, "beamtalk.toml"), <<"[package]\nname = \"o\"\n">>
+        ),
         ok = beamtalk_workspace_meta:set_project_root_if_not_project(list_to_binary(Other)),
         {ok, #{project_path := Root2}} = beamtalk_workspace_meta:get_metadata(),
         ?assertEqual(list_to_binary(Project), Root2),

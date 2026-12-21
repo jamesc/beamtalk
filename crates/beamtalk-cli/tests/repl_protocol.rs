@@ -2501,9 +2501,9 @@ fn e2e_help_finds_project_alias_after_load_project_on_projectless_node() {
     let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
     let before = client
         .eval("Beamtalk help: LoadedPair")
-        .expect(":help before load");
+        .expect_err(":help before load must not find the alias");
     assert!(
-        !before.contains("type LoadedPair"),
+        before.contains("not found"),
         "no project is loaded yet: {before}"
     );
     let response = client
