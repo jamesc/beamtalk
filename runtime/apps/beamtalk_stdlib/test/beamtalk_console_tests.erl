@@ -176,6 +176,140 @@ read_line_exit_from_io_server_returns_nil_test() ->
         ?assertEqual(nil, beamtalk_console:readLine())
     end).
 
+%%% ============================================================================
+%%% readAll/0 — chunked read to end of input (BT-6630)
+%%% ============================================================================
+
+%% A mock io server whose reads answer Replies in order, then `eof` for ever.
+%% Each read request is reported to the test process as `{mock_read, Req}`,
+%% each option change as `{mock_setopts, Opts}`. `getopts` reports a list-mode
+%% device, as `standard_io` is in a Beamtalk process.
+mock_gl_seq(Owner, Replies) ->
+    receive
+        {io_request, From, ReplyAs, Req} ->
+            {Reply, Rest} =
+                case Req of
+                    getopts ->
+                        {[{binary, false}, {encoding, unicode}], Replies};
+                    {setopts, Opts} ->
+                        Owner ! {mock_setopts, Opts},
+                        {ok, Replies};
+                    _ ->
+                        Owner ! {mock_read, Req},
+                        case Replies of
+                            [R | Rs] -> {R, Rs};
+                            [] -> {eof, []}
+                        end
+                end,
+            From ! {io_reply, ReplyAs, Reply},
+            mock_gl_seq(Owner, Rest)
+    end.
+
+with_mock_gl_seq(Replies, Fun) ->
+    OldGL = group_leader(),
+    Self = self(),
+    %% Requests reported by an earlier test in this process are not this test's.
+    _ = drain_reads(),
+    _ = drain_setopts(),
+    MockGL = spawn(fun() -> mock_gl_seq(Self, Replies) end),
+    group_leader(MockGL, self()),
+    try
+        Fun()
+    after
+        group_leader(OldGL, self()),
+        exit(MockGL, kill)
+    end.
+
+drain_reads() ->
+    receive
+        {mock_read, Req} -> [Req | drain_reads()]
+    after 0 -> []
+    end.
+
+drain_setopts() ->
+    receive
+        {mock_setopts, Opts} -> [Opts | drain_setopts()]
+    after 0 -> []
+    end.
+
+read_all_reads_in_binary_mode_and_restores_list_mode_test() ->
+    with_mock_gl_seq([<<"abc">>], fun() ->
+        ?assertEqual(str(<<"abc">>), beamtalk_console:readAll()),
+        ?assertEqual([[{binary, true}], [{binary, false}]], drain_setopts())
+    end).
+
+read_all_restores_list_mode_after_a_raise_test() ->
+    with_mock_gl_seq([<<"partial">>, {error, enotsup}], fun() ->
+        ?assertBtError(io_error, beamtalk_console:readAll()),
+        ?assertEqual([[{binary, true}], [{binary, false}]], drain_setopts())
+    end).
+
+read_all_at_eof_answers_empty_string_test() ->
+    with_mock_gl_seq([], fun() ->
+        ?assertEqual(str(<<>>), beamtalk_console:readAll())
+    end).
+
+read_all_joins_chunks_in_order_keeping_newlines_test() ->
+    %% Binary and codepoint-list chunks (both io-server reply shapes) are joined
+    %% in order; line endings are kept and a multibyte character survives.
+    with_mock_gl_seq([<<"one\ntwo">>, "\nthr", <<"ee café\r\n"/utf8>>], fun() ->
+        ?assertEqual(str(<<"one\ntwo\nthree café\r\n"/utf8>>), beamtalk_console:readAll())
+    end).
+
+read_all_answers_string_class_test() ->
+    with_mock_gl_seq([<<"x">>], fun() ->
+        ?assertEqual('String', beamtalk_primitive:class_of(beamtalk_console:readAll()))
+    end).
+
+read_all_reads_megabyte_chunks_through_get_chars_test() ->
+    %% Large chunks through the standard io server (get_chars), with no prompt:
+    %% not a per-line request, and never an fd takeover.
+    with_mock_gl_seq([<<"a">>, <<"b">>], fun() ->
+        ?assertEqual(str(<<"ab">>), beamtalk_console:readAll()),
+        Reads = drain_reads(),
+        ?assertEqual(3, length(Reads)),
+        lists:foreach(
+            fun(Req) -> ?assertMatch({get_chars, unicode, _Prompt, 1048576}, Req) end,
+            Reads
+        )
+    end).
+
+read_all_after_read_line_answers_the_rest_test() ->
+    with_mock_gl_seq([<<"first\n">>, <<"second\nthird\n">>], fun() ->
+        ?assertEqual(str(<<"first">>), beamtalk_console:readLine()),
+        ?assertEqual(str(<<"second\nthird\n">>), beamtalk_console:readAll())
+    end).
+
+read_all_closed_stdin_answers_empty_string_test() ->
+    lists:foreach(
+        fun(Reason) ->
+            with_mock_gl_seq([{error, Reason}], fun() ->
+                ?assertEqual(str(<<>>), beamtalk_console:readAll())
+            end)
+        end,
+        [terminated, ebadf, epipe]
+    ).
+
+read_all_closed_mid_read_answers_what_was_read_test() ->
+    with_mock_gl_seq([<<"partial">>, {error, terminated}], fun() ->
+        ?assertEqual(str(<<"partial">>), beamtalk_console:readAll())
+    end).
+
+read_all_genuine_error_raises_io_error_test() ->
+    with_mock_gl_seq([<<"partial">>, {error, enotsup}], fun() ->
+        ?assertBtError(io_error, beamtalk_console:readAll())
+    end).
+
+read_all_invalid_utf8_raises_io_error_test() ->
+    with_mock_gl_seq([<<255, 254>>], fun() ->
+        ?assertBtError(io_error, beamtalk_console:readAll())
+    end).
+
+read_all_exit_from_io_server_answers_empty_string_test() ->
+    with_dying_gl(fun() ->
+        ?assertEqual(str(<<>>), beamtalk_console:readAll())
+    end).
+
 drain_mock_requests() ->
     receive
         {mock_gl, Req} -> [Req | drain_mock_requests()]

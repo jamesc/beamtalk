@@ -21,7 +21,8 @@
 /// Interactive console I/O is a `beamtalk run` / packaged-script story. Under a
 /// detached/persistent workspace, `Console` writes reach the *node's* stdout
 /// (not the connected client) and `Console readLine` reads the server's stdin
-/// (typically closed) and returns `nil`. Inside the REPL, prefer `Transcript`.
+/// (typically closed) and returns `nil` (`readAll` returns `""`). Inside the
+/// REPL, prefer `Transcript`.
 ///
 /// ## Text and bytes
 ///
@@ -32,11 +33,12 @@
 /// ## Closed streams
 ///
 /// A *closed, absent, or broken* device is benign: writes drop silently
-/// (returning `nil`) and `readLine` returns `nil`, so a detached node's stdio
-/// never crashes a program. This includes a **broken downstream pipe** — e.g.
-/// `beamtalk run Greeter main: | head -1`, where the reader exits early — so the
-/// program exits 0 (the conventional Unix behaviour) rather than erroring. A
-/// *genuine* data error (e.g. malformed output) is surfaced as an `io_error`.
+/// (returning `nil`), `readLine` returns `nil` and `readAll` returns `""`, so a
+/// detached node's stdio never crashes a program. This includes a **broken
+/// downstream pipe** — e.g. `beamtalk run Greeter main: | head -1`, where the
+/// reader exits early — so the program exits 0 (the conventional Unix
+/// behaviour) rather than erroring. A *genuine* data error (e.g. malformed
+/// output) is surfaced as an `io_error`.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -145,3 +147,20 @@ sealed typed Object subclass: Console native: beamtalk_console
   /// // => _
   /// ```
   class readLine: prompt :: String -> String | Nil => self delegate
+
+  /// Read everything left on stdin as one `String`.
+  ///
+  /// Use it for a program that consumes piped input as a whole (a filter, a
+  /// parser) instead of joining `readLine` results: it reads in large chunks
+  /// and is several times faster. Line endings are kept. Returns `""` when
+  /// stdin is already at end of input or closed (e.g. under the REPL). It can
+  /// follow `readLine`, and answers what that left. Raises a `#beamtalk_error`
+  /// on a genuine mid-stream read failure.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// // Under `beamtalk run`; returns "" when stdin is closed.
+  /// Console readAll
+  /// // => _
+  /// ```
+  class readAll -> String => self delegate
