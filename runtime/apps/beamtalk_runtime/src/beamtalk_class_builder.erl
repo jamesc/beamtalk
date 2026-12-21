@@ -96,12 +96,25 @@ On success: registers the class with the runtime and returns `{ok, ClassPid}`.
 Hot reload: if the class already exists, updates it and returns `{ok, ClassPid}`.
 On failure: returns `{error, #beamtalk_error{}}` without stopping any process.
 
+A superclass named by a class that is being renamed in place is waited for, and the class is
+then defined under the renamed superclass (BT-6558, `superclass_after_rename/2`).
+
 ADR 0038 Phase 1: Backing for `@intrinsic classBuilderRegister`.
 """.
 -spec register(map()) -> {ok, pid()} | {error, #beamtalk_error{}}.
 register(BuilderState) when is_map(BuilderState) ->
+    %% One budget for the whole registration: the time a wait for a rename of the
+    %% superclass takes comes off the registration's queue deadline (`register_locked/5`).
+    StartedAt = erlang:monotonic_time(millisecond),
+    SuperclassRef0 = maps:get(superclassRef, BuilderState, nil),
+    case superclass_after_rename(SuperclassRef0, no_deadline) of
+        {ok, SuperclassRef} -> register_under(BuilderState, SuperclassRef, StartedAt);
+        {error, _} = Refused -> Refused
+    end.
+
+-spec register_under(map(), term(), integer()) -> {ok, pid()} | {error, #beamtalk_error{}}.
+register_under(BuilderState, SuperclassRef, StartedAt) ->
     ClassName = maps:get(className, BuilderState, nil),
-    SuperclassRef = maps:get(superclassRef, BuilderState, nil),
     FieldSpecs = maps:get(fieldSpecs, BuilderState, #{}),
     MethodSpecs = maps:get(methodSpecs, BuilderState, #{}),
     Modifiers = maps:get(modifiers, BuilderState, []),
@@ -130,7 +143,9 @@ register(BuilderState) when is_map(BuilderState) ->
                     ClassInfo = build_class_info(
                         ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, BuilderState
                     ),
-                    case register_locked(ClassName, ClassInfo, SuperclassPid, BuilderPid) of
+                    case
+                        register_locked(ClassName, ClassInfo, SuperclassPid, BuilderPid, StartedAt)
+                    of
                         {ok, ClassPid} ->
                             maybe_stop_builder(BuilderPid),
                             {ok, ClassPid};
@@ -147,6 +162,49 @@ register(BuilderState) when is_map(BuilderState) ->
 %%% Internal functions
 %%% ============================================================================
 
+%% BT-6558: a superclass named by a rename that is in flight (`mark_renaming/2`) is waited for
+%% (`beamtalk_class_registry:await_rename/1`, bounded as a reader's wait is) and then resolved
+%% by its current name (`current_name/1`, which follows the rename record), so the define
+%% answers as if it ran after the rename: the subclass names the renamed class. Without the
+%% wait, a subclass row that landed after the rename's second re-point pass kept the old name,
+%% and an unrelated class defined later under that name silently became its superclass.
+%% A rename that failed leaves the old name held, so the old name is kept; a name renamed
+%% again meanwhile is followed, and a rename of the new name is waited for in turn, all within
+%% the one rename wait (`rename_wait_deadline/0`, one second) taken at the first.
+%% A superclass given as a pid or a class object needs no wait: its name is asked of the
+%% class process (`resolve_superclass_name/1`), which answers after its rename handler.
+%% Past the deadline the define is refused, and nothing changed.
+-spec superclass_after_rename(term(), integer() | no_deadline) ->
+    {ok, term()} | {error, #beamtalk_error{}}.
+superclass_after_rename(Name, Deadline0) when is_atom(Name), Name =/= nil ->
+    case beamtalk_class_registry:rename_in_flight(Name) of
+        false ->
+            {ok, Name};
+        true ->
+            Deadline =
+                case Deadline0 of
+                    no_deadline -> beamtalk_class_registry:rename_wait_deadline();
+                    _ -> Deadline0
+                end,
+            case beamtalk_class_registry:await_rename(Name, Deadline) of
+                ok ->
+                    case beamtalk_class_registry:current_name(Name) of
+                        {ok, Name} -> {ok, Name};
+                        {ok, Current} -> superclass_after_rename(Current, Deadline);
+                        not_found -> {ok, Name}
+                    end;
+                {error, timeout} ->
+                    Error1 = beamtalk_error:new(class_unavailable, Name, 'superclass:'),
+                    {error,
+                        beamtalk_error:with_hint(
+                            Error1,
+                            <<"a rename of the superclass did not finish in time; nothing changed, try again">>
+                        )}
+            end
+    end;
+superclass_after_rename(Ref, _Deadline) ->
+    {ok, Ref}.
+
 %% A class built by a Beamtalk `ClassBuilder` (`register` sends the builder's
 %% own pid as `builderPid`) is registered as an edit of the workspace's single
 %% writer: a `renameTo:` that holds the name as its new name, or an edit of the
@@ -156,15 +214,21 @@ register(BuilderState) when is_map(BuilderState) ->
 %% so it waits in the executor's queue only up to a deadline below that: the
 %% refusal is the workspace's busy error ("nothing changed, try again") rather
 %% than a wait behind an edit, and a registration queued behind a rename never
-%% lands on the class the rename just installed (ADR 0157 A2, BT-5956).
+%% lands on the class the rename just installed (ADR 0157 A2, BT-5956). The
+%% deadline counts from `StartedAt`, the start of `register/1`, so a wait for a
+%% rename of the superclass (BT-6558) is part of it, not added to it.
 %%
 %% A compiled module's `on_load` registration (no `builderPid`) is not queued,
 %% by design (BT-5850), for two reasons. Loaded by the workspace loader, it runs
 %% in its own process while the loader's edit is running, so queuing it here
 %% would deadlock. Loaded any other way (boot, the code path), it is not a
 %% workspace edit, and a wait taken from an arbitrary loading process risks
-%% deadlock against an edit that is itself waiting on that load. So it registers
-%% at once and is not checked against the superclass either.
+%% deadlock against an edit that is itself waiting on that load. So it is not
+%% queued and is not checked against the superclass either. It does take one
+%% bounded wait, in `register/1`: for an in-place rename of its superclass that is
+%% in flight (BT-6558, at most one second). That wait cannot deadlock, because the
+%% rename's handler (`beamtalk_object_class` `rename_class`) runs in the class
+%% process, takes no workspace edit and waits on no code load.
 %% With no workspace running there is no queue and the registration just runs.
 %%
 %% The superclass is checked too (BT-5850): `renameTo:` and
@@ -181,19 +245,21 @@ register(BuilderState) when is_map(BuilderState) ->
 %% and it is refused as busy ("nothing changed, try again") if the queue does not
 %% reach it within its deadline. Registrations of two subclasses of one
 %% superclass queue behind each other and do not refuse each other (BT-5858).
--spec register_locked(atom(), map(), pid() | undefined, pid() | undefined) ->
+-spec register_locked(atom(), map(), pid() | undefined, pid() | undefined, integer()) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
-register_locked(ClassName, ClassInfo, _SuperclassPid, undefined) ->
+register_locked(ClassName, ClassInfo, _SuperclassPid, undefined, _StartedAt) ->
     do_register(ClassName, ClassInfo);
-register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid) ->
+register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid, StartedAt) ->
     try
         beamtalk_workspace_callback:with_free_class_edit_lock(
-            [ClassName], fun() ->
+            [ClassName],
+            fun() ->
                 case superclass_moved(ClassInfo, SuperclassPid) of
                     {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
                     false -> do_register(ClassName, ClassInfo)
                 end
-            end
+            end,
+            StartedAt
         )
     catch
         %% Every refusal of the registration edit is answered, like every other

@@ -76,6 +76,8 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     mark_renaming/2,
     clear_renaming/2,
     await_rename/1,
+    await_rename/2,
+    rename_wait_deadline/0,
     rename_in_flight/1,
     record_rename/2,
     record_rename/3,
@@ -414,10 +416,23 @@ rename, not inside it. The starter waits outside the class supervisor, never in 
 """.
 -spec await_rename(class_name()) -> ok | {error, timeout}.
 await_rename(ClassName) ->
-    Deadline = erlang:monotonic_time(millisecond) + ?RENAME_WAIT_MS,
+    await_rename(ClassName, rename_wait_deadline()).
+
+-doc """
+`await_rename/1` bounded by the monotonic `Deadline` (ms) instead of a fresh rename wait: a
+caller that waits for several renames in turn (a ClassBuilder define following its
+superclass through renames, BT-6558) takes one `rename_wait_deadline/0` for all of them.
+""".
+-spec await_rename(class_name(), integer()) -> ok | {error, timeout}.
+await_rename(ClassName, Deadline) ->
     beamtalk_class_removal:await_mark(
         {rename, ClassName}, fun() -> renamer(ClassName) end, Deadline
     ).
+
+-doc "The monotonic deadline (ms) of a rename wait that starts now (one second).".
+-spec rename_wait_deadline() -> integer().
+rename_wait_deadline() ->
+    erlang:monotonic_time(millisecond) + ?RENAME_WAIT_MS.
 
 %% BT-6467: a kill is not a removal. A restart killed during its `init/1` leaves the
 %% class's row (`beamtalk_object_class:restart/2` keeps it), so the class still
