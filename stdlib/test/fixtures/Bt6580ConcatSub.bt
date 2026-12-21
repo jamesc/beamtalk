@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6580: `super ++ other ++ "!"` is a super send followed by a String `++`;
+// the `++` chain must not absorb the super send.
+
+Bt6580ConcatBase subclass: Bt6580ConcatSub
+
+  shout: other => super ++ other ++ "!"

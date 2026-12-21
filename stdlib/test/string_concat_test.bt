@@ -1,0 +1,191 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6580: String `++` builds one binary (so the BEAM can append to the
+// accumulator in place) instead of `iolist_to_binary`, and a left-nested
+// chain `a ++ b ++ c` builds one binary of all its parts. These tests pin
+// that the results and the errors are what they were before.
+//
+// `cat:with:` and `cat:with:with:` hide the operands' classes from the
+// compiler, so they exercise the run-time `is_list` dispatch; the literal
+// forms exercise the statically proven String arm.
+
+TestCase subclass: StringConcatTest
+
+  cat: a with: b => a ++ b
+
+  cat: a with: b with: c => a ++ b ++ c
+
+  litCat: b => "x" ++ b
+
+  litCat: b with: c => "x" ++ b ++ c
+
+  untyped: x => x
+
+  boom => self error: "third operand ran"
+
+  errorOf: block =>
+    block on: Error do: [:e | e class printString ++ " " ++ e message]
+
+  eAcute => String fromCodePoint: 233
+
+  // =========================================================================
+  // Results
+  // =========================================================================
+  testTwoStrings =>
+    self assert: (self cat: "foo" with: "bar") equals: "foobar"
+    self assert: (self cat: "foo" with: "bar") class equals: String
+
+  testEmptyStrings =>
+    self assert: (self cat: "" with: "") equals: ""
+    self assert: (self cat: "" with: "") class equals: String
+    self assert: (self cat: "" with: "a") equals: "a"
+    self assert: (self cat: "a" with: "") equals: "a"
+    self assert: (self cat: "" with: "" with: "") equals: ""
+
+  testNonAsciiText =>
+    jp := String fromCodePoints: #(26085, 26412)
+    self
+      assert: (self cat: self eAcute with: "t")
+      equals: (String fromCodePoints: #(233, 116))
+    self
+      assert: (self cat: jp with: self eAcute) size
+      equals: 3
+    self
+      assert: (self cat: "a" with: jp with: self eAcute)
+      equals: (String fromCodePoints: #(97, 26085, 26412, 233))
+    self
+      assert: (self litCat: jp with: "")
+      equals: (String fromCodePoints: #(120, 26085, 26412))
+
+  testChainOfStrings =>
+    self assert: (self cat: "a" with: "b" with: "c") equals: "abc"
+    self assert: (self litCat: "b" with: "c") equals: "xbc"
+    self assert: (self litCat: "b") equals: "xb"
+
+  testLiteralChain =>
+    b := "b"
+    self assert: "a" ++ b ++ "c" ++ b equals: "abcb"
+
+  testChainWithASendInEveryPosition =>
+    n := 42
+    self assert: n printString ++ "-" ++ n printString equals: "42-42"
+
+  testSuperSendHeadsAChain =>
+    // `super ++ x ++ "!"` sends `++` to super, then appends to its result.
+    self assert: (Bt6580ConcatSub new shout: "x") equals: "base:x!"
+
+  testListsStillAppend =>
+    self assert: (self cat: #(1, 2) with: #(3)) equals: #(1, 2, 3)
+    self assert: (self cat: #(1) with: #() with: #(3)) equals: #(1, 3)
+    self assert: (self cat: #() with: #()) equals: #()
+
+  testPerformUsesTheStringPrimitive =>
+    self assert: ("ab" perform: #++ withArguments: #("cd")) equals: "abcd"
+    self assert: ("" perform: #++ withArguments: #("")) equals: ""
+
+  testAccumulateInALoop =>
+    text := ""
+    1000 timesRepeat: [text := text ++ "0123456789"]
+    self assert: text size equals: 10000
+    self assert: (text endsWith: "89") equals: true
+    self assert: (text first) equals: "0"
+
+  testAccumulateAChainInALoop =>
+    text := ""
+    line := self eAcute
+    i := 0
+    [i < 1000] whileTrue: [
+      text := text ++ line ++ "\n"
+      i := i + 1
+    ]
+    self assert: text size equals: 2000
+    self assert: (text split: "\n") size equals: 1001
+    self assert: (text endsWith: "\n") equals: true
+
+  testEarlierResultIsUnchangedByALaterAppend =>
+    // The BEAM appends in place only into space no other value can see.
+    base := "ab"
+    one := base ++ "c"
+    two := base ++ "d"
+    three := one ++ "e"
+    four := one ++ "f"
+    self assert: base equals: "ab"
+    self assert: one equals: "abc"
+    self assert: two equals: "abd"
+    self assert: three equals: "abce"
+    self assert: four equals: "abcf"
+
+  // =========================================================================
+  // Errors (the same class and message as before)
+  // =========================================================================
+  testNonStringArgumentRaisesTypeError =>
+    self should: [self cat: "a" with: 3] raise: #type_error
+    self
+      assert: (self errorOf: [self cat: "a" with: 3])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+    self
+      assert: (self errorOf: [self litCat: 3])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+    self
+      assert: (self errorOf: [self cat: "a" with: #(1)])
+      equals: "TypeError Argument 1 of '++' on String expects String, got List"
+
+  testBinaryArgumentRaisesTypeError =>
+    bin := Binary fromIolist: #("b")
+    self
+      assert: (self errorOf: [self cat: "a" with: bin])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Binary"
+    self
+      assert: (self errorOf: [self litCat: bin])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Binary"
+
+  testNonStringReceiverRaisesTypeError =>
+    bin := Binary fromIolist: #("b")
+    self
+      assert: (self errorOf: [self cat: 3 with: "a"])
+      equals: "TypeError Type error in 'string_to_binary' on String"
+    self
+      assert: (self errorOf: [self cat: nil with: "a"])
+      equals: "TypeError Type error in 'string_to_binary' on String"
+    self
+      assert: (self errorOf: [self cat: bin with: "a"])
+      equals: "TypeError Type error in 'string_to_binary' on String"
+
+  testListReceiverWithStringArgumentRaisesTypeError =>
+    self
+      assert: (self errorOf: [self cat: #(1) with: "a"])
+      equals: "TypeError Argument 1 of '++' on List expects List, got String"
+    self
+      assert: (self errorOf: [self cat: #(1) with: #(2) with: "b"])
+      equals: "TypeError Argument 1 of '++' on List expects List, got String"
+
+  testChainErrorsAtTheFirstBadOperand =>
+    self
+      assert: (self errorOf: [self cat: "a" with: 3 with: "b"])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+    self
+      assert: (self errorOf: [self cat: "a" with: "b" with: 3])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+    self
+      assert: (self errorOf: [self cat: 3 with: "a" with: "b"])
+      equals: "TypeError Type error in 'string_to_binary' on String"
+    self
+      assert: (self errorOf: [self litCat: 3 with: "b"])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+    self
+      assert: (self errorOf: [self litCat: "a" with: 3])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+
+  testChainChecksTheSecondOperandBeforeEvaluatingASendAfterIt =>
+    // A third operand that runs code runs after the second operand's check,
+    // so the second operand's error is the one raised.
+    bad := self untyped: 3
+    self
+      assert: (self errorOf: ["a" ++ bad ++ self boom])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"
+
+  testPerformWithNonStringArgumentRaisesTypeError =>
+    self
+      assert: (self errorOf: ["ab" perform: #++ withArguments: #(3)])
+      equals: "TypeError Argument 1 of '++' on String expects String, got Integer"

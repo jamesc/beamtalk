@@ -89,7 +89,7 @@ Binary operators have precedence levels:
 - `/=` → Erlang loose inequality (`/=`)
 - `=/=` → Erlang strict inequality (`=/=`)
 - `<`, `>`, `<=`, `>=` → Erlang comparison (`<`, `>`, `=<`, `>=`)
-- `++` → String concatenation via `iolist_to_binary`
+- `++` → String concatenation via one binary construction (`<<A/binary, B/binary>>`), so the BEAM appends to the accumulator in place; a left-nested chain builds one construction of all its parts (BT-6580)
 - `**` → Exponentiation via `math:pow` + `erlang:round` (`generate_power_op`)
 
 **Removed:**
