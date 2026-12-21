@@ -146,6 +146,7 @@ fn test_generate_app_file_with_type_aliases() {
         doc: None,
         source_file: "lib/supervisor.bt".to_string(),
         internal: false,
+        recursive: false,
     }];
 
     generate_app_file(&ebin_dir, &source_files, &[], &[], &[], &alias_metadata).unwrap();

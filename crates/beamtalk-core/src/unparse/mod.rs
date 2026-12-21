@@ -482,6 +482,24 @@ pub fn unparse_type_annotation_display(ty: &TypeAnnotation) -> String {
     unparse_type_annotation(ty).to_pretty_string()
 }
 
+/// The head of a `type` declaration as written, its parameter list
+/// included: `Table(K, V)` for `type Table(K, V) = ...`, plain `Table` for
+/// an alias without parameters (ADR 0164). The one rendering every display
+/// of an alias declaration shares (hover, completion), so none can drop the
+/// parameters.
+#[must_use]
+pub fn type_alias_head_display<'a>(
+    name: &str,
+    params: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let params: Vec<&str> = params.into_iter().collect();
+    if params.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}({})", params.join(", "))
+    }
+}
+
 /// Renders a literal AST node as Beamtalk source syntax (e.g. `"a ""quoted"" string"`,
 /// `#'with space'`, `$\n`, `1.0`).
 ///

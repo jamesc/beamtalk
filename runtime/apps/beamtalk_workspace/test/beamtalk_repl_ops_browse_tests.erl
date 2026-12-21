@@ -684,7 +684,26 @@ alias_row_normalises_app_file_shapes_test() ->
     ?assertEqual(<<"src/json.bt">>, maps:get(<<"source_file">>, Row)),
     ?assertEqual(false, maps:get(<<"internal">>, Row)),
     ?assertEqual(<<"my_app">>, maps:get(<<"package">>, Row)),
-    ?assertEqual(<<"project">>, maps:get(<<"source_origin">>, Row)).
+    ?assertEqual(<<"project">>, maps:get(<<"source_origin">>, Row)),
+    %% A row written before ADR 0164 has no `params` or `recursive` key.
+    ?assertEqual([], maps:get(<<"params">>, Row)),
+    ?assertEqual(false, maps:get(<<"recursive">>, Row)).
+
+%% ADR 0164: a parametric alias's row carries its parameter names as
+%% binaries, and a recursive alias's row says so.
+alias_row_carries_params_and_recursive_test() ->
+    Entry = #{
+        name => 'Tree',
+        params => ['T'],
+        recursive => true,
+        expansion => "T | List(Tree(T))",
+        doc => undefined,
+        source_file => "src/tree.bt",
+        internal => false
+    },
+    Row = beamtalk_repl_ops_browse_aliases:alias_row(Entry, <<"my_app">>, <<"project">>),
+    ?assertEqual([<<"T">>], maps:get(<<"params">>, Row)),
+    ?assertEqual(true, maps:get(<<"recursive">>, Row)).
 
 alias_row_undefined_doc_is_null_test() ->
     Entry = #{

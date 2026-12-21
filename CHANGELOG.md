@@ -29,6 +29,8 @@
 
 ### Tooling
 
+- **Type alias displays show parameters and recursion (ADR 0164).** `:help` / `Beamtalk help:`, LSP hover on an alias declaration and alias-name completion show a parametric alias as declared, `type Table(K, V) = Dictionary(K, V)`. `browse-type-aliases` rows gain `params` (the declared parameter names) and `recursive` (whether the alias is in a cycle of its package's alias graph, recorded in the `.app` metadata at build time), and the VS Code Workspace Explorer labels a parametric alias `Table(K, V)` and marks a recursive one in its tooltip (BT-6542).
+
 - **A parametric type alias declared at the REPL keeps its parameters in later turns (ADR 0164).** `type Opt(T) = T | Nil` was replayed to later turns, `:load`ed files and the live re-check as `type Opt = T | Nil`, so `Opt(Integer)` was never instantiated and a class using it recorded no dependency on `Opt`. A live arity change (`Opt(T)` to `Opt(T, E)`) now re-checks such a class and reports the count warning. A new REPL end-to-end case also covers recursive aliases: declaring and using one, a rejected redefinition leaving the old declaration, and the re-check through the alias's whole reference closure (BT-6542).
 
 - **MCP `save_method` and `try_method` take an optional `side` (`instance` or `class`),** and `compile:source:` / `tryCompile:source:` sent to a metaclass (`Counter class compile: #sel source: "..."`) install a class-side method (BT-5165, #6676).

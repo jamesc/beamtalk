@@ -768,7 +768,11 @@ fn add_alias_name_completions(
         let name = &alias.name.name;
         if seen.insert(name.clone()) {
             let mut doc = format!(
-                "type alias: {name} = {}",
+                "type alias: {} = {}",
+                beamtalk_core::unparse::type_alias_head_display(
+                    name,
+                    alias.params.iter().map(|p| p.name.name.as_str())
+                ),
                 beamtalk_core::unparse::unparse_type_annotation_display(&alias.annotation)
             );
             if let Some(doc_comment) = alias
@@ -792,7 +796,11 @@ fn add_alias_name_completions(
         }
         if seen.insert(name.clone()) {
             let doc = format!(
-                "type alias: {name} = {}",
+                "type alias: {} = {}",
+                beamtalk_core::unparse::type_alias_head_display(
+                    name,
+                    info.params.iter().map(EcoString::as_str)
+                ),
                 beamtalk_core::unparse::unparse_type_annotation_display(&info.annotation)
             );
             completions.push(
@@ -3517,6 +3525,49 @@ mod tests {
             completions.iter().any(|c| c.label == "JsonKey"),
             "Expected cross-file alias name 'JsonKey' from the project-wide registry, got: {:?}",
             completions.iter().map(|c| &c.label).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn alias_completion_documents_the_parameter_list() {
+        // ADR 0164 §8: the documentation shows the declaration as written,
+        // parameters included, for a same-file and a cross-file alias.
+        let other_source = "type Table(K, V) = Dictionary(K, V)\n";
+        let (other_module, _) = parse(lex_with_eof(other_source));
+        let other_hierarchy = ClassHierarchy::build(&other_module).0;
+        let alias_registry = alias_registry_for(&other_module, &other_hierarchy);
+
+        let source =
+            "type Maybe(T) = T | Nil\n\nObject subclass: Supervisor\n  restart: policy :: \n";
+        let (module, _) = parse(lex_with_eof(source));
+        let hierarchy = ClassHierarchy::build(&module).0;
+
+        let completions = compute_completions_with_registries(
+            &module,
+            source,
+            Position::new(3, 20),
+            &hierarchy,
+            None,
+            None,
+            Some(&std::sync::Arc::new(alias_registry.clone())),
+            None,
+        );
+        let doc_of = |label: &str| {
+            completions
+                .iter()
+                .find(|c| c.label == label)
+                .and_then(|c| c.documentation.clone())
+                .unwrap_or_else(|| panic!("no completion for {label}"))
+        };
+        assert!(
+            doc_of("Maybe").starts_with("type alias: Maybe(T) = T | Nil"),
+            "{}",
+            doc_of("Maybe")
+        );
+        assert!(
+            doc_of("Table").starts_with("type alias: Table(K, V) = Dictionary(K, V)"),
+            "{}",
+            doc_of("Table")
         );
     }
 

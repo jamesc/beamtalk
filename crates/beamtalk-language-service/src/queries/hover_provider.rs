@@ -374,7 +374,10 @@ fn alias_definition_hover_info(alias: &beamtalk_core::ast::TypeAliasDefinition) 
     };
     let title = format!(
         "`{keyword} {} = {}`",
-        alias.name.name,
+        beamtalk_core::unparse::type_alias_head_display(
+            &alias.name.name,
+            alias.params.iter().map(|p| p.name.name.as_str())
+        ),
         beamtalk_core::unparse::unparse_type_annotation_display(&alias.annotation)
     );
     let mut hover = HoverInfo::new(title, alias.name.span);
@@ -3429,6 +3432,26 @@ mod tests {
             hover.contents
         );
         assert_eq!(hover.span, module.type_aliases[0].name.span);
+    }
+
+    #[test]
+    fn hover_on_parametric_alias_declaration_name_shows_its_parameters() {
+        // ADR 0164 §8: the declaration as written, `type Table(K, V) = ...`.
+        let source = "type Table(K, V) = Dictionary(K, V)\n";
+        let (module, _) = parse(lex_with_eof(source));
+        let hierarchy = ClassHierarchy::build(&module).0;
+
+        let offset = source.find("Table").unwrap() + 2;
+        let pos = pos_at(source, offset);
+        let hover = compute_hover(&module, source, pos, &hierarchy, None, None, None)
+            .expect("should get hover on the alias declaration name");
+        assert!(
+            hover
+                .contents
+                .contains("`type Table(K, V) = Dictionary(K, V)`"),
+            "Got: {}",
+            hover.contents
+        );
     }
 
     #[test]

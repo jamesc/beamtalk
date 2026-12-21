@@ -164,11 +164,16 @@ alias_visible(_Entry, _Origin) ->
 %% `internal`), extended with `package`/`source_origin` the way `ClassRow`
 %% and `NativeModuleRow` are — the LiveView "Type Aliases" panel and the VS
 %% Code sidebar both group/badge by package the same way the Classes and
-%% Native panels already do.
+%% Native panels already do. ADR 0164 adds `params` (the declared type
+%% parameter names, `[]` for none) and `recursive` (whether the alias is in a
+%% cycle of the alias reference graph). A `.app` row written before either
+%% existed has neither key, and reads as no parameters, not recursive.
 -spec alias_row(map(), binary(), binary()) -> map().
 alias_row(Entry, PkgName, Origin) ->
     #{
         <<"name">> => alias_field_binary(maps:get(name, Entry, <<>>)),
+        <<"params">> => [alias_field_binary(P) || P <- maps:get(params, Entry, [])],
+        <<"recursive">> => maps:get(recursive, Entry, false) =:= true,
         <<"expansion">> => alias_field_binary(maps:get(expansion, Entry, <<>>)),
         <<"doc">> => alias_field_or_null(maps:get(doc, Entry, undefined)),
         <<"source_file">> => alias_field_binary(maps:get(source_file, Entry, <<>>)),

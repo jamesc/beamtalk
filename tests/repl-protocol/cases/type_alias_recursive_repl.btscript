@@ -33,6 +33,9 @@ again :: HrJson := #(#(#(1)))
 again size
 // => 1
 
+:help HrJson
+// => "type HrJson = Nil | Integer | String | List(HrJson)__Declared in: REPL"
+
 // ===========================================================================
 // Hot reload through the reference closure (ADR 0164 §7): the fixture class
 // names only `HrTree`, but its annotation records `HrTree`'s whole closure,
@@ -68,6 +71,10 @@ _hrtPoll := 0. [((Erlang beamtalk_workspace_findings_store) for_owner: "HotReloa
 
 type HrOpt(T) = T | Nil
 // => "HrOpt"
+
+// `:help` shows the declaration as written, parameters included (§8).
+:help HrOpt
+// => "type HrOpt(T) = T | Nil__Declared in: REPL"
 
 :load tests/repl-protocol/fixtures/hot_reload_alias_arity.bt
 // => Loaded: HotReloadOptUser

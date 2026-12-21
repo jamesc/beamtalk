@@ -273,6 +273,37 @@ fn test_build_alias_metadata_extracts_declared_aliases() {
 }
 
 #[test]
+fn test_build_alias_metadata_marks_recursive_aliases_across_files() {
+    // ADR 0164 §2: recursion is a property of the package's alias graph, so
+    // a cycle through two files marks both aliases, and an alias that only
+    // refers to a recursive one is not itself recursive.
+    let temp = TempDir::new().unwrap();
+    let project_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    let src_path = project_path.join("src");
+    fs::create_dir_all(&src_path).unwrap();
+    let expr_file = src_path.join("expr.bt");
+    write_test_file(&expr_file, "type Expr = Integer | List(Value)\n");
+    let value_file = src_path.join("value.bt");
+    write_test_file(
+        &value_file,
+        "type Value = Expr | Block(List(Value), Value)\ntype Doc = List(Value)\ntype Flat(T) = T | Nil\n",
+    );
+
+    let result = build_alias_metadata(&[expr_file, value_file], None);
+    let recursive = |name: &str| {
+        result
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap_or_else(|| panic!("{name} missing: {result:?}"))
+            .recursive
+    };
+    assert!(recursive("Expr"));
+    assert!(recursive("Value"));
+    assert!(!recursive("Doc"));
+    assert!(!recursive("Flat"));
+}
+
+#[test]
 fn test_build_alias_metadata_skips_unreadable_file() {
     let nonexistent = Utf8PathBuf::from("/nonexistent/no_such_file.bt");
     let result = build_alias_metadata(&[nonexistent], None);
