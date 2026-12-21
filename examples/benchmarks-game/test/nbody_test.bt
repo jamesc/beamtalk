@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: NBodyTest
+
+  testSmall =>
+    self assert: (NBody report: 1000) equals: "-0.169075164\n-0.169087605\n"
+
+  testFixedNine =>
+    self assert: (Fixed nine: 0.5) equals: "0.500000000"
+    self assert: (Fixed nine: -0.000000012) equals: "-0.000000012"

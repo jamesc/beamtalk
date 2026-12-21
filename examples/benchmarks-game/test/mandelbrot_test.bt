@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+TestCase subclass: MandelbrotTest
+
+  testSmall =>
+    // md5 of the Game's published 200 x 200 output
+    out := Mandelbrot render: 200
+    self assert: out size equals: 5011
+    self assert: (Digest md5: out) asHex equals: "cc65e64bd553ed18896de1dfe7fae3e5"
