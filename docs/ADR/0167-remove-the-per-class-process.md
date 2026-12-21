@@ -1,7 +1,7 @@
 # ADR 0167: Remove the Per-Class Process
 
 ## Status
-Proposed (2026-12-21)
+Accepted (2026-12-21)
 
 Reopens [ADR 0158](0158-class-row-as-single-store-for-class-facts.md) D3, D4 and D5, which deferred removing the per-class process, a pid-free class identity and moving `new` / `new:` out of the class process. The owner reopened them on 2026-12-21: removing the process helps a lot of performance work, and we lose almost nothing. If accepted, this ADR supersedes those three decisions; D1 (atomic row writes) and D2 (tagged class tuples) stand.
 
@@ -246,6 +246,28 @@ Epic to be planned with `/plan-adr`; BT-5940 (parked "Remove the per-class proce
 - **Tests**: the CI constructor sweep (§4); the ADR 0162 class-registry model.
 - **Stdlib**: `AtomicCounter` on a runtime-owned table.
 - **Docs**: `docs/beamtalk-language-features.md` § Where a class method runs and the process-bound list.
+
+## Implementation Tracking
+
+**Epic:** BT-6705
+**Status:** Planned (2026-12-21)
+
+| Issue | Stage | What | Blocked by |
+|---|---|---|---|
+| BT-6706 | 1 | `spawn`, `spawnWith:`, TestCase run selectors in the caller | - |
+| BT-6707 | 1 | AtomicCounter on a runtime-owned table | - |
+| BT-6708 | 1 | Allow-list classifier for class-side constructors | BT-6707 |
+| BT-6709 | 1 | Per-class constructor owners | BT-6708 |
+| BT-6710 | 1 | Dev/test resource check and CI constructor sweep | BT-6708 |
+| BT-5940 | 2 | Class registrar | - |
+| BT-6711 | 2 | ADR 0162 class-registry model rewrite | BT-5940, BT-6709 |
+| BT-6712 | 2 | Name-only identity, runtime half | BT-5940, BT-6711 |
+| BT-6713 | 2 | Name-only identity, codegen half | BT-6712 |
+| BT-6714 | 2 | Delete the per-class process | BT-6713, BT-6709, BT-6706 |
+| BT-6715 | 2 | Gate: benchmarks, REPL end-to-end tests, docs | BT-6714 |
+| BT-6716 | 3 | Decision on dropping owners (needs-spec) | BT-6709, BT-6710 |
+
+Related outside the epic: BT-6690 (row 3e cache bug), BT-6701 (boot profile, before BT-5940).
 
 ## Migration Path
 
