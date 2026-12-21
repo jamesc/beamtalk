@@ -70,6 +70,7 @@ use super::family_slots::{self, FamilyVersionStep};
 use crate::core_erlang::carrier::{CarrierRef, ThreadedCarrier};
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::leaf;
 use beamtalk_core::ast::{Block, Expression};
 use beamtalk_core::construct_descriptors::Construct;
@@ -533,31 +534,36 @@ impl CoreErlangGenerator {
         }
 
         let seeded_state = self.fresh_temp_var("SeededState");
-        let mut chain: Document<'static> = match scratch {
-            ScratchStart::Continue => leaf::var(outer_state.to_string()),
+        let base = match scratch {
+            ScratchStart::Continue => Some(leaf::var(outer_state.to_string())),
             // A plain closure body in an actor method starts from the `State` it
             // captured (BT-3912): its arms self-send and read fields on it.
             // BT-4180: inside a bracketed region (a loop-condition closure of
             // a loop that brackets guarded operators) that is the cell: the
             // captured entry `State` misses the slow paths' writes.
             ScratchStart::Fresh if self.closure_scratch_continues_state(self.current_frame()) => {
-                leaf::var(self.actor_state_read_var())
+                Some(leaf::var(self.actor_state_read_var()))
             }
-            ScratchStart::Fresh => Document::Str("call 'maps':'new'()"),
+            ScratchStart::Fresh => None,
         };
-        // Fold from the last var inward so the emitted nesting reads naturally.
-        for var in threaded.iter().rev() {
-            let core_var = self.resolve_local_core_var(var);
-            chain = docvec![
-                "call 'maps':'put'(",
+        let entries = threaded.iter().map(|var| {
+            (
                 leaf::atom(self.local_scratch_key(var)),
-                ", ",
-                leaf::var(core_var),
-                ", ",
-                chain,
-                ")",
-            ];
-        }
+                leaf::var(self.resolve_local_core_var(var)),
+            )
+        });
+        let chain = match base {
+            // Fold from the last var inward so the emitted nesting reads naturally.
+            Some(base) => entries.rev().fold(base, |map, (key, value)| {
+                form::call("maps", "put", [key, value, map])
+            }),
+            // BT-6581: a fresh seed is one map expression, not a `maps:put`
+            // chain over `maps:new()`: a conditional that threads locals in a
+            // loop body seeds on every iteration, and each `maps:put` is a
+            // remote call when `erlc` skips the SSA optimiser (the default
+            // package build, BT-5993).
+            None => form::map_literal(entries),
+        };
         let seed_doc = docvec![
             "let ",
             leaf::var(seeded_state.clone()),
@@ -1452,11 +1458,16 @@ mod tests {
         // the seed key must precede the case (be present in both branches' base).
         let src = "Actor subclass: Cps\n\n  m: flag =>\n    x := 1\n    flag ifTrue: [x := x + 1] ifFalse: [x := x + 100]\n    x\n";
         let code = codegen(src);
-        // One seed put (before the case) + one put per branch = 3 puts of '__local__x'.
+        // A seed (before the case; one fresh map expression, BT-6581) plus
+        // one put per branch.
+        assert!(
+            code.contains("~{'__local__x' => X@}~"),
+            "expected the '__local__x' seed before the case. Got:\n{code}"
+        );
         let put_count = code.matches("maps':'put'('__local__x'").count();
         assert!(
-            put_count >= 3,
-            "expected a seed put plus a put in each branch for '__local__x' (>=3), found {put_count}. Got:\n{code}"
+            put_count >= 2,
+            "expected a put in each branch for '__local__x' (>=2), found {put_count}. Got:\n{code}"
         );
         assert!(
             code.contains("maps':'get'('__local__x'"),
