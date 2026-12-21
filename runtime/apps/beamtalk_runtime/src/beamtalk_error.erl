@@ -44,6 +44,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     raise_type_error/3,
     raise_type_error/4,
     raise_type_error_message/3,
+    raise_subclass_responsibility/4,
     raise_arg_type/6,
     generate_message/3,
     format_reason/2,
@@ -456,6 +457,39 @@ For call sites that author the full message text rather than a hint.
 -spec raise_type_error_message(atom(), atom(), term()) -> no_return().
 raise_type_error_message(Class, Selector, Message) ->
     raise(with_message(new(type_error, Class, Selector), Message)).
+
+-doc """
+Raise the error for a send that reached an abstract method (BT-6635): one
+whose whole body is `self subclassResponsibility`. The compiler lowers that
+body to this call, so the error names the method, which
+`Object>>subclassResponsibility` alone cannot know.
+
+`DeclaringClass` is the class that declares the method, `ClassSide` whether it
+is a class-side method, and `Selector` the method's selector. The error is a
+`user_error` (as `Object>>subclassResponsibility` raises) of the receiver's
+class, with `selector` set and the message
+`` `withAll:` is abstract in Collection class: MyBag class must define it ``.
+""".
+-spec raise_subclass_responsibility(term(), atom(), boolean(), atom()) -> no_return().
+raise_subclass_responsibility(Receiver, DeclaringClass, ClassSide, Selector) ->
+    Class = beamtalk_primitive:class_of(Receiver),
+    Declared =
+        case ClassSide of
+            true -> io_lib:format("~ts class", [DeclaringClass]);
+            false -> atom_to_list(DeclaringClass)
+        end,
+    Error0 = new(user_error, Class, Selector),
+    Error1 = with_message_fmt(
+        Error0,
+        "`~ts` is abstract in ~ts: ~ts must define it",
+        [Selector, Declared, Class]
+    ),
+    raise(
+        with_hint(
+            Error1,
+            <<"Define the method in the receiver's class, or mark that class `abstract`">>
+        )
+    ).
 
 -doc """
 Raise the one `type_error` for a wrong-typed stdlib argument (ADR 0160

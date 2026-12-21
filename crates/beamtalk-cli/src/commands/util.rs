@@ -1515,6 +1515,7 @@ pub(crate) mod tests {
             primitive: _,
             constant_value: _,
             answers_receiver: _,
+            is_abstract: _,
         } = base.methods[0].clone();
         type MethodMutator = fn(&mut MethodInfo);
         let method_fields: Vec<(&str, Class, MethodMutator)> = vec![
@@ -1552,6 +1553,9 @@ pub(crate) mod tests {
             ("answers_receiver", Signature, |m| {
                 m.answers_receiver = !m.answers_receiver
             }),
+            // Body-derived: the inherited-abstract-method check in other
+            // files reads it (BT-6635).
+            ("is_abstract", Signature, |m| m.is_abstract = !m.is_abstract),
         ];
         for (field, class, mutate) in &method_fields {
             for class_side in [false, true] {

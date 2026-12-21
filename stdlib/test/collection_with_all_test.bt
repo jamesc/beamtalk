@@ -1,0 +1,83 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6635: `class withAll:` is a required method of `Collection`. There is no
+// default that answers its argument as is, so `collect:`, `select:` and
+// `reject:` answer the receiver's own class or raise, never a silent `List`.
+
+TestCase subclass: CollectionWithAllTest
+
+  // --- Dictionary keeps its keys on every species path ---
+  testDictionaryRejectAnswersDictionary =>
+    d := #{#a => 1, #b => 2} reject: [:v | v > 1]
+    self assert: d equals: #{#a => 1}
+    self assert: d class equals: Dictionary
+
+  testDictionaryParallelCollectKeepsKeys =>
+    d := #{#a => 1, #b => 2} parallelCollect: [:v | v * 10]
+    self assert: d equals: #{#a => 10, #b => 20}
+    self assert: d class equals: Dictionary
+
+  testDictionaryParallelCollectMaxConcurrencyKeepsKeys =>
+    d := #{#a => 1, #b => 2, #c => 3} parallelCollect: [:v | v + 1] maxConcurrency: 2
+    self assert: d equals: #{#a => 2, #b => 3, #c => 4}
+
+  testDictionaryWithAllPairs =>
+    self assert: (Dictionary withAll: #(#(#a, 1), #(#b, 2))) equals: #{#a => 1, #b => 2}
+    self assert: (Dictionary withAll: #()) equals: #{}
+
+  testDictionaryWithAllTuplePairs =>
+    pairs := #((Tuple withAll: #(#a, 1)))
+    self assert: (Dictionary withAll: pairs) equals: #{#a => 1}
+
+  testDictionaryWithAllDictionary =>
+    self assert: (Dictionary withAll: #{#a => 1}) equals: #{#a => 1}
+
+  // --- Interval cannot be built from elements; its species paths answer List ---
+  testIntervalWithAllRaises =>
+    err := [Interval withAll: #(1, 2, 3)] on: Error do: [:e | e]
+    self assert: err kind equals: #user_error
+    self assert: (err message startsWith: "an Interval cannot be built from arbitrary elements")
+
+  testIntervalSpeciesPathsAnswerList =>
+    self assert: ((1 to: 3) collect: [:x | x * 2]) equals: #(2, 4, 6)
+    self assert: ((1 to: 4) select: [:x | x isEven]) equals: #(2, 4)
+    self assert: ((1 to: 4) reject: [:x | x isEven]) equals: #(1, 3)
+    self assert: ((1 to: 3) parallelCollect: [:x | x]) equals: #(1, 2, 3)
+
+  // --- A user Collection answers its own class through its builder ---
+  testUserCollectionCollectAnswersOwnClass =>
+    col := NumberList new: #{#items => #(1, 2, 3)}
+    doubled := col collect: [:x | x * 2]
+    self assert: doubled class equals: NumberList
+    self assert: doubled asList equals: #(2, 4, 6)
+    self assert: (col select: [:x | x > 1]) class equals: NumberList
+    self assert: (col reject: [:x | x > 1]) asList equals: #(1)
+
+  // --- No compile step: the abstract builder raises at run time, naming itself ---
+  testCollectionWithAllIsAbstract =>
+    err := [Collection withAll: #(1)] on: Error do: [:e | e]
+    self
+      assert: err kind
+      equals: #user_error
+    self
+      assert: err selector
+      equals: #withAll:
+    self
+      assert: err message
+      equals: "`withAll:` is abstract in Collection class: Collection class must define it"
+
+  // `collect:` on a collection whose `species` answers a class without a
+  // builder reaches `Collection class withAll:` at run time.
+  testCollectWithAbstractSpeciesRaisesNamingWithAll =>
+    col := AbstractSpeciesCollection new: #{#items => #(1, 2)}
+    err := [col collect: [:x | x]] on: Error do: [:e | e]
+    self
+      assert: err kind
+      equals: #user_error
+    self
+      assert: err selector
+      equals: #withAll:
+    self
+      assert: err message
+      equals: "`withAll:` is abstract in Collection class: Collection class must define it"

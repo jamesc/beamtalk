@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // NumberList — a user-defined Collection subclass for testing BT-815
-// Implements only do:, size, and printString; all higher-order collection
-// methods (collect:, select:, inject:into:, etc.) are inherited from Collection
+// Implements only the required protocol (do:, size, printString and the
+// class-side withAll: builder, BT-6635); all higher-order collection methods
+// (collect:, select:, inject:into:, etc.) are inherited from Collection, and
+// collect:/select:/reject: answer a NumberList through withAll:.
 
 Collection subclass: NumberList
   field: items :: List = #()
+
+  // Build a NumberList from a list (the species builder collect:/select:/reject: use)
+  class withAll: list :: List -> NumberList => self new: #{#items => list}
 
   // Return number of elements
   size -> Integer => self.items size

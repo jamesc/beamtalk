@@ -7,6 +7,7 @@
 //!
 //! Validators that require the `ClassHierarchy` to validate class relationships:
 //! - Abstract class instantiation
+//! - Concrete classes that inherit an abstract (`subclassResponsibility`) method
 //! - Actor `new` vs `spawn` usage
 //! - Field name validation in `new:` maps
 //! - `self.x` in a class method (a class has no slots, ADR 0153)
@@ -40,6 +41,80 @@ pub(crate) fn check_abstract_instantiation(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     walk_module_with_hierarchy(module, hierarchy, diagnostics, visit_abstract_instantiation);
+}
+
+/// Check that every concrete class defines the abstract methods it inherits
+/// (BT-6635).
+///
+/// A method whose body is exactly `self subclassResponsibility`
+/// (`MethodInfo::is_abstract`) is one every concrete subclass must define,
+/// on either side. A class not marked `abstract` that resolves such a method
+/// to an ancestor's placeholder gets a warning naming the method and the
+/// class that declared it: the send would raise `subclassResponsibility` at
+/// run time. Classes whose recorded surface may be incomplete (a parse error
+/// in the chain) are skipped, and the walk stops at a cross-file ancestor,
+/// so no placeholder past an unknown class is reported.
+pub(crate) fn check_inherited_abstract_methods(
+    module: &Module,
+    hierarchy: &ClassHierarchy,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for class in &module.classes {
+        let name = class.name.name.as_str();
+        if class.is_abstract
+            || hierarchy.is_abstract(name)
+            || hierarchy.has_incomplete_surface_in_chain(name)
+        {
+            continue;
+        }
+        for (side, methods) in [
+            (MethodSide::Instance, hierarchy.all_methods(name)),
+            (MethodSide::Class, hierarchy.all_class_methods(name)),
+        ] {
+            for method in methods
+                .iter()
+                .filter(|m| m.is_abstract && m.defined_in != name)
+            {
+                diagnostics.push(inherited_abstract_method_diagnostic(
+                    name,
+                    side,
+                    method,
+                    class.name.span,
+                ));
+            }
+        }
+    }
+}
+
+/// The diagnostic for `class_name` inheriting the abstract `method` on `side`.
+fn inherited_abstract_method_diagnostic(
+    class_name: &str,
+    side: MethodSide,
+    method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
+    span: Span,
+) -> Diagnostic {
+    let selector = &method.selector;
+    let declared_in = &method.defined_in;
+    let shown = match side {
+        MethodSide::Class => format!("class {selector}"),
+        MethodSide::Instance => selector.to_string(),
+    };
+    let hint = if side == MethodSide::Class && selector == "withAll:" && declared_in == "Collection"
+    {
+        format!(
+            "define `class withAll:` to build a `{class_name}` from a list, or use `Enumerable` if `{class_name}` only needs iteration"
+        )
+    } else {
+        format!("define `{shown}` in `{class_name}`, or mark `{class_name}` `abstract`")
+    };
+    Diagnostic::warning(
+        format!(
+            "`{class_name}` does not define `{shown}`, which `{declared_in}` declares abstract (`self subclassResponsibility`)"
+        ),
+        span,
+    )
+    .with_hint(hint)
+    .with_category(DiagnosticCategory::Inheritance)
 }
 
 /// Returns true if the selector name is an instantiation method (spawn, new, etc.)
@@ -2005,5 +2080,104 @@ mod tests {
             diagnostics.is_empty(),
             "Expected no diagnostics for Actor subclass (auto slot methods are Value-only), got: {diagnostics:?}"
         );
+    }
+
+    // ── BT-6635: inherited abstract (`subclassResponsibility`) methods ──
+
+    fn inherited_abstract_diagnostics(src: &str) -> Vec<Diagnostic> {
+        let module = parse_ok(src);
+        let (hierarchy, _) = ClassHierarchy::build(&module);
+        let mut diagnostics = Vec::new();
+        check_inherited_abstract_methods(&module, &hierarchy, &mut diagnostics);
+        diagnostics
+    }
+
+    /// A `Collection` subclass without `class withAll:` gets the warning, with
+    /// the `Enumerable` hint.
+    #[test]
+    fn collection_subclass_without_with_all_warns() {
+        let diagnostics = inherited_abstract_diagnostics(
+            "Collection subclass: Bag2\n  size => 0\n  do: _b => nil\n  printString => \"Bag2\"",
+        );
+        assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
+        let d = &diagnostics[0];
+        assert_eq!(d.severity, Severity::Warning);
+        assert_eq!(d.category, Some(DiagnosticCategory::Inheritance));
+        assert_eq!(
+            d.message,
+            "`Bag2` does not define `class withAll:`, which `Collection` declares abstract (`self subclassResponsibility`)"
+        );
+        assert_eq!(
+            d.hint.as_deref(),
+            Some(
+                "define `class withAll:` to build a `Bag2` from a list, or use `Enumerable` if `Bag2` only needs iteration"
+            )
+        );
+    }
+
+    /// The same class with the builder, and the instance-side abstract methods
+    /// it inherits, is clean.
+    #[test]
+    fn collection_subclass_with_with_all_is_clean() {
+        let diagnostics = inherited_abstract_diagnostics(
+            "Collection subclass: Bag2\n  class withAll: l => self new\n  size => 0\n  do: _b => nil\n  printString => \"Bag2\"",
+        );
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
+    }
+
+    /// Leaving out an instance-side abstract method names it.
+    #[test]
+    fn collection_subclass_without_do_warns() {
+        let diagnostics = inherited_abstract_diagnostics(
+            "Collection subclass: Bag2\n  class withAll: l => self new\n  size => 0\n  printString => \"Bag2\"",
+        );
+        assert_eq!(diagnostics.len(), 1, "got: {diagnostics:?}");
+        assert!(
+            diagnostics[0]
+                .message
+                .starts_with("`Bag2` does not define `do:`,"),
+            "got: {diagnostics:?}"
+        );
+        assert_eq!(
+            diagnostics[0].hint.as_deref(),
+            Some("define `do:` in `Bag2`, or mark `Bag2` `abstract`")
+        );
+    }
+
+    /// A class marked `abstract` is exempt.
+    #[test]
+    fn abstract_collection_subclass_is_exempt() {
+        let diagnostics =
+            inherited_abstract_diagnostics("abstract Collection subclass: Bag2\n  size => 0");
+        assert!(diagnostics.is_empty(), "got: {diagnostics:?}");
+    }
+
+    /// The general rule, for a user hierarchy: an override anywhere between the
+    /// declaring class and the concrete class satisfies it; a class-side
+    /// abstract method is checked too; `^ self subclassResponsibility` counts.
+    #[test]
+    fn user_hierarchy_abstract_methods() {
+        let src = "abstract Object subclass: Shape\n  area => self subclassResponsibility\n  name => ^ self subclassResponsibility\n  class unit => self subclassResponsibility\n\
+                   Shape subclass: Square\n  area => 1\n\
+                   Square subclass: Tile\n  name => \"tile\"\n  class unit => #cm";
+        let diagnostics = inherited_abstract_diagnostics(src);
+        let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "`Square` does not define `name`, which `Shape` declares abstract (`self subclassResponsibility`)",
+                "`Square` does not define `class unit`, which `Shape` declares abstract (`self subclassResponsibility`)",
+            ],
+            "Tile defines `name` and `class unit` and inherits Square's `area`"
+        );
+    }
+
+    /// Only a body that is exactly `self subclassResponsibility` is abstract:
+    /// a method that raises it on one path has a real default.
+    #[test]
+    fn conditional_subclass_responsibility_is_not_abstract() {
+        let src = "abstract Object subclass: Shape\n  area => self isNil ifTrue: [self subclassResponsibility] ifFalse: [0]\n\
+                   Shape subclass: Square\n  size => 1";
+        assert!(inherited_abstract_diagnostics(src).is_empty());
     }
 }

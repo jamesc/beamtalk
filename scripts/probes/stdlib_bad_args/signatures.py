@@ -38,6 +38,8 @@ class Method:
     line: int = 0
     # parameters named by a method-level `@unchecked(param)` marker (ADR 0160 decision 9)
     unchecked: frozenset = frozenset()
+    # the body is exactly `self subclassResponsibility`: an abstract method (BT-6635)
+    abstract: bool = False
 
 
 def split_top(s, sep):
@@ -153,7 +155,7 @@ def parse_file(path):
                             body = text[j + 1].strip()
                         methods.append(
                             Method(cls, sel, class_side, params, ret, body.startswith("@primitive"), internal, path.name, start + 1,
-                                   unchecked)
+                                   unchecked, re.sub(r"^\^\s*", "", body) == "self subclassResponsibility")
                         )
             i = j
         i += 1

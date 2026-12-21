@@ -359,6 +359,13 @@ pub struct CoreErlangGenerator {
     /// Selector name of the method currently being compiled.
     /// Used by Logger intrinsics to inject `beamtalk_selector` metadata.
     pub(in crate::core_erlang) current_method_selector: Option<String>,
+    /// Whether the method currently being compiled is abstract: its body is
+    /// exactly `self subclassResponsibility`
+    /// ([`MethodDefinition::is_abstract_body`](beamtalk_core::ast::MethodDefinition::is_abstract_body),
+    /// BT-6635). That send then raises naming the method
+    /// (`beamtalk_error:raise_subclass_responsibility/4`). Set by
+    /// `MethodFrame::enter`, restored on drop.
+    pub(in crate::core_erlang) current_method_is_abstract: bool,
     /// BT-5352: `field` spans of the `self.f` reads in the current method
     /// body that an earlier top-level `self.f := …` definitely assigned
     /// (`late_assigned`). Set by `MethodFrame::enter`; empty outside a method.
@@ -688,6 +695,7 @@ impl CoreErlangGenerator {
                 .is_ok_and(|v| v == "1"),
             warn_stateacc: std::env::var("BEAMTALK_WARN_STATEACC").is_ok_and(|v| v == "1"),
             current_method_selector: None,
+            current_method_is_abstract: false,
             definitely_assigned_reads: std::collections::HashSet::new(),
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),

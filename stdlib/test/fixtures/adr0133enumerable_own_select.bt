@@ -10,6 +10,10 @@
 Collection subclass: Adr0133EnumerableOwnSelect
   field: items :: List = #()
 
+  // Every concrete Collection defines its species builder (BT-6635).
+  class withAll: list :: List -> Adr0133EnumerableOwnSelect =>
+    self new: #{#items => list}
+
   size -> Integer => self.items size
 
   do: block :: Block -> Nil =>
