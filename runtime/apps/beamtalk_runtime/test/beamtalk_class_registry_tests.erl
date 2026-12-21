@@ -391,6 +391,10 @@ all_classes_test() ->
 %% `owners() =:= all_classes()` two-read comparison fails this loop.
 all_classes_under_concurrent_churn_test() ->
     begin
+        %% BT-6618: held by this process, not by the first churned class process (its
+        %% owner), so the rows the churn records outlive their pids as they do on a
+        %% running node and the cleanup below has something to prove.
+        ok = beamtalk_class_registry:ensure_pid_table(),
         Seen = ets:new(bt6325_churn_pids, [public, set]),
         true = ets:insert(Seen, {churn_events, 0}),
         %% The witness counts the churner's kills (bumped just before each one), so
@@ -422,9 +426,31 @@ all_classes_under_concurrent_churn_test() ->
             ets:delete(Seen),
             unlink(Churner),
             exit(Churner, kill),
-            [beamtalk_test_class_row:delete(all_classes_churn_name(I)) || I <- lists:seq(0, 7)]
+            all_classes_churn_cleanup()
         end
     end.
+
+%% BT-6618: the churner kills each class process, which is not a deliberate stop, so
+%% its `beamtalk_class_pids` row (kept for crash recovery) outlives it. Left there, the
+%% row answers `class_name_for_pid/1` for any later process that is given the dead
+%% pid's number, and breaks every other test that reads that table. Remove the rows,
+%% then fail the test if one is still there.
+all_classes_churn_cleanup() ->
+    Names = [all_classes_churn_name(I) || I <- lists:seq(0, 7)],
+    lists:foreach(
+        fun(Name) ->
+            beamtalk_test_class_row:delete(Name),
+            ok = beamtalk_class_registry:forget_dead_incarnations(Name)
+        end,
+        Names
+    ),
+    %% White-box: the leak is a row in the runtime's own pid table.
+    Leaked =
+        case ets:info(beamtalk_class_pids) of
+            undefined -> [];
+            _ -> [Row || Name <- Names, Row <- ets:match_object(beamtalk_class_pids, {'_', Name})]
+        end,
+    ?assertEqual([], Leaked).
 
 %% Run `Check` back to back for `Millis` ms, so it overlaps the churn. Returns
 %% how many iterations took the exact branch and how many the bracketed one.
@@ -1281,10 +1307,20 @@ class_name_for_pid_test_() ->
                 ok = beamtalk_class_registry:forget_class_pids(Pid, 'PidLookupTest1888')
             end},
             {"not found for unknown pid", fun() ->
-                FakePid = list_to_pid("<0.99999.0>"),
+                %% BT-6618: a pid of a node that is not this one, so no row of the shared
+                %% pid table (a dead local class process's, say) can carry its key.
+                FakePid = remote_pid(),
+                ?assertNotEqual(node(), node(FakePid)),
                 ?assertEqual(not_found, beamtalk_class_registry:class_name_for_pid(FakePid))
             end}
         ]}.
+
+%% A pid of the node `bt6618_absent@nowhere`, built from the external term format
+%% (a local pid number could be one a dead class process once held).
+remote_pid() ->
+    NodeAtom = <<"bt6618_absent@nowhere">>,
+    Bin = <<131, 88, 119, (byte_size(NodeAtom)), NodeAtom/binary, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1>>,
+    binary_to_term(Bin).
 
 %%% ============================================================================
 %%% is_stdlib_module tests

@@ -530,8 +530,10 @@ process_tree_test_() ->
     {setup,
         fun() ->
             beamtalk_test_boot:compiler(),
-            {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
-            ok = beamtalk_test_wait:class('ProcessNavigation')
+            %% BT-6618: `ProcessNavigation` is a stdlib class, which only a module that
+            %% loaded the stdlib before this one has registered; boot it here so the
+            %% fixture holds in any order (and alone), not only after such a module.
+            ok = beamtalk_test_boot:boot_real_stdlib('ProcessNavigation')
         end,
         fun(_) -> ok end, [
             {"process-tree answers asDictionaries rows as JSON values", fun process_tree_rows/0},
