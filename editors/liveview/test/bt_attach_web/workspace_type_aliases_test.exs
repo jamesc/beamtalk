@@ -96,6 +96,21 @@ defmodule BtAttachWeb.WorkspaceTypeAliasesTest do
       refute html =~ "RestartStrategy"
     end
 
+    test "a parametric alias shows its parameters and a recursive one is marked (ADR 0164)", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(owner_conn(conn), "/")
+
+      html = render_click(view, "browser_mode", %{"mode" => "aliases"})
+
+      # `Tree(T)`: the head carries the parameter list, like the VS Code sidebar.
+      assert html =~ "Tree(T)"
+      assert html =~ "recursive alias"
+      # A plain, non-recursive alias gets neither.
+      refute html =~ "RestartStrategy("
+      assert length(String.split(html, "recursive alias")) == 2
+    end
+
     test "switching to Type Aliases hides the Beamtalk method browser; Classes restores it", %{
       conn: conn
     } do

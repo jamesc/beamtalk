@@ -175,6 +175,92 @@ pub struct AliasInfo {
     pub file: Option<EcoString>,
 }
 
+/// One declared `type` alias as a tool shows it (ADR 0164): the row the
+/// `.app` file's `{type_aliases, ...}` key, `browse-type-aliases` and
+/// `:help <Alias>` all render from. Built by [`alias_declarations`], the one
+/// place the display fields are derived, so no surface keeps its own copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AliasDeclaration {
+    /// The alias name.
+    pub name: String,
+    /// The declared type parameter names, empty for none.
+    pub params: Vec<String>,
+    /// In a cycle of the alias reference graph (a self-reference included).
+    pub recursive: bool,
+    /// The right-hand side in Beamtalk display form.
+    pub expansion: String,
+    /// The `///` doc comment, if any.
+    pub doc: Option<String>,
+    /// The caller's label for the file that declares it.
+    pub source_file: String,
+    /// Declared `internal type`.
+    pub internal: bool,
+}
+
+/// The declarations of every `type` alias in `files` (a label for each file
+/// and its parsed module), in file order. `recursive` is decided over the
+/// whole set, since a cycle can span files of one package.
+#[must_use]
+pub fn alias_declarations<'a>(
+    files: impl IntoIterator<Item = (String, &'a Module)>,
+) -> Vec<AliasDeclaration> {
+    let mut result = Vec::new();
+    let mut infos = Vec::new();
+    for (label, module) in files {
+        infos.extend(AliasRegistry::extract_alias_infos(module));
+        for def in &module.type_aliases {
+            result.push(AliasDeclaration {
+                name: def.name.name.to_string(),
+                params: def.params.iter().map(|p| p.name.name.to_string()).collect(),
+                recursive: false,
+                expansion: crate::unparse::unparse_type_annotation_display(&def.annotation),
+                doc: def.doc_comment.clone(),
+                source_file: label.clone(),
+                internal: def.is_internal,
+            });
+        }
+    }
+    let registry = AliasRegistry::from_module_declarations_with_pre_loaded(
+        &Module::new(Vec::new(), crate::source_analysis::Span::default()),
+        &infos,
+    );
+    for decl in &mut result {
+        decl.recursive = registry.is_recursive(&decl.name);
+    }
+    result
+}
+
+/// [`alias_declarations`] over source files on disk: each file is read and
+/// parsed (an unreadable file contributes nothing, a file with parse errors
+/// whatever parsed), and labelled by its path relative to `root` with `/`
+/// separators — the `source_file` every surface shows (`.app` file,
+/// `browse-type-aliases`, `:help`). The one place that rule lives.
+#[must_use]
+pub fn alias_declarations_in_files(
+    files: &[camino::Utf8PathBuf],
+    root: Option<&camino::Utf8Path>,
+) -> Vec<AliasDeclaration> {
+    let modules: Vec<(String, Module)> = files
+        .iter()
+        .filter_map(|file| {
+            let source = std::fs::read_to_string(file.as_std_path()).ok()?;
+            let tokens = crate::source_analysis::lex_with_eof(&source);
+            let (module, _diagnostics) = crate::source_analysis::parse(tokens);
+            let label = root
+                .and_then(|root| file.strip_prefix(root).ok())
+                .unwrap_or(file)
+                .as_str()
+                .replace('\\', "/");
+            Some((label, module))
+        })
+        .collect();
+    alias_declarations(
+        modules
+            .iter()
+            .map(|(label, module)| (label.clone(), module)),
+    )
+}
+
 impl AliasInfo {
     /// Builds an [`AliasInfo`] from a parsed [`TypeAliasDefinition`].
     ///
@@ -3276,5 +3362,31 @@ mod tests {
 
         assert!(diags.is_empty());
         assert!(registry.has_alias("ParserState"));
+    }
+
+    // BT-6589: `alias_declarations` is the one derivation of the rows tools show.
+    #[test]
+    fn alias_declarations_carry_params_doc_and_cross_file_recursion() {
+        fn parse(src: &str) -> Module {
+            let tokens = crate::source_analysis::lex_with_eof(src);
+            crate::source_analysis::parse(tokens).0
+        }
+        let a =
+            parse("/// A pair.\ntype Pair(K, V) = Tuple(K, V)\ntype Even = Integer | List(Odd)\n");
+        let b = parse("type Odd = String | List(Even)\ninternal type Plain = Integer\n");
+        let rows = alias_declarations([("src/a.bt".to_string(), &a), ("src/b.bt".to_string(), &b)]);
+        let by_name = |n: &str| rows.iter().find(|r| r.name == n).unwrap();
+
+        let pair = by_name("Pair");
+        assert_eq!(pair.params, ["K", "V"]);
+        assert_eq!(pair.doc.as_deref(), Some("A pair."));
+        assert_eq!(pair.expansion, "Tuple(K, V)");
+        assert_eq!(pair.source_file, "src/a.bt");
+        assert!(!pair.recursive && !pair.internal);
+
+        // A cycle that spans two files is recursive for both members.
+        assert!(by_name("Even").recursive && by_name("Odd").recursive);
+        assert_eq!(by_name("Odd").source_file, "src/b.bt");
+        assert!(by_name("Plain").internal && !by_name("Plain").recursive);
     }
 }

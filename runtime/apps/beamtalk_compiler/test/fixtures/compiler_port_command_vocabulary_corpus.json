@@ -21,5 +21,6 @@
   "find_definition_selector_spans",
   "build_class_module_index_in_source",
   "module_name_for_path",
-  "scan_source_dependencies"
+  "scan_source_dependencies",
+  "project_alias_declarations"
 ]

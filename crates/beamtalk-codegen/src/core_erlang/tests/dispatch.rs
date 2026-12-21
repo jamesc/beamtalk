@@ -4008,7 +4008,10 @@ fn test_nested_own_class_sends_in_block_args_compile_once() {
     );
 }
 
-/// BT-4317: `self foo` still late-binds to the receiver: no receiver-tag case.
+/// BT-4317: `self foo` still late-binds to the receiver: it is not an own-class
+/// literal send, so it has no literal-class arm (no static call target) and any
+/// other receiver walks from the receiver. (ADR 0166 Decision 4 gives it an
+/// inline name match in front of the key read; the match is the guard's own.)
 #[test]
 fn test_self_send_in_class_method_has_no_receiver_tag_case() {
     let src = "Object subclass: Base\n  class who => 1\n\n  class run => self who\n";
@@ -4016,13 +4019,147 @@ fn test_self_send_in_class_method_has_no_receiver_tag_case() {
     assert_lacks(
         "self sends are not own-class literal sends.",
         &code,
-        &["case call 'erlang':'element'(2, ClassSelf) of <'Base'>"],
+        &["'static_call_target'("],
     );
     assert_has(
         "self who walks from the receiver.",
         &code,
         &["'class_self_send'(ClassSelf, 'who', [])"],
     );
+}
+
+/// ADR 0166 Decision 4: a class-side self-send reads the derived key inline
+/// behind an exact-class name match, and on a miss takes today's
+/// `class_self_direct_ok/4` guard unchanged.
+#[test]
+fn test_class_method_self_send_reads_the_derived_key_inline() {
+    let src = "Object subclass: OpenCls\n  class foo => 1\n\n  class bar => self foo\n";
+    let code = codegen_source(src);
+    let start = code
+        .find("'class_bar'/1 = fun")
+        .expect("class_bar function present");
+    let bar = &code[start..];
+    let end = bar[1..].find("\n'").map_or(bar.len(), |e| e + 1);
+    let bar = &bar[..end];
+    let expected = [
+        "case call 'erlang':'element'(2, ClassSelf) of <'OpenCls'> when 'true' -> ",
+        "case call 'persistent_term':'get'('OpenCls class', 'false') of ",
+        "<'true'> when 'true' -> call 'test':'class_foo'(ClassSelf) ",
+        "<_> when 'true' -> case call 'beamtalk_class_dispatch':'class_self_direct_ok'(call 'erlang':'element'(2, ClassSelf), 'OpenCls class', 'OpenCls', 'foo') of ",
+    ];
+    let mut at = 0;
+    for piece in expected {
+        let found = bar[at..]
+            .find(piece)
+            .unwrap_or_else(|| panic!("missing, in order: {piece}\nGot:\n{bar}"));
+        at += found + piece.len();
+    }
+    // The name-miss arm is the runtime walk, reached with no read at all.
+    assert_eq!(
+        bar.matches("'persistent_term':'get'").count(),
+        1,
+        "one inline read per send. Got:\n{bar}"
+    );
+    assert_eq!(
+        bar.matches("'class_self_send'(ClassSelf, 'foo', [])")
+            .count(),
+        2,
+        "the walk is the name-miss arm and the guard's miss arm. Got:\n{bar}"
+    );
+}
+
+/// ADR 0166 Decision 4: an own-class literal send (`OpenCls foo` in `OpenCls`)
+/// reads the key with no name match (the tag is the class's own) and keeps
+/// `class_self_dispatch_local/4` as the miss arm's fallback.
+#[test]
+fn test_own_class_literal_send_reads_the_derived_key_without_a_name_match() {
+    let src = "Object subclass: OpenCls\n  class foo => 1\n\n  class bar => OpenCls foo\n";
+    let code = codegen_source(src);
+    let start = code
+        .find("'class_bar'/1 = fun")
+        .expect("class_bar function present");
+    let bar = &code[start..];
+    let end = bar[1..].find("\n'").map_or(bar.len(), |e| e + 1);
+    let bar = &bar[..end];
+    let read = bar
+        .find("case call 'persistent_term':'get'('OpenCls class', 'false') of ")
+        .unwrap_or_else(|| panic!("inline read missing. Got:\n{bar}"));
+    let guard = bar
+        .find("'class_self_direct_ok'('OpenCls', 'OpenCls class', 'OpenCls', 'foo')")
+        .unwrap_or_else(|| panic!("guard missing. Got:\n{bar}"));
+    assert!(read < guard, "the read precedes the guard. Got:\n{bar}");
+    // The only receiver-tag case is the literal-send one (BT-4317), and it
+    // sits outside the read.
+    assert!(
+        bar.find("of <'OpenCls'> when 'true' ->").unwrap() < read,
+        "the BT-4317 receiver-tag case wraps the own-class arm. Got:\n{bar}"
+    );
+    assert_eq!(
+        bar.matches("of <'OpenCls'> when 'true'").count(),
+        1,
+        "no extra name match for the read. Got:\n{bar}"
+    );
+    assert_has(
+        "the miss arm's fallback is still the local dispatch.",
+        bar,
+        &[
+            "call 'beamtalk_class_dispatch':'class_self_dispatch_local'('OpenCls', 'foo', [], ClassSelf)",
+        ],
+    );
+}
+
+/// ADR 0166 Decision 4: `TestCase` keeps today's call. Its test-execution
+/// selector check stays in Erlang, so no key is read for it.
+#[test]
+fn test_testcase_class_self_send_keeps_the_guard_call() {
+    let src = "Object subclass: TestCase\n  class foo => 1\n\n  class bar => self foo\n";
+    let code = codegen_source(src);
+    assert_has(
+        "TestCase keeps the guard call.",
+        &code,
+        &[
+            "'class_self_direct_ok'(call 'erlang':'element'(2, ClassSelf), 'TestCase class', 'TestCase', 'foo')",
+        ],
+    );
+    assert_lacks(
+        "TestCase never reads the derived key inline.",
+        &code,
+        &["'persistent_term':'get'"],
+    );
+}
+
+/// ADR 0166 Decision 4 (conformance): the key the compiled read spells is the
+/// one `beamtalk_class_shadow_flags:derived_key/1` answers. The Erlang side
+/// asserts the same fixture in
+/// `beamtalk_class_direct_call_ok_tests` (`derived_key/1` equals the fixture's
+/// `tag`).
+#[test]
+fn class_self_send_read_key_matches_derived_key_fixture() {
+    let path = crate::core_erlang::tests::repo_root()
+        .join("runtime/apps/beamtalk_runtime/test/fixtures/class_registered_name_conformance.json");
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()));
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(&raw).expect("fixture is a JSON array");
+    let mut checked = 0;
+    for case in &cases {
+        let class = case["class"].as_str().expect("case.class");
+        // A plain identifier only: the source has to parse as a class name.
+        if !class.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let src =
+            format!("Object subclass: {class}\n  class foo => 1\n\n  class bar => self foo\n");
+        let code = codegen_source(&src);
+        let tag = case["tag"].as_str().expect("case.tag");
+        let read = format!("call 'persistent_term':'get'('{tag}', 'false')");
+        assert!(
+            code.contains(&read),
+            "the inline read must spell the runtime's derived key {tag}. Got:\n{code}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 0, "fixture must have a plain class name");
 }
 
 /// BT-3666: a sealed Actor cannot be subclassed, so its self-sends stay

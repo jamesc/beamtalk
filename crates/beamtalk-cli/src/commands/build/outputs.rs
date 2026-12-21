@@ -11,8 +11,6 @@ use tracing::info;
 
 use crate::beam_compiler::ClassHierarchyContext;
 use crate::commands::app_file;
-use crate::commands::util::to_forward_slash;
-use beamtalk_core::semantic_analysis::AliasRegistry;
 use beamtalk_package::manifest;
 
 /// Collected build outputs needed for OTP application packaging.
@@ -487,50 +485,19 @@ pub(crate) fn build_alias_metadata(
     source_files: &[Utf8PathBuf],
     package_root: Option<&Utf8Path>,
 ) -> Vec<app_file::AliasMetadata> {
-    let mut result = Vec::new();
-    let mut infos = Vec::new();
-    for file in source_files {
-        let Ok(source) = fs::read_to_string(file) else {
-            continue;
-        };
-        let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-        let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-        infos.extend(AliasRegistry::extract_alias_infos(&module));
-        for alias_def in &module.type_aliases {
-            result.push(app_file::AliasMetadata {
-                name: alias_def.name.name.to_string(),
-                params: alias_def
-                    .params
-                    .iter()
-                    .map(|p| p.name.name.to_string())
-                    .collect(),
-                recursive: false,
-                expansion: beamtalk_core::unparse::unparse_type_annotation_display(
-                    &alias_def.annotation,
-                ),
-                doc: alias_def.doc_comment.clone(),
-                source_file: to_forward_slash(
-                    package_root
-                        .and_then(|root| file.strip_prefix(root).ok())
-                        .unwrap_or(file)
-                        .as_str(),
-                ),
-                internal: alias_def.is_internal,
-            });
-        }
-    }
     // ADR 0164 §2: recursion is a property of the alias reference graph. A
     // recursive component never spans packages (a dependency cannot name its
     // consumer's aliases), so the package's own aliases decide it.
-    let registry = AliasRegistry::from_module_declarations_with_pre_loaded(
-        &beamtalk_core::ast::Module::new(
-            Vec::new(),
-            beamtalk_core::source_analysis::Span::default(),
-        ),
-        &infos,
-    );
-    for alias in &mut result {
-        alias.recursive = registry.is_recursive(&alias.name);
-    }
-    result
+    beamtalk_core::semantic_analysis::alias_declarations_in_files(source_files, package_root)
+        .into_iter()
+        .map(|d| app_file::AliasMetadata {
+            name: d.name,
+            params: d.params,
+            recursive: d.recursive,
+            expansion: d.expansion,
+            doc: d.doc,
+            source_file: d.source_file,
+            internal: d.internal,
+        })
+        .collect()
 }

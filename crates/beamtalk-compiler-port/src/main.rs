@@ -36,9 +36,9 @@ use handlers::{
     handle_find_class_reference_spans, handle_find_definition_selector_spans,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
     handle_find_field_writers_in_source, handle_find_selector_send_spans,
-    handle_module_name_for_path, handle_reindent_method_source, handle_resolve_class_span,
-    handle_resolve_completion_type, handle_resolve_method_span, handle_scan_source_dependencies,
-    handle_version,
+    handle_module_name_for_path, handle_project_alias_declarations, handle_reindent_method_source,
+    handle_resolve_class_span, handle_resolve_completion_type, handle_resolve_method_span,
+    handle_scan_source_dependencies, handle_version,
 };
 use respond::error_response;
 
@@ -120,6 +120,7 @@ fn dispatch_command(command: &str, map: &Map) -> Term {
         "build_class_module_index_in_source" => handle_build_class_module_index_in_source(map),
         "module_name_for_path" => handle_module_name_for_path(map),
         "scan_source_dependencies" => handle_scan_source_dependencies(map),
+        "project_alias_declarations" => handle_project_alias_declarations(map),
         _ => error_response(&[format!("Unknown command: {command}")]),
     }
 }

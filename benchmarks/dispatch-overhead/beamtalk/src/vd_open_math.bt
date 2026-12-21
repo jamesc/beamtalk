@@ -4,3 +4,10 @@
 // Class-side method on an open stateless class.
 Object subclass: VdOpenMath
   class double: x :: Integer -> Integer => x * 2
+
+  // x1 (ADR 0166 Decision 4): the loop runs in the class method, so each
+  // iteration is a class-side self-send in an open class.
+  class doubleLoop: n :: Integer -> Integer =>
+    last := 0
+    n timesRepeat: [last := self double: 21]
+    last
