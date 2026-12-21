@@ -463,8 +463,8 @@ fn a_component_reading_an_unfinished_summary_is_too_large_too() {
 
 #[test]
 fn naming_an_unfinished_alias_without_arguments_keeps_the_real_verdict() {
-    // `Big` takes no parameters, so `Node` never reads its unfinished
-    // summary: `Node` gets its own verdict (accepted by §3), not TooLarge.
+    // `Big` takes no parameters, so `Node2` never reads its unfinished
+    // summary: `Node2` gets its own verdict (accepted by §3), not TooLarge.
     let mut infos = vec![alias_info("type D0 = Integer")];
     for i in 1..=17 {
         infos.push(alias_info(&format!(
