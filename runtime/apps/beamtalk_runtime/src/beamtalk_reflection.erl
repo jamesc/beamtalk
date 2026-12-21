@@ -171,10 +171,13 @@ True for the BEAM's predefined `module_info` function, which every module
 exports: erlc adds it to Erlang sources, and Beamtalk codegen to every
 generated module (BT-4067). It is reflection plumbing, never a Beamtalk
 method or a user-facing Erlang function, so code that enumerates a module's
-exports as methods or completions drops it.
+exports as methods or completions drops it. The same goes for
+`'$handle_undefined_function'`, which codegen adds to every class module
+(ADR 0166 §6a) and `error_handler` calls on a miss.
 """.
 -spec is_predefined_function(atom()) -> boolean().
 is_predefined_function(module_info) -> true;
+is_predefined_function('$handle_undefined_function') -> true;
 is_predefined_function(_) -> false.
 
 -doc """

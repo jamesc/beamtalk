@@ -1869,6 +1869,16 @@ recovery_window_case(Fun) ->
 down_case(Fun) ->
     {setup, fun() -> setup(settled) end, fun teardown/1, fun() -> around_case(Fun) end}.
 
+%% The fixture's mock of `beamtalk_class_publish` keeps no call history (BT-6507): a soak
+%% runs 20,000 cases per property on one fixture, and a history that grows with every
+%% define made each case slower than the one before, until the soak outran its limit.
+fixture_mock_keeps_no_history_test_() ->
+    down_case(fun() ->
+        ok = define('BT0162RegC', [alpha]),
+        ok = redefine('BT0162RegC', [alpha, beta]),
+        ?assertEqual([], meck:history(beamtalk_class_publish))
+    end).
+
 %% Only when BT_MODEL_CASES is set (the nightly run and `just test-models-soak`).
 soak_test_() ->
     beamtalk_test_model:soak(?MODULE, fun() -> setup(recovery_window) end, fun teardown/1).
@@ -1898,7 +1908,12 @@ setup(Form) ->
         end,
         ?MODS
     ),
-    ok = meck:new(beamtalk_class_publish, [passthrough]),
+    %% `no_history` (BT-6507): nothing reads the mock's call history, and the fixture lives
+    %% for a whole soak property. With history, every define appends to the mock process's
+    %% heap, so a case got slower the more cases had run before it: 1.6 ms a case at the
+    %% start and 9.7 ms after 8,000 (116 MB of history), and 20,000 cases per property
+    %% outran the soak's 900 s per-module limit.
+    ok = meck:new(beamtalk_class_publish, [passthrough, no_history]),
     ok = meck:expect(beamtalk_class_publish, register_xref, fun(N, X) ->
         case take_kill(N) of
             true ->

@@ -406,10 +406,9 @@ impl CoreErlangGenerator {
         docs.push(self.generate_superclass_function(module));
 
         // Generate class-side method functions
-        if !class.class_methods.is_empty() {
-            docs.push(self.generate_class_method_functions(class)?);
-            docs.push(Document::Str("\n"));
-        }
+        // (and the undefined-function handler, which every class module has)
+        docs.push(self.generate_class_method_functions(class)?);
+        docs.push(Document::Str("\n"));
 
         // Auto-generate keyword constructor for Value subclass:
         // Value sub-subclasses delegate to new: to include inherited fields.

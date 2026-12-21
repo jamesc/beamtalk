@@ -798,21 +798,16 @@ def has_dependencies(package):
 
 
 def example_dirs(need):
-    """The example packages `run-*-examples` covers. A package with dependencies is left out: they are
-    fetched from GitHub, and these recipes stay offline. Such a package has its own recipe
-    (examples/conduit: `just test-conduit`)."""
-    return sorted(d for d in (ROOT / "examples").iterdir()
-                  if (d / need).exists() and (d / "beamtalk.toml").is_file() and not has_dependencies(d))
-
-
-def run_example_package(exe, d):
-    """Build and test one example package, as `run-*-examples` would (`--package`: the ones it skips)."""
-    out(f"🧪 Building and testing {d.name}...")
-    rc = run([exe, "build", "--warnings-as-errors", str(d)], env=beamtalk_env())
-    if rc == 0:
-        rc = run([exe, "test", "--warnings-as-errors"], cwd=d, env=beamtalk_env())
-    out(f"✅ {d.name} passed" if rc == 0 else f"❌ {d.name} failed")
-    return rc
+    """The example packages `run-*-examples` covers: every one, since these recipes stay offline and
+    no example here has `[dependencies]`. An example that needs a dependency belongs in
+    github.com/jamesc/beamtalk-examples, which has its own CI, so one here is an error, not a skip."""
+    dirs = sorted(d for d in (ROOT / "examples").iterdir()
+                  if (d / need).exists() and (d / "beamtalk.toml").is_file())
+    with_deps = [d.name for d in dirs if has_dependencies(d)]
+    if with_deps:
+        raise SystemExit(f"❌ examples with [dependencies] ({', '.join(with_deps)}): building them fetches from "
+                         "GitHub, and examples CI stays offline. Move them to github.com/jamesc/beamtalk-examples.")
+    return dirs
 
 
 def cmd_run_examples(args):
@@ -821,8 +816,6 @@ def cmd_run_examples(args):
     if not require_build(recipe):
         return 1
     exe = str(beamtalk_exe())
-    if args.package:
-        return run_example_package(exe, ROOT / "examples" / args.package)
     if args.build:
         out("🔨 Building examples...")
         # Each example is its own package: build per package so cross-file class
@@ -1376,7 +1369,6 @@ def main(argv=None):
     s.set_defaults(fn=cmd_run_lang)
     s = sub.add_parser("run-examples")
     s.add_argument("--build", action="store_true")
-    s.add_argument("--package", default="")
     s.set_defaults(fn=cmd_run_examples)
     s = sub.add_parser("doctests")
     s.add_argument("--shard", default="")

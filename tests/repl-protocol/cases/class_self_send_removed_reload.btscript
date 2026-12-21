@@ -1,0 +1,112 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0166 §6a: a class method still running the old code across a reload
+// that removes a selector it self-sends must not raise `undef`. The old
+// code's `self foo` is a guarded direct call `Mod:class_foo(ClassSelf)`; the
+// guard holds after the reload, and the new module no longer exports
+// `class_foo/1`. The send must behave as a dynamic send would: reach the
+// inherited method, or raise `does_not_understand`.
+//
+// A forked process runs `waitThenFoo` (old code), which polls a gate in a
+// `whileTrue:` loop (a local loop, so it stays in the old module). The class
+// is redefined without `foo` (a redefinition drops the `class >>` patch that
+// added it), then the gate opens and the old code sends
+// `self foo`. Needs a live workspace (it recompiles the class).
+
+// ---------------------------------------------------------------------------
+// A removed selector with no inherited definition raises does_not_understand
+// ---------------------------------------------------------------------------
+
+Object subclass: SelfSendRemovedHost
+  class waitThenFoo => PersistentTerm at: #selfSendRemovedEntered ifAbsentPut: [true]. [PersistentTerm includesKey: #selfSendRemovedGo] whileFalse: [Timer sleep: 5]. self foo
+// => "SelfSendRemovedHost"
+
+// Adding `foo` recompiles the class, so `waitThenFoo`'s `self foo` is now
+// the guarded direct call to `class_foo`.
+SelfSendRemovedHost class >> foo => #own
+// => _
+
+PersistentTerm erase: #selfSendRemovedResult
+// => _
+
+PersistentTerm erase: #selfSendRemovedGo
+// => _
+
+PersistentTerm erase: #selfSendRemovedEntered
+// => _
+
+runner := [PersistentTerm at: #selfSendRemovedResult ifAbsentPut: [[SelfSendRemovedHost waitThenFoo] on: Exception do: [:e | e kind]]] fork
+// => _
+
+// Wait until the forked process is inside the old code's polling loop.
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedEntered) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm includesKey: #selfSendRemovedEntered
+// => true
+
+Object subclass: SelfSendRemovedHost
+  class waitThenFoo => PersistentTerm at: #selfSendRemovedEntered ifAbsentPut: [true]. [PersistentTerm includesKey: #selfSendRemovedGo] whileFalse: [Timer sleep: 5]. self foo
+// => "SelfSendRemovedHost"
+
+PersistentTerm at: #selfSendRemovedGo ifAbsentPut: [true]
+// => true
+
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedResult) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm at: #selfSendRemovedResult ifAbsent: [#noResult]
+// => #does_not_understand
+
+// ---------------------------------------------------------------------------
+// A removed override reaches the inherited class method
+// ---------------------------------------------------------------------------
+
+Object subclass: SelfSendRemovedBase
+  class foo => #inherited
+// => "SelfSendRemovedBase"
+
+SelfSendRemovedBase subclass: SelfSendRemovedChild
+  class waitThenFoo => PersistentTerm at: #selfSendRemovedChildEntered ifAbsentPut: [true]. [PersistentTerm includesKey: #selfSendRemovedChildGo] whileFalse: [Timer sleep: 5]. self foo
+// => "SelfSendRemovedChild"
+
+SelfSendRemovedChild class >> foo => #own
+// => _
+
+PersistentTerm erase: #selfSendRemovedChildResult
+// => _
+
+PersistentTerm erase: #selfSendRemovedChildGo
+// => _
+
+PersistentTerm erase: #selfSendRemovedChildEntered
+// => _
+
+childRunner := [PersistentTerm at: #selfSendRemovedChildResult ifAbsentPut: [[SelfSendRemovedChild waitThenFoo] on: Exception do: [:e | e kind]]] fork
+// => _
+
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedChildEntered) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm includesKey: #selfSendRemovedChildEntered
+// => true
+
+SelfSendRemovedBase subclass: SelfSendRemovedChild
+  class waitThenFoo => PersistentTerm at: #selfSendRemovedChildEntered ifAbsentPut: [true]. [PersistentTerm includesKey: #selfSendRemovedChildGo] whileFalse: [Timer sleep: 5]. self foo
+// => "SelfSendRemovedChild"
+
+PersistentTerm at: #selfSendRemovedChildGo ifAbsentPut: [true]
+// => true
+
+k := 0. [(PersistentTerm includesKey: #selfSendRemovedChildResult) not and: [k < 1000]] whileTrue: [Timer sleep: 10. k := k + 1]. PersistentTerm at: #selfSendRemovedChildResult ifAbsent: [#noResult]
+// => #inherited
+
+PersistentTerm erase: #selfSendRemovedResult
+// => true
+
+PersistentTerm erase: #selfSendRemovedGo
+// => true
+
+PersistentTerm erase: #selfSendRemovedChildResult
+// => true
+
+PersistentTerm erase: #selfSendRemovedChildGo
+// => true
+
+PersistentTerm erase: #selfSendRemovedEntered
+// => true
+
+PersistentTerm erase: #selfSendRemovedChildEntered
+// => true

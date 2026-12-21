@@ -73,6 +73,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
 -define(PROXY_ROUTES, #{'ErlangModule' => beamtalk_erlang_proxy}).
 
 -include("beamtalk.hrl").
+-include("beamtalk_class_derived_cache.hrl").
 
 %% BT-4984: the untyped-Value send short path is one call fewer inlined.
 -compile({inline, [send_value_memoised/4]}).
@@ -916,7 +917,9 @@ It reads the same per-process memo, under the same generation, as
 when it does there. The only thing it adds is the per-class
 `?VALUE_DISPATCH_MEMO_KEY` entry (BT-5988), which holds the answer of the
 `function_exported/3` probe for the generation it was taken under, so a hit
-does no probe (see `send_value_memo_miss/5`).
+does no probe (see `send_value_memo_miss/5`). The generation is read inline,
+one `persistent_term:get/2` of a small integer (BT-6608, ADR 0166 Decision 3):
+the counter it replaced cost two BIFs and a call, ~40% of the send.
 
 `erlang:function_exported(Module, dispatch, 3)` is true only for a module with
 current code, so it also answers `resolved_module_loaded/2`, which the slow
@@ -927,7 +930,7 @@ guard has already sent `fieldAt:put:` and proxy-routed classes there too.
 """.
 -spec send_value_memoised(map(), atom(), atom(), list()) -> term().
 send_value_memoised(X, Class, Selector, Args) ->
-    Gen = beamtalk_class_derived_cache:generation(),
+    Gen = ?DERIVED_CACHE_GENERATION,
     case get(?VALUE_DISPATCH_MEMO_KEY(Class)) of
         {Gen, Module} when Gen =/= undefined ->
             Module:dispatch(Selector, Args, X);
@@ -1286,7 +1289,7 @@ A memo hit for a `{value, Module}` answer is also read directly by
 """.
 -spec tagged_class_dispatch(atom()) -> {exception, atom()} | {stdlib, atom()} | {value, atom()}.
 tagged_class_dispatch(Class) ->
-    Gen = beamtalk_class_derived_cache:generation(),
+    Gen = ?DERIVED_CACHE_GENERATION,
     MemoKey = ?TAGGED_CLASS_MEMO_KEY(Class),
     case get(MemoKey) of
         {Gen, Resolved} when Gen =/= undefined ->
