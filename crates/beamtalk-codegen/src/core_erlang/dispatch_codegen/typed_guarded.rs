@@ -110,7 +110,8 @@ pub(in crate::core_erlang) enum StaysDynamic {
     /// Not a `Value`/`Object` kind: an actor, whose instances are
     /// `#beamtalk_object{}` records.
     NotValueKind,
-    /// The `Exception` family, routed to `bt@stdlib@exception:dispatch`.
+    /// The `Exception` family, routed by the runtime's exception path
+    /// (`beamtalk_primitive:tagged_map_dispatch/1`).
     ExceptionFamily,
     /// An ancestor is declared in another file, so the chain is not fully
     /// known.
@@ -128,8 +129,9 @@ pub(in crate::core_erlang) enum StaysDynamic {
 /// emits. Past this the send stays dynamic.
 pub(in crate::core_erlang) const MAX_PROTOCOL_ARMS: usize = 4;
 
-/// Whether `class` is `Exception` or one of its subclasses — instances route
-/// to `bt@stdlib@exception:dispatch`, so a guarded direct call never applies.
+/// Whether `class` is `Exception` or one of its subclasses — instances are
+/// routed by the runtime's exception path, so a guarded direct call never
+/// applies.
 /// The one rule behind [`StaysDynamic::ExceptionFamily`], shared with the
 /// dynamic-site report (BT-4292).
 pub(in crate::core_erlang) fn is_exception_family(hierarchy: &ClassHierarchy, class: &str) -> bool {
