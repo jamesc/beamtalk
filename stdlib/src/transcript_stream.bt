@@ -28,7 +28,7 @@ typed Server subclass: TranscriptStream
   /// The most entries `buffer` keeps (spawn with `#{#maxBuffer => n}`).
   state: maxBuffer :: Integer = 1000
   /// Subscriber `Pid` -> its monitor `Reference`.
-  state: subscribers :: Dictionary = #{}
+  state: subscribers :: Dictionary(Pid, Reference) = #{}
 
   /// Refuse a non-positive buffer size.
   initialize -> Nil =>

@@ -40,13 +40,14 @@ mod shadowed_block_param;
 mod sync_send_in_timer_block;
 mod trailing_caret;
 mod unnecessary_parens;
+mod untyped_element_send;
 mod value_like_object;
 // ── add new lint modules here (alphabetical) ──────────────────────────────
 
 pub use long_line::long_line_diagnostics;
 
 use beamtalk_core::ast::Module;
-use beamtalk_core::semantic_analysis::ClassHierarchy;
+use beamtalk_core::semantic_analysis::{ClassHierarchy, TypeMap, infer_types};
 use beamtalk_core::source_analysis::Diagnostic;
 
 /// Which tree a [`LintPass`] reads.
@@ -75,11 +76,17 @@ pub(crate) enum LintTree {
 /// subclass whose actor ancestor lives in another file resolves as an actor.
 /// [`run_lint_passes`] builds a module-local one instead.
 ///
+/// `type_map` is the types the type checker inferred for this module against
+/// that same hierarchy, with its bare-generic provenance (ADR 0166 §3a): on
+/// the lint surfaces the `TypeMap` `analyse_full` already produced, otherwise
+/// one inferred here.
+///
 /// That hierarchy is built from a trait-expanded clone of the module while a
 /// pass walks the caller's tree; every lint lookup is by class name, so the
 /// two agree.
 pub(crate) struct LintContext<'a> {
     pub(crate) hierarchy: &'a ClassHierarchy,
+    pub(crate) type_map: &'a TypeMap,
 }
 
 /// A single lint pass.
@@ -137,13 +144,14 @@ fn all_passes() -> Vec<Box<dyn LintPass>> {
         Box::new(sync_send_in_timer_block::SyncSendInTimerBlockPass),
         Box::new(trailing_caret::TrailingCaretPass),
         Box::new(unnecessary_parens::UnnecessaryParensPass),
+        Box::new(untyped_element_send::UntypedElementSendPass),
         Box::new(value_like_object::ValueLikeObjectPass),
         // ── add new passes here (alphabetical) ────────────────────────────
     ]
 }
 
-/// Run all lint passes on a parsed module against `hierarchy` and return
-/// any lint diagnostics.
+/// Run all lint passes on a parsed module against `hierarchy` and the types
+/// inferred against it (`type_map`), and return any lint diagnostics.
 ///
 /// `hierarchy` resolves class names for the passes that need it (see
 /// [`LintContext`]): the lint surfaces pass the cross-file hierarchy
@@ -160,9 +168,13 @@ fn all_passes() -> Vec<Box<dyn LintPass>> {
 pub fn run_lint_passes_with_hierarchy(
     module: &Module,
     hierarchy: &ClassHierarchy,
+    type_map: &TypeMap,
 ) -> Vec<Diagnostic> {
     let normalised = beamtalk_core::ast::normalize::normalised(module);
-    let ctx = LintContext { hierarchy };
+    let ctx = LintContext {
+        hierarchy,
+        type_map,
+    };
     let mut diagnostics = Vec::new();
     for pass in all_passes() {
         pass.check(
@@ -180,7 +192,9 @@ pub fn run_lint_passes_with_hierarchy(
 /// ancestor were unknown.
 #[must_use]
 pub fn run_lint_passes(module: &Module) -> Vec<Diagnostic> {
-    run_lint_passes_with_hierarchy(module, &module_hierarchy(module))
+    let hierarchy = module_hierarchy(module);
+    let type_map = infer_types(module, &hierarchy, None);
+    run_lint_passes_with_hierarchy(module, &hierarchy, &type_map)
 }
 
 /// The tree `pass` reads: `parsed` or its `normalised` form (see
@@ -199,10 +213,12 @@ fn tree_for<'m>(pass: &dyn LintPass, parsed: &'m Module, normalised: &'m Module)
 pub(crate) fn run_pass(pass: &dyn LintPass, module: &Module, diagnostics: &mut Vec<Diagnostic>) {
     let normalised = beamtalk_core::ast::normalize::normalised(module);
     let hierarchy = module_hierarchy(module);
+    let type_map = infer_types(module, &hierarchy, None);
     pass.check(
         tree_for(pass, module, &normalised),
         &LintContext {
             hierarchy: &hierarchy,
+            type_map: &type_map,
         },
         diagnostics,
     );

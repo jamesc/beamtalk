@@ -168,6 +168,24 @@ line is 104 columns, over the 100-column limit (goes over at column 101)
 
 The rule is a warning: it is shown, and `beamtalk lint` still exits 0 (this repository holds the `.bt` sources of `stdlib/` and `examples/` at zero findings with `just lint-long-lines`; the `.btscript` files of `stdlib/bootstrap-test`, which `beamtalk lint` does not read, are held there by a test in `beamtalk-lint`). Columns are characters, not bytes. Turn it off with `long-line = "off"` in `[diagnostics]`, or make it fail the run with `long-line = "error"`. Like every lint it runs in `beamtalk lint` and the MCP `lint` tool, not in `build`.
 
+### `untyped-element-send` lint (ADR 0166)
+
+A declaration that names a generic collection class with no type arguments, such as `bodies :: List`, leaves its element type undeclared, so every send to an element is a dynamic send. `beamtalk lint` reports the annotation once, with the number of sends it affects and up to three of them:
+
+```text
+untyped-element-send: 7 sends ('=:=', 'x', 'y' and 2 more) on elements of `bodies :: List` are dynamic sends
+help: declare `bodies :: List(E)` with the element classes (e.g. `List(Body)`) so sends on its elements can compile to guarded direct calls, or `bodies :: List(Dynamic)` to keep them dynamic on purpose
+```
+
+The declarations it tracks are method parameters, annotated locals (`xs :: List := ...`), fields (read directly or through their getter) and method return types, in the file being linted, whose class is `Collection` or one of its subclasses (`List`, `Array`, `Set`, `Bag`, `Dictionary`, ...). An element is a parameter of a block passed to the collection (`do:`, `collect:`, `select:`, `inject:into:`, `keysAndValuesDo:`, ...), the result of a send whose declared return type is the class's own type parameter (`first`, `last`, `at:`, `detect:`, ...), or a local assigned from either. Elements bound by a `match:` pattern are not tracked.
+
+Fix a finding one of two ways:
+
+- **Name the element type** when the elements have one class or a small union: `bodies :: List(Body)`, `subscribers :: Dictionary(Pid, Reference)`.
+- **Opt out with `Dynamic`** when the annotation would gain nothing (heterogeneous, abstract-typed or actor elements): `jobs :: List(Dynamic)`, `entries :: Dictionary(String, Dynamic)`. An explicit `Dynamic` element type is declared, not missing, so the lint stays quiet. This is the opt-out: the lint has no `@expect` category or `[diagnostics]` key of its own (the catch-all `@expect lint` and `lint = "off"` cover it as they cover every lint).
+
+The lint does not consult code generation, so it also fires where naming the type would not make the send direct. It is a lint, not a compiler warning: `beamtalk build` never reports it, and like every lint an unsuppressed finding makes `beamtalk lint` exit non-zero. It runs in `beamtalk lint` and the MCP `lint` tool, which share one pipeline.
+
 ### CLI/REPL Diagnostic Parity (BT-4334)
 
 The same source must get the same verdict from batch compilation and from a

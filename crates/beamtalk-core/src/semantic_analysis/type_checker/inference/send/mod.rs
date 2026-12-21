@@ -39,16 +39,26 @@ impl TypeChecker {
         );
         self.mark_run_once_blocks(Some(receiver), selector, arguments);
         let receiver_ty = self.infer_send_receiver(receiver, hierarchy, env, in_abstract_method);
-        self.infer_message_send_with_receiver_ty(
+        let ty = self.infer_message_send_with_receiver_ty(
             receiver,
-            receiver_ty,
+            receiver_ty.clone(),
             selector,
             arguments,
             span,
             hierarchy,
             env,
             in_abstract_method,
-        )
+        );
+        self.note_bare_generic_send(
+            receiver,
+            &receiver_ty,
+            &selector.name(),
+            span,
+            &ty,
+            env,
+            hierarchy,
+        );
+        ty
     }
 
     /// Infer a send's receiver expression (shared by plain sends and cascades).
@@ -114,6 +124,14 @@ impl TypeChecker {
                 receiver_ty,
                 InferredType::Meta { .. } | InferredType::ProtocolMeta { .. }
             );
+        // ADR 0166 §3a: a block passed to a bare collection gets element
+        // parameters.
+        let bare_receiver = match self.type_map.bare_generic(receiver.span()) {
+            Some(super::super::bare_generic::BareGenericFact::Collection(decl)) => {
+                Some(decl.clone())
+            }
+            _ => None,
+        };
         self.infer_args_with_block_context(
             arguments,
             receiver_ty,
@@ -122,6 +140,7 @@ impl TypeChecker {
             env,
             in_abstract_method,
             is_class_side,
+            bare_receiver.as_ref(),
         )
     }
 

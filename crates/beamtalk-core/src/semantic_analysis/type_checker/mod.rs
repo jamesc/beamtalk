@@ -55,6 +55,8 @@ thread_local! {
 }
 
 mod assignability;
+mod bare_generic;
+pub use bare_generic::BareGenericDeclaration;
 mod binary_string_compare;
 mod class_order;
 mod destructure_shape;
@@ -124,6 +126,13 @@ pub struct TypeMap {
     /// BT-5298: while a speculative pass runs, the prior entry of every span
     /// it records, so [`TypeMap::rollback_journal`] can restore the map.
     journal: Option<Vec<(Span, Option<InferredType>)>>,
+    /// ADR 0166 §3a: the bare-generic provenance of every expression that is
+    /// a bare collection or one of its elements, by expression span (see
+    /// [`bare_generic`]).
+    bare_generics: HashMap<Span, bare_generic::BareGenericFact>,
+    /// The `bare_generics` table as it was when a speculative pass began,
+    /// restored by [`TypeMap::rollback_journal`].
+    bare_generics_journal: Option<HashMap<Span, bare_generic::BareGenericFact>>,
 }
 
 impl TypeMap {
@@ -133,6 +142,8 @@ impl TypeMap {
         Self {
             types: HashMap::new(),
             journal: None,
+            bare_generics: HashMap::new(),
+            bare_generics_journal: None,
         }
     }
 
@@ -161,6 +172,36 @@ impl TypeMap {
         self.types.is_empty()
     }
 
+    /// ADR 0166 §3a: the bare-generic declaration the expression at `span`
+    /// is an *element* of — a block parameter of a collection iteration over
+    /// a bare `List`, a `first`/`at:` result, or a local assigned from one —
+    /// if it has one. An explicit `List(Dynamic)` is never bare.
+    #[must_use]
+    pub fn bare_generic_element(&self, span: Span) -> Option<&BareGenericDeclaration> {
+        match self.bare_generics.get(&span)? {
+            bare_generic::BareGenericFact::Element(decl) => Some(decl),
+            bare_generic::BareGenericFact::Collection(_) => None,
+        }
+    }
+
+    /// The bare-generic provenance of the expression at `span`, if any.
+    pub(in crate::semantic_analysis::type_checker) fn bare_generic(
+        &self,
+        span: Span,
+    ) -> Option<&bare_generic::BareGenericFact> {
+        self.bare_generics.get(&span)
+    }
+
+    /// Records the bare-generic provenance of the expression at `span`.
+    fn insert_bare_generic(&mut self, span: Span, fact: bare_generic::BareGenericFact) {
+        self.bare_generics.insert(span, fact);
+    }
+
+    /// Forgets the bare-generic provenance of the expression at `span`.
+    fn remove_bare_generic(&mut self, span: Span) {
+        self.bare_generics.remove(&span);
+    }
+
     /// Records an inferred type for an expression span.
     fn insert(&mut self, span: Span, ty: InferredType) {
         let prior = self.types.insert(span, ty);
@@ -173,11 +214,15 @@ impl TypeMap {
     fn begin_journal(&mut self) {
         debug_assert!(self.journal.is_none(), "speculative passes do not nest");
         self.journal = Some(Vec::new());
+        self.bare_generics_journal = Some(self.bare_generics.clone());
     }
 
     /// BT-5298: undo every insert since [`TypeMap::begin_journal`], newest
     /// first, and stop recording.
     fn rollback_journal(&mut self) {
+        if let Some(bare_generics) = self.bare_generics_journal.take() {
+            self.bare_generics = bare_generics;
+        }
         let Some(journal) = self.journal.take() else {
             return;
         };
@@ -725,6 +770,13 @@ pub struct TypeChecker {
     /// BT-5298: true during a speculative pass of a block body, whose side
     /// effects are rolled back afterwards.
     pub(super) speculating: bool,
+    /// ADR 0166 §3a: the field and return-type bare generics of the module
+    /// being checked (see [`bare_generic::index_module`]).
+    pub(super) module_bare_generics: bare_generic::ModuleBareGenerics,
+    /// ADR 0166 §3a: for a block literal passed to a collection iteration
+    /// over a bare generic, the declaration each of its parameters is an
+    /// element of, by block span; read when the block's parameters are bound.
+    pub(super) block_param_bare_generics: HashMap<Span, Vec<Option<BareGenericDeclaration>>>,
 }
 
 impl TypeChecker {
@@ -762,6 +814,8 @@ impl TypeChecker {
             loop_siblings: HashMap::new(),
             resolved_block_params: HashMap::new(),
             speculating: false,
+            module_bare_generics: HashMap::new(),
+            block_param_bare_generics: HashMap::new(),
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
             judged_type_arg_spans: std::collections::HashSet::new(),
@@ -799,6 +853,8 @@ impl TypeChecker {
             loop_siblings: HashMap::new(),
             resolved_block_params: HashMap::new(),
             speculating: false,
+            module_bare_generics: HashMap::new(),
+            block_param_bare_generics: HashMap::new(),
             block_param_pushdown: HashMap::new(),
             unresolved_selector_sends: std::collections::HashSet::new(),
             judged_type_arg_spans: std::collections::HashSet::new(),
@@ -1104,6 +1160,11 @@ struct TypeEnv {
     /// [`TypeEnv::push_refinement`]); any write to the binding, including one
     /// in a block (`apply_deferred_block_widenings`), clears it.
     result_error_variants: std::collections::HashSet<EnvKey>,
+    /// ADR 0166 §3a: locals bound to a bare generic collection or to one of
+    /// its elements, and the declaration it came from (see
+    /// [`bare_generic`]). Any write to a binding clears its entry; the
+    /// writer re-marks it when the new value carries a fact.
+    bare_generics: HashMap<EnvKey, bare_generic::BareGenericFact>,
 }
 
 impl TypeEnv {
@@ -1116,7 +1177,20 @@ impl TypeEnv {
             raw_binary: std::collections::HashSet::new(),
             cond_aliases: HashMap::new(),
             result_error_variants: std::collections::HashSet::new(),
+            bare_generics: HashMap::new(),
         }
+    }
+
+    /// ADR 0166 §3a: record that `key` holds a bare generic collection or
+    /// one of its elements. Call after the binding is written — a write
+    /// clears it.
+    fn mark_bare_generic(&mut self, key: EnvKey, fact: bare_generic::BareGenericFact) {
+        self.bare_generics.insert(key, fact);
+    }
+
+    /// ADR 0166 §3a: the bare-generic fact the binding `key` carries.
+    fn bare_generic(&self, key: &EnvKey) -> Option<&bare_generic::BareGenericFact> {
+        self.bare_generics.get(key)
     }
 
     fn get(&self, key: &EnvKey) -> Option<InferredType> {
@@ -1136,6 +1210,7 @@ impl TypeEnv {
 
     fn set(&mut self, key: EnvKey, ty: InferredType) {
         self.raw_binary.remove(&key);
+        self.bare_generics.remove(&key);
         self.result_error_variants.remove(&key);
         self.invalidate_cond_aliases(&key);
         self.bindings.insert(key, ty);
@@ -1152,6 +1227,7 @@ impl TypeEnv {
         self.known_remote.remove(key);
         self.raw_binary.remove(key);
         self.result_error_variants.remove(key);
+        self.bare_generics.remove(key);
         self.invalidate_cond_aliases(key);
     }
 
@@ -1243,6 +1319,7 @@ impl TypeEnv {
         );
         self.raw_binary.remove(&key);
         self.result_error_variants.remove(&key);
+        self.bare_generics.remove(&key);
         self.invalidate_cond_aliases(&key);
         self.bindings.insert(key, ty);
     }

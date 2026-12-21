@@ -55,7 +55,7 @@
 Value subclass: JsonMapping
   /// The recorded entries, in declaration order. Each entry is a Dictionary
   /// with `#field` (Symbol), `#key` (String) and `#using` (Block or nil).
-  field: entries :: List = #()
+  field: entries :: List(Dictionary(Symbol, Dynamic)) = #()
   /// Whether keys whose (converted) value is nil are left out. Default false:
   /// nil is emitted as `null`. Set it with `omittingNil`.
   field: omitNil :: Boolean = false
