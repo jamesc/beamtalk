@@ -38,56 +38,40 @@ pub(crate) fn handle_project_alias_declarations(request: &Map) -> Term {
         }
     };
 
-    let modules: Vec<(String, beamtalk_core::ast::Module)> = files
+    let declarations =
+        beamtalk_core::semantic_analysis::alias_declarations_in_files(&files, Some(&root));
+
+    let rows: Vec<Term> = declarations
         .iter()
-        .filter_map(|file| {
-            let source = std::fs::read_to_string(file.as_std_path()).ok()?;
-            let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-            let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-            let label = file
-                .strip_prefix(&root)
-                .unwrap_or(file)
-                .as_str()
-                .replace('\\', "/");
-            Some((label, module))
+        .map(|d| {
+            let mut row = vec![
+                (atom("name"), binary(&d.name)),
+                (
+                    atom("params"),
+                    Term::from(List::from(
+                        d.params.iter().map(|p| binary(p)).collect::<Vec<_>>(),
+                    )),
+                ),
+                (
+                    atom("recursive"),
+                    atom(if d.recursive { "true" } else { "false" }),
+                ),
+                (atom("expansion"), binary(&d.expansion)),
+                (atom("source_file"), binary(&d.source_file)),
+                (
+                    atom("internal"),
+                    atom(if d.internal { "true" } else { "false" }),
+                ),
+            ];
+            if let Some(doc) = &d.doc {
+                row.push((atom("doc"), binary(doc)));
+            }
+            Term::from(Map::from(
+                row.into_iter()
+                    .collect::<std::collections::HashMap<Term, Term>>(),
+            ))
         })
         .collect();
-
-    let rows: Vec<Term> = beamtalk_core::semantic_analysis::alias_declarations(
-        modules
-            .iter()
-            .map(|(label, module)| (label.clone(), module)),
-    )
-    .iter()
-    .map(|d| {
-        let mut row = vec![
-            (atom("name"), binary(&d.name)),
-            (
-                atom("params"),
-                Term::from(List::from(
-                    d.params.iter().map(|p| binary(p)).collect::<Vec<_>>(),
-                )),
-            ),
-            (
-                atom("recursive"),
-                atom(if d.recursive { "true" } else { "false" }),
-            ),
-            (atom("expansion"), binary(&d.expansion)),
-            (atom("source_file"), binary(&d.source_file)),
-            (
-                atom("internal"),
-                atom(if d.internal { "true" } else { "false" }),
-            ),
-        ];
-        if let Some(doc) = &d.doc {
-            row.push((atom("doc"), binary(doc)));
-        }
-        Term::from(Map::from(
-            row.into_iter()
-                .collect::<std::collections::HashMap<Term, Term>>(),
-        ))
-    })
-    .collect();
 
     Term::from(Map::from([
         (atom("status"), atom("ok")),

@@ -230,6 +230,37 @@ pub fn alias_declarations<'a>(
     result
 }
 
+/// [`alias_declarations`] over source files on disk: each file is read and
+/// parsed (an unreadable file contributes nothing, a file with parse errors
+/// whatever parsed), and labelled by its path relative to `root` with `/`
+/// separators — the `source_file` every surface shows (`.app` file,
+/// `browse-type-aliases`, `:help`). The one place that rule lives.
+#[must_use]
+pub fn alias_declarations_in_files(
+    files: &[camino::Utf8PathBuf],
+    root: Option<&camino::Utf8Path>,
+) -> Vec<AliasDeclaration> {
+    let modules: Vec<(String, Module)> = files
+        .iter()
+        .filter_map(|file| {
+            let source = std::fs::read_to_string(file.as_std_path()).ok()?;
+            let tokens = crate::source_analysis::lex_with_eof(&source);
+            let (module, _diagnostics) = crate::source_analysis::parse(tokens);
+            let label = root
+                .and_then(|root| file.strip_prefix(root).ok())
+                .unwrap_or(file)
+                .as_str()
+                .replace('\\', "/");
+            Some((label, module))
+        })
+        .collect();
+    alias_declarations(
+        modules
+            .iter()
+            .map(|(label, module)| (label.clone(), module)),
+    )
+}
+
 impl AliasInfo {
     /// Builds an [`AliasInfo`] from a parsed [`TypeAliasDefinition`].
     ///

@@ -11,7 +11,6 @@ use tracing::info;
 
 use crate::beam_compiler::ClassHierarchyContext;
 use crate::commands::app_file;
-use crate::commands::util::to_forward_slash;
 use beamtalk_package::manifest;
 
 /// Collected build outputs needed for OTP application packaging.
@@ -486,38 +485,19 @@ pub(crate) fn build_alias_metadata(
     source_files: &[Utf8PathBuf],
     package_root: Option<&Utf8Path>,
 ) -> Vec<app_file::AliasMetadata> {
-    let mut modules = Vec::new();
-    for file in source_files {
-        let Ok(source) = fs::read_to_string(file) else {
-            continue;
-        };
-        let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
-        let (module, _diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-        let label = to_forward_slash(
-            package_root
-                .and_then(|root| file.strip_prefix(root).ok())
-                .unwrap_or(file)
-                .as_str(),
-        );
-        modules.push((label, module));
-    }
     // ADR 0164 §2: recursion is a property of the alias reference graph. A
     // recursive component never spans packages (a dependency cannot name its
     // consumer's aliases), so the package's own aliases decide it.
-    beamtalk_core::semantic_analysis::alias_declarations(
-        modules
-            .iter()
-            .map(|(label, module)| (label.clone(), module)),
-    )
-    .into_iter()
-    .map(|d| app_file::AliasMetadata {
-        name: d.name,
-        params: d.params,
-        recursive: d.recursive,
-        expansion: d.expansion,
-        doc: d.doc,
-        source_file: d.source_file,
-        internal: d.internal,
-    })
-    .collect()
+    beamtalk_core::semantic_analysis::alias_declarations_in_files(source_files, package_root)
+        .into_iter()
+        .map(|d| app_file::AliasMetadata {
+            name: d.name,
+            params: d.params,
+            recursive: d.recursive,
+            expansion: d.expansion,
+            doc: d.doc,
+            source_file: d.source_file,
+            internal: d.internal,
+        })
+        .collect()
 }

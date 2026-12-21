@@ -323,7 +323,21 @@ reports the name as unknown, as before.
 lookup_alias(Name, State) ->
     case maps:find(Name, beamtalk_repl_state:get_alias_table(State)) of
         {ok, _} = Found -> Found;
-        error -> lookup_project_alias(Name)
+        error ->
+            %% A loaded class is never an alias (the compiler rejects the
+            %% clash), so skip the project scan for the common `:help <Class>`.
+            case is_loaded_class(Name) of
+                true -> error;
+                false -> lookup_project_alias(Name)
+            end
+    end.
+
+-spec is_loaded_class(binary()) -> boolean().
+is_loaded_class(Name) ->
+    try binary_to_existing_atom(Name, utf8) of
+        Atom -> beamtalk_class_registry:whereis_class(Atom) =/= undefined
+    catch
+        error:badarg -> false
     end.
 
 -spec lookup_project_alias(binary()) -> {ok, beamtalk_repl_state:alias_entry()} | error.

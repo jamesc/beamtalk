@@ -86,6 +86,7 @@ pub const CURRENT_PROJECT_PACKAGE_MARKER: &str = "$project";
 
 pub use alias_registry::{
     AliasDecl, AliasDeclaration, AliasInfo, AliasRegistry, SeededDiagnostic, alias_declarations,
+    alias_declarations_in_files,
 };
 pub use analysed_module::AnalysedModule;
 pub use block_facts::BlockMutationAnalysis;
