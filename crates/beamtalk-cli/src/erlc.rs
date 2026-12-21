@@ -7,7 +7,7 @@
 //! assembly is consistent (e.g. `+debug_info`, `-I`, `-pa`, `ERL_LIBS`).
 
 use camino::{Utf8Path, Utf8PathBuf};
-use miette::{IntoDiagnostic, Result, WrapErr};
+use miette::Result;
 use std::process::Command;
 
 /// Builder for an `erlc` command invocation.
@@ -174,8 +174,7 @@ impl ErlcInvocation {
         let output = self
             .build()
             .output()
-            .into_diagnostic()
-            .wrap_err_with(|| format!("Failed to run erlc for {context}"))?;
+            .map_err(|e| spawn_error(context, &e))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -202,8 +201,7 @@ impl ErlcInvocation {
         let status = self
             .build()
             .status()
-            .into_diagnostic()
-            .wrap_err_with(|| format!("Failed to run erlc for {context}"))?;
+            .map_err(|e| spawn_error(context, &e))?;
 
         if !status.success() {
             miette::bail!("{context} failed. Is Erlang/OTP installed?");
@@ -213,8 +211,30 @@ impl ErlcInvocation {
     }
 }
 
+/// The error for an `erlc` that could not be started: names `erlc` and the
+/// `PATH` searched when it was not found (BT-6617).
+fn spawn_error(context: &str, e: &std::io::Error) -> miette::Report {
+    let env = beamtalk_process::erl::Env::from_process();
+    miette::miette!(
+        "Failed to run erlc for {context}\n{}",
+        beamtalk_process::erl::spawn_failure(&env, "erlc", e)
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn missing_erlc_is_named_not_blamed_on_otp() {
+        let e = spawn_error(
+            "compile foo",
+            &std::io::Error::from(std::io::ErrorKind::NotFound),
+        );
+        let m = e.to_string();
+        assert!(m.contains("Failed to run erlc for compile foo"), "{m}");
+        assert!(m.contains("`erlc` was not found on PATH"), "{m}");
+        assert!(!m.contains("Is Erlang/OTP installed?"), "{m}");
+    }
+
     use super::*;
 
     #[test]

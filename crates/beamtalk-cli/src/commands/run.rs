@@ -389,7 +389,7 @@ fn run_script(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| miette!("Failed to start BEAM node: {e}\nIs Erlang/OTP installed?"))?;
+        .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     let status = child
         .wait()
@@ -937,7 +937,7 @@ fn ensure_otp_app_in_workspace(
     args.push(OsString::from(cookie_env::restore_then(&eval_cmd)));
 
     let output = run_hidden_client(paths, env, &args, project_root, &cookie)
-        .map_err(|e| miette!("Failed to start RPC probe: {e}\nIs Erlang/OTP installed?"))?;
+        .map_err(|e| miette!("{}", beamtalk_process::erl::spawn_failure(env, "erl", &e)))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
 

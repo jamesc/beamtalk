@@ -968,13 +968,12 @@ fn extract_specs_from_child(
 /// Returns an error if the `erl` process fails to spawn.
 pub fn spawn_build_worker_node(pa_args: &[String]) -> Result<std::process::Child> {
     // The pinned `erl` and the worker's flags come from the one builder (BT-6055).
-    let mut cmd = beamtalk_process::erl::ErlCommand::build_worker(
-        &beamtalk_process::erl::Env::from_process(),
-        KERNEL_LOGGER_STDERR,
-        pa_args,
-    );
+    let env = beamtalk_process::erl::Env::from_process();
+    let mut cmd =
+        beamtalk_process::erl::ErlCommand::build_worker(&env, KERNEL_LOGGER_STDERR, pa_args);
     // Through the spawn gate: nothing starts once the server is shutting down (BT-5629).
-    beamtalk_process::spawn_gate::spawn(&mut cmd).into_diagnostic()
+    beamtalk_process::spawn_gate::spawn(&mut cmd)
+        .map_err(|e| miette::miette!("{}", beamtalk_process::erl::spawn_failure(&env, "erl", &e)))
 }
 
 /// Spawns a `beamtalk_build_worker` BEAM node for spec extraction.

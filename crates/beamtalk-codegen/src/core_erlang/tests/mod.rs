@@ -618,6 +618,7 @@ mod threaded_locals_agreement;
 mod tier2_dead_corpus;
 mod trait_flattening;
 mod tuple_acc_state_read_corpus;
+mod typed_element_sends;
 mod typed_protocol;
 mod typed_sealed;
 mod undefined_function_handler;

@@ -30,6 +30,8 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `BEAMTALK_ORIG_HOME` | Internal. The `HOME` the private cookie home replaced (`set:<value>` or `unset`), for `beamtalk_cookie_home:restore/0`. |
 | `BEAMTALK_ORIG_HOMEDRIVE` | Internal. As `BEAMTALK_ORIG_HOME`, for Windows' `HOMEDRIVE` (and the same name with a `HOMEPATH` suffix for `HOMEPATH`). |
 | `HOMEDRIVE` | Windows. With `HOMEPATH`, where `erlexec` takes a node's home (and so `.erlang.cookie`) from; the CLI and launcher point both at the private cookie home while a node boots. |
+| `SSH_CONNECTION` | Set by `sshd` for a login over ssh. When it or `SSH_CLIENT` is set and stdin is not a terminal, a missing `erl`/`erlc` adds the non-interactive-`PATH` hint (`beamtalk_process::erl::spawn_failure`, BT-6617; `docs/development/remote-access.md`). Read only; never set by Beamtalk. |
+| `SSH_CLIENT` | Set by `sshd` for a login over ssh. When it or `SSH_CONNECTION` is set and stdin is not a terminal, a missing `erl`/`erlc` adds the non-interactive-`PATH` hint (`beamtalk_process::erl::spawn_failure`, BT-6617; `docs/development/remote-access.md`). Read only; never set by Beamtalk. |
 | `BEAMTALK_WS_ALLOWED_HOSTS` | Comma-separated hostnames the workspace WebSocket accepts in `Host`/`Origin` besides loopback and the bound IP (reverse proxy, MagicDNS). See `docs/development/remote-access.md`. |
 | `BEAMTALK_COOKIE` | Erlang cookie the MCP server uses with `--port`; must be non-empty then. |
 | `BEAMTALK_WORKSPACE_BOOT_TIMEOUT_SECS` | MCP server: how long to wait for `beamtalk repl` to report its port. |
