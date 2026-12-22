@@ -14,7 +14,7 @@ use super::{
     fits_after_break, fits_first_line, fits_first_line_after_break, group, if_broken, join_docs,
     leaf, line, nest, nest_if_broken, nil, shared, unparse_comment,
     unparse_comment_attachment_leading, unparse_expect_categories, unparse_keyword_part,
-    unparse_type_annotation,
+    unparse_type_annotation, unparse_type_annotation_wrapping,
 };
 use crate::source_analysis::{TokenKind, is_binary_selector, lex_with_eof, parse_integer_literal};
 
@@ -105,7 +105,8 @@ pub(crate) fn unparse_expression(expr: &Expression) -> Document<'static> {
             let target_doc = unparse_expression(target);
             let value_doc = docvec![" :=", value_with_separator(value, " ")];
             if let Some(ann) = type_annotation {
-                docvec![target_doc, " :: ", unparse_type_annotation(ann), value_doc]
+                let ann = group(unparse_type_annotation_wrapping(ann));
+                docvec![target_doc, " :: ", ann, value_doc]
             } else {
                 docvec![target_doc, value_doc]
             }

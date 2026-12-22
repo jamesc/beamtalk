@@ -16,8 +16,9 @@ pub(super) fn unparse_type_annotation(ty: &TypeAnnotation) -> Document<'static> 
 }
 
 /// A type annotation that wraps at its separators when it does not fit
-/// (BT-6309): the right-hand side of a type alias. Everywhere else
-/// (parameters, return types, state) an annotation stays on one line.
+/// (BT-6309): a type alias, and every declared type the file formatter lays
+/// out (parameters, return types, state, locals) (BT-6748). Single-line
+/// displays and block parameters use [`unparse_type_annotation`].
 pub(super) fn unparse_type_annotation_wrapping(ty: &TypeAnnotation) -> Document<'static> {
     annotation(ty, true)
 }
@@ -172,13 +173,5 @@ fn unparse_grouped_type(ty: &TypeAnnotation, parens: bool, wrap: bool) -> Docume
         docvec!["(", annotation(ty, wrap), ")"]
     } else {
         annotation(ty, wrap)
-    }
-}
-
-pub(super) fn unparse_type_annotation_opt(ty: Option<&TypeAnnotation>) -> Document<'static> {
-    if let Some(t) = ty {
-        docvec![" :: ", unparse_type_annotation(t)]
-    } else {
-        nil()
     }
 }
