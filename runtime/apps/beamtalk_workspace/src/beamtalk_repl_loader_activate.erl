@@ -349,8 +349,8 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
     end.
 
 %% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5) and
-%% `instances_busy` (BT-6766) findings for `ClassName` through the existing reload-findings channel. Reads
-%% the just-installed `ToVersion` directly off `ModuleName`'s own meta
+%% `instances_busy` (BT-6766) findings for `ClassName` through the existing
+%% reload-findings channel. Reads the just-installed `ToVersion` directly off `ModuleName`'s own meta
 %% (cheap, already-loaded local call) rather than the shape store, since
 %% this runs for descendants too, which the shape store never primes/captures
 %% (their own module is not recompiled by this reload — see
