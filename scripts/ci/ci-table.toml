@@ -392,6 +392,7 @@ patterns = [
   "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_flush_rename.erl",
   "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_flush_support.erl",
   "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_meta.erl",
+  "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_staging.erl",
   "runtime/apps/*/test/beamtalk_*path*",
   "runtime/apps/*/test/beamtalk_*git*",
   "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_file*",

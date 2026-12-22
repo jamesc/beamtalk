@@ -109,6 +109,15 @@ class Selection(unittest.TestCase):
                     if not re.search(rf"\b{Path(p).stem}\b", run)]
         self.assertEqual(uncalled, [], "a change to it starts the job, but no test there calls it")
 
+    def test_every_run_module_has_its_source_in_the_gate(self):
+        table = os_tests.ci_table.load(ROOT)
+        modules, _, _ = os_tests.selection()
+        tested = {m.removesuffix("_tests") for m in modules}
+        missing = [p.relative_to(ROOT).as_posix() for p in ROOT.glob("runtime/apps/*/src/*.erl")
+                   if p.stem in tested
+                   and not os_tests.ci_table.gate_matches(table, "os_dependent", [p.relative_to(ROOT).as_posix()])]
+        self.assertEqual(sorted(missing), [], "its tests run there, but a change to it does not start the job")
+
     def test_copies_left_by_a_killed_run_are_not_selected(self):
         with tempfile.TemporaryDirectory() as tmp:
             left = Path(tmp) / os_tests.BUNIT_RUN_DIR
