@@ -2,14 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // BT-6570: leaf of the `super` send chain used by super_send_cost_test.bt.
-// `foo:` reaches its owner two classes up through `super`; `bar:` is the
-// self-send it is timed against.
+// `foo:` reaches its owner two classes up through `super`.
 
 Bt6570SuperMid subclass: Bt6570SuperSub
 
   foo: x => super foo: x
-
-  bar: x => x
 
   boom => super boom
 
@@ -23,10 +20,4 @@ Bt6570SuperMid subclass: Bt6570SuperSub
   timeSuper: n =>
     t0 := Time monotonic: #microsecond
     1 to: n do: [:i | self foo: i]
-    (Time monotonic: #microsecond) - t0
-
-  /// Microseconds for `n` plain self-sends of `self bar:`.
-  timeSelf: n =>
-    t0 := Time monotonic: #microsecond
-    1 to: n do: [:i | self bar: i]
     (Time monotonic: #microsecond) - t0
