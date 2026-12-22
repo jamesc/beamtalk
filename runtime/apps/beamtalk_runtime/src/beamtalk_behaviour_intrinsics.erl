@@ -1628,6 +1628,10 @@ remove_class_process(ClassName, Module, down) ->
     case beamtalk_object_class_teardown:remove_dead_class_registration(ClassName, Module, silent) of
         {alive, _} = Revived ->
             Revived;
+        {error, Reason} ->
+            %% The class is still there: nothing is unloaded or announced, and the user can
+            %% remove it again.
+            beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
         Dropped ->
             ok = beamtalk_class_removal:row_dropped(ClassName),
             Dropped

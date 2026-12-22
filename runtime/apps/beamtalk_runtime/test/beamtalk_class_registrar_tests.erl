@@ -53,6 +53,8 @@ registrar_test_() ->
         {"a class redefined by its module's own reload takes the new module's metadata",
             fun redefined_on_load/0},
         {"a crash restart that cannot be published keeps the class", fun failed_restart/0},
+        {"a crash restart whose registrar is killed is completed by the next one",
+            fun interrupted_restart/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
         {"a class method is found while its class is renamed", fun send_during_rename/0},
         {"a class method is found when the rename ends during its lookup", fun send_across_rename/0}
@@ -358,6 +360,28 @@ failed_restart() ->
     ?assert(is_pid(beamtalk_class_registry:ensure_class(Name))),
     %% Three attempts were made, which is the limit.
     ?assertNotEqual(ok, beamtalk_class_restart_limit:check(Name)),
+    stop([Name]),
+    beamtalk_test_module:unload(Module).
+
+%% The new process holds the name, and the row still names the dead one.
+interrupted_restart() ->
+    {Name, Module, Info} = compiled_class("BT5940Interrupted"),
+    {ok, Class} = beamtalk_class_registrar:register(Name, Info),
+    %% The monitor would restart it at once.
+    ok = beamtalk_class_monitor:unwatch(Name),
+    ok = beamtalk_test_proc:kill_and_wait(Class),
+    ok = hold_at(publish_class, Name),
+    Restart = spawn_monitor(fun() ->
+        exit({answer, beamtalk_class_registry:restart_class(Name)})
+    end),
+    Registrar = held(),
+    ok = beamtalk_test_proc:kill_and_wait(Registrar),
+    ?assertEqual({error, {registrar_down, killed}}, answer(Restart)),
+    New = beamtalk_class_registry:whereis_class(Name),
+    ?assertEqual({ok, Class}, beamtalk_class_metadata:lookup_owner(Name)),
+    ?assertEqual({ok, New}, beamtalk_class_registry:restart_class(Name)),
+    ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_owner(Name)),
+    ?assertEqual(Name, beamtalk_object_class:class_name(New)),
     stop([Name]),
     beamtalk_test_module:unload(Module).
 

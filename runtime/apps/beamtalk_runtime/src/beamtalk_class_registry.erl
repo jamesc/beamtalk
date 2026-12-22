@@ -1799,10 +1799,13 @@ restart_compiled_class(ClassName, Module, Superclass, Meta, Generation) ->
     prune_dead_class_pids(ClassName),
     %% BT-6250: one limit for every caller. A class already restarted by a
     %% concurrent caller is returned and spends no slot (`start_restarted_class/3`).
-    case whereis_class(ClassName) of
-        Pid when is_pid(Pid) ->
-            {ok, Pid};
-        undefined ->
+    %% The row names the process once the restart is complete. Before that, the registrar is
+    %% still at it, or was killed at it; asked again, it completes the restart.
+    Restarted = whereis_class(ClassName),
+    case beamtalk_class_metadata:lookup_owner(ClassName) of
+        {ok, Restarted} ->
+            {ok, Restarted};
+        _ ->
             case beamtalk_class_restart_limit:check(ClassName) of
                 ok -> start_restarted_class(ClassName, Module, ClassInfo, Generation);
                 {error, _} = LimitErr -> LimitErr

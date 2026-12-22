@@ -1181,6 +1181,34 @@ remove_from_system_of_a_down_class_test_() ->
             %% The BEAM module is unloaded, as for a live class.
             ?assertNot(erlang:module_loaded(bt6480_down_remove))
         end),
+        %% The registrar could not remove the row: the class stays whole, nothing is
+        %% unloaded or announced, and a second removal works.
+        ?_test(begin
+            Name = 'BT5940DownNotRemoved',
+            Mod = bt5940_down_not_removed,
+            make_down_class(Name, Mod),
+            ok = meck:new(beamtalk_object_class_teardown, [passthrough, no_link]),
+            Announced = count_class_removed(Name, fun() ->
+                try
+                    ok = meck:expect(
+                        beamtalk_object_class_teardown,
+                        remove_dead_class_registration,
+                        fun(_, _, _) -> {error, {registrar_down, killed}} end
+                    ),
+                    ?assertBtError(
+                        class_unavailable,
+                        beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)
+                    )
+                after
+                    meck:unload(beamtalk_object_class_teardown)
+                end
+            end),
+            ?assertEqual(0, Announced),
+            ?assert(erlang:module_loaded(Mod)),
+            ?assert(beamtalk_class_metadata:is_published(Name)),
+            ?assertEqual(nil, beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Name)),
+            ?assertNot(erlang:module_loaded(Mod))
+        end),
         %% The instances of a down class outlive its process: they are stopped.
         ?_test(begin
             Name = 'BT6480DownActors',
