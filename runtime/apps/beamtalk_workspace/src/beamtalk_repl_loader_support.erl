@@ -13,17 +13,24 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
 
-%% How often a load checks whether the processes that run the module's old code
-%% have left it (`SOFT_PURGE_RETRIES`, for all its attempts together), and how
-%% often it tries again after a racing load left old code (`NOT_PURGED_RETRIES`),
-%% `?NOT_PURGED_RETRY_MS` apart.
--define(SOFT_PURGE_RETRIES, 25).
+%% How long a load waits for the processes that run the module's old code to leave
+%% it (for all its attempts together), and how often it tries again after a racing
+%% load left old code. It checks every `?NOT_PURGED_RETRY_MS`.
+-define(OLD_CODE_WAIT_MS, 500).
 -define(NOT_PURGED_RETRIES, 25).
 -define(NOT_PURGED_RETRY_MS, 20).
 %% How many processes a message about old code names.
 -define(SHOWN_HOLDERS, 5).
 
+%% The process-dictionary key of the `load_wait()` of the project load this process
+%% works for.
+-define(LOAD_WAIT_KEY, '$beamtalk_load_wait').
+
 -export([
+    new_load_wait/0,
+    end_load_wait/1,
+    with_load_wait/2,
+    take_load_wait/1,
     not_purged_error/3,
     track_protocol_source/2,
     track_protocol_source/3,
@@ -53,6 +60,11 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     to_snake_case/1,
     safe_atom_result/1
 ]).
+
+%% What the loads of one project load share, so that they wait for processes in
+%% old code once and not once per module (BT-6801).
+-opaque load_wait() :: ets:tid().
+-export_type([load_wait/0]).
 
 -doc """
 ADR 0107 Phase A caller-discipline hardening: load a class-defining module's
@@ -228,7 +240,7 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
             %% BT-5928: past this claim an interrupt can no longer stop the install.
             ok = beamtalk_workspace_install_job:claim_commit(),
             load_binary_retrying(
-                ModuleName, LoadPath, Binary, ?SOFT_PURGE_RETRIES, ?NOT_PURGED_RETRIES, Classes
+                ModuleName, LoadPath, Binary, not_started, ?NOT_PURGED_RETRIES, Classes
             )
         end,
         fun(Busy) -> {error, Busy} end
@@ -241,9 +253,88 @@ naming those the load ended, as for a class (BT-6784).
 """.
 -spec load_module_binary(atom(), string(), binary()) -> {module, atom()} | {error, term()}.
 load_module_binary(ModuleName, LoadPath, Binary) ->
-    load_binary_retrying(
-        ModuleName, LoadPath, Binary, ?SOFT_PURGE_RETRIES, ?NOT_PURGED_RETRIES, []
-    ).
+    load_binary_retrying(ModuleName, LoadPath, Binary, not_started, ?NOT_PURGED_RETRIES, []).
+
+-doc """
+Start a project load. Its loads run inside `with_load_wait/2`, in whichever
+process each one runs. The caller ends it with `end_load_wait/1`.
+""".
+-spec new_load_wait() -> load_wait().
+new_load_wait() ->
+    ets:new(beamtalk_load_wait, [set, public]).
+
+-doc """
+The `load_wait` of a batch's options, and the options without it: the rest go to
+the compiler port.
+""".
+-spec take_load_wait(map()) -> {load_wait() | undefined, map()}.
+take_load_wait(Opts) ->
+    {maps:get(load_wait, Opts, undefined), maps:remove(load_wait, Opts)}.
+
+-spec end_load_wait(load_wait()) -> ok.
+end_load_wait(Wait) ->
+    true = ets:delete(Wait),
+    ok.
+
+-doc """
+Run `Fun` with the loads in this process sharing `Wait`, or each with a wait of
+its own for `undefined`. An edit runs in a job process, so this goes inside the
+edit.
+""".
+-spec with_load_wait(load_wait() | undefined, fun(() -> Result)) -> Result.
+with_load_wait(undefined, Fun) ->
+    Fun();
+with_load_wait(Wait, Fun) ->
+    Outer = put(?LOAD_WAIT_KEY, Wait),
+    try
+        Fun()
+    after
+        case Outer of
+            undefined -> erase(?LOAD_WAIT_KEY);
+            _ -> put(?LOAD_WAIT_KEY, Outer)
+        end
+    end.
+
+%% When a load of `ModuleName` that finds processes in old code stops waiting for
+%% them. In a project load that is one moment for all modules, set by the first
+%% load that has to wait: a process in another module's old code has had the same
+%% time to leave by then. A module the project load has already loaded once has
+%% newer old code, whose processes get their time from that load on.
+-spec old_code_deadline(atom()) -> integer().
+old_code_deadline(ModuleName) ->
+    Own = erlang:monotonic_time(millisecond) + ?OLD_CODE_WAIT_MS,
+    case get(?LOAD_WAIT_KEY) of
+        undefined ->
+            Own;
+        Wait ->
+            try
+                _ = ets:insert_new(Wait, {shared, Own}),
+                Shared = ets:lookup_element(Wait, shared, 2),
+                case ets:lookup(Wait, {loaded, ModuleName}) of
+                    [] -> Shared;
+                    [{_, LoadedAt}] -> max(Shared, LoadedAt + ?OLD_CODE_WAIT_MS)
+                end
+            catch
+                %% The project load ended without this one (its process died).
+                error:badarg -> Own
+            end
+    end.
+
+-spec note_loaded(atom()) -> ok.
+note_loaded(ModuleName) ->
+    case get(?LOAD_WAIT_KEY) of
+        undefined ->
+            ok;
+        Wait ->
+            try
+                true = ets:insert(
+                    Wait, {{loaded, ModuleName}, erlang:monotonic_time(millisecond)}
+                ),
+                ok
+            catch
+                error:badarg -> ok
+            end
+    end.
 
 -doc """
 The error for an edit refused while another edit is running (`no_wait`, or a
@@ -380,15 +471,16 @@ class_keys(Classes) ->
 %% server's autoload). If the race outlasts the retries, the load fails with an
 %% error naming the class (BT-5724).
 %%
-%% The two waits have a budget each, `Waits` and `Retries`: a process that uses up
-%% the first must not leave the load to fail at the first race. `Waits` is shared
-%% by all the attempts, so a load waits half a second at most for each cause.
+%% The two waits have a budget each, `Deadline` and `Retries`: a process that uses
+%% up the first must not leave the load to fail at the first race. `Deadline` is
+%% shared by all the attempts, so a load waits half a second at most for each
+%% cause, and by all the loads of a project load (`old_code_deadline/1`).
 -spec load_binary_retrying(
-    atom(), string(), binary(), non_neg_integer(), non_neg_integer(), [map()]
+    atom(), string(), binary(), not_started | integer(), non_neg_integer(), [map()]
 ) ->
     {module, atom()} | {error, term()}.
-load_binary_retrying(ModuleName, LoadPath, Binary, Waits, Retries, Classes) ->
-    WaitsLeft = soft_purge(ModuleName, Waits),
+load_binary_retrying(ModuleName, LoadPath, Binary, Deadline0, Retries, Classes) ->
+    Deadline = soft_purge(ModuleName, Deadline0),
     %% Described now: a killed process answers nothing afterwards.
     %% Also after a clean purge: a load from outside the single writer may have
     %% finished since, and left old code of its own.
@@ -404,23 +496,35 @@ load_binary_retrying(ModuleName, LoadPath, Binary, Waits, Retries, Classes) ->
             {error, not_purged_error(ModuleName, Classes, old_code_holders(ModuleName))};
         {error, not_purged} ->
             wait_before_retry(),
-            load_binary_retrying(ModuleName, LoadPath, Binary, WaitsLeft, Retries - 1, Classes);
+            load_binary_retrying(ModuleName, LoadPath, Binary, Deadline, Retries - 1, Classes);
+        {module, _} ->
+            ok = note_loaded(ModuleName),
+            Result;
         _ ->
             Result
     end.
 
-%% Purge `ModuleName`'s old code without killing anyone, waiting for the processes
-%% that run it. Answers the waits left: 0 when some may still run it.
--spec soft_purge(atom(), non_neg_integer()) -> non_neg_integer().
-soft_purge(_ModuleName, 0) ->
-    0;
-soft_purge(ModuleName, Retries) ->
+%% Purge `ModuleName`'s old code without killing anyone, waiting until `Deadline`
+%% for the processes that run it. The wait starts, and the deadline is set, at the
+%% first check that finds one. Answers the deadline; some may still run the code.
+-spec soft_purge(atom(), not_started | integer()) -> not_started | integer().
+soft_purge(ModuleName, Deadline0) ->
     case code:soft_purge(ModuleName) of
         true ->
-            Retries;
+            Deadline0;
         false ->
-            wait_before_retry(),
-            soft_purge(ModuleName, Retries - 1)
+            Deadline =
+                case Deadline0 of
+                    not_started -> old_code_deadline(ModuleName);
+                    _ -> Deadline0
+                end,
+            case erlang:monotonic_time(millisecond) < Deadline of
+                true ->
+                    wait_before_retry(),
+                    soft_purge(ModuleName, Deadline);
+                false ->
+                    Deadline
+            end
     end.
 
 -spec wait_before_retry() -> ok.
