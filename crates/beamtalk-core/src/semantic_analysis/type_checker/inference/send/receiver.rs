@@ -1698,6 +1698,7 @@ impl TypeChecker {
         let [arg_ty] = arg_types else {
             return None;
         };
+        // Instance side only: no number class has a class-side operator, `min:` or `max:`.
         NumberKind::builtin(&method.defined_in)?;
         if let InferredType::Union { members, .. } = arg_ty {
             // `nil` answers nothing (the send raises), as for a union receiver.
