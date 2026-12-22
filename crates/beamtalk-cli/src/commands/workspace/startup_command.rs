@@ -120,7 +120,7 @@ pub(super) fn build_detached_node_command(
 /// stopped reading its stdin with output still queued for it: every
 /// application has stopped and the REPL port is closed, but the node never
 /// exits (BT-6894). By then the workspace has saved its state, so only that
-/// output can be lost.
+/// output is lost: it is dropped, and the node's exit status is then 255.
 const HALT_FLUSH_TIMEOUT_MS: &str = "5000";
 
 /// Variables a node started with `caller_env` still does not inherit: they
