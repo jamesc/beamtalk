@@ -34,7 +34,8 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
     interval do: [:i | seen := seen add: i]
     seen
 
-  errorOf: block => [block value] on: Error do: [:e | #(e class name, e selector, e message)]
+  errorOf: block =>
+    [block value] on: Error do: [:e | #(e class name, e selector, e message)]
 
   testUnitStep => self assert: (self loop: 1 to: 5) equals: #(1, 2, 3, 4, 5)
 
@@ -42,16 +43,14 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
 
   testEmpty => self assert: (self loop: 1 to: 0) equals: #()
 
-  testNegativeBounds => self assert: (self loop: -2 to: 1) equals: #(-2, -1, 0, 1)
+  testNegativeBounds =>
+    self assert: (self loop: -2 to: 1) equals: #(-2, -1, 0, 1)
 
   testEveryStepAgreesWithTheInterval =>
     #(-3, -2, -1, 1, 2, 3) do: [:s |
       #(-4, 0, 1, 7) do: [:a |
-        #(-4, 0, 1, 7) do: [:b |
-          self
-            assert: (self loop: a to: b by: s)
-            equals: (self held: a to: b by: s)
-        ]
+        #(-4, 0, 1, 7)
+          do: [:b | self assert: (self loop: a to: b by: s) equals: (self held: a to: b by: s)]
       ]
     ]
 
@@ -92,7 +91,8 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
   // `counter` counts the reads: 1 is the start, 2 the end, 3 the step.
   loopCounted: counter =>
     seen := #()
-    (counter increment to: counter increment * 5 by: counter increment) do: [:i | seen := seen add: i]
+    (counter increment to: counter increment * 5 by: counter increment)
+      do: [:i | seen := seen add: i]
     seen
 
   testBoundsAreEvaluatedOnceInOrder =>
@@ -106,7 +106,10 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
   testBoundThatWritesALocal =>
     n := 0
     sum := 0
-    start := [n := n + 2. n] value
+    start := [
+      n := n + 2
+      n
+    ] value
     (start to: n + 2) do: [:i | sum := sum + (i * n)]
     self assert: sum equals: 18
 
@@ -133,14 +136,11 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
     ] ensure: [q delete]
 
   // === Bounds that are not Integers take the ordinary sends ===
-
   testErrorsAreTheIntervalsOwn =>
     #(#(1, 2.5), #(1.5, 3), #(1, nil), #(nil, 3), #(1, "x")) do: [:pair |
       a := pair at: 1
       b := pair at: 2
-      self
-        assert: (self errorOf: [self loop: a to: b])
-        equals: (self errorOf: [self held: a to: b])
+      self assert: (self errorOf: [self loop: a to: b]) equals: (self errorOf: [self held: a to: b])
     ]
     self should: [self loop: 1 to: 2.5] raise: #type_error
     self should: [self loop: 1.5 to: 3] raise: #does_not_understand
@@ -159,14 +159,14 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
     (1 to: 3 by: 0) do: [:i | sum := sum + i]
     sum
 
-  testLiteralZeroStepRaises => self should: [self loopLiteralZeroStep] raise: #user_error
+  testLiteralZeroStepRaises =>
+    self should: [self loopLiteralZeroStep] raise: #user_error
 
   testReceiverWithItsOwnTo =>
     value := Bt6689IntervalDoValue new: #{#total => 8}
     self assert: (self loop: value to: 9) equals: #(8, 9)
 
   // === `^`, exceptions and nesting ===
-
   firstOver: limit =>
     (1 to: 10) do: [:i |
       last := i
@@ -202,9 +202,7 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
 
   testNested =>
     pairs := #()
-    (1 to: 3) do: [:i |
-      (i to: 1 by: -1) do: [:j | pairs := pairs add: (i * 10) + j]
-    ]
+    (1 to: 3) do: [:i | (i to: 1 by: -1) do: [:j | pairs := pairs add: (i * 10) + j]]
     self assert: pairs equals: #(11, 22, 21, 33, 32, 31)
 
   testInsideACollectionLoop =>
@@ -218,7 +216,6 @@ TestCase subclass: Bt6689IntervalLiteralDoTest
     self assert: sum equals: 10
 
   // === Actor and value state ===
-
   testActorFieldWrites =>
     a := Bt6689IntervalDoActor spawn
     self assert: (a addFields: 4) equals: 10

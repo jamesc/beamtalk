@@ -189,12 +189,12 @@ impl CoreErlangGenerator {
             element: None,
         };
         let state_version = self.state_version();
-        let counted = self.generate_counted_stateful_loop(&frame, body, &plan)?;
+        let integer_loop = self.generate_counted_stateful_loop(&frame, body, &plan)?;
         debug_assert_eq!(self.state_version(), state_version);
 
         let value = self.interval_send_doc(receiver, bounds, &vars)?;
         let warnings = self.codegen_warnings.len();
-        let listed =
+        let list_loop =
             self.with_listed_intervals(|this| this.listed_interval_loop(value, body, &plan))?;
         // The second lowering of the body reports what the first one did; only a
         // finding of its own (a verifier error in the listed loop) is new.
@@ -210,10 +210,10 @@ impl CoreErlangGenerator {
                 form::clause(
                     [leaf::atom("false")],
                     Self::integer_bounds_guard(bounds, &vars),
-                    counted,
+                    integer_loop,
                     Layout::Flat,
                 ),
-                form::clause([leaf::var("_")], None, listed, Layout::Flat),
+                form::clause([leaf::var("_")], None, list_loop, Layout::Flat),
             ],
             Layout::Flat,
         ));
