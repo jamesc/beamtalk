@@ -1096,7 +1096,8 @@ delete(Path0) ->
 
 %% Windows removes a link to a directory with `del_dir` only (`file:delete/1`
 %% answers `eperm` or `eacces`), and that removes the link, never its target.
-%% Elsewhere `del_dir` refuses every link, so the first error stands.
+%% Elsewhere `del_dir` refuses every link, so the first error stands. A link
+%% swapped for an empty directory between the two calls would be removed.
 -spec delete_non_directory(binary(), {ok, file:file_info()} | {error, term()}) ->
     ok | {error, file:posix() | badarg}.
 delete_non_directory(Path, {ok, #file_info{type = symlink}}) ->
