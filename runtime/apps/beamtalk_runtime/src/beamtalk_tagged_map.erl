@@ -269,7 +269,9 @@ dispatch fails.
 format_for_display(Map) when is_map(Map) ->
     case class_of(Map) of
         undefined ->
-            list_to_binary(io_lib:format("~p", [Map]));
+            %% A plain map is a Dictionary: each value prints through its own
+            %% `printString`, never as a raw term that shows its fields (BT-6787).
+            beamtalk_primitive:print_string(Map);
         _Class ->
             %% BT-4173: dispatched displayString answers a String — unwrap
             %% to bytes (this renderer's contract is `-> binary()`).

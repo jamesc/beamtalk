@@ -293,9 +293,11 @@ extract_from_tuple(T, I, Size, Depth) ->
     end.
 
 %% BT-4159 / BT-4230: render a `signal:reason:` term Beamtalk-style.
-%% A small pure walker (never awaits futures or messages an actor, so it
-%% must not delegate to the general `print_string/1`): strings print quoted,
-%% symbols with `#`, lists as `#(..)`, wrapped Exceptions via `format/1`.
+%% A small walker that never awaits a future or messages an actor directly:
+%% strings print quoted, symbols with `#`, lists as `#(..)`, wrapped Exceptions
+%% via `format/1`. A value object whose class overrides `printString` (it may
+%% hide a field) prints through the override, bounded and never raising
+%% (`beamtalk_value_print`, BT-6787); any other map is walked like a list.
 %% Depth and total size are bounded so a large reason cannot flood a report.
 -define(REASON_MAX_DEPTH, 20).
 -define(REASON_MAX_BYTES, 2048).
@@ -305,7 +307,9 @@ extract_from_tuple(T, I, Size, Depth) ->
 -define(REASON_MAX_NODES, 500).
 -spec format_reason_term(term()) -> binary().
 format_reason_term(Reason) ->
-    {Doc, _Left} = reason_doc(Reason, ?REASON_MAX_DEPTH, ?REASON_MAX_NODES),
+    {Doc, _Left} = beamtalk_value_print:with_scope(fun() ->
+        reason_doc(Reason, ?REASON_MAX_DEPTH, ?REASON_MAX_NODES)
+    end),
     case unicode:characters_to_binary(Doc) of
         Bin when is_binary(Bin) ->
             truncate_reason(Bin);
@@ -372,8 +376,56 @@ reason_doc(List, Depth, B) when is_list(List) ->
 reason_doc(Tuple, Depth, B) when is_tuple(Tuple) ->
     {Elems, B1} = reason_elems(cap_elems(tuple_to_list(Tuple)), Depth - 1, B - 1),
     {[<<"{">>, lists:join(<<", ">>, Elems), <<"}">>], B1};
+reason_doc(Map, Depth, B) when is_map(Map) ->
+    reason_map(beamtalk_tagged_map:class_of(Map), Map, Depth, B);
 reason_doc(Other, Depth, B) ->
     {io_lib:format("~0tP", [Other, Depth], [{chars_limit, ?REASON_MAX_BYTES}]), B - 1}.
+
+-spec reason_map(atom(), map(), integer(), integer()) -> {iodata(), integer()}.
+reason_map(undefined, Map, Depth, B) ->
+    {Pairs, B1} = reason_pairs(cap_pairs(Map), <<" => ">>, Depth - 1, B - 1),
+    {[<<"#{">>, lists:join(<<", ">>, Pairs), <<"}">>], B1};
+reason_map('Array', Map, Depth, B) ->
+    {Elems, B1} = reason_elems(
+        cap_elems(beamtalk_tagged_map:array_to_list(Map)), Depth - 1, B - 1
+    ),
+    {[<<"#[">>, lists:join(<<", ">>, Elems), <<"]">>], B1};
+reason_map('Set', #{elements := Elements}, Depth, B) when is_list(Elements) ->
+    {Elems, B1} = reason_elems(cap_elems(Elements), Depth - 1, B - 1),
+    {[<<"Set(">>, lists:join(<<", ">>, Elems), <<")">>], B1};
+reason_map(Class, Map, Depth, B) ->
+    case beamtalk_value_print:override(Class) of
+        none ->
+            Fields = maps:with(beamtalk_tagged_map:user_field_keys(Map), Map),
+            {Pairs, B1} = reason_pairs(cap_pairs(Fields), <<": ">>, Depth - 1, B - 1),
+            {[atom_to_binary(Class, utf8), <<"(">>, lists:join(<<", ">>, Pairs), <<")">>], B1};
+        _ ->
+            {truncate_reason(beamtalk_value_print:render(Map, Class)), B - 1}
+    end.
+
+%% `key => value` for each pair of a plain map; `name: value` for each field.
+-spec reason_pairs([{term(), term()} | '$reason_elided'], binary(), integer(), integer()) ->
+    {[iodata()], integer()}.
+reason_pairs([], _Sep, _Depth, B) ->
+    {[], B};
+reason_pairs(_Pairs, _Sep, _Depth, B) when B =< 0 ->
+    {[<<"...">>], B};
+reason_pairs(['$reason_elided' | _], _Sep, _Depth, B) ->
+    {[<<"...">>], B};
+reason_pairs([{Key, Value} | Rest], Sep, Depth, B) ->
+    {KeyDoc, B1} =
+        case Sep of
+            <<": ">> when is_atom(Key) -> {atom_to_binary(Key, utf8), B};
+            _ -> reason_doc(Key, Depth, B)
+        end,
+    {ValueDoc, B2} = reason_doc(Value, Depth, B1),
+    {Docs, B3} = reason_pairs(Rest, Sep, Depth, B2),
+    {[[KeyDoc, Sep, ValueDoc] | Docs], B3}.
+
+%% At most ?REASON_MAX_ELEMS pairs, by key; a marker stands for the rest.
+-spec cap_pairs(map()) -> [{term(), term()} | '$reason_elided'].
+cap_pairs(Map) ->
+    cap_elems(lists:sort(maps:to_list(Map))).
 
 %% Cut a binary *before* rendering so the work is bounded by the output cap,
 %% not by the binary's size. A cut that lands mid-character drops the partial

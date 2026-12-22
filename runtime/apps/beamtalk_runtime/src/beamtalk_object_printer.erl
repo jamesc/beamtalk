@@ -19,7 +19,9 @@ must call through this module to guarantee byte-identical output.
     ClassName(field1: value1, field2: value2)
 
 - Fields are rendered in **sorted** order (deterministic output).
-- Each field value is rendered via its own `printString` (Debug form).
+- Each field value is rendered via its own `printString` (Debug form). A nested
+  value whose class overrides `printString` renders through the override, which
+  is bounded and never falls back to the fields (`beamtalk_value_print`).
 - A class with no fields renders as `ClassName()`.
 - A declared `late` slot (ADR 0124) that has not been assigned renders as
   `<unassigned>` rather than being omitted — see `structural_from_state/1`.
@@ -105,9 +107,10 @@ structural(ClassName, Fields, Opts) ->
     Depth = maps:get(depth, Opts, ?DEFAULT_DEPTH_CAP),
     Width = maps:get(width, Opts, ?DEFAULT_WIDTH_CAP),
     Length = maps:get(length, Opts, ?DEFAULT_LENGTH_CAP),
-    Seen = #{},
-    {Result, _SeenOut} = render_structural(ClassName, Fields, Depth, Width, Length, Seen),
-    Result.
+    beamtalk_value_print:with_scope(fun() ->
+        {Result, _SeenOut} = render_structural(ClassName, Fields, Depth, Width, Length, #{}),
+        Result
+    end).
 
 -doc """
 Render `ClassName(field: value, ...)` directly from a Beamtalk object's
@@ -147,11 +150,7 @@ structural_from_state(State) when is_map(State) ->
     {binary(), map()}.
 render_structural(ClassName, _Fields, 0, _Width, _Length, Seen) ->
     %% Depth exhausted: emit elided form.
-    Bin = iolist_to_binary([
-        atom_to_binary(ClassName, utf8),
-        <<"(", ?ELISION/binary, ")">>
-    ]),
-    {Bin, Seen};
+    {beamtalk_value_print:elided(ClassName), Seen};
 render_structural(ClassName, Fields, Depth, Width, Length, Seen) ->
     ClassBin = atom_to_binary(ClassName, utf8),
     SortedFields = lists:sort(Fields),
@@ -195,21 +194,16 @@ render_value(Value, Depth, Width, Length, Seen) when is_map(Value) ->
         undefined ->
             %% Plain map — use printString.
             {beamtalk_primitive:print_string(Value), Seen};
+        ClassName when Depth =:= 0 ->
+            {beamtalk_value_print:elided(ClassName), Seen};
         ClassName ->
-            %% Cycle guard: phash2 hashes by *value* (structural equality).
-            %% For immutable Values, structurally equal maps produce identical
-            %% output, so eliding a duplicate is correct. Hash collisions between
-            %% genuinely different maps are possible (~1 in 2^27) but benign —
-            %% the worst case is eliding a field that would have rendered differently.
-            %% True cycles cannot occur with immutable Values (ADR 0042).
-            Id = erlang:phash2(Value),
-            case maps:is_key(Id, Seen) of
-                true ->
-                    {?ELISION, Seen};
-                false ->
-                    NewSeen = Seen#{Id => true},
-                    Fields = fields_for_state(ClassName, Value),
-                    render_structural(ClassName, Fields, Depth, Width, Length, NewSeen)
+            case beamtalk_value_print:override(ClassName) of
+                none ->
+                    render_nested(ClassName, Value, Depth, Width, Length, Seen);
+                _ ->
+                    %% The class overrides `printString`, possibly to hide a
+                    %% field, so its fields are never read here (BT-6787).
+                    {beamtalk_primitive:print_string(Value), Seen}
             end
     end;
 render_value(?LATE_UNASSIGNED, _Depth, _Width, _Length, Seen) ->
@@ -223,6 +217,32 @@ render_value(Value, _Depth, _Width, _Length, Seen) ->
     %% Primitives (integers, strings, booleans, symbols, etc.): use printString.
     {beamtalk_primitive:print_string(Value), Seen}.
 
+-doc "Expand a nested value that prints with the default structural form.".
+-spec render_nested(
+    atom(),
+    map(),
+    pos_integer(),
+    non_neg_integer(),
+    non_neg_integer(),
+    map()
+) -> {binary(), map()}.
+render_nested(ClassName, Value, Depth, Width, Length, Seen) ->
+    %% Cycle guard: phash2 hashes by *value* (structural equality).
+    %% For immutable Values, structurally equal maps produce identical
+    %% output, so eliding a duplicate is correct. Hash collisions between
+    %% genuinely different maps are possible (~1 in 2^27) but benign —
+    %% the worst case is eliding a field that would have rendered differently.
+    %% True cycles cannot occur with immutable Values (ADR 0042).
+    Id = erlang:phash2(Value),
+    case maps:is_key(Id, Seen) of
+        true ->
+            {?ELISION, Seen};
+        false ->
+            NewSeen = Seen#{Id => true},
+            Fields = fields_for_state(ClassName, Value),
+            render_structural(ClassName, Fields, Depth, Width, Length, NewSeen)
+    end.
+
 -doc """
 Build the `{Name, Value}` field list for a tagged map's structural render:
 its assigned user fields plus a `?LATE_UNASSIGNED`-valued entry for every
@@ -231,7 +251,7 @@ before a hot reload added a field renders that field too (BT-6773), the same way
 if it has no value. Whatever the map stores is shown, declared or not.
 
 Shared by `structural_from_state/1` (top-level entry point) and
-`render_value/5`'s nested-Value branch, so a `late` slot renders the same
+`render_nested/6`, so a `late` slot renders the same
 way whether it is the object being printed or a field nested inside one —
 one source of truth rather than two independent field-collection sites.
 """.

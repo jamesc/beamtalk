@@ -3372,7 +3372,7 @@ An Actor class may override `printString`, and the REPL, MCP `evaluate` and a re
 
 Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
 
-Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps with a cycle guard; truncated positions render as `...`.
+Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps with a cycle guard; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
 ### Printable Protocol and Display Methods
 
@@ -7131,7 +7131,33 @@ cart getTotal            // now answers on the new shape
 A synchronous caller blocked on the suspended actor simply times out with
 the usual structured timeout error until the author fixes the hook (or kills
 the instance) — the actor never silently continues on a wrong-shaped map,
-and nothing is lost in the meantime. See
+and nothing is lost in the meantime.
+
+#### Busy actors
+
+A reload upgrades all live instances of the class and its subclasses in
+parallel (at most 50 migrations at once) and waits at most 5 seconds for all of
+them together. An actor still in one of its methods by then does not hold the
+reload up. The reload reports it in an `instances_busy` finding with `warning`
+severity: `migrated` is the number upgraded, `pids` are the ones still busy.
+
+```text
+2 instance(s) of Cart too busy to upgrade during the reload (98 upgraded) — each is upgraded as soon as it is free
+```
+
+Such an actor finishes its method on the old code and is then upgraded, before
+it handles any message that arrived after the reload asked for the upgrade.
+Messages that were already waiting in its mailbox come first: an Erlang process
+takes them in order, and the request cannot jump the queue. They run the **new**
+methods on the **old** state, so a method that reads a field added by the reload
+can fail for them. If that matters, reload while the actor has no backlog.
+
+The migration methods of these instances run at the same time, while the other
+instances are suspended. A `migrateFromVN:` method must therefore not send a
+message to another instance that is being upgraded and wait for its answer. Two
+that wait for each other both fail, and both instances stay suspended.
+
+See
 [ADR 0123](ADR/0123-versioned-state-migration.md) for the full design,
 including the runtime-only versioned envelope (`pack/1`/`unpack/1`) that the
 persistence and distribution ADRs will consume — not yet exposed as a

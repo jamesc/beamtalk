@@ -44,6 +44,7 @@ code running in the caller's own process, like any method it calls.
     reply_text/1,
     timeout_ms/0,
     value_timeout_ms/0,
+    value_guard_ms/0,
     credit/1,
     bound_ms/1
 ]).
@@ -175,10 +176,15 @@ left of the result budget, or the `with_value_guard/2` hang guard if one is set.
 """.
 -spec value_timeout_ms() -> non_neg_integer().
 value_timeout_ms() ->
-    case erlang:get(?VALUE_GUARD_KEY) of
+    case value_guard_ms() of
         undefined -> timeout_ms();
         GuardMs -> GuardMs
     end.
+
+-doc "The hang guard set by `with_value_guard/2`, or `undefined` outside one.".
+-spec value_guard_ms() -> pos_integer() | undefined.
+value_guard_ms() ->
+    erlang:get(?VALUE_GUARD_KEY).
 
 -doc """
 Milliseconds a bounded render (BT-5906) may take: what is left of the budget,

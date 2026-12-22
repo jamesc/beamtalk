@@ -843,9 +843,9 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `pid_label/1` | `beamtalk_primitive:pid_label/1` |
 | `block_label/1` | `beamtalk_primitive:block_label/1` |
 | `character_print_string/1` | `beamtalk_character:print_string/1` |
-| `trigger_code_change/2` | `beamtalk_hot_reload:trigger_code_change/2` |
-| `trigger_code_change/3` | `beamtalk_hot_reload:trigger_code_change/3` |
+| `trigger_code_changes/1` | `beamtalk_hot_reload:trigger_code_changes/1` |
 | `failures_left_suspended/1` | `beamtalk_hot_reload:failures_left_suspended/1` |
+| `failures_still_busy/1` | `beamtalk_hot_reload:failures_still_busy/1` |
 | `future_await/2` | `beamtalk_future:await/2` |
 | `hierarchy_foldl/2` | `beamtalk_class_metadata:foldl/2` |
 | `is_keyword_selector/1` | `beamtalk_class_builder:is_keyword_selector/1` |

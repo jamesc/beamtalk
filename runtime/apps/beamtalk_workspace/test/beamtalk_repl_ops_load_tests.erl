@@ -1878,6 +1878,109 @@ save_native_source_clean_compile_test() ->
         teardown_project_native(Dir, Mod)
     end.
 
+%% BT-6784: a process waits in a native module while the module is loaded twice.
+%% The second load needs the place of the code it runs: the load goes through,
+%% and its reply names the process it ended.
+native_reload_names_the_ended_process_test() ->
+    with_native_waiter(bt_native_waiter_stuck_mod, fun(Reload, Pid, Mon) ->
+        ?assertMatch({load_project, _, [], _, []}, Reload(2)),
+        ?assert(is_process_alive(Pid)),
+        {load_project, _, [], _, Warnings} = Reload(3),
+        receive
+            {'DOWN', Mon, process, Pid, Reason} -> ?assertEqual(killed, Reason)
+        end,
+        ?assertEqual(
+            [
+                iolist_to_binary([
+                    "Loading bt_native_waiter_stuck_mod ended 1 process(es) that still ran its "
+                    "code from before the previous load: ",
+                    pid_to_list(Pid),
+                    " in bt_native_waiter_stuck_mod:wait/1"
+                ])
+            ],
+            Warnings
+        ),
+        ?assertEqual(3, bt_native_waiter_stuck_mod:version())
+    end).
+
+%% BT-6784: a process that leaves the old code while the load waits for it
+%% survives, and gives its answer.
+native_reload_waits_for_a_finishing_process_test() ->
+    Mod = bt_native_waiter_finishing_mod,
+    with_native_waiter(Mod, fun(Reload, Pid, Mon) ->
+        ?assertMatch({load_project, _, [], _, []}, Reload(2)),
+        ?assert(erlang:check_process_code(Pid, Mod)),
+        %% Compiled first, so that the release falls inside the load's wait.
+        Path = proplists:get_value(source, Mod:module_info(compile)),
+        {ok, Mod, Binary} = compile:file(Path, [binary]),
+        _ = erlang:send_after(100, Pid, release),
+        ?assertEqual(
+            {{module, Mod}, []},
+            beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+                beamtalk_repl_loader_support:load_module_binary(Mod, Path, Binary)
+            end)
+        ),
+        receive
+            {'DOWN', Mon, process, Pid, Reason} -> ?assertEqual({answered, 1}, Reason)
+        end
+    end).
+
+save_native_source_names_the_ended_process_test() ->
+    Mod = bt_native_waiter_saved_mod,
+    with_native_waiter(Mod, fun(_Reload, Pid, _Mon) ->
+        %% One save loads the module twice (see `finish_native_write/6`).
+        {value, #{<<"ok">> := true, <<"warnings">> := [Warning]}} =
+            beamtalk_repl_ops_load:handle_term(
+                <<"save-native-source">>,
+                #{
+                    <<"module">> => atom_to_binary(Mod),
+                    <<"source">> => iolist_to_binary(native_waiter_source(Mod, 2))
+                },
+                undefined,
+                self()
+            ),
+        ?assertNotEqual(nomatch, binary:match(Warning, list_to_binary(pid_to_list(Pid))))
+    end).
+
+%% Run `Fun(Reload, Pid, Monitor)` with a project whose native module `Mod` has a
+%% process waiting in it. `Reload(Version)` rewrites the module and loads the project.
+with_native_waiter(Mod, Fun) ->
+    {Dir, ErlPath, _} = setup_project_native(Mod, native_waiter_source(Mod, 1)),
+    Project = filename:absname(Dir),
+    Reload = fun(Version) ->
+        ok = file:write_file(ErlPath, native_waiter_source(Mod, Version)),
+        beamtalk_repl_ops_load:handle_term(
+            <<"load-project">>,
+            #{<<"path">> => list_to_binary(Project), <<"force">> => true},
+            undefined,
+            undefined
+        )
+    end,
+    Test = self(),
+    {Pid, Mon} = spawn_monitor(fun() -> exit({answered, Mod:wait(Test)}) end),
+    receive
+        {waiting, Pid} -> ok
+    end,
+    try
+        Fun(Reload, Pid, Mon)
+    after
+        exit(Pid, kill),
+        teardown_project_native(Dir, Mod)
+    end.
+
+native_waiter_source(Mod, Version) ->
+    V = integer_to_list(Version),
+    [
+        "-module(",
+        atom_to_list(Mod),
+        ").\n-export([wait/1, version/0]).\nversion() -> ",
+        V,
+        ".\nwait(Test) ->\n    Test ! {waiting, self()},\n"
+        "    receive release -> ",
+        V,
+        " end.\n"
+    ].
+
 save_native_source_second_save_targets_real_file_test() ->
     %% Regression: after the first save, the validation compile must NOT leave the
     %% module's compile-info `source` pointing at the (deleted) temp `.erl`.
