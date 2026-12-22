@@ -169,7 +169,11 @@ own_class_facts() ->
                     {ok, B} when is_boolean(B) -> B;
                     _ -> undefined
                 end,
-            {ClassName, Module, IsAbstract}
+            case own_class_name() of
+                ClassName -> {ClassName, Module, IsAbstract};
+                %% Renamed meanwhile, so the old name's row may be gone.
+                _NewName -> own_class_facts()
+            end
     end.
 
 -doc """

@@ -819,7 +819,14 @@ dispatch_class_method(Selector, Args, From, State) ->
             ),
             {noreply, State};
         {error, not_found} ->
-            {reply, {error, not_found}, State}
+            case beamtalk_object_class_read:own_class_name() of
+                ClassName ->
+                    {reply, {error, not_found}, State};
+                _NewName ->
+                    %% Renamed since the name was read, so the lookup may have found the old
+                    %% name's row gone. No method has run: look it up under the new name.
+                    dispatch_class_method(Selector, Args, From, State)
+            end
     end.
 
 -doc """

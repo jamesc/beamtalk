@@ -89,12 +89,20 @@ ADR 0158 §2's design is adopted as written: one synchronous registrar `gen_serv
 - **Boot stays quick.** Today 136 class-process inits take 24 ms of a 190 ms runtime start (`just bench-boot`, below). Three rules keep the registrar's share at or below that:
   - The registrar only writes: the loading process builds the row and every derived term, so a registration holds the mailbox for a few ETS inserts.
   - The create branch only adds `persistent_term` keys. Erasing or replacing a key makes every process on the node pay for it at its next garbage collection, so erases and replacements belong to the update branch (reload, edit) and never run at boot.
-  - A package registers its classes in one call, in hierarchy order (`register_batch/1`): the stdlib at runtime start and each package at load make one registrar call each, not one per class. The per-class call remains for hot reload and edits.
+  - A package registers its classes in one call, in hierarchy order (`register_batch/1`): the stdlib at runtime start and each package at load make one registrar call each, not one per class. The per-class call remains for hot reload and edits. *(Not built: see the note below.)*
 
 **Note (2026-12-22, BT-5940).** The registrar is `beamtalk_class_registrar`; its module doc holds the lock order. Two points the text above leaves open:
 
 - Until the class process is deleted (BT-6714), the registrar starts it and writes its row. The process keeps no facts of its own, and the registrar tells it about a change with a cast, never a call: it can be running a class method that itself waits for the registrar. A class exists for a reader once its row is there.
-- `register_batch/1` is not in the first change. One registrar call per class already meets the boot gate, and a batch has to hold back each module's `on_load` until the whole package is registered. Whether that is worth it is decided from a prototype's figures.
+- **There is no `register_batch/1`.** It was a means to keep boot quick, and boot meets the gate without it. A prototype was measured first (one helper process per module, each `on_load` hands its class over and waits, one registrar call in hierarchy order, one cache flush at the end), 15 alternating runs per variant on a 4-vCPU cloud machine, best / median:
+
+  | | Runtime start | 102 package modules |
+  |---|--:|--:|
+  | One call per class, one module at a time (chosen) | 339 / 364 ms | 284 / 300 ms |
+  | Batch | 292 / 331 ms | 246 / 278 ms |
+  | No batch, four modules loaded at a time, each registers itself | 314 / 335 ms | 254 / 273 ms |
+
+  The batch saves 7-9% at the median, and loading in parallel without it saves as much. For that it would have to be safe against overlapping batches, a batch that dies while an `on_load` waits for it, and the process limit. Revisit it if `on_load` is removed from class modules (`code:atomic_load/1` needs that; `benchmarks/boot/README.md`), or if registration grows to a much larger share of boot. Parallel loading, level by level so that a superclass is registered first, is the simpler thing to try before that.
 
 ### 2. A class object carries its name, not a pid
 

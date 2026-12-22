@@ -51,7 +51,11 @@ registrar_test_() ->
         {"an in-place rename keeps the class's facts and its explicit constructible",
             fun rename_keeps_facts/0},
         {"a class redefined by its module's own reload takes the new module's metadata",
-            fun redefined_on_load/0}
+            fun redefined_on_load/0},
+        {"a crash restart that cannot be published keeps the class", fun failed_restart/0},
+        {"an index that dies during a definition does not undo it", fun index_dies/0},
+        {"a class method is found while its class is renamed", fun send_during_rename/0},
+        {"a class method is found when the rename ends during its lookup", fun send_across_rename/0}
     ]}.
 
 %% A running runtime whose registrar is being restarted refuses a change; it does not let a
@@ -333,6 +337,128 @@ redefined_on_load() ->
         stop([Name]),
         beamtalk_test_module:unload(Module),
         beamtalk_test_module:unload(Other)
+    end.
+
+%% The row stays, with a dead owner, so the next restart brings the class back. The failed
+%% attempt counts against the restart limit.
+failed_restart() ->
+    {Name, Module, Info} = compiled_class("BT5940Restart"),
+    {ok, Class} = beamtalk_class_registrar:register(Name, Info),
+    %% The monitor would restart it at once.
+    ok = beamtalk_class_monitor:unwatch(Name),
+    ok = meck:expect(beamtalk_class_publish, notify_compiler_server_register, fun(_, _) ->
+        meck:exception(error, bt5940_broken)
+    end),
+    ok = beamtalk_test_proc:kill_and_wait(Class),
+    ?assertMatch({error, {bt5940_broken, _}}, beamtalk_class_registry:restart_class(Name)),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
+    ?assertEqual({ok, Module}, beamtalk_class_metadata:lookup_module(Name)),
+    ?assertMatch({error, {bt5940_broken, _}}, beamtalk_class_registry:restart_class(Name)),
+    ok = meck:expect(beamtalk_class_publish, notify_compiler_server_register, fun(_, _) -> ok end),
+    ?assert(is_pid(beamtalk_class_registry:ensure_class(Name))),
+    %% Three attempts were made, which is the limit.
+    ?assertNotEqual(ok, beamtalk_class_restart_limit:check(Name)),
+    stop([Name]),
+    beamtalk_test_module:unload(Module).
+
+index_dies() ->
+    {Name, Module, Info0} = compiled_class("BT5940NoIndex"),
+    Info = Info0#{
+        method_xref => [#{selector => foo}],
+        state_var_xref => [#{name => x, line => 1}]
+    },
+    Real = whereis(beamtalk_xref),
+    is_pid(Real) andalso erlang:unregister(beamtalk_xref),
+    try
+        {ok, Class} = with_dying_index(fun() -> beamtalk_class_registrar:register(Name, Info) end),
+        ?assertEqual(Class, beamtalk_class_registry:ensure_class(Name)),
+        ?assertEqual(
+            {ok, Class},
+            with_dying_index(fun() -> beamtalk_class_registrar:register(Name, Info) end)
+        ),
+        ?assertEqual(Class, beamtalk_class_registry:ensure_class(Name))
+    after
+        is_pid(Real) andalso erlang:register(beamtalk_xref, Real),
+        stop([Name]),
+        beamtalk_test_module:unload(Module)
+    end.
+
+%% `beamtalk_xref` is a process that dies of the first write it gets.
+with_dying_index(Fun) ->
+    {Index, Ref} = spawn_monitor(fun() ->
+        true = erlang:register(beamtalk_xref, self()),
+        receive
+            {'$gen_call', _From, _Write} -> exit(bt5940_index_died)
+        end
+    end),
+    ok = beamtalk_test_wait:until(fun() -> whereis(beamtalk_xref) =:= Index end),
+    Answer = Fun(),
+    receive
+        {'DOWN', Ref, process, Index, Reason} -> ?assertEqual(bt5940_index_died, Reason)
+    after 4000 -> error(index_not_written)
+    end,
+    Answer.
+
+compiled_class(Prefix) ->
+    Name = beamtalk_test_unique:atom(Prefix),
+    Module = beamtalk_test_unique:atom("bt5940_compiled"),
+    Meta = #{
+        module_abi => beamtalk_module_abi:abi(),
+        superclass => nil,
+        fields => [],
+        method_info => #{}
+    },
+    Module = beamtalk_test_module:meta_module(Module, Meta),
+    {Name, Module, (info())#{module => Module, meta => Meta}}.
+
+%% The class process runs the method, while the registrar is about to write the new row.
+send_during_rename() ->
+    Old = beamtalk_test_unique:atom("BT5940Moving"),
+    New = beamtalk_test_unique:atom("BT5940Moved"),
+    {ok, Class} = beamtalk_class_registrar:register(Old, making()),
+    ok = hold_at(publish_class, New),
+    {Renamer, Ref} = spawn_monitor(fun() ->
+        exit({answer, beamtalk_class_registrar:rename(Old, New)})
+    end),
+    Registrar = held(),
+    ?assertEqual(made, call_method(Class)),
+    Registrar ! release,
+    ?assertEqual({ok, Class}, answer({Renamer, Ref})),
+    ?assertEqual(made, call_method(Class)),
+    stop([New]).
+
+%% The class is renamed after the class process has read its name, and before it looks the
+%% method up. The registrar does not wait for a class process, so this one can ask it.
+send_across_rename() ->
+    Old = beamtalk_test_unique:atom("BT5940Crossing"),
+    New = beamtalk_test_unique:atom("BT5940Crossed"),
+    {ok, Class} = beamtalk_class_registrar:register(Old, making()),
+    ok = meck:new(beamtalk_class_dispatch, [passthrough]),
+    ok = meck:expect(beamtalk_class_dispatch, handle_class_method_call, fun(S, A, Name, M, _) ->
+        Name =:= Old andalso ({ok, Class} = beamtalk_class_registrar:rename(Old, New)),
+        Methods =
+            case beamtalk_class_metadata:lookup_method_records(Name, class) of
+                Records when is_map(Records) -> Records;
+                _ -> #{}
+            end,
+        meck:passthrough([S, A, Name, M, Methods])
+    end),
+    ?assertEqual(made, call_method(Class)),
+    ?assertEqual(New, beamtalk_object_class:class_name(Class)),
+    stop([New]).
+
+making() ->
+    (info())#{class_methods => #{make => #{block => fun(_Self) -> made end, arity => 1}}}.
+
+%% As a process-bound send does, so that the method runs in the class process.
+call_method(Class) ->
+    case
+        gen_server:call(
+            Class, {class_method_call, make, [], {undefined, undefined, undefined, undefined}}, 4000
+        )
+    of
+        {ok, Answer} -> Answer;
+        Other -> Other
     end.
 
 %% As the compiler generates it: the definition carries the metadata.

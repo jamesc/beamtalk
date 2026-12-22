@@ -68,6 +68,9 @@ row (`update`, a restart, a removal) replaces or erases one.
 Test suites start classes without the runtime's supervision tree. The request then runs in
 the caller. While `beamtalk_runtime_sup` is running, only a removal does that, because a
 class process that is stopped at shutdown outlives the registrar.
+
+Embedded boot (`-mode embedded`) is not supported: it loads every module before the runtime has
+created the tables that their `-on_load` writes to. Releases use `-mode interactive`.
 """.
 
 -include("beamtalk.hrl").
@@ -434,9 +437,12 @@ restart_dead(#{name := Name} = Facts) ->
         {ok, _DeadOwner} ->
             case beamtalk_class_restart_limit:check(Name) of
                 ok ->
-                    Started = start_and_publish(Facts),
-                    ok = beamtalk_class_restart_limit:record(Name),
-                    Started;
+                    %% An attempt counts whether or not it succeeds.
+                    try
+                        start_and_publish(Facts)
+                    after
+                        ok = beamtalk_class_restart_limit:record(Name)
+                    end;
                 {error, _} = Spent ->
                     Spent
             end
@@ -466,11 +472,13 @@ start_process(Name) ->
             beamtalk_class_sup:start_child(Name)
     end.
 
-%% Publish the first row of the process `Pid`. A definition that cannot be published
-%% leaves no class behind.
+%% Publish the first row of the process `Pid`. When that fails, a name that had no class has
+%% none afterwards. A class that was there, but crashed, stays: its row then names a dead
+%% process, so the class can still be recovered (`beamtalk_class_registry:ensure_class/1`).
 -spec publish_new(facts(), pid()) -> {ok, pid()} | {error, term()}.
 publish_new(#{name := Name, meta := Meta, uses := Uses} = Facts, Pid) ->
     {MethodXref, StateVarXref} = XrefInputs = maps:get(xref_inputs, Facts),
+    Existed = beamtalk_class_metadata:lookup_owner(Name) =/= not_found,
     try
         View = with_current_superclass(beamtalk_class_facts:view(Facts)),
         %% The pid index first: a reader that finds the row can name its process.
@@ -485,8 +493,10 @@ publish_new(#{name := Name, meta := Meta, uses := Uses} = Facts, Pid) ->
         %% The class holds the name now, so an earlier class's rename away from it is history.
         ok = beamtalk_class_registry:forget_renames_from(Name),
         ok = notify_compiler(Name, Meta),
-        ok = beamtalk_class_publish:register_xref(Name, MethodXref),
-        ok = beamtalk_class_publish:register_state_var_xref(Name, StateVarXref),
+        ok = index(Name, fun() -> beamtalk_class_publish:register_xref(Name, MethodXref) end),
+        ok = index(Name, fun() ->
+            beamtalk_class_publish:register_state_var_xref(Name, StateVarXref)
+        end),
         ok = beamtalk_protocol_registry:register_uses(Name, Uses)
     of
         ok ->
@@ -496,12 +506,30 @@ publish_new(#{name := Name, meta := Meta, uses := Uses} = Facts, Pid) ->
             {ok, Pid}
     catch
         Class:Reason:Stacktrace ->
-            ok = remove_owned(Name, Pid),
+            case Existed of
+                true -> ok = release_name(Name, Pid);
+                false -> ok = remove_owned(Name, Pid)
+            end,
             %% Not `gen_server:stop/1`: the registrar never waits for a class process, and
             %% there is nothing left for its `terminate/2` to remove.
             true = erlang:unlink(Pid),
             true = exit(Pid, kill),
             erlang:raise(Class, Reason, Stacktrace)
+    end.
+
+%% Write to the cross-reference index. A `beamtalk_xref` that dies meanwhile does not undo the
+%% definition: the class's row is in place and holds the same rows, and a new `beamtalk_xref`
+%% builds its index from the rows of all classes (`beamtalk_xref:init/1`).
+-spec index(class_name(), fun(() -> ok)) -> ok.
+index(Name, Write) ->
+    try
+        Write()
+    catch
+        exit:{Reason, {gen_server, call, _}} ->
+            ?LOG_WARNING("Cross-reference index went down during a class definition", #{
+                class => Name, reason => Reason, domain => [beamtalk, runtime]
+            }),
+            ok
     end.
 
 %% ADR 0050 Phase 3. A class without a meta map has nothing the compiler can use.
@@ -559,9 +587,11 @@ replace(#{name := Name, meta := Meta, uses := Uses} = Facts, Old, New) ->
     ),
     ok = warn_about_subclasses(Name, Old, New),
     ok = notify_compiler(Name, Meta),
-    ok = beamtalk_class_publish:refresh_xref(Name, MethodXref),
+    ok = index(Name, fun() -> beamtalk_class_publish:refresh_xref(Name, MethodXref) end),
     %% `refresh_xref/2` has purged the state-variable rows with the others.
-    ok = beamtalk_class_publish:register_state_var_xref(Name, StateVarXref),
+    ok = index(Name, fun() ->
+        beamtalk_class_publish:register_state_var_xref(Name, StateVarXref)
+    end),
     ok = beamtalk_protocol_registry:register_uses(Name, Uses),
     announce_loaded(Name).
 
@@ -656,7 +686,8 @@ move_class(OldName, NewName, Pid) ->
     {ok, View} = beamtalk_class_facts:current_view(OldName),
     {ok, Row} = beamtalk_class_metadata:snapshot(OldName),
     Uses = beamtalk_protocol_registry:used_protocols(OldName),
-    ok = beamtalk_class_registry:record_class_pid(Pid, NewName),
+    %% The row first, then the pid index: the class process can be dispatching meanwhile, and
+    %% finds its facts by the name the index gives. `OldName`'s row goes last.
     ok = beamtalk_class_publish:publish_class(
         create,
         View#{name := NewName, owner => Pid},
@@ -665,6 +696,7 @@ move_class(OldName, NewName, Pid) ->
         %% The index keeps no rows under the new name, so the row holds none to rebuild.
         {[], []}
     ),
+    ok = beamtalk_class_registry:record_class_pid(Pid, NewName),
     ok = beamtalk_class_registry:forget_renames_from(NewName),
     %% BT-6479: a class object that holds `OldName` follows the rename by name.
     ok = beamtalk_class_registry:record_rename(OldName, NewName),
