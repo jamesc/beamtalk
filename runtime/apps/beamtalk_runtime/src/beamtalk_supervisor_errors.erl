@@ -23,7 +23,9 @@ recorded child MFAs call keep their module and name there.
     child_running_error/4,
     delete_failed_error/3,
     global_name_held_error/5,
+    reason_details/1,
     start_failed_error/4,
+    start_reason/1,
     stop_timeout_error/2,
     supervisor_unavailable_error/3
 ]).
@@ -40,7 +42,9 @@ reason; for a static parent whose nested supervisor child failed it is
 wrapped in OTP's `{shutdown, {failed_to_start_child, Id, _}}`. Its hint (the
 validator's message, or the `calling_self` hint) — or, when it has none, its
 message — becomes the hint of the start error, with the original error in
-`details`. Any other reason is formatted into the hint as before.
+`details` under `cause`. Any other reason is formatted into the hint, and is in
+`details` under `reason` (BT-6884), so a caller can tell a node at its process
+limit (`system_limit`) from a child that failed: `start_reason/1`.
 """.
 -spec start_failed_error(atom(), atom(), atom(), term()) -> #beamtalk_error{}.
 start_failed_error(Kind, ClassName, Selector, #beamtalk_error{} = Cause) ->
@@ -80,7 +84,32 @@ format_start_failed_error(Kind, ClassName, Selector, Reason) ->
             child_start_failed -> "start_child";
             _ -> "start_link"
         end,
-    beamtalk_error:new_fmt(Kind, ClassName, Selector, "supervisor ~ts failed: ~tp", [Verb, Reason]).
+    Error = beamtalk_error:new_fmt(
+        Kind, ClassName, Selector, "supervisor ~ts failed: ~tp", [Verb, Reason]
+    ),
+    beamtalk_error:with_details(Error, reason_details(Reason)).
+
+-doc "The `details` of an error for a process that did not start because of `Reason`.".
+-spec reason_details(term()) -> #{reason := term()}.
+reason_details(Reason) ->
+    #{reason => beamtalk_value_redaction:redact(start_reason(Reason))}.
+
+-doc """
+The reason at the bottom of any depth of nested `failed_to_start_child` wrappers,
+without the stack OTP pairs with a caught error: `{system_limit, Stack}` is
+`system_limit`.
+""".
+-spec start_reason(term()) -> term().
+start_reason({shutdown, {failed_to_start_child, _Id, Inner}}) ->
+    start_reason(Inner);
+start_reason({'EXIT', Reason}) ->
+    start_reason(Reason);
+start_reason({Reason, [Frame | _]}) when
+    tuple_size(Frame) =:= 4, is_atom(element(1, Frame)), is_atom(element(2, Frame))
+->
+    Reason;
+start_reason(Reason) ->
+    Reason.
 
 %% The text to show for a start failure's cause: its hint, else its message,
 %% else its kind.
