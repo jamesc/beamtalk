@@ -852,8 +852,8 @@ unimplSelectors includes: #perform:
 // SYSTEMNAVIGATION UNUSEDSELECTORS — dead-method candidates (BT-2207)
 // ===========================================================================
 
-// Load fixtures: a class with a used + an unused method, a runtime-called `hash`
-// override, a TestCase subclass, and a perform:-only caller.
+// Load fixtures: a class with a used + an unused method, a runtime-called `asJson`
+// method, a TestCase subclass, and a perform:-only caller.
 :load tests/repl-protocol/fixtures/unused_demo.bt
 // => Loaded: UnusedDemo
 
@@ -906,18 +906,18 @@ unusedRecord includesKey: #selector
   collect: [:r | r at: #class]) includes: UnusedDemo
 // => true
 
-// A `hash` override is NOT flagged even though nothing visibly sends it —
-// runtime-called-override exclusion (it is in runtimeCalledSelectors). `hash` is
+// An `asJson` method is NOT flagged even though nothing visibly sends it —
+// runtime-called-override exclusion (it is in runtimeCalledSelectors). `asJson` is
 // chosen deliberately: it is sent NOWHERE in stdlib source, so the sent-set does
 // not cover it, and the fixture's body is real Beamtalk, so the primitive
 // heuristic does not cover it — the runtimeCalledSelectors exclusion is the only
 // thing keeping it out, so this genuinely exercises that exclusion.
-unusedSelectors includes: #hash
+unusedSelectors includes: #asJson
 // => false
 
 // The override's body is real (non-primitive) Beamtalk, confirming the exclusion
 // above is doing the work rather than the primitive heuristic.
-SelectorAudit isPrimitiveMethod: #hash in: UnusedRuntimeCalled
+SelectorAudit isPrimitiveMethod: #asJson in: UnusedRuntimeCalled
 // => false
 
 // BT-5083: a `Server` subclass overriding `handleInfo:` is NOT flagged — the

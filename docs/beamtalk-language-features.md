@@ -1346,6 +1346,18 @@ This is a deliberate limit, not a gap to be closed. The keyed containers decide 
 
 Both containers use `=:=` for identity, so they agree with each other and with `List>>includes:` — `Set new add: 1 |> add: 1.0` holds two elements, matching a `Dictionary` keyed on `1` and `1.0`. What they cannot do is consult a user-defined `equals:`.
 
+##### `hash` cannot be defined
+
+For the same reason, **declaring `hash` is a compile error**, on either side of a class, in a `>>` method or extension, in a protocol, and in a `ClassBuilder` (which refuses it at `register`). `x hash` is compiled to Erlang's `phash2` of the value, and `Set`, `Dictionary` and `List>>unique` never ask an object for one. `Object>>hash` is `sealed`, and `x perform: #hash` answers the same as `x hash`. A class that wants a key of its own gives the method another name, such as `cacheKey`, or stores its data in one normal form. A class compiled before this rule still loads. A value class compiled that way still runs its own `hash` for `perform: #hash` until it is recompiled.
+
+<!-- btskip: does not run as written: `hash` cannot be defined -->
+```beamtalk
+Value subclass: Money
+  field: cents :: Integer = 0
+  hash -> Integer => self.cents
+  // error: `hash` cannot be defined
+```
+
 ##### What honours `equals:`
 
 | | Compares with |
@@ -1622,7 +1634,7 @@ variable first, or given to a builder outside such a cascade, is an ordinary
 closure, and its `super` belongs to the method that wrote it.
 
 **Inherited methods.** A built class inherits its superclass's methods, following
-a reload of the superclass. A `printString`, `displayString` or `hash` a
+a reload of the superclass. A `printString` or `displayString` a
 superclass writes wins over `Object`'s, as in a file-defined subclass.
 
 **Incremental piece API.** A class can be assembled one piece at a time before
@@ -3204,7 +3216,8 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 
 `printString` and `displayString` inherited from `Object`/`Value` are
 exempt (they're cosmetic defaults every class is expected to replace); every
-other inherited selector — including `equals:`/`hash` — needs `overriding:`.
+other inherited selector — including `equals:` — needs `overriding:`. A trait
+cannot provide `hash`, which [no class may define](#hash-cannot-be-defined).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
@@ -9921,6 +9934,10 @@ File open: "data.csv" do: [:handle |
 | `File exists: path` | `Boolean` | Test if a file exists |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
+| `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
+| `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
+| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable` and `mode`, links not followed |
+| `File setMode: path mode: 8r600` | `Result(Nil, Error)` | Set the permissions |
 | `File isFile: path` | `Boolean` | Test if path is a regular file |
 | `File isDirectory: path` | `Boolean` | Test if path is a directory |
 | `File mkdir: path` | `Result(Nil, Error)` | Create a directory (parent must exist) |
@@ -9929,6 +9946,7 @@ File open: "data.csv" do: [:handle |
 | `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory (a symbolic link is removed, not its target) |
 | `File deleteAll: path` | `Result(Nil, Error)` | Recursively delete a directory tree |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
+| `File syncDirectory: path` | `Result(Nil, Error)` | Force a directory's entries to disk, so a rename or new file survives a power cut |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
 | `File tempDirectory` | `String` | OS temporary directory path |
 | `File open: path mode: mode` | `Result(FileHandle, Error)` | Open a handle the caller must close |
@@ -9944,6 +9962,21 @@ File rename: "output.txt" to: "target/data/output.txt"
 File delete: "target/data/output.txt"
 File deleteAll: "target/data"
 ```
+
+**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories.
+
+**Permissions.** A mode is an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never exists with other permissions and appears complete, so a secret is never readable by others. A bit that the system cannot apply is an `unsupported` error, never ignored.
+
+**Surviving a power cut.** Write a new file, `sync` its handle, `rename:to:` it over the old one, then `syncDirectory:` the directory.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| `writeNew:contents:` | yes | yes | yes |
+| `writeNew:contents:mode:`, `setMode:mode:` | yes, except the sticky bit | yes, except the sticky bit | `unsupported` error |
+| `File info:`'s `mode` | permission bits | permission bits | `nil` |
+| `syncDirectory:` | `fsync` | `F_FULLFSYNC`, which also empties the drive's cache | `unsupported` error |
+
+On Linux and macOS, `writeNew:contents:mode:` needs a file system with permissions and hard links; FAT and some network shares answer `unsupported`.
 
 #### Incremental File I/O — FileHandle
 

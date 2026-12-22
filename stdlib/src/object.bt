@@ -277,13 +277,17 @@ ProtoObject subclass: Object
   /// ```
   sealed yourself -> Self => self
 
-  /// Return a hash value for the receiver.
+  /// Return a hash value for the receiver: Erlang's `phash2` of its value.
+  ///
+  /// Sealed: a class cannot define its own. `Set`, `Dictionary` and
+  /// `List>>unique` compare values inside the VM and would never ask for it.
+  /// For a key of your own, use another name, such as `cacheKey`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// 42 hash
   /// ```
-  hash -> Integer => @intrinsic hash
+  sealed hash -> Integer => @intrinsic hash
 
   /// Test value equality — the overridable counterpart to `=:=`.
   ///

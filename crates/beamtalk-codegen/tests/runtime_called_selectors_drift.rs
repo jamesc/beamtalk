@@ -23,8 +23,7 @@ use std::fs;
 use std::path::PathBuf;
 
 /// Entries of `runtimeCalledSelectors` with no runtime or compiler call site,
-/// found when this check was added (BT-6408). Existing tests assert `hash`
-/// (`workspace_native_api.btscript`) and all three
+/// found when this check was added (BT-6408). Existing tests assert both
 /// (`selector_audit_unused_test.bt`), so they stay until the owner decides to
 /// drop them. A listed entry that gains a manifest row, or leaves the `.bt`
 /// list, fails the test, so the list only shrinks.
@@ -32,10 +31,6 @@ const KNOWN_DRIFT: &[(&str, &str)] = &[
     (
         "inspect",
         "the runtime implements inspect itself and never calls a user override",
-    ),
-    (
-        "hash",
-        "the runtime implements hash itself and never calls a user override",
     ),
     (
         "isSupervisor",

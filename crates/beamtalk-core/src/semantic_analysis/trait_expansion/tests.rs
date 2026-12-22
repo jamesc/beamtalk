@@ -1442,26 +1442,23 @@ Value subclass: Report
 
 #[test]
 fn non_allowlisted_root_method_still_needs_overriding() {
-    // The allowlist is exactly two selectors — `hash` (inherited from
+    // The allowlist is exactly two selectors — `equals:` (inherited from
     // `Object`) still needs `overriding:` like any other inherited method.
-    // Also provides `equals:` so the (unrelated) "provides exactly one of
-    // equals:/hash" warning doesn't fire and get confused with the §3a
-    // message below by a loose substring match.
     let diagnostics = analyse(
-        "Protocol define: ConstantHash
+        "Protocol define: AlwaysEqual
   equals: other -> Boolean => true
-  hash -> Integer => 0
 
 Value subclass: Weird
-  uses: ConstantHash",
+  uses: AlwaysEqual",
     );
 
     let diag = diagnostics
         .iter()
         .find(|d| {
-            d.message.contains("hash") && d.message.contains("would otherwise inherit from Object")
+            d.message.contains("equals:")
+                && d.message.contains("would otherwise inherit from Object")
         })
-        .unwrap_or_else(|| panic!("expected a §3a error for `hash`, got {diagnostics:?}"));
+        .unwrap_or_else(|| panic!("expected a §3a error for `equals:`, got {diagnostics:?}"));
     assert_eq!(diag.severity, Severity::Error);
 }
 
@@ -1887,36 +1884,6 @@ fn internal_provided_method_is_error() {
     )
     .unwrap_or_else(|| panic!("{diagnostics:?}"));
     assert_eq!(diag.severity, Severity::Error);
-}
-
-#[test]
-fn equals_without_hash_is_warning() {
-    let diagnostics = analyse(
-        "Protocol define: Keyed
-  equals: other -> Boolean => true",
-    );
-
-    let diag = find_diagnostic(&diagnostics, "provides `equals:` but not `hash`")
-        .unwrap_or_else(|| panic!("{diagnostics:?}"));
-    assert_eq!(diag.severity, Severity::Warning);
-}
-
-#[test]
-fn equals_and_hash_together_is_silent() {
-    let diagnostics = analyse(
-        "Protocol define: Keyed
-  equals: other -> Boolean => true
-  hash -> Integer => 0",
-    );
-
-    assert!(
-        find_diagnostic(&diagnostics, "but not `hash`").is_none(),
-        "{diagnostics:?}"
-    );
-    assert!(
-        find_diagnostic(&diagnostics, "but not `equals:`").is_none(),
-        "{diagnostics:?}"
-    );
 }
 
 #[test]

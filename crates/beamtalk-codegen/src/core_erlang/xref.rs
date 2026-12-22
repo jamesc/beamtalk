@@ -15,7 +15,10 @@
 //! alike — split out of `gen_server/methods.rs`, which was actor-specific
 //! in name but carried this shared logic.
 
-use super::{CoreErlangGenerator, selector_mangler::MAX_ATOM_BYTES};
+use super::{
+    CoreErlangGenerator,
+    selector_mangler::{MAX_ATOM_BYTES, safe_atom_name},
+};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
@@ -442,7 +445,7 @@ impl CoreErlangGenerator {
             ),
             (
                 leaf::atom("selector"),
-                leaf::atom(method.selector.name().to_string()),
+                leaf::atom(safe_atom_name(&method.selector.name())),
             ),
             (leaf::atom("line"), leaf::int_lit(i64::from(def_line))),
             (leaf::atom("sends"), sends_doc),

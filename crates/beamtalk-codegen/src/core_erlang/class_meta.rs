@@ -18,6 +18,7 @@
 
 use super::CoreErlangGenerator;
 use super::gen_server::extract_package_from_module_name;
+use super::selector_mangler::safe_atom_name;
 use super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form;
@@ -649,7 +650,7 @@ impl CoreErlangGenerator {
                 continue;
             };
             entries.push((
-                leaf::atom(method.selector.name().to_string()),
+                leaf::atom(safe_atom_name(&method.selector.name())),
                 Self::constant_value_doc(&value),
             ));
         }
@@ -923,12 +924,8 @@ impl CoreErlangGenerator {
             && let Some(kw_sel) = &auto.keyword_constructor
         {
             let arity = class.state.len();
-            // Hash long keyword constructor selectors to stay within
-            // Erlang's 255-char atom limit. The meta selector must match what
-            // class_send emits so runtime dispatch finds the method.
-            let safe_sel = crate::core_erlang::selector_mangler::safe_class_method_selector(kw_sel);
             entries.push((
-                safe_sel,
+                safe_atom_name(kw_sel),
                 arity,
                 Self::synthesized_constructor_return_repr(class),
                 class
@@ -1011,7 +1008,8 @@ impl CoreErlangGenerator {
             })
             .collect();
         (
-            m.selector.name().to_string(),
+            // The atom a send of the selector carries, so dispatch finds the method.
+            safe_atom_name(&m.selector.name()),
             m.selector.arity(),
             return_type,
             param_types,

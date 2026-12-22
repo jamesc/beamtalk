@@ -7,6 +7,8 @@ Implemented (2026-09-28) — accepted 2026-09-23; v1 (Phases 0–6) shipped unde
 
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), trait bodies and `classState:`.** The rule that a trait body may not declare `classState:` is moot: `classState:` is a compile error everywhere.
 
+> **Amended 2026-12-22 (BT-6774), `hash`.** Defining `hash` is a compile error, in a protocol as in a class, and `Object>>hash` is `sealed`. So a provided `hash` needs no `overriding:` (it cannot be provided), and the warning for a protocol providing exactly one of `equals:` and `hash` (§3a, §13, Status 5) is removed. `equals:` still needs `overriding:`.
+
 > **Superseded in part by [ADR 0152](0152-remove-cross-file-extension-methods.md) (2026-11-24), foreign extensions.** §3a's "foreign extensions count as inherited" and the extension-conflict row of §12 no longer apply: there are no foreign extensions to inherit or conflict with, and the folded same-file `>>` is part of the class body. The rest of this ADR, including the live `P >> sel` patch of §11, is unchanged.
 
 Closes the question ADR 0005 left open as Q9 ("Mixins/traits: deferred to a

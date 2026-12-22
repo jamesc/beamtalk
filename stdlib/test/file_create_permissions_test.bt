@@ -1,0 +1,98 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// File writeNew:, setMode:mode:, syncDirectory: and FileInfo mode (BT-6824).
+// The races and the platform refusals are in beamtalk_file_tests.erl.
+
+TestCase subclass: FileCreatePermissionsTest
+
+  setUp =>
+    (File isDirectory: "target/bt-test-tmp/fcp")
+      ifTrue: [(File deleteAll: "target/bt-test-tmp/fcp") unwrap]
+    (File mkdirAll: "target/bt-test-tmp/fcp") unwrap
+    self
+
+  tearDown =>
+    (File isDirectory: "target/bt-test-tmp/fcp")
+      ifTrue: [(File deleteAll: "target/bt-test-tmp/fcp") unwrap]
+
+  internal needModes =>
+    System osFamily =:= "unix" ifFalse: [self skip: "no permission mode here"]
+
+  testWriteNewCreatesOnce =>
+    path := "target/bt-test-tmp/fcp/claim"
+    self assert: (File writeNew: path contents: "one") isOk
+    again := File writeNew: path contents: "two"
+    self assert: again error kind equals: #already_exists
+    self assert: again error reason equals: #eexist
+    self assert: (again error details at: #path) equals: path
+    self assert: (File readAll: path) unwrap equals: "one"
+
+  testWriteNewBinary =>
+    path := "target/bt-test-tmp/fcp/bytes"
+    bytes := Binary fromBytes: #(0, 255, 10)
+    self assert: (File writeNewBinary: path contents: bytes) isOk
+    self assert: (File readBinary: path) unwrap equals: bytes
+    again := File writeNewBinary: path contents: bytes
+    self assert: again error kind equals: #already_exists
+
+  testWriteNewDoesNotCreateTheParent =>
+    result := File writeNew: "target/bt-test-tmp/fcp/no/file" contents: "x"
+    self assert: result error kind equals: #directory_not_found
+    self deny: (File isDirectory: "target/bt-test-tmp/fcp/no")
+
+  testWriteNewWithMode =>
+    self needModes
+    path := "target/bt-test-tmp/fcp/secret"
+    self assert: (File writeNew: path contents: "s3cret" mode: 8r600) isOk
+    self assert: (File info: path) unwrap mode equals: 8r600
+    self assert: (File readAll: path) unwrap equals: "s3cret"
+    again := File writeNewBinary: path contents: (Binary fromBytes: #(1)) mode: 8r600
+    self assert: again error kind equals: #already_exists
+    // The private directory it was built in is gone
+    self assert: (File listDirectory: "target/bt-test-tmp/fcp") unwrap equals: #("secret")
+
+  testSetMode =>
+    self needModes
+    path := "target/bt-test-tmp/fcp/run.sh"
+    (File writeAll: path contents: "#!/bin/sh") unwrap
+    self assert: (File setMode: path mode: 8r755) isOk
+    info := (File info: path) unwrap
+    self assert: info mode equals: 8r755
+    self assert: info isExecutable
+    missing := File setMode: "target/bt-test-tmp/fcp/missing" mode: 8r600
+    self assert: missing error kind equals: #file_not_found
+
+  testModesAreRefusedOnWindows =>
+    System osFamily =:= "win32" ifFalse: [self skip: "Windows only"]
+    path := "target/bt-test-tmp/fcp/file"
+    created := File writeNew: path contents: "x" mode: 8r600
+    self assert: created error kind equals: #unsupported
+    self deny: (File exists: path)
+    (File writeAll: path contents: "x") unwrap
+    self assert: (File setMode: path mode: 8r600) error kind equals: #unsupported
+    self assert: (File info: path) unwrap mode equals: nil
+
+  testModeOutOfRange =>
+    result := File setMode: "target/bt-test-tmp/fcp" mode: -1
+    self assert: result error kind equals: #argument_error
+
+  testNonIntegerModeRaises =>
+    @expect type
+    self should: [File setMode: "target/bt-test-tmp/fcp" mode: "600"] raise: #type_error
+
+  testSyncDirectory =>
+    result := File syncDirectory: "target/bt-test-tmp/fcp"
+    System osFamily =:= "win32"
+      ifTrue: [self assert: result error kind equals: #unsupported]
+      ifFalse: [self assert: result isOk]
+
+  // An instance built before `mode` was a field is a map without that key.
+  testFileInfoBuiltBeforeModeWasAdded =>
+    @expect type
+    old := Erlang maps remove: #mode with: (File info: "target/bt-test-tmp/fcp") unwrap
+    self deny: (Erlang maps is_key: #mode with: old)
+    self assert: (old perform: #type) equals: #directory
+    self assert: (old perform: #mode) equals: nil
+    self assert: (old perform: #isExecutable) equals: false
+    self assert: (old printString includesSubstring: "FileInfo")
