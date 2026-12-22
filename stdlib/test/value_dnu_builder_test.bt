@@ -1,0 +1,66 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: `doesNotUnderstand:args:` overrides reached from an instance of a
+// class made with `ClassBuilder` (see value_dnu_override_test.bt for the rest).
+
+TestCase subclass: ValueDnuBuilderTest
+
+  // Each test registers a class and removes it again. A concurrent test that
+  // walks every loaded class would send to one that is already gone.
+  class serial -> Boolean => true
+
+  untyped: x => x
+
+  classNamed: name => Beamtalk classNamed: name
+
+  // An `Object subclass:` has no `new`; a builder-made subclass has instances.
+  testObjectSubclass =>
+    Object classBuilder name: #BT6727BuiltOnObject; superclass: Bt6727ObjectProxy; register
+    built := self classNamed: #BT6727BuiltOnObject
+    [
+      p := self untyped: (built perform: #new)
+      self assert: p foo equals: "dnu"
+      self assert: (p foo: 1 bar: 2) equals: "dnu"
+      self assert: (p perform: #foo) equals: "dnu"
+    ] ensure: [built removeFromSystem]
+
+  testBuilderSubclassInheritsOverride =>
+    Object classBuilder name: #BT6727Built;
+      superclass: Bt6727ValueProxy;
+      methods: #{#answer => [:inst | 42]};
+      register
+    built := self classNamed: #BT6727Built
+    [
+      p := self untyped: (built perform: #new)
+      self assert: p answer equals: 42
+      self assert: p foo equals: "dnu"
+      self assert: (p perform: #foo) equals: "dnu"
+      self assert: (p perform: #foo: withArguments: #(1)) equals: "dnu"
+    ] ensure: [built removeFromSystem]
+
+  testBuilderClassWithItsOwnOverride =>
+    Object classBuilder name: #BT6727BuiltOwn;
+      superclass: Object;
+      methods: #{#doesNotUnderstand:args: => [:inst :sel :args | #(sel, args)]};
+      register
+    built := self classNamed: #BT6727BuiltOwn
+    [
+      p := self untyped: (built perform: #new)
+      self assert: p foo equals: #(#foo, #())
+      self assert: (p foo: 1) equals: #(#foo:, #(1))
+      self assert: (p perform: #foo) equals: #(#foo, #())
+    ] ensure: [built removeFromSystem]
+
+  // An inherited compiled method's self send, on a receiver whose override is a
+  // builder block: the receiver's own override wins over the superclass's.
+  testBuilderOverrideAnswersCompiledSelfSend =>
+    Object classBuilder name: #BT6727BuiltOverride;
+      superclass: Bt6727ValueProxy;
+      methods: #{#doesNotUnderstand:args: => [:inst :sel :args | #(sel, args)]};
+      register
+    built := self classNamed: #BT6727BuiltOverride
+    [
+      p := self untyped: (built perform: #new)
+      self assert: p selfUnknown equals: #(#notDefinedAnywhere, #())
+    ] ensure: [built removeFromSystem]

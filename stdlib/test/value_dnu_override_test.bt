@@ -4,14 +4,13 @@
 // BT-6727: a `doesNotUnderstand:args:` override on a class whose instances are
 // values is called wherever the send would otherwise raise
 // `does_not_understand`: direct, untyped, `perform:` and self sends, for an own
-// or an inherited override. Hot reload of the override is covered by
+// or an inherited override. Classes made with `ClassBuilder` are covered by
+// value_dnu_builder_test.bt, and hot reload of the override by
 // tests/repl-protocol/cases/value_dnu_reload.btscript.
 
 TestCase subclass: ValueDnuOverrideTest
 
   untyped: x => x
-
-  classNamed: name => Beamtalk classNamed: name
 
   typedSend: p :: Bt6727ValueProxy => p foo
 
@@ -55,17 +54,6 @@ TestCase subclass: ValueDnuOverrideTest
     self assert: p own equals: "own"
     self assert: p known equals: "known"
 
-  // An `Object subclass:` has no `new`; a builder-made subclass has instances.
-  testObjectSubclass =>
-    Object classBuilder name: #BT6727BuiltOnObject; superclass: Bt6727ObjectProxy; register
-    built := self classNamed: #BT6727BuiltOnObject
-    [
-      p := self untyped: (built perform: #new)
-      self assert: p foo equals: "dnu"
-      self assert: (p foo: 1 bar: 2) equals: "dnu"
-      self assert: (p perform: #foo) equals: "dnu"
-    ] ensure: [built removeFromSystem]
-
   testSelfSend => self assert: Bt6727ValueProxy new selfUnknown equals: "dnu"
 
   // As on the class side (BT-5270): `super` skips the receiver's own class, so
@@ -96,46 +84,6 @@ TestCase subclass: ValueDnuOverrideTest
     p := self untyped: Bt6727EchoProxy new
     e := [p boom] on: Error do: [:ex | ex]
     self assert: e message equals: "boom"
-
-  testBuilderSubclassInheritsOverride =>
-    Object classBuilder name: #BT6727Built;
-      superclass: Bt6727ValueProxy;
-      methods: #{#answer => [:inst | 42]};
-      register
-    built := self classNamed: #BT6727Built
-    [
-      p := self untyped: (built perform: #new)
-      self assert: p answer equals: 42
-      self assert: p foo equals: "dnu"
-      self assert: (p perform: #foo) equals: "dnu"
-      self assert: (p perform: #foo: withArguments: #(1)) equals: "dnu"
-    ] ensure: [built removeFromSystem]
-
-  testBuilderClassWithItsOwnOverride =>
-    Object classBuilder name: #BT6727BuiltOwn;
-      superclass: Object;
-      methods: #{#doesNotUnderstand:args: => [:inst :sel :args | #(sel, args)]};
-      register
-    built := self classNamed: #BT6727BuiltOwn
-    [
-      p := self untyped: (built perform: #new)
-      self assert: p foo equals: #(#foo, #())
-      self assert: (p foo: 1) equals: #(#foo:, #(1))
-      self assert: (p perform: #foo) equals: #(#foo, #())
-    ] ensure: [built removeFromSystem]
-
-  // An inherited compiled method's self send, on a receiver whose override is a
-  // builder block: the receiver's own override wins over the superclass's.
-  testBuilderOverrideAnswersCompiledSelfSend =>
-    Object classBuilder name: #BT6727BuiltOverride;
-      superclass: Bt6727ValueProxy;
-      methods: #{#doesNotUnderstand:args: => [:inst :sel :args | #(sel, args)]};
-      register
-    built := self classNamed: #BT6727BuiltOverride
-    [
-      p := self untyped: (built perform: #new)
-      self assert: p selfUnknown equals: #(#notDefinedAnywhere, #())
-    ] ensure: [built removeFromSystem]
 
   testSupervisorHandle =>
     sup := (Bt6727SupervisorProxy supervise) unwrap
