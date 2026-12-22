@@ -94,8 +94,8 @@ registered_send_test_() ->
                     lifecycle_selectors_keep_their_answers(PeerNode)
                 end},
                 {"a remote named send to an actor already in the call chain is a deadlock", fun() ->
-                    call_chain_cycle_is_still_detected(PeerNode)
-                end},
+                        call_chain_cycle_is_still_detected(PeerNode)
+                    end},
                 {"a timeout on a remote actor whose migration failed says so", fun() ->
                     failed_migration_on_the_peer_is_explained(PeerNode)
                 end}
