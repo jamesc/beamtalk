@@ -14,6 +14,7 @@
 
 use crate::cli_common;
 
+use predicates::prelude::PredicateBooleanExt as _;
 use predicates::str::contains;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -316,7 +317,7 @@ fn escript_build_fails_for_an_application_that_is_not_there_bt_6911() {
             ("foo/rebar.config", "{deps, []}.\n"),
             (
                 "foo/src/foo.app.src",
-                "{application, foo, [{vsn, \"0.1.0\"}, {applications, [kernel, stdlib, not_built]}]}.\n",
+                "{application, foo, [{vsn, \"0.1.0\"}, {applications, [kernel, stdlib, ftp, not_built]}]}.\n",
             ),
             ("foo/src/foo.erl", "-module(foo).\n"),
         ],
@@ -342,21 +343,29 @@ fn escript_build_fails_for_an_application_that_is_not_there_bt_6911() {
         ],
     );
 
-    // One that only this machine's ERL_LIBS reaches does not count.
+    // One that only this machine's ERL_LIBS reaches does not count, and a copy
+    // there of one that is part of Erlang/OTP does not hide it.
     let libs = root.path().join("libs");
     write_files(
         &libs,
-        &[(
-            "not_built/ebin/not_built.app",
-            "{application, not_built, [{vsn, \"1\"}, {applications, []}]}.\n",
-        )],
+        &[
+            (
+                "not_built/ebin/not_built.app",
+                "{application, not_built, [{vsn, \"1\"}, {applications, []}]}.\n",
+            ),
+            (
+                "ftp/ebin/ftp.app",
+                "{application, ftp, [{vsn, \"1\"}, {applications, []}]}.\n",
+            ),
+        ],
     );
 
     build_command(&app)
         .env("ERL_LIBS", &libs)
         .assert()
         .failure()
-        .stderr(contains("application 'foo' needs 'not_built'"));
+        .stderr(contains("application 'foo' needs 'not_built'"))
+        .stderr(contains("needs 'ftp'").not());
     assert!(!app.join("out").exists(), "no escript is written");
 }
 

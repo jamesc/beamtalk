@@ -616,13 +616,13 @@ check_applications(AppFiles) ->
                    || {App, Dep} <- Missing]])
     end.
 
-%% Found under Erlang/OTP's own lib directory: one that only ERL_LIBS reaches
-%% is not on the machine the escript runs on.
+%% Looked up in Erlang/OTP's own lib directory, not on the code path: ERL_LIBS
+%% can hold applications that are not on the machine the escript runs on, and
+%% copies that hide Erlang/OTP's own.
 is_otp_app(App) ->
-    case code:lib_dir(App) of
-        {error, bad_name} -> false;
-        Dir -> lists:prefix(code:lib_dir() ++ "/", Dir)
-    end.
+    Name = atom_to_list(App),
+    Pattern = filename:join([Name ++ "{,-*}", "ebin", Name ++ ".app"]),
+    filelib:wildcard(Pattern, code:lib_dir()) =/= [].
 
 spec(File) ->
     case file:consult(File) of
