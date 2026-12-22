@@ -159,6 +159,7 @@
         <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
           <h1>{@page.name}</h1>
           <.trouble>{@page.error}</.trouble>
+          <.drafts drafts={Enum.filter(Code.open_drafts(@drafts), &(&1.class == @page.name))} />
         </section>
 
         <section :if={@view == :code and match?(%{sections: _}, @page)}>
@@ -233,12 +234,16 @@
           <.trouble :if={@method && not Code.listed?(@page, @method)}>
             {@page.name} has no method {@method.selector}. It may have been removed or renamed.
           </.trouble>
+          <% typing = match?(%{key: {_, _, s}} when is_binary(s), @editing) %>
           <div
-            :if={@method && not Code.listed?(@page, @method) && Code.draft?(@drafts, @method)}
+            :if={
+              @method && not Code.listed?(@page, @method) &&
+                (typing or Code.draft?(@drafts, @method))
+            }
             class="open"
           >
-            <.editor :if={@editing} editing={@editing} error={@edit_error} moved={false} />
-            <div :if={!@editing and @role == :owner} class="line">
+            <.editor :if={typing} editing={@editing} error={@edit_error} moved={false} />
+            <div :if={!typing and @role == :owner} class="line">
               <button type="button" class="btn" phx-click="edit" phx-value-what="method">
                 Go on editing
               </button>
@@ -530,12 +535,7 @@
           </div>
           <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
 
-          <div :if={Code.open_drafts(@drafts) != []} class="block">
-            <h2 class="part">Typed, not accepted</h2>
-            <.link :for={draft <- Code.open_drafts(@drafts)} patch={draft.to} class="link mono">
-              {draft.label}
-            </.link>
-          </div>
+          <.drafts drafts={Code.open_drafts(@drafts)} />
 
           <div :if={match?(%{files: [_ | _]}, @git)} class="block">
             <h2 class="part">On disk, not committed</h2>

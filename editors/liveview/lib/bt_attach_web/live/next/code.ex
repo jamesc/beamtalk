@@ -475,15 +475,31 @@ defmodule BtAttachWeb.Live.Next.Code do
     if here?, do: socket, else: assign(socket, editing: nil, edit_error: nil)
   end
 
-  @doc "Every edit that was typed and not accepted, as `%{label, to}`."
+  @doc """
+  Every edit that was typed and not accepted, as `%{key, class, label, to, text}`.
+  The text is here because the class or the method it was typed for may be gone,
+  and then no editor can show it.
+  """
   def open_drafts(drafts) do
     for {{class, side, selector}, %{base: base, text: text}} <- Enum.sort(drafts), base != text do
       name = selector || "a new method"
       label = if side == "class", do: "#{class} class » #{name}", else: "#{class} » #{name}"
       to = if selector, do: Paths.method(class, side, selector), else: Paths.class(class)
-      %{label: label, to: to}
+      key = draft_key({class, side, selector})
+      %{key: key, class: class, label: label, to: to, text: text}
     end
   end
+
+  @doc "Throw away the text typed under `key`, one of `open_drafts/1`'s."
+  def discard_draft(%{assigns: %{drafts: drafts, editing: editing}} = socket, key) do
+    kept = Map.reject(drafts, fn {edit, _draft} -> draft_key(edit) == key end)
+
+    if editing != nil and not Map.has_key?(kept, editing.key),
+      do: cancel_edit(socket),
+      else: assign(socket, :drafts, kept)
+  end
+
+  defp draft_key({class, side, selector}), do: Enum.join([class, side, selector], " ")
 
   @doc "True when there is unaccepted text for the method shown."
   def draft?(drafts, %{class: class, side: side, selector: selector}) do

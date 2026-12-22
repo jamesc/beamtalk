@@ -32,6 +32,7 @@ defmodule BtAttachWeb.NextLive do
   alias BtAttachWeb.Live.Next.Find
   alias BtAttachWeb.Live.Next.Objects
   alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.Next.SourceLines
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
@@ -230,6 +231,9 @@ defmodule BtAttachWeb.NextLive do
 
   def handle_event("draft", %{"source" => source}, socket),
     do: {:noreply, Code.keep_draft(socket, source)}
+
+  def handle_event("discard_draft", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Code.discard_draft(socket, key)}
 
   def handle_event("cancel_edit", _params, socket), do: {:noreply, Code.cancel_edit(socket)}
 
@@ -577,6 +581,36 @@ defmodule BtAttachWeb.NextLive do
         <span class="mute small">Live as soon as you accept it. On disk when you save.</span>
       </div>
     </form>
+    """
+  end
+
+  attr :drafts, :list, required: true, doc: "`Code.open_drafts/1`"
+
+  # What was typed and not accepted, in full: also when there is no page left to
+  # edit it on.
+  defp drafts(assigns) do
+    ~H"""
+    <div :if={@drafts != []} class="block">
+      <h2 class="part">Typed, not accepted</h2>
+      <div :for={draft <- @drafts} class="draft">
+        <div class="line">
+          <.link patch={draft.to} class="link mono">{draft.label}</.link>
+          <button
+            type="button"
+            class="link end"
+            aria-label={"Discard what you typed for #{draft.label}"}
+            phx-click="discard_draft"
+            phx-value-key={draft.key}
+          >
+            Discard
+          </button>
+        </div>
+        <.code
+          lines={SourceLines.split(draft.text)}
+          label={"What you typed for #{draft.label}"}
+        />
+      </div>
+    </div>
     """
   end
 
