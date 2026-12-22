@@ -56,8 +56,7 @@ TestCase subclass: NestedPrintStringTest
       assertNested: #(NpsHolder item: #(NpsHidden new))
       printsAs: "#(NpsHolder(item: #(NpsHidden(hidden))))"
 
-  // Two equal values with an override both print; the cycle guard is only for
-  // values that are expanded.
+  // Two equal values with an override both print.
   testEqualSiblings =>
     self
       assertNested: #(NpsHidden new, NpsHidden new)

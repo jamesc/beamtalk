@@ -121,7 +121,9 @@ dictionary, which the report lists, holds the child class (BT-6798).
 -include("beamtalk_supervisor_internal.hrl").
 
 -export([format_status/2, merge_secrets/3, redact_actor_state/1, redacted/0, secret_slots/1]).
--export([redact_process_state/2, redact_start_failure/2, redact_supervisor_state/1]).
+-export([
+    declares_secrets/1, redact_process_state/2, redact_start_failure/2, redact_supervisor_state/1
+]).
 -export([install_crash_report_filter/0, crash_report_filter/2]).
 
 -define(REDACTED, <<"[redacted]">>).
@@ -161,6 +163,19 @@ secret_slots(Module) ->
                 {Slots, Selectors} when is_list(Slots), is_list(Selectors) -> Slots;
                 Other -> erlang:error({malformed_secret_metadata, Module, Other})
             end
+    end.
+
+-doc """
+Whether the actor class of `Module` declares a secret slot, in `class secretState`
+or, for a `native:` actor, in its backing module. Yes if that cannot be read.
+""".
+-spec declares_secrets(module()) -> boolean().
+declares_secrets(Module) ->
+    try
+        {module, Module} = code:ensure_loaded(Module),
+        module_slots(Module) =/= []
+    catch
+        _:_ -> true
     end.
 
 -doc """

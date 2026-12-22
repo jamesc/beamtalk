@@ -682,7 +682,7 @@ run_change(Pid, Module, Extra, Attempts, AwaitTurn) ->
         Class:Error:Stacktrace ->
             ?LOG_DEBUG(
                 "Code change failed for ~p: ~p:~p",
-                [Module, Class, Error],
+                [Module, Class, beamtalk_migration_status:log_reason(Module, Error)],
                 #{stacktrace => Stacktrace, domain => [beamtalk, runtime]}
             ),
             {error, {Class, Error}}
@@ -728,7 +728,7 @@ change_then_resume(Pid, Module, Extra, Attempts) ->
                         <<"code change failed; the actor is left suspended (ADR 0123 section 3)">>,
                     module => Module,
                     pid => Pid,
-                    reason => Reason
+                    reason => beamtalk_migration_status:log_reason(Module, Reason)
                 },
                 #{domain => [beamtalk, runtime]}
             ),
