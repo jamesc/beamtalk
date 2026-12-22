@@ -23,7 +23,7 @@
 //! [`Pass1Cache`] because `detect_changes` runs for every build — including
 //! manifest-less single-file builds, where `Pass1Cache` never applies.
 
-use beamtalk_core::semantic_analysis::class_hierarchy::ClassInfo;
+use beamtalk_core::semantic_analysis::class_hierarchy::{ClassHierarchy, ClassInfo};
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
@@ -64,7 +64,9 @@ pub(crate) const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 /// v10: `MethodInfo` dropped its single-variant `kind` field (BT-5220).
 /// v11: `ClassInfo` replaced `in_caller_new1` with `in_caller_constructors`
 /// (ADR 0167 §4).
-const CACHE_VERSION: u32 = 11;
+/// v12: the cache records the rule those verdicts were made by
+/// (`constructor_rule`).
+const CACHE_VERSION: u32 = 12;
 
 /// On-disk representation of the Pass 1 metadata cache.
 ///
@@ -81,6 +83,12 @@ pub(crate) struct Pass1Cache {
     /// If the manifest has changed since, the entire cache is invalidated.
     #[serde(with = "system_time_serde")]
     manifest_mtime: Option<SystemTime>,
+
+    /// The list of functions the entries' `in_caller_constructors` verdicts
+    /// were judged by (`ClassHierarchy::in_caller_constructor_rule_key`). If
+    /// this compiler's list differs, everything is recompiled: the verdicts are
+    /// also in the compiled classes and in their callers.
+    constructor_rule: String,
 
     /// Per-file metadata entries, keyed by the canonical source path (as string).
     entries: HashMap<String, CacheEntry>,
@@ -346,18 +354,25 @@ enum CacheLoadResult {
     Hit(Pass1Cache),
     /// No cache found, or cache was corrupt/version-mismatched.
     Miss,
-    /// Cache existed but manifest changed — all files must be recompiled.
+    /// Cache existed but the manifest, or the rule in
+    /// [`Pass1Cache::constructor_rule`], changed — all files must be recompiled.
     ManifestInvalidated,
 }
 
 /// Load the Pass 1 cache from `build_dir`, if it exists and is valid.
 ///
 /// Returns `Miss` if the cache doesn't exist, has a version mismatch,
-/// or is corrupt. Returns `ManifestInvalidated` if the manifest has changed.
+/// or is corrupt. Returns `ManifestInvalidated` if the manifest or the
+/// constructor rule has changed.
 fn load_cache(build_dir: &Utf8Path, manifest_path: Option<&Utf8Path>) -> CacheLoadResult {
     let Some(cache) = load_sidecar::<Pass1Cache>(build_dir) else {
         return CacheLoadResult::Miss;
     };
+
+    if cache.constructor_rule != ClassHierarchy::in_caller_constructor_rule_key() {
+        info!("The rule for constructors that run in the caller has changed — rebuilding");
+        return CacheLoadResult::ManifestInvalidated;
+    }
 
     // Manifest mtime check: if beamtalk.toml has changed, invalidate everything
     if let Some(mp) = manifest_path {
@@ -388,6 +403,7 @@ fn save_cache(
 
     let cache = Pass1Cache {
         version: CACHE_VERSION,
+        constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
         manifest_mtime,
         entries: file_entries,
     };
@@ -1229,6 +1245,7 @@ mod tests {
 
         let cache = Pass1Cache {
             version: 999,
+            constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
             manifest_mtime: None,
             entries: HashMap::new(),
         };
@@ -1238,6 +1255,30 @@ mod tests {
         assert!(matches!(
             load_cache(&build_dir, None),
             CacheLoadResult::Miss
+        ));
+    }
+
+    /// The entries store which constructors run in the caller, so a cache judged
+    /// by another list of safe functions is not reused.
+    #[test]
+    fn test_cache_invalidated_when_the_constructor_rule_changes() {
+        let temp = TempDir::new().unwrap();
+        let build_dir = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+
+        let rule = ClassHierarchy::in_caller_constructor_rule_key();
+        assert!(rule.contains("erlang:make_ref"));
+        let cache = Pass1Cache {
+            version: CACHE_VERSION,
+            constructor_rule: rule.replace("erlang:make_ref", "ets:new"),
+            manifest_mtime: None,
+            entries: HashMap::new(),
+        };
+        let data = serde_json::to_string(&cache).unwrap();
+        fs::write(build_dir.join(CACHE_FILENAME), data).unwrap();
+
+        assert!(matches!(
+            load_cache(&build_dir, None),
+            CacheLoadResult::ManifestInvalidated
         ));
     }
 
@@ -1317,6 +1358,7 @@ mod tests {
 
         let cache = Pass1Cache {
             version: CACHE_VERSION,
+            constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
             manifest_mtime: None,
             entries,
         };
@@ -1353,6 +1395,7 @@ mod tests {
         );
         let cache = Pass1Cache {
             version: CACHE_VERSION,
+            constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
             manifest_mtime: None,
             entries,
         };
@@ -1406,6 +1449,7 @@ mod tests {
         );
         let cache = Pass1Cache {
             version: CACHE_VERSION,
+            constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
             manifest_mtime: None,
             entries,
         };
@@ -1450,6 +1494,7 @@ mod tests {
         );
         let cache = Pass1Cache {
             version: CACHE_VERSION,
+            constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
             manifest_mtime: None,
             entries,
         };
@@ -1482,6 +1527,7 @@ mod tests {
         );
         let cache2 = Pass1Cache {
             version: CACHE_VERSION,
+            constructor_rule: ClassHierarchy::in_caller_constructor_rule_key(),
             manifest_mtime: None,
             entries: entries2,
         };

@@ -145,6 +145,7 @@ remove_claimed_dead_class(ClassName, Module, Owner, Announce) ->
                     %% again with a full restart allowance once redefined.
                     ok = forget_restart_budget(ClassName),
                     beamtalk_class_registry:forget_dead_incarnations(ClassName),
+                    ok = beamtalk_constructor_owner:class_gone(ClassName),
                     case Announce of
                         announce -> announce_dead_class_removed(ClassName, Module);
                         silent -> ok
@@ -220,4 +221,5 @@ teardown_registration(ClassName, Pid, ForgetPidRows) ->
         catch
             _:_ -> ok
         end),
-    ok.
+    %% The class's constructor owner goes with it, or follows a rename.
+    beamtalk_constructor_owner:class_gone(ClassName).
