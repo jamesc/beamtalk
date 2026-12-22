@@ -13,10 +13,11 @@
 %%   processes     processes on the node after start
 %%   init_sum_ms   sum of beamtalk_object_class:init/1 durations during start,
 %%                 or -1 once the per-class process is gone
-%%   load_ms       wall time to load the bt@*.beam modules in the directories
-%%                 named by BOOT_BENCH_LOAD (colon-separated), each running its
-%%                 on_load registration; 0 when unset
-%%   loaded_modules  how many of those modules loaded
+%%   load_ms       wall time of beamtalk_module_activation:activate_modules/2, the
+%%                 way a release and an escript load their classes, over the
+%%                 bt@*.beam modules in the directories named by BOOT_BENCH_LOAD
+%%                 (colon-separated); 0 when unset
+%%   loaded_modules  how many of those modules were activated
 
 -module(boot_bench).
 
@@ -83,6 +84,6 @@ load_dirs(Spec) ->
      || D <- Dirs, B <- filelib:wildcard(filename:join(D, "bt@*.beam"))
     ],
     T0 = erlang:monotonic_time(nanosecond),
-    Results = [code:ensure_loaded(M) || M <- Mods],
+    {ok, Errors} = beamtalk_module_activation:activate_modules(Mods, #{}),
     T1 = erlang:monotonic_time(nanosecond),
-    {T1 - T0, length([ok || {module, _} <- Results])}.
+    {T1 - T0, length(Mods) - length(Errors)}.

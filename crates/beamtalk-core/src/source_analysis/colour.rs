@@ -13,7 +13,7 @@
 //! fixture `tests/fixtures/colour_cases.json`, which `tests/colour_fixture.rs`
 //! generates.
 
-use super::{Span, Token, TokenKind, lex};
+use super::{Span, Token, TokenKind, Trivia, lex_with_eof};
 
 /// The colour of one [`ColourSpan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -106,11 +106,12 @@ pub fn colour_spans(source: &str) -> Vec<ColourSpan> {
     let mut spans = Vec::new();
     let mut end = 0;
     let mut previous: Option<Token> = None;
-    for token in lex(source) {
+    // The end of the file is a token too: the last comment belongs to it.
+    for token in lex_with_eof(source) {
         let span = token.span();
         // A string's error token can point inside a literal already passed.
         if span.start() >= end {
-            colour_gap(source, end, span.start(), previous.as_ref(), &mut spans);
+            colour_gap(source, end, previous.as_ref(), &token, &mut spans);
             if let Some(class) = class_of(&token, previous.as_ref()) {
                 push(&mut spans, span.start(), span.end(), class);
             }
@@ -118,45 +119,59 @@ pub fn colour_spans(source: &str) -> Vec<ColourSpan> {
         end = end.max(span.end());
         previous = Some(token);
     }
-    let length = u32::try_from(source.len()).unwrap_or(u32::MAX);
-    colour_gap(source, end, length, previous.as_ref(), &mut spans);
     spans
 }
 
-/// Between two tokens is only trivia, and the braces of an interpolation, which
-/// no token covers. After an error there can also be the rest of what the lexer
-/// gave up on (a string with an unknown escape), which has no colour.
+/// Between two tokens are the trivia they carry, and what no token covers: a
+/// brace of an interpolation, or the rest of what the lexer gave up on (a string
+/// with an unknown escape), which has no colour.
 fn colour_gap(
     source: &str,
     start: u32,
-    end: u32,
     previous: Option<&Token>,
+    next: &Token,
     spans: &mut Vec<ColourSpan>,
 ) {
-    let Some(gap) = source.get(start as usize..end as usize) else {
-        return;
+    let trailing = previous.map_or(&[][..], Token::trailing_trivia);
+    let leading = next.leading_trivia();
+    let leading_at = next.span().start().saturating_sub(trivia_len(leading));
+    let closes_interpolation = matches!(
+        next.kind(),
+        TokenKind::StringSegment(_) | TokenKind::StringEnd(_)
+    );
+    // What follows the last token of an interpolation is before its `}`. What
+    // follows a string the lexer gave up on is after the rest of that string.
+    let (trailing_at, uncovered) = if closes_interpolation {
+        (start, start + trivia_len(trailing)..leading_at)
+    } else {
+        let at = leading_at.saturating_sub(trivia_len(trailing)).max(start);
+        (at, start..at)
     };
+
+    colour_comments(trailing, trailing_at, spans);
     let after_error = previous.is_some_and(|p| matches!(p.kind(), TokenKind::Error(_)));
-    if after_error && !gap.trim_start().starts_with("//") {
-        return;
-    }
-    let mut at = start;
-    for line in gap.split_inclusive('\n') {
-        let mut offset = at;
-        for (i, c) in line.char_indices() {
-            if line[i..].starts_with("//") {
-                let text = line[i..].trim_end_matches(['\n', '\r']);
-                push(spans, offset, offset + byte_len(text), ColourClass::Comment);
-                break;
-            }
-            let after = offset + u32::try_from(c.len_utf8()).unwrap_or(1);
-            if matches!(c, '{' | '}') {
-                push(spans, offset, after, ColourClass::Interpolation);
-            }
-            offset = after;
+    if closes_interpolation || !after_error {
+        let range = uncovered.start as usize..uncovered.end as usize;
+        for (i, _) in source.get(range).unwrap_or("").match_indices(['{', '}']) {
+            let brace = uncovered.start + u32::try_from(i).unwrap_or(u32::MAX);
+            push(spans, brace, brace + 1, ColourClass::Interpolation);
         }
-        at += byte_len(line);
     }
+    colour_comments(leading, leading_at, spans);
+}
+
+fn colour_comments(trivia: &[Trivia], mut at: u32, spans: &mut Vec<ColourSpan>) {
+    for part in trivia {
+        let end = at + byte_len(part.as_str());
+        if part.is_comment() {
+            push(spans, at, end, ColourClass::Comment);
+        }
+        at = end;
+    }
+}
+
+fn trivia_len(trivia: &[Trivia]) -> u32 {
+    trivia.iter().map(|part| byte_len(part.as_str())).sum()
 }
 
 fn byte_len(text: &str) -> u32 {
@@ -245,17 +260,44 @@ mod tests {
 
     #[test]
     fn the_rest_of_a_string_the_lexer_gave_up_on_has_no_colour() {
-        for source in [r#""a \q http://x" foo"#, r#""\q {y}" foo"#] {
+        for source in [
+            r#""a \q http://x" foo"#,
+            r#""a \q // b" foo"#,
+            r#""\q {y}" foo"#,
+        ] {
             assert_eq!(colours(source), [("foo", ColourClass::Name)], "{source}");
         }
     }
 
     #[test]
     fn a_comment_after_an_error_is_still_a_comment() {
-        let colours = colours("x § // why\ny");
-        assert!(
-            colours.contains(&("// why", ColourClass::Comment)),
-            "{colours:?}"
-        );
+        for source in [
+            "x § // why\ny",
+            "x := \"\\q\" // why\ny",
+            "x := \"\\q\"\n// why",
+        ] {
+            let colours = colours(source);
+            assert!(
+                colours.contains(&("// why", ColourClass::Comment)),
+                "{source}: {colours:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_inside_an_interpolation_leaves_its_braces_coloured() {
+        for source in ["\"{x §}\"", "\"{x § }\"", "\"{§}{y}\""] {
+            let colours = colours(source);
+            for brace in ["{", "}"] {
+                assert_eq!(
+                    colours
+                        .iter()
+                        .filter(|c| **c == (brace, ColourClass::Interpolation))
+                        .count(),
+                    source.matches(brace).count(),
+                    "{source}: {colours:?}"
+                );
+            }
+        }
     }
 }

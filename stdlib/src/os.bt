@@ -18,7 +18,11 @@ sealed typed Object subclass: OS
   /// The whole string is one shell command line (`/bin/sh -c` on Unix,
   /// `cmd.exe /d /s /c` on Windows), so `;`, `&&`, pipes and variables work there as
   /// they do in that shell. The exit status is not reported: a failing command
-  /// answers what it wrote to stdout.
+  /// answers what it wrote to stdout. That includes a program the shell cannot
+  /// find or run: the call does not raise, and what the shell says about it goes
+  /// to the node's stderr. To know whether a program started and how it ended,
+  /// use `Subprocess open:args:`, which answers an error `Result` for a program
+  /// it cannot start, and `exitCode`.
   ///
   /// The shell gets the string exactly as written, so quote it by that shell's
   /// rules. On Windows a path with a space needs double quotes, as in

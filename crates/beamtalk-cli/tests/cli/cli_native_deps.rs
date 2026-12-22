@@ -22,6 +22,7 @@
 
 use crate::cli_common;
 use crate::cli_common::git;
+use crate::cli_escript::{assert_prints, run_escript};
 
 use predicates::prelude::PredicateBooleanExt;
 use std::collections::hash_map::DefaultHasher;
@@ -694,6 +695,27 @@ fn deps_update_moves_one_hex_package() {
     assert_eq!(checked_out_version(project, "foo"), "1.1.0");
     assert_eq!(checked_out_version(project, "bar"), "2.0.0");
     assert_eq!(locked_hex_version(project, "bar"), "2.0.0");
+}
+
+/// BT-6911: `build --escript` bundles a hex dependency.
+#[test]
+fn escript_bundles_hex_dep() {
+    let repo = HexRepo::new(&["foo@1.0.0"]);
+    let project = cli_common::fixture_project();
+    let project = project.path();
+    write_hex_manifest(project, &[("foo", "~> 1.0")]);
+    std::fs::write(
+        project.join("src/Cli.bt"),
+        "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+         Console printLine: (Erlang foo) version printString\n",
+    )
+    .expect("write Cli.bt");
+
+    repo.beamtalk(project)
+        .args(["build", "--escript", "--entry", "Cli main:", "-o", "out"])
+        .assert()
+        .success();
+    assert_prints(&run_escript(project, &[]), "\"1.0.0\"\n");
 }
 
 /// BT-5730: rebar3 reuses a dependency's compiled output whenever it is newer

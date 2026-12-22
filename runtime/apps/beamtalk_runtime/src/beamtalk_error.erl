@@ -32,6 +32,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
     with_selector/2,
     with_hint/2,
     with_details/2,
+    with_start_cause/2,
     format/1,
     format_safe/1,
     format_safe/2,
@@ -193,6 +194,21 @@ Example:
 -spec with_details(#beamtalk_error{}, map()) -> #beamtalk_error{}.
 with_details(Error, Details) ->
     Error#beamtalk_error{details = Details}.
+
+-doc """
+Record on `Error`, the error of a start that failed, what made it fail:
+`StartReason` is the `Reason` of the start's `{error, Reason}`.
+`Exception>>reason` then answers the original error
+(`beamtalk_exception_handler:start_cause/1`). Message, hint and the other details
+stay as they are; the hint is where the reason is shown as text.
+
+Every way to start a process that can fail in `initialize` uses this: the generated
+`spawn` functions, the named and remote spawns, and the supervisor starts.
+""".
+-spec with_start_cause(#beamtalk_error{}, term()) -> #beamtalk_error{}.
+with_start_cause(#beamtalk_error{details = Details} = Error, StartReason) ->
+    Cause = beamtalk_exception_handler:start_cause(StartReason),
+    Error#beamtalk_error{details = Details#{?BT_START_CAUSE_KEY => Cause}}.
 
 -doc """
 Format an error for user-facing display.

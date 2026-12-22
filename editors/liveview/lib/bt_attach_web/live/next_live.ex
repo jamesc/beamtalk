@@ -127,14 +127,14 @@ defmodule BtAttachWeb.NextLive do
       :ok
     else
       other ->
-        WorkspaceSession.force_close(socket.assigns.token, pid)
+        WorkspaceSession.abandon(socket.assigns.token, pid)
         {:error, WorkspaceSession.subscribe_error(other)}
     end
   end
 
   @impl true
   def terminate(_reason, %{assigns: %{attached: true} = assigns}),
-    do: WorkspaceSession.leave(assigns.token, assigns.watched)
+    do: WorkspaceSession.leave(assigns.token, assigns.session_pid, assigns.watched)
 
   def terminate(_reason, _socket), do: :ok
 
@@ -152,8 +152,15 @@ defmodule BtAttachWeb.NextLive do
         list_open: false
       )
 
-    {:noreply, socket |> Find.close() |> read()}
+    {:noreply, socket |> Find.close() |> clear_unread() |> read()}
   end
+
+  # Without a session nothing can be read, and what the last place showed must not
+  # stand under the address of this one.
+  defp clear_unread(%{assigns: %{attached: true}} = socket), do: socket
+
+  defp clear_unread(socket),
+    do: assign(socket, page: nil, method: nil, uses: nil, object: nil, processes: nil)
 
   # Read what the current place shows. Called again whenever the image changed.
   defp read(%{assigns: %{attached: false}} = socket), do: socket
@@ -165,8 +172,12 @@ defmodule BtAttachWeb.NextLive do
     socket |> read(place, params) |> Code.leave_editor()
   end
 
-  defp read(socket, :home, _params) do
-    case Code.first_class(socket.assigns.rows) do
+  # The class already on the page stays: another class being loaded is no reason to
+  # move the reader.
+  defp read(%{assigns: %{rows: rows, page: page}} = socket, :home, _params) do
+    shown = page && Enum.find(rows, &(&1["name"] == page.name))
+
+    case if(shown, do: page.name, else: Code.first_class(rows)) do
       nil -> socket |> assign(page: nil, method: nil, uses: nil) |> title("Code")
       class -> read(socket, :class, %{"class" => class})
     end

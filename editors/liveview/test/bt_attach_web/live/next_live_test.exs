@@ -24,6 +24,12 @@ defmodule BtAttachWeb.NextLiveTest do
     def subscribe_transcript(_pid), do: {:badrpc, :nodedown}
   end
 
+  defmodule NoBindings do
+    use BtAttachWeb.StubClientOverrides
+
+    def subscribe_bindings(_pid), do: {:badrpc, :nodedown}
+  end
+
   setup %{conn: conn} do
     Application.put_env(:bt_attach, :workspace_client, Stub)
 
@@ -130,6 +136,21 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(open(conn, "/next"), ".banner", "Not connected")
     end
 
+    test "a subscription that half worked is dropped again", %{conn: conn} do
+      Application.put_env(:bt_attach, :workspace_client, NoBindings)
+      view = open(conn, "/next")
+      assert has_element?(view, ".banner", "Not connected")
+      assert {:unsubscribe_all, view.pid} in Stub.calls()
+    end
+
+    test "without a session another address does not show the last page", %{conn: conn} do
+      view = open(conn, "/next/code/Counter")
+      lose_session(view)
+      render_patch(view, "/next/code/Integer")
+      refute has_element?(view, "h1", "Counter")
+      assert has_element?(view, ".banner", "went away")
+    end
+
     test "when the session dies the page says so and stops offering to run code", %{conn: conn} do
       view = open(conn, "/next")
       assert has_element?(view, "#print-form")
@@ -158,6 +179,17 @@ defmodule BtAttachWeb.NextLiveTest do
 
       view |> element(~s(.fold[phx-value-key="stdlib"])) |> render_click()
       assert has_element?(view, ".list .item", "Object")
+    end
+
+    test "a class loaded earlier in the alphabet does not take the page", %{conn: conn} do
+      view = open(conn, "/next")
+      {:value, rows} = Stub.browse_classes()
+      counter = Enum.find(rows, &(&1["name"] == "Counter"))
+      Stub.set_browse_classes([%{counter | "name" => "Aardvark"} | rows])
+
+      send(view.pid, :next_code)
+      assert has_element?(view, ".list .item", "Aardvark")
+      assert has_element?(view, "h1", "Counter")
     end
 
     test "the class filter looks in every group", %{conn: conn} do
@@ -495,6 +527,17 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".crumbs a", "log")
 
       assert has_element?(open(conn, "/next/objects/nope"), "p", "not there any more")
+    end
+
+    test "a tagged tuple among the values is printed like any other", %{conn: conn} do
+      Stub.put_bindings([{"l", [1, {:text, "a"}, 2]}, {"t", {:text, %{a: 1}}}])
+      view = open(conn, "/next/objects/l")
+      slots = code(view, ".slot")
+      assert length(slots) == 3
+      assert Enum.at(slots, 1) =~ "text"
+      assert Enum.at(slots, 2) =~ "2"
+
+      assert render(open(conn, "/next/objects/t")) =~ "text"
     end
 
     test "a message goes to the object by its name, and the answer is shown", %{conn: conn} do

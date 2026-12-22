@@ -78,7 +78,8 @@ helpers called by that generated code: `wrap/1` and `matches_class/2`.
     class_to_kind/1,
     classify_kind/1,
     contains_calling_self/1,
-    is_exception_class/1
+    is_exception_class/1,
+    start_cause/1
 ]).
 -ifdef(TEST).
 -export([bs_fail_hide/2]).
@@ -899,7 +900,7 @@ frames resolves every module to its class with a scan of the whole class
 table, and almost no handler reads `e stackTrace`, so doing it on every
 catch made a raise far more expensive than it needed to be.
 """.
--spec ensure_wrapped(term(), list()) -> map().
+-spec ensure_wrapped(term(), term()) -> map().
 ensure_wrapped(#{?BT_CLASS_TAG_KEY := _} = Already, Stacktrace) ->
     keep_innermost_stacktrace(Already, Stacktrace);
 ensure_wrapped(Other, Stacktrace) ->
@@ -914,7 +915,7 @@ stack. The catch stack backfills an exception that carries none, or only an
 empty one (BT-4837). The cost is one map lookup on the error path; the success
 path is untouched.
 """.
--spec keep_innermost_stacktrace(map(), list()) -> map().
+-spec keep_innermost_stacktrace(map(), term()) -> map().
 keep_innermost_stacktrace(#{raw_stacktrace := [_ | _]} = Already, _Stacktrace) ->
     drop_legacy_stacktrace(Already);
 keep_innermost_stacktrace(Already, Stacktrace) ->
@@ -1043,6 +1044,61 @@ wrap_with_stacktrace(Reason, _Stacktrace) ->
     wrap_raw(Reason).
 
 -doc """
+The error that made a start fail, from the `Reason` of its `{error, Reason}`:
+the exception object that was raised, or the Erlang term.
+
+Two shapes carry the error together with a stacktrace: `{Class, Error, Stack}`, the
+stop reason of a generated actor whose `initialize` raised, and `{Error, Stack}`,
+what OTP makes of a raise in a callback. `Stack` tells them from a term of the same
+size that somebody stopped with (`{error, enoent, Path}`), which is the error itself.
+In the first one `Stack` can be the raw trace of `safe_dispatch`, which only generated
+code can turn into frames. A Beamtalk error keeps the frames there are, as one caught by `on:do:`
+does; for an Erlang term they are dropped. `{'EXIT', Reason}` is what a supervisor
+makes of a start function that raised. Any other reason (`timeout`, a
+`{stop, Reason}` of a backing gen_server) is the error itself.
+""".
+-spec start_cause(term()) -> term().
+start_cause({Class, Error, Stack} = Reason) when
+    Class =:= error; Class =:= exit; Class =:= throw
+->
+    case is_frames(Stack) orelse is_raw_trace(Stack) of
+        true -> start_cause(Error, Stack);
+        false -> Reason
+    end;
+start_cause({Error, Stack} = Reason) when is_list(Stack) ->
+    case is_frames(Stack) of
+        true -> start_cause(Error, Stack);
+        false -> Reason
+    end;
+start_cause({'EXIT', Reason}) ->
+    start_cause(Reason);
+start_cause(#beamtalk_error{} = Error) ->
+    wrap(Error);
+start_cause(Reason) ->
+    Reason.
+
+-spec start_cause(term(), term()) -> term().
+start_cause(#beamtalk_error{} = Error, Stack) ->
+    ensure_wrapped(wrap(Error), Stack);
+start_cause(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{}} = Exception, Stack) ->
+    ensure_wrapped(Exception, Stack);
+start_cause(Term, _Stack) ->
+    Term.
+
+-spec is_frames(term()) -> boolean().
+is_frames([{Module, Function, _, _} | _]) -> is_atom(Module) andalso is_atom(Function);
+is_frames(_) -> false.
+
+%% A trace as Core Erlang's `catch` binds it, before `primop 'build_stacktrace'`:
+%% the VM's `{Trace, true | Args, ErrorInfo}`. `start_cause_of_a_raw_trace_test_`
+%% checks the shape against the VM.
+-spec is_raw_trace(term()) -> boolean().
+is_raw_trace({Trace, Args, ErrorInfo}) ->
+    is_integer(Trace) andalso (Args =:= true orelse is_list(Args)) andalso is_list(ErrorInfo);
+is_raw_trace(_) ->
+    false.
+
+-doc """
 Idempotent exception wrapper with a dispatch breadcrumb.
 
 Like ensure_wrapped/3 but threads a dispatch `Context` (a map that may carry
@@ -1109,10 +1165,11 @@ dispatch('reason', [], _) ->
     nil;
 dispatch('details', [], #{error := #beamtalk_error{details = Details}}) ->
     %% BT-4174: a nested raw record answers as an Exception object.
-    %% BT-4159: `signal_reason` is surfaced by `reason`, not `details`.
+    %% BT-4159: `signal_reason` is surfaced by `reason`, not `details`; so is
+    %% the original error of a failed start.
     maps:map(
         fun(_Key, Value) -> wrap_detail(Value) end,
-        maps:without([signal_reason, signalled_class], Details)
+        maps:without([signal_reason, signalled_class, ?BT_START_CAUSE_KEY], Details)
     );
 dispatch('details', [], _) ->
     #{};
@@ -1319,6 +1376,8 @@ The raw Erlang term an exception wraps, for `Exception>>reason` (BT-3954).
 
 Producers record it under different `details` keys, checked in order:
 
+* `?BT_START_CAUSE_KEY` — the original error of a failed start
+  (`beamtalk_error:with_start_cause/2`): an Exception, or an Erlang term;
 * `signal_reason` — `signal:reason:` (BT-4159), any term, including `nil`;
 * `reason` — `wrap_raw/2` (raw `error:` via `on:do:`, the `R` of an FFI
   `{error, R}`) and `ensure_wrapped/3` (`exit:`/`throw:`/`undef`);
@@ -1327,12 +1386,14 @@ Producers record it under different `details` keys, checked in order:
 * `original_reason` — raw errors escaping a runtime-defined actor method or
   DNU handler (`beamtalk_actor`).
 
-A recorded value that is itself a Beamtalk exception (a `#beamtalk_error{}` or
-its wrapped map, e.g. `Error signal:` inside a runtime-defined actor method) is
-not a raw Erlang term, so it answers `nil`, as does an exception with no
-recorded term.
+Under the last three keys, a recorded value that is itself a Beamtalk exception
+(a `#beamtalk_error{}` or its wrapped map, e.g. `Error signal:` inside a
+runtime-defined actor method) is not a raw Erlang term, so it answers `nil`, as
+does an exception with no recorded term.
 """.
 -spec raw_reason(map()) -> term().
+raw_reason(#{?BT_START_CAUSE_KEY := Cause}) ->
+    wrap_detail(Cause);
 raw_reason(#{signal_reason := Reason}) ->
     %% BT-4159: the caller-supplied term, answered as-is (a raw record, or an
     %% Exception passed as the reason, comes back as an Exception).

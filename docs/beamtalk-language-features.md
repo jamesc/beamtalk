@@ -249,6 +249,13 @@ Actor subclass: Counter
   incrementBy: delta => self.value := self.value + delta
 ```
 
+### A Spawned Actor Has No Supervisor
+
+`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
+
+- **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
+- **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
+
 ### Actor Lifecycle Hooks
 
 Actors support two optional lifecycle hooks:
@@ -274,12 +281,30 @@ Actor subclass: ResourceActor
 | Aspect | `initialize` | `terminate:` |
 |--------|--------------|--------------|
 | Called on | `spawn` / `spawnWith:` | `stop`, `stopWith:`, supervisor shutdown (`rest_for_one`/`one_for_all` cascade, direct `terminate:`), linked exit |
-| Error effect | Spawn fails with `InstantiationError` | Shutdown proceeds anyway |
+| Error effect | Spawn fails with `InstantiationError`; its `reason` is the original error | Shutdown proceeds anyway |
 | Called on `kill`? | N/A | No — `kill` bypasses `terminate:` |
 | Side effect | — | Overriding `terminate:` causes the actor to trap exits (`process_flag(trap_exit, true)`); actors without an override keep untrapped link semantics |
 | Actor state | Accessible via `self.field` | Accessible via `self.field` |
 
 Both hooks are optional — actors without them work normally.
+
+**When `initialize` raises** — the caller of the spawn gets an `InstantiationError`. Its `hint` shows the original error as text, and its `reason` answers the error itself: the exception object if a Beamtalk error was raised, with its class, `message` and `reason`, otherwise the Erlang term (`#badarith`). So a caller can tell "port in use" from "permission denied" without reading text:
+
+```beamtalk
+Actor subclass: PortListener
+  state: port = 80
+
+  initialize => Error signal: "cannot listen" reason: #eaddrinuse
+```
+
+```beamtalk
+e := [PortListener spawn] on: InstantiationError do: [:ex | ex]
+e reason message   // => "cannot listen"
+e reason reason    // => #eaddrinuse
+(PortListener spawnAs: #web) error reason reason   // => #eaddrinuse
+```
+
+It is the same for `spawnWith:`, `spawnMonitored`, `spawnAs:` and its variants, a spawn on another node (`spawnOn:`), and the forms that answer a `Result`. If a supervisor does not start because a child's `initialize` raised, the `reason` of the supervisor's own error (`#supervisor_start_failed`, or `#child_start_failed` from a pool) is the child's original error. `spawnMonitoredAsync` has no error to raise: the failure arrives in the `#DOWN` message.
 
 **Stopping with a reason** — `stop` stops an actor with reason `#normal`. `stopWith: reason` (and `stopWith: reason timeout: ms`) stops it with any reason you choose; `terminate:` receives exactly that reason, and so does every `onExit:` block. This lets an actor route its cleanup on *why* it stopped, OTP-style:
 
@@ -295,7 +320,7 @@ Server subclass: Connection
 ```
 
 - Sent to `self` from inside one of the actor's own methods, the stop takes effect **after the current message has been handled** — a pending caller still gets its reply — then the actor terminates. (The same applies to `self stop`.) From another process it is `gen_server:stop/3`: the call returns once the actor has terminated (default timeout 5 seconds), and stopping an already-stopped actor succeeds silently.
-- `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, or the spawner of a `spawnAs:` actor — plain `spawn`/`spawnWith:` do not link) receives the exit signal, as with any OTP process exit.
+- `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, for a supervised child — `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` do not link the actor to its creator) receives the exit signal, as with any OTP process exit.
 - Stopping itself from `initialize` (`self stop` or `self stopWith:`) makes the `spawn` fail, since the actor is gone before it is handed back.
 - A stop requested earlier in a method still happens if the method then raises: the caller gets the error, then the actor stops.
 
@@ -1622,6 +1647,8 @@ Common uses:
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the constructor owner.
 
     In the stdlib these are `Reference new`, `Random new`, `Queue new`, `List new:`, `Set new:`, `Array new:`, `Tuple new:` and `AtomicCounter new:`. A constructor that the compiler cannot prove only costs a message to the constructor owner.
+
+    **The development check.** The proof rests on a list that can be wrong, and code that a proven constructor reaches (the `asList` of its argument, or a field default of a `Value`) can still create something. So a build without `--optimize`, and a class compiled in the REPL's workspace, checks each constructor that runs in the caller, and a `Value`'s generated `new` whose field defaults run code. When one leaves a link, a port, a monitor or an ETS table with the calling process, a warning is logged with the class, the selector and what was left; in a workspace it is in `workspace.log`. The fix is the same as for `class-method-process-resource` below: create the resource in an Actor. `beamtalk release`, an escript and `--optimize` builds contain no check. Timers are not checked, and because the ETS count is of the whole node, a table made by another process at the same moment can make the check name a table that the caller already owned.
 
   **The constructor owner (ADR 0167 §4).** Every other user-written `new`, `new:`, `startLink` or `startLink:` runs in a process that the class gets the first time one of them runs, one per class. That process owns what the constructor creates, so an ETS table, a port or a linked process outlives the caller:
     - The owner lives until the class is removed (or the node stops); removing the class stops it and deletes the ETS tables its constructors made. A reload or a redefinition keeps it, and the next constructor runs the new code. A rename takes it along to the new name.
@@ -6681,7 +6708,7 @@ Workspace changes clear                           // drop the pending ChangeLog 
                                                   //   (already-installed patches stay in memory
                                                   //    until workspace restart — use `revert:` to
                                                   //    actually re-install the prior method body)
-Workspace changes revert: anEntry                 // undo one patch (re-install prior body)
+Workspace changes revert: anEntry                 // undo one change (e.g. re-install the prior body)
 // or open the file, reconcile by hand, then:
 Workspace flush                                   // retry once disk matches expectations
 ```
@@ -6916,7 +6943,7 @@ current project's source tree. `Workspace flush` writes only entries where
 | `do: block` | `Nil` | Iterate active entries |
 | `select: block` | `List` | Filter **all** entries (reaches orphans, prior-epoch, and shadowed entries too) |
 | `dirtyMethods` | `Dictionary` | `#{Class => Set(selectors)}` for the active set |
-| `revert: anEntry` | class | Re-install `prev_source` for that entry (itself a durable patch) |
+| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed or renamed |
 | `clear` | `ChangeLog` | Discard every pending entry without writing to disk (memory keeps the patches until restart) |
 | `flushKinds: kinds` | `FlushResult` | Flush only entries matching a Set of `#instance` / `#class` / `#'new-class'` / `#'remove-method'` / `#'remove-class'` / `#'rename-class'` / `#'rename-method'` / `#'class-def'` / `#human` / `#agent` symbols (both dimensions AND together) |
 | `allEntries` | `List(ChangeEntry)` | Every logged entry, including prior-epoch, orphan, shadowed, and clean entries |

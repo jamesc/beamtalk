@@ -51,6 +51,29 @@ simple_expression_test() ->
         ?assert(binary:match(CoreErlang, <<"1, 2">>) =/= nomatch)
     end).
 
+%% ADR 0167 §4: a node asks for the check of constructors that run in the caller through the
+%% application environment, and gets none unless it does.
+constructor_check_follows_application_environment_test() ->
+    Checks = fun(Asked) ->
+        beamtalk_test_boot:with_app_env(beamtalk_compiler, constructor_check, Asked, fun() ->
+            with_port(fun(Port) ->
+                {ok, class_definition, #{core_erlang := CoreErlang}} =
+                    beamtalk_compiler_port:compile_expression(
+                        Port,
+                        <<
+                            "Object subclass: Tag\n\n"
+                            "  class new -> Tag => (Erlang erlang) make_ref\n"
+                        >>,
+                        <<"test">>,
+                        []
+                    ),
+                binary:match(CoreErlang, <<"beamtalk_constructor_check">>) =/= nomatch
+            end)
+        end)
+    end,
+    ?assert(Checks(true)),
+    ?assertNot(Checks(false)).
+
 %% BT-4911: the port reports the variable a single `name := ...' statement
 %% assigns (binary, `none' otherwise) and one entry per trace step.
 expression_info_assigned_var_test() ->

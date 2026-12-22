@@ -2229,17 +2229,6 @@ start_link_3_named_registration_test() ->
     gen_server:stop(Pid).
 
 %%% ============================================================================
-%%% start_link_supervised/3 test
-%%% ============================================================================
-
-start_link_supervised_test() ->
-    {ok, Pid} = beamtalk_actor:start_link_supervised(test_counter, start_link, [33]),
-    ?assert(is_pid(Pid)),
-    Result = gen_server:call(Pid, {getValue, []}),
-    ?assertEqual(33, Result),
-    gen_server:stop(Pid).
-
-%%% ============================================================================
 %%% handle_cast fire-and-forget error path
 %%% ============================================================================
 

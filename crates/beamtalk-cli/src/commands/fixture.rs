@@ -35,6 +35,8 @@ pub(crate) enum FixtureScope<'a> {
         known_erlang_modules: &'a beamtalk_core::ffi_type_specs::KnownErlangModules,
         /// `--no-warnings`.
         suppress_warnings: bool,
+        /// `--optimize`.
+        optimize_beam: bool,
     },
     /// `test-stdlib` / `test-docs` / the metamorphic harness: bootstrap fixtures
     /// with no manifest, no package and no dependencies. Module-expression lint
@@ -120,6 +122,7 @@ impl FixtureCompiler<'_> {
                 current_package,
                 known_erlang_modules,
                 suppress_warnings,
+                optimize_beam,
             } => {
                 // BT-4334: declare the checker scope `build` does. Without
                 // `ProjectComplete`, cross-file receivers stay `Open` and their
@@ -141,6 +144,7 @@ impl FixtureCompiler<'_> {
                     // BT-4022: project-known Erlang modules so `unresolved_ffi`
                     // agrees with `build`/`lint` on hex-dep and own-`native/`.
                     known_erlang_modules: (*known_erlang_modules).clone(),
+                    optimize_beam: *optimize_beam,
                     ..Default::default()
                 };
                 (options, (*hierarchy).clone())
