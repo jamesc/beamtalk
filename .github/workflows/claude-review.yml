@@ -54,6 +54,9 @@ jobs:
       # Pre-computes the two de-noised diffs the reviewer reads instead of running its own
       # `git diff` over the whole range, and a note on what changed since the last review.
       # -U20 gives generous context so the agent rarely needs to open full files.
+      # Runs main's copy of the script, isolated (-I) from the checkout: this job holds an
+      # OAuth secret and an OIDC token, so nothing in it may execute code from the PR. No
+      # fallback to the PR's copy. A change to the script takes effect once it is merged.
       # Tested in scripts/ci/test_claude_review_ranges.py (`just test-ci-ok`).
       - name: Compute diff ranges
         id: ranges
@@ -62,7 +65,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 scripts/ci/claude_review_ranges.py \
+          script="${RUNNER_TEMP}/claude_review_ranges.py"
+          git show refs/remotes/origin/main:scripts/ci/claude_review_ranges.py > "${script}"
+          python3 -I "${script}" \
             --base-ref "${BASE_REF}" --base-sha "${BASE_SHA}" --head "${HEAD_SHA}" \
             --reviews "${RUNNER_TEMP}/claude-reviews.jsonl" \
             --out "${GITHUB_WORKSPACE}" \
@@ -155,7 +160,7 @@ jobs:
       # window has a chance to clear (PR-level concurrency above already serialises
       # runs per-PR, so this is the only additional backoff needed).
       - name: Wait before retry
-        if: always() && hashFiles('.claude-verdict') == ''
+        if: always() && steps.load_prompt.outcome == 'success' && hashFiles('.claude-verdict') == ''
         run: sleep 30
 
       # Single retry of the exact same review step, only when the first attempt left
@@ -163,7 +168,7 @@ jobs:
       # soft (neutral) instead of blocking — see "Gate on verdict".
       - name: Retry Claude review (no verdict from first attempt)
         id: review_retry
-        if: always() && hashFiles('.claude-verdict') == ''
+        if: always() && steps.load_prompt.outcome == 'success' && hashFiles('.claude-verdict') == ''
         continue-on-error: true
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:

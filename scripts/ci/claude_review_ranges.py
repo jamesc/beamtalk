@@ -10,8 +10,9 @@
   The PR's own diff as it was reviewed is replayed onto the new merge base
   (`git merge-tree`), and the result is compared with the new head. What the base branch
   brought in is on both sides, so it drops out. A conflict resolution stays in: the
-  replayed side has the conflict markers, the head has the resolution. A rebase or any
-  other force-push works the same way.
+  replayed side has the conflict markers, the head has the resolution. A conflict whose
+  resolution shows no difference (a file kept that main deleted, one side of a binary)
+  makes the increment the full PR. A rebase or any other force-push works the same way.
 
 The last completed review is found through the marker claude-review.yml writes as the last
 line of each review with a verdict. A review's `commit_id` does not say it: GitHub moves
@@ -21,6 +22,9 @@ not either: the review of that push may have been cancelled by this one.
 Whenever the last reviewed state is not known, the increment is the full PR. A failing
 git command fails the step, and so the gate: never review an empty diff by mistake.
 Uses only the standard library, so that a package repository can copy it.
+
+The workflow runs the copy on `main`, never the PR's: later steps of that job hold secrets.
+A change here therefore takes effect once it is merged.
 """
 
 import argparse
@@ -90,11 +94,15 @@ def merge_base(base_ref, base_sha, head):
 
 
 def replay(old_base, old_head, new_base):
-    """Tree of the diff `old_base..old_head` applied to `new_base`, conflicts marked."""
+    """Tree of the diff `old_base..old_head` applied to `new_base`, conflicts marked.
+
+    Returns the tree and the conflicted paths, or None for the paths without a conflict.
+    """
     # Exit code 1 means conflicts: the tree is still written, with the markers in it.
-    done = git("merge-tree", "--write-tree", "--no-messages", "--name-only",
+    done = git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z",
                f"--merge-base={old_base}", new_base, old_head, ok=(0, 1))
-    return done.stdout.decode(errors="replace").split("\n", 1)[0], done.returncode == 1
+    tree, *paths = done.stdout.rstrip(b"\0").split(b"\0")
+    return tree.decode(), set(paths) if done.returncode == 1 else None
 
 
 def compute(base_ref, base_sha, head, reviewed):
@@ -116,7 +124,18 @@ def compute(base_ref, base_sha, head, reviewed):
     old_base = merge_base(base_ref, base_sha, reviewed)
     tree, conflicted = replay(old_base, reviewed, base)
     incr = [tree, head]
-    changed = git("diff", "--quiet", *incr, ok=(0, 1)).returncode == 1
+    # --no-renames: a renamed file must be listed under both of its names.
+    changed = set(filter(None, git("diff", "--name-only", "--no-renames", "-z", *incr)
+                         .stdout.split(b"\0")))
+    if conflicted is not None and (not conflicted or conflicted - changed):
+        # Not every conflict leaves markers: for modify/delete, binaries and renames the
+        # tree holds one side, and a resolution that keeps that side shows no difference.
+        return full, full, (
+            f"The last completed review was of {reviewed}. This PR's earlier diff conflicts "
+            f"with its new base ({old_base}..{base}), and the resolution of at least one "
+            "conflict can't be shown as a change (for example a file that the base branch "
+            "deleted and this PR keeps), so the incremental diff IS the full diff. Check "
+            "that each file still fits what the base branch did to it.")
     reviewable = git("diff", "--quiet", *incr, "--", *EXCLUDES, ok=(0, 1)).returncode == 1
 
     note = [f"The last completed review was of {reviewed}."]
@@ -128,7 +147,7 @@ def compute(base_ref, base_sha, head, reviewed):
                     "the incremental diff is empty.")
     else:
         note.append("The incremental diff holds what this PR's author changed since then.")
-    if conflicted:
+    if conflicted is not None:
         note.append("This PR's earlier diff conflicts with its new base: the removed lines "
                     "with conflict markers (<<<<<<<, =======, >>>>>>>) are not in any "
                     "commit, they show what the author resolved. Check each resolution.")
@@ -160,7 +179,9 @@ def main(argv=None):
     ap.add_argument("--github-output", required=True, type=Path)
     args = ap.parse_args(argv)
 
-    reviewed = last_reviewed(args.reviews.read_text().splitlines(), args.head)
+    # Not splitlines(): it also splits on characters JSON leaves raw in a string (U+0085).
+    listed = args.reviews.read_text(encoding="utf-8").split("\n")
+    reviewed = last_reviewed(listed, args.head)
     full, incr, note = compute(args.base_ref, args.base_sha, args.head, reviewed)
     write_diff(args.out / ".claude-review-full.diff", full)
     write_diff(args.out / ".claude-review-incr.diff", incr)

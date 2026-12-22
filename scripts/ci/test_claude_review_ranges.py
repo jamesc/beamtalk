@@ -98,7 +98,8 @@ class Repo(unittest.TestCase):
         ci = self.tmp / f"ci{self.runs}"
         self.sh(self.tmp, "clone", "-q", "--no-local", "-b", "pr", str(self.origin), str(ci))
         listed, note, out = (self.tmp / f"{n}{self.runs}" for n in ("reviews", "note", "out"))
-        listed.write_text("".join(json.dumps(r) + "\n" for r in reviews))
+        listed.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in reviews),
+                          encoding="utf-8")
         done = subprocess.run(
             ["python3", str(ROOT / "scripts/ci/claude_review_ranges.py"),
              "--base-ref", base_ref, "--base-sha", base_sha or self.base,
@@ -198,6 +199,60 @@ class Repo(unittest.TestCase):
         self.assertNotEqual(full, "")
         self.assertIn("gone after a force-push", note)
 
+    # --- Conflicts without markers: the resolution shows no difference ---
+
+    def assert_full_for_hidden_conflict(self, reviewed):
+        full, incr, note = self.review(marked(reviewed))
+        self.assertNotEqual(full, "")
+        self.assertEqual(incr, full)
+        self.assertNotIn("NOTHING", note)
+        self.assertIn("conflicts with its new base", note)
+
+    def test_keeping_a_file_that_main_deleted(self):
+        self.git("checkout", "-q", "main")
+        self.git("rm", "-q", "a.txt")
+        self.git("commit", "-q", "-m", "main deletes a.txt")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-edit", "main", ok=(1,))
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", "merge, keep a.txt")
+        self.assert_full_for_hidden_conflict(self.first)
+
+    def test_taking_mains_side_of_a_binary(self):
+        reviewed = self.commit("pr: binary", {"b.bin": ["\0pr"]})
+        self.on_main({"b.bin": ["\0main"]})
+        self.git("merge", "-q", "--no-edit", "main", ok=(1,))
+        self.git("checkout", "--theirs", "b.bin")
+        self.git("add", "b.bin")
+        self.git("commit", "-q", "-m", "merge, take main's b.bin")
+        self.assert_full_for_hidden_conflict(reviewed)
+
+    def test_a_file_added_to_a_directory_that_main_renamed(self):
+        self.git("checkout", "-q", "main")
+        self.commit("dir", {"old/x.txt": LINES, "old/y.txt": LINES[:30]})
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-edit", "main")
+        reviewed = self.commit("pr: old/new.txt", {"old/new.txt": ["added by the PR"]})
+        self.git("checkout", "-q", "main")
+        self.git("mv", "old", "new")
+        self.git("commit", "-q", "-m", "main renames old")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--no-edit", "main", ok=(1,))
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "merge, follow the rename")
+        self.assert_full_for_hidden_conflict(reviewed)
+
+    # --- The review list ---
+
+    def test_a_review_with_an_exotic_line_separator_is_read(self):
+        other = {"user": "someone", "body": "a\u0085b\u2028c"}
+        self.commit("pr: line 40", {"a.txt": self.edit({40: "PR forty"})})
+        _, incr, _ = self.review(marked(self.first), other)
+        self.assertEqual(changed_lines(incr), ["-line 40", "+PR forty"])
+
     # --- The base ---
 
     def test_a_base_sha_older_than_the_merged_main_does_not_leak_main_into_the_pr(self):
@@ -258,6 +313,56 @@ class Workflow(unittest.TestCase):
         body = "text" + template.replace("\\n", "\n").replace(
             "${context.payload.pull_request.head.sha}", "a" * 40)
         self.assertEqual(crr.MARKER_RE.search(body)[1], "a" * 40)
+
+    def test_the_diff_step_runs_mains_script_and_no_code_of_the_pr(self):
+        script = "scripts/ci/claude_review_ranges.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, temp = Path(tmp) / "repo", Path(tmp) / "temp"
+            temp.mkdir()
+            (temp / "claude-reviews.jsonl").write_text("")
+
+            def run(*args):
+                return subprocess.run(args, cwd=repo, env=ENV, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def step(head):
+                return subprocess.run(
+                    ["bash", "-e", "-c", self.steps["Compute diff ranges"]["run"]],
+                    cwd=repo, capture_output=True, text=True,
+                    env={**ENV, "RUNNER_TEMP": str(temp), "GITHUB_WORKSPACE": str(repo),
+                         "GITHUB_OUTPUT": str(temp / "out"), "BASE_REF": "main",
+                         "BASE_SHA": base, "HEAD_SHA": head})
+
+            (repo / "scripts/ci").mkdir(parents=True)
+            run("git", "init", "-q", "-b", "main")
+            (repo / "x").write_text("x\n")
+            run("git", "add", "-A")
+            run("git", "commit", "-q", "-m", "no script yet")
+            base = run("git", "rev-parse", "HEAD")
+            run("git", "update-ref", "refs/remotes/origin/main", base)
+            evil = "raise SystemExit('PR code ran')\n"
+            for name in (script, "scripts/ci/json.py", "json.py"):
+                (repo / name).write_text(evil)
+            missing = step(base)
+            self.assertNotEqual(missing.returncode, 0, "must fail when main has no script")
+            self.assertNotIn("PR code ran", missing.stderr)
+
+            (repo / script).write_text((ROOT / script).read_text())
+            run("git", "add", script)
+            run("git", "commit", "-q", "-m", "script on main")
+            base = run("git", "rev-parse", "HEAD")
+            run("git", "update-ref", "refs/remotes/origin/main", base)
+            (repo / script).write_text(evil)
+            run("git", "add", "-A")
+            run("git", "commit", "-q", "-m", "pr")
+            done = step(run("git", "rev-parse", "HEAD"))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("No earlier completed review", done.stdout)
+
+    def test_no_retry_without_a_prompt(self):
+        for name in ("Wait before retry",
+                     "Retry Claude review (no verdict from first attempt)"):
+            self.assertIn("steps.load_prompt.outcome == 'success'", self.steps[name]["if"])
 
     def test_no_run_script_interpolates_an_expression(self):
         for name, step in self.steps.items():
