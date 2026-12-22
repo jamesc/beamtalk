@@ -1427,7 +1427,8 @@ handle_type_alias_definition_success_test() ->
             expansion => <<"#north | #south | #east | #west">>,
             doc_comment => undefined,
             declared_in => <<"REPL">>,
-            params => []
+            params => [],
+            recursive => false
         },
         maps:get(<<"Direction">>, beamtalk_repl_state:get_alias_table(NewState))
     ).
@@ -1446,6 +1447,32 @@ handle_type_alias_definition_keeps_params_test() ->
     ?assertMatch(
         #{params := [<<"K">>, <<"V">>]},
         maps:get(<<"Table">>, beamtalk_repl_state:get_alias_table(NewState))
+    ).
+
+-doc "handle_type_alias_definition/3 keeps the compiler's recursion flag, so `:help` marks it (BT-6625).".
+handle_type_alias_definition_keeps_recursive_flag_test() ->
+    State = beamtalk_repl_state:new(),
+    Info = fun(Name, Recursive) ->
+        #{
+            alias_name => Name,
+            expansion => <<"Integer | Array(", Name/binary, ")">>,
+            doc_comment => undefined,
+            recursive => Recursive
+        }
+    end,
+    {ok, _, _, _, S1} =
+        beamtalk_repl_eval:handle_type_alias_definition(Info(<<"Tree">>, true), [], State),
+    {ok, _, _, _, S2} =
+        beamtalk_repl_eval:handle_type_alias_definition(Info(<<"Plain">>, false), [], S1),
+    Table = beamtalk_repl_state:get_alias_table(S2),
+    ?assertMatch(#{recursive := true}, maps:get(<<"Tree">>, Table)),
+    ?assertMatch(#{recursive := false}, maps:get(<<"Plain">>, Table)),
+    ?assertMatch(
+        {match, _},
+        re:run(
+            beamtalk_repl_eval:format_alias_help(<<"Tree">>, maps:get(<<"Tree">>, Table)),
+            "Recursive: yes"
+        )
     ).
 
 -doc "handle_type_alias_definition/3 overwrites an existing entry on redefinition.".
@@ -1468,7 +1495,8 @@ handle_type_alias_definition_redefine_overwrites_test() ->
             expansion => <<"#north | #south | #east | #west">>,
             doc_comment => undefined,
             declared_in => <<"REPL">>,
-            params => []
+            params => [],
+            recursive => false
         },
         maps:get(<<"Direction">>, beamtalk_repl_state:get_alias_table(State2))
     ).

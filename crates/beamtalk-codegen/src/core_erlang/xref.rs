@@ -17,6 +17,7 @@
 
 use super::{CoreErlangGenerator, selector_mangler::MAX_ATOM_BYTES};
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
 use beamtalk_core::ast::{ClassDefinition, MethodDefinition};
 use beamtalk_core::semantic_analysis::{InferredType, TypeProvenance};
@@ -273,13 +274,10 @@ impl CoreErlangGenerator {
             .iter()
             .filter_map(|slot| {
                 let line = self.span_to_line(slot.span)?;
-                Some(docvec![
-                    "~{'name' => ",
-                    leaf::atom(slot.name.name.to_string()),
-                    ", 'line' => ",
-                    leaf::int_lit(i64::from(line)),
-                    "}~",
-                ])
+                Some(form::map_literal([
+                    (leaf::atom("name"), leaf::atom(slot.name.name.to_string())),
+                    (leaf::atom("line"), leaf::int_lit(i64::from(line))),
+                ]))
             })
             .collect();
         docvec!["[", join(entries, &Document::Str(", ")), "]"]
@@ -404,27 +402,19 @@ impl CoreErlangGenerator {
                     // `callers_of_native_module/1` read compiled classes from
                     // the index. Absent for non-FFI sends (the reader defaults
                     // it to `undefined`).
-                    let target_module: Document<'static> = match hit.target_module.as_deref() {
-                        Some(module)
-                            if hit.receiver == ReceiverKind::ErlangFfi
-                                && module.len() <= MAX_ATOM_BYTES =>
-                        {
-                            docvec![", 'target_module' => ", leaf::atom(module.to_string())]
-                        }
-                        _ => Document::Str(""),
-                    };
-                    docvec![
-                        "~{'selector' => ",
-                        leaf::atom(hit.selector.clone()),
-                        ", 'line' => ",
-                        leaf::int_lit(i64::from(hit.line)),
-                        ", 'recv_kind' => ",
-                        leaf::atom(recv_kind),
-                        target_module,
-                        ", 'recv_type' => ",
-                        recv_type_atom(recv_type),
-                        "}~",
-                    ]
+                    let mut entries = vec![
+                        (leaf::atom("selector"), leaf::atom(hit.selector.clone())),
+                        (leaf::atom("line"), leaf::int_lit(i64::from(hit.line))),
+                        (leaf::atom("recv_kind"), leaf::atom(recv_kind)),
+                    ];
+                    if let Some(module) = hit.target_module.as_deref()
+                        && hit.receiver == ReceiverKind::ErlangFfi
+                        && module.len() <= MAX_ATOM_BYTES
+                    {
+                        entries.push((leaf::atom("target_module"), leaf::atom(module.to_string())));
+                    }
+                    entries.push((leaf::atom("recv_type"), recv_type_atom(recv_type)));
+                    form::map_literal(entries)
                 })
                 .collect();
             docvec!["[", join(send_docs, &Document::Str(", ")), "]"]
@@ -436,41 +426,34 @@ impl CoreErlangGenerator {
                 .iter()
                 .filter(|hit| hit.class.len() <= MAX_ATOM_BYTES)
                 .map(|hit| {
-                    docvec![
-                        "~{'class' => ",
-                        leaf::atom(hit.class.clone()),
-                        ", 'line' => ",
-                        leaf::int_lit(i64::from(hit.line)),
-                        "}~",
-                    ]
+                    form::map_literal([
+                        (leaf::atom("class"), leaf::atom(hit.class.clone())),
+                        (leaf::atom("line"), leaf::int_lit(i64::from(hit.line))),
+                    ])
                 })
                 .collect();
             docvec!["[", join(ref_docs, &Document::Str(", ")), "]"]
         };
 
-        let origin_fields: Document<'static> = match origin {
-            Some(protocol_name) => docvec![
-                ", 'provenance' => 'protocol', 'origin' => ",
-                leaf::atom(protocol_name.to_string()),
-            ],
-            None => Document::Str(""),
-        };
-
-        docvec![
-            "~{'class_side' => ",
-            if class_side { "'true'" } else { "'false'" },
-            ", 'selector' => ",
-            leaf::atom(method.selector.name().to_string()),
-            ", 'line' => ",
-            leaf::int_lit(i64::from(def_line)),
-            ", 'sends' => ",
-            sends_doc,
-            ", 'references' => ",
-            refs_doc,
-            ", 'source_status' => 'indexed'",
-            origin_fields,
-            "}~",
-        ]
+        let mut entries = vec![
+            (
+                leaf::atom("class_side"),
+                leaf::atom(if class_side { "true" } else { "false" }),
+            ),
+            (
+                leaf::atom("selector"),
+                leaf::atom(method.selector.name().to_string()),
+            ),
+            (leaf::atom("line"), leaf::int_lit(i64::from(def_line))),
+            (leaf::atom("sends"), sends_doc),
+            (leaf::atom("references"), refs_doc),
+            (leaf::atom("source_status"), leaf::atom("indexed")),
+        ];
+        if let Some(protocol_name) = origin {
+            entries.push((leaf::atom("provenance"), leaf::atom("protocol")));
+            entries.push((leaf::atom("origin"), leaf::atom(protocol_name.to_string())));
+        }
+        form::map_literal(entries)
     }
 
     /// Determine the method-relative definition line for an unparsed bare-method

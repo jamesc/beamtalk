@@ -1922,4 +1922,23 @@ mod bt3419_stateful_condition_tests {
         );
         assert_compiles_through_erlc("test", &code);
     }
+
+    /// BT-6624: a fold's re-pack in a frame with no actor `State` (a
+    /// class method, a value-type method) is one map expression, not
+    /// `maps:new()` plus a `maps:put` per local.
+    #[test]
+    fn bt6624_fresh_repack_is_one_map_expression() {
+        let src = "Value subclass: Accumulator\n  state: dummy = 0\n\n  run: items =>\n    acc := 0\n    n := 0\n    items eachWithIndex: [:item :i | acc := acc + i. n := n + 1]\n    #[acc, n]\n";
+        let code = codegen(src);
+        let body = method_body(&code, "run:");
+        assert!(
+            body.contains("= ~{'__local__acc' => Acc@, '__local__n' => N@}~ in"),
+            "the re-pack is one map expression. Got:\n{body}"
+        );
+        assert!(
+            !body.contains("'maps':'new'") && !body.contains("'maps':'put'"),
+            "no fresh map is built with maps:new/maps:put. Got:\n{body}"
+        );
+        assert_compiles_through_erlc("test", &code);
+    }
 }

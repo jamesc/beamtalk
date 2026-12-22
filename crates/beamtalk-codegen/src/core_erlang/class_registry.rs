@@ -21,7 +21,7 @@ use super::gen_server::extract_package_from_module_name;
 use super::value_accessors::has_opaque_native_representation;
 use super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, form, leaf, line, nest};
 use beamtalk_core::ast::{
     ClassDefinition, Expression, Literal, MessageSelector, MethodDefinition, Module,
     ParameterDefinition, ProtocolMethodSignature, TypeAnnotation, WellKnownSelector,
@@ -800,21 +800,19 @@ impl CoreErlangGenerator {
                 "\nlet <_ProtoReg_",
                 leaf::var(name.clone()),
                 "> = call 'beamtalk_protocol_registry':'register_protocol'(",
-                "~{'name' => ",
-                leaf::atom(name),
-                ", 'module' => ",
-                leaf::atom(self.module_name.to_string()),
-                ", 'required_methods' => ",
-                methods_doc,
-                ", 'required_class_methods' => ",
-                class_methods_doc,
-                ", 'provided_methods' => ",
-                provided_methods_doc,
-                ", 'type_params' => ",
-                type_params_doc,
-                ", 'doc' => ",
-                doc_doc,
-                "}~) in",
+                form::map_literal([
+                    (leaf::atom("name"), leaf::atom(name)),
+                    (
+                        leaf::atom("module"),
+                        leaf::atom(self.module_name.to_string())
+                    ),
+                    (leaf::atom("required_methods"), methods_doc),
+                    (leaf::atom("required_class_methods"), class_methods_doc),
+                    (leaf::atom("provided_methods"), provided_methods_doc),
+                    (leaf::atom("type_params"), type_params_doc),
+                    (leaf::atom("doc"), doc_doc),
+                ]),
+                ") in",
             ]);
         }
 

@@ -312,7 +312,7 @@ impl FoldOp<'_> {
             Self::Count => vec![leaf::int_lit(0)],
             Self::TakeWhile | Self::DropWhile => vec![empty_list(), leaf::atom("true")],
             Self::Partition => vec![empty_list(), empty_list()],
-            Self::GroupBy => vec![Document::Str("~{}~")],
+            Self::GroupBy => vec![form::map_literal([])],
             Self::AnySatisfy => vec![leaf::atom("false")],
             Self::AllSatisfy => vec![leaf::atom("true")],
             Self::Detect | Self::DetectIfNone { .. } => {

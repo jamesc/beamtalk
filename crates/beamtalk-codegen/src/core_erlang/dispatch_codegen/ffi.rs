@@ -124,13 +124,13 @@ impl CoreErlangGenerator {
                 MessageSelector::Unary(module_name)
                     if !beamtalk_core::ffi_receiver::is_class_protocol_selector(module_name) =>
                 {
-                    let doc = docvec![
-                        "~{",
-                        leaf::atom(sentinel_tags::CLASS_TAG),
-                        " => 'ErlangModule', 'module' => ",
-                        leaf::atom(module_name.clone()),
-                        "}~",
-                    ];
+                    let doc = form::map_literal([
+                        (
+                            leaf::atom(sentinel_tags::CLASS_TAG),
+                            leaf::atom("ErlangModule"),
+                        ),
+                        (leaf::atom("module"), leaf::atom(module_name.clone())),
+                    ]);
                     Ok(Some(doc))
                 }
                 _ => {
