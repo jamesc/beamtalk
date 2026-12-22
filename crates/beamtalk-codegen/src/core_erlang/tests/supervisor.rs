@@ -297,6 +297,20 @@ fn test_supervisor_instance_methods_are_compiled_with_dispatch() {
             && !code.contains("beamtalk_extensions"),
         "dispatch/3 must delegate other selectors to the Supervisor base. Got:\n{code}"
     );
+    // BT-6765: these methods run in the caller, so `dispatch/4` must be a bare
+    // tail call: a `try` here keeps a frame of this module on the stack of every
+    // process that waits in a supervisor method.
+    let dispatch_4 = code
+        .split("'dispatch'/4 = fun (Selector, Args, Self, State) ->")
+        .nth(1)
+        .expect("dispatch/4 must be defined")
+        .trim_start();
+    assert!(
+        dispatch_4.starts_with(
+            "call 'beamtalk_dispatch':'invoke_stateless'(Selector, Args, Self, State, call 'erlang':'make_fun'('bt@webapp', 'dispatch', 3))\n\n"
+        ),
+        "dispatch/4 must only tail-call the runtime adapter. Got:\n{code}"
+    );
     let local = code
         .split("'has_method_local'/1 = fun")
         .nth(1)
