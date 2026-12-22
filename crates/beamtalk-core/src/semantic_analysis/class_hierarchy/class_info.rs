@@ -380,21 +380,21 @@ pub struct ClassInfo {
     /// the current module (their parse errors surface directly).
     #[cfg_attr(feature = "serde", serde(default))]
     pub surface_incomplete: bool,
-    /// BT-4501: whether this class's own explicit class-side `new:` has the
-    /// body shape that runs in the caller
-    /// ([`ClassHierarchy::explicit_class_constructor_shape`]); combined with
-    /// the chain conditions it is
-    /// [`ClassHierarchy::explicit_class_new1_runs_in_caller`], i.e. codegen
-    /// leaves `new:` out of the class's published
-    /// `process_bound_class_selectors`. Decided where the AST is in hand
-    /// (`ClassInfo::from_class_definition`, so Pass 1 extraction carries it to
-    /// cross-file callers, BT-4640; and the stdlib snapshot in
-    /// `generated_builtins.rs`) and chain-independent: the chain half is
-    /// re-evaluated by [`ClassHierarchy::runs_class_method_in_caller`] against
-    /// the hierarchy at hand. Own-class only: a subclass inheriting the `new:`
-    /// keeps the class process, so this is never inherited.
+    /// The process-bound constructors (`new:`, `startLink`, `startLink:`) this
+    /// class itself defines on the class side whose body is proven to create
+    /// nothing tied to the process that runs it
+    /// ([`ClassHierarchy::explicit_class_constructor_shape`]; BT-4501, ADR
+    /// 0167 §4). Combined with the chain conditions it is
+    /// [`ClassHierarchy::in_caller_constructors_of`], i.e. codegen leaves them
+    /// out of the class's published `process_bound_class_selectors`. Decided
+    /// where the AST is in hand (`ClassInfo::from_class_definition`, so Pass 1
+    /// extraction carries it to cross-file callers, BT-4640; and the stdlib
+    /// snapshot in `generated_builtins.rs`) and chain-independent: the chain
+    /// half is re-evaluated by [`ClassHierarchy::runs_class_method_in_caller`]
+    /// against the hierarchy at hand. Own-class only: a subclass inheriting
+    /// such a constructor keeps the class process, so this is never inherited.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub in_caller_new1: bool,
+    pub in_caller_constructors: Vec<EcoString>,
     /// Whether this class has no compiled BEAM module (BT-4069).
     ///
     /// True for live `ClassBuilder` classes (whose methods are ADR 0084
@@ -570,7 +570,7 @@ impl ClassInfo {
             auto_ctors: None,
             handle_scope: None,
             surface_incomplete: false,
-            in_caller_new1: false,
+            in_caller_constructors: Vec::new(),
             is_module_less: false,
             state: Vec::new(),
             state_types: HashMap::new(),
@@ -660,7 +660,7 @@ impl ClassInfo {
             auto_ctors: None,
             handle_scope: class.handle_scope.as_ref().map(|s| s.name.clone()),
             surface_incomplete: false,
-            in_caller_new1: ClassHierarchy::explicit_class_constructor_shape(class, "new:"),
+            in_caller_constructors: ClassHierarchy::in_caller_constructor_shapes(class),
             // AST-built classes always compile to a module.
             is_module_less: false,
             state: class.state.iter().map(|s| s.name.name.clone()).collect(),
