@@ -174,14 +174,13 @@ would have raised.
     check_owner(Self, 'answerIn:'),
     case gen_server:check_response(Msg, Request) of
         no_reply -> nil;
-        {reply, Reply} -> read(fun() -> read_reply(Self, Reply) end);
-        {error, {Reason, _Dest}} -> read(fun() -> raise_down(Self, Reason) end)
+        Response -> read(Self, Response)
     end.
 
--spec read(fun(() -> term())) -> beamtalk_result:t().
-read(Read) ->
+-spec read(t(), {reply, term()} | {error, {term(), term()}}) -> beamtalk_result:t().
+read(Self, Response) ->
     try
-        beamtalk_result:from_tagged_tuple({ok, Read()})
+        beamtalk_result:from_tagged_tuple({ok, value_or_raise(Self, Response)})
     catch
         throw:Nlr when ?IS_NLR(Nlr) ->
             beamtalk_result:from_tagged_tuple({error, returned_error()});
@@ -190,9 +189,11 @@ read(Read) ->
             beamtalk_result:from_tagged_tuple({error, Exception})
     end.
 
--spec read_reply(t(), term()) -> term().
-read_reply(#{receiver := Receiver, selector := Selector, class := Class}, Reply) ->
-    beamtalk_actor_send:read_reply(Receiver, Reply, Selector, Class).
+-spec value_or_raise(t(), {reply, term()} | {error, {term(), term()}}) -> term().
+value_or_raise(#{receiver := Receiver, selector := Selector, class := Class}, {reply, Reply}) ->
+    beamtalk_actor_send:read_reply(Receiver, Reply, Selector, Class);
+value_or_raise(Self, {error, {Reason, _Dest}}) ->
+    raise_down(Self, Reason).
 
 -spec raise_down(t(), term()) -> no_return().
 raise_down(#{receiver := Receiver, selector := Selector, name := Name}, Reason) ->
