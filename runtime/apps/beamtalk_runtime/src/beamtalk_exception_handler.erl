@@ -142,6 +142,9 @@ kind_to_class(future_expired) -> 'RuntimeError';
 %% BT-3968: `continueWith:` outside the actor's own dispatching callback.
 kind_to_class(invalid_continuation) -> 'RuntimeError';
 kind_to_class(invalid_defer) -> 'RuntimeError';
+%% ADR 0168: a PendingCall made to its own sender, used by another process, or
+%% answered by a `^` whose method has returned.
+kind_to_class(invalid_pending_call) -> 'RuntimeError';
 kind_to_class(future_not_awaited) -> 'RuntimeError';
 kind_to_class(internal_error) -> 'RuntimeError';
 %% Classified raw-error kinds (bucket A user-input, bucket C resource/env).

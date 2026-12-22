@@ -25,8 +25,8 @@ actor whose `init/1` has not reached the write).
 
 A `native:` backing gen_server (ADR 0056) plants no marker. The scan matches
 its `'$initial_call'` through the backing-module index, via
-`beamtalk_actor_registry:native_class_candidates/1` (the one implementation,
-shared with `pid_class_candidates/1`). A backing module shared by several
+`beamtalk_actor_registry:native_class_candidates/1` (the one implementation;
+`pid_class_candidates/1` reads a pid through `info/1`). A backing module shared by several
 classes yields one entry per live class, so `scan_class/1` finds the pid under
 each of them while `scan_actors/0` lists the pid once per class.
 

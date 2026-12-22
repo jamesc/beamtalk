@@ -1436,3 +1436,61 @@ fn a_node_can_load_a_dependencys_native_module_while_builds_run() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+/// A path dependency next to the project whose directory name starts with the
+/// project's own (`app` and `app_dep`): `erlc` drops its working directory from a
+/// source path without checking that a separator follows, and looked for
+/// `_dep/native/...` (BT-6828). A header next to the module is found, and a build
+/// with no change compiles nothing.
+#[test]
+fn a_native_dependency_named_after_the_project_directory_builds() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_native_package(
+        root.path(),
+        "app_dep",
+        "",
+        &[("Bt6828Dep", "Object subclass: Bt6828Dep\n")],
+    );
+    let app = write_native_package(
+        root.path(),
+        "app",
+        "app_dep = { path = \"../app_dep\" }\n",
+        &[("Bt6828App", "Object subclass: Bt6828App\n")],
+    );
+    for (package, module) in [("app", "bt6828_own"), ("app_dep", "bt6828_dep")] {
+        let native = root.path().join(package).join("native");
+        std::fs::create_dir_all(&native).expect("mkdir native");
+        std::fs::write(native.join(format!("{module}.hrl")), "-define(VALUE, 1).\n")
+            .expect("write header");
+        let source = native.join(format!("{module}.erl"));
+        std::fs::write(
+            &source,
+            format!(
+                "-module({module}).\n-include(\"{module}.hrl\").\n\
+                 -export([value/0]).\nvalue() -> ?VALUE.\n"
+            ),
+        )
+        .expect("write native module");
+        // A file as new as the compile is not trusted, so date both back.
+        let past = std::time::SystemTime::now() - std::time::Duration::from_mins(1);
+        for file in [source, native.join(format!("{module}.hrl"))] {
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .and_then(|f| f.set_modified(past))
+                .expect("date back");
+        }
+    }
+    let build = || {
+        cli_common::beamtalk()
+            .current_dir(&app)
+            .arg("build")
+            .assert()
+            .success()
+    };
+    build().stderr(contains("Compiled 2 native Erlang files"));
+    let ebin = app.join("_build/dev/native/ebin");
+    assert!(ebin.join("bt6828_own.beam").is_file());
+    assert!(ebin.join("bt6828_dep.beam").is_file());
+    build().stderr(contains("native Erlang file").not());
+}

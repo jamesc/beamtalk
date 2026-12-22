@@ -89,6 +89,7 @@ pub(super) fn is_generated_builtin_class(name: &str) -> bool {
             | "ObjectStateChanged"
             | "Package"
             | "Parallel"
+            | "PendingCall"
             | "PersistentTerm"
             | "Pid"
             | "Port"
@@ -3554,6 +3555,47 @@ fn class_info_Parallel() -> ClassInfo {
 #[allow(clippy::too_many_lines)] // auto-generated: one literal per method
 #[inline(never)] // keep each class's literal temporaries in their own frame
 #[rustfmt::skip] // preserve compact generated layout
+fn class_info_PendingCall() -> ClassInfo {
+    ClassInfo {
+            name: "PendingCall".into(),
+            superclass: Some("Object".into()),
+            is_sealed: true,
+            is_abstract: false,
+            is_typed: true,
+            is_internal: false,
+            package: Some("stdlib".into()),
+            is_value: false,
+            is_native: true,
+            handle_scope: Some("process".into()),
+            surface_incomplete: false,
+            in_caller_constructors: Vec::new(),
+            is_module_less: false,
+            auto_ctors: None,
+            state: vec![],
+            state_types: HashMap::new(),
+            state_has_default: HashMap::new(),
+            state_kinds: HashMap::new(),
+            initialize_assigns: BTreeSet::new(),
+            has_dynamic_field_writer: false,
+            methods: vec![
+                MethodInfo { selector: "answerIn:".into(), arity: 1, defined_in: "PendingCall".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::union(vec![DeclaredType::generic("Result", vec![DeclaredType::simple("Dynamic"), DeclaredType::simple("Exception")]), DeclaredType::simple("Nil")])), param_types: vec![Some(DeclaredType::simple("Object"))], param_names: vec!["msg".into()], unchecked_params: BTreeSet::new(), doc: Some("The answer in the message `msg`, or `nil` if `msg` is about something else.\n\n`Result ok:` holds the value. `Result error:` holds the exception an ordinary\nsend would have raised: the receiver's own error, `does_not_understand`,\n`actor_dead`, `no_such_process` or `node_down`.\n\n## Examples\n```beamtalk\n(PendingCall send: #increment to: Counter spawn) answerIn: #tick    // => nil\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false, is_abstract: false },
+                MethodInfo { selector: "cancel".into(), arity: 0, defined_in: "PendingCall".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Boolean")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Stop waiting for the answer. `true` if the call was still waiting, `false` if\nits answer had already arrived or it was cancelled before.\n\nAfter this no message of the call reaches `handleInfo:`. The receiver is not\ntold and may still do the work.\n\n## Examples\n```beamtalk\n[:call | call cancel. call cancel] value: (PendingCall send: #increment to: Counter spawn)    // => false\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false, is_abstract: false },
+                MethodInfo { selector: "timeoutError".into(), arity: 0, defined_in: "PendingCall".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("Exception")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("The `timeout` error an ordinary send to this receiver would raise now, for the\nmessage of a call that took too long. If a failed migration has suspended the\nreceiver, its `hint` says so.\n\nAsks the receiver's node for 200 ms at most. Does not cancel the call.\n\n## Examples\n```beamtalk\ncall := PendingCall send: #increment to: Counter spawn\ncall timeoutError kind    // => #timeout\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false, is_abstract: false },
+                MethodInfo { selector: "printString".into(), arity: 0, defined_in: "PendingCall".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("String")), param_types: vec![], param_names: vec![], unchecked_params: BTreeSet::new(), doc: Some("Names the selector, never the arguments.\n\n## Examples\n```beamtalk\n(PendingCall send: #increment to: Counter spawn) printString    // => \"PendingCall(#increment)\"\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false, is_abstract: false },
+            ],
+            class_methods: vec![
+                MethodInfo { selector: "send:to:".into(), arity: 2, defined_in: "PendingCall".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("PendingCall")), param_types: vec![Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Actor"))], param_names: vec!["sel".into(), "actor".into()], unchecked_params: BTreeSet::new(), doc: Some("Send the unary message `sel` to `actor` and return at once.\n\nSame as `send:to:withArguments:` with an empty list.\n\n## Examples\n```beamtalk\nc := Counter spawn\ncall := PendingCall send: #increment to: c\ncall class      // => PendingCall\nc count         // => 1\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false, is_abstract: false },
+                MethodInfo { selector: "send:to:withArguments:".into(), arity: 3, defined_in: "PendingCall".into(), is_sealed: true, is_internal: false, spawns_block: false, return_type: Some(DeclaredType::simple("PendingCall")), param_types: vec![Some(DeclaredType::simple("Symbol")), Some(DeclaredType::simple("Actor")), Some(DeclaredType::simple("List"))], param_names: vec!["sel".into(), "actor".into(), "args".into()], unchecked_params: BTreeSet::new(), doc: Some("Send `sel` with the arguments `args` to `actor` and return at once.\n\n`actor` is any actor: a compiled or `native:` one, one with a name, or one on\nanother node.\n\nRaises only for a mistake in the call itself: `actor` is not an actor\n(`type_error`) or is the sender (`invalid_pending_call`, use `self foo!`); an\nargument can't go to another node (`not_serialisable`); `sel` is answered in\nthe caller, such as `stop`, `pid` or `monitor` (`unsupported_operation`).\n\n## Examples\n```beamtalk\n// inside a Server method\nself.call := PendingCall send: #run: to: self.agent withArguments: #(prompt)\n```".into()), origin: None, primitive: None, constant_value: None, answers_receiver: false, is_abstract: false },
+            ],
+            type_params: vec![],
+            superclass_type_args: vec![],
+    }
+}
+
+#[allow(non_snake_case)] // named after the stdlib class
+#[allow(clippy::too_many_lines)] // auto-generated: one literal per method
+#[inline(never)] // keep each class's literal temporaries in their own frame
+#[rustfmt::skip] // preserve compact generated layout
 fn class_info_PersistentTerm() -> ClassInfo {
     ClassInfo {
             name: "PersistentTerm".into(),
@@ -6415,6 +6457,7 @@ pub(super) fn generated_builtin_classes() -> HashMap<EcoString, ClassInfo> {
     classes.insert("ObjectStateChanged".into(), class_info_ObjectStateChanged());
     classes.insert("Package".into(), class_info_Package());
     classes.insert("Parallel".into(), class_info_Parallel());
+    classes.insert("PendingCall".into(), class_info_PendingCall());
     classes.insert("PersistentTerm".into(), class_info_PersistentTerm());
     classes.insert("Pid".into(), class_info_Pid());
     classes.insert("Port".into(), class_info_Port());
@@ -6490,7 +6533,7 @@ pub(super) fn generated_builtin_classes() -> HashMap<EcoString, ClassInfo> {
 pub(super) fn generated_stdlib_alias_sources() -> Vec<&'static str> {
     vec![
         "type EtsTableType = #set | #orderedSet | #bag | #duplicateBag",
-        "type ExceptionKind =\n  | #does_not_understand | #arity_mismatch | #immutable_value | #runtime_error\n  | #index_out_of_bounds | #empty_collection | #empty_queue | #not_found | #class_not_found\n  | #class_unavailable | #no_superclass | #class_already_exists | #selector_not_found\n  | #dispatch_error | #callback_failed | #actor_dead | #invalid_continuation | #invalid_defer\n  | #future_not_awaited | #future_expired | #internal_error | #key_error | #pattern_mismatch\n  | #unknown_field | #argument_error | #resource_error | #process_not_found | #timeout_error\n  | #type_error | #instantiation_error | #erlang_exit | #erlang_throw | #signal | #node_down\n  | #remote_code_mismatch | #not_serialisable | #shape_version_ahead | #shape_migration_failed\n  | #wire_version_unsupported | #insecure_distribution | #invalid_node_name\n  | #uninitialized_state_error | #stateful_block_dispatch",
+        "type ExceptionKind =\n  | #does_not_understand | #arity_mismatch | #immutable_value | #runtime_error\n  | #index_out_of_bounds | #empty_collection | #empty_queue | #not_found | #class_not_found\n  | #class_unavailable | #no_superclass | #class_already_exists | #selector_not_found\n  | #dispatch_error | #callback_failed | #actor_dead | #invalid_continuation | #invalid_defer\n  | #invalid_pending_call | #future_not_awaited | #future_expired | #internal_error | #key_error\n  | #pattern_mismatch | #unknown_field | #argument_error | #resource_error | #process_not_found\n  | #timeout_error | #type_error | #instantiation_error | #erlang_exit | #erlang_throw | #signal\n  | #node_down | #remote_code_mismatch | #not_serialisable | #shape_version_ahead\n  | #shape_migration_failed | #wire_version_unsupported | #insecure_distribution\n  | #invalid_node_name | #uninitialized_state_error | #stateful_block_dispatch",
         "type FileMode = #read | #write | #append | #readWrite",
         "type JsonValue =\n  | Nil\n  | Boolean\n  | Integer\n  | Float\n  | String\n  | List(JsonValue)\n  | Dictionary(String, JsonValue)",
         "type LogFormat = #text | #json",
