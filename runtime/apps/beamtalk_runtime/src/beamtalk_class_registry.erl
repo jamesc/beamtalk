@@ -1383,6 +1383,10 @@ removed_class_name(Pid) ->
 
 %% Keyed `{removed, Pid}` with a tagged value, so no match on the `{Pid, Name}`
 %% rows of the reverse index sees it.
+%% The cap is per name only. A held class object can outlive any number of later
+%% removals, so there is no point at which a record is known to be unused: a node
+%% that keeps removing classes under fresh names keeps one small row per name,
+%% and the match below reads the whole table. Accepted, as removals are rare.
 -spec record_removed_pid(pid(), class_name()) -> ok.
 record_removed_pid(Pid, ClassName) ->
     true = ets:insert(beamtalk_class_pids, {{removed, Pid}, {removed_class, ClassName}}),

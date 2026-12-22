@@ -89,7 +89,16 @@ send_to_name_holder(HeldName, Selector, Action) ->
             try
                 Action(NewPid)
             catch
-                exit:{noproc, _} -> raise_removed(ClassName, Selector)
+                %% The holder stopped before or during the call: removed or
+                %% renamed. A `killed` class keeps its row and is restarted, so
+                %% it is not reported as removed.
+                exit:{Reason, {gen_server, call, [NewPid | _]}} = Exit:Stack ->
+                    case Reason =:= noproc orelse
+                        beamtalk_class_registry:is_deliberate_stop(Reason)
+                    of
+                        true -> raise_removed(ClassName, Selector);
+                        false -> erlang:raise(exit, Exit, Stack)
+                    end
             end;
         NewPid when is_pid(NewPid) ->
             %% A call to our own process would exit `calling_self`.

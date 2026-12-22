@@ -146,7 +146,9 @@ TestCase subclass: ConstantClassMethodTest
   // (an ADR 0084 runtime fun) or patched is declined by the
   // runtime and so is skipped: the fold never answers for it.
   testEveryCertifiedConstantIsWhatItsMethodAnswers =>
-    checked := Beamtalk allClasses
+    // A class another test removes mid-walk is left out (BT-6776).
+    checked := SystemNavigation
+      liveClassesIn: Beamtalk allClasses
       inject: 0
       into: [:count :cls |
         constants := Erlang beamtalk_class_metadata lookup_constant_class_methods: cls name

@@ -733,6 +733,30 @@ class_all_field_names_test_() ->
                 ok = beamtalk_class_registry:forget_class_pids(Dead, 'BT6291Crashed')
             end
         end),
+        %% BT-6776: a send through a removed class object goes to the class that
+        %% holds the name now. If that one stops during the call, the caller gets
+        %% `class_not_found`, not the raw `gen_server:call` exit.
+        ?_test(begin
+            {_ClassObj, Pid} = register_class('BT6776Holder', #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                Removed = spawn(fun() -> ok end),
+                MRef = monitor(process, Removed),
+                ?awaitMessage({'DOWN', MRef, process, Removed, _}),
+                ok = beamtalk_class_registry:record_class_pid(Removed, 'BT6776Holder'),
+                ok = beamtalk_class_registry:forget_class_pids(Removed, 'BT6776Holder'),
+                Stops = fun(Reason) ->
+                    fun(Holder) -> exit({Reason, {gen_server, call, [Holder, message]}}) end
+                end,
+                Send = fun(Action) ->
+                    beamtalk_class_dispatch_recovery:handle_class_crash_recovery(
+                        Removed, answer, Action
+                    )
+                end,
+                ?assertBtError(class_not_found, Send(Stops(normal))),
+                ?assertBtError(class_not_found, Send(Stops(shutdown))),
+                ?assertExit({killed, _}, Send(Stops(killed)))
+            end)
+        end),
         %% BT-6776: a removal drops the class's row before its reverse-index rows.
         %% The class is removed from that moment: its reads answer
         %% `class_not_found`, so `liveName` must not still name it, or a walk that
