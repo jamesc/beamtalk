@@ -18,8 +18,8 @@ built on it). A class object is not read that way: `classMethods/1`,
 `classLocalMethods/1` and `classIncludesSelector/2` of `beamtalk_behaviour_intrinsics`
 resolve the object's name with `ensure_class/1` and read the row by name
 (`named_selectors/2`), so they never reach `read_published/3` (BT-6432). The
-readers by name (`named_*`, `lookup_named_selectors/2`) read a first start that is not
-acknowledged yet as a missing row (BT-6484, `beamtalk_class_metadata:is_acknowledged/1`).
+readers by name (`named_*`, `lookup_named_selectors/2`) answer for a class once it has a row
+(`beamtalk_class_metadata:is_published/1`).
 
 Callers outside the class process call this module directly.
 """.
@@ -179,8 +179,8 @@ Mirrors `beamtalk_object_class:module_name_safe/1`: resolves via
 `beamtalk_class_registry:class_name_for_pid/1` (a pure ETS reverse lookup, no
 message send) followed by `beamtalk_class_metadata:lookup_superclass/1` — the
 same ETS row `beamtalk_class_dispatch` reads on the dispatch hot path, kept in
-published by `beamtalk_class_publish:publish_class/5` at
-every `init/1` and `beamtalk_object_class:apply_class_info/2`. The row is the
+published by `beamtalk_class_registrar` at
+every start and redefinition. The row is the
 only source: a pid with no row exits `noproc` (`row_missing/2`).
 
 A class process serves no `superclass` call (BT-6240), so there is no second
@@ -303,14 +303,13 @@ lookup_named_selectors(instance_selectors, ClassName) ->
 lookup_named_selectors(class_selectors, ClassName) ->
     named_row(ClassName, fun lookup_class_selectors/1).
 
-%% BT-6484: every read by name goes through here. A first start that its starter has
-%% not acknowledged yet (`beamtalk_class_metadata:is_acknowledged/1`) has a row, but the
-%% class does not exist yet for a reader: its row reads as missing, the same answer
-%% `beamtalk_class_registry:ensure_class/1` gives.
+%% BT-6484: every read by name goes through here. A class exists for a reader once it
+%% has a row (`beamtalk_class_metadata:is_published/1`), as for
+%% `beamtalk_class_registry:ensure_class/1`.
 -spec named_row(beamtalk_object_class:class_name(), fun((atom()) -> {ok, T} | not_found)) ->
     {ok, T} | not_found.
 named_row(ClassName, Lookup) ->
-    case beamtalk_class_metadata:is_acknowledged(ClassName) of
+    case beamtalk_class_metadata:is_published(ClassName) of
         true -> Lookup(ClassName);
         false -> not_found
     end.
@@ -459,13 +458,13 @@ field_defaults_safe(ClassPid) ->
 %% only store for the fact (ADR 0158), so a hit never asks the process.
 %%
 %% A miss has causes that are not errors: a pid found through its registered name
-%% between `gen_server:start_link` and the end of `init/1`, which publishes the
+%% before `beamtalk_class_registrar` has published the
 %% row; a live class whose pid the reverse index does not hold (a table lost
 %% with its heir, as in a test that stops the runtime application); and a pid on
 %% another node (a metaclass object still carries its pid on the wire, BT-5275).
 %% `await_name/1` asks the process who it is, with the one call it still serves
 %% for that (`class_name`; the name is identity, not a fact kept in the state),
-%% which also waits out `init/1`; the row is then read by that name, so a remote
+%% and waits for a class that is being published; the row is then read by that name, so a remote
 %% class is answered from this node's class of the same name, as a class
 %% reference from another node resolves by name (ADR 0126). Every other miss is
 %% `row_missing/2`.
@@ -507,8 +506,8 @@ read_row(ClassPid, Lookup) ->
         not_found -> not_found
     end.
 
-%% The class's own name, asked of its process (which has finished `init/1` once it
-%% answers). A removed class exits `noproc` here, the contract the dead-class guards
+%% The class's own name, asked of its process, once the class is published. A removed class
+%% exits `noproc` here, the contract the dead-class guards
 %% in `beamtalk_interface` and `beamtalk_repl_ops_browse` catch. The calling process
 %% is never asked: it would call itself.
 -spec await_name(pid()) -> {ok, beamtalk_object_class:class_name()} | none.
@@ -519,9 +518,15 @@ await_name(ClassPid) ->
 await_name(ClassPid, _Timeout) when ClassPid =:= self() ->
     none;
 await_name(ClassPid, Timeout) ->
-    {ok, gen_server:call(ClassPid, class_name, Timeout)}.
+    case gen_server:call(ClassPid, class_name, Timeout) of
+        undefined ->
+            none;
+        ClassName ->
+            _ = node(ClassPid) =:= node() andalso beamtalk_class_registrar:sync(Timeout),
+            {ok, ClassName}
+    end.
 
-%% `ClassPid` has no row to read even after `init/1`: it never published. Exits the
+%% `ClassPid` has no row to read even once it is published: it never was. Exits the
 %% way a `gen_server:call` to a gone process does, which the dead-class guards
 %% catch. A live class on another node is not gone: this node has no class of its
 %% name, so the read raises `class_not_found` naming the node.

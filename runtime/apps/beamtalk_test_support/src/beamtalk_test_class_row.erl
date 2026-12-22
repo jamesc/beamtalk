@@ -57,7 +57,7 @@ through the whole-row writer the old `put_class_method` ended in).
     restore_metadata_rows/1,
     save_class_pids/0,
     restore_class_pids/1,
-    awaits_rename/1
+    awaits_registrar/1
 ]).
 
 -define(FUN_TABLE, beamtalk_class_method_funs).
@@ -68,8 +68,7 @@ through the whole-row writer the old `put_class_method` ended in).
 
 -doc """
 Create the metadata row of `Name` through `beamtalk_class_metadata:publish/3`
-(mode `create`), owned by the calling process, as a class process's `init/1`
-does. `module`, `selectors`, `superclass` and `is_abstract` are the four
+(mode `create`), owned by the calling process. `module`, `selectors`, `superclass` and `is_abstract` are the four
 identity facts a test names; every other published fact is left unset
 (`undefined`, or the empty default), so a test that exercises one fact in
 isolation sees no other. `undefined` for an identity fact leaves it unset.
@@ -207,7 +206,7 @@ put_backing_module(Name, BackingModule) ->
 
 -doc """
 Make the calling process the class process of `Name` as far as a reader can tell:
-record its pid in the reverse index, the way `init/1` does. A class process's
+record its pid in the reverse index, the way the registrar does. A class process's
 self-view (`beamtalk_object_class_read:own_class_name/0`) is read from there.
 Undo with `forget_class_process/1`.
 """.
@@ -394,7 +393,7 @@ class `ClassPid`, keeping every other method, with an empty source.
 
 The class is reloaded with its current method map plus the new entry, the path a
 `ClassBuilder` re-registration takes (`beamtalk_object_class:update_class/2`),
-so the class process owns the fun and publishes the whole row. `Fun` takes the
+so the whole row is published again. `Fun` takes the
 receiver then the arguments: `fun(Self, A1, ..., An)`.
 """.
 -spec install_instance_fun(pid(), atom(), fun()) -> ok.
@@ -431,7 +430,7 @@ install_class_fun(ClassPid, Selector, Fun, _Source) ->
 Give the module-less class `ClassPid` a class-side runtime fun `Selector` the way
 a `ClassBuilder` re-registration does: the class is reloaded
 (`beamtalk_object_class:update_class/2`) with its class-method map plus the fun,
-so the class process owns the fun and runs it. A reload resets the class's
+so the class process runs the fun. A reload resets the class's
 process-bound facts, so a send runs in the class process. Not for a class with
 a module, whose meta wins on reload; use `install_class_fun/3` there.
 """.
@@ -547,12 +546,16 @@ funs(Name) ->
     ]).
 
 -doc """
-Whether some process waits for a rename of `Name` to finish
-(`beamtalk_class_registry:await_rename/1`): a reader, or the starter of a first start of
-the old name (BT-6520).
+Whether a request of the process `Caller` waits behind the one that `beamtalk_class_registrar`
+is handling (a test holds the registrar inside that request).
 """.
--spec awaits_rename(atom()) -> boolean().
-awaits_rename(Name) ->
-    %% White-box: the runtime-owned waiters table of `beamtalk_class_removal:await_mark/3`.
-    ets:whereis(beamtalk_class_removal_waiters) =/= undefined andalso
-        ets:lookup(beamtalk_class_removal_waiters, {rename, Name}) =/= [].
+-spec awaits_registrar(pid()) -> boolean().
+awaits_registrar(Caller) ->
+    {messages, Queue} = erlang:process_info(whereis(beamtalk_class_registrar), messages),
+    lists:any(
+        fun
+            ({'$gen_call', {From, _Tag}, _Request}) -> From =:= Caller;
+            (_) -> false
+        end,
+        Queue
+    ).

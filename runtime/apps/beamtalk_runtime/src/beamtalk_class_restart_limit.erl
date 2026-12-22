@@ -14,7 +14,7 @@ The one restart limit for a crashed class process (BT-6250).
 eager `beamtalk_class_monitor`, the lazy send recovery
 (`beamtalk_class_dispatch_recovery`), `Beamtalk classNamed:` and the recovering
 resolver (`beamtalk_class_registry:ensure_class/1`) all go through it. It asks
-this module before every real restart attempt, so a class whose `init/1` always
+this module before every real restart attempt, so a class that always
 crashes costs `max` attempts per `window_ms` and then answers
 `{error, {restart_limit, Name, Max, WindowMs}}` instead of retrying on every
 send.

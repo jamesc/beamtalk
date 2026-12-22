@@ -494,8 +494,8 @@ renamed_onto_owner(Class) ->
 moved_while_loading(Class, Owner) ->
     Test = self(),
     New = beamtalk_test_unique:atom("bt6709_moved"),
-    ok = meck:new(beamtalk_class_builder, [passthrough]),
-    ok = meck:expect(beamtalk_class_builder, start_or_update, fun(Name, Info) ->
+    ok = meck:new(beamtalk_class_registrar, [passthrough]),
+    ok = meck:expect(beamtalk_class_registrar, register, fun(Name, Info) ->
         Result = meck:passthrough([Name, Info]),
         Test ! {running, self()},
         hold(),
@@ -561,7 +561,7 @@ compiled(Module, Class, Version) ->
         ),
         io_lib:format(
             "register_class() ->\n"
-            "    {ok, _} = beamtalk_class_builder:start_or_update(~p, #{superclass => none,\n"
+            "    {ok, _} = beamtalk_class_registrar:register(~p, #{superclass => none,\n"
             "        module => ~p, meta => '__beamtalk_meta'()}),\n"
             "    ok.\n",
             [Class, Module]
@@ -696,13 +696,13 @@ methods() ->
     }.
 
 define(Class, Methods) ->
-    {ok, _} = beamtalk_class_builder:start_or_update(Class, #{
+    {ok, _} = beamtalk_class_registrar:register(Class, #{
         superclass => none, class_methods => runtime_funs(Methods)
     }),
     ok.
 
 define_abstract(Class) ->
-    {ok, _} = beamtalk_class_builder:start_or_update(Class, #{
+    {ok, _} = beamtalk_class_registrar:register(Class, #{
         superclass => none, is_abstract => true, class_methods => runtime_funs(methods())
     }),
     ok.

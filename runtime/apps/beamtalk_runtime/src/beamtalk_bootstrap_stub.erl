@@ -44,8 +44,8 @@ dance and logging.
   - `module`: the calling `_bt` module (used as `?LOG_INFO`/`?LOG_WARNING`
     metadata, matching what each stub logged before this refactor).
   - `registered_msg`: log message for a fresh registration.
-  - `refresh_on_conflict`: whether to call `beamtalk_object_class:update_class/2`
-    when the class is already registered. `beamtalk_class_bt` passes `false`
+  - `refresh_on_conflict`: whether to redefine the class when it is already
+    registered. `beamtalk_class_bt` passes `false`
     because its `ClassInfo` intentionally carries an empty `instance_methods`
     map (the compiled stdlib module owns the real ones via its own
     `update_class` call) — refreshing here would clobber them. The
@@ -61,18 +61,17 @@ dance and logging.
 register(ClassName, ClassInfo, #{
     module := Module, registered_msg := RegisteredMsg, refresh_on_conflict := RefreshOnConflict
 }) ->
-    case beamtalk_object_class:start(ClassName, ClassInfo) of
+    Registered =
+        case RefreshOnConflict of
+            true -> beamtalk_class_registrar:register(ClassName, ClassInfo);
+            false -> beamtalk_class_registrar:create(ClassName, ClassInfo)
+        end,
+    case Registered of
         {ok, _Pid} ->
             ?LOG_INFO(RegisteredMsg, #{module => Module, domain => [beamtalk, runtime]}),
             ok;
+        %% Registered already (compiled stdlib loaded first, or bootstrap ran twice).
         {error, {already_started, _}} ->
-            %% Already registered (compiled stdlib loaded first, or bootstrap ran
-            %% twice). See `refresh_on_conflict` doc above for why this differs
-            %% per stub.
-            case RefreshOnConflict of
-                true -> beamtalk_object_class:update_class(ClassName, ClassInfo);
-                false -> ok
-            end,
             ok;
         {error, Reason} ->
             ?LOG_WARNING("Failed to register bootstrap stub class", #{

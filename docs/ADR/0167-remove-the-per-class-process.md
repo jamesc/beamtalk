@@ -91,6 +91,11 @@ ADR 0158 §2's design is adopted as written: one synchronous registrar `gen_serv
   - The create branch only adds `persistent_term` keys. Erasing or replacing a key makes every process on the node pay for it at its next garbage collection, so erases and replacements belong to the update branch (reload, edit) and never run at boot.
   - A package registers its classes in one call, in hierarchy order (`register_batch/1`): the stdlib at runtime start and each package at load make one registrar call each, not one per class. The per-class call remains for hot reload and edits.
 
+**Note (2026-12-22, BT-5940).** The registrar is `beamtalk_class_registrar`; its module doc holds the lock order. Two points the text above leaves open:
+
+- Until the class process is deleted (BT-6714), the registrar starts it and writes its row. The process keeps no facts of its own, and the registrar tells it about a change with a cast, never a call: it can be running a class method that itself waits for the registrar. A class exists for a reader once its row is there.
+- `register_batch/1` is not in the first change. One registrar call per class already meets the boot gate, and a batch has to hold back each module's `on_load` until the whole package is registered. Whether that is worth it is decided from a prototype's figures.
+
 ### 2. A class object carries its name, not a pid
 
 A class object becomes `{'$beamtalk_class', Name}` and a metaclass object `{'$beamtalk_metaclass', Name}`. This is candidate T of ADR 0158 §5, with D2's tags. The owner preferred an opaque id when this was deferred (D4); review showed that a runtime id keeps a read on every class reference and that the rename promise it was meant to buy does not follow from structural equality (an id carried in a tuple whose name slot changes is still a different tuple). A compile-time id would fix both but needs an id persisted across builds, to keep a promise the runtime does not keep today. So the name alone:
