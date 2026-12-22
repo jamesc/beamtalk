@@ -205,7 +205,7 @@ no_wait_under_tag_lock() ->
     Lookup = run(fun() ->
         beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
             Class ! release,
-            settled({Class, none}),
+            ok = beamtalk_test_wait:until(fun() -> waits_for_lock(Class) end),
             beamtalk_class_dispatch:in_caller_owner(Class, foo)
         end)
     end),
@@ -213,6 +213,11 @@ no_wait_under_tag_lock() ->
     ?assertEqual({ok, Class}, answer(Definer)),
     ?assertEqual({value, foo}, answer(send(Name, foo))),
     beamtalk_test_class:stop(Name).
+
+waits_for_lock(Pid) ->
+    {current_stacktrace, Stack} = erlang:process_info(Pid, current_stacktrace),
+    lists:keymember(beamtalk_fifo_lock, 1, Stack) andalso
+        erlang:process_info(Pid, status) =:= {status, waiting}.
 
 no_wait_for_a_removal() ->
     Name = beamtalk_test_unique:atom("BT6781Removed"),

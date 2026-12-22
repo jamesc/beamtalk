@@ -671,6 +671,9 @@ backing_module(ClassName) ->
         _:_ -> undefined
     end.
 
+%% What a class process's registered name starts with, before the class name.
+-define(REGISTRY_PREFIX, "beamtalk_class_").
+
 -doc """
 The class name in the name `ClassPid` is registered under (the inverse of
 `registry_name/1`), `unknown` when it holds none. For a class that is still inside its
@@ -680,9 +683,11 @@ The class name in the name `ClassPid` is registered under (the inverse of
 registered_class_name(ClassPid) ->
     case erlang:process_info(ClassPid, registered_name) of
         {registered_name, Registered} ->
-            case atom_to_binary(Registered, utf8) of
-                <<"beamtalk_class_", Name/binary>> -> binary_to_atom(Name, utf8);
-                _ -> unknown
+            try
+                <<?REGISTRY_PREFIX, Name/binary>> = atom_to_binary(Registered, utf8),
+                binary_to_existing_atom(Name, utf8)
+            catch
+                error:_ -> unknown
             end;
         _ ->
             unknown
@@ -702,7 +707,7 @@ registry_name(ClassName) ->
         undefined ->
             % elp:fixme W0023 intentional atom creation
             Name = binary_to_atom(
-                <<"beamtalk_class_", (atom_to_binary(ClassName, utf8))/binary>>, utf8
+                <<?REGISTRY_PREFIX, (atom_to_binary(ClassName, utf8))/binary>>, utf8
             ),
             persistent_term:put(Key, Name),
             Name;
