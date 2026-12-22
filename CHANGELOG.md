@@ -22,6 +22,8 @@
 
 ### Standard Library
 
+- **`File isSymlink:`, `File readLink:` and `File entryType:`** look at a symbolic link itself instead of following it, and **`Binary split:`** splits bytes at every match of a separator, answering `List(Binary)` (BT-6703).
+- **Fix: `File listDirectory:` no longer drops names that are not valid UTF-8.** It now answers a `parse_error` carrying them in `#invalidNames`, with the other names in `#entries` (BT-6703).
 - **Fix: `x perform: #class` answers the class object (BT-6604).** On a primitive, a `Value` and an `Actor` it answered the bare class-name atom (`$A perform: #class` was `#Character`); it now answers the same class object as `x class`.
 - **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.
 - **`JsonValue` is recursive (ADR 0164).** `type JsonValue = Nil | Boolean | Integer | Float | String | List(JsonValue) | Dictionary(String, JsonValue)`: the elements of a JSON array and the values of a JSON object are `JsonValue`s instead of `Dynamic`, so a send no JSON value understands on one now warns. No new diagnostics in the stdlib, the examples, the learning guide or the ten package repositories (BT-6542).

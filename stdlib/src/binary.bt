@@ -270,6 +270,25 @@ sealed typed Collection subclass: Binary native: beamtalk_binary
   /// ```
   indexOf: needle :: Binary -> Integer | Nil => @primitive
 
+  // === Splitting ===
+
+  /// Split at every occurrence of `separator`, comparing raw bytes, so it
+  /// works on a receiver that is not valid UTF-8.
+  ///
+  /// A separator at the start or the end, or two in a row, gives an empty
+  /// Binary. If the separator does not occur, or is empty, the answer holds
+  /// just the receiver. A `String` separator is used as its UTF-8 bytes.
+  ///
+  /// A `String` receiver dispatches to `String>>split:` instead, which answers
+  /// Strings and needs a separator that is valid UTF-8.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// ((Binary fromBytes: #(255, 0, 254)) split: (Binary fromBytes: #(0))) size   // => 2
+  /// ((Binary fromBytes: #(0, 1, 0)) split: (Binary fromBytes: #(0))) size       // => 3
+  /// ```
+  split: separator :: Binary -> List(Binary) => self delegate
+
   // === Conversion ===
 
   /// Convert this binary to a list of byte integers (0-255).
