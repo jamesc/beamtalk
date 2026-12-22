@@ -890,3 +890,52 @@ supervisor_crash_report_fails_closed_test() ->
             Report#{last_message := ?R, state := ?R, log := [], reason := ?R}, Out
         )
     end).
+
+%% A child still being started is named only by the request, not by the state.
+supervisor_crash_report_redacts_a_child_named_only_in_the_request_test() ->
+    Start = {beamtalk_supervisor, start_actor_child, [?MODULE, #{token => ?START_ARG}]},
+    Request = {'$gen_call', {self(), make_ref()}, {start_child, #{id => c, start => Start}}},
+    Report = #{
+        label => {gen_server, terminate},
+        name => s,
+        last_message => Request,
+        state => {state, s, []},
+        log => [],
+        reason => {crash, Start}
+    },
+    Event = #{level => error, msg => {report, Report}, meta => #{}},
+    #{msg := {report, Out}} = beamtalk_actor_redaction:crash_report_filter(Event, []),
+    assert_no_start_arg(Out),
+    ?assertMatch({'$gen_call', _, {start_child, #{id := c}}}, maps:get(last_message, Out)).
+
+supervisor_proc_lib_event(Start) ->
+    Info = [
+        {initial_call, {supervisor, some_sup, ['Argument__1']}},
+        {error_info, {exit, {crash, Start}, []}},
+        {messages, [{'$gen_call', from, {start_child, #{id => c, start => Start}}}]},
+        {dictionary, []}
+    ],
+    Report = #{label => {proc_lib, crash}, report => [Info, []]},
+    #{level => error, msg => {report, Report}, meta => #{}}.
+
+supervisor_proc_lib_report_redacts_start_args_test() ->
+    Start = {beamtalk_supervisor, start_actor_child, [?MODULE, #{token => ?START_ARG}]},
+    Out = crash_info(
+        beamtalk_actor_redaction:crash_report_filter(supervisor_proc_lib_event(Start), [])
+    ),
+    assert_no_start_arg(Out),
+    ?assertMatch({exit, {crash, {_, _, [?MODULE, _]}}, []}, proplists:get_value(error_info, Out)),
+    ?assertMatch([{'$gen_call', from, _}], proplists:get_value(messages, Out)).
+
+supervisor_proc_lib_report_without_secrets_ignored_test() ->
+    Event = supervisor_proc_lib_event({lists, seq, [1, 2]}),
+    ?assertEqual(ignore, beamtalk_actor_redaction:crash_report_filter(Event, [])).
+
+supervisor_proc_lib_report_fails_closed_test() ->
+    with_secrets_override({raise, boom}, fun() ->
+        Start = {beamtalk_supervisor, start_actor_child, [?MODULE, #{token => ?START_ARG}]},
+        Event = supervisor_proc_lib_event(Start),
+        Info = crash_info(beamtalk_actor_redaction:crash_report_filter(Event, [])),
+        ?assertEqual(?R, proplists:get_value(messages, Info)),
+        ?assertEqual({exit, ?R, []}, proplists:get_value(error_info, Info))
+    end).

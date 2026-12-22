@@ -109,7 +109,9 @@ slots are the secret keys of the start arguments.
 
 Arguments a supervisor passes on that are not keyed by slot name, and the
 arguments of a child that is itself a supervisor, are not covered: a
-supervisor class declares no secret state.
+supervisor class declares no secret state. Nor is a `startChild:` request still
+queued in the mailbox of a dynamic supervisor that crashes: its `proc_lib`
+report names no child class.
 """.
 
 -include("beamtalk.hrl").
@@ -277,11 +279,16 @@ crash_report_filter(
     _Extra
 ) when is_list(Info) ->
     case actor_module(Info) of
+        supervisor ->
+            case redact_supervisor_info(Info) of
+                Info -> ignore;
+                Redacted -> Event#{msg := {report, Report#{report := [Redacted | Linked]}}}
+            end;
         none ->
             ignore;
         Module ->
-            Redacted = redact_crash_info(Module, Info),
-            Event#{msg := {report, Report#{report := [Redacted | Linked]}}}
+            RedactedInfo = redact_crash_info(Module, Info),
+            Event#{msg := {report, Report#{report := [RedactedInfo | Linked]}}}
     end;
 crash_report_filter(
     #{msg := {report, #{label := {supervisor, _}, report := Items} = Report}} = Event, _Extra
@@ -307,9 +314,12 @@ crash_report_filter(_Event, _Extra) ->
 %% The compiled actor module behind a crash report, from its
 %% `{initial_call, {Module, init, _}}` (gen_server's `'$initial_call'`), or
 %% `none` for a process that is not a loaded Beamtalk actor.
--spec actor_module(list()) -> module() | none.
+%% `supervisor` for an OTP supervisor, whose callback module is `F` there.
+-spec actor_module(list()) -> module() | supervisor | none.
 actor_module(Info) ->
     case lists:keyfind(initial_call, 1, Info) of
+        {initial_call, {supervisor, _Callback, _}} ->
+            supervisor;
         {initial_call, {Module, init, _}} when is_atom(Module) ->
             case erlang:function_exported(Module, '__beamtalk_secrets', 0) of
                 true -> Module;
@@ -428,26 +438,44 @@ fail_closed_supervisor_item(Item) ->
     Item.
 
 -spec redact_supervisor_crash(map()) -> map().
-redact_supervisor_crash(#{state := State} = Report) ->
+redact_supervisor_crash(Report) ->
     try
-        Slots = mentioned_slots(State),
-        %% Only inside these values: a slot may be named like a report key.
-        maps:map(
-            fun
-                (Key, Value) when
-                    Key =:= state; Key =:= last_message; Key =:= reason; Key =:= log
-                ->
-                    redact_slots(Value, Slots);
-                (_Key, Value) ->
-                    Value
-            end,
-            Report
-        )
+        %% Only inside these values: a slot may be named like a report key. All
+        %% are searched: a child still being started is only in the last message.
+        Values = maps:with([state, last_message, reason, log], Report),
+        Slots = mentioned_slots(maps:values(Values)),
+        maps:merge(Report, maps:map(fun(_Key, Value) -> redact_slots(Value, Slots) end, Values))
     catch
         _:_ ->
             maps:merge(Report, #{
                 state => ?REDACTED, last_message => ?REDACTED, reason => ?REDACTED, log => []
             })
+    end.
+
+%% A crashed supervisor's `proc_lib` report: a queued `start_child` request and
+%% the reason can hold start arguments.
+-spec redact_supervisor_info(list()) -> list().
+redact_supervisor_info(Info) ->
+    try
+        [
+            case Item of
+                {Key, Value} when Key =:= messages; Key =:= error_info ->
+                    {Key, redact_slots(Value, mentioned_slots(Value))};
+                _ ->
+                    Item
+            end
+         || Item <- Info
+        ]
+    catch
+        _:_ ->
+            [
+                case Item of
+                    {messages, _} -> {messages, ?REDACTED};
+                    {error_info, {Class, _, _}} -> {error_info, {Class, ?REDACTED, []}};
+                    _ -> Item
+                end
+             || Item <- Info
+            ]
     end.
 
 %% The secret slots of every class whose module is named by an MFA or a stack
