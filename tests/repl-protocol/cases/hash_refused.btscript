@@ -1,0 +1,42 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6774: a class cannot define `hash`, however the method gets into it.
+
+// @load-error tests/repl-protocol/fixtures/bt6774_hash_class.bt => `hash` cannot be defined
+// @load-error tests/repl-protocol/fixtures/bt6774_hash_trait.bt => `hash` cannot be defined
+
+:load tests/repl-protocol/fixtures/bt6774_plain.bt
+// => Loaded: Bt6774Plain
+
+// A class definition typed at the prompt.
+Object subclass: Bt6774Typed hash => 1
+// => ERROR: `hash` cannot be defined
+
+// A method compiled into a live class, both sides.
+Bt6774Plain >> hash => 2
+// => ERROR: `hash` cannot be defined
+
+Bt6774Plain class >> hash => 2
+// => ERROR: `hash` cannot be defined
+
+Bt6774Plain compile: #hash source: "hash => 2"
+// => ERROR: `hash` cannot be defined
+
+// An extension of a stdlib class.
+Integer >> hash => 2
+// => ERROR: `hash` cannot be defined
+
+// A class built at run time.
+Object classBuilder name: #Bt6774Built; superclass: Object; methods: #{#hash => [:_self | 3]}; register
+// => ERROR: Cannot call 'methods:' on ClassBuilder
+
+Object classBuilder name: #Bt6774Built; superclass: Object; classMethods: #{#hash => [:_self | 3]}; register
+// => ERROR: Cannot call 'classMethods:' on ClassBuilder
+
+// Nothing was added: one answer, sent either way.
+(42 perform: #hash) =:= 42 hash
+// => true
+
+(Bt6774Plain perform: #hash) =:= Bt6774Plain hash
+// => true
