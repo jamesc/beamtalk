@@ -214,10 +214,10 @@ gates = ["code"]
 shards = 1
 recipes = ["run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
 
-# BT-6871: the tests that depend on the operating system, on macOS (a pull request or a push
-# to main that changes a path of `[gate.os_dependent]`). It builds for itself: the `build`
-# job's artifacts are Linux ones.
-[job.test-macos-os]
+# BT-6871, BT-6879: the tests that depend on the operating system, on macOS and Windows
+# (a pull request that changes a path of `[gate.os_dependent]`). It builds for itself:
+# the `build` job's artifacts are Linux ones.
+[job.test-os-dependent]
 group = "beam"
 needs = ["changes"]
 gates = ["os_dependent"]
@@ -354,9 +354,11 @@ patterns = [
   ".github/actions/*",
 ]
 
-# BT-6871: code whose behaviour depends on the operating system (files, subprocesses, console,
-# paths, the exec helper) and its tests. It says when `just test-os-dependent` runs, not
-# what it runs. ci.yml is here so that a change to the job itself runs it.
+# BT-6871, BT-6879: code whose behaviour depends on the operating system (files, subprocesses,
+# console, paths, the exec helper) and its tests. It says when `just test-os-dependent` runs
+# and, through the test files and fixtures it matches, what that runs (scripts/ci/os_tests.py,
+# listed below so that a change to the job runs it). ci.yml is not listed: most changes to
+# it are to other jobs.
 [gate.os_dependent]
 scope = "ci"
 patterns = [
@@ -401,11 +403,13 @@ patterns = [
   "stdlib/test/native_actor_spawn_failure_test.bt",
   "stdlib/test/ostest.bt",
   "stdlib/test/system_test.bt",
+  "stdlib/test/stream_test.bt",
+  "stdlib/test/fixtures/bt4577native_*",
   "stdlib/test/fixtures/file_*",
   "stdlib/test/fixtures/stream_*",
+  "stdlib/test/fixtures/stub_delegate.bt",
+  "scripts/ci/os_tests.py",
   ".tool-versions",
-  ".github/workflows/ci.yml",
-  ".github/actions/setup-beamtalk/*",
 ]
 
 # BT-5033: the extension, and what its tests read from outside editors/vscode.

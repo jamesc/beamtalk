@@ -63,7 +63,7 @@ NOT_REQUIRED = {
 # Every `changes` output a push to main sets to true. `corpus` is not here: a
 # merge_group run computes it from the entry's diff (CorpusGate).
 FULL_GATES = ["code", "core_diff_modes", "learn", "runtime", "rust", "exec", "vscode",
-              "fixture_readers", "os_dependent"]
+              "fixture_readers"]
 
 
 def load(path):
@@ -163,31 +163,11 @@ class CiWorkflow(unittest.TestCase):
             _, out = self.run_gates(event)
             self.assertEqual(out.get("erlang_order"), want, event)
 
-    def test_a_push_takes_a_macos_runner_only_for_os_dependent_changes(self):
-        # BT-6871. The other tests cover the unreadable diff (true: FULL_GATES).
-        for changed, want in (("stdlib/src/file.bt", "true"), ("crates/beamtalk-core/src/x.rs", "false")):
-            with tempfile.TemporaryDirectory() as tmp:
-                origin, work, out = Path(tmp) / "origin", Path(tmp) / "work", Path(tmp) / "out"
-                origin.mkdir()
-                git = lambda cwd, *args: subprocess.run(
-                    ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
-                    cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
-                git(origin, "init", "-q", "-b", "main", ".")
-                git(origin, "commit", "-q", "--allow-empty", "-m", "before")
-                before = git(origin, "rev-parse", "HEAD")
-                (origin / changed).parent.mkdir(parents=True)
-                (origin / changed).write_text("x")
-                git(origin, "add", "-A")
-                git(origin, "commit", "-q", "-m", "after")
-                git(tmp, "clone", "-q", "--depth=1", f"file://{origin}", str(work))
-                git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
-                out.touch()
-                stage_ci_tool(work)
-                env = {**os.environ, "EVENT_NAME": "push", "PUSH_BASE_SHA": before, "GITHUB_OUTPUT": str(out)}
-                proc = subprocess.run(["bash", "-e", "-c", gates_step(self.doc)], cwd=work, env=env,
-                                      capture_output=True, text=True, check=False)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertIn(f"os_dependent={want}\n", out.read_text(), changed)
+    def test_a_push_takes_no_macos_or_windows_runner(self):
+        # BT-6879: the pull request ran those tests; a dispatch or a queue entry runs them.
+        for event, want in (("push", "false"), ("merge_group", "true"), ("workflow_dispatch", "true")):
+            _, out = self.run_gates(event)
+            self.assertEqual(out.get("os_dependent"), want, event)
 
     def test_an_unknown_event_fails_instead_of_guessing_the_gates(self):
         code, out = self.run_gates("schedule")

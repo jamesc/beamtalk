@@ -2035,6 +2035,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 |---|---|
 | `bt-ci`, `ci_tool` | the tool |
 | `test_merge_queue.py`, `test_ci_platforms.py`, `test_dependabot_auto.py`, `test_release_installer.py`, `test_rust_cache_rule.py` | tests that pin the shape of the workflow files (jobs, `needs`, shards, permissions), not scripts; `just test-ci-ok` runs them |
+| `os_tests.py`, `test_os_tests.py` | the body of `just test-os-dependent` (BT-6879), a file of its own so that `[gate.os_dependent]` can name it; the test fails when an OS-dependent test file is in neither the gate nor its exceptions |
 | `just_recipes.py`, `test_just_recipes.py` | the Justfile's recipe bodies (BT-6048), called by recipes; they run commands and decide nothing |
 | `nextest_slowest.py`, `test_nextest_slowest.py`, `threading-mode-histogram.py`, `test_threading_mode_histogram.py`, `vs_elixir_nightly.py`, `test_vs_elixir_nightly.py` | reports for a job summary (a budget is reported, not enforced); no verdict |
 | `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
@@ -2136,18 +2137,29 @@ in `test-rust` and `test-runtime` on every PR, TypeScript in `test-vscode`.
 Coverage is not on the PR path at all: see § Code Coverage (`coverage.yml`,
 nightly).
 
-### The OS-dependent tests on macOS (BT-6871)
+### The OS-dependent tests on macOS and Windows (BT-6871, BT-6879)
 
-`ci.yml`'s `test-macos-os` job runs `just test-os-dependent` on `macos-15`: all the
-stdlib EUnit modules, the path-sensitive and exec-port EUnit modules, the BUnit suite
-and `beamtalk-exec`'s tests. It runs on a pull request, and on a push to `main`, that
-changes a path of `[gate.os_dependent]` in `scripts/ci/ci-table.toml` (files,
-subprocesses, console, paths, the exec helper, and their tests). A failure makes
-`ci-ok` fail; a skip does not. When you add code whose behaviour depends on the
-operating system under a name the patterns do not match, add the pattern.
+`ci.yml`'s `test-os-dependent` job runs `just test-os-dependent` on `macos-15` and
+`windows-2022`. It runs on a pull request that changes a path of `[gate.os_dependent]`
+in `scripts/ci/ci-table.toml` (files, subprocesses, console, paths, the exec helper, and
+their tests), and never on a push to `main`: the pull request has run it, and the
+nightly runs everything on every platform. A failure makes `ci-ok` fail; a skip does not.
 
-It does not run on Windows. There, the same tests run nightly, and on a PR with
-`ci:all-platforms` only the Rust tests and the path-sensitive EUnit modules run.
+The same patterns are the list of what it runs (`scripts/ci/os_tests.py`):
+
+* the EUnit modules (`*_tests.erl`) they match, in one `rebar3 eunit` run;
+* the `stdlib/test` BUnit files they match, copied to `stdlib/test/os_dependent_run/`
+  with only the fixtures they match. A run compiles every fixture it can see, so the
+  whole fixture directory would cost minutes where these cost seconds. A test that needs
+  another fixture fails to compile: add the fixture to the gate;
+* `cargo test -p beamtalk-exec`.
+
+Every other test runs on Linux on every pull request (`test-beam`, `test-runtime`) and
+on macOS and Windows in the nightly. `test_os_tests.py` (in `just test-ci-ok`) fails when
+a test file calls an operating-system API and is neither matched by the gate nor listed
+with a reason in its `NOT_RUN`, or when a module marked path-sensitive is not matched.
+A source file whose behaviour depends on the operating system under a name the patterns
+do not match still has to be added by hand.
 
 ### macOS and Windows checks, defined once (BT-6051)
 

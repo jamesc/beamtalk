@@ -184,3 +184,4 @@ __pycache__/
 
 # insta pending-snapshot artifacts — review with `cargo insta review`, never commit
 *.snap.new
+/stdlib/test/os_dependent_run/

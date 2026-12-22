@@ -1,0 +1,122 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for os_tests (BT-6879): no OS-dependent test file is left out without a reason.
+
+`[gate.os_dependent]` of ci-table.toml is the one list of what `just test-os-dependent`
+runs. These tests read every EUnit and BUnit test file for the operating-system APIs
+below: one that uses them is in the list, or is in `NOT_RUN` with the reason.
+"""
+
+import fnmatch
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import just_recipes as j
+import os_tests
+
+ROOT = j.ROOT
+
+ERLANG_API = re.compile(
+    r"os:type\(|open_port\(|spawn_executable|make_symlink|read_link|change_mode|"
+    r"beamtalk_exec_port|beamtalk_(?:reactive_)?subprocess|beamtalk_console:|beamtalk_os:")
+BEAMTALK_API = re.compile(
+    r"\b(?:File|FileHandle|FileInfo|Subprocess|ReactiveSubprocess|Port|OS|Console|System)\s+"
+    r"(?:class\s+)?[a-z]\w*")
+
+# Test files that name one of those APIs and do not run on macOS and Windows with the
+# rest. All of them run on Linux on every pull request and in the nightly everywhere.
+NOT_RUN = {
+    "stdlib/test/binary_string_equality_test.bt": "String against Binary; a file only supplies the bytes",
+    "stdlib/test/json_test_suite_test.bt": "JSON conformance; files only supply the input",
+    "stdlib/test/printable_protocol_test.bt": "protocol conformance of the class, no port is opened",
+    "stdlib/test/string_print_string_escape_test.bt": "string escapes; a file only supplies the corpus",
+    "runtime/apps/beamtalk_compiler/test/beamtalk_compiler_port_tests.erl": "the compiler port: nightly",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_actor_tests.erl": "a port only as a term to send",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_constructor_owner_tests.erl": "a port only as a resource with an owner",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_dist_failure_class_tests.erl": "distribution: full-env.yml and nightly",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_dist_tls_tests.erl": "distribution: full-env.yml and nightly",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_native_actor_announce_tests.erl": "announcements of a native actor",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_process_navigation_tests.erl": "process listing, not subprocess I/O",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_runtime_sup_tests.erl": "supervision tree children",
+    "runtime/apps/beamtalk_runtime/test/beamtalk_stdlib_tests.erl": "class registration",
+    "runtime/apps/beamtalk_stdlib/test/beamtalk_arg_type_error_tests.erl": "argument type errors, raised before any I/O",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_release_launcher_tests.erl": "release launchers: nightly",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_repl_json_tests.erl": "JSON encoding; a port only as a value",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_browse_tests.erl": "class browsing",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_repl_ops_edit_tests.erl":
+        "one symlink refusal, whose rule beamtalk_repl_paths_tests covers",
+    "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_meta_tests.erl": "metadata; os:type skips a case",
+}
+
+
+def uses_os_api(path):
+    erlang = path.suffix == ".erl"
+    comment = "%" if erlang else "//"
+    code = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines()
+                     if not line.lstrip().startswith(comment))
+    return bool((ERLANG_API if erlang else BEAMTALK_API).search(code))
+
+
+def test_files():
+    found = [*ROOT.glob("runtime/apps/*/test/*_tests.erl"), *ROOT.glob("stdlib/test/*.bt")]
+    return {p.relative_to(ROOT).as_posix(): p for p in found}
+
+
+def selected_files():
+    modules, tests, _ = os_tests.selection()
+    eunit = [p for p in test_files() if p.endswith(".erl") and Path(p).stem in modules]
+    return set(eunit) | set(tests)
+
+
+class Selection(unittest.TestCase):
+    def test_every_os_dependent_test_file_is_run_or_listed(self):
+        run = selected_files()
+        left_out = sorted(name for name, path in test_files().items()
+                          if name not in run and name not in NOT_RUN and uses_os_api(path))
+        self.assertEqual(left_out, [], "add each to [gate.os_dependent] in ci-table.toml, or to NOT_RUN")
+
+    def test_the_exceptions_are_current(self):
+        run, files = selected_files(), test_files()
+        for name in NOT_RUN:
+            self.assertIn(name, files)
+            self.assertNotIn(name, run, f"{name} is run: drop it from NOT_RUN")
+            self.assertTrue(uses_os_api(files[name]), f"{name} no longer uses an OS API")
+
+    def test_every_path_sensitive_module_is_run(self):
+        modules, _, _ = os_tests.selection()
+        self.assertEqual(sorted(set(j.path_modules()[0]) - set(modules)), [])
+
+    def test_every_gate_pattern_matches_a_file(self):
+        table = os_tests.ci_table.load(ROOT)
+        files = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True,
+                               text=True).stdout.splitlines()
+        for pattern in table["gate"]["os_dependent"]["patterns"]:
+            self.assertTrue(any(fnmatch.fnmatchcase(f, pattern) for f in files), pattern)
+
+
+class Bunit(unittest.TestCase):
+    def test_runs_copies_with_their_own_fixtures_and_removes_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "stdlib/test/fixtures/sub").mkdir(parents=True)
+            (root / "stdlib/test/a_test.bt").write_text("a", encoding="utf-8")
+            (root / "stdlib/test/fixtures/sub/f.bt").write_text("f", encoding="utf-8")
+            seen = []
+
+            def fake_run(cmd, cwd=None, env=None):
+                run_dir = cwd / cmd[-1]
+                seen.extend(sorted(p.relative_to(run_dir).as_posix() for p in run_dir.rglob("*") if p.is_file()))
+                return 3
+
+            with mock.patch.object(j, "run", fake_run):
+                rc = os_tests.bunit(["stdlib/test/a_test.bt"], ["stdlib/test/fixtures/sub/f.bt"], root)
+            self.assertEqual((rc, seen), (3, ["a_test.bt", "fixtures/sub/f.bt"]))
+            self.assertFalse((root / os_tests.BUNIT_RUN_DIR).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
