@@ -321,7 +321,7 @@ sealed typed Object subclass: SelectorAudit
   ///   `foo` means `foo` is used.
   /// - **Runtime-called overrides** (`runtimeCalledSelectors`) — framework
   ///   selectors the runtime invokes without a source-visible send (lifecycle
-  ///   hooks, the DNU handler, display/hash protocols). Overrides of these are
+  ///   hooks, the DNU handler, display protocols). Overrides of these are
   ///   never flagged. See that method for the list and the per-entry rationale.
   /// - **TestCase test-runner methods** — for `TestCase` and any class that
   ///   inherits from it (an `includesBehaviour: TestCase` check, self-inclusive),
@@ -416,8 +416,6 @@ sealed typed Object subclass: SelectorAudit
   /// - `displayString` — invoked by user-facing display surfaces.
   /// - `inspect` — kept for compatibility; not a runtime call (BT-6408). The
   ///   runtime implements `inspect` itself (ADR 0095).
-  /// - `hash` — kept for compatibility; not a runtime call (BT-6408). The
-  ///   runtime implements `hash` itself.
   /// - `handleInfo:` / `onLinkedExit:reason:` — `Server` hooks the runtime
   ///   calls for raw messages and linked-process exits.
   /// - `asJson` — `JsonRepresentable` hook called by the JSON encoder.
@@ -435,12 +433,12 @@ sealed typed Object subclass: SelectorAudit
   /// The list is checked against `runtime/runtime-called-selectors.tsv`, which
   /// names a call site for each entry, by
   /// `crates/beamtalk-codegen/tests/runtime_called_selectors_drift.rs`. That
-  /// test lists `inspect`, `hash` and `isSupervisor` as known drift: no runtime
+  /// test lists `inspect` and `isSupervisor` as known drift: no runtime
   /// or compiler code calls them on a user object (BT-6408).
   class internal runtimeCalledSelectors -> List(Symbol) =>
     #(
       #initialize, #terminate:, #doesNotUnderstand:args:, #printString, #displayString, #inspect,
-      #hash, #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
+      #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
       #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:,
       #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors
     )

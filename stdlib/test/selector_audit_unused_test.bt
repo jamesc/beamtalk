@@ -84,7 +84,6 @@ TestCase subclass: SelectorAuditUnusedTest
     self assert: (rcs includes: #printString)
     self assert: (rcs includes: #displayString)
     self assert: (rcs includes: #inspect)
-    self assert: (rcs includes: #hash)
 
   // --- the internal helpers must be defined ---
 

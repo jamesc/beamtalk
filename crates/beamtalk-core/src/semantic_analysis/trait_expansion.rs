@@ -1539,8 +1539,9 @@ const OVERRIDE_ALLOWLIST_ROOTS: &[&str] = &["Object", "Value"];
 ///   provided method is checked once, regardless of whether any class uses
 ///   it — "a protocol with no users is still checked" (§5) — for a
 ///   self-send outside required ∪ provided ∪ `Object`, statelessness
-///   (`self.slot`), the reserved-selector list, `@primitive`/`@intrinsic`,
-///   `sealed`/`internal`, and the `equals:`/`hash` pairing.
+///   (`self.slot`), the reserved-selector list, `@primitive`/`@intrinsic`
+///   and `sealed`/`internal`. A provided `hash` is refused by
+///   `check_hash_methods` (BT-6774).
 /// - **Class-side** (§3 step 5, §3a, §8): only classes with at least one
 ///   `uses:` line — required-selector resolution, `excluding:`/`overriding:`
 ///   name validity, "excluding can break conformance", the `overriding:`
@@ -1627,31 +1628,6 @@ fn check_protocol_provisions(
 
     for method in &protocol.provided_methods {
         check_single_provision(protocol, method, &allowed_self_sends, diagnostics);
-    }
-
-    // A protocol providing exactly one of `equals:`/`hash` (§3a, §13).
-    let has_equals = protocol
-        .provided_methods
-        .iter()
-        .any(|m| m.selector.name() == "equals:");
-    let has_hash = protocol
-        .provided_methods
-        .iter()
-        .any(|m| m.selector.name() == "hash");
-    if has_equals != has_hash {
-        let (present, missing) = if has_equals {
-            ("equals:", "hash")
-        } else {
-            ("hash", "equals:")
-        };
-        diagnostics.push(Diagnostic::warning(
-            format!(
-                "{} provides `{present}` but not `{missing}` — a class using it may get \
-                 inconsistent equality and hashing; provide both or neither",
-                protocol.name.name
-            ),
-            protocol.span,
-        ));
     }
 }
 
