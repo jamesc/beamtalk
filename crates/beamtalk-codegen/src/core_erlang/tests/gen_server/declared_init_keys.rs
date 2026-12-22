@@ -201,6 +201,26 @@ fn sub_subclass_with_its_own_class_new_keeps_new_declared() {
     );
 }
 
+/// BT-6750: sent to a subclass that inherited it, the constructor builds an
+/// instance of that subclass; sent to its own class it builds in place.
+#[test]
+fn keyword_constructor_builds_the_class_it_was_sent_to() {
+    let code = codegen_checked(
+        "Value subclass: Point\n  field: y = 0\n  field: x = 0\n",
+        "point",
+    );
+    let ctor = extract_core_fn(&code, "'class_y:x:'/3 = fun").expect("keyword constructor");
+    for expected in [
+        "case ClassSelf of <{_ClassMarker, ClassName, _Pid}> \
+         when call 'erlang':'=/='(ClassName, 'Point') -> \
+         call 'beamtalk_class_instantiation':'class_self_new_declared'(\
+         ClassName, ['x', 'y'], ~{'y' => SlotArg0, 'x' => SlotArg1}~)",
+        "<_> when 'true' -> ~{'$beamtalk_class' => 'Point', 'y' => SlotArg0, 'x' => SlotArg1}~",
+    ] {
+        assert!(ctor.contains(expected), "missing {expected}\nGot:\n{ctor}");
+    }
+}
+
 /// The special `new/1` shapes (a primitive, `Dictionary`, `List`/`Tuple`) have
 /// no validating `new/1`, so they neither define nor export the twin; the
 /// export list and the body share one decision (`new_with_args_shape`).

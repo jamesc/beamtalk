@@ -8,9 +8,8 @@
 //! bare class (`Box`), so on `b :: Box(Integer)` the copy `b withItem: 3`
 //! inferred as plain `Box` and `(b withItem: 3) item` lost `Integer`. It is
 //! now `Self`, which resolves to the full receiver type. The keyword
-//! constructor stays the defining class
-//! (`synthetic_selectors::synthesized_constructor_return_type`): it always
-//! builds that class, even when a subclass inherits it.
+//! constructor is `Self` too (BT-6750): a subclass that inherits it gets an
+//! instance of the subclass.
 
 use super::common::*;
 
@@ -100,17 +99,16 @@ Value subclass: Box(T)\n\
 Box subclass: Sub\n\
   subOnly -> Integer => 1\n";
 
-/// A keyword constructor inherited by a subclass still builds an instance
-/// of the *defining* class (its codegen ignores the class-self argument),
-/// so `Sub item: 3` is a `Box`, not a `Sub`: `subOnly` on it is a DNU.
+/// BT-6750: a keyword constructor inherited by a subclass builds an instance
+/// of the class it was sent to, so `Sub item: 3` is a `Sub`.
 #[test]
-fn inherited_keyword_constructor_answers_the_defining_class() {
+fn inherited_keyword_constructor_answers_the_receiving_class() {
     let diags = diags_with_expect(&format!(
         "{BOX_AND_SUB}Object subclass: User\n  run -> String => Sub item: 3\n"
     ));
     let hits = return_mismatches(&diags);
     assert_eq!(hits.len(), 1, "{diags:#?}");
-    assert!(hits[0].message.contains("body returns Box"), "{hits:#?}");
+    assert!(hits[0].message.contains("body returns Sub"), "{hits:#?}");
 }
 
 /// `with*:` on a subclass instance keeps the subclass: the copy is

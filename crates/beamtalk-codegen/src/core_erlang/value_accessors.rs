@@ -229,11 +229,17 @@ impl CoreErlangGenerator {
 
     /// Generates the all-fields keyword constructor class method.
     ///
-    /// For direct `Value subclass:` classes, builds a flat map:
     /// ```erlang
     /// 'class_x:y:'/3 = fun (ClassSelf, X, Y) ->
-    ///     ~{'$beamtalk_class' => 'Point', 'x' => X, 'y' => Y}~
+    ///   case ClassSelf of
+    ///     <{_ClassMarker, ClassName, _Pid}> when ClassName =/= 'Point' ->
+    ///         call 'beamtalk_class_instantiation':'class_self_new_declared'(
+    ///             ClassName, ['x', 'y'], ~{'x' => X, 'y' => Y}~)
+    ///     <_> when 'true' ->
+    ///         ~{'$beamtalk_class' => 'Point', 'x' => X, 'y' => Y}~
+    ///   end
     /// ```
+    /// The first arm is a subclass that inherited the constructor.
     ///
     /// For a sub-subclass (`inheritance` is `Some`), the inherited fields take
     /// their values from the parent's `new/0`: see [`Self::inheriting_instance_doc`].
@@ -243,7 +249,7 @@ impl CoreErlangGenerator {
         slots: &[String],
         inheritance: Option<&KeywordInheritance>,
     ) -> Document<'static> {
-        let arity = slots.len() + 1; // _ClassSelf + N slot args
+        let arity = slots.len() + 1; // ClassSelf + N slot args
 
         // Pre-compute slot argument names once; write! instead of format! per codegen rules.
         let slot_arg_names: Vec<String> = (0..slots.len())
@@ -254,7 +260,7 @@ impl CoreErlangGenerator {
             })
             .collect();
 
-        // Extra slot parameters appended after "_ClassSelf": ", SlotArg0", ...
+        // Extra slot parameters appended after "ClassSelf": ", SlotArg0", ...
         let slot_param_docs: Vec<Document<'static>> = slot_arg_names
             .iter()
             .flat_map(|name| [Document::Str(", "), leaf::var(name.clone())])
@@ -264,77 +270,100 @@ impl CoreErlangGenerator {
         // 255-char atom limit.
         let safe_fn_name = super::selector_mangler::safe_class_method_fn_name(kw_selector);
 
-        if let Some(inheritance) = inheritance {
-            let own: Vec<(String, Document<'static>)> = slots
-                .iter()
-                .cloned()
-                .zip(slot_arg_names.iter().map(|name| leaf::var(name.clone())))
-                .collect();
-            let body = match inheritance {
-                KeywordInheritance::Parent { module, fields } => docvec![
-                    form::let_header(
-                        leaf::var("ParentState"),
-                        form::call(module.clone(), "new", []),
-                    ),
-                    "\n    ",
-                    Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
+        let own: Vec<(String, Document<'static>)> = slots
+            .iter()
+            .cloned()
+            .zip(slot_arg_names.iter().map(|name| leaf::var(name.clone())))
+            .collect();
+        let own_map = || {
+            form::map_literal(
+                own.iter()
+                    .map(|(name, value)| (leaf::atom(name.clone()), value.clone())),
+            )
+        };
+        let mut sorted_slots = slots.to_vec();
+        sorted_slots.sort();
+        let keys = CoreErlangGenerator::atom_list_doc(&sorted_slots);
+
+        let own_instance = match inheritance {
+            None => Self::tagged_map_doc(class_name, &own),
+            Some(KeywordInheritance::Parent { module, fields }) => docvec![
+                form::let_header(
+                    leaf::var("ParentState"),
+                    form::call(module.clone(), "new", []),
+                ),
+                "\n    ",
+                Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
+            ],
+            // BT-6058: every key is an own slot, so the runtime can prove
+            // them declared once per class generation and skip
+            // `check_init_args/5`.
+            Some(KeywordInheritance::OwnNew { module }) => form::call(
+                "beamtalk_class_instantiation",
+                "new_declared",
+                [
+                    leaf::atom(class_name.to_string()),
+                    leaf::atom(module.clone()),
+                    keys.clone(),
+                    own_map(),
                 ],
-                // BT-6058: every key is an own slot, so the runtime can prove
-                // them declared once per class generation and skip
-                // `check_init_args/5`.
-                KeywordInheritance::OwnNew { module } => {
-                    let mut sorted_slots = slots.to_vec();
-                    sorted_slots.sort();
+            ),
+        };
+
+        // BT-6750: a subclass inherits this constructor, so `ClassSelf` may
+        // name another class. That class builds its own instance, with its own
+        // defaults, exactly as `self new: #{...}` does.
+        let body = form::case_of(
+            leaf::var("ClassSelf"),
+            [
+                form::clause(
+                    [form::tuple([
+                        leaf::var("_ClassMarker"),
+                        leaf::var("ClassName"),
+                        leaf::var("_Pid"),
+                    ])],
+                    Some(form::call(
+                        "erlang",
+                        "=/=",
+                        [leaf::var("ClassName"), leaf::atom(class_name.to_string())],
+                    )),
                     form::call(
                         "beamtalk_class_instantiation",
-                        "new_declared",
-                        [
-                            leaf::atom(class_name.to_string()),
-                            leaf::atom(module.clone()),
-                            CoreErlangGenerator::atom_list_doc(&sorted_slots),
-                            form::map_literal(
-                                own.into_iter()
-                                    .map(|(name, value)| (leaf::atom(name), value)),
-                            ),
-                        ],
-                    )
-                }
-            };
-            return docvec![
-                leaf::fname(safe_fn_name, arity),
-                " = fun (_ClassSelf",
-                concat(slot_param_docs),
-                ") ->\n    ",
-                body,
-                "\n\n",
-            ];
-        }
-
-        // Direct Value subclass: build a flat map with all own fields.
-        let mut map_field_docs: Vec<Document<'static>> = vec![
-            leaf::atom(sentinel_tags::CLASS_TAG),
-            Document::Str(" => "),
-            leaf::atom(class_name.to_string()),
-        ];
-        for (i, slot_name) in slots.iter().enumerate() {
-            map_field_docs.extend([
-                Document::Str(", "),
-                leaf::atom(slot_name.clone()),
-                Document::Str(" => "),
-                leaf::var(slot_arg_names[i].clone()),
-            ]);
-        }
-
+                        "class_self_new_declared",
+                        [leaf::var("ClassName"), keys, own_map()],
+                    ),
+                    form::Layout::Flat,
+                ),
+                form::clause([leaf::var("_")], None, own_instance, form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        );
         docvec![
             leaf::fname(safe_fn_name, arity),
-            " = fun (_ClassSelf",
+            " = fun (ClassSelf",
             concat(slot_param_docs),
-            ") ->\n",
-            "    ~{",
-            concat(map_field_docs),
-            "}~\n",
-            "\n",
+            ") ->\n    ",
+            body,
+            "\n\n",
         ]
+    }
+
+    /// `~{'$beamtalk_class' => 'Point', 'x' => X}~`: an instance from its fields.
+    fn tagged_map_doc(
+        class_name: &str,
+        fields: &[(String, Document<'static>)],
+    ) -> Document<'static> {
+        let tag = (
+            leaf::atom(sentinel_tags::CLASS_TAG),
+            leaf::atom(class_name.to_string()),
+        );
+        form::map_literal(
+            std::iter::once(tag).chain(
+                fields
+                    .iter()
+                    .map(|(name, value)| (leaf::atom(name.clone()), value.clone())),
+            ),
+        )
     }
 
     /// An instance of a Value subclass built from `ParentState`, the instance

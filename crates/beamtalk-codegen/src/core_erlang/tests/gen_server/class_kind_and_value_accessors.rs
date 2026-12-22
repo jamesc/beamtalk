@@ -353,7 +353,7 @@ fn test_value_subclass_keyword_constructor_function() {
     assert_has(
         "Should generate keyword constructor function",
         &code,
-        &["'class_x:y:'/3 = fun (_ClassSelf, SlotArg0, SlotArg1) ->"],
+        &["'class_x:y:'/3 = fun (ClassSelf, SlotArg0, SlotArg1) ->"],
     );
     assert_has(
         "Keyword constructor should set $beamtalk_class",

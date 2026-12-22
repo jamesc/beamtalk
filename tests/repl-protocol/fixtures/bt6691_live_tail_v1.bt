@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6750: no fields of its own, so it inherits the keyword constructor `m:`.
+Bt6691LiveMid subclass: Bt6691LiveTail
+
+  who -> Integer => 1
