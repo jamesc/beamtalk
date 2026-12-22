@@ -279,7 +279,7 @@ construct_resolved(Kind, #send{class_pid = ClassPid0, selector = Selector} = Sen
             case beamtalk_constructor_owner:ensure(ClassName) of
                 {ok, Owner} -> construct_in(Owner, ClassName, Kind, Send, Attempts);
                 class_gone -> construct_again(ClassName, Kind, Send, Attempts);
-                {error, Reason} -> raise_owner_gone(ClassName, Selector, Reason)
+                {error, Reason} -> raise_owner_not_started(ClassName, Selector, Reason)
             end
     end.
 
@@ -324,6 +324,13 @@ construct_again(_ClassName, Kind, Send, Attempts) ->
 raise_owner_gone(ClassName, Selector, Reason) ->
     beamtalk_class_dispatch:raise_class_unavailable(
         ClassName, Selector, {constructor_owner, Reason}
+    ).
+
+-spec raise_owner_not_started(atom(), beamtalk_class_dispatch:selector(), term()) ->
+    no_return().
+raise_owner_not_started(ClassName, Selector, Reason) ->
+    beamtalk_class_dispatch:raise_class_unavailable(
+        ClassName, Selector, {constructor_owner_not_started, Reason}
     ).
 
 %%====================================================================

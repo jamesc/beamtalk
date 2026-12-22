@@ -127,7 +127,8 @@ registered(ClassName) ->
 
 -doc """
 The owner of `ClassName`, started when it has none. `class_gone` when no class holds the
-name, or its removal is running.
+name, or its removal is running. `{error, noproc}` when the supervisor of the owners is not
+running: before the runtime application has started it, or once it is stopping.
 """.
 -spec ensure(class_name()) -> {ok, pid()} | class_gone | {error, term()}.
 ensure(ClassName) ->
@@ -135,7 +136,12 @@ ensure(ClassName) ->
         {ok, _} = Found ->
             Found;
         not_found ->
-            case beamtalk_constructor_owner_sup:start_child(ClassName) of
+            Started = beamtalk_call_failure:tolerate_gone(
+                fun() -> beamtalk_constructor_owner_sup:start_child(ClassName) end,
+                {error, noproc},
+                #{stopping => true}
+            ),
+            case Started of
                 {ok, Pid} when is_pid(Pid) -> {ok, Pid};
                 %% `init/1` refused: the class is gone, or another caller's owner won.
                 {ok, undefined} ->
