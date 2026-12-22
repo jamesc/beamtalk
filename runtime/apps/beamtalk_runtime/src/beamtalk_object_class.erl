@@ -1090,6 +1090,11 @@ init_done(true, #class_state{name = ClassName} = State) ->
             announce_loaded(ClassName),
             {ok, State, {continue, watch_first_start}};
         false ->
+            %% BT-6814: no class held the name for a reader, so a rename record that leads
+            %% here is of a class that was removed. Its removal drops the record after the
+            %% row, and keeps it when a class is registered by then. Dropped before the
+            %% class is visible, so an object of the removed class never answers for it.
+            ok = beamtalk_class_registry:forget_renames_to(ClassName),
             {ok, State, {continue, acknowledge_first_start}}
     end;
 init_done(false, #class_state{name = ClassName} = State) ->
