@@ -658,14 +658,14 @@ so it raises what the pure send of that selector to the receiver raises.
 guard_writing_fold(Recv, Selector) when
     is_function(Recv), (Selector =:= 'whileTrue:' orelse Selector =:= 'whileFalse:')
 ->
-    %% BT-6751: a `Block` reaches this only when it is not a block of no
-    %% arguments, so the loop cannot call it as its condition.
+    %% BT-6751: a `Block` reaches this only when it takes arguments (a stored
+    %% block that assigns a local cannot exist, ADR 0133).
     refuse_writing(
         'Block',
         Selector,
         <<
-            "the loop's receiver is a block that takes arguments or assigns a variable "
-            "itself, which a loop can only run when written inline"
+            "the loop's receiver is a block that takes arguments, which a loop cannot "
+            "run as its condition"
         >>
     );
 guard_writing_fold(Recv, Selector) ->

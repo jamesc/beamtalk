@@ -80,10 +80,16 @@ pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec
         let mut stored: HashMap<&str, Option<(&Block, Span)>> = HashMap::new();
         let mut loops = Vec::new();
         for stmt in seq {
-            collect_stored_blocks_and_loops(&stmt.expression, &mut stored, &mut loops);
+            collect_stored_blocks_and_loops(
+                &stmt.expression,
+                &mut Vec::new(),
+                &mut stored,
+                &mut loops,
+            );
         }
         for StoredLoop {
             condition,
+            selector,
             body,
             span,
         } in loops
@@ -113,7 +119,8 @@ pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec
                     )
                     .with_hint(format!(
                         "Write the condition inline as the loop's receiver, so it reads \
-                         `{name}` on every turn: `[...] whileTrue: [...]`."
+                         `{name}` on every turn: `[...] {} [...]`.",
+                        selector.name()
                     ))
                     .with_category(DiagnosticCategory::Lint),
                 );
@@ -126,12 +133,14 @@ pub(crate) fn check_stored_loop_condition(module: &Module, diagnostics: &mut Vec
 /// a block literal.
 struct StoredLoop<'a> {
     condition: &'a str,
+    selector: &'a MessageSelector,
     body: &'a Block,
     span: Span,
 }
 
 fn collect_stored_blocks_and_loops<'a>(
     expr: &'a Expression,
+    block_params: &mut Vec<&'a str>,
     stored: &mut HashMap<&'a str, Option<(&'a Block, Span)>>,
     loops: &mut Vec<StoredLoop<'a>>,
 ) {
@@ -166,9 +175,12 @@ fn collect_stored_blocks_and_loops<'a>(
             ) && let Expression::Identifier(condition) = receiver.as_ref()
                 && let [argument] = arguments.as_slice()
                 && let Some(body) = while_body_block(argument)
+                // A block parameter of that name is another variable.
+                && !block_params.contains(&condition.name.as_str())
             {
                 loops.push(StoredLoop {
                     condition: condition.name.as_str(),
+                    selector,
                     body,
                     span: *span,
                 });
@@ -176,9 +188,14 @@ fn collect_stored_blocks_and_loops<'a>(
         }
         _ => {}
     }
+    let outer = block_params.len();
+    if let Expression::Block(block) = expr {
+        block_params.extend(block.parameters.iter().map(|p| p.name.as_str()));
+    }
     for_each_child(expr, &mut |child| {
-        collect_stored_blocks_and_loops(child, stored, loops);
+        collect_stored_blocks_and_loops(child, block_params, stored, loops);
     });
+    block_params.truncate(outer);
 }
 
 /// Whether `expr` reads the variable `name` from an enclosing scope: a nested
@@ -2759,6 +2776,8 @@ mod tests {
             "    x := 0.\n    c := [x < 3].\n    c whileTrue: [x := x + 1. x > 2 ifTrue: [^x]]",
             // the condition assigns the local itself
             "    x := 0.\n    c := [x := x + 1. x < 3].\n    c whileTrue: [x := x + 1]",
+            // the receiver is a block parameter, not the stored block
+            "    x := 0.\n    c := [x < 3].\n    #(c) do: [:c | c whileTrue: [x := x + 1]]",
             // a block parameter of the same name
             "    x := 0.\n    c := [#(1) anySatisfy: [:x | x > 3]].\n    c whileTrue: [x := x + 1]",
         ] {
