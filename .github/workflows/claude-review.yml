@@ -53,20 +53,20 @@ jobs:
 
       # The reviewer has no other way to see the description, and the prompt's rule on
       # workarounds depends on it. Read now, because a re-run's event holds the old text;
-      # the event's text is the fallback. PR text: only ever data in a file, never shell.
+      # the event file is the fallback (not an environment variable: Linux limits one to
+      # 128 KiB). PR text: only ever data in a file, never shell.
       - name: Fetch PR description
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          EVENT_TITLE: ${{ github.event.pull_request.title }}
-          EVENT_BODY: ${{ github.event.pull_request.body }}
         run: |
           file="${GITHUB_WORKSPACE}/.claude-review-description.md"
           rm -f "${file}"
           if ! gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
                --jq '"# \(.title)\n\n\(.body // "")"' > "${file}"; then
             echo "::warning::Could not read the PR description; using the event's copy"
-            printf '# %s\n\n%s\n' "${EVENT_TITLE}" "${EVENT_BODY}" > "${file}"
+            jq -r '.pull_request | "# \(.title)\n\n\(.body // "")"' \
+              "${GITHUB_EVENT_PATH}" > "${file}"
           fi
 
       # Pre-computes the two de-noised diffs the reviewer reads instead of running its own
@@ -314,9 +314,10 @@ jobs:
             }
 
             // The last line names the reviewed head, for the next run's incremental diff
-            // (scripts/ci/claude_review_ranges.py). Only a completed review counts.
-            const headMarker = verdict === null ? ''
-              : `\n\n<!-- claude-review-head: ${context.payload.pull_request.head.sha} -->`;
+            // (scripts/ci/claude_review_ranges.py). Only a completed review counts, but the
+            // line is always there, so that a finding's text can't end the body as a marker.
+            const reviewedHead = verdict === null ? 'incomplete' : context.payload.pull_request.head.sha;
+            const headMarker = `\n\n<!-- claude-review-head: ${reviewedHead} -->`;
 
             // GitHub can still reject an anchor the index considered valid (e.g. a
             // multi-line span crossing hunks) — fall back body-only so nothing is

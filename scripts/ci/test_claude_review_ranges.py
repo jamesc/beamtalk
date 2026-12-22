@@ -308,11 +308,17 @@ class Workflow(unittest.TestCase):
     def test_the_posted_marker_is_the_one_the_script_reads(self):
         script = self.steps["Post PR review"]["with"]["script"]
         self.assertIn("body: b + headMarker,", script)
-        self.assertIn("verdict === null ? ''", script)
-        template = re.search(r"`(\\n\\n<!-- claude-review-head: .*?)`", script)[1]
-        body = "text" + template.replace("\\n", "\n").replace(
-            "${context.payload.pull_request.head.sha}", "a" * 40)
-        self.assertEqual(crr.MARKER_RE.search(body)[1], "a" * 40)
+        self.assertIn("reviewedHead = verdict === null ? 'incomplete' : "
+                      "context.payload.pull_request.head.sha;", script)
+        template = re.search(r"headMarker = `(\\n\\n<!-- claude-review-head: .*?)`;", script)[1]
+
+        def last(text, head):
+            body = text + template.replace("\\n", "\n").replace("${reviewedHead}", head)
+            return crr.last_reviewed([json.dumps({"user": BOT, "body": body})], "c" * 40)
+
+        self.assertEqual(last("text", "a" * 40), "a" * 40)
+        # Without a verdict, a finding that ends in a marker must not count as a review.
+        self.assertIsNone(last(marked("b" * 40)["body"], "incomplete"))
 
     def test_the_diff_step_runs_mains_script_and_no_code_of_the_pr(self):
         script = "scripts/ci/claude_review_ranges.py"
@@ -363,18 +369,21 @@ class Workflow(unittest.TestCase):
         name = ".claude-review-description.md"
         self.assertIn(name, PROMPT.read_text())
         hostile = "$(touch pwned) `touch pwned` \"; touch pwned #\n%s\\n"
+        long = hostile + "\u3042" * 65_536  # over the 128 KiB Linux allows one variable
+        event = json.dumps({"pull_request": {"title": hostile, "body": long}})
         for gh, want in (("printf '# T\\n\\nB\\n'", "# T\n\nB\n"),
-                         ("echo partial; exit 1", f"# {hostile}\n\n{hostile}\n")):
+                         ("echo partial; exit 1", f"# {hostile}\n\n{long}\n")):
             with self.subTest(gh=gh), tempfile.TemporaryDirectory() as tmp:
                 (Path(tmp) / "gh").write_text(f"#!/bin/sh\n{gh}\n")
                 (Path(tmp) / "gh").chmod(0o755)
+                (Path(tmp) / "event.json").write_text(event, encoding="utf-8")
                 subprocess.run(
                     ["bash", "-e", "-c", self.steps["Fetch PR description"]["run"]],
                     cwd=tmp, check=True, capture_output=True,
                     env={**ENV, "PATH": f"{tmp}:{ENV['PATH']}", "GITHUB_WORKSPACE": tmp,
                          "GITHUB_REPOSITORY": "o/r", "PR_NUMBER": "1",
-                         "EVENT_TITLE": hostile, "EVENT_BODY": hostile})
-                self.assertEqual((Path(tmp) / name).read_text(), want)
+                         "GITHUB_EVENT_PATH": f"{tmp}/event.json"})
+                self.assertEqual((Path(tmp) / name).read_text(encoding="utf-8"), want)
                 self.assertFalse((Path(tmp) / "pwned").exists())
 
     def test_the_retry_runs_with_the_same_arguments(self):
