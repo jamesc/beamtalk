@@ -52,7 +52,8 @@ pub(crate) fn term_to_atom_list(term: &Term) -> Vec<ecow::EcoString> {
 ///   such variant exists).
 /// - A bare atom (e.g. `'Integer'`) → [`DeclaredType::parse`] — handles
 ///   legacy artifacts (older compiled modules emitted flat atoms, for
-///   `field_types`, `&` and `\` as recently as BT-6772) and the old return-type writeback union strings the same way
+///   `field_types`, `&` and `\` as recently as BT-6772) and the old
+///   return-type writeback union strings the same way
 ///   `resolve_type_string` used to. `parse` also recognises the flat
 ///   self-type renderings codegen still emits for method signatures
 ///   (`'Self'`, `'Self class'`, `'<Name> class'` — the `MetaTypeRepr::Atom`
