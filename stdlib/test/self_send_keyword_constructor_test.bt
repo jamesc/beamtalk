@@ -5,7 +5,8 @@
 // keyword constructor, finds the receiver's own `class a:`.
 // Reload is covered by tests/repl-protocol/cases/self_send_keyword_constructor.btscript.
 //
-// Fixtures: fixtures/bt6780base.bt, bt6780own.bt, bt6780deep.bt, bt6780plain.bt.
+// Fixtures: fixtures/bt6780base.bt, bt6780own.bt, bt6780deep.bt, bt6780plain.bt,
+// bt6780long.bt, bt6780long_sub.bt, bt6780near.bt, bt6780near_sub.bt.
 TestCase subclass: SelfSendKeywordConstructorTest
 
   testTheDeclaringClass =>
@@ -32,3 +33,13 @@ TestCase subclass: SelfSendKeywordConstructorTest
   // Naming the class is not a send to `self`: it builds that class.
   testNamingTheClass =>
     self assert: (Bt6780Own named: 1) equals: (Bt6780Base a: 1)
+
+  // A long generated selector is registered under a hashed name (BT-1408).
+  testALongConstructor =>
+    #(Bt6780Long, Bt6780LongSub, Bt6780Near, Bt6780NearSub) do: [:cls |
+      self assert: (cls make: 2) total equals: 6
+      self assert: (cls make: 2) class equals: cls
+    ]
+    self assert: (Bt6780LongSub named: 2) class equals: Bt6780Long
+    self assert: (Bt6780NearSub named: 2) class equals: Bt6780Near
+    self assert: (Bt6780NearSub make: 2) g equals: 7

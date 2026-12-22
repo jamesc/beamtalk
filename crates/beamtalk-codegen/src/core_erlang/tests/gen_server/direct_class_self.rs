@@ -113,3 +113,47 @@ fn self_send_of_the_keyword_constructor_is_guarded() {
         "`Pt x:` does not late-bind: {named}"
     );
 }
+
+/// BT-6780: a generated keyword constructor whose function name would not fit
+/// in an atom is registered under its hashed selector (BT-1408), so the guard
+/// and the lookup from the receiver ask for that name. 252 bytes fit in an atom
+/// on their own; 280 do not.
+#[test]
+fn self_send_of_a_long_keyword_constructor_uses_its_registered_selector() {
+    for length in [252, 280] {
+        let fields = ["a", "b", "c", "d"].map(|name| name.repeat(length / 4 - 1));
+        let declared = fields
+            .each_ref()
+            .map(|f| format!("  field: {f} = 0\n"))
+            .concat();
+        let send = fields.each_ref().map(|f| format!(" {f}: n")).concat();
+        let selector = fields.each_ref().map(|f| format!("{f}:")).concat();
+        assert_eq!(selector.len(), length);
+        let code = codegen_checked(
+            &format!(
+                "Value subclass: Pt\n{declared}\n  class make: n -> Self => self{send}\n  \
+                 class named: n -> Pt => Pt{send}\n"
+            ),
+            "test",
+        );
+        assert_compiles_through_erlc("test", &code);
+        let registered =
+            crate::core_erlang::selector_mangler::safe_class_method_selector(&selector);
+        assert!(registered.starts_with("kw_"), "{registered}");
+        let make = function_text(&code, "'class_make:'/2 = fun");
+        assert!(
+            make.contains(&format!("'class_self_send'(ClassSelf, '{registered}', [")),
+            "{make}"
+        );
+        let named = function_text(&code, "'class_named:'/2 = fun");
+        assert!(
+            named.contains(&format!(
+                "'class_self_dispatch_local'('Pt', '{registered}', ["
+            )),
+            "{named}"
+        );
+        for method in [make, named] {
+            assert!(!method.contains(&format!("'{selector}'")), "{method}");
+        }
+    }
+}

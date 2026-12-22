@@ -345,9 +345,16 @@ impl CoreErlangGenerator {
         //
         // BT-6780: a Value class's generated keyword constructor is one of the
         // selectors it defines: a subclass may define its own `class a:`.
-        let defines_selector = self.class_method_selectors().contains(&selector_atom)
-            || self.class_slot_constructor_selector() == Some(&selector_atom);
-        if defines_selector {
+        let is_keyword_constructor = self.class_slot_constructor_selector() == Some(&selector_atom);
+        if is_keyword_constructor || self.class_method_selectors().contains(&selector_atom) {
+            // The class registers a long generated constructor under its hashed
+            // selector (BT-1408), so the guard and the lookup ask for that one.
+            // A class method the user wrote is registered as written.
+            let runtime_selector = if is_keyword_constructor {
+                crate::core_erlang::selector_mangler::safe_class_method_selector(&selector_atom)
+            } else {
+                selector_atom.clone()
+            };
             // Bind every argument once, before the guarded `case`: the doc is
             // spliced into both arms, and an inline block argument containing
             // further class-side self-sends would otherwise double per nesting
@@ -359,7 +366,7 @@ impl CoreErlangGenerator {
             let (receiver_tag_doc, fallback_doc) = if receiver_is_self {
                 (
                     docvec![form::element(2, leaf::var(CLASS_SELF_VAR))],
-                    Self::class_self_send_call_doc(&selector_atom, args_doc.clone()),
+                    Self::class_self_send_call_doc(&runtime_selector, args_doc.clone()),
                 )
             } else {
                 (
@@ -368,7 +375,7 @@ impl CoreErlangGenerator {
                         "call 'beamtalk_class_dispatch':'class_self_dispatch_local'(",
                         leaf::atom(class_name.clone()),
                         ", ",
-                        leaf::atom(selector_atom.clone()),
+                        leaf::atom(runtime_selector.clone()),
                         ", [",
                         args_doc.clone(),
                         "], ",
@@ -394,7 +401,7 @@ impl CoreErlangGenerator {
                         receiver_tag_doc,
                         leaf::atom(class_tag.clone()),
                         leaf::atom(class_name.clone()),
-                        leaf::atom(selector_atom.clone()),
+                        leaf::atom(runtime_selector.clone()),
                     ],
                 ),
                 [
