@@ -73,6 +73,7 @@ The `notify` actor must implement:
 -export([format_status/1, '__beamtalk_secrets'/0]).
 -export([
     init/1,
+    handle_continue/2,
     handle_call/3,
     handle_cast/2,
     handle_info/2,
@@ -90,7 +91,9 @@ The `notify` actor must implement:
     env => #{binary() => binary()},
     clean_env => #{binary() => binary()},
     dir => binary(),
-    notify := #beamtalk_object{}
+    notify := #beamtalk_object{},
+    %% Who waits for the child to be started (`start_subprocess/2`).
+    opener => {pid(), reference()}
 }.
 
 %%% ============================================================================
@@ -179,10 +182,21 @@ Start a supervised beamtalk_reactive_subprocess gen_server.
 
 Returns `Result ok: subprocessObject` on success, `Result error:` if the
 process cannot be started (e.g. binary not found, permission denied).
+
+The supervisor starts one child at a time, so `init/1` does not wait for the
+helper: the server confirms the spawn in `handle_continue/2` and tells this
+process, which waits outside the supervisor (BT-6770). A helper that does not
+answer then holds up only its own `open`.
 """.
 -spec start_subprocess(map(), atom()) -> beamtalk_result:t().
 start_subprocess(Config, Selector) ->
-    case beamtalk_reactive_subprocess_sup:start_child(Config) of
+    Ref = make_ref(),
+    Started =
+        case beamtalk_reactive_subprocess_sup:start_child(Config#{opener => {self(), Ref}}) of
+            {ok, Child} -> await_confirmed(Child, Ref);
+            {error, _} = StartError -> StartError
+        end,
+    case Started of
         {ok, Pid} ->
             beamtalk_result:from_tagged_tuple(
                 {ok, #beamtalk_object{
@@ -204,6 +218,22 @@ start_subprocess(Config, Selector) ->
             %% BT-4236: keep the supervisor's term for `Exception>>reason`.
             Err2 = beamtalk_error:with_details(Err1, #{reason => Reason}),
             beamtalk_result:from_tagged_tuple({error, Err2})
+    end.
+
+%% The server's answer, or its exit reason if it dies without one. It answers
+%% within `confirm_spawn/4`'s own time limit, so this needs none.
+-spec await_confirmed(pid(), reference()) -> {ok, pid()} | {error, term()}.
+await_confirmed(Pid, Ref) ->
+    MRef = erlang:monitor(process, Pid),
+    receive
+        {Ref, Answer} ->
+            erlang:demonitor(MRef, [flush]),
+            case Answer of
+                ok -> {ok, Pid};
+                {error, _} -> Answer
+            end;
+        {'DOWN', MRef, process, Pid, Reason} ->
+            {error, Reason}
     end.
 
 %%% ============================================================================
@@ -232,8 +262,11 @@ start(Config) ->
 %%% gen_server callbacks
 %%% ============================================================================
 
--doc "Open the exec port, spawn the child subprocess, and store self-reference.".
--spec init(config()) -> {ok, map()} | {stop, term()}.
+-doc """
+Open the exec port and send it the spawn. `handle_continue/2` waits for the
+helper's answer, so that a supervisor starting this server does not.
+""".
+-spec init(config()) -> {ok, map(), {continue, term()}} | {stop, term()}.
 init(#{cleanEnv := _}) ->
     %% A `spawnWith:` key this class does not take: starting anyway would hand
     %% the child the whole inherited environment.
@@ -248,13 +281,6 @@ init(Config) ->
     Port = beamtalk_exec_port:open(),
     ChildId = 0,
     beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
-    case beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Options) of
-        {error, Err} -> {stop, Err};
-        ok -> start_state(Executable, Port, ChildId, Notify)
-    end.
-
-start_state(Executable, Port, ChildId, Notify) ->
-    ?LOG_INFO("ReactiveSubprocess spawned", #{executable => Executable, child_id => ChildId}),
     SelfRef = #beamtalk_object{
         class = 'ReactiveSubprocess',
         class_mod = 'bt@stdlib@reactive_subprocess',
@@ -270,7 +296,31 @@ start_state(Executable, Port, ChildId, Notify) ->
         exit_code => nil,
         port_closed => false
     },
-    {ok, State}.
+    {ok, State, {continue, {confirm_spawn, Options, Executable, maps:get(opener, Config, none)}}}.
+
+-doc """
+Confirm the spawn and tell the opener. Runs before any other message is
+handled. A refused spawn stops the server with `{shutdown, Error}`, which is no
+crash; `terminate/2` closes the port.
+""".
+-spec handle_continue(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
+handle_continue(
+    {confirm_spawn, Options, Executable, Opener}, #{port := Port, child_id := ChildId} = State
+) ->
+    Answer = beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Options),
+    case Opener of
+        {Pid, Ref} -> Pid ! {Ref, Answer};
+        none -> ok
+    end,
+    case Answer of
+        ok ->
+            ?LOG_INFO("ReactiveSubprocess spawned", #{
+                executable => Executable, child_id => ChildId
+            }),
+            {noreply, State};
+        {error, Err} ->
+            {stop, {shutdown, Err}, State}
+    end.
 
 -doc "Dispatch sync calls.".
 -spec handle_call(term(), term(), map()) -> {reply, term(), map()} | {noreply, map()}.
@@ -285,14 +335,7 @@ dispatch_call({exitCode, []}, _From, State) ->
 dispatch_call({close, []}, _From, State) ->
     handle_close(State);
 dispatch_call(Msg, _From, State) ->
-    Meta =
-        case Msg of
-            {Selector, Args} when is_atom(Selector), is_list(Args) ->
-                #{selector => Selector, arity => length(Args)};
-            _ ->
-                #{message_kind => unknown_call}
-        end,
-    ?LOG_WARNING("Unknown call", Meta),
+    ?LOG_WARNING("Unknown call", beamtalk_subprocess_port:unknown_call_meta(Msg)),
     Err0 = beamtalk_error:new(does_not_understand, 'ReactiveSubprocess'),
     Err1 =
         case Msg of

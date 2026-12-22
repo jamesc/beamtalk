@@ -163,3 +163,44 @@ tolerate_gone_timeout_option_test() ->
     ).
 
 thrower(Class, Reason) -> fun() -> erlang:raise(Class, Reason, []) end.
+
+%% BT-6770: the request is gone, and the reason still classifies the same.
+without_arguments_test() ->
+    Call = fun(Why) -> {Why, {gen_server, call, [self(), {'login:', [pw], #{}}]}} end,
+    Clean = fun(Why) -> {Why, {gen_server, call, [self(), '...']}} end,
+    lists:foreach(
+        fun(Why) ->
+            Reason = beamtalk_call_failure:without_arguments(Call(Why)),
+            ?assertEqual(Clean(Why), Reason),
+            ?assertEqual(
+                beamtalk_call_failure:classify(exit, Call(Why)),
+                beamtalk_call_failure:classify(exit, Reason)
+            )
+        end,
+        [noproc, normal, timeout, killed, {shutdown, bye}, {nodedown, n@h}, noconnection]
+    ),
+    ?assertEqual(
+        {timeout, {gen_server, call, [name, '...', 100]}},
+        beamtalk_call_failure:without_arguments(
+            {timeout, {gen_server, call, [name, {'login:', [pw]}, 100]}}
+        )
+    ).
+
+%% The callee died of its own failed call, or of a clause error on the request.
+without_arguments_cleans_the_callees_own_reason_test() ->
+    Inner = {noproc, {gen_server, call, [other, {'login:', [pw]}]}},
+    ?assertEqual(
+        {{noproc, {gen_server, call, [other, '...']}}, {gen_server, call, [name, '...']}},
+        beamtalk_call_failure:without_arguments({Inner, {gen_server, call, [name, {go, []}]}})
+    ),
+    Crash = {function_clause, [{srv, handle_call, [{'login:', [pw]}, from, state], []}]},
+    ?assertEqual(
+        {{function_clause, [{srv, handle_call, 3, []}]}, {gen_server, call, [name, '...']}},
+        beamtalk_call_failure:without_arguments({Crash, {gen_server, call, [name, {go, []}]}})
+    ).
+
+without_arguments_leaves_other_reasons_test() ->
+    [
+        ?assertEqual(R, beamtalk_call_failure:without_arguments(R))
+     || R <- [normal, {shutdown, bye}, {bad, [a | b]}, {a, []}, {x, y, z}, "text"]
+    ].

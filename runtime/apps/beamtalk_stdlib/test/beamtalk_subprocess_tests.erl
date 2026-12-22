@@ -727,3 +727,81 @@ reactive_spawn_with_clean_env_is_refused_test() ->
         {error, #beamtalk_error{kind = type_error}},
         beamtalk_reactive_subprocess:start(#{executable => <<"env">>, cleanEnv => #{}})
     ).
+
+%%% ============================================================================
+%%% BT-6770: what `writeLine:` writes is not in the caller's failure
+%%% ============================================================================
+
+-define(PLANTED, "zqxv-planted-line").
+
+write_line_failure_hides_the_data_test_() ->
+    [
+        {atom_to_list(Class) ++ ", " ++ atom_to_list(How), fun() ->
+            failed_write(Class, Mod, How)
+        end}
+     || {Class, Mod} <- [
+            {'Subprocess', beamtalk_subprocess},
+            {'ReactiveSubprocess', beamtalk_reactive_subprocess}
+        ],
+        How <- [dead, dying, stuck]
+    ].
+
+failed_write(Class, Mod, How) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Exe, Args} = cat_cmd(),
+    Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = spawn(fun() -> ok end)},
+    {ok, Pid} = Mod:start(#{executable => Exe, args => Args, notify => Nobody}),
+    ok = beamtalk_test_wait:sync(Pid),
+    case How of
+        dead -> gen_server:stop(Pid);
+        _ -> sys:suspend(Pid)
+    end,
+    {Reason, Logged} = beamtalk_test_log:with_capture(fun() ->
+        {Caller, MRef} = proc_lib:spawn_opt(
+            fun() ->
+                Line = {beamtalk_string, <<?PLANTED>>},
+                beamtalk_actor:sync_send_known(Pid, Class, 'writeLine:', [Line], timeout_for(How))
+            end,
+            [monitor]
+        ),
+        case How of
+            dying ->
+                beamtalk_test_wait:until(fun() ->
+                    process_info(Pid, message_queue_len) =:= {message_queue_len, 1}
+                end),
+                exit(Pid, kill);
+            _ ->
+                ok
+        end,
+        receive
+            {'DOWN', MRef, process, Caller, Why} -> {Why, beamtalk_test_log:drain()}
+        after 4000 -> error(caller_did_not_exit)
+        end
+    end),
+    exit(Pid, kill),
+    ?assertMatch({#{error := #beamtalk_error{selector = 'writeLine:'}}, _}, Reason),
+    ?assertNotEqual([], Logged),
+    assert_not_planted({Reason, Logged}).
+
+timeout_for(stuck) -> 50;
+timeout_for(_) -> infinity.
+
+%% `perform:withArguments:` reaches a native server as a call it does not know;
+%% the warning about it must not print the line.
+unknown_call_log_hides_the_arguments_test() ->
+    Msg = {'perform:withArguments:', ['writeLine:', [<<?PLANTED>>]]},
+    lists:foreach(
+        fun(Mod) ->
+            Logged = beamtalk_test_log:with_capture(fun() ->
+                {reply, {error, _}, _} = Mod:handle_call(Msg, self(), #{}),
+                beamtalk_test_log:drain()
+            end),
+            ?assertMatch([_ | _], Logged),
+            assert_not_planted(Logged)
+        end,
+        [beamtalk_subprocess, beamtalk_reactive_subprocess]
+    ).
+
+assert_not_planted(Term) ->
+    Text = lists:flatten(io_lib:format("~p", [Term])),
+    ?assertEqual(nomatch, string:find(Text, ?PLANTED)).
