@@ -88,7 +88,7 @@ Every filter fun registered with `logger` is an external fun
 subsystem_modules(actor) ->
     {module_level, [beamtalk_actor]};
 subsystem_modules(supervisor) ->
-    {module_level, [beamtalk_supervisor, beamtalk_actor_sup, beamtalk_runtime_sup]};
+    {module_level, [beamtalk_supervisor, beamtalk_runtime_sup]};
 subsystem_modules(dispatch) ->
     {module_level, [beamtalk_dispatch, beamtalk_message_dispatch, beamtalk_class_dispatch]};
 subsystem_modules(compiler) ->

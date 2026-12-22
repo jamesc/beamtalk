@@ -18,7 +18,6 @@
 //! │     ├─ beamtalk_repl           (TCP server + eval)       │
 //! │     ├─ beamtalk_workspace_meta                           │
 //! │     ├─ beamtalk_idle_monitor                             │
-//! │     ├─ beamtalk_actor_sup                                │
 //! │     └─ beamtalk_session_sup                              │
 //! └──────────────────────────────────────────────────────────┘
 //! ```

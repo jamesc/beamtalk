@@ -249,6 +249,13 @@ Actor subclass: Counter
   incrementBy: delta => self.value := self.value + delta
 ```
 
+### A Spawned Actor Has No Supervisor
+
+`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
+
+- **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
+- **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
+
 ### Actor Lifecycle Hooks
 
 Actors support two optional lifecycle hooks:
@@ -295,7 +302,7 @@ Server subclass: Connection
 ```
 
 - Sent to `self` from inside one of the actor's own methods, the stop takes effect **after the current message has been handled** — a pending caller still gets its reply — then the actor terminates. (The same applies to `self stop`.) From another process it is `gen_server:stop/3`: the call returns once the actor has terminated (default timeout 5 seconds), and stopping an already-stopped actor succeeds silently.
-- `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, or the spawner of a `spawnAs:` actor — plain `spawn`/`spawnWith:` do not link) receives the exit signal, as with any OTP process exit.
+- `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, for a supervised child — `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` do not link the actor to its creator) receives the exit signal, as with any OTP process exit.
 - Stopping itself from `initialize` (`self stop` or `self stopWith:`) makes the `spawn` fail, since the actor is gone before it is handed back.
 - A stop requested earlier in a method still happens if the method then raises: the caller gets the error, then the actor stops.
 
