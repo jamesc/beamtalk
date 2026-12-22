@@ -1395,7 +1395,10 @@ handle_call(
 %% helper process waits for the load and hands the request back (`handle_info/2`), which
 %% then answers the original caller; this process stays free for the load meanwhile.
 %%
-%% The check runs until the module was seen loaded once, and again after an update.
+%% The check runs until one request ran after it, and again after an update. A module whose
+%% code is deleted under a live class and loads again is therefore not covered when the class
+%% answered such a request before; removing a class stops its process, so only a
+%% `code:delete/1` by hand does that.
 -spec when_module_loaded(term(), gen_server:from(), #class_state{}) ->
     {reply, term(), #class_state{}} | {noreply, #class_state{}}.
 when_module_loaded(Request, From, #class_state{name = ClassName, module = Module} = State) ->
@@ -1407,7 +1410,7 @@ when_module_loaded(Request, From, #class_state{name = ClassName, module = Module
             _ = spawn(fun() ->
                 %% A load that fails is answered by the request itself, as it always was.
                 _ = code:ensure_loaded(Module),
-                Class ! {module_load_done, Request, From}
+                Class ! {module_load_done, Module, Request, From}
             end),
             {noreply, State}
     end.
@@ -1743,8 +1746,14 @@ handle_cast(_Msg, State) ->
     {noreply, State}.
 
 %% BT-6804: a request `when_module_loaded/3` put off.
-handle_info({module_load_done, Request, From}, State) ->
-    case handle_call(Request, From, State#class_state{module_loaded = true}) of
+handle_info({module_load_done, Module, Request, From}, #class_state{module = Current} = State0) ->
+    %% An update may have given the class another module since: check that one as well.
+    State =
+        case Module of
+            Current -> State0#class_state{module_loaded = true};
+            _ -> State0
+        end,
+    case handle_call(Request, From, State) of
         {reply, Reply, NewState} ->
             gen_server:reply(From, Reply),
             {noreply, NewState};
