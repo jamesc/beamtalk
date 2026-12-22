@@ -28,6 +28,7 @@
 //! | `NO_COLOR`, `TERM=dumb` | disable colour | `--no-color` flag, then these, then tty detection |
 //! | `BEAMTALK_PROPERTY_SEED` | base seed of the property tests, `N` or `random` (ADR 0163) | `--property-seed` flag, then this, then `0` |
 //! | `BEAMTALK_PROPERTY_CASES` | case count that overrides every property's own (ADR 0163) | `--property-cases` flag, then this |
+//! | `BEAMTALK_ALLOW_OLDER_TOOLCHAIN` | `1` turns the `min-beamtalk` error into a warning (BT-6837) | forwarded to a workspace node, which reads it when it starts |
 //! | `RUST_LOG` | enable tracing | over `-v` |
 //! | `BEAMTALK_SSH_COMMAND` | the local `ssh` program for an `ssh://` address, split into words (ADR 0165) | over `ssh` on `PATH`; read by `beamtalk_process::ssh` |
 //! | `BEAMTALK_REMOTE_COMMAND` | the remote `beamtalk` for an `ssh://` address (ADR 0165) | `--remote-command`, then this, then `beamtalk`; read by `beamtalk_process::ssh` |

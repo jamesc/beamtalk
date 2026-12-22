@@ -24,6 +24,7 @@ pub mod outdated;
 pub mod path;
 pub mod registry;
 mod snapshot;
+pub(crate) mod toolchain;
 #[cfg(test)]
 mod update_tests;
 #[cfg(test)]
@@ -59,6 +60,10 @@ use beamtalk_package::manifest;
 ///
 /// Always returns `ResolvedDependency` structs with class module indexes
 /// so that the caller can merge them for cross-package class resolution.
+///
+/// On every path (fresh, resolved, no dependencies) the `min-beamtalk` of the
+/// project and its dependencies is checked against this toolchain
+/// ([`toolchain`]).
 pub fn ensure_deps_resolved(
     env: &Env,
     project_root: &Utf8Path,
@@ -75,12 +80,14 @@ pub fn ensure_deps_resolved(
 
     let parsed = manifest::parse_manifest_full(&manifest_path)?;
     if parsed.dependencies.is_empty() {
+        toolchain::check_on_disk(env, project_root, parsed.registry.as_ref())?;
         clean_all_stale_deps(project_root)?;
         return Ok(Vec::new());
     }
 
     let resolved = if deps_are_fresh(env, project_root, &parsed, &dep_stamp_flags(options)) {
         info!("Dependencies are fresh, skipping compilation");
+        toolchain::check_on_disk(env, project_root, parsed.registry.as_ref())?;
         collect_fresh_deps(project_root, &parsed)?
     } else {
         info!("Dependencies need resolution, resolving...");

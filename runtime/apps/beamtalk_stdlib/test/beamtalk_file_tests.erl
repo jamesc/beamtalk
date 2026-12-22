@@ -2557,6 +2557,71 @@ info_of(Path) ->
     Info.
 
 %%% ============================================================================
+%%% readLink: on Windows (BT-6821)
+%%% ============================================================================
+
+%% `file:read_link_all/1` cannot read a link on Windows, so `link_target/2`
+%% asks the `beamtalk-exec` helper there. The clause does not depend on the
+%% system it runs on, so it is tested on every one that can create a link.
+%% Windows is left out: `file:make_symlink/2` stores an absolute target there;
+%% `stdlib/test/file_symlink_test.bt` makes its links with `mklink`.
+windows_link_target_is_the_stored_text_test() ->
+    with_link_dir(fun(Dir) ->
+        [
+            begin
+                Link = <<Dir/binary, "/the link ", ?NIHON, (integer_to_binary(N))/binary>>,
+                ok = file:make_symlink(Target, Link),
+                ?assertEqual({ok, Expected}, beamtalk_file:link_target({win32, nt}, Link))
+            end
+         || {N, {Target, Expected}} <- lists:enumerate([
+                {<<"file.txt">>, <<"file.txt">>},
+                {<<"dir">>, <<"dir">>},
+                {<<"no_such_target">>, <<"no_such_target">>},
+                {<<"..\\up\\", ?NIHON>>, <<"../up/", ?NIHON>>},
+                {<<"\\\\?\\C:\\dir\\", ?NIHON>>, <<"C:/dir/", ?NIHON>>},
+                {<<"\\\\?\\UNC\\server\\share">>, <<"//server/share">>},
+                {<<"\\\\?\\Volume{1-2}\\x">>, <<"//?/Volume{1-2}/x">>},
+                {<<"a \"quoted\" name/", ?NIHON, " x">>, <<"a \"quoted\" name/", ?NIHON, " x">>}
+            ])
+        ]
+    end).
+
+windows_link_target_of_a_non_link_or_missing_path_test() ->
+    with_link_dir(fun(Dir) ->
+        File = <<Dir/binary, "/file.txt">>,
+        Missing = <<Dir/binary, "/missing">>,
+        ?assertEqual({error, einval}, beamtalk_file:link_target({win32, nt}, File)),
+        ?assertEqual({error, enoent}, beamtalk_file:link_target({win32, nt}, Missing))
+    end).
+
+%% A helper that cannot run or fails is an error, never a target.
+windows_link_target_when_the_helper_fails_test() ->
+    with_link_dir(fun(Dir) ->
+        Link = <<Dir/binary, "/link">>,
+        ok = file:make_symlink(<<"file.txt">>, Link),
+        %% Like an older helper, which does not know the mode.
+        Helper = beamtalk_subprocess_test_helpers:script("echo wrong\nexit 2"),
+        beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+            ?assertEqual({error, eio}, beamtalk_file:link_target({win32, nt}, Link)),
+            ok = file:change_mode(Helper, 8#644),
+            ?assertEqual({error, eio}, beamtalk_file:link_target({win32, nt}, Link))
+        end)
+    end).
+
+with_link_dir(Fun) ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Dir = list_to_binary(bt_path("links")),
+            with_temp_dir(Dir, fun() ->
+                ok = file:make_dir(<<Dir/binary, "/dir">>),
+                ok = file:write_file(<<Dir/binary, "/file.txt">>, <<"data">>),
+                Fun(Dir)
+            end)
+    end.
+
+%%% ============================================================================
 %%% writeNew:, setMode: and syncDirectory: (BT-6824)
 %%% ============================================================================
 

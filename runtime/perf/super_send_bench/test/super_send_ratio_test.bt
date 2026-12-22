@@ -13,20 +13,51 @@ TestCase subclass: SuperSendRatioTest
 
   class serial -> Boolean => true
 
-  testSuperSendIsASmallMultipleOfASelfSend =>
+  // A `super` send reads its memoised owner from `persistent_term` and calls
+  // it, so it is compared with one such read, with a key of the same shape.
+  //
+  // It used to be compared with a self send (limit 5x). A self send costs next
+  // to nothing, so that ratio measured the loop around it, which an M1 runs
+  // twice as fast: a healthy ratio is 3.0-3.9x on Linux x86-64 but 5.9-9.2x on
+  // macOS arm64, and the nightly failed there (BT-6821).
+  testSuperSendIsASmallMultipleOfACachedRead =>
     s := Bt6570SuperSub new
-    // Each round is ~40ms+, far above the timer's resolution.
+    key := Tuple withAll: #(
+      #superSendRatioTest,
+      Tuple withAll: #(#super_owner, #Bt6570SuperSub, #foo:)
+    )
+    // The raw read, not `PersistentTerm`, whose own send would be timed too.
+    Erlang persistent_term put: key with: #owner
+    // Each round is ~25ms+, far above the timer's resolution.
     n := 300000
     // Warm both paths, then take 7 interleaved rounds (interleaving spreads
     // slow drift, such as CPU frequency changes, over both sides) and compare
     // the medians, so a scheduler hiccup or one lucky round cannot decide it.
     s timeSuper: n
-    s timeSelf: n
+    self timeRead: n of: key
     supers := List new
-    selfs := List new
-    1 to: 7 do: [:i |
-      supers := supers add: (s timeSuper: n)
-      selfs := selfs add: (s timeSelf: n)]
-    ratio := (supers sort at: 4) / ((selfs sort at: 4) max: 1)
-    // ~3.5x today; ~21x before BT-6570.
-    self assert: ratio < 5
+    reads := List new
+    1
+      to: 7
+      do: [:i |
+        supers := supers add: (s timeSuper: n)
+        reads := reads add: (self timeRead: n of: key)
+      ]
+    Erlang persistent_term erase: key
+    supers := supers sort
+    reads := reads sort
+    ratio := (supers at: 4) / ((reads at: 4) max: 1)
+    // The limit sits between the two measured ranges (macOS: 20 runs each):
+    //
+    //                                  Linux x86-64   macOS arm64
+    //   healthy                        1.35-1.56x     1.07-1.44x
+    //   full walk, no memoised owner   4.0-9.1x       4.03-5.26x
+    ratio < 3 ifFalse: [
+      self fail: "a super send took {ratio}x a cached read (limit 3x): median {supers at: 4} us against {reads at: 4} us for {n} sends; all rounds, sorted: super {supers}, read {reads}"
+    ]
+
+  /// Microseconds for `n` reads of the persistent term `key`.
+  internal timeRead: n :: Integer of: key :: Object -> Integer =>
+    t0 := Time monotonic: #microsecond
+    1 to: n do: [:i | Erlang persistent_term get: key]
+    (Time monotonic: #microsecond) - t0

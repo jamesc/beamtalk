@@ -214,7 +214,9 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// On Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a
   /// prompt) answers each line as soon as it arrives, not at end of input.
-  /// The same holds for `open:do:` (BT-6643).
+  /// The same holds for `open:do:` (BT-6643). On macOS and Windows the lines
+  /// are the same, but come in chunks: once the writer has filled a read
+  /// buffer or closed the pipe.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -240,7 +242,9 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// On Linux, on a FIFO or a terminal, such as `/dev/stdin` under a
   /// pipe, `handle lines` answers each line as it arrives, so a program can
-  /// act on input while the writer is still sending it.
+  /// act on input while the writer is still sending it. On macOS and Windows
+  /// the lines come in chunks, once the writer has filled a read buffer or
+  /// closed the pipe.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -428,6 +432,13 @@ sealed typed Object subclass: File native: beamtalk_file
   /// is not a link (`io_error`, reason `#einval`), so always the latter for an
   /// existing path where there are no symbolic links. A target that is not
   /// valid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.
+  ///
+  /// On Windows the separator in the answer is `/`, a leading `\\?\` in front of
+  /// a drive or a network share is left out, and the link is read by the
+  /// `beamtalk-exec` helper that every Beamtalk install has. A `beamtalk
+  /// release` or an escript does not contain it: there, put it on `PATH` or
+  /// name it in `BEAMTALK_EXEC_PORT_BIN`, or the answer is an `io_error` with
+  /// reason `#enotsup`.
   ///
   /// ## Examples
   /// ```beamtalk
