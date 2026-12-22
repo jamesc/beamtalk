@@ -865,7 +865,13 @@ foreign_state_fields(Pid) ->
         {ok, State0} ->
             %% Foreign-scoped: a charlist state (an Erlang string) renders as a
             %% `String` leaf, not a drillable Integer `#collection`.
-            State = coerce_foreign_value(State0, foreign),
+            %% BT-6768: a supervisor's state holds its children's start arguments.
+            State = coerce_foreign_value(
+                beamtalk_actor_redaction:redact_actor_state(
+                    beamtalk_actor_redaction:redact_supervisor_state(State0)
+                ),
+                foreign
+            ),
             [inspector_field(state, <<"state">>, State, processInfo, is_drillable(State))];
         unavailable ->
             []

@@ -527,7 +527,8 @@ Object subclass: Actor
   /// at compile time, and the actor's `format_status/1` shows each named
   /// slot's value as `"[redacted]"` in the state that `sys:get_status` and a
   /// crash report show; `inspect` and the REPL and workspace views of the
-  /// actor do the same. This keeps a secret out of logs and views. It is not
+  /// actor do the same. A supervisor's reports redact the slot's value in the
+  /// child's start arguments. This keeps a secret out of logs and views. It is not
   /// an access control: code with Erlang access to the node can read the
   /// actor's memory. Only the state is covered: list any accessor that
   /// takes or answers a secret slot (`token`, `token:`) in `secretSelectors`
