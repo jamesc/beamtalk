@@ -1713,6 +1713,10 @@ impl TypeChecker {
             let resolved: Vec<InferredType> = arguments
                 .iter()
                 .map(|arg| {
+                    // A method-local parameter an argument bound keeps what
+                    // it was bound to, the caller's own type variable
+                    // included, as in an ordinary generic return.
+                    let bound = matches!(arg, DeclaredType::Simple(n) if merged.contains_key(n));
                     match self.resolution_context(hierarchy).resolve_declared_type(
                         arg,
                         &merged,
@@ -1721,7 +1725,7 @@ impl TypeChecker {
                     ) {
                         // A method-local parameter no argument bound (an
                         // untyped block): unknown, so `Foo(Dynamic)`.
-                        InferredType::TypeVar { .. } => {
+                        InferredType::TypeVar { .. } if !bound => {
                             InferredType::Dynamic(DynamicReason::Unknown)
                         }
                         other => other,

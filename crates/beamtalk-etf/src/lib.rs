@@ -216,16 +216,15 @@ pub fn term_to_string_map_checked(
     field_name: &str,
 ) -> Result<HashMap<String, String>, String> {
     let Term::Map(m) = term else {
-        return Err(format!(
-            "{field_name} must be a map of string->string, got: {term:?}"
-        ));
+        return Err(format!("{field_name} must be a map of string->string"));
     };
     let mut result = HashMap::new();
     for (k, v) in &m.map {
         let key =
             term_to_string(k).ok_or_else(|| format!("{field_name} key is not a string: {k:?}"))?;
+        // Never the value: an environment variable may be a secret.
         let val = term_to_string(v)
-            .ok_or_else(|| format!("{field_name} value for '{key}' is not a string: {v:?}"))?;
+            .ok_or_else(|| format!("{field_name} value for '{key}' is not a string"))?;
         result.insert(key, val);
     }
     Ok(result)
@@ -529,6 +528,7 @@ mod tests {
         let bad_value = Term::from(Map::from([(binary(b"K"), atom("v"))]));
         let err = term_to_string_map_checked(&bad_value, "env").unwrap_err();
         assert!(err.contains("env value for 'K'"), "{err}");
+        assert!(!err.contains("\"v\""), "the value is not echoed: {err}");
         let bad_key = Term::from(Map::from([(int_term(1), binary(b"v"))]));
         assert!(term_to_string_map_checked(&bad_key, "env").is_err());
         assert!(term_to_string_map_checked(&atom("x"), "env").is_err());
