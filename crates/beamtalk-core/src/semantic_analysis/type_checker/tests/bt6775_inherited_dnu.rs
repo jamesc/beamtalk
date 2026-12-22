@@ -110,10 +110,12 @@ fn a_union_member_inheriting_an_override_contributes_its_block_parameter_types()
         "Value",
         "  doesNotUnderstand: selector args: arguments => 1\n\n  \
          visit: block :: Block(Integer, Object) => block value: 1",
-        "Value subclass: Other\n  visit: block :: Block(Integer, Object) => block value: 2\n\n\
+        "Value subclass: Other\n  visit: block :: Block(String, Object) => block value: \"s\"\n\n\
          Value subclass: Probe\n  probe: u :: Leaf | Other => u visit: [:n | n zork]",
     );
-    assert_eq!(dnu_count(&messages), 1, "{messages:?}");
+    // Both members contribute, so `Integer` and `String` merge to `Dynamic` and
+    // `n zork` gets no hint. Skipping `Leaf` would leave `String`, and one hint.
+    assert_eq!(dnu_count(&messages), 0, "{messages:?}");
 }
 
 /// `ProtoObject`'s own definition is the root default, so a receiver typed

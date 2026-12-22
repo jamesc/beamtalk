@@ -156,8 +156,7 @@ impl ClassHierarchy {
             .any(|info| Self::defines_dnu_override(info, &info.methods))
     }
 
-    /// The class-side counterpart of [`Self::has_instance_dnu_override`]
-    /// (e.g. `Erlang`).
+    /// The class-side counterpart of [`Self::has_instance_dnu_override`].
     #[must_use]
     pub fn has_class_dnu_override(&self, class_name: &str) -> bool {
         self.ancestors(class_name)

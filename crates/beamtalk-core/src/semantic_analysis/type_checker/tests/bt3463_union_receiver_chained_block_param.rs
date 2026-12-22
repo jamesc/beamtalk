@@ -259,9 +259,9 @@ typed Actor subclass: Watcher
     );
 }
 
-/// Regression guard: a union member with only an *instance*-side
-/// `doesNotUnderstand:args:` override must still contribute its *class*-side
-/// method's block-param type for a class-side send.
+/// A class-side send on a union takes block parameter types from every member's
+/// *class*-side method; a member's instance-side `doesNotUnderstand:args:`
+/// override does not matter.
 ///
 /// Unit-tests `resolve_union_block_param_types` directly (see its doc
 /// comment for why: a `Union` receiver combined with a class-side send isn't
@@ -273,12 +273,12 @@ typed Actor subclass: Watcher
 /// *disagreeing* concrete block-param types (`Block(String, String)` vs
 /// `Block(Integer, Integer)`). If both are correctly consulted, the merge
 /// conservatively falls back to `Dynamic` (two differing concrete types).
-/// If `WithInstanceOverride` were skipped because of its override, only `Plain` would contribute and the result would be the
+/// If `WithInstanceOverride` were skipped, only `Plain` would contribute and the result would be the
 /// single concrete type `Integer` instead — so this test would have failed
 /// before the fix.
 #[test]
 #[allow(clippy::too_many_lines)] // test fixture — length is proportional to ClassInfo fields
-fn union_class_side_send_instance_only_dnu_override_still_contributes() {
+fn union_class_side_send_consults_every_members_class_method() {
     use crate::semantic_analysis::class_hierarchy::{ClassInfo, MethodInfo};
 
     let mut hierarchy = ClassHierarchy::with_builtins();
