@@ -376,7 +376,54 @@ pub fn start_detached_node(
     // which can miss newly-forked -detached processes on loaded CI runners (the double-fork in
     // Erlang's daemon mode means the final process PID is not predictable from the outside).
     let pid = discover_pid(paths, workspace_id)?;
+    // Recorded on every platform `proc_start_time` supports (Linux, macOS,
+    // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
+    let start_time = read_proc_start_time(pid);
 
+    // The port and nonce are filled in once the node reports them; the bind
+    // address is stored for reconnection.
+    let starting = NodeInfo {
+        node_name,
+        port: config.port,
+        pid,
+        start_time,
+        nonce: None,
+        bind_addr: config.bind_addr.map(|a| a.to_string()),
+    };
+
+    let node_info = wait_for_node_ready(
+        paths,
+        workspace_id,
+        config,
+        starting.clone(),
+        &cookie,
+        startup_log_enabled.then_some(startup_log_path.as_path()),
+    )
+    .inspect_err(|err| record_unfinished_node(paths, workspace_id, &starting, err))?;
+
+    // Save node info
+    save_node_info(paths, workspace_id, &node_info)?;
+
+    // Remove the tombstone now that startup completed successfully.
+    // On any failure path the tombstone is deliberately left in place so the
+    // next `start_detached_node` call can detect and clean up the partial state.
+    let tombstone_path = workspace_dir(paths, workspace_id)?.join("starting");
+    remove_file_if_exists(&tombstone_path)?;
+
+    Ok(node_info)
+}
+
+/// Wait until the node whose PID is known has booted and serves its port, and
+/// return `node_info` with the port and nonce it reported.
+fn wait_for_node_ready(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    config: &super::WorkspaceConfig<'_>,
+    mut node_info: NodeInfo,
+    cookie: &str,
+    log_path: Option<&std::path::Path>,
+) -> Result<NodeInfo> {
+    let pid = node_info.pid;
     // The REPL port opens before the application starts, so a healthy port
     // does not mean the start succeeded: wait for the node to say how it went.
     startup_report::wait_for_boot(
@@ -384,10 +431,6 @@ pub fn start_detached_node(
         Duration::from_secs(PORT_DISCOVERY_BUDGET_SECS),
         || is_process_alive(pid),
     )?;
-
-    // Recorded on every platform `proc_start_time` supports (Linux, macOS,
-    // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
-    let start_time = read_proc_start_time(pid);
 
     // Read actual port from port file (written by beamtalk_repl_server after binding).
     // This is essential when port=0 is used (OS assigns ephemeral port).
@@ -430,15 +473,8 @@ pub fn start_detached_node(
         }
     };
 
-    // Create node info (store bind_addr for reconnection)
-    let node_info = NodeInfo {
-        node_name: node_name.clone(),
-        port: actual_port,
-        pid,
-        start_time,
-        nonce,
-        bind_addr: config.bind_addr.map(|a| a.to_string()),
-    };
+    node_info.port = actual_port;
+    node_info.nonce = nonce;
 
     // Wait for WebSocket health endpoint to be fully ready before returning.
     wait_for_tcp_ready(
@@ -447,20 +483,51 @@ pub fn start_detached_node(
         node_info.connect_host(),
         actual_port,
         pid,
-        &cookie,
-        startup_log_enabled.then_some(startup_log_path.as_path()),
+        cookie,
+        log_path,
     )?;
 
-    // Save node info
-    save_node_info(paths, workspace_id, &node_info)?;
-
-    // Remove the tombstone now that startup completed successfully.
-    // On any failure path the tombstone is deliberately left in place so the
-    // next `start_detached_node` call can detect and clean up the partial state.
-    let tombstone_path = workspace_dir(paths, workspace_id)?.join("starting");
-    remove_file_if_exists(&tombstone_path)?;
-
     Ok(node_info)
+}
+
+/// How long a node that reported a failed start may take to exit before it
+/// counts as left running.
+const FAILED_START_EXIT_WAIT: Duration = Duration::from_secs(2);
+
+/// Keep a node whose start failed, but whose process is still running, on
+/// record in `node.info` (BT-6894).
+///
+/// Without it no command knows the process: `stop` said "not running" and the
+/// next start "already in use". With it `list` shows the workspace as
+/// unresponsive, the next start names the PID, and `stop --force` ends it. A
+/// node that comes up after all is found by its port as usual. Best-effort:
+/// the start's own error is the one to report.
+fn record_unfinished_node(
+    paths: &BeamtalkPaths,
+    workspace_id: &str,
+    node_info: &NodeInfo,
+    start_error: &miette::Report,
+) {
+    // A node that said its start failed is on its way out.
+    let still_running = if start_error.is::<startup_report::StartupEnded>() {
+        !super::shutdown::wait_for_process_exit(node_info, FAILED_START_EXIT_WAIT)
+    } else {
+        super::node_state::recorded_process_alive(node_info)
+    };
+    if !still_running {
+        return;
+    }
+    let mut node_info = node_info.clone();
+    if let Ok(Some((port, nonce))) = read_port_file(paths, workspace_id) {
+        node_info.port = port;
+        node_info.nonce = nonce;
+    }
+    if let Err(e) = save_node_info(paths, workspace_id, &node_info) {
+        eprintln!(
+            "warning: could not record the running node (PID {}): {e}",
+            node_info.pid
+        );
+    }
 }
 
 /// The PID the node wrote to its PID file, waiting for it to appear.
@@ -799,6 +866,42 @@ fn read_pid_file(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BT-6894: a start that fails while its node keeps running must leave the
+    /// node on record, or nothing can end it; a node that is gone leaves none.
+    #[cfg(unix)]
+    #[test]
+    fn failed_start_records_a_node_that_is_still_running() {
+        let env = &Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let port = crate::commands::test_support::closed_port();
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let fixture =
+            crate::commands::test_support::WorkspaceFixture::new(paths, "half-started", port, pid);
+        let mut info = super::super::storage::get_node_info(paths, &fixture.id)
+            .unwrap()
+            .unwrap();
+        info.start_time = read_proc_start_time(pid);
+        let node_info_path = workspace_dir(paths, &fixture.id).unwrap().join("node.info");
+        std::fs::remove_file(&node_info_path).unwrap();
+
+        record_unfinished_node(paths, &fixture.id, &info, &miette!("not ready in time"));
+        super::super::stop_workspace(env, paths, Some(&fixture.id), true)
+            .expect("stop --force finds the node");
+        assert!(!is_process_alive(pid), "the node was ended");
+
+        let _ = child.wait();
+        record_unfinished_node(paths, &fixture.id, &info, &miette!("not ready in time"));
+        assert!(
+            !node_info_path.exists(),
+            "a node that is gone is not recorded"
+        );
+    }
 
     // --- ws_health_delay_ms ---
 

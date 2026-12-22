@@ -211,41 +211,104 @@ const NODE_EXIT_WAIT_TIMEOUT_SECS: u64 = 30;
 const EPMD_DEREGISTER_AFTER_EXIT_SECS: u64 = 2;
 const EPMD_DEREGISTER_UNIDENTIFIED_SECS: u64 = 10;
 
-/// Wait until the node `info` describes has really gone: its OS process has
+/// How [`ensure_node_gone`] ends a node whose process outlives its port. One
+/// value in production ([`ExitPolicy::GRACEFUL`] or [`ExitPolicy::FORCED`]);
+/// tests pass shorter waits, or a kill that does nothing.
+#[derive(Clone, Copy)]
+struct ExitPolicy {
+    /// How long the process may take to exit by itself.
+    exit_wait: Duration,
+    /// How long it may take to exit once it was killed.
+    kill_wait: Duration,
+    /// Ends the process, given its recorded PID and start time.
+    kill: fn(u32, Option<u64>) -> Result<()>,
+}
+
+impl ExitPolicy {
+    /// After an accepted `shutdown`: OTP teardown gets its full budget.
+    const GRACEFUL: Self = Self {
+        exit_wait: Duration::from_secs(NODE_EXIT_WAIT_TIMEOUT_SECS),
+        kill_wait: Duration::from_secs(FORCE_KILL_WAIT_TIMEOUT_SECS),
+        kill: force_kill_process,
+    };
+    /// After a kill: there is no teardown left to wait for.
+    const FORCED: Self = Self {
+        exit_wait: Duration::from_secs(FORCE_KILL_WAIT_TIMEOUT_SECS),
+        ..Self::GRACEFUL
+    };
+}
+
+/// Poll until the recorded process has exited; `false` when it is still that
+/// process, alive, after `timeout`.
+pub(super) fn wait_for_process_exit(info: &NodeInfo, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while recorded_process_alive(info) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+/// Make sure the node `info` describes has really gone: its OS process has
 /// exited and epmd no longer holds its name (BT-5398).
 ///
-/// A node that releases its REPL port is still tearing down OTP and still
-/// registered with epmd, so a same-named node started in that window is
-/// rejected. Best-effort and never kills: the process wait runs only when
-/// `info` records the process's start time (PID-reuse safe; without it the
-/// PID may now be someone else's), and on timeout this warns and returns.
-pub(super) fn wait_for_node_gone(info: &NodeInfo, timeout_secs: u64) {
-    let interval = Duration::from_millis(50);
-    let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
-    let identified = info.pid != 0 && info.start_time.is_some();
-    if identified {
-        while is_process_alive(info.pid) && still_same_process(info.pid, info.start_time) {
-            if std::time::Instant::now() >= deadline {
-                eprintln!(
-                    "warning: workspace node (PID {}) is still shutting down after {timeout_secs}s; \
-                     starting a workspace of the same name may fail until it exits.",
-                    info.pid
-                );
-                return;
-            }
-            std::thread::sleep(interval);
+/// A node that releases its REPL port is still tearing down OTP, and may
+/// never finish: `init:stop/0` waits for every application and for the output
+/// queued to every port. One still alive after the policy's `exit_wait` is
+/// killed, as a node whose port never closes is (BT-6894).
+///
+/// Only a process identified by its recorded PID *and* start time is waited
+/// on or killed; a bare PID may by now be someone else's.
+///
+/// # Errors
+///
+/// When the process is still alive, or cannot be told to have gone. The
+/// caller must then keep `node.info`, which is all that `stop --force`,
+/// `list` and `prune` know the node by.
+fn ensure_node_gone(workspace_id: &str, info: &NodeInfo, policy: ExitPolicy) -> Result<()> {
+    if info.pid == 0 || info.start_time.is_none() {
+        // epmd is the only witness left. A name still held while the PID is
+        // alive means the node most likely is too.
+        let _ = wait_for_epmd_deregistration(&info.node_name, EPMD_DEREGISTER_UNIDENTIFIED_SECS);
+        if info.pid != 0
+            && is_process_alive(info.pid)
+            && beamtalk_workspace::epmd::is_registered(&info.node_name).unwrap_or(false)
+        {
+            return Err(miette!(
+                "Workspace '{workspace_id}' closed its port, but its node still seems to be \
+                 running: PID {} is alive and epmd still holds '{}'. The node's start time was \
+                 not recorded, so the process was not killed. Check what it is and end it.",
+                info.pid,
+                info.node_name
+            ));
+        }
+        return Ok(());
+    }
+
+    if !wait_for_process_exit(info, policy.exit_wait) {
+        eprintln!(
+            "Workspace node (PID {}) closed its port but did not exit within {}s, force-killing...",
+            info.pid,
+            policy.exit_wait.as_secs()
+        );
+        (policy.kill)(info.pid, info.start_time)?;
+        if !wait_for_process_exit(info, policy.kill_wait) {
+            return Err(miette!(
+                "Workspace '{workspace_id}' was not stopped: its node (PID {}) is still running \
+                 after a forced stop. Run `beamtalk workspace stop {workspace_id} --force` to \
+                 try again.",
+                info.pid
+            ));
         }
     }
     // epmd drops a name when its node's connection closes, so once the
     // process is gone this is a short wait. Best-effort: the same short name
     // can belong to another node on a shared epmd (another HOME), which is
     // not this stop's to wait out; `workspace create` reports that case.
-    let budget = if identified {
-        EPMD_DEREGISTER_AFTER_EXIT_SECS
-    } else {
-        EPMD_DEREGISTER_UNIDENTIFIED_SECS
-    };
-    let _ = wait_for_epmd_deregistration(&info.node_name, budget);
+    let _ = wait_for_epmd_deregistration(&info.node_name, EPMD_DEREGISTER_AFTER_EXIT_SECS);
+    Ok(())
 }
 
 /// Stop a running node through its `shutdown` op, force-killing only when the
@@ -321,12 +384,30 @@ fn stop_gracefully(
 ///
 /// Uses TCP shutdown (graceful OTP teardown via `init:stop()`) as primary
 /// mechanism. Falls back to OS-level force-kill if `force` is true or if
-/// graceful shutdown times out.
+/// graceful shutdown times out, whether the port never closes or the process
+/// never exits after it. Reports "stopped" and forgets the node only once its
+/// process has gone (BT-6894).
 pub fn stop_workspace(
     env: &Env,
     paths: &BeamtalkPaths,
     name_or_id: Option<&str>,
     force: bool,
+) -> Result<()> {
+    let policy = if force {
+        ExitPolicy::FORCED
+    } else {
+        ExitPolicy::GRACEFUL
+    };
+    stop_workspace_with(env, paths, name_or_id, force, policy)
+}
+
+/// [`stop_workspace`] with the policy for a node that outlives its port.
+fn stop_workspace_with(
+    env: &Env,
+    paths: &BeamtalkPaths,
+    name_or_id: Option<&str>,
+    force: bool,
+    policy: ExitPolicy,
 ) -> Result<()> {
     let workspace_id = super::lifecycle::resolve_workspace_id_or_cwd(paths, name_or_id)?;
 
@@ -382,7 +463,8 @@ pub fn stop_workspace(
             // the OS process is gone and epmd has dropped its name, so a
             // `workspace create` of the same name straight after this
             // returns does not collide with the old registration.
-            wait_for_node_gone(&info, NODE_EXIT_WAIT_TIMEOUT_SECS);
+            // On an error `node.info` stays, so the node can still be found.
+            ensure_node_gone(&workspace_id, &info, policy)?;
 
             // Clean up node.info after process has exited
             cleanup_stale_node_info(paths, &workspace_id)?;
@@ -403,7 +485,7 @@ pub fn stop_workspace(
                 ));
             }
             force_kill_process(info.pid, info.start_time)?;
-            wait_for_node_gone(&info, FORCE_KILL_WAIT_TIMEOUT_SECS);
+            ensure_node_gone(&workspace_id, &info, policy)?;
             cleanup_stale_node_info(paths, &workspace_id)?;
             println!("Workspace '{workspace_id}' stopped");
             Ok(())
@@ -761,7 +843,7 @@ mod tests {
     /// reused by an unrelated process).
     #[cfg(unix)]
     #[test]
-    fn wait_for_node_gone_never_touches_an_unidentified_pid() {
+    fn ensure_node_gone_never_touches_an_unidentified_pid() {
         let mut child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()
@@ -775,7 +857,8 @@ mod tests {
             bind_addr: None,
         };
         let started = std::time::Instant::now();
-        wait_for_node_gone(&info, 30);
+        ensure_node_gone("bt-5398", &info, ExitPolicy::GRACEFUL)
+            .expect("nothing says the node is still there");
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "an unidentified PID must not be waited on"
@@ -786,6 +869,102 @@ mod tests {
         );
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// A child standing in for a node that closes its port but never exits
+    /// (BT-6894): it is recorded, with its start time, in the `node.info` of a
+    /// workspace whose fake server acks the shutdown and closes the port.
+    #[cfg(unix)]
+    struct LingeringNode {
+        child: std::process::Child,
+        fixture: WorkspaceFixture,
+    }
+
+    #[cfg(unix)]
+    impl LingeringNode {
+        fn new(paths: &BeamtalkPaths, label: &str) -> Self {
+            let child = std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .expect("spawn sleep");
+            let port = spawn_shutdown_server(ShutdownReply::Ack);
+            let fixture = WorkspaceFixture::new(paths, label, port, child.id());
+            let mut info = get_node_info(paths, &fixture.id).unwrap().unwrap();
+            info.start_time = beamtalk_workspace::pid_liveness::proc_start_time(child.id());
+            assert!(info.start_time.is_some(), "a live child has a start time");
+            super::super::storage::save_node_info(paths, &fixture.id, &info).unwrap();
+            Self { child, fixture }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for LingeringNode {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// The production policy with waits a test can afford.
+    #[cfg(unix)]
+    const QUICK: ExitPolicy = ExitPolicy {
+        exit_wait: Duration::from_millis(200),
+        ..ExitPolicy::GRACEFUL
+    };
+
+    /// BT-6894: `stop` used to warn, delete `node.info` and print "stopped"
+    /// while the node's process was still running.
+    #[cfg(unix)]
+    #[test]
+    fn stop_workspace_ends_a_node_that_closes_its_port_but_does_not_exit() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let node = LingeringNode::new(paths, "lingering");
+
+        stop_workspace_with(env, paths, Some(&node.fixture.id), false, QUICK)
+            .expect("stop ends the node");
+
+        assert!(
+            !is_process_alive(node.child.id()),
+            "stop reported success while the node's process was still running"
+        );
+        assert!(get_node_info(paths, &node.fixture.id).unwrap().is_none());
+    }
+
+    /// BT-6894: when the process cannot be ended, `stop` fails and keeps
+    /// `node.info`, so a later `stop --force` still finds the node.
+    #[cfg(unix)]
+    #[test]
+    fn stop_workspace_keeps_a_node_it_could_not_end_for_a_later_force() {
+        let env = &beamtalk_cli::env::Env::from_process();
+        let home = crate::commands::test_support::TestHome::new();
+        let paths = home.paths();
+        let node = LingeringNode::new(paths, "survivor");
+        let id = node.fixture.id.clone();
+        let no_kill = ExitPolicy {
+            kill_wait: Duration::from_millis(200),
+            kill: |_, _| Ok(()),
+            ..QUICK
+        };
+
+        let err = stop_workspace_with(env, paths, Some(&id), false, no_kill).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("was not stopped"), "got: {msg}");
+        assert!(
+            msg.contains(&format!("PID {}", node.child.id())),
+            "got: {msg}"
+        );
+        assert!(msg.contains(&format!("stop {id} --force")), "got: {msg}");
+        assert!(is_process_alive(node.child.id()), "still alive");
+        assert!(
+            get_node_info(paths, &id).unwrap().is_some(),
+            "node.info must stay while the process lives"
+        );
+
+        stop_workspace(env, paths, Some(&id), true).expect("--force finds and ends it");
+        assert!(!is_process_alive(node.child.id()), "killed");
+        assert!(get_node_info(paths, &id).unwrap().is_none());
     }
 
     #[test]
