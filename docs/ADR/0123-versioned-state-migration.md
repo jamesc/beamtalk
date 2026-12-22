@@ -6,6 +6,8 @@ BT-3531…BT-3540).
 
 > **Scope clarified (2026-12-02, owner decision; BT-5282, BT-5287).** The intended audience is actors whose new slots need values derived from old slots; ephemeral OTP-style services can rely on slot defaults and need no migration. Persisted `Value` state (`Binary serialize:` / `Binary deserialize:`) is out of scope: the versioned envelope is runtime-only, so a `Value` read from disk is not migrated. Revisit if a package needs it.
 
+> **Amended (2026-12-22, BT-6766), § 3 "Ordering stays per-instance".** A reload now upgrades all instances in parallel, at most 50 migrations at a time, under one 5 second deadline. See the note in § 3. The decision to leave a failed instance suspended is unchanged; a caller that times out on one is now told why.
+
 > **Amended by [ADR 0153](0153-remove-class-variables.md) (2026-11-25), the migration-hook rule on class variables.** The rule that `migrateFromVN:` may not access class variables is moot: a class has no class variables, and class-side `self.x` is a compile error everywhere.
 
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** Hot-reload migration enumerates a class's actors with one process scan (`beamtalk_runtime_api:all_instances/1`, by marker) instead of `beamtalk_object_instances:all/1`, so supervised and named actors are included. A migration that fails leaves a supervised actor suspended, and a supervisor shutdown waits out its timeout.
@@ -500,6 +502,28 @@ validator enforces.
   interactive compile in the window. A dispatch-time guard (an actor whose
   `'__shape_version__'` is behind its module's refuses or lazily migrates)
   is the recorded workspace-side refinement if the window bites.
+
+  > **Amended 2026-12-22 (BT-6766): the instances are upgraded in parallel.**
+  > Each instance has a worker process that suspends it, waits for one of 50
+  > places, runs `code_change` and resumes it. The reload waits at most 5
+  > seconds for all of them together. An instance that is still busy then is
+  > reported (`instances_busy`) and upgraded once it is free.
+  >
+  > *Why.* The waits of one-at-a-time added up: every busy instance held the
+  > reload up for 5 seconds. An instance that became free before its turn also ran
+  > new code on its old state until the reload reached it.
+  >
+  > *The wedge described above does not occur.* An instance blocked in a call to
+  > a suspended sibling can't answer its own suspend, but the sibling does not
+  > wait for it: the sibling migrates, resumes and answers the call.
+  >
+  > *What it costs.* The migration methods of one reload overlap, and the
+  > other instances are suspended meanwhile. A hook that waits for an answer
+  > from another instance worked before, because that one was running. Now two
+  > hooks that wait for each other both time out and both instances stay
+  > suspended. A one-way wait can fail too, when more than 50 instances are
+  > upgraded and the one asked gets no place in time. The error says that a
+  > hook must not wait for another instance of the same reload.
 - **Subclass instances are migrated on a superclass reload.**
   `hot_reload_class/2` is driven from the reloaded module's own class
   list, and the instance lookup (`beamtalk_object_instances:all/1` when this was written, a scan keyed by exact class name now) matches the exact class name,
@@ -865,7 +889,8 @@ See Steelman Analysis.
   callers time out until the author fixes the hook and reloads, or kills
   the instance. That is a visible stall where today's code silently
   continues on a wrong-shaped map. It is the intended trade, and the
-  finding says what to do.
+  finding says what to do. Since 2026-12-22 the caller's `timeout` error also
+  names the hook and what it raised (`beamtalk_migration_status`).
 - The load→suspend window (Current state ¶3) **remains** in the workspace;
   closing it is deferred to BT-3528's `release_handler` ordering because
   suspend-all-first deadlocks under sync-by-default messaging.

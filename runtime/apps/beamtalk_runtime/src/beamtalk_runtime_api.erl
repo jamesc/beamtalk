@@ -128,7 +128,8 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 -export([
     trigger_code_changes/1,
     failures_left_suspended/1,
-    failures_still_busy/1
+    failures_still_busy/1,
+    migration_failure_text/1
 ]).
 
 %%% ===================================================================
@@ -474,6 +475,10 @@ failures_left_suspended(Failures) ->
 -spec failures_still_busy([{pid(), term()}]) -> [{pid(), term()}].
 failures_still_busy(Failures) ->
     beamtalk_hot_reload:failures_still_busy(Failures).
+
+-spec migration_failure_text(term()) -> binary().
+migration_failure_text(Reason) ->
+    beamtalk_migration_status:failure_text(Reason).
 
 %%% ====================================================================
 %%% Future Delegators
