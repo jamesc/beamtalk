@@ -4,7 +4,7 @@
 //! `diagnostics` (syntax/semantic check only) and `version` request
 //! handlers.
 
-use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_string};
+use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_string, term_to_string_list};
 use eetf::{Map, Term};
 
 use crate::decode::{
@@ -31,6 +31,10 @@ use beamtalk_core::semantic_analysis::PackageContext;
 ///     semantic analysis here would emit false positives. Those checks run on
 ///     Compile (`compile_method`, which has class context); live squiggles
 ///     cover syntax.
+///
+/// The optional `known_vars` field (BT-6877) lists names the script may read
+/// as already bound, as for `compile_expression`. Method bodies, and
+/// `"method"` mode, do not see them.
 ///
 /// The optional `class_hierarchy` field (ADR 0105 Phase 1) carries
 /// pre-loaded class metadata — the same channel `compile_expression` /
@@ -82,6 +86,12 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
         // it as an unknown nominal class instead of picking up the
         // redefinition, defeating the whole point of re-checking it.
         let session_aliases = extract_known_type_aliases(request);
+        // BT-6877: the names a REPL session has bound, as `compile_expression`
+        // gets them, so reading one is not reported as undefined.
+        let known_vars = map_get(request, "known_vars")
+            .and_then(term_to_string_list)
+            .unwrap_or_default();
+        let known_var_refs: Vec<&str> = known_vars.iter().map(String::as_str).collect();
         // Keystroke path: no `project_batch`, so each request re-verifies
         // the memoized scope (re-reads the manifest, walks and stats the
         // project's inputs); the alias re-parse and registry load re-run
@@ -99,7 +109,7 @@ pub(crate) fn handle_diagnostics(request: &Map) -> Term {
             beamtalk_language_service::queries::diagnostic_provider::compute_diagnostics_and_analysis(
                 &module,
                 parse_diagnostics,
-                &[],
+                &known_var_refs,
                 &package,
                 scope.diagnostics_table(),
                 scope.analysis_project(),

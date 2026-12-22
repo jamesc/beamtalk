@@ -313,7 +313,7 @@ diagnostics_non_binary_mode_passed_through_unchanged_test() ->
 
 diagnostics_for_success_returns_diagnostics_list_test() ->
     ok = beamtalk_test_boot:compiler(),
-    Result = beamtalk_repl_ops_dev:diagnostics_for(<<"1 + 1">>, <<"expression">>, <<>>),
+    Result = beamtalk_repl_ops_dev:diagnostics_for(<<"1 + 1">>, <<"expression">>, #{}),
     %% Leave the app the way this test found it (mirrors
     %% beamtalk_repl_eval_tests.erl's eval_teardown/1 discipline) — later
     %% no-compiler-running tests in the shared EUnit node depend on it.
@@ -2224,6 +2224,104 @@ session_show_codegen_code_error(Pid) ->
     ),
     Decoded = json:decode(Result),
     ?assert(maps:is_key(<<"error">>, Decoded)).
+
+%%====================================================================
+%% diagnostics in a live session (BT-6877): the buffer is checked with the
+%% session's and the workspace's names, as an eval compiles it
+%%====================================================================
+
+session_diagnostics_test_() ->
+    {setup, fun setup_diagnostics_session/0, fun teardown_diagnostics_session/1, fun(Session) ->
+        {inorder, [
+            {"a session binding is not flagged", fun() ->
+                diagnostics_session_binding(Session)
+            end},
+            {"a name bound after the text was typed stops being flagged", fun() ->
+                diagnostics_name_bound_later(Session)
+            end},
+            {"a workspace binding is not flagged", fun() ->
+                diagnostics_workspace_binding(Session)
+            end},
+            {"a session type alias is resolved", fun() ->
+                diagnostics_session_alias(Session)
+            end},
+            {"a side connection names the session it edits for", fun() ->
+                diagnostics_side_connection(Session)
+            end},
+            {"a file buffer does not see session names", fun() ->
+                diagnostics_file_buffer(Session)
+            end}
+        ]}
+    end}.
+
+setup_diagnostics_session() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_test_boot:compiler(),
+    SessionId = <<"ops-dev-diagnostics-session">>,
+    {ok, Pid} = beamtalk_repl_shell:start_link(SessionId),
+    {Pid, SessionId}.
+
+teardown_diagnostics_session({Pid, _}) ->
+    beamtalk_repl_shell:stop(Pid).
+
+diagnostics_messages(Code, Params, Msg, Pid) ->
+    {diagnostics, Diagnostics} = beamtalk_repl_ops_dev:handle_term(
+        <<"diagnostics">>, Params#{<<"code">> => Code}, Msg, Pid
+    ),
+    [Message || #{message := Message} <- Diagnostics].
+
+diagnostics_messages(Code, Pid) ->
+    Msg = beamtalk_test_repl:make_msg(<<"diagnostics">>, <<"dgs">>, undefined),
+    diagnostics_messages(Code, #{}, Msg, Pid).
+
+diagnostics_session_binding({Pid, _}) ->
+    ?assertMatch({ok, _, _, _}, beamtalk_repl_shell:eval(Pid, "greeting := \"Hello\"")),
+    ?assertEqual([], diagnostics_messages(<<"greeting size">>, Pid)),
+    ?assertEqual(
+        [<<"Undefined variable: nosuchname">>],
+        diagnostics_messages(<<"greeting size. nosuchname size">>, Pid)
+    ).
+
+diagnostics_name_bound_later({Pid, _}) ->
+    ?assertEqual(
+        [<<"Undefined variable: later">>], diagnostics_messages(<<"later size">>, Pid)
+    ),
+    ?assertMatch({ok, _, _, _}, beamtalk_repl_shell:eval(Pid, "later := \"x\"")),
+    ?assertEqual([], diagnostics_messages(<<"later size">>, Pid)).
+
+diagnostics_workspace_binding({Pid, _}) ->
+    meck:new(beamtalk_workspace_interface_primitives, [passthrough]),
+    try
+        meck:expect(beamtalk_workspace_interface_primitives, get_session_bindings, fun() ->
+            #{'sharedThing' => 1}
+        end),
+        ?assertEqual([], diagnostics_messages(<<"sharedThing + 1">>, Pid))
+    after
+        meck:unload(beamtalk_workspace_interface_primitives)
+    end.
+
+diagnostics_session_alias({Pid, _}) ->
+    ?assertMatch({ok, _, _, _}, beamtalk_repl_shell:eval(Pid, "type DiagNum = Integer")),
+    ?assertEqual([], diagnostics_messages(<<"y :: DiagNum := 1\ny + 1">>, Pid)).
+
+diagnostics_side_connection({Pid, SessionId}) ->
+    ok = beamtalk_session_table:new(),
+    true = beamtalk_session_table:insert(SessionId, Pid),
+    try
+        Msg = beamtalk_test_repl:make_msg(<<"diagnostics">>, <<"dgs-side">>, SessionId),
+        ?assertEqual([], diagnostics_messages(<<"greeting size">>, #{}, Msg, self()))
+    after
+        beamtalk_session_table:delete(SessionId)
+    end.
+
+diagnostics_file_buffer({Pid, _}) ->
+    Msg = beamtalk_test_repl:make_msg(<<"diagnostics">>, <<"dgs-file">>, undefined),
+    ?assertEqual(
+        [<<"Undefined variable: greeting">>],
+        diagnostics_messages(
+            <<"greeting size">>, #{<<"source_path">> => <<"nosuchdir/a.bt">>}, Msg, Pid
+        )
+    ).
 
 %%====================================================================
 %% Additional coverage: cheap pure helpers + remaining handle branches
