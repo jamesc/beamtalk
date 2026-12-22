@@ -37,6 +37,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     edit_module_classes/3,
     edit_discovered_module_classes/3,
     run_edit/3,
+    run_edit_of/3,
     class_busy_error/1,
     normalize_class_source_key/1,
     patch_module_target/1,
@@ -305,7 +306,21 @@ started) is answered `OnBusy(Error)`, in the entry point's own result shape. Wha
 """.
 -spec run_edit([binary() | atom()], fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
 run_edit(Keys, Body, OnBusy) ->
-    case beamtalk_workspace_edit_executor:run(#{keys => Keys}, Body) of
+    run_edit_as(#{keys => Keys}, Body, OnBusy).
+
+-doc """
+`run_edit/3` for an edit whose classes are known only once it runs: `Subject`
+(a class name or a file path) names it if its job dies.
+""".
+-spec run_edit_of(binary(), fun(() -> T), fun((#beamtalk_error{}) -> T)) -> T.
+run_edit_of(Subject, Body, OnBusy) ->
+    run_edit_as(#{keys => [], subject => Subject}, Body, OnBusy).
+
+-spec run_edit_as(
+    beamtalk_workspace_edit_executor:edit(), fun(() -> T), fun((#beamtalk_error{}) -> T)
+) -> T.
+run_edit_as(Edit, Body, OnBusy) ->
+    case beamtalk_workspace_edit_executor:run(Edit, Body) of
         {ok, Result} -> Result;
         {error, Busy} -> OnBusy(Busy)
     end.

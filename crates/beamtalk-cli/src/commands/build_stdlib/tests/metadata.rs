@@ -656,7 +656,8 @@ fn test_extract_class_metadata_value_class_generates_all_auto_methods() {
         .find(|m| m.selector == "value:")
         .expect("auto keyword constructor should be generated");
     assert_eq!(ctor.arity, 1);
-    assert_eq!(ctor.return_type, Some(DeclaredType::simple("Wrapper")));
+    // BT-6750: a subclass inherits it and gets an instance of itself.
+    assert_eq!(ctor.return_type, Some(DeclaredType::SelfType));
 }
 
 #[test]

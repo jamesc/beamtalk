@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6750: declares the field, so it owns the keyword constructor `a:` its
+// subclasses inherit. See inherited_keyword_constructor_test.bt.
+Value subclass: Bt6750Base
+  field: a = 0
+
+  class build: n -> Self => self a: n
+
+  who -> String => "base"
