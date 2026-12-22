@@ -99,7 +99,7 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% ===================================================================
 -export([
     field_names/1,
-    redact_actor_state/1
+    redact_process_state/2
 ]).
 
 %%% ===================================================================
@@ -410,10 +410,10 @@ message_send(Receiver, Selector, Args, Timeout) ->
 field_names(Tagged) ->
     beamtalk_reflection:field_names(Tagged).
 
--doc "An actor's state with its `class secretState` slots redacted, for a view (BT-6762).".
--spec redact_actor_state(term()) -> term().
-redact_actor_state(State) ->
-    beamtalk_actor_redaction:redact_actor_state(State).
+-doc "A process's state with its declared secret slots redacted, for a view (BT-6762, BT-6798).".
+-spec redact_process_state(pid(), term()) -> term().
+redact_process_state(Pid, State) ->
+    beamtalk_actor_redaction:redact_process_state(Pid, State).
 
 %%% ====================================================================
 %%% Tagged Map Delegators

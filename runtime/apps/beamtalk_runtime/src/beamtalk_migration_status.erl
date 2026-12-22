@@ -30,7 +30,8 @@ old failure.
 -export([
     track/2,
     timeout_error/2,
-    failure_text/1
+    failure_text/1,
+    log_reason/2
 ]).
 
 %% Called on the target's node.
@@ -156,6 +157,41 @@ failure_text(#beamtalk_error{message = Message}) ->
 failure_text(_Reason) ->
     <<"migration failed (the reason is in the log)">>.
 
+-doc """
+`Reason`, why the state change of an actor of `Module` failed, for a log. It can
+quote field values, so for a class with secret slots only the class, the migration
+method and the kind of error are kept (BT-6798). Never raises.
+""".
+-spec log_reason(module(), term()) -> term().
+log_reason(Module, Reason) ->
+    case beamtalk_actor_redaction:declares_secrets(Module) of
+        true -> without_values(Reason);
+        false -> Reason
+    end.
+
+-spec without_values(term()) -> map().
+without_values({error, Reason}) ->
+    without_values(Reason);
+without_values(#beamtalk_error{class = Class, selector = Selector, details = Details} = Error) ->
+    Raised =
+        case Details of
+            #{reason := {_Kind, Reason}} -> Reason;
+            _ -> Error
+        end,
+    #{class => Class, selector => Selector, error => error_kind(Raised)};
+without_values(Reason) ->
+    #{error => error_kind(Reason)}.
+
+%% Only an atom that names the error, never a part of what it carries.
+-spec error_kind(term()) -> atom().
+error_kind(#{error := #beamtalk_error{kind = Kind}}) -> Kind;
+error_kind(#beamtalk_error{kind = Kind}) -> Kind;
+error_kind({'EXIT', Reason}) -> error_kind(Reason);
+error_kind({Kind, _}) when is_atom(Kind) -> Kind;
+error_kind({{Kind, _}, Stack}) when is_atom(Kind), is_list(Stack) -> Kind;
+error_kind(Kind) when Kind =:= badarg; Kind =:= badarith; Kind =:= function_clause -> Kind;
+error_kind(_Reason) -> unknown.
+
 -doc "The status of the local actor `Pid`, or of the one registered as `Name`.".
 -spec read(pid() | atom()) -> status().
 read(Name) when is_atom(Name) ->
@@ -221,14 +257,8 @@ is_suspended(Pid) ->
 -spec may_show_text(atom()) -> boolean().
 may_show_text(Class) ->
     case beamtalk_class_metadata:lookup_module(Class) of
-        {ok, Module} ->
-            try
-                beamtalk_actor_redaction:secret_slots(Module) =:= []
-            catch
-                _:_ -> false
-            end;
-        not_found ->
-            false
+        {ok, Module} -> not beamtalk_actor_redaction:declares_secrets(Module);
+        not_found -> false
     end.
 
 -spec shorten(term()) -> binary().

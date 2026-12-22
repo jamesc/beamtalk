@@ -249,7 +249,9 @@ sealed typed Object subclass: SystemNavigation
   class subclassesOf: aClass :: Behaviour in: aPackageName :: Symbol | String -> List(Behaviour) =>
     self requireClassName: aClass selector: "subclassesOf:in:"
     pkgName := self requirePackage: aPackageName
-    aClass allSubclasses select: [:c | (Package packageNameFor: c name) == pkgName]
+    self
+      liveClassesIn: aClass allSubclasses
+      select: [:c | (Package packageNameFor: c name) == pkgName]
 
   /// Normalise `aPackageName` (Symbol or String) to a package-name String,
   /// raising the dedicated `#package_not_found` error (via `Package named:`) if
@@ -797,7 +799,8 @@ sealed typed Object subclass: SystemNavigation
       self error: "SystemNavigation " ++ selector ++ " " ++ aSym asString
         ++ " is not a field declared on " ++ aClass name asString
     ]
-    scopes
+    self
+      liveClassesIn: scopes
       inject: List new
       into: [:acc :cls | self collectFieldAccessesFor: aSym in: cls readers: wantReaders into: acc]
 
