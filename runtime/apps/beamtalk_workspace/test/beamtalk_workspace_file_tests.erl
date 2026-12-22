@@ -95,6 +95,8 @@ path_inside_broken_link_test_() ->
         Link("chain", filename:join(Root, "out é")),
         Link("in", filename:join(Root, "src/new.bt")),
         Link("in_dir", filename:join(Root, "new_dir")),
+        ok = make_relative_link("../outside/gone", filename:join(Root, "relative_out")),
+        ok = make_relative_link("new_dir", filename:join(Root, "relative_in")),
         Inside = fun(Name) ->
             beamtalk_workspace_file:path_inside(Root, filename:join(Root, Name))
         end,
@@ -109,6 +111,8 @@ path_inside_broken_link_test_() ->
                     {"chain", false},
                     {"in", true},
                     {"in_dir/a.bt", true},
+                    {"relative_out/a.bt", false},
+                    {"relative_in/a.bt", true},
                     {"src/not_there_yet.bt", true}
                 ] ++ junction_cases(Root, Outside)
         ] ++
@@ -126,12 +130,7 @@ junction_cases(Root, Outside) ->
         {win32, _} ->
             [
                 begin
-                    Quoted = [
-                        ["\"", filename:nativename(P), "\" "]
-                     || P <- [filename:join(Root, Name), Target]
-                    ],
-                    _ = os:cmd(lists:flatten(["mklink /J " | Quoted])),
-                    {ok, _} = file:read_link_info(filename:join(Root, Name)),
+                    ok = mklink("/J", filename:join(Root, Name), Target),
                     {Name ++ "/a.bt", Expected}
                 end
              || {Name, Target, Expected} <- [
@@ -263,9 +262,29 @@ make_link_fixture() ->
     ok = filelib:ensure_path(filename:join(Root, "src")),
     ok = filelib:ensure_path(filename:join(Dir, "outside")),
     ok = file:make_symlink(filename:join(Dir, "outside"), filename:join(Root, "link")),
-    ok = file:make_symlink("src", filename:join(Root, "inner")),
+    ok = make_relative_link("src", filename:join(Root, "inner")),
     ok = file:make_symlink(Root, filename:join(Dir, "rootlink")),
     Dir.
+
+%% A link to a directory that stores `Target` as given. On Windows
+%% `file:make_symlink/2` stores a relative target as a path from the current
+%% directory, which leads out of the fixture; `mklink` does not.
+make_relative_link(Target, Path) ->
+    case os:type() of
+        {win32, _} -> mklink("/D", Path, Target);
+        _ -> file:make_symlink(Target, Path)
+    end.
+
+mklink(Kind, Path, Target) ->
+    Output = os:cmd(
+        lists:flatten([
+            "mklink ", Kind, [[" \"", filename:nativename(P), "\""] || P <- [Path, Target]]
+        ])
+    ),
+    case file:read_link_info(Path) of
+        {ok, _} -> ok;
+        {error, Reason} -> {error, {Reason, Output}}
+    end.
 
 relative_parts_test_() ->
     [
