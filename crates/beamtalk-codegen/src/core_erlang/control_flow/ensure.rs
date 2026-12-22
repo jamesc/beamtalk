@@ -19,7 +19,7 @@ use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
 use beamtalk_cerl_doc::leaf;
-use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::ast::{Block, Expression, MessageSelector};
 
 impl CoreErlangGenerator {
     /// Generates `ensure:` — wraps block in try, always runs cleanup block.
@@ -29,6 +29,7 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_ensure(
         &mut self,
         receiver: &Expression,
+        selector: &MessageSelector,
         cleanup: &Expression,
     ) -> Result<Lowered> {
         Self::validate_ensure_cleanup(cleanup)?;
@@ -144,6 +145,16 @@ impl CoreErlangGenerator {
                 "ensure:",
                 Self::receiver_name_for_check(receiver, &block_var),
                 &[(0, &cleanup_var)],
+                protected,
+            )
+        } else {
+            protected
+        };
+        let protected = if selector.needs_block_guard() {
+            self.block_or_ordinary_send_doc(
+                (receiver, &block_var),
+                selector,
+                vec![leaf::var(cleanup_var.clone())],
                 protected,
             )
         } else {

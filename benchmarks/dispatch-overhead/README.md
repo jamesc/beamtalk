@@ -32,7 +32,7 @@ picks the compiler (its sysroot supplies the runtime and stdlib), as in
 | x1 | class-side self-send | `self double:` inside a class method of an open class (ADR 0166 Decision 4) |
 | f1-f6 | FFI | typed arguments (proved, direct call), untyped arguments (the `direct_call/4` proxy path) |
 | k1-k5 | keyword primitives | untyped `String at:`/`startsWith:`/`padLeft:`/`take:` and `Binary at:`: dispatch/3 into the argument-guarded callee (ADR 0160, BT-6210) |
-| e1-e2 | exceptions | `on:do:` and `ensure:` with no raise |
+| e1-e4 | exceptions | `on:do:` and `ensure:` with no raise: a block literal (e1-e2), an untyped receiver holding a block (e3-e4) |
 | r1-r5 | `^` in blocks | inlined `ifTrue:`, `do:` taken, `to:do:` taken, `do:` never taken, `^` in both branches of a tail `ifTrue:ifFalse:` (untyped receiver) |
 
 ## Methods

@@ -1288,7 +1288,7 @@ mod tests {
             .map(|i| KeywordPart {
                 keyword: format!("k{i}:").into(),
                 span,
-                receiver_not_block: false,
+                block_receiver: crate::ast::BlockReceiver::default(),
             })
             .collect();
         let parameters = (0..300)

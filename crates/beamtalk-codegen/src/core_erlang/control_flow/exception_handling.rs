@@ -58,6 +58,7 @@ use super::analysis::ThreadedFamilies;
 use super::conditionals::ArmFrame;
 use super::family_slots;
 use crate::core_erlang::carrier::{Lowered, ThreadedCarrier};
+use crate::core_erlang::intrinsics::zero_arg_block_case;
 use beamtalk_cerl_doc::Document;
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -569,6 +570,7 @@ impl CoreErlangGenerator {
     pub(in crate::core_erlang) fn generate_on_do(
         &mut self,
         receiver: &Expression,
+        selector: &MessageSelector,
         ex_class: &Expression,
         handler: &Expression,
     ) -> Result<Lowered> {
@@ -639,12 +641,53 @@ impl CoreErlangGenerator {
         } else {
             catch_boundary
         };
+        let catch_boundary = if selector.needs_block_guard() {
+            // The intrinsic's filter may be only the class's name; the
+            // ordinary message takes the value the user wrote.
+            let ex_class_value = if self.class_name_only_reference(ex_class).is_some() {
+                self.expression_doc(ex_class)?
+            } else {
+                leaf::var(ex_class_term.clone())
+            };
+            self.block_or_ordinary_send_doc(
+                (receiver, &block_var),
+                selector,
+                vec![ex_class_value, leaf::var(handler_var.clone())],
+                catch_boundary,
+            )
+        } else {
+            catch_boundary
+        };
         Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var.clone()), receiver_code),
             form::let_prefix(leaf::var(ex_class_term.clone()), ex_class_code),
             form::let_prefix(leaf::var(handler_var.clone()), handler_code),
             catch_boundary
         ]))
+    }
+
+    /// BT-6664: the lowering of a Block-intrinsic send whose receiver may or
+    /// may not be a `Block` ([`MessageSelector::needs_block_guard`]):
+    /// `intrinsic` when the value bound to `receiver.1` is a block of no
+    /// arguments, else the ordinary message with the bound `args`. Every
+    /// operand is bound ahead of the guard, so each is evaluated once whichever
+    /// arm runs.
+    pub(super) fn block_or_ordinary_send_doc(
+        &mut self,
+        receiver: (&Expression, &str),
+        selector: &MessageSelector,
+        args: Vec<Document<'static>>,
+        intrinsic: Document<'static>,
+    ) -> Document<'static> {
+        let (receiver, receiver_var) = receiver;
+        self.report_block_value_fallback(receiver, selector);
+        let send = self.dynamic_send_doc(
+            receiver,
+            leaf::var(receiver_var.to_string()),
+            &selector.name(),
+            args,
+        );
+        zero_arg_block_case(receiver_var, intrinsic, send)
     }
 
     /// The `on:do:` class filter. A literal class is passed by name
