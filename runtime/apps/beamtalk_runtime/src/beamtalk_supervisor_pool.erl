@@ -19,6 +19,7 @@ recorded child MFAs call keep their module and name there.
 -include("beamtalk_supervisor_internal.hrl").
 -export([
     stale_handle_error/2,
+    stale_handle_error/3,
     with_pool_child/3,
     with_pool_child_class/3
 ]).
@@ -169,19 +170,27 @@ child_class_from_children(SupClass, SupPid) ->
     end.
 
 -doc """
-Build the `{error, #beamtalk_error{kind = stale_handle}}` return for
-`with_live_supervisor/3`. Logs a warning and constructs the Beamtalk
-error with class and selector context.
+`stale_handle_error/3` for a supervisor that was already gone (`noproc`).
 """.
 -spec stale_handle_error(atom(), atom()) -> {error, #beamtalk_error{}}.
 stale_handle_error(ClassName, Selector) ->
+    stale_handle_error(ClassName, Selector, noproc).
+
+-doc """
+Build the `{error, #beamtalk_error{kind = stale_handle}}` return for
+`with_live_supervisor/3`: `Reason` is `noproc` for a supervisor that was
+already gone, else the reason it exited with while the call was under way.
+It goes into the logged warning and the error's `details`.
+""".
+-spec stale_handle_error(atom(), atom(), term()) -> {error, #beamtalk_error{}}.
+stale_handle_error(ClassName, Selector, Reason) ->
     ?LOG_WARNING("Supervisor stale handle", #{
         supervisor => ClassName,
         selector => Selector,
+        reason => Reason,
         domain => [beamtalk, runtime]
     }),
     Error0 = beamtalk_error:stale_handle(
         ClassName, Selector, <<"supervisor is not running; the handle is stale">>
     ),
-    Error1 = beamtalk_error:with_message_fmt(Error0, "Supervisor ~ts is not running", [ClassName]),
-    {error, beamtalk_error:with_details(Error1, #{reason => noproc})}.
+    {error, beamtalk_error:with_details(Error0, #{reason => Reason})}.

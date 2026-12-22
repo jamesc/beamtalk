@@ -180,7 +180,7 @@ stop_timeout_error(ClassName, Ms) ->
 
 -doc """
 The `{error, #beamtalk_error{}}` for a supervisor the handle `Self` could not
-reach: `stale_handle` (`stale_handle_error/2`) for `dead`, and for
+reach: `stale_handle` (`stale_handle_error/3`) for `dead`, and for
 `{exited, Why}` (it exited while the call was under way, BT-6778); for
 `{unreachable, Why}`, `node_down` (the kind a remote actor send reports for
 the same condition, ADR 0126 §7.1) with `details => #{node => Node, reason =>
@@ -189,14 +189,16 @@ Why}`.
 -spec supervisor_unavailable_error(tuple(), atom(), beamtalk_supervisor:supervisor_unavailable()) ->
     {error, #beamtalk_error{}}.
 supervisor_unavailable_error(Self, Selector, dead) ->
-    beamtalk_supervisor_pool:stale_handle_error(element(2, Self), Selector);
-supervisor_unavailable_error(Self, Selector, {exited, Why}) ->
     ClassName = element(2, Self),
     {error, Stale} = beamtalk_supervisor_pool:stale_handle_error(ClassName, Selector),
-    Error = beamtalk_error:with_message_fmt(
-        Stale, "Supervisor ~ts exited during the call: ~tp", [ClassName, Why]
-    ),
-    {error, beamtalk_error:with_details(Error, #{reason => Why})};
+    {error, beamtalk_error:with_message_fmt(Stale, "Supervisor ~ts is not running", [ClassName])};
+supervisor_unavailable_error(Self, Selector, {exited, Why}) ->
+    ClassName = element(2, Self),
+    {error, Stale} = beamtalk_supervisor_pool:stale_handle_error(ClassName, Selector, Why),
+    {error,
+        beamtalk_error:with_message_fmt(
+            Stale, "Supervisor ~ts exited during the call: ~tp", [ClassName, Why]
+        )};
 supervisor_unavailable_error(Self, Selector, {unreachable, Why}) ->
     ClassName = element(2, Self),
     Node = node(element(4, Self)),
