@@ -245,6 +245,75 @@ activate_module_register_class_crash_test() ->
         ?assertMatch({error, {error, register_class_boom}}, Result)
     end).
 
+%% BT-6701: loading a compiled class runs its `-on_load`, which registers the class, so
+%% activation must not register it a second time (a whole reload of a class just loaded).
+%% A module that was loaded before is still registered: that is how a class whose
+%% registration was dropped, and a module with no `-on_load`, get theirs.
+activate_module_registers_a_loaded_class_once_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    TmpDir = create_temp_dir(),
+    Counter = counters:new(1, []),
+    ok = application:set_env(beamtalk_runtime, bt_once_counter, Counter),
+    Mod = beamtalk_test_module:write_beam(TmpDir, once_source("-on_load(register_class/0).")),
+    true = code:add_patha(TmpDir),
+    try
+        ?assertEqual(ok, beamtalk_module_activation:activate_module(Mod)),
+        ?assertEqual(1, counters:get(Counter, 1)),
+        ?assertEqual({ok, Mod}, beamtalk_class_metadata:lookup_module('BtOnceActivated')),
+        ?assertEqual(ok, beamtalk_module_activation:activate_module(Mod)),
+        ?assertEqual(2, counters:get(Counter, 1))
+    after
+        cleanup_once(Mod, TmpDir)
+    end.
+
+%% Loading this module registers nothing, so activation has to.
+activate_module_registers_a_class_without_on_load_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    TmpDir = create_temp_dir(),
+    Counter = counters:new(1, []),
+    ok = application:set_env(beamtalk_runtime, bt_once_counter, Counter),
+    Mod = beamtalk_test_module:write_beam(TmpDir, once_source("")),
+    true = code:add_patha(TmpDir),
+    try
+        ?assertEqual(ok, beamtalk_module_activation:activate_module(Mod)),
+        ?assertEqual(1, counters:get(Counter, 1)),
+        ?assertEqual({ok, Mod}, beamtalk_class_metadata:lookup_module('BtOnceActivated'))
+    after
+        cleanup_once(Mod, TmpDir)
+    end.
+
+%% A class module shaped like a compiled one; `register_class/0` counts its calls.
+once_source(OnLoad) ->
+    [
+        "-module('bt@once@activated').\n",
+        "-beamtalk_class([{'BtOnceActivated', 'Object'}]).\n",
+        "-export([register_class/0]).\n",
+        OnLoad,
+        "\n",
+        "register_class() ->\n",
+        "    {ok, C} = application:get_env(beamtalk_runtime, bt_once_counter),\n",
+        "    counters:add(C, 1, 1),\n",
+        "    {ok, _} = beamtalk_class_builder:register(#{\n",
+        "        className => 'BtOnceActivated',\n",
+        "        superclassRef => 'Object',\n",
+        "        moduleName => 'bt@once@activated'\n",
+        "    }),\n",
+        "    ok.\n"
+    ].
+
+cleanup_once(Mod, TmpDir) ->
+    case beamtalk_class_metadata:lookup_owner('BtOnceActivated') of
+        {ok, Owner} ->
+            ok = beamtalk_test_class:stop('BtOnceActivated'),
+            _ = beamtalk_class_metadata:delete_if_owner('BtOnceActivated', Owner);
+        not_found ->
+            ok
+    end,
+    purge_mod(Mod),
+    _ = code:del_path(TmpDir),
+    ok = application:unset_env(beamtalk_runtime, bt_once_counter),
+    remove_temp_dir(TmpDir).
+
 %%% ============================================================================
 %%% topo_sort/1 — circular dependency handling
 %%% ============================================================================
