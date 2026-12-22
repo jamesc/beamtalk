@@ -1,0 +1,278 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6689: `(a to: b) do: [...]` and `(a to: b by: s) do: [...]` with a block
+// that writes compile to the counted loop `a to: b do: [...]` compiles to,
+// without building the Interval. Nothing about the expression may change: each
+// case is checked against the expected elements or against the same `do:` over
+// an Interval held in a variable, which still goes through `Interval`.
+
+TestCase subclass: Bt6689IntervalLiteralDoTest
+  field: total = 1
+
+  // The counted loop. The parameters are untyped, so any object reaches `to:`.
+  loop: a to: b =>
+    seen := #()
+    (a to: b) do: [:i | seen := seen add: i]
+    seen
+
+  loop: a to: b by: s =>
+    seen := #()
+    (a to: b by: s) do: [:i | seen := seen add: i]
+    seen
+
+  // The same through an Interval in a variable.
+  held: a to: b =>
+    seen := #()
+    interval := a to: b
+    interval do: [:i | seen := seen add: i]
+    seen
+
+  held: a to: b by: s =>
+    seen := #()
+    interval := a to: b by: s
+    interval do: [:i | seen := seen add: i]
+    seen
+
+  errorOf: block =>
+    [block value] on: Error do: [:e | #(e class name, e selector, e message)]
+
+  testUnitStep => self assert: (self loop: 1 to: 5) equals: #(1, 2, 3, 4, 5)
+
+  testOneElement => self assert: (self loop: 5 to: 5) equals: #(5)
+
+  testEmpty => self assert: (self loop: 1 to: 0) equals: #()
+
+  testNegativeBounds =>
+    self assert: (self loop: -2 to: 1) equals: #(-2, -1, 0, 1)
+
+  testEveryStepAgreesWithTheInterval =>
+    #(-3, -2, -1, 1, 2, 3) do: [:s |
+      #(-4, 0, 1, 7) do: [:a |
+        #(-4, 0, 1, 7)
+          do: [:b | self assert: (self loop: a to: b by: s) equals: (self held: a to: b by: s)]
+      ]
+    ]
+
+  testLiteralSteps =>
+    seen := #()
+    (1 to: 10 by: 4) do: [:i | seen := seen add: i]
+    (10 to: 1 by: -4) do: [:i | seen := seen add: i]
+    (1 to: 10 by: -4) do: [:i | seen := seen add: i]
+    (10 to: 1 by: 4) do: [:i | seen := seen add: i]
+    self assert: seen equals: #(1, 5, 9, 10, 6, 2)
+
+  testBigIntegers =>
+    big := 100000000000000000000
+    self assert: (self loop: big to: big + 2) equals: #(big, big + 1, big + 2)
+
+  testAnswersNil =>
+    sum := 0
+    answer := (1 to: 3) do: [:i | sum := sum + i]
+    self assert: answer equals: nil
+    answer := (1 to: 0) do: [:i | sum := sum + i]
+    self assert: answer equals: nil
+    self assert: sum equals: 6
+
+  testNonLiteralBlock =>
+    q := AtomicCounter new: #bt6689block
+    [
+      block := [:i | q incrementBy: i]
+      self assert: ((1 to: 3) do: block) equals: nil
+      self assert: ((9 to: 5 by: -2) do: block) equals: nil
+      self assert: q value equals: 27
+    ] ensure: [q delete]
+
+  testPureBlockAnswersNil =>
+    self assert: ((1 to: 3) do: [:i | i * 2]) equals: nil
+
+  // === Bounds: once each, in source order, before the first element ===
+
+  // `counter` counts the reads: 1 is the start, 2 the end, 3 the step.
+  loopCounted: counter =>
+    seen := #()
+    (counter increment to: counter increment * 5 by: counter increment)
+      do: [:i | seen := seen add: i]
+    seen
+
+  testBoundsAreEvaluatedOnceInOrder =>
+    q := AtomicCounter new: #bt6689bounds
+    [
+      self assert: (self loopCounted: q) equals: #(1, 4, 7, 10)
+      self assert: q value equals: 3
+    ] ensure: [q delete]
+
+  // A bound that writes a local, which the later bounds and the body read.
+  testBoundThatWritesALocal =>
+    n := 0
+    sum := 0
+    start := [
+      n := n + 2
+      n
+    ] value
+    (start to: n + 2) do: [:i | sum := sum + (i * n)]
+    self assert: sum equals: 18
+
+  testBoundsAreNotReadAgain =>
+    n := 3
+    seen := #()
+    (1 to: n) do: [:i |
+      n := n + 1
+      seen := seen add: i
+    ]
+    self assert: seen equals: #(1, 2, 3)
+    self assert: n equals: 6
+
+  loopRefused: counter =>
+    seen := #()
+    (counter increment to: counter increment asFloat) do: [:i | seen := seen add: i]
+    seen
+
+  testBoundsAreEvaluatedOnceWhenTheIntervalIsRefused =>
+    q := AtomicCounter new: #bt6689refused
+    [
+      self should: [self loopRefused: q] raise: #type_error
+      self assert: q value equals: 2
+    ] ensure: [q delete]
+
+  // === Bounds that are not Integers take the ordinary sends ===
+  testErrorsAreTheIntervalsOwn =>
+    #(#(1, 2.5), #(1.5, 3), #(1, nil), #(nil, 3), #(1, "x")) do: [:pair |
+      a := pair at: 1
+      b := pair at: 2
+      self assert: (self errorOf: [self loop: a to: b]) equals: (self errorOf: [self held: a to: b])
+    ]
+    self should: [self loop: 1 to: 2.5] raise: #type_error
+    self should: [self loop: 1.5 to: 3] raise: #does_not_understand
+
+  testStepErrorsAreTheIntervalsOwn =>
+    #(0, 0.5, nil) do: [:s |
+      self
+        assert: (self errorOf: [self loop: 1 to: 3 by: s])
+        equals: (self errorOf: [self held: 1 to: 3 by: s])
+    ]
+    self should: [self loop: 1 to: 3 by: 0] raise: #user_error
+    self should: [self loop: 1 to: 3 by: 0.5] raise: #type_error
+
+  loopLiteralZeroStep =>
+    sum := 0
+    (1 to: 3 by: 0) do: [:i | sum := sum + i]
+    sum
+
+  testLiteralZeroStepRaises =>
+    self should: [self loopLiteralZeroStep] raise: #user_error
+
+  testReceiverWithItsOwnTo =>
+    value := Bt6689IntervalDoValue new: #{#total => 8}
+    self assert: (self loop: value to: 9) equals: #(8, 9)
+
+  // === `^`, exceptions and nesting ===
+  firstOver: limit =>
+    (1 to: 10) do: [:i |
+      last := i
+      last > limit ifTrue: [^last]
+    ]
+    #none
+
+  testNonLocalReturn =>
+    self assert: (self firstOver: 4) equals: 5
+    self assert: (self firstOver: 10) equals: #none
+
+  firstOverWriting: limit =>
+    count := 0
+    (1 to: 10) do: [:i |
+      count := count + 1
+      i > limit ifTrue: [^count * 100]
+    ]
+    count
+
+  testNonLocalReturnFromAWritingBlock =>
+    self assert: (self firstOverWriting: 4) equals: 500
+    self assert: (self firstOverWriting: 10) equals: 10
+
+  testErrorInTheBody =>
+    seen := #()
+    result := [
+      (1 to: 5) do: [:i |
+        seen := seen add: i
+        i =:= 3 ifTrue: [self error: "stop"]
+      ]
+    ] on: Error do: [:e | e message]
+    self assert: result equals: "stop"
+
+  testNested =>
+    pairs := #()
+    (1 to: 3) do: [:i | (i to: 1 by: -1) do: [:j | pairs := pairs add: (i * 10) + j]]
+    self assert: pairs equals: #(11, 22, 21, 33, 32, 31)
+
+  testInsideACollectionLoop =>
+    sum := 0
+    #(1, 2, 3) do: [:n | (1 to: n) do: [:i | sum := sum + i]]
+    self assert: sum equals: 10
+
+  testInAConditionalArm =>
+    sum := 0
+    sum =:= 0 ifTrue: [(1 to: 4) do: [:i | sum := sum + i]]
+    self assert: sum equals: 10
+
+  // === Actor and value state ===
+  testActorFieldWrites =>
+    a := Bt6689IntervalDoActor spawn
+    self assert: (a addFields: 4) equals: 10
+    self assert: (a addByStep: 5) equals: 19
+    self assert: (a addFieldAndLocal: 3) equals: #(20, 22, 25)
+    self assert: (a addBySelfSend: 2) equals: 28
+    self assert: a total equals: 28
+    a stop
+
+  testActorNested =>
+    a := Bt6689IntervalDoActor spawn
+    self assert: (a nested: 3) equals: 25
+    a stop
+
+  testActorBoundsWriteState =>
+    a := Bt6689IntervalDoActor spawn
+    self assert: (a boundsWriteState: 3) equals: 12
+    self assert: a calls equals: 2
+    a stop
+
+  testActorNonLocalReturnKeepsWrites =>
+    a := Bt6689IntervalDoActor spawn
+    self assert: (a returnAt: 3) equals: #found
+    self assert: a total equals: 6
+    self assert: (a returnAt: 11) equals: #missed
+    self assert: a total equals: 61
+    a stop
+
+  testActorErrorDropsWrites =>
+    a := Bt6689IntervalDoActor spawn
+    self should: [a raiseAt: 3] raise: #user_error
+    self assert: a total equals: 0
+    a stop
+
+  addToTotal: n =>
+    (1 to: n) do: [:i | self.total := self.total + i]
+    self.total
+
+  addToTotalAndCount: n =>
+    count := 0
+    (1 to: n) do: [:i |
+      self.total := self.total + i
+      count := count + 1
+    ]
+    #(self.total, count)
+
+  testValueFieldWrites =>
+    self assert: (self addToTotal: 4) equals: 11
+    self assert: (self addToTotalAndCount: 3) equals: #(7, 3)
+    (1 to: 2) do: [:i | self.total := self.total * 10]
+    self assert: self.total equals: 100
+
+  testValueObject =>
+    value := Bt6689IntervalDoValue new: #{#total => 1}
+    self assert: (value sumLocal: 3) equals: 7
+
+  testClassSide =>
+    self assert: (Bt6689IntervalDoValue sum: 100) equals: 5050
+    self assert: (Bt6689IntervalDoValue firstOver: 3 in: 9) equals: 4
+    self assert: (Bt6689IntervalDoValue firstOver: 9 in: 9) equals: nil

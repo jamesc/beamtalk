@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6689: `(a to: b) do: [...]` in a value class, on both sides.
+
+Value subclass: Bt6689IntervalDoValue
+  field: total = 0
+
+  class sum: n =>
+    sum := 0
+    (1 to: n) do: [:i | sum := sum + i]
+    sum
+
+  class firstOver: limit in: n =>
+    (1 to: n) do: [:i |
+      last := i
+      last > limit ifTrue: [^last]
+    ]
+    nil
+
+  // A value object's `to:` answers what it likes: the loop's bounds are not
+  // assumed to be Integers.
+  to: other => #(self.total, other)
+
+  sumLocal: n =>
+    sum := self.total
+    (1 to: n) do: [:i | sum := sum + i]
+    sum

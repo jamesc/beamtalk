@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Answers a call, so an aliased `gen_server:call` lands in its `sys` log (BT-6740).
+
+Actor subclass: ImproperListPrintPinger
+
+  ping => #pong

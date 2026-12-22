@@ -21,6 +21,17 @@ that dispatch functions correctly route through beamtalk_actor:sync_send/3.
 start_link(Config) ->
     gen_server:start_link(?MODULE, Config, []).
 
+%% `initFailure` makes the start fail the way a real backing `init/1` can.
+init(#{initFailure := stop}) ->
+    {stop,
+        beamtalk_error:with_hint(
+            beamtalk_error:new(type_error, 'Actor', 'spawnWith:'),
+            <<"initFailure requested">>
+        )};
+init(#{initFailure := crash}) ->
+    error(init_failure_requested);
+init(#{initFailure := ignore}) ->
+    ignore;
 init(Config) ->
     InitialValue = maps:get(initial, Config, 0),
     {ok, #{value => InitialValue}}.

@@ -691,7 +691,7 @@ compiles_to("10c") -> "send(L, 'add:', [7]) -> List primitive (++)";
 compiles_to("10d") -> "send(L, 'includes:', [50]) -> List primitive (lists:member)";
 compiles_to("10e") -> "is_list guard, iolist_to_binary([binary_to_list(S), binary_to_list(\"!\")])";
 compiles_to("11a") -> "letrec loop; + with is_number guard and coercion try";
-compiles_to("11q") -> "letrec loop over the Interval's integer bounds (BT-6595; was to: -> Interval, to_list, foldl closure)";
+compiles_to("11q") -> "as 11a, no Interval: letrec loop over the integer bounds behind one persistent_term read (Interval>>do: / Integer>>to: not replaced); a refused bound or a replaced method runs a second loop over the list of the Interval sent for (BT-6689; until then Interval, to_list, foldl closure)";
 compiles_to("11r") -> "letrec loop, sum and i threaded as loop arguments";
 compiles_to("11b") -> "erlang:'+'(A, 1)";
 compiles_to("11c") -> "is_number guard, erlang:'+'";

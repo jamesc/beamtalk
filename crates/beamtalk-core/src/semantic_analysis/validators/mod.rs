@@ -35,6 +35,7 @@
 //! - `visibility_validators` — internal-class and internal-method visibility
 //!   (ADR 0071)
 
+mod assertion_comment_validators;
 mod class_process_ffi_validators;
 mod class_validators;
 mod handleinfo_catch_all_validators;
@@ -54,6 +55,7 @@ mod unguarded_late_read_validators;
 mod visibility_validators;
 
 // Re-export all validators so callers don't need to know the submodule structure.
+pub use assertion_comment_validators::check_testcase_assertion_comments;
 pub(crate) use class_process_ffi_validators::{
     check_class_method_ffi, ffi_call_is_process_sensitive,
 };

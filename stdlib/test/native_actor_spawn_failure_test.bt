@@ -1,0 +1,61 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6743: a failing `init/1` in a `native:` actor's backing gen_server raises
+// in the caller of `spawn`/`spawnWith:` instead of killing it through the start
+// link, whether or not the caller traps exits.
+//
+// Fixture: stdlib/test/fixtures/bt4577native_counter.bt (backed by the
+// runtime's beamtalk_test_native_counter, whose `initFailure` start arg fails
+// `init/1`).
+
+TestCase subclass: NativeActorSpawnFailureTest
+
+  testStoppingInitRaisesInCaller => self assertFailedStartIsClean: #stop
+
+  testCrashingInitRaisesInCaller => self assertFailedStartIsClean: #crash
+
+  testIgnoringInitRaisesInCaller => self assertFailedStartIsClean: #ignore
+
+  testStoppingInitRaisesInTrappingCaller =>
+    self whileTrappingExits: [self assertFailedStartIsClean: #stop]
+
+  testCrashingInitRaisesInTrappingCaller =>
+    self whileTrappingExits: [self assertFailedStartIsClean: #crash]
+
+  testIgnoringInitRaisesInTrappingCaller =>
+    self whileTrappingExits: [self assertFailedStartIsClean: #ignore]
+
+  testSuccessfulStartStillLinks =>
+    c := Bt4577NativeCounter spawnWith: #{#initial => 3}
+    self assert: c getValue equals: 3
+    self assert: (self linkedPids includes: c pid)
+    (Erlang erlang) unlink: c pid
+    c stop
+
+  testSubprocessOpenWithBadEnvAnswersError =>
+    result := Subprocess open: "sh" args: #() env: #{"A" => 42} dir: "/"
+    self assert: result isError
+
+  assertFailedStartIsClean: failure =>
+    trapping := self trapsExits
+    (Erlang erlang) send: (Erlang erlang) self with: #bt6743_marker
+    before := self mailbox
+    self
+      should: [Bt4577NativeCounter spawnWith: #{#initFailure => failure}]
+      raise: #instantiation_error
+    self assert: self trapsExits equals: trapping
+    self assert: self mailbox equals: before
+
+  whileTrappingExits: aBlock =>
+    previous := (Erlang erlang) process_flag: #trap_exit with: true
+    [aBlock value] ensure: [(Erlang erlang) process_flag: #trap_exit with: previous]
+
+  trapsExits => (self processInfo: #trap_exit)
+
+  mailbox => (self processInfo: #messages)
+
+  linkedPids => (self processInfo: #links)
+
+  processInfo: item =>
+    ((Erlang erlang) process_info: (Erlang erlang) self with: item) at: 2

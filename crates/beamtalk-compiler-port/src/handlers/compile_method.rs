@@ -353,6 +353,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             stdlib_mode,
             stdlib_shadowing: false,
             extra: Vec::new(),
+            source: None,
         },
     );
     let referenced_aliases = analysis.referenced_aliases.clone();

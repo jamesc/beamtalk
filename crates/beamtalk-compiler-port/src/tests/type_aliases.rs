@@ -589,3 +589,25 @@ fn compile_class_over_earlier_turn_alias_is_flagged() {
         "expected a Point-vs-alias collision diagnostic: {response:?}"
     );
 }
+
+/// The editor/REPL `diagnostics` request warns on a `// =>` comment in a
+/// `TestCase` method, as `beamtalk build` does.
+#[test]
+fn diagnostics_warns_on_assertion_comment_in_testcase_method() {
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (
+            atom("source"),
+            binary("TestCase subclass: FooTest\n  testA =>\n    1 + 2 // => 3\n"),
+        ),
+    ]);
+
+    let response = handle_diagnostics(&request);
+    let Term::Map(ref m) = response else {
+        panic!("Expected map response");
+    };
+    let Some(Term::List(diagnostics)) = map_get(m, "diagnostics") else {
+        panic!("Expected diagnostics list: {response:?}");
+    };
+    assert_eq!(diagnostics.elements.len(), 1, "{response:?}");
+}
