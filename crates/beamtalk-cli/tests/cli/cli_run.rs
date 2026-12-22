@@ -42,6 +42,97 @@ fn run_script_mode_invokes_class_method() {
         .stderr(contains("Building..."));
 }
 
+fn log_main_project() -> tempfile::TempDir {
+    let project = cli_common::fixture_project();
+    cli_common::add_log_main_class(project.path());
+    project
+}
+
+/// BT-6934: a script node has no log file, so its log is stderr. OTP's default
+/// handler dropped every event with Beamtalk's domain, and wrote to stdout.
+#[test]
+fn run_script_mode_logs_warnings_and_errors_to_stderr_bt_6934() {
+    let project = log_main_project();
+    let run = |entry: &str| {
+        cli_common::beamtalk_run_std()
+            .current_dir(project.path())
+            .args(["LogMain", entry])
+            .output()
+            .expect("run")
+    };
+
+    cli_common::assert_log_main_output(&run("go"));
+
+    let at_info = run("goAtInfo");
+    let stderr = String::from_utf8_lossy(&at_info.stderr);
+    assert!(stderr.contains("[info] an info"), "stderr:\n{stderr}");
+    assert_eq!(String::from_utf8_lossy(&at_info.stdout).trim_end(), "done");
+}
+
+/// BT-6934: a crash report on stderr is redacted like one in the log file.
+#[test]
+fn run_script_mode_redacts_secrets_in_a_crash_report_bt_6934() {
+    let project = log_main_project();
+    let mut child = spawn_log_main(project.path(), "crash");
+    let stdin = child.stdin.take().expect("stdin");
+
+    // The program waits for a line, so the report is complete before it ends.
+    let mut seen = String::new();
+    let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    while !seen.contains("vault broke") {
+        let read = std::io::BufRead::read_line(&mut stderr, &mut seen).expect("read stderr");
+        assert!(read > 0, "no crash report on stderr:\n{seen}");
+    }
+    drop(stdin);
+    std::io::Read::read_to_string(&mut stderr, &mut seen).expect("read stderr");
+    let output = child.wait_with_output().expect("wait");
+
+    assert!(seen.contains("[redacted]"), "stderr:\n{seen}");
+    assert!(!seen.contains("hunter2"), "stderr:\n{seen}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+}
+
+/// BT-6934: `beamtalk run … 2>&1 | head -1`. The reader of stderr is gone when
+/// the program logs: it runs to its end, with its own output and exit status.
+#[test]
+fn run_script_mode_survives_a_closed_stderr_bt_6934() {
+    let project = log_main_project();
+    let mut child = spawn_log_main(project.path(), "goAfterALine");
+
+    // Hang up once the CLI has written its last status line, then let the
+    // program, which waits for a line, start to log.
+    let mut stderr = std::io::BufReader::new(child.stderr.take().expect("stderr"));
+    let mut line = String::new();
+    while !line.contains("Running LogMain>>goAfterALine") {
+        line.clear();
+        let read = std::io::BufRead::read_line(&mut stderr, &mut line).expect("read stderr");
+        assert!(read > 0, "the program did not start");
+    }
+    drop(stderr);
+    drop(child.stdin.take());
+
+    let output = child.wait_with_output().expect("wait");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["done"; 20]
+    );
+    assert_eq!(output.status.code(), Some(3));
+}
+
+fn spawn_log_main(project: &std::path::Path, entry: &str) -> std::process::Child {
+    use std::process::Stdio;
+    cli_common::beamtalk_run_std()
+        .current_dir(project)
+        .args(["LogMain", entry])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn beamtalk run")
+}
+
 /// BT-3634: in run mode the program owns the node, so `Program exit: 3` (from
 /// the entry's own call chain and from an actor) stops it gracefully with
 /// status 3, and `System halt: 4` halts it with status 4.

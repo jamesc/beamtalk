@@ -758,7 +758,8 @@ if /I "%VERB%"=="rpc" goto :rpc_entry
 call :lib_pa_args
 call :minimal_boot_args
 "%ERL%" -noshell %BOOT_ARGS% %PA_ARGS% ^
-    -config "%CONFIG_DIR%\sys" -beamtalk_workspace console false ^
+    -config "%CONFIG_DIR%\sys" -kernel standard_io_encoding unicode ^
+    -beamtalk_workspace console false ^
     -eval "beamtalk_release_launcher:eval_main()." ^
     -extra !ENTRY!
 exit /b !errorlevel!

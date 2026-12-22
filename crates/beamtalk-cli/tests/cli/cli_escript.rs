@@ -89,6 +89,19 @@ pub(crate) fn assert_prints(output: &Output, expected: &str) {
     );
 }
 
+/// BT-6934: an escript's log is stderr, as under `beamtalk run`.
+#[test]
+fn escript_logs_warnings_and_errors_to_stderr_bt_6934() {
+    let project = cli_common::fixture_project();
+    cli_common::add_log_main_class(project.path());
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["build", "--escript", "--entry", "LogMain go", "-o", "out"])
+        .assert()
+        .success();
+    cli_common::assert_log_main_output(&run_escript(project.path(), &[]));
+}
+
 /// A path dependency, the one it depends on in turn, and the `native/*.erl`
 /// of the project and of a dependency. `Greeting` inherits from a class of
 /// the transitive package, so registration must order classes across packages.

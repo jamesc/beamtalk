@@ -228,6 +228,12 @@ pub fn project_eval_limits_fragment(project_path: &std::path::Path) -> String {
 /// (`beamtalk test` over several packages, BT-3651).
 pub const AMBIGUOUS_ROOT_PACKAGE_FRAGMENT: &str = "beamtalk_package:set_ambiguous_root_package(), ";
 
+/// The Erlang fragment that makes stderr the node's log (BT-6934), for a node
+/// that runs one program in the foreground and ends with it: `beamtalk run
+/// Class method`, `beamtalk test` and an escript. It goes first, before any
+/// application starts, so a failing start is logged too.
+pub const LOG_TO_STDERR_FRAGMENT: &str = "ok = beamtalk_logging_config:log_to_stderr(), ";
+
 /// Build the Erlang fragment that starts hex dep OTP applications.
 ///
 /// ADR 0072: When a package has `[native.dependencies]`, the corresponding

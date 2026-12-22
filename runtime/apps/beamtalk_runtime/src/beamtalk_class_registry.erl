@@ -45,6 +45,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     clear_pending_load_errors_by_names/1,
     validate_class_update/3,
     is_stdlib_module/1,
+    is_bootstrap_stub_module/1,
     class_name_for_module/1,
     module_to_class_map/0,
     inherits_from/2,

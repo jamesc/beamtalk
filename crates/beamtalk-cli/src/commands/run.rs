@@ -616,7 +616,8 @@ fn build_script_eval_cmd(
     );
 
     format!(
-        "{hex_deps_start}\
+        "{log_to_stderr}\
+         {hex_deps_start}\
          {root_package_start}\
          {{ok, _}} = application:ensure_all_started(beamtalk_workspace), \
          application:set_env(beamtalk_runtime, program_name, <<\"beamtalk\">>), \
@@ -632,7 +633,8 @@ fn build_script_eval_cmd(
                  halt(1); \
              _ -> \
                  {dispatch_call} \
-         end."
+         end.",
+        log_to_stderr = repl_startup::LOG_TO_STDERR_FRAGMENT,
     )
 }
 

@@ -612,6 +612,7 @@ case "$VERB" in
         shift 2
         eval "set -- -noshell $(minimal_boot_args) $(lib_pa_args) \
             -config \"\$CONFIG_DIR/sys\" \
+            -kernel standard_io_encoding unicode \
             -beamtalk_workspace console false \
             -eval \"beamtalk_release_launcher:eval_main().\" \
             -extra \"\$CLASS\" \"\$SELECTOR\" \"\$@\""
