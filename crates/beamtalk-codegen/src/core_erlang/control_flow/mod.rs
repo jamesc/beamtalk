@@ -32,6 +32,7 @@
 //! - [`conditional_producers`] — solo-boolean / nil / `ifTrue:ifFalse:` / `match:` producers and pure boolean arms
 //! - [`conditional_arms`] — the conditional arm-statement walker and `render_branch_arm`
 //! - [`inline_control_flow`] — inline control-flow lowering and the field / local assignment binds
+//! - [`interval_do`] — `(a to: b) do:` / `(a to: b by: s) do:` as a counted loop
 //! - [`exception_handling`] — `on:do:`/`ensure:` shared arm/catch-boundary helpers and `on:do:` lowering
 //! - [`ensure`] — `ensure:` lowering (plain, mutation-threaded and relay forms)
 //! - [`exception_bodies`] — `on:do:` tier-1 try, the structural fallbacks (both `on:do:` and `ensure:`) and threaded exception-body lowering
@@ -53,6 +54,7 @@ mod exception_bodies;
 mod exception_handling;
 pub(in crate::core_erlang) mod family_slots;
 mod inline_control_flow;
+mod interval_do;
 mod list_ops;
 mod local_assign;
 pub(in crate::core_erlang) use local_assign::LocalWrite;

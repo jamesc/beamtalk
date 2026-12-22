@@ -694,12 +694,17 @@ impl CoreErlangGenerator {
         // BT-4629: a `Discard` tail reads no local back, so a `do:` fold that
         // is this construct need not repack them into its carrier's map.
         // Self-family folds also read the carrier's other slots: they keep it.
-        let discard_block = Self::discarded_fold_arm(
-            tail,
-            actor,
-            self_families == super::control_flow::analysis::ThreadedFamilies::default(),
-            expr,
-        );
+        // A `do:` that lowers as a counted loop (BT-6689) is not a fold.
+        let discard_block = if self.interval_do(expr).is_some() {
+            None
+        } else {
+            Self::discarded_fold_arm(
+                tail,
+                actor,
+                self_families == super::control_flow::analysis::ThreadedFamilies::default(),
+                expr,
+            )
+        };
         self.loop_mode.discarded_fold_block = discard_block;
         let doc = self.with_fold_self_slot_consumer(expr, |this| {
             this.with_cleared_direct_params_loop(|this| {

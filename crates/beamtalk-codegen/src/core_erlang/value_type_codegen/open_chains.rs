@@ -312,7 +312,8 @@ impl CoreErlangGenerator {
         let families = self.vt_loop_threaded_families(expr);
         // Generate the counted loop expression (returns {'nil', StateAcc} tuple).
         let loop_doc = self.generate_carrier_expression(expr)?.into_doc();
-        let threaded_locals = Self::counted_loop_body_block(expr)
+        let threaded_locals = self
+            .counted_loop_body_block(expr)
             .map(|body| self.loop_threaded_locals(body, None))
             .unwrap_or_default();
         Ok(self.emit_vt_loop_open_extraction(
@@ -349,7 +350,8 @@ impl CoreErlangGenerator {
             this.generate_carrier_expression(expr)
                 .map(ThreadedCarrier::into_doc)
         })?;
-        let threaded_locals = Self::foldl_list_op_body_block(expr)
+        let threaded_locals = self
+            .foldl_list_op_body_block(expr)
             .map(|_| self.producer_threaded_locals(expr))
             .unwrap_or_default();
         Ok(self.emit_vt_loop_open_extraction(
