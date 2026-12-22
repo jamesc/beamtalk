@@ -437,6 +437,8 @@ pub struct CoreErlangGenerator {
     /// baked into `__beamtalk_meta/0` by leaving them out of
     /// `process_bound_class_selectors`.
     pub(in crate::core_erlang) own_in_caller_constructors: Vec<ecow::EcoString>,
+    /// Whether to emit the check of `constructor_check.rs` (ADR 0167 §4).
+    pub(in crate::core_erlang) constructor_check: bool,
     /// REPL-specific codegen state. `Some` when in REPL mode.
     pub(in crate::core_erlang) repl_context: Option<ReplContext>,
     /// Class/actor-specific codegen state. `Some` when compiling a class.
@@ -733,6 +735,7 @@ impl CoreErlangGenerator {
             own_overrides_collection_selector: false,
             own_overrides_species_construction: false,
             own_in_caller_constructors: Vec::new(),
+            constructor_check: false,
             repl_context: Some(ReplContext::new()),
             class_context: Some(ClassContext::new()),
             in_legacy_clause: false,

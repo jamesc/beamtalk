@@ -581,6 +581,7 @@ mod class_side_operand_producer_corpus;
 mod closed_fun_state_version;
 mod closure_self_send_state_guard_corpus;
 mod constant_class_methods;
+mod constructor_check;
 mod control_flow;
 mod cross_file_abstract;
 mod cross_file_self_delegate;

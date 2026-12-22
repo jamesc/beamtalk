@@ -6,7 +6,9 @@
 use beamtalk_etf::{map_get, term_to_string, term_to_string_list};
 use eetf::{Map, Term};
 
-use super::analysis_prelude::{AmbientContext, analyse_module, codegen_package, share_classes};
+use super::analysis_prelude::{
+    AmbientContext, analyse_module, codegen_package, constructor_check_requested, share_classes,
+};
 use crate::decode::{
     extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
     extract_protocol_registry,
@@ -295,6 +297,7 @@ fn compile_expression_request(
             module_name_override.as_deref(),
             &referenced_aliases,
             analysis,
+            constructor_check_requested(request),
             inject_verifier_violation,
         );
     }
