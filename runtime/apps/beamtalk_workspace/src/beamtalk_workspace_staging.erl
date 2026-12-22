@@ -322,11 +322,11 @@ staging_name(Path) ->
 %% flush can own them.
 -spec set_staging_root(binary() | string() | undefined) -> ok.
 set_staging_root(Root) when is_binary(Root), Root =/= <<>>; is_list(Root), Root =/= [] ->
-    Dir = staging_dir(unicode:characters_to_list(Root)),
+    Dir = staging_dir(beamtalk_native_text:to_native(Root)),
     case filelib:ensure_path(Dir) of
         ok ->
             _ = beamtalk_workspace_file:sweep_stale_temps_in(Dir),
-            _ = reclaim_source_trees(unicode:characters_to_list(Root));
+            _ = reclaim_source_trees(beamtalk_native_text:to_native(Root));
         {error, Reason} ->
             ?LOG_WARNING("Flush staging directory cannot be created; flushes will fail", #{
                 staging_dir => Dir, reason => Reason

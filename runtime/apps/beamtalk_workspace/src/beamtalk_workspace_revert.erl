@@ -493,7 +493,7 @@ check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->
     %% / `prepare_remove_class/3`'s own `file:read_file(binary_to_list(File))`
     %% convention for a ChangeEntry's recorded `sourceFile` binary, rather than
     %% passing the binary straight through.
-    case file:read_file(binary_to_list(SourceFile)) of
+    case file:read_file(beamtalk_native_text:to_native(SourceFile)) of
         {ok, PrevBody} ->
             ok;
         {ok, _DiskBody} ->

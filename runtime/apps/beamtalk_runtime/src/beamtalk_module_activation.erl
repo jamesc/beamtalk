@@ -420,10 +420,11 @@ extract_source_path(ModuleName) ->
         Attrs = erlang:get_module_info(ModuleName, attributes),
         case proplists:get_value(beamtalk_source, Attrs) of
             [Path] when is_list(Path) ->
-                case beamtalk_source_path:resolve_strict(ModuleName, Path) of
-                    {ok, Resolved} -> Resolved;
+                %% The attribute holds UTF-8 bytes, not a native string.
+                case beamtalk_reflection:source_file_bytes_from_module(ModuleName) of
                     %% BT-4957: unreadable source root, never a relative path.
-                    unresolvable -> undefined
+                    nil -> undefined;
+                    Resolved -> beamtalk_native_text:to_native(Resolved)
                 end;
             _ ->
                 undefined

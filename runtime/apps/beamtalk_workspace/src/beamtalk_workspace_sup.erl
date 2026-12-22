@@ -693,7 +693,7 @@ do_setup_file_logger(WorkspaceId) ->
                                 beamtalk_suppress_proc_lib_crash,
                                 {fun beamtalk_log_filter:filter_proc_lib_crash/2, []}
                             ),
-                            ?LOG_INFO("Workspace log file: ~s", [LogFile], #{
+                            ?LOG_INFO("Workspace log file: ~ts", [LogFile], #{
                                 domain => [beamtalk, runtime]
                             }),
                             ok;

@@ -13,7 +13,7 @@ use super::super::dispatch_spec::{self, DispatchSpec, SuperclassDelegation};
 use super::super::errors::{BeamtalkErrorChain, ErrorBinding};
 use super::super::value_accessors::{AutoSlotMethods, compute_auto_slot_methods};
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::form::{self, Layout, case_of, clause, let_in, try_of_catch};
+use beamtalk_cerl_doc::form::{self, Layout, case_of, clause, let_in};
 use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
 use beamtalk_core::ast::{ClassDefinition, ClassKind};
 
@@ -927,63 +927,33 @@ impl CoreErlangGenerator {
         nest(INDENT, docvec![line(), Self::dispatch_3_adapter(mod_name)])
     }
 
-    /// The `dispatch/4` → `dispatch/3` adapter: calls the state-less
-    /// `dispatch/3` and answers `{'reply', Result, State}`, or, for an
-    /// `error` the method raised, `{'error', Wrapped, State}` with the raised
-    /// term wrapped (with its stacktrace, unless it already carries one) as an
-    /// exception map — so the walk
-    /// reads it as "the invoked method raised", never as a lookup miss, even
-    /// when it is a `does_not_understand` from inside the method body
-    /// (BT-4593).
+    /// The `dispatch/4` → `dispatch/3` adapter: hands the state-less
+    /// `dispatch/3` to `beamtalk_dispatch:invoke_stateless/5`, which answers
+    /// `{'reply', Result, State}` or, for a raise, `{'error', Wrapped, State}`.
     ///
-    /// Only `error` is caught. A `throw` (a `^` non-local return in flight,
-    /// ADR 0041, or a `Program exit:`, ADR 0099 §3) and an `exit` are
-    /// re-raised unchanged, so a `^` out of a block reaching an inherited
-    /// value-class method keeps its semantics instead of turning into an
-    /// error result.
+    /// It must be the body's tail call (BT-6765). A supervisor's methods run in
+    /// the caller through this adapter, so a `try` here would keep a frame of
+    /// the class's own module on the stack of every process that waits in one
+    /// of them, and loading the class twice would kill those processes.
     fn dispatch_3_adapter(mod_name: &str) -> Document<'static> {
-        // `ensure_wrapped/4` (empty context): an already-wrapped exception
-        // keeps its innermost `raw_stacktrace`, as in the walk's own
-        // `raised/4`.
-        let wrap_error = let_in(
-            docvec!["<", var("D4Built"), ">"],
-            form::primop("build_stacktrace", [var("D4Stack")]),
-            error_reply(form::call(
-                "beamtalk_exception_handler",
-                "ensure_wrapped",
-                [
-                    leaf::atom("error"),
-                    var("D4Error"),
-                    var("D4Built"),
-                    form::map_literal([]),
-                ],
-            )),
-            Layout::Block,
-        );
-        let handler = case_of(
-            var("D4Type"),
+        form::call(
+            "beamtalk_dispatch",
+            "invoke_stateless",
             [
-                clause([leaf::atom("error")], None, wrap_error, Layout::Block),
-                clause(
-                    [var("_D4Other")],
-                    None,
-                    form::primop("raw_raise", [var("D4Type"), var("D4Error"), var("D4Stack")]),
-                    Layout::Block,
+                var("Selector"),
+                var("Args"),
+                var("Self"),
+                var("State"),
+                form::call(
+                    "erlang",
+                    "make_fun",
+                    [
+                        leaf::atom(mod_name.to_string()),
+                        leaf::atom("dispatch"),
+                        leaf::int_lit(3),
+                    ],
                 ),
             ],
-            Layout::Block,
-        );
-        try_of_catch(
-            form::call(
-                mod_name.to_string(),
-                "dispatch",
-                [var("Selector"), var("Args"), var("Self")],
-            ),
-            [var("D4Result")],
-            reply(var("D4Result")),
-            [var("D4Type"), var("D4Error"), var("D4Stack")],
-            handler,
-            Layout::Block,
         )
     }
 

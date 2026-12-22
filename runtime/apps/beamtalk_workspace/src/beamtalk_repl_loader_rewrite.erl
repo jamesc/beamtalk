@@ -805,8 +805,8 @@ move_class_validate_target(ClassName, OldPathBin, NewPathBin) ->
     %% losing the class's source entirely. Refuse eagerly, mirroring
     %% `newClass:at:`'s own eager `validate_target_path/1` check.
     case
-        filename:absname(binary_to_list(NewPathBin)) =:=
-            filename:absname(binary_to_list(OldPathBin))
+        filename:absname(beamtalk_native_text:to_native(NewPathBin)) =:=
+            filename:absname(beamtalk_native_text:to_native(OldPathBin))
     of
         true ->
             {error,

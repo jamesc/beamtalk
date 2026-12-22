@@ -851,11 +851,11 @@ disable_supervisor_progress() ->
 find_log_file() ->
     case logger:get_handler_config(beamtalk_file_log) of
         {ok, #{config := #{file := File}}} ->
-            iolist_to_binary(File);
+            beamtalk_native_text:from_native(File);
         _ ->
             case logger:get_handler_config(default) of
                 {ok, #{config := #{file := File}}} ->
-                    iolist_to_binary(File);
+                    beamtalk_native_text:from_native(File);
                 _ ->
                     <<"(standard_io)">>
             end

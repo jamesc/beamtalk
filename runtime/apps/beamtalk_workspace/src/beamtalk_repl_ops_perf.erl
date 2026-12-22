@@ -104,7 +104,7 @@ do_handle_term(<<"export-traces">>, Params, _Msg, _SessionPid) ->
             %% Result is already a JSON-shaped map with binary keys; the
             %% `value` tag encodes it with identity (no term_to_json).
             {value, #{
-                <<"path">> => iolist_to_binary(Path),
+                <<"path">> => beamtalk_native_text:from_native(Path),
                 <<"count">> => Count
             }};
         {error, Reason} ->
