@@ -21,8 +21,8 @@ use crate::source_analysis::{Diagnostic, DiagnosticCategory, Span, lex_with_eof}
 /// `TestCase` subclass.
 ///
 /// "Inside" means after the method's header and before its last token, on the
-/// line of its last token, or on a following line indented more than the header
-/// (a `// => 3` on its own line after the last statement).
+/// line of its last token, or on a following line indented more than the line
+/// the header is on (a `// => 3` on its own line after the last statement).
 pub fn check_testcase_assertion_comments(
     module: &Module,
     source: &str,
@@ -60,6 +60,7 @@ pub fn check_testcase_assertion_comments(
 
 /// Spans of every `//` (not `///`) comment whose text starts with `=>`.
 ///
+/// Lexer trivia carries no offsets, so the positions come from the source.
 /// Only the gaps between tokens are searched, so a `//` inside a string is never
 /// read as a comment. A gap holds only whitespace and comments.
 fn assertion_comments(source: &str) -> Vec<Span> {
@@ -109,7 +110,15 @@ fn is_inside(source: &str, method: Span, comment: Span) -> bool {
         .lines()
         .skip(1)
         .all(|line| line.trim().is_empty() || line.trim_start().starts_with("//"));
-    only_trivia && column(source, at) > column(source, start)
+    // The header line's indentation, not the span's column: the span of a
+    // standalone `Foo >> bar` method need not start its line.
+    only_trivia && column(source, at) > indentation(source, start)
+}
+
+/// Leading whitespace, in bytes, of the line holding `offset`.
+fn indentation(source: &str, offset: usize) -> usize {
+    let line = &source[offset - column(source, offset)..];
+    line.len() - line.trim_start_matches([' ', '\t']).len()
 }
 
 /// Byte offset of `offset` from the start of its line.
@@ -164,6 +173,13 @@ mod tests {
         let source = "TestCase subclass: Base\n\nBase subclass: FooTest\n  testA => 1 // => 1\n\n\
                       FooTest >> testB => 2 // => 2\n";
         assert_eq!(flagged_lines(source), vec![4, 6]);
+    }
+
+    #[test]
+    fn own_line_comment_after_standalone_method_warns() {
+        let source = "TestCase subclass: FooTest\n\nFooTest >> testB =>\n    2\n    // => 2\n\n\
+                      // => at the left margin belongs to no method\n";
+        assert_eq!(flagged_lines(source), vec![5]);
     }
 
     #[test]
