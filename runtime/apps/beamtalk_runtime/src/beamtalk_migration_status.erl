@@ -18,6 +18,11 @@ runs on a send that is answered.
 The note holds texts only, never the actor's state. An error a migration method
 raises can quote field values, so its text is left out for a class with
 `secretState`.
+
+The note of a failure stays until the actor is migrated again. An actor that
+someone resumed by hand and that is then suspended for another reason (by hand,
+or because it waits for its turn in the next reload) is still explained by the
+old failure.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -244,6 +249,8 @@ actor_text(Class, Name, Dest) ->
     Shown =
         case Dest of
             _ when Name =/= nil -> atom_to_binary(Name);
+            %% It lost the name between the two questions `read/1` asks.
+            {Registered, _Node} -> atom_to_binary(Registered);
             Pid when is_pid(Pid) -> pid_to_list(Pid)
         end,
     [atom_to_binary(Class), <<" ">>, Shown].

@@ -45,6 +45,20 @@ plain_error_when_the_node_does_not_know_test_() ->
         ]
     ].
 
+%% The actor lost its name while it was looked at: the name the caller used stands in.
+actor_without_its_name_test() ->
+    ok = meck:new(beamtalk_call_failure, [passthrough, no_link]),
+    try
+        ok = meck:expect(beamtalk_call_failure, erpc, fun(_, _, _, _, _) ->
+            {ok, {upgrading, 'Cart', nil}}
+        end),
+        #beamtalk_error{hint = {beamtalk_string, Hint}} =
+            timeout_error({bt_renamed_actor, node()}),
+        ?assertMatch(<<"Cart bt_renamed_actor is being upgraded", _/binary>>, Hint)
+    after
+        meck:unload(beamtalk_call_failure)
+    end.
+
 %% The migration is running: a registered actor is named by its name.
 running_migration_test() ->
     Test = self(),
