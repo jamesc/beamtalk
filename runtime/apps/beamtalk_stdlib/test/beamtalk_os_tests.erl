@@ -235,7 +235,12 @@ unix_only(Tests) ->
 
 %% A `sleep` argument no other process on the machine has.
 unique_seconds() ->
-    "471." ++ os:getpid() ++ integer_to_list(erlang:abs(beamtalk_test_unique:sequence())).
+    %% Fixed widths, so that no node's argument is a prefix of another's.
+    lists:flatten(
+        io_lib:format("471.~10..0B~20..0B", [
+            list_to_integer(os:getpid()), erlang:abs(beamtalk_test_unique:sequence())
+        ])
+    ).
 
 %% The kill is sent before `run:` raises, but the process exits a moment later.
 assert_not_running(Command) ->
