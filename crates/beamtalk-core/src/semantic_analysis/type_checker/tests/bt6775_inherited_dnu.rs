@@ -118,6 +118,20 @@ fn a_union_member_inheriting_an_override_contributes_its_block_parameter_types()
     assert_eq!(dnu_count(&messages), 0, "{messages:?}");
 }
 
+/// The control for the test above: the same union send, with members that agree
+/// on the block parameter type, does get a hint. So the silence there can only
+/// come from merging the two types.
+#[test]
+fn a_union_send_types_the_block_parameters_its_members_agree_on() {
+    let messages = chain(
+        "Value",
+        "  visit: block :: Block(Integer, Object) => block value: 1",
+        "Value subclass: Other\n  visit: block :: Block(Integer, Object) => block value: 2\n\n\
+         Value subclass: Probe\n  probe: u :: Leaf | Other => u visit: [:n | n zork]",
+    );
+    assert_eq!(dnu_count(&messages), 1, "{messages:?}");
+}
+
 /// `ProtoObject`'s own definition is the root default, so a receiver typed
 /// `ProtoObject` is fully known, like one typed `Object`.
 #[test]

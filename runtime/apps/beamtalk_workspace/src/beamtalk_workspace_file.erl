@@ -159,10 +159,12 @@ has_dotdot(Path) ->
     lists:member("..", Parts) orelse lists:member(<<"..">>, Parts).
 
 -spec to_list(file:filename_all()) -> {ok, string()} | error.
+to_list(Path) when is_list(Path) ->
+    {ok, Path};
 to_list(Path) ->
-    case unicode:characters_to_list(Path) of
-        L when is_list(L) -> {ok, L};
-        _ -> error
+    case beamtalk_primitive:is_utf8(Path) of
+        true -> {ok, beamtalk_native_text:to_native(Path)};
+        false -> error
     end.
 
 %% Symlink links followed before giving up and taking the rest as written.

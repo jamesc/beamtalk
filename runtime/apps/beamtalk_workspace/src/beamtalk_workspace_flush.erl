@@ -658,7 +658,7 @@ normalise_filter(Map) when is_map(Map) ->
         File when is_binary(File) ->
             {ok, {file, File}};
         File when is_list(File) ->
-            {ok, {file, list_to_binary(File)}};
+            {ok, {file, beamtalk_native_text:from_native(File)}};
         undefined ->
             {error, filter_error(<<"flush: dictionary filter must include a `file` key">>)}
     end;
@@ -1082,7 +1082,7 @@ is_remove_class_entry(E) ->
 %%% ----------------------------------------------------------------------------
 
 prepare_new_class(File, Entries, Entry) ->
-    AbsPath = binary_to_list(File),
+    AbsPath = beamtalk_native_text:to_native(File),
     %% Use file:read_file_info/1 (not filelib:is_regular/1) so any existing
     %% filesystem entry — directory, symlink, unreadable path — is caught
     %% up front as target_exists. Otherwise a directory at the target would
@@ -1150,7 +1150,7 @@ mirroring `write_tmp/2`'s failures for the write path.
 -spec prepare_remove_class(binary(), [term()], term()) ->
     {ok, #prepared{}} | {error, #beamtalk_error{}}.
 prepare_remove_class(File, Entries, Entry) ->
-    AbsPath = binary_to_list(File),
+    AbsPath = beamtalk_native_text:to_native(File),
     StagedPath = delete_staging_path(
         AbsPath,
         beamtalk_workspace_changelog:entry_epoch(Entry),
@@ -1369,14 +1369,20 @@ phase_b_loop([P | Rest], Shadowed, Committed, Failed, Skipped, RenameExpectedFil
 %%     marker-failed attempt; no I/O.
 -spec commit(#prepared{}) -> ok | {error, term()}.
 commit(#prepared{op = write, tmp = Tmp, file = File}) ->
-    after_rename(beamtalk_workspace_staging:commit(Tmp, binary_to_list(File)), File);
+    after_rename(
+        beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(File)), File
+    );
 commit(#prepared{op = delete, tmp = Tmp}) ->
     file:delete(Tmp);
 commit(#prepared{op = noop}) ->
     ok;
 commit(#prepared{op = move, tmp = Tmp, file = NewPath, old_file = OldPath}) ->
-    case after_rename(beamtalk_workspace_staging:commit(Tmp, binary_to_list(NewPath)), NewPath) of
-        ok -> file:delete(binary_to_list(OldPath));
+    case
+        after_rename(
+            beamtalk_workspace_staging:commit(Tmp, beamtalk_native_text:to_native(NewPath)), NewPath
+        )
+    of
+        ok -> file:delete(beamtalk_native_text:to_native(OldPath));
         {error, _} = Err -> Err
     end;
 commit(#prepared{op = move_noop}) ->
@@ -1387,7 +1393,7 @@ commit(#prepared{op = move_noop}) ->
 %% (single-file)" section). Best effort: never turns a commit into a failure.
 -spec after_rename(ok | {error, term()}, binary()) -> ok | {error, term()}.
 after_rename(ok, File) ->
-    _ = beamtalk_workspace_file:sweep_stale_temps(binary_to_list(File)),
+    _ = beamtalk_workspace_file:sweep_stale_temps(beamtalk_native_text:to_native(File)),
     ok;
 after_rename({error, _} = Err, _File) ->
     Err.
@@ -1455,7 +1461,11 @@ reload_renamed_class_source(NewPath, NewClassBin) ->
             {ok, Atom} -> Atom;
             {error, _} -> undefined
         end,
-    try beamtalk_repl_loader_reload:reload_class_file(binary_to_list(NewPath), ExpectedClassName) of
+    try
+        beamtalk_repl_loader_reload:reload_class_file(
+            beamtalk_native_text:to_native(NewPath), ExpectedClassName
+        )
+    of
         {ok, _ClassNames} ->
             ok;
         {error, Reason} ->

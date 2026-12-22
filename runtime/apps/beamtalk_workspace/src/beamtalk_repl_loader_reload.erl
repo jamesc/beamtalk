@@ -404,11 +404,11 @@ compute_package_module_name(Path) ->
         ->
             AbsPath = filename:absname(Path),
             {RootKind, RelPath} = module_root_and_relative_path(
-                AbsPath, binary_to_list(ProjectPath)
+                AbsPath, beamtalk_native_text:to_native(ProjectPath)
             ),
             case
                 beamtalk_compiler:module_name_for_path(
-                    unicode:characters_to_binary(RelPath), PackageName, RootKind
+                    beamtalk_native_text:from_native(RelPath), PackageName, RootKind
                 )
             of
                 {ok, ModuleName} -> {ok, ModuleName};

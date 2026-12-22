@@ -104,7 +104,7 @@ resolve_strict(Module, Path) ->
                 %% A root is recorded but cannot be read as text. Never fall
                 %% back to another project's root.
                 unreadable -> unresolvable;
-                Root -> {ok, filename:join(Root, Path)}
+                Root -> {ok, join(Root, Path)}
             end
     end.
 
@@ -121,7 +121,7 @@ resolve_without_root(Path) ->
             Path;
         false ->
             Roots = dedupe([R || R <- [workspace_root(), cwd_root()], R =/= undefined]),
-            case [J || R <- Roots, J <- [filename:join(R, Path)], exists(J)] of
+            case [J || R <- Roots, J <- [join(R, Path)], exists(J)] of
                 [Found | _] ->
                     Found;
                 [] ->
@@ -131,10 +131,18 @@ resolve_without_root(Path) ->
                     %% (not mistaken for a dependency's). No workspace: as is.
                     case workspace_root() of
                         undefined -> Path;
-                        Ws -> filename:join(Ws, Path)
+                        Ws -> join(Ws, Path)
                     end
             end
     end.
+
+%% `filename:join/2` of a root held as a native string and a `Path` that may be
+%% raw bytes: `filename` re-encodes a charlist joined to a binary, which
+%% double-encodes it in a `latin1` VM, so convert the root to its bytes first.
+join(Root, Path) when is_binary(Path) ->
+    filename:join(beamtalk_native_text:from_native(Root), Path);
+join(Root, Path) ->
+    filename:join(Root, Path).
 
 dedupe(L) -> dedupe(L, []).
 dedupe([], Acc) ->
@@ -172,7 +180,10 @@ read_marker(EbinDir) ->
         {ok, Bin} ->
             case unicode:characters_to_list(Bin) of
                 Decoded when is_list(Decoded) ->
-                    marker_root(EbinDir, [string:trim(L) || L <- string:split(Decoded, "\n", all)]);
+                    marker_root(EbinDir, [
+                        beamtalk_native_text:to_native(unicode:characters_to_binary(string:trim(L)))
+                     || L <- string:split(Decoded, "\n", all)
+                    ]);
                 _ ->
                     unreadable
             end;
@@ -252,7 +263,7 @@ real_walk([Seg | Rest], Acc, Hops) ->
 -spec workspace_root() -> file:filename_all() | undefined.
 workspace_root() ->
     case application:get_env(beamtalk_runtime, workspace_project_root) of
-        {ok, Root} when is_binary(Root) -> unicode:characters_to_list(Root);
+        {ok, Root} when is_binary(Root) -> beamtalk_native_text:to_native(Root);
         {ok, Root} when is_list(Root) -> Root;
         _ -> undefined
     end.

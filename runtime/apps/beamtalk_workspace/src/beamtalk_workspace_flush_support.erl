@@ -63,7 +63,7 @@ cleanup_one(#prepared{op = write, tmp = Tmp}) ->
 %% staged file back to its original location, undoing our own Phase A step —
 %% Phase A promises "no rename happened" on a whole-flush abort.
 cleanup_one(#prepared{op = delete, tmp = Tmp, file = File, pre_existing = true}) ->
-    _ = file:rename(Tmp, binary_to_list(File)),
+    _ = file:rename(Tmp, beamtalk_native_text:to_native(File)),
     ok;
 %% `delete` whose stage-rename was already sitting on disk *before* this
 %% flush attempt began (`pre_existing = false` — a resumed mid-delete-crash

@@ -53,7 +53,7 @@ Warnings}` (unload), or `{error, #beamtalk_error{}}` — no JSON in this path.
     beamtalk_repl_ops:op_result().
 handle_term(<<"load-project">>, Params, _Msg, SessionPid) ->
     PathBin = maps:get(<<"path">>, Params, <<".">>),
-    Path = binary_to_list(PathBin),
+    Path = beamtalk_native_text:to_native(PathBin),
     IncludeTests = maps:get(<<"include_tests">>, Params, false),
     Force = maps:get(<<"force">>, Params, false),
     Options = #{
@@ -221,7 +221,7 @@ the compile-mtime. The project root for the erlc include path is derived from th
 """.
 -spec compile_and_write_native(atom(), binary(), string(), binary()) -> {value, map()}.
 compile_and_write_native(Module, ModuleBin, ErlPath, Source) ->
-    SourceFileBin = list_to_binary(ErlPath),
+    SourceFileBin = beamtalk_native_text:from_native(ErlPath),
     ProjectRoot = beamtalk_workspace_native_build:find_project_root(ErlPath),
     %% Refresh the generated beamtalk_classes.hrl before compiling so a
     %% module that `-include("beamtalk_classes.hrl")` resolves against a fresh
@@ -839,7 +839,7 @@ finish_section_write(Path, ClassBin, Source, NewSource) ->
                 ok ->
                     {value, #{
                         <<"class">> => ClassBin,
-                        <<"source_file">> => list_to_binary(Path),
+                        <<"source_file">> => beamtalk_native_text:from_native(Path),
                         <<"ok">> => true
                     }};
                 {error, changed_on_disk} ->

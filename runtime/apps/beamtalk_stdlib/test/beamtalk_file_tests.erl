@@ -23,6 +23,8 @@ Tests cover:
 - tempDirectory/0 validation
 """.
 
+-export([non_ascii_scenario/1]).
+
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -2374,18 +2376,182 @@ open_mode_close_releases_holder_test() ->
     end).
 
 %%% ============================================================================
-%%% File names under either file name encoding (BT-6703)
+%%% Non-ASCII paths under `LANG=C` (BT-6752)
+%%%
+%%% `+fnl` is the file name encoding the VM picks under `LANG=C`: a charlist
+%%% holds one byte per character, so a path converted to code points fails above
+%%% U+00FF. `File` hands `file` the bytes, so the scenario runs in both modes.
 %%% ============================================================================
 
-%% Under `LANG=C` the VM runs in `latin1` mode and answers a name as one
-%% character per byte on disk; encoding those as UTF-8 would double-encode a
-%% UTF-8 name and turn invalid bytes into valid ones.
-name_bytes_latin1_keeps_the_bytes_on_disk_test() ->
-    ?assertEqual(<<"caf", 16#C3, 16#A9>>, beamtalk_file:name_bytes("caf\xC3\xA9", latin1)),
-    ?assertEqual(<<"bad", 255>>, beamtalk_file:name_bytes("bad\xFF", latin1)).
+%% 日本, as UTF-8 bytes.
+-define(NIHON, 16#E6, 16#97, 16#A5, 16#E6, 16#9C, 16#AC).
 
-name_bytes_utf8_encodes_the_characters_test() ->
-    ?assertEqual(<<"caf", 16#C3, 16#A9>>, beamtalk_file:name_bytes("caf\x{E9}", utf8)).
+non_ascii_paths_test_() ->
+    Modes =
+        case os:type() of
+            {win32, _} -> [];
+            _ -> [{"latin1 VM (+fnl)", "+fnl"}, {"unicode VM (+fnu)", "+fnu"}]
+        end,
+    [
+        {Title, {timeout, 60, fun() -> with_name_node(Flag, fun non_ascii_on/1) end}}
+     || {Title, Flag} <- Modes
+    ].
 
-name_bytes_keeps_a_raw_name_test() ->
-    ?assertEqual(<<"bad", 255>>, beamtalk_file:name_bytes(<<"bad", 255>>, utf8)).
+with_name_node(Flag, Fun) ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        name => peer:random_name("bt6752"),
+        connection => standard_io,
+        args => [Flag | lists:append([["-pa", P] || P <- code:get_path()])],
+        wait_boot => 60000
+    }),
+    try
+        Fun(Peer)
+    after
+        peer:stop(Peer)
+    end.
+
+non_ascii_on(Peer) ->
+    Root = beamtalk_test_fs:tmp_dir("bt6752"),
+    try
+        ok = peer:call(Peer, ?MODULE, non_ascii_scenario, [unicode:characters_to_binary(Root)])
+    after
+        beamtalk_test_fs:rm_rf(Root)
+    end.
+
+%% Runs in the peer node.
+non_ascii_scenario(Root) ->
+    %% The file at the top, then the same inside a directory with such a name.
+    Dir = <<Root/binary, "/", ?NIHON>>,
+    Nested = <<Dir/binary, "/sub">>,
+    #{'isOk' := true} = beamtalk_file:mkdirAll(Nested),
+    #{'isOk' := true} = beamtalk_file:mkdir(<<Nested/binary, "/", ?NIHON>>),
+    true = beamtalk_file:isDirectory(Dir),
+    lists:foreach(fun file_round_trip/1, [Root, Dir]),
+    %% The working directory and relative paths.
+    {ok, Before} = file:get_cwd(),
+    ok = file:set_cwd(Dir),
+    try
+        {beamtalk_string, Cwd} = beamtalk_file:'cwd'(),
+        ?assertEqual(<<?NIHON>>, filename:basename(Cwd)),
+        #{'okValue' := {beamtalk_string, Abs}} = beamtalk_file:absolutePath(<<"x", ?NIHON>>),
+        ?assertEqual(<<Cwd/binary, "/x", ?NIHON>>, Abs)
+    after
+        ok = file:set_cwd(Before)
+    end,
+    #{'isOk' := true} = beamtalk_file:deleteAll(Dir),
+    false = beamtalk_file:isDirectory(Dir),
+    ok.
+
+file_round_trip(Dir) ->
+    Path = <<Dir/binary, "/", ?NIHON, ".txt">>,
+    Renamed = <<Dir/binary, "/", ?NIHON, "2.txt">>,
+    #{'isOk' := true} = beamtalk_file:writeAll(Path, <<"one\n">>),
+    true = beamtalk_file:exists(Path),
+    true = beamtalk_file:isFile({beamtalk_string, Path}),
+    #{'okValue' := {beamtalk_string, <<"one\n">>}} = beamtalk_file:readAll(Path),
+    #{'isOk' := true} = beamtalk_file:appendBinary(Path, <<"two\n">>),
+    #{'okValue' := <<"one\ntwo\n">>} = beamtalk_file:readBinary(Path),
+    #{'isOk' := true} = beamtalk_file:writeBinary(Path, <<"three\n">>),
+    #{'okValue' := Stream} = beamtalk_file:lines(Path),
+    [{beamtalk_string, <<"three">>}] = beamtalk_stream:asList(Stream),
+    #{'isOk' := true} = beamtalk_file:open(Path, read, fun(_) -> ok end),
+    #{'isOk' := true} = beamtalk_file:'open:do:'(Path, fun(_) -> ok end),
+    #{'isOk' := true} = beamtalk_file:lastModified(Path),
+    #{'okValue' := #{size := 6, type := file}} = beamtalk_file:info(Path),
+    #{'okValue' := Names} = beamtalk_file:listDirectory(Dir),
+    true = lists:member({beamtalk_string, <<?NIHON, ".txt">>}, Names),
+    #{'isOk' := true} = beamtalk_file:rename(Path, Renamed),
+    false = beamtalk_file:exists(Path),
+    true = beamtalk_file:exists(Renamed),
+    #{'isOk' := true} = beamtalk_file:delete(Renamed),
+    false = beamtalk_file:exists(Renamed),
+    ok.
+
+%% A Binary path that is not valid UTF-8 names those bytes. Linux only: other
+%% file systems refuse such a name.
+non_utf8_binary_path_test() ->
+    case os:type() of
+        {unix, linux} ->
+            Root = beamtalk_test_fs:tmp_dir("bt6752_raw"),
+            try
+                Path = <<(unicode:characters_to_binary(Root))/binary, "/bad", 255>>,
+                #{'isOk' := true} = beamtalk_file:writeAll(Path, <<"x">>),
+                ?assert(beamtalk_file:exists(Path)),
+                ?assertMatch(#{'okValue' := <<"x">>}, beamtalk_file:readBinary(Path)),
+                ?assertMatch(#{'isOk' := true}, beamtalk_file:delete(Path)),
+                ?assertNot(beamtalk_file:exists(Path))
+            after
+                beamtalk_test_fs:rm_rf(Root)
+            end;
+        _ ->
+            ok
+    end.
+
+%%% ============================================================================
+%%% info: (BT-6752)
+%%% ============================================================================
+
+info_answers_type_size_and_executable_bit_test() ->
+    Root = beamtalk_test_fs:tmp_dir("bt6752_info"),
+    try
+        File = filename:join(Root, "f"),
+        ok = file:write_file(File, <<"12345">>),
+        ok = file:change_mode(File, 8#644),
+        Info = info_of(File),
+        ?assertMatch(
+            #{'$beamtalk_class' := 'FileInfo', type := file, size := 5, isExecutable := false},
+            Info
+        ),
+        ?assertMatch(#{type := directory, isExecutable := false}, info_of(Root))
+    after
+        beamtalk_test_fs:rm_rf(Root)
+    end.
+
+info_reports_the_owner_execute_bit_test() ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Root = beamtalk_test_fs:tmp_dir("bt6752_exec"),
+            try
+                File = filename:join(Root, "f"),
+                ok = file:write_file(File, <<>>),
+                ok = file:change_mode(File, 8#700),
+                ?assertMatch(#{isExecutable := true}, info_of(File)),
+                %% Executable by group and others only: not by its owner.
+                ok = file:change_mode(File, 8#655),
+                ?assertMatch(#{isExecutable := false}, info_of(File))
+            after
+                beamtalk_test_fs:rm_rf(Root)
+            end
+    end.
+
+info_does_not_follow_a_symlink_test() ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Root = beamtalk_test_fs:tmp_dir("bt6752_link"),
+            try
+                Target = filename:join(Root, "target"),
+                Link = filename:join(Root, "link"),
+                ok = file:write_file(Target, <<"0123456789">>),
+                ok = file:change_mode(Target, 8#700),
+                ok = file:make_symlink("target", Link),
+                ?assertMatch(
+                    #{type := symlink, size := 6, isExecutable := false}, info_of(Link)
+                )
+            after
+                beamtalk_test_fs:rm_rf(Root)
+            end
+    end.
+
+info_of_a_missing_path_is_file_not_found_test() ->
+    #{'isOk' := false, 'errReason' := Error} = beamtalk_file:info(<<"no/such/bt6752">>),
+    ?assertMatch(
+        #{error := #beamtalk_error{kind = file_not_found, selector = 'info:'}}, Error
+    ).
+
+info_of(Path) ->
+    #{'okValue' := Info} = beamtalk_file:info(unicode:characters_to_binary(Path)),
+    Info.
