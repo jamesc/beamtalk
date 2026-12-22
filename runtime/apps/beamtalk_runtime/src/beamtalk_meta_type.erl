@@ -20,7 +20,7 @@ both forms and answers the same for them.
 Nothing here creates an atom.
 """.
 
--export([to_binary/1, head_class/1]).
+-export([to_binary/1, member_classes/1]).
 
 -export_type([repr/0]).
 
@@ -87,11 +87,38 @@ operand(Type, _Grouped) ->
     to_binary(Type).
 
 -doc """
-The name in front of a type's first `(`: `List` for `List(Port)`, the name
-itself for a plain class. `error` when that is not an existing atom, so no
-loaded class has the name.
+The classes a value of this type may be an instance of: each member of a union
+or intersection, the base of a difference, and the head of any other type
+(`List(Port)` is a `List`; type arguments are not members). A name with no
+existing atom is left out.
 """.
--spec head_class(repr()) -> {ok, atom()} | error.
-head_class(Type) ->
-    [Head | _] = binary:split(to_binary(Type), <<"(">>),
-    beamtalk_text:to_existing_atom(Head).
+-spec member_classes(repr()) -> [atom()].
+member_classes({union, Members}) when is_list(Members) ->
+    lists:flatmap(fun member_classes/1, Members);
+member_classes({intersection, Left, Right}) ->
+    member_classes(Left) ++ member_classes(Right);
+member_classes({difference, Base, _Excluded}) ->
+    member_classes(Base);
+member_classes(Type) ->
+    %% One class, or the flat text of a whole type (before BT-6772).
+    [
+        Class
+     || Member <- split_union(to_binary(Type), 0, <<>>, []),
+        [Head | _] <- [binary:split(Member, <<"(">>)],
+        {ok, Class} <- [beamtalk_text:to_existing_atom(Head)]
+    ].
+
+%% The members of a type's text, split at each `|` outside parentheses.
+-spec split_union(binary(), non_neg_integer(), binary(), [binary()]) -> [binary()].
+split_union(<<>>, _Depth, Current, Done) ->
+    lists:reverse([string:trim(Current) | Done]);
+split_union(<<"|", Rest/binary>>, 0, Current, Done) ->
+    split_union(Rest, 0, <<>>, [string:trim(Current) | Done]);
+split_union(<<Char, Rest/binary>>, Depth, Current, Done) ->
+    NewDepth =
+        case Char of
+            $( -> Depth + 1;
+            $) -> max(Depth - 1, 0);
+            _ -> Depth
+        end,
+    split_union(Rest, NewDepth, <<Current/binary, Char>>, Done).

@@ -54,21 +54,24 @@ older_and_newer_field_types_give_one_shape_test() ->
 to_binary_unknown_shape_does_not_raise_test() ->
     ?assertEqual(<<"{future,'A'}">>, beamtalk_meta_type:to_binary({future, 'A'})).
 
-%% `head_class/1` answers the same for the flat atom and the structured term.
-head_class_test_() ->
+%% `member_classes/1` answers the same for the flat atom and the structured term.
+member_classes_test_() ->
     [
-        ?_assertEqual({ok, Expected}, beamtalk_meta_type:head_class(Type))
+        ?_assertEqual(Expected, beamtalk_meta_type:member_classes(Type))
      || {Expected, Type} <- [
-            {'Integer', 'Integer'},
-            {'List', 'List(Port)'},
-            {'List', {generic, 'List', ['Port']}},
-            {'List', 'List(Port) | Nil'},
-            {'List', {union, [{generic, 'List', ['Port']}, 'Nil']}}
+            {['Integer'], 'Integer'},
+            {['List'], 'List(Port)'},
+            {['List'], {generic, 'List', ['Port']}},
+            {['List', 'Nil'], 'List(Port) | Nil'},
+            {['List', 'Nil'], {union, [{generic, 'List', ['Port']}, 'Nil']}},
+            {['Dictionary', 'Port'], 'Dictionary(Symbol, Integer | Nil) | Port'},
+            {['Integer', 'String'], {intersection, 'Integer', 'String'}},
+            {['Symbol'], {difference, 'Symbol', {singleton, a}}}
         ]
     ].
 
-head_class_creates_no_atom_test() ->
-    Type = {union, ['Integer', 'Nil', {singleton, metaTypeHeadClassProbe}]},
-    ?assertEqual(error, beamtalk_meta_type:head_class(Type)),
+member_classes_creates_no_atom_test() ->
+    Type = {union, ['Integer', 'Nil', {singleton, metaTypeMemberClassProbe}]},
+    ?assertEqual(['Integer', 'Nil'], beamtalk_meta_type:member_classes(Type)),
     Text = beamtalk_meta_type:to_binary(Type),
     ?assertEqual(error, beamtalk_text:to_existing_atom(Text)).
