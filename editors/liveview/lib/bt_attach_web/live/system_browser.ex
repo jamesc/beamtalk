@@ -215,9 +215,10 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # safe to fire as the buffer changes and is a `:read` op — the Observer role
   # sees diagnostics too. We `{:reply, …}` on the same event so CodeMirror
   # resolves its async lint source; an unreachable workspace, a denied op, or a
-  # bad shape all degrade to an empty list (no squiggles shown). Diagnostics do
-  # not need a session pid — they analyse the buffer in isolation — so unlike
-  # `complete`/`hover` there is no `session_pid` guard.
+  # bad shape, or a missing session all degrade to an empty list (no squiggles
+  # shown). The check runs in the session's context, like `complete`/`hover`, so
+  # a name the session has bound is not flagged (BT-6877); the client asks again
+  # when the bindings change (`lint_refresh`).
   #
   # Debounce lives on the CLIENT: the `@codemirror/lint` `linter(…, {delay})`
   # only invokes this source after the editor has been idle, so rapid keystrokes
@@ -225,7 +226,12 @@ defmodule BtAttachWeb.Live.SystemBrowser do
   # `didChange`). A server-side *drop* debounce would break the request/reply
   # contract — a coalesced request's reply would never arrive — so the throttle
   # is deliberately upstream of the round-trip, not in this handler.
-  def handle_event("diagnostics", %{"code" => code} = params, socket) when is_binary(code) do
+  def handle_event(
+        "diagnostics",
+        %{"code" => code} = params,
+        %{assigns: %{session_pid: pid}} = socket
+      )
+      when is_pid(pid) and is_binary(code) do
     # `mode` (BT-2569) selects the parse grammar. The method-editor CmEditor sends
     # "method" (a bare method body — `=>` is not a valid top-level token, so the
     # default script grammar would false-positive); the Workspace + REPL editors
@@ -243,6 +249,7 @@ defmodule BtAttachWeb.Live.SystemBrowser do
       case Facade.dispatch(
              :diagnostics,
              %{
+               session_pid: pid,
                code: code,
                mode: Map.get(params, "mode"),
                source_path: diagnostics_source_path(socket, Map.get(params, "tab_id"))

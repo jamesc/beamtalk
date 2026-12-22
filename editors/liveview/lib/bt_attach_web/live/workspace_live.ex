@@ -1465,7 +1465,11 @@ defmodule BtAttachWeb.WorkspaceLive do
         }
       end)
 
-    assign(socket, bindings: rows, bindings_error: nil)
+    # The editors' diagnostics depend on which names are bound (BT-6877), and
+    # CodeMirror only re-lints on a document change, so ask them to.
+    socket
+    |> assign(bindings: rows, bindings_error: nil)
+    |> push_event("lint_refresh", %{})
   end
 
   # Defensive catch-all (BT-2591): folded from the async mount load AND the sync

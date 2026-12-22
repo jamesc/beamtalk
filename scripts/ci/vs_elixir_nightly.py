@@ -5,20 +5,27 @@
 
   vs_elixir_nightly.py parse   REPORT.md --out results.json [--meta k=v ...] [--expect ID ...]
   vs_elixir_nightly.py compare results.json [--baseline base.json]
-                               [--threshold 45] [--summary FILE]
+                               [--threshold 35] [--summary FILE]
                                [--defer --over-out FILE]
   vs_elixir_nightly.py confirm second.json --first first.json [--baseline base.json]
-                               [--threshold 45] [--summary FILE] [--merged-out FILE]
+                               [--threshold 35] [--summary FILE] [--merged-out FILE]
 
 `parse` reads the "Results" table `benchmarks/vs-elixir/run.sh bench` prints
 and keeps, per row, Beamtalk ns/op, reductions/op and words/op (net of the
 loop baseline) plus the Elixir ns/op measured in the same node as a control.
+`run.sh --layouts N` prints one report per code layout (BT-6669); a row then
+keeps each layout's two times, and its other figures are their medians.
 
 `compare` prints a before/after table (to stdout and, with --summary, appended
-to the GitHub job summary). Exit status 1 when any row's Beamtalk ns/op is more
-than THRESHOLD percent above the baseline; reductions and words are shown but
-never gate (BT-4842: reductions stayed flat while latency rose 5x). With no
-baseline it prints the current figures and exits 0.
+to the GitHub job summary) of each row's best and median over the layouts.
+Where the JIT places a module's code moves one layout's time by tens of percent
+with no change to the code (BT-6661), so a row is over the threshold only when
+both its best and its median BT/EX are more than THRESHOLD percent above the
+baseline's: a slowdown in the code moves every layout, a layout swing does not
+move both. Exit status 1 when any row is over; reductions and words are shown
+but never gate (BT-4842: reductions stayed flat while latency rose 5x). With no
+baseline it prints the current figures and exits 0. A baseline stored from one
+layout has that one figure as both its best and its median.
 
 Two measurements (BT-4853): runner speed is the noise source, so one slow
 reading is not enough to fail a night. `compare --defer` reports the rows over
@@ -32,11 +39,14 @@ baseline up one unconfirmed night at a time.
 import argparse
 import json
 import re
+import statistics
 import sys
 
 # Columns of the Results table, after the row id and the operation label.
 COLS = ["bt_ns", "bt_red", "bt_words", "ex_ns", "ex_red", "ex_words"]
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
+# Printed by benchmarks/layouts.sh before each report when there are several.
+LAYOUT_MARK = re.compile(r"^# layout \d+/\d+.*$", re.MULTILINE)
 
 
 def parse_report(text):
@@ -60,14 +70,50 @@ def parse_report(text):
     return rows
 
 
-def rel(r):
+def split_layouts(text):
+    """The reports in `text`, one per code layout."""
+    parts = LAYOUT_MARK.split(text)
+    return parts[1:] if len(parts) > 1 else parts
+
+
+def combine_layouts(reports):
+    """Join the per-layout {row id: row} dicts into one.
+
+    A row has to be in every layout's report: a best or median over fewer
+    layouts is not comparable. Its figures are the medians; `layouts` keeps the
+    two times of each layout for `stats`."""
+    if len(reports) == 1:
+        return reports[0]
+    rows = {}
+    for rid, first in reports[0].items():
+        if not all(rid in r for r in reports):
+            continue
+        samples = [r[rid] for r in reports]
+        row = {c: statistics.median(s[c] for s in samples) for c in COLS}
+        row["label"] = first["label"]
+        row["layouts"] = [{"bt_ns": s["bt_ns"], "ex_ns": s["ex_ns"]} for s in samples]
+        rows[rid] = row
+    return rows
+
+
+def rel(bt_ns, ex_ns):
     """Beamtalk ns/op relative to the Elixir control timed in the same node and
     rounds. Shared runners vary by tens of percent from night to night
     (identical code measured -30% and +56% on the Elixir side alone), and that
     variation moves both sides; the ratio cancels it."""
-    ex = r.get("ex_ns", 0)
     # Under 0.5 ns net the control is noise (the harness prints "-" for it too).
-    return r["bt_ns"] / ex if ex >= 0.5 else None
+    return bt_ns / ex_ns if ex_ns >= 0.5 else None
+
+
+def stats(row):
+    """A row's best and median over its code layouts: {name: (BT ns, BT/EX)}.
+
+    BT/EX is taken per layout first, since a layout's two sides share a node
+    (and so whatever speed the runner had while it ran)."""
+    samples = row.get("layouts") or [row]
+    ratios = [rel(s["bt_ns"], s["ex_ns"]) for s in samples]
+    return {name: (pick(s["bt_ns"] for s in samples), None if None in ratios else pick(ratios))
+            for name, pick in (("best", min), ("median", statistics.median))}
 
 
 def pct(cur, base):
@@ -76,56 +122,69 @@ def pct(cur, base):
     return (cur - base) / base * 100.0
 
 
-THRESHOLD_DEFAULT = 45.0
+THRESHOLD_DEFAULT = 35.0
+
+
+HEAD = ["Row", "Operation",
+        "best BT ns before", "after", "median BT ns before", "after",
+        "best BT/EX before", "after", "best Δ",
+        "median BT/EX before", "after", "median Δ",
+        "red before", "red after", "words before", "words after", "verdict"]
+
+
+def table_line(rid, label, c, b, delta, verdict):
+    """One row of the comparison: `c` tonight, `b` the baseline; either may be None."""
+    cs, bs = (stats(r) if r else {} for r in (c, b))
+
+    def figure(side, name, i):
+        return fmt(side[name][i]) if side else "-"
+
+    def percent(name):
+        return "-" if delta.get(name) is None else f"{delta[name]:+.0f}%"
+
+    cells = [rid, label.replace("|", "\\|")]
+    for name in ("best", "median"):
+        cells += [figure(bs, name, 0), figure(cs, name, 0)]
+    for name in ("best", "median"):
+        cells += [figure(bs, name, 1), figure(cs, name, 1), percent(name)]
+    for col in ("bt_red", "bt_words"):
+        cells += [fmt(b and b[col]), fmt(c and c[col])]
+    return "| " + " | ".join(cells + [verdict]) + " |"
 
 
 def compare(current, baseline, threshold):
     """Return (table lines, regressed row ids)."""
     cur_rows = current["rows"]
     base_rows = (baseline or {}).get("rows", {})
-    lines = []
+    lines = ["| " + " | ".join(HEAD) + " |",
+             "|---|---|" + "--:|" * (len(HEAD) - 3) + "---|"]
     regressed = []
-    head = ["Row", "Operation", "BT ns before", "BT ns after", "EX ns before", "EX ns after",
-            "BT/EX before", "BT/EX after", "gated Δ", "red before", "red after",
-            "words before", "words after", "verdict"]
-    lines.append("| " + " | ".join(head) + " |")
-    lines.append("|---|---|" + "--:|" * 11 + "---|")
     # A baseline row absent tonight (errored, printed "-") must not pass
     # silently and then drop out of the next baseline.
     for rid in sorted(set(base_rows) - set(cur_rows), key=row_key):
         b = base_rows[rid]
-        lines.append(f"| {rid} | {b['label'].replace('|', chr(92) + '|')} | {fmt(b['bt_ns'])} | - | "
-                     f"{fmt(b['ex_ns'])} | - | {fmt(rel(b))} | - | - | {fmt(b['bt_red'])} | - | "
-                     f"{fmt(b['bt_words'])} | - | **MISSING** |")
+        lines.append(table_line(rid, b["label"], None, b, {}, "**MISSING**"))
         regressed.append(rid)
     for rid in sorted(cur_rows, key=row_key):
         c = cur_rows[rid]
         b = base_rows.get(rid)
+        delta = {}
         if b is None:
-            delta, verdict = None, "new" if baseline else "no baseline"
+            verdict = "new" if baseline else "no baseline"
         else:
-            rc, rb = rel(c), rel(b)
-            delta = pct(rc, rb) if rc is not None and rb is not None else None
-            if delta is None:
+            cs, bs = stats(c), stats(b)
+            delta = {n: pct(cs[n][1], bs[n][1]) if cs[n][1] is not None and bs[n][1] is not None else None
+                     for n in cs}
+            if None in delta.values():
                 verdict = "no control"
-            elif delta > threshold:
+            elif min(delta.values()) > threshold:
                 verdict = "**REGRESSED**"
                 regressed.append(rid)
+            elif max(delta.values()) > threshold:
+                verdict = "ok (layout)"
             else:
                 verdict = "ok"
-        lines.append(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
-                rid,
-                c["label"].replace("|", "\\|"),
-                fmt(b and b["bt_ns"]), fmt(c["bt_ns"]),
-                fmt(b and b["ex_ns"]), fmt(c["ex_ns"]),
-                fmt(b and rel(b)), fmt(rel(c)),
-                "-" if delta is None else f"{delta:+.0f}%",
-                fmt(b and b["bt_red"]), fmt(c["bt_red"]),
-                fmt(b and b["bt_words"]), fmt(c["bt_words"]),
-                verdict,
-            )
-        )
+        lines.append(table_line(rid, c["label"], c, b, delta, verdict))
     return lines, regressed
 
 
@@ -165,7 +224,8 @@ def fmt(x):
 
 def cmd_parse(args):
     with open(args.report, encoding="utf-8") as f:
-        rows = parse_report(f.read())
+        reports = [parse_report(part) for part in split_layouts(f.read())]
+    rows = combine_layouts(reports)
     if not rows:
         print("error: no Results table rows found in " + args.report, file=sys.stderr)
         return 2
@@ -174,9 +234,10 @@ def cmd_parse(args):
         print("error: expected rows missing from the report: " + ", ".join(missing), file=sys.stderr)
         return 2
     meta = dict(kv.split("=", 1) for kv in args.meta)
+    meta["layouts"] = str(len(reports))
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump({"meta": meta, "rows": rows}, f, indent=2, sort_keys=True)
-    print(f"parsed {len(rows)} rows into {args.out}")
+    print(f"parsed {len(rows)} rows over {len(reports)} layout(s) into {args.out}")
     return 0
 
 
@@ -190,10 +251,11 @@ def cmd_compare(args):
                    "nothing to compare, the check passes. Tonight's figures become the baseline.")
     else:
         bm, cm = baseline.get("meta", {}), current.get("meta", {})
-        out.append(f"Baseline: `{bm.get('sha', '?')}` ({bm.get('date', '?')}); "
-                   f"current: `{cm.get('sha', '?')}` ({cm.get('date', '?')}). "
+        out.append(f"Baseline: `{bm.get('sha', '?')}` ({bm.get('date', '?')}, {bm.get('layouts', '1')} layout(s)); "
+                   f"current: `{cm.get('sha', '?')}` ({cm.get('date', '?')}, {cm.get('layouts', '1')} layout(s)). "
                    f"A row fails when Beamtalk ns/op relative to the Elixir control (BT/EX) is more than "
-                   f"{args.threshold:g}% above the baseline; "
+                   f"{args.threshold:g}% above the baseline both at its best and at its median over the code "
+                   "layouts (`ok (layout)`: only one of the two is); "
                    "reductions and words are shown, not gated.")
     out.append("")
     out += lines

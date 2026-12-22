@@ -126,6 +126,82 @@ class Compare(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+def layout_results(*bt_ns, ex_ns=100.0):
+    """One row, 7a, timed under one code layout per `bt_ns`."""
+    samples = [{"bt_ns": x, "ex_ns": ex_ns} for x in bt_ns]
+    row = dict(results(**{"7a": sorted(bt_ns)[len(bt_ns) // 2]})["rows"]["7a"], layouts=samples)
+    return {"meta": {"layouts": str(len(bt_ns))}, "rows": {"7a": row}}
+
+
+class Layouts(unittest.TestCase):
+    """Several code layouts (BT-6669): a row is over only when best and median both are."""
+
+    run_cmp = Compare.run_cmp
+
+    def test_reports_are_split_and_joined_per_row(self):
+        second = REPORT.replace("| 3315 |", "| 3000 |").replace("| 945 |", "| 900 |")
+        third = REPORT.replace("| 3315 |", "| 5000 |")
+        text = "".join(f"# layout {i + 1}/3 (pad {p})\n{r}"
+                       for i, (p, r) in enumerate((("none", REPORT), ("1", second), ("3", third))))
+        with tempfile.TemporaryDirectory() as d:
+            r, o = os.path.join(d, "r.md"), os.path.join(d, "o.json")
+            with open(r, "w") as f:
+                f.write(text)
+            self.assertEqual(v.main(["parse", r, "--out", o, "--expect", "7a", "16a"]), 0)
+            out = v.load(o)
+        row = out["rows"]["7a"]
+        self.assertEqual(out["meta"]["layouts"], "3")
+        self.assertEqual(row["bt_ns"], 3315.0)
+        self.assertEqual(row["layouts"], [{"bt_ns": 3315.0, "ex_ns": 945.0},
+                                          {"bt_ns": 3000.0, "ex_ns": 900.0},
+                                          {"bt_ns": 5000.0, "ex_ns": 945.0}])
+        self.assertEqual(v.stats(row)["best"], (3000.0, 3000.0 / 900.0))
+        self.assertEqual(v.stats(row)["median"], (3315.0, 3315.0 / 945.0))
+
+    def test_a_row_missing_from_one_layout_is_missing(self):
+        text = "# layout 1/2 (pad none)\n" + REPORT + "# layout 2/2 (pad 1)\n" + REPORT.replace("| 7a |", "| 7z |")
+        with tempfile.TemporaryDirectory() as d:
+            r, o = os.path.join(d, "r.md"), os.path.join(d, "o.json")
+            with open(r, "w") as f:
+                f.write(text)
+            self.assertEqual(v.main(["parse", r, "--out", o, "--expect", "7a"]), 2)
+
+    def test_layout_swing_is_not_reported(self):
+        # The same build: the slow layouts are others, up to 80% apart, so the
+        # median moves 50% while the best does not.
+        code, s = self.run_cmp(layout_results(100.0, 165.0, 170.0, 180.0, 105.0),
+                               layout_results(102.0, 100.0, 110.0, 180.0, 115.0))
+        self.assertEqual(code, 0)
+        self.assertIn("| ok (layout) |", s)
+        self.assertNotIn("REGRESSED", s)
+
+    def test_one_fast_layout_in_the_baseline_is_not_reported(self):
+        # The best moves 60%, the median does not.
+        code, s = self.run_cmp(layout_results(160.0, 162.0, 165.0, 170.0, 175.0),
+                               layout_results(100.0, 160.0, 165.0, 170.0, 175.0))
+        self.assertEqual(code, 0)
+        self.assertIn("| ok (layout) |", s)
+
+    def test_slowdown_in_every_layout_is_reported(self):
+        base = (100.0, 130.0, 110.0, 150.0, 120.0)
+        code, s = self.run_cmp(layout_results(*(x * 1.5 for x in base)), layout_results(*base))
+        self.assertEqual(code, 1)
+        self.assertIn("REGRESSED", s)
+        self.assertIn("+50%", s)
+
+    def test_slow_runner_during_one_layout_cancels(self):
+        cur = layout_results(100.0, 100.0, 100.0)
+        cur["rows"]["7a"]["layouts"][0] = {"bt_ns": 300.0, "ex_ns": 300.0}
+        code, s = self.run_cmp(cur, layout_results(100.0, 100.0, 100.0))
+        self.assertEqual(code, 0)
+        self.assertNotIn("| ok (layout) |", s)
+
+    def test_baseline_from_one_layout_is_its_own_best_and_median(self):
+        old = results(**{"7a": 100.0})
+        self.assertEqual(self.run_cmp(layout_results(90.0, 120.0, 130.0), old)[0], 0)
+        self.assertEqual(self.run_cmp(layout_results(150.0, 160.0, 170.0), old)[0], 1)
+
+
 class Confirm(unittest.TestCase):
     """Two measurements (BT-4853): a row fails only when both are over the threshold."""
 

@@ -507,9 +507,10 @@ pub struct InitializeAssignsSummary {
     pub has_dynamic_writer: bool,
 }
 
-/// The class-side selectors that keep their class-process (or dedicated)
-/// routing whatever the class declares (ADR 0142 §1 rule 3). The single copy
-/// of the list: codegen emits it into every class's `__beamtalk_meta/0` as
+/// The class-side selectors that keep their dedicated routing whatever the
+/// class declares (ADR 0142 §1 rule 3): a constructor that is not proven to
+/// create nothing runs in the class's constructor owner. The single copy of
+/// the list: codegen emits it into every class's `__beamtalk_meta/0` as
 /// `'process_bound_class_selectors'`, so the runtime reads it as generated
 /// metadata and never keeps its own copy (the Erlang clauses that route part
 /// of it are pinned to the emitted list by
@@ -518,23 +519,13 @@ pub struct InitializeAssignsSummary {
 /// - `new`, `new:`, `startLink`, `startLink:`: process-state constructors
 ///   (ADR 0129); `basicNew`/`basicNewWith` pass the class name and
 ///   module their compiled bodies captured.
-/// - `supervise`, `spawnAs:`, `spawnWith:as:`: `Supervisor`/`DynamicSupervisor`
-///   routing selectors, started in the caller before `class_send_plain/4`
-///   (ADR 0135 §1).
 ///
-/// Not here since ADR 0167 §3: `spawn` and `spawnWith:`, which have a
-/// dedicated route too but start the actor in the caller, and the test run
+/// Not here since ADR 0167 §3: `supervise` and the spawn family (`spawn`,
+/// `spawnWith:`, `spawnAs:`, `spawnWith:as:`), which have dedicated routes
+/// too but start the actor or supervisor in the caller, and the test run
 /// selectors (`runAll`, `run:`, `run:replay:` of `TestCase`; `runAll:`,
 /// `run:method:` and the rest of `TestRunner`).
-const PROCESS_BOUND_CLASS_SELECTORS: &[&str] = &[
-    "new",
-    "new:",
-    "startLink",
-    "startLink:",
-    "supervise",
-    "spawnAs:",
-    "spawnWith:as:",
-];
+const PROCESS_BOUND_CLASS_SELECTORS: &[&str] = &["new", "new:", "startLink", "startLink:"];
 
 impl ClassInfo {
     /// Test fixture: a plain, non-sealed, non-abstract class named `name`

@@ -489,3 +489,32 @@ fn compile_method_protocol_registry_suppresses_false_protocol_mismatch() {
              got: {warnings:?}"
     );
 }
+
+/// BT-6877: `known_vars` names are bound for the script, and only those.
+#[test]
+fn diagnostics_treats_known_vars_as_bound() {
+    use eetf::List;
+
+    let request = Map::from([
+        (atom("command"), atom("diagnostics")),
+        (atom("source"), binary("greeting size. nosuchname size")),
+        (
+            atom("known_vars"),
+            Term::from(List::from(vec![binary("greeting")])),
+        ),
+    ]);
+
+    let response = handle_diagnostics(&request);
+    let Term::Map(ref m) = response else {
+        panic!("Expected map response");
+    };
+    let rendered = format!("{:?}", map_get(m, "diagnostics"));
+    assert!(
+        rendered.contains(&format!("{:?}", binary("Undefined variable: nosuchname"))),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains(&format!("{:?}", binary("Undefined variable: greeting"))),
+        "{rendered}"
+    );
+}

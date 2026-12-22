@@ -2698,7 +2698,7 @@ fn process_bound_selectors_are_never_direct_call_eligible() {
     // keeps its routing, so none is direct-call eligible even when the class
     // defines it.
     let bound = ClassInfo::process_bound_class_selectors();
-    assert_eq!(bound.len(), 7);
+    assert_eq!(bound.len(), 4);
     let methods: String = bound
         .iter()
         .map(|sel| {
@@ -2730,6 +2730,9 @@ fn spawn_and_the_test_run_selectors_run_in_the_caller() {
     for sel in [
         "spawn",
         "spawnWith:",
+        "spawnAs:",
+        "spawnWith:as:",
+        "supervise",
         "runAll",
         "runAll:",
         "run:",

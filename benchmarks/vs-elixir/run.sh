@@ -4,12 +4,15 @@
 #
 # Build both sides and run the Beamtalk vs Elixir microbenchmarks in one node.
 #
-#   benchmarks/vs-elixir/run.sh [bench|profile] [ROUNDS] [ROW_IDS]
+#   benchmarks/vs-elixir/run.sh [--layouts N] [bench|profile] [ROUNDS] [ROW_IDS]
 #
 #   bench    (default) interleaved rounds, markdown table on stdout
 #   profile  per-row function call counts (what each operation calls)
 #   invalidate  invalidate/1 of a base class over N subclasses x K warmed
 #            static call keys (BT-4431); ROUNDS is the rounds per shape
+#
+# --layouts N times the same build under N code layouts, one report each
+# (default 1; see ../layouts.sh and README.md § Code layouts).
 #
 # BEAMTALK selects the compiler (default: `beamtalk` on PATH, else the repo's
 # dist/bin/beamtalk); its sysroot supplies the runtime and stdlib.
@@ -17,6 +20,10 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+# shellcheck source=../layouts.sh
+source "$here/../layouts.sh"
+parse_layouts "$@"
+set -- ${ARGS[@]+"${ARGS[@]}"}
 mode="${1:-bench}"
 rounds="${2:-7}"
 rows="${3:-}"
@@ -71,4 +78,4 @@ esac
 export VS_BENCH_BT_EBIN="$bt_ebin"
 export VS_BENCH_BT_PROFILE="$bt_profile"
 export BEAMTALK_NO_FILE_LOG=1
-exec erl -noshell -pa "${paths[@]}" -eval "vs_bench:$entry($args), halt()."
+exec_erl_layouts "$out/layouts" -pa "${paths[@]}" -eval "vs_bench:$entry($args), halt()."

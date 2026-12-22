@@ -488,7 +488,14 @@ defmodule BtAttachWeb.Live.SystemBrowserTest do
                SystemBrowser.handle_event("complete", %{"code" => "Int"}, socket)
     end
 
-    test "diagnostics replies with the stub's diagnostic list, no session_pid needed" do
+    test "diagnostics replies with the stub's diagnostic list" do
+      socket = base_socket()
+
+      assert {:reply, %{"diagnostics" => []}, ^socket} =
+               SystemBrowser.handle_event("diagnostics", %{"code" => "3 + 4"}, socket)
+    end
+
+    test "diagnostics with no session_pid replies with an empty list (BT-6877)" do
       socket = base_socket(%{session_pid: nil})
 
       assert {:reply, %{"diagnostics" => []}, ^socket} =

@@ -44,7 +44,7 @@ import { indentUnit } from "@codemirror/language"
 import { beamtalkHighlighting } from "./bt_highlight"
 import { backendCompletion, completionQuery } from "./cm_autocomplete"
 import { backendHover, hoverQuery } from "./cm_hover"
-import { backendLint, lintQuery } from "./cm_lint"
+import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 
 export const ReplInput = {
   mounted() {
@@ -105,6 +105,7 @@ export const ReplInput = {
     // Server→input pushes: history recall and the post-submit clear both arrive as
     // `repl_set_input`, replacing the doc with the server-supplied text.
     this.handleEvent("repl_set_input", (payload) => this.setInput(payload))
+    this.handleEvent("lint_refresh", () => refreshLint(this.view))
     // After each appended entry the server asks the scrollback to scroll to the
     // newest result (classic terminal behaviour), so a submission's result is
     // revealed even if the user had scrolled up to read older output. Scope the

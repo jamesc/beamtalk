@@ -20,6 +20,14 @@ or `benchmarks/dispatch-overhead/run.sh <mode> ...`. `BEAMTALK=/path/to/beamtalk
 picks the compiler (its sysroot supplies the runtime and stdlib), as in
 `benchmarks/vs-elixir/run.sh`. The package is rebuilt with `--force --optimize` on every run: dispatch numbers need the optimised BEAM profile, not the dev build (BT-6099), and the script prints which profile it used.
 
+**Code layouts.** A time can move by tens of percent with no change to the code,
+from where the JIT places it, and rounds of one run all share one layout.
+`--layouts N` (1 to 13, default 1, anywhere in the arguments) runs the mode under
+N layouts, each output after a `# layout i/N (pad P)` line. Before calling a
+change in ns/op real, compare the best **and** the median over 5 or more layouts
+of both builds. `count` and `reductions/op` do not depend on layout. The method
+is described in [`../vs-elixir/README.md`](../vs-elixir/README.md#code-layouts-bt-6669).
+
 ## Rows
 
 | Id | Group | Operation |

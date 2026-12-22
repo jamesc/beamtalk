@@ -144,7 +144,7 @@ fn nlr_arm_result(val_var: &str, state_var: &str, boundary: &NlrBoundary) -> Doc
             trace_source: Some(source),
         } => docvec![
             "{[{",
-            leaf::binary_lit(source),
+            leaf::expression_binary_lit(source),
             ", ",
             leaf::var(val_var.to_string()),
             "}], ",
