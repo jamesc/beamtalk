@@ -73,7 +73,7 @@ See: ADR 0006 (Unified Method Dispatch), ADR 0043 (Sync-by-Default Actor Messagi
 %% tests (BT-5939).
 -export([classify_receiver/1]).
 %% Exported for `beamtalk_pending_call` (ADR 0168).
--export([asks_hash/2]).
+-export([from_reference/3]).
 
 %% A receiver whose dynamic send is answered by its class's compiled
 %% `dispatch/3` in the caller: a raw-term primitive or a `String`. The fast

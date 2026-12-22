@@ -73,12 +73,12 @@ request(_Selector, _Actor, Args, Method) when not is_list(Args) ->
 request(Selector, Actor, Args, Method) ->
     case beamtalk_message_dispatch:classify_receiver(Actor) of
         {actor, Ref, Class} ->
-            check_selector(Selector, Args, Method),
+            check_selector(Actor, Selector, Args, Method),
             {Receiver, Name} = resolve(Ref),
             Receiver =:= self() andalso raise_to_self(Selector, Method),
             send_request(Receiver, Name, Class, Selector, Args);
         {dead, Class} ->
-            check_selector(Selector, Args, Method),
+            check_selector(Actor, Selector, Args, Method),
             send_request(undefined, undefined, Class, Selector, Args);
         _NotAnActor ->
             beamtalk_error:raise_type_error(
@@ -92,11 +92,11 @@ request(Selector, Actor, Args, Method) ->
     end.
 
 %% A selector a sync send answers in the caller, without a message to the actor.
--spec check_selector(atom(), list(), atom()) -> ok.
-check_selector(Selector, Args, Method) ->
+-spec check_selector(term(), atom(), list(), atom()) -> ok.
+check_selector(Actor, Selector, Args, Method) ->
     InCaller =
         beamtalk_actor_send:needs_resolved_pid(Selector) orelse
-            beamtalk_message_dispatch:asks_hash(Selector, Args),
+            beamtalk_message_dispatch:from_reference(Actor, Selector, Args) =/= ask_actor,
     case InCaller of
         false ->
             ok;
