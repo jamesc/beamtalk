@@ -2596,22 +2596,13 @@ windows_link_target_when_the_helper_fails_test() ->
     with_link_dir(fun(Dir) ->
         Link = <<Dir/binary, "/link">>,
         ok = file:make_symlink(<<"file.txt">>, Link),
-        Helper = binary_to_list(Dir) ++ "/helper",
-        Old = os:getenv("BEAMTALK_EXEC_PORT_BIN"),
-        true = os:putenv("BEAMTALK_EXEC_PORT_BIN", Helper),
-        try
-            %% Like an older helper, which does not know the mode.
-            ok = file:write_file(Helper, <<"#!/bin/sh\necho wrong\nexit 2\n">>),
-            ok = file:change_mode(Helper, 8#755),
+        %% Like an older helper, which does not know the mode.
+        Helper = beamtalk_subprocess_test_helpers:script("echo wrong\nexit 2"),
+        beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
             ?assertEqual({error, eio}, beamtalk_file:link_target({win32, nt}, Link)),
             ok = file:change_mode(Helper, 8#644),
             ?assertEqual({error, eio}, beamtalk_file:link_target({win32, nt}, Link))
-        after
-            case Old of
-                false -> os:unsetenv("BEAMTALK_EXEC_PORT_BIN");
-                _ -> os:putenv("BEAMTALK_EXEC_PORT_BIN", Old)
-            end
-        end
+        end)
     end).
 
 with_link_dir(Fun) ->

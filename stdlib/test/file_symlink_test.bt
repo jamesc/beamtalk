@@ -40,7 +40,9 @@ TestCase subclass: FileSymlinkTest
         // Only stderr: the success message has the names in the console's code page.
         out := OS run: "mklink {kind}{names} 2>&1 >nul"
         (File isSymlink: path) ifFalse: [
-          (out includesSubstring: "privilege") ifTrue: [self skip: "cannot create symlinks here"]
+          // The message is in the system's language, so ask OTP for a link too.
+          (Erlang file make_symlink: target with: path) isOk
+            ifFalse: [self skip: "cannot create symlinks here"]
           self fail: "mklink failed: {out}"
         ]
       ]
