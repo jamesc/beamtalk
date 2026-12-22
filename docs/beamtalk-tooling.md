@@ -114,7 +114,7 @@ Each position has a test in `crates/beamtalk-core/src/unparse/tests/format_comme
 | `beamtalk run Class selector --connect`, `bin/<name> rpc` | the log of the node it connects to | that node's level |
 | a release's `bin/<name> foreground` | OTP's `default` handler: stdout, or what the release's `sys.config` says | `notice` and above |
 
-`Logger logLevel: #info` in the program shows more (or less), and `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them.
+`Logger logLevel: #info` in the program shows more (or less), and `Logger logFormat: #json` switches the log to one JSON object per event, which also carries the `metadata:`. Log lines never go to the stdout of the commands in the first row, so piped output and `--format json` stay clean. A closed stderr (`beamtalk run … 2>&1 | head`) ends the log, not the program. Secrets are redacted in the same way in all of them. A release in the foreground logs to stdout because container platforms collect a service's log there.
 
 **`beamtalk run` exit codes (Unix):** 0 on clean exit, SIGINT (Ctrl+C) or SIGTERM (the node shuts down cleanly). 1 when the program raises an uncaught error or the class or selector does not exist. `128 + signal` when the BEAM process is killed by a signal it does not handle (e.g. 137 for SIGKILL, 139 for SIGSEGV). Windows always exits 1 on abnormal termination.
 
