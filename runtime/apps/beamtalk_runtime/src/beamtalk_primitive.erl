@@ -694,7 +694,8 @@ print_sorted_pairs([{Label, _} | _] = Pairs, Max) ->
         fun({Other, _}) -> binary:longest_common_prefix([Label, Other]) =:= Size end, Pairs
     ),
     Texts = lists:sort([
-        <<L/binary, (print_string(V, max(0, beamtalk_list_shape:shrink(Max, byte_size(L)))))/binary>>
+        <<L/binary,
+            (print_string(V, max(0, beamtalk_list_shape:shrink(Max, byte_size(L)))))/binary>>
      || {L, V} <- Alike
     ]),
     Left = beamtalk_list_shape:shrink(Max, iolist_size(Texts) + 2 * length(Texts)),
