@@ -359,8 +359,8 @@ reflection_class_test_() ->
             {"Integer 42", 'bt@stdlib@integer', 42, 'Integer'},
             {"Integer -100", 'bt@stdlib@integer', -100, 'Integer'},
             {"Integer 0", 'bt@stdlib@integer', 0, 'Integer'},
-            {"String hello", 'bt@stdlib@string', <<"hello">>, 'String'},
-            {"String empty", 'bt@stdlib@string', <<>>, 'String'},
+            {"String hello", 'bt@stdlib@string', {beamtalk_string, <<"hello">>}, 'String'},
+            {"String empty", 'bt@stdlib@string', {beamtalk_string, <<>>}, 'String'},
             {"true", 'bt@stdlib@true', true, 'True'},
             {"false", 'bt@stdlib@false', false, 'False'},
             {"nil", 'bt@stdlib@undefined_object', nil, 'UndefinedObject'},
@@ -368,6 +368,53 @@ reflection_class_test_() ->
             {"Tuple", 'bt@stdlib@tuple', {a, b, c}, 'Tuple'}
         ]
     ].
+
+%% BT-6665: the clause choice of `reflected_responds_to/3` and
+%% `reflected_perform/4`. A class or metaclass object is answered as a direct
+%% send is; anything else, a non-Symbol selector or non-list arguments go to the
+%% module passed in (`lists`, so that reaching it is visible: it has no
+%% `has_method/1` or `dispatch/3`).
+reflected_fallback_test_() ->
+    Class = {?BT_CLASS_OBJECT_TAG, 'Integer', self()},
+    Meta = {?BT_METACLASS_OBJECT_TAG, 'Integer', self()},
+    Responds = [
+        {"class object, non-Symbol selector", Class, 42},
+        {"metaclass object, non-Symbol selector", Meta, 42},
+        {"other receiver", 42, abs}
+    ],
+    Performs = [
+        {"class object, non-Symbol selector", Class, 42, []},
+        {"class object, non-list arguments", Class, name, nil},
+        {"metaclass object, non-Symbol selector", Meta, 42, []},
+        {"metaclass object, non-list arguments", Meta, name, nil},
+        {"other receiver", 42, abs, []}
+    ],
+    [
+        {
+            "respondsTo: " ++ Label,
+            ?_assertError(
+                undef, beamtalk_primitive:reflected_responds_to(Self, lists, Selector)
+            )
+        }
+     || {Label, Self, Selector} <- Responds
+    ] ++
+        [
+            {
+                "perform: " ++ Label,
+                ?_assertError(
+                    undef, beamtalk_primitive:reflected_perform(Self, lists, Selector, Args)
+                )
+            }
+         || {Label, Self, Selector, Args} <- Performs
+        ].
+
+%% A metaclass object is sent the selector itself, not the module passed in.
+reflected_metaclass_test() ->
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+    Class = beamtalk_primitive:class_of_object_by_name('Integer'),
+    Meta = beamtalk_primitive:class_of_object(Class),
+    ?assertEqual(Meta, beamtalk_primitive:reflected_perform(Meta, lists, class, [])),
+    ?assert(beamtalk_primitive:reflected_responds_to(Meta, lists, class)).
 
 %% BT-4806: the former reflection_responds_to_{integer,string,boolean,nil,block,tuple,float}_test_
 %% generators. Each row is one `respondsTo:` question put directly to the receiver's stdlib
