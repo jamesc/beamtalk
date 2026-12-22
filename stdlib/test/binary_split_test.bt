@@ -1,0 +1,46 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Binary split: splits on bytes (BT-6703).
+
+TestCase subclass: BinarySplitTest
+
+  internal bytes: list :: List(Integer) -> Binary => Binary fromBytes: list
+
+  testSplitAtEveryMatch =>
+    parts := (self bytes: #(1, 0, 2, 0, 3)) split: (self bytes: #(0))
+    self assert: parts equals: #((self bytes: #(1)), (self bytes: #(2)), (self bytes: #(3)))
+
+  testSeparatorAtStartEndAndRepeated =>
+    parts := (self bytes: #(0, 1, 0, 0, 2, 0)) split: (self bytes: #(0))
+    empty := Binary empty
+    self assert: parts equals: #(empty, (self bytes: #(1)), empty, (self bytes: #(2)), empty)
+
+  testBytesThatAreNotUtf8 =>
+    parts := (self bytes: #(255, 254, 13, 10, 253)) split: (self bytes: #(13, 10))
+    self assert: parts equals: #((self bytes: #(255, 254)), (self bytes: #(253)))
+
+  testNonUtf8Separator =>
+    parts := (self bytes: #(1, 255, 2)) split: (self bytes: #(255))
+    self assert: parts equals: #((self bytes: #(1)), (self bytes: #(2)))
+
+  testNoMatch =>
+    bin := self bytes: #(255, 1)
+    self assert: (bin split: (self bytes: #(9))) equals: #(bin)
+
+  testEmptyReceiverAndEmptySeparator =>
+    self assert: (Binary empty split: (self bytes: #(0))) equals: #(Binary empty)
+    bin := self bytes: #(1, 2)
+    self assert: (bin split: Binary empty) equals: #(bin)
+
+  testStringSeparatorIsItsBytes =>
+    self
+      assert: ((self bytes: #(255, 44, 254)) split: ",")
+      equals: #((self bytes: #(255)), (self bytes: #(254)))
+
+  testStringReceiverStillAnswersStrings =>
+    self assert: ("a,b" split: ",") equals: #("a", "b")
+
+  testNonBinarySeparatorRaises =>
+    @expect type
+    self should: [(self bytes: #(1)) split: 1] raise: #type_error

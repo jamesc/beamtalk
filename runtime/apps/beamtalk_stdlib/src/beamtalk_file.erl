@@ -23,6 +23,9 @@ beamtalk_error records.
 | `readBinary:`                | Read entire file as raw binary         |
 | `writeBinary:contents:`      | Write binary data to file              |
 | `appendBinary:contents:`     | Append binary data to file             |
+| `isSymlink:`                 | Is the path a symbolic link            |
+| `readLink:`                  | Target of a symbolic link              |
+| `entryType:`                 | Type of an entry, links not followed   |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
 | `open:do:`                   | Block-scoped read handle, auto-closed  |
 | `open:mode:`                 | Open a FileHandle the caller closes    |
@@ -56,6 +59,9 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     open/3,
     isDirectory/1,
     isFile/1,
+    isSymlink/1,
+    readLink/1,
+    entryType/1,
     mkdir/1,
     mkdirAll/1,
     listDirectory/1,
@@ -80,7 +86,7 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -ifdef(TEST).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
 %% provoked portably from a test that may run as root.
--export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
+-export([file_error/5, 'open:do:'/2, 'open:mode:'/2, name_bytes/2]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -803,6 +809,117 @@ isFile(_) ->
     false.
 
 -doc """
+Test if a path is itself a symbolic link, without following it.
+
+Returns false for anything else, including a missing path and a platform or
+file system with no symbolic links.
+
+A path that is not a String raises `type_error`. That differs on purpose from
+`isFile/1` and `isDirectory/1`, which answer false.
+""".
+-spec isSymlink(beamtalk_string:t() | binary()) -> boolean().
+isSymlink(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'isSymlink:', ?PATH_HINT),
+    %% The path goes to `file` as the bytes it is, so a name that is not valid
+    %% UTF-8 (which `listDirectory:` reports) can still be asked about.
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = symlink}} -> true;
+        _ -> false
+    end.
+
+-doc """
+The type of the entry at a path, without following a symbolic link.
+
+Returns a Result ok map holding `file`, `directory`, `symlink` or `other`.
+""".
+-spec entryType(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+entryType(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'entryType:', ?PATH_HINT),
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = Type}} ->
+            beamtalk_result:from_tagged_tuple({ok, entry_type(Type)});
+        {error, Reason} ->
+            file_error_result(
+                'entryType:', path_detail(Path), Reason, entry_failures(), undefined
+            )
+    end.
+
+-spec entry_type(device | directory | other | regular | symlink | undefined) ->
+    file | directory | symlink | other.
+entry_type(regular) -> file;
+entry_type(directory) -> directory;
+entry_type(symlink) -> symlink;
+entry_type(_) -> other.
+
+-doc """
+The target of a symbolic link, as stored in the link (not resolved).
+
+Returns a Result ok map holding the target String. A target that is not valid
+UTF-8 is a `parse_error` whose `target` detail holds its bytes.
+""".
+-spec readLink(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+readLink(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readLink:', ?PATH_HINT),
+    %% `read_link_all`, not `read_link`: the latter fails on a target that is
+    %% not valid in the file name encoding.
+    case file:read_link_all(Path) of
+        {ok, Target0} ->
+            Target = name_bytes(Target0),
+            case beamtalk_primitive:is_utf8(Target) of
+                true ->
+                    beamtalk_result:from_tagged_tuple(
+                        {ok, beamtalk_primitive:string_from_binary(Target)}
+                    );
+                false ->
+                    encoding_error_result(
+                        'readLink:',
+                        <<"Link target is not valid UTF-8; its bytes are in the #target detail">>,
+                        (path_detail(Path))#{target => Target}
+                    )
+            end;
+        {error, Reason} ->
+            file_error_result(
+                'readLink:',
+                path_detail(Path),
+                Reason,
+                [{einval, io_error, <<"Path is not a symbolic link">>} | entry_failures()],
+                undefined
+            )
+    end.
+
+-doc "Classification for operations that look at a directory entry itself.".
+-spec entry_failures() -> [{atom(), atom(), binary()}].
+entry_failures() ->
+    [
+        {enoent, file_not_found, <<"Check that the path exists">>},
+        {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
+        {eacces, permission_denied, <<"Check directory permissions">>}
+    ].
+
+-doc "`name_bytes/2` under this node's file name encoding.".
+-spec name_bytes(file:filename_all()) -> binary().
+name_bytes(Name) ->
+    name_bytes(Name, file:native_name_encoding()).
+
+-doc """
+The bytes on disk of a file name as `file` answers it.
+
+A binary is a raw name already. A charlist holds characters in `utf8` mode, and
+one character per byte in `latin1` mode (a node started under `LANG=C`).
+""".
+-spec name_bytes(file:filename_all(), latin1 | utf8) -> binary().
+name_bytes(Name, _Encoding) when is_binary(Name) -> Name;
+name_bytes(Name, latin1) -> list_to_binary(Name);
+name_bytes(Name, utf8) -> unicode:characters_to_binary(Name).
+
+-doc "A `parse_error` Result for file system text that is not valid UTF-8.".
+-spec encoding_error_result(atom(), binary(), map()) -> beamtalk_result:t().
+encoding_error_result(Selector, Hint, Details) ->
+    Error0 = beamtalk_error:new(parse_error, 'File', Selector, Hint),
+    Error = beamtalk_error:with_details(Error0, Details),
+    beamtalk_result:from_tagged_tuple({error, Error}).
+
+-doc """
 Create a directory. Returns a Result error if the parent does not exist.
 
 Returns a Result ok map on success, Result error map on failure.
@@ -854,6 +971,10 @@ List entries in a directory as a List (Beamtalk array) of Strings.
 
 Returns only entry names (not full paths). Returns a Result error map
 if the directory does not exist or cannot be read.
+
+An entry name that is not valid UTF-8 cannot be a String, so it makes the
+whole call a `parse_error` rather than being left out: `invalidNames` holds
+those names as Binaries and `entries` the other names.
 """.
 -spec listDirectory(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 listDirectory(Path0) ->
@@ -871,16 +992,11 @@ listDirectory(Path0) ->
             Error = beamtalk_error:with_details(Error0, path_detail(Path)),
             beamtalk_result:from_tagged_tuple({error, Error});
         false ->
-            case file:list_dir(PathStr) of
+            %% `list_dir_all`, not `list_dir`: the latter skips names that are
+            %% not valid in the file name encoding.
+            case file:list_dir_all(PathStr) of
                 {ok, Entries} ->
-                    beamtalk_result:from_tagged_tuple(
-                        {ok, [
-                            beamtalk_primitive:string_from_binary(
-                                unicode:characters_to_binary(E)
-                            )
-                         || E <- Entries
-                        ]}
-                    );
+                    list_result(Path, [name_bytes(E) || E <- Entries]);
                 {error, Reason} ->
                     file_error_result(
                         'listDirectory:',
@@ -894,6 +1010,24 @@ listDirectory(Path0) ->
                         undefined
                     )
             end
+    end.
+
+-spec list_result(binary(), [binary()]) -> beamtalk_result:t().
+list_result(Path, Names) ->
+    {Valid, Invalid} = lists:partition(fun beamtalk_primitive:is_utf8/1, Names),
+    Strings = [beamtalk_primitive:string_from_binary(N) || N <- Valid],
+    case Invalid of
+        [] ->
+            beamtalk_result:from_tagged_tuple({ok, Strings});
+        _ ->
+            encoding_error_result(
+                'listDirectory:',
+                <<
+                    "Directory holds names that are not valid UTF-8; "
+                    "see the #invalidNames and #entries details"
+                >>,
+                (path_detail(Path))#{invalidNames => Invalid, entries => Strings}
+            )
     end.
 
 -doc """
