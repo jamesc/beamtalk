@@ -850,6 +850,15 @@ def example_dirs(need):
     return dirs
 
 
+def sweep_constructors(package):
+    """Run the constructors of a built example that run in the caller, and check that each leaves
+    nothing tied to that process (ADR 0167 §4, `beamtalk_constructor_sweep`)."""
+    paths = [*sorted((RUNTIME / "_build/default/lib").glob("*/ebin")),
+             RUNTIME / "apps/beamtalk_stdlib/ebin", package / "_build/dev/ebin"]
+    return run(["erl", "-noshell", "-pa", *map(str, paths), "-run", "beamtalk_constructor_sweep", "main",
+                str(package / "_build/dev/ebin")])
+
+
 def cmd_run_examples(args):
     """`run-test-examples` and `run-build-examples`: per example package, with the built `beamtalk`."""
     recipe = "run-build-examples" if args.build else "run-test-examples"
@@ -873,7 +882,8 @@ def cmd_run_examples(args):
         if not (d / "test").is_dir():
             continue
         out(f"  Testing {d.name}...")
-        if run([exe, "test", "--warnings-as-errors"], cwd=d, env=beamtalk_env()) == 0:
+        if run([exe, "test", "--warnings-as-errors"], cwd=d, env=beamtalk_env()) == 0 \
+                and sweep_constructors(d) == 0:
             passed += 1
         else:
             out(f"❌ {d.name} tests failed")
