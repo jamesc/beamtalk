@@ -3799,6 +3799,26 @@ fn e2e_method_save_knows_the_protocols_of_other_files() {
         check(&mut client, "save-method", "3");
     }
 
+    // An unsaved edit of a dependency's protocol outlives a sync, which activates the
+    // dependencies again: a save after it compiles with the edit.
+    client
+        .eval("LibGreets >> libGreeting -> String => \"edited\"")
+        .expect("edit a protocol of the dependency");
+    let sync = client
+        .send_op(&RequestBuilder::load_project(&app.to_string_lossy(), false))
+        .expect("sync");
+    assert!(!sync.is_error(), "{sync:?}");
+    client
+        .eval("UsesLib >> added => 4")
+        .expect("save after the sync");
+    for class in ["UsesLib", "UsesQualified"] {
+        assert_eq!(
+            client.eval(&format!("{class} new libGreeting")).as_deref(),
+            Ok("\"edited\""),
+            "{class}"
+        );
+    }
+
     // A class typed at the prompt knows them too, and one that does not exist is
     // still an error.
     client
@@ -3806,7 +3826,7 @@ fn e2e_method_save_knows_the_protocols_of_other_files() {
         .expect("inline class");
     assert_eq!(
         client.eval("Typed new libGreeting").as_deref(),
-        Ok("\"lib →\"")
+        Ok("\"edited\"")
     );
     let error = client
         .eval("Value subclass: Lost\n  uses: NoSuchProtocol\n\n  who -> String => \"t\"")
@@ -3815,4 +3835,77 @@ fn e2e_method_save_knows_the_protocols_of_other_files() {
         error.contains("unknown protocol") && error.contains("NoSuchProtocol"),
         "{error}"
     );
+}
+
+/// BT-6924: a method save keeps the class's other text, whatever its characters, and
+/// however the class came in: loaded from its beam at startup, from a file or typed at
+/// the prompt. A method saved again from the source the workspace shows, as an editor
+/// does, then reaches the file as it was.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_method_save_keeps_the_other_text_of_the_class() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    let class = |name: &str| {
+        format!("Value subclass: {name}\n  /// ünit\n  who -> String => \"é→\"\n\n  gone => 1\n")
+    };
+    write_package(
+        &app,
+        "e2e_text_app",
+        "",
+        &[
+            ("src/text_built.bt", class("TextBuilt")),
+            (
+                "src/text_greets.bt",
+                "Protocol define: TextGreets\n  /// ünit\n  hello -> String => \"é→\"\n\n  \
+                 other -> Integer => 1\n"
+                    .to_string(),
+            ),
+            (
+                "src/text_user.bt",
+                "Value subclass: TextUser\n  uses: TextGreets\n".to_string(),
+            ),
+        ],
+    );
+    build_project(&app);
+    let manager = ProcessManager::start_library_project(&app, "e2e_text_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let mut eval = |send: &str| {
+        client
+            .eval(send)
+            .unwrap_or_else(|error| panic!("{send}: {error}"))
+    };
+
+    let loaded = app.join("src/text_loaded.bt");
+    fs::write(&loaded, class("TextLoaded")).expect("write class");
+    eval(&format!(
+        "Workspace load: \"{}\"",
+        loaded.to_string_lossy().replace('\\', "/")
+    ));
+    eval(&class("TextTyped"));
+
+    for name in ["TextBuilt", "TextLoaded", "TextTyped"] {
+        eval(&format!("{name} >> added => 1"));
+        assert_eq!(eval(&format!("{name} new who")), "\"é→\"", "{name}");
+        eval(&format!(
+            "{name} compile: #who source: ({name} >> #who) source"
+        ));
+        eval(&format!("{name} removeSelector: #gone"));
+        assert_eq!(eval(&format!("{name} new who")), "\"é→\"", "{name}");
+    }
+
+    // The same for a protocol that was loaded from its beam.
+    eval("TextGreets >> other -> Integer => 2");
+    assert_eq!(eval("TextUser new other"), "2");
+    assert_eq!(eval("TextUser new hello"), "\"é→\"");
+
+    eval("Workspace flush");
+    for file in ["text_built.bt", "text_loaded.bt", "text_greets.bt"] {
+        let text = fs::read_to_string(app.join("src").join(file)).expect("read source");
+        assert!(
+            text.contains("\"é→\"") && text.contains("/// ünit"),
+            "{file}: {text}"
+        );
+    }
 }

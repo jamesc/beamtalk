@@ -35,8 +35,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/2,
     track_protocol_source/3,
     track_module_protocols/2,
+    track_new_module_protocols/2,
     with_ambient_protocol_sources/1,
-    source_text/1,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -47,6 +47,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     install_protocol/3,
     load_failure/3,
     store_class_source/2,
+    decode_source/1,
+    source_text/1,
+    encode_source/1,
     class_keys/1,
     module_class_keys/1,
     edit_module_classes/2,
@@ -453,6 +456,35 @@ store_class_source(Name, Source) ->
         fun beamtalk_error:raise/1
     ).
 
+-doc """
+The text of a source file or a Beamtalk String as the loaders and
+`beamtalk_workspace_meta` hold it: a list of code points. `{error, _}` for bytes that
+are not UTF-8.
+
+Every tracked source has this one form, whether it came from a file or from an edit.
+Taking a file's bytes for characters garbled every character above U+007F in a class
+as soon as one of its methods was edited (BT-6888).
+""".
+-spec decode_source(binary()) -> {ok, string()} | {error, binary()}.
+decode_source(Binary) ->
+    case unicode:characters_to_list(Binary) of
+        Source when is_list(Source) -> {ok, Source};
+        _ -> {error, <<"it is not valid UTF-8">>}
+    end.
+
+-doc "`decode_source/1`, with bytes that are not UTF-8 taken as Latin-1.".
+-spec source_text(binary()) -> string().
+source_text(Binary) ->
+    case decode_source(Binary) of
+        {ok, Source} -> Source;
+        {error, _} -> binary_to_list(Binary)
+    end.
+
+-doc "The UTF-8 bytes of a source held as `decode_source/1` answers it.".
+-spec encode_source(string()) -> binary().
+encode_source(Source) ->
+    <<_/binary>> = unicode:characters_to_binary(Source).
+
 -doc "The class keys for a loader's `[#{name := _}]` class list.".
 -spec class_keys([map()]) -> [binary()].
 class_keys(Classes) ->
@@ -760,7 +792,7 @@ with_ambient_protocol_sources(Options) ->
     maps:merge(
         #{
             protocol_sources => maps:map(
-                fun(_Name, Source) -> source_text(Source) end,
+                fun(_Name, Source) -> encode_source(Source) end,
                 beamtalk_workspace_meta:all_protocol_sources()
             ),
             %% BT-4828: the paths ride beside the texts, so codegen can
@@ -772,23 +804,6 @@ with_ambient_protocol_sources(Options) ->
         },
         Options
     ).
-
--doc """
-A tracked source as UTF-8. A source read from a file is the list of the file's
-bytes, one that an edit made is a list of characters. The compiler port refuses a
-request with a text that is not UTF-8.
-""".
--spec source_text(string()) -> binary().
-source_text(Source) ->
-    try list_to_binary(Source) of
-        Bytes ->
-            case unicode:characters_to_binary(Bytes) of
-                Bytes -> Bytes;
-                _ -> unicode:characters_to_binary(Source)
-            end
-    catch
-        error:badarg -> unicode:characters_to_binary(Source)
-    end.
 
 %% Record this file's protocol source(s) (ADR 0127 §10a / BT-3593) so a
 %% LATER cross-file `uses:` — an ordinary `:load` of a class in a different
@@ -805,22 +820,44 @@ track_protocol_source(ProtocolInfo, Source) ->
 Track the source of the protocols `Module` defines, for a module that was loaded
 from its compiled file: a class that `uses:` one compiles against that source,
 whoever loaded the protocol. A module without protocols is left alone.
+
+The text is the file's as it is now. When it was edited after the build, it is newer
+than the loaded code until the next sync, as is the class source that the workspace
+stores at startup.
 """.
 -spec track_module_protocols(module(), file:filename() | undefined) -> ok.
-track_module_protocols(_Module, undefined) ->
-    ok;
 track_module_protocols(Module, SourcePath) ->
-    Protocols = [
+    track_file_protocols(Module, module_protocols(Module), SourcePath).
+
+-doc """
+`track_module_protocols/2` for the protocols whose source is not tracked yet. A sync
+activates modules that are loaded already, and their tracked source can have edits
+that the file does not.
+""".
+-spec track_new_module_protocols(module(), file:filename() | undefined) -> ok.
+track_new_module_protocols(Module, SourcePath) ->
+    Tracked = beamtalk_workspace_meta:all_protocol_sources(),
+    New = [Name || Name <- module_protocols(Module), not is_map_key(Name, Tracked)],
+    track_file_protocols(Module, New, SourcePath).
+
+-spec module_protocols(module()) -> [binary()].
+module_protocols(Module) ->
+    [
         atom_to_binary(Name)
      || Name <- beamtalk_protocol_registry:all_protocol_names(),
         #{module := M} <- [beamtalk_protocol_registry:protocol_info(Name)],
         M =:= Module
-    ],
-    case Protocols =/= [] andalso file:read_file(SourcePath) of
+    ].
+
+-spec track_file_protocols(module(), [binary()], file:filename() | undefined) -> ok.
+track_file_protocols(_Module, [], _SourcePath) ->
+    ok;
+track_file_protocols(_Module, _Protocols, undefined) ->
+    ok;
+track_file_protocols(Module, Protocols, SourcePath) ->
+    case file:read_file(SourcePath) of
         {ok, Source} ->
-            track_protocol_source(#{protocols => Protocols}, binary_to_list(Source), SourcePath);
-        false ->
-            ok;
+            track_protocol_source(#{protocols => Protocols}, source_text(Source), SourcePath);
         {error, Reason} ->
             ?LOG_WARNING(
                 "Source of protocol module ~p not read: ~p",

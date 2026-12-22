@@ -132,7 +132,7 @@ activate_dependency_modules(ProjectPath) ->
     Opts = #{
         on_activate => fun({Module, SourcePath}) ->
             beamtalk_workspace_meta:register_module(Module, SourcePath),
-            beamtalk_repl_loader_support:track_module_protocols(Module, SourcePath)
+            beamtalk_repl_loader_support:track_new_module_protocols(Module, SourcePath)
         end
     },
     DepErrors = beamtalk_module_activation:activate_dependencies(ProjectPath, Opts),
@@ -209,7 +209,7 @@ store_bootstrap_class_source(_ModuleName, undefined) ->
 store_bootstrap_class_source(ModuleName, SourcePath) ->
     case file:read_file(SourcePath) of
         {ok, Binary} ->
-            Source = binary_to_list(Binary),
+            Source = beamtalk_repl_loader_support:source_text(Binary),
             ClassNames = beamtalk_module_activation:extract_class_names(ModuleName),
             lists:foreach(
                 fun(ClassName) ->

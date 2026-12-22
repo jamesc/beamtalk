@@ -1166,7 +1166,7 @@ load_metadata_from_disk(State) ->
                                         (K, V, Acc) when is_binary(K), is_binary(V) ->
                                             keep_if_class_source_fresh(
                                                 K,
-                                                binary_to_list(V),
+                                                beamtalk_repl_loader_support:source_text(V),
                                                 ValidatedModules,
                                                 SnapshotMtime,
                                                 Acc

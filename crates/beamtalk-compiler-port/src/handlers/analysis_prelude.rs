@@ -96,11 +96,19 @@ pub(super) fn request_package(
 ) -> Result<Arc<PackageContext>, Term> {
     let texts = extract_optional_string_map(request, "protocol_sources")?;
     let paths = extract_optional_string_map(request, "protocol_source_paths")?;
+    let mut packages: HashMap<Option<&std::path::Path>, Option<String>> = HashMap::new();
     let mut defs = Vec::new();
     let mut sources = ProtocolSourceMap::new();
     for (name, text) in &texts {
         let path = paths.get(name);
-        let package = path.and_then(|path| scope.foreign_package(path));
+        // The protocols of a package are mostly in one directory: read its
+        // manifest once.
+        let package = path.and_then(|path| {
+            packages
+                .entry(std::path::Path::new(path).parent())
+                .or_insert_with(|| scope.foreign_package(path))
+                .clone()
+        });
         defs.extend(parse_protocol_def(name, text, package.as_deref()));
         insert_protocol_source(
             &mut sources,

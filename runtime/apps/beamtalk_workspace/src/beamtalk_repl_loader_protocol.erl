@@ -265,7 +265,7 @@ partition_by_stored_source(UserAtoms) ->
 %% never matched, not a correctness risk.
 -spec build_protocol_sources_map([atom()], string()) -> #{binary() => binary()}.
 build_protocol_sources_map(ProtocolAtoms, Source) ->
-    SourceBin = beamtalk_repl_loader_support:source_text(Source),
+    SourceBin = beamtalk_repl_loader_support:encode_source(Source),
     maps:from_list([
         {atom_to_binary(ProtocolAtom, utf8), SourceBin}
      || ProtocolAtom <- ProtocolAtoms
@@ -542,7 +542,7 @@ rollback_one_install({ClassAtom, Path, _ClassNames}, OldProtocolSources, Context
 -spec filter_defined(#{binary() => string() | undefined}) -> #{binary() => binary()}.
 filter_defined(Sources) ->
     maps:from_list([
-        {NameBin, beamtalk_repl_loader_support:source_text(Source)}
+        {NameBin, beamtalk_repl_loader_support:encode_source(Source)}
      || {NameBin, Source} <- maps:to_list(Sources), Source =/= undefined
     ]).
 

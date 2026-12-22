@@ -90,16 +90,23 @@ reload_class_file_impl(Path, ExpectedClassName, BatchOpts) ->
                 {error, Reason} ->
                     {error, {read_error, Reason}};
                 {ok, SourceBin} ->
-                    Source = binary_to_list(SourceBin),
-                    case compute_package_module_name(Path) of
-                        {ok, ModuleNameOverride} ->
-                            reload_compile_and_load(
-                                Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
-                            );
-                        {error, _} = Error ->
-                            Error
+                    case beamtalk_repl_loader_support:decode_source(SourceBin) of
+                        {ok, Source} -> reload_source(Source, Path, ExpectedClassName, BatchOpts);
+                        {error, Reason} -> {error, {read_error, Reason}}
                     end
             end
+    end.
+
+-spec reload_source(string(), string(), atom() | undefined, map()) ->
+    {ok, [map()]} | {error, term()}.
+reload_source(Source, Path, ExpectedClassName, BatchOpts) ->
+    case compute_package_module_name(Path) of
+        {ok, ModuleNameOverride} ->
+            reload_compile_and_load(
+                Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
+            );
+        {error, _} = Error ->
+            Error
     end.
 
 %% Compile and load a file for stateless reload.

@@ -3881,12 +3881,14 @@ t_saves_and_checks_know_image_protocols(Proj) ->
         )
     ).
 
-%% The text of a source kept as UTF-8 bytes or as characters.
-source_text_test_() ->
-    [
-        ?_assertEqual(<<"→é"/utf8>>, beamtalk_repl_loader_support:source_text(Source))
-     || Source <- [binary_to_list(<<"→é"/utf8>>), "→é"]
-    ] ++ [?_assertEqual(<<"é"/utf8>>, beamtalk_repl_loader_support:source_text("é"))].
+%% A tracked source is a list of code points, whatever it was read from.
+source_form_test() ->
+    Bytes = <<"→é"/utf8>>,
+    ?assertEqual({ok, "→é"}, beamtalk_repl_loader_support:decode_source(Bytes)),
+    ?assertEqual(Bytes, beamtalk_repl_loader_support:encode_source("→é")),
+    ?assertEqual("→é", beamtalk_repl_loader_support:source_text(Bytes)),
+    ?assertMatch({error, _}, beamtalk_repl_loader_support:decode_source(<<233>>)),
+    ?assertEqual("é", beamtalk_repl_loader_support:source_text(<<233>>)).
 
 t_reload_method_definition_existing(_Proj) ->
     Proj = live_project_dir(),
