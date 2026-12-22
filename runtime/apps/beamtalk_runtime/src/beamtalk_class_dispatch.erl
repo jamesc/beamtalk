@@ -1437,7 +1437,11 @@ retry_after_class_exit(ClassPid, ClassName, Generation, Selector, Args, Timeout)
 -spec raise_class_unavailable(
     class_name(),
     selector(),
-    in_class_process | unregistered_alive | killed | {constructor_owner, term()}
+    in_class_process
+    | unregistered_alive
+    | killed
+    | {constructor_owner, term()}
+    | {constructor_owner_not_started, term()}
 ) ->
     no_return().
 raise_class_unavailable(ClassName, Selector, Reason) ->
@@ -1450,7 +1454,9 @@ raise_class_unavailable(ClassName, Selector, Reason) ->
             killed ->
                 <<"Class was killed again as fast as it restarted">>;
             {constructor_owner, _} ->
-                <<"The process that runs the class's constructors ended before it answered; the constructor may have run">>
+                <<"The process that runs the class's constructors ended before it answered; the constructor may have run">>;
+            {constructor_owner_not_started, _} ->
+                <<"The process that runs the class's constructors could not be started (the runtime is not up, or is stopping); the constructor did not run">>
         end,
     Error0 = beamtalk_error:with_message(
         beamtalk_error:new(class_unavailable, ClassName, Selector), Message
