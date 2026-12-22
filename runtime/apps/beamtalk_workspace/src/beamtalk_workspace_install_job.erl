@@ -577,7 +577,7 @@ job_died_error(Job, Reason) ->
         iolist_to_binary([
             edit_of(Job),
             <<" stopped before it finished: ">>,
-            io_lib:format("~0p", [Reason])
+            io_lib:format("~0p", [beamtalk_value_redaction:redact(Reason)])
         ]),
         ?CHECK_SOURCE_HINT
     ).

@@ -126,13 +126,11 @@ register_name(Name, Pid) when is_atom(Name), is_pid(Pid) ->
                                     beamtalk_error:new(
                                         type_error, 'Actor', registerAs
                                     ),
-                                    beamtalk_error:chars_to_binary(
-                                        io_lib:format(
-                                            "Pid ~tp is not registerable "
-                                            "(dead, remote, or already "
-                                            "registered under another name)",
-                                            [Pid]
-                                        )
+                                    beamtalk_error:format_text(
+                                        "Pid ~tp is not registerable "
+                                        "(dead, remote, or already "
+                                        "registered under another name)",
+                                        [Pid]
                                     )
                                 )}
                     end
@@ -142,10 +140,10 @@ register_name(Name, Pid) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', registerAs),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "register_name/2 expects (atom, pid), got (~tp, ~tp)", [Name, Pid]
-                )
+            beamtalk_error:format_text(
+                "register_name/2 expects (atom, pid), got (~tp, ~tp)", [
+                    Name, Pid
+                ]
             )
         )}.
 
@@ -189,10 +187,10 @@ unregister_name(Name) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', unregister),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "unregister_name/1 expects atom, got ~tp", [Name]
-                )
+            beamtalk_error:format_text(
+                "unregister_name/1 expects atom, got ~tp", [
+                    Name
+                ]
             )
         )}.
 
@@ -213,10 +211,8 @@ whereis_name(Name) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', whereisName),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "whereis_name/1 expects atom, got ~tp", [Name]
-                )
+            beamtalk_error:format_text(
+                "whereis_name/1 expects atom, got ~tp", [Name]
             )
         )}.
 
@@ -272,11 +268,13 @@ boundary can translate to `Result error: ...`.
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', spawnAs),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "spawnAs/3 expects (atom, module, term), got (~tp, ~tp, ~tp)",
-                    [Name, Module, Args]
-                )
+            beamtalk_error:format_text(
+                "spawnAs/3 expects (atom, module, term), got (~tp, ~tp, ~tp)",
+                [
+                    Name,
+                    Module,
+                    Args
+                ]
             )
         )}.
 
@@ -304,11 +302,13 @@ and `'spawnAs'/3` (AGENTS.md "No duplicate implementations").
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', 'spawnAs:scope:'),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "spawnAsGlobal/3 expects (atom, module, term), got (~tp, ~tp, ~tp)",
-                    [Name, Module, Args]
-                )
+            beamtalk_error:format_text(
+                "spawnAsGlobal/3 expects (atom, module, term), got (~tp, ~tp, ~tp)",
+                [
+                    Name,
+                    Module,
+                    Args
+                ]
             )
         )}.
 

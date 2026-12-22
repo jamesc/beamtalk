@@ -1233,7 +1233,7 @@ apply_cap(Candidates, Cap) ->
 cap_note(0) ->
     undefined;
 cap_note(N) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp more not checked", [N])).
+    beamtalk_error:format_text("~tp more not checked", [N]).
 
 -doc """
 The one owner-recheck skeleton all triggers share: run `Source` (the owner's

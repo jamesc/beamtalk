@@ -149,7 +149,11 @@ main([]) ->
         %% BT-6768 - actors with a secret start argument, for a supervisor's
         %% reports: a compiled one and a `native:` one.
         "secret_worker",
-        "secret_native_actor"
+        "secret_native_actor",
+        %% BT-6812 - a Value with `class secretFields`, and an actor without
+        %% secrets of its own that holds one.
+        "secret_api_key",
+        "secret_key_holder"
     ],
     lists:foreach(
         fun(Basename) -> build_local_fixture(Beamtalk, FixturesDir, FixtureBuildDir, RepoRoot, Basename) end,
