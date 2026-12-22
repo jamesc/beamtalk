@@ -239,7 +239,7 @@ unique_seconds() ->
 
 %% The kill is sent before `run:` raises, but the process exits a moment later.
 assert_not_running(Command) ->
-    beamtalk_test_wait:until(fun() ->
+    Gone = fun() ->
         Lines = string:split(os:cmd("ps -A -o stat=,args="), "\n", all),
         not lists:any(
             fun(Line) ->
@@ -248,4 +248,6 @@ assert_not_running(Command) ->
             end,
             Lines
         )
-    end).
+    end,
+    %% Under EUnit's 5 s limit, so that a failure says what it waited for.
+    beamtalk_test_wait:until(Gone, 3000, 50).

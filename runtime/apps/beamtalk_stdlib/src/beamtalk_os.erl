@@ -114,6 +114,8 @@ Closing the port alone leaves the processes running. On Unix the port's
 shell leads its own process group, so killing the group takes the commands it
 started with it (all but one that moved to a group or session of its own).
 On Windows only the port is closed.
+If the whole group exited just before this and its id was already reused,
+the kill would reach the new holder; that window is accepted.
 """.
 -spec abandon(port()) -> ok.
 abandon(Port) ->
