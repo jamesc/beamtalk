@@ -55,9 +55,6 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
 
 -endif.
 
-%% A recorded mtime no file has, so the file counts as changed.
--define(NEVER_LOADED, {{1970, 1, 1}, {0, 0, 0}}).
-
 %%% ============================================================================
 %%% sync_project/2 — shared incremental sync logic
 %%% ============================================================================
@@ -355,7 +352,9 @@ do_sync_project_clean(
             false -> [];
             true -> UnchangedBt
         end,
-    LiveSources = unsaved_sources(Recompiled),
+    %% Not for a forced load, which takes every file from disk.
+    PutOff = [P || not Force, P <- put_off(ChangedBt, PrevBtMtimes)],
+    LiveSources = unsaved_sources(Recompiled ++ PutOff),
     DeletedBtCount = handle_deleted_files(DeletedBt),
     lists:foreach(
         fun(P) ->
@@ -436,26 +435,20 @@ do_sync_project_clean(
         not sets:is_element(P, BtErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulBtMtimes),
-    %% A file that does not compile against the new dependency is still to be
-    %% loaded: the next sync tries it again, though it has not changed. So is a
+    %% A file that failed is still to be loaded: the next sync tries it again, though
+    %% it may not have changed (a dependency did, or the load was forced). So is a
     %% loaded test file, which only a sync with tests compiles.
-    ToRetry = [P || P <- Recompiled, sets:is_element(P, BtErrorPaths)],
+    Failed = sets:to_list(sets:union(ErlErrorPaths, BtErrorPaths)),
     ToLoadWithTests = [
         P
      || RecompileAll,
         P <- maps:keys(ProjectMtimes),
         not is_map_key(P, BaselineMtimes)
     ],
-    ok = load_again_next_time(ToRetry ++ ToLoadWithTests),
-    %% Native files have no unsaved edits: saving one writes it. A new file is tried
-    %% again without this, and must not count as loaded: when it goes, the module of its
-    %% name would be removed, which can be another's.
-    ok = never_loaded([P || P <- sets:to_list(ErlErrorPaths), is_map_key(P, PrevErlMtimes)]),
-    %% `load_again_next_time/1` leaves out a file with unsaved edits, since it would be
-    %% loaded from disk. While one fails, the project is still to be compiled.
-    LiveFailed = lists:any(fun(P) -> is_map_key(P, LiveSources) end, ToRetry),
-    RecompileAll andalso not LiveFailed andalso
-        beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
+    %% A new file is tried again without this, and must not count as loaded: when a
+    %% native one goes, the module of its name would be removed, which can be another's.
+    ok = load_again_next_time(Failed ++ ToLoadWithTests, ProjectMtimes),
+    RecompileAll andalso beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
     Errors = lists:reverse(NativeErrors, BtErrors),
     %% BT-3662: `beamtalk build` is the only writer of the `.app` class list, so
     %% classes loaded here (or defined in the REPL) would stay invisible to
@@ -928,7 +921,7 @@ A file is "unchanged" if its mtime matches the stored value.
 "Deleted" files are those present in PreviousMtimes but not in
 the current file list.
 """.
--spec classify_files_by_change([string()], #{string() => calendar:datetime()}) ->
+-spec classify_files_by_change([string()], beamtalk_workspace_meta:file_mtimes()) ->
     {Changed :: [string()], Unchanged :: [string()], Deleted :: [string()]}.
 classify_files_by_change(CurrentFiles, PreviousMtimes) ->
     CurrentSet = sets:from_list(CurrentFiles),
@@ -969,8 +962,8 @@ matched component-wise (`beamtalk_workspace_file:path_inside/2`); the path
 `/p/foobar/src/a.bt` does not.
 """.
 -spec filter_mtimes_under_project(
-    #{string() => calendar:datetime()}, string()
-) -> #{string() => calendar:datetime()}.
+    beamtalk_workspace_meta:file_mtimes(), string()
+) -> beamtalk_workspace_meta:file_mtimes().
 filter_mtimes_under_project(Mtimes, ProjectRoot) ->
     maps:filter(
         fun
@@ -991,17 +984,34 @@ snapshot_file_mtimes(Files) ->
     [{Path, beamtalk_workspace_project_files:get_file_mtime(Path)} || Path <- Files].
 
 %% Have the next sync that covers these files compile them, though they have not
-%% changed. Not one with unsaved edits, which that sync would read from disk.
--spec load_again_next_time([string()]) -> ok.
-load_again_next_time(Paths) ->
-    Unsaved = unsaved_sources(Paths),
-    never_loaded([P || P <- Paths, not is_map_key(P, Unsaved)]).
-
--spec never_loaded([string()]) -> ok.
-never_loaded(Paths) ->
+%% changed. `Recorded` tells which version of each is loaded; a file that is not in it
+%% is new, and tried again anyway.
+-spec load_again_next_time([string()], beamtalk_workspace_meta:file_mtimes()) -> ok.
+load_again_next_time(Paths, Recorded) ->
     lists:foreach(
-        fun(Path) -> beamtalk_workspace_meta:set_file_mtime(Path, ?NEVER_LOADED) end, Paths
+        fun(Path) ->
+            case Recorded of
+                #{Path := {load_again, _}} ->
+                    ok;
+                #{Path := Mtime} ->
+                    beamtalk_workspace_meta:set_file_mtime(Path, {load_again, Mtime});
+                #{} ->
+                    ok
+            end
+        end,
+        Paths
     ).
+
+%% Of `Paths`, those that are to be loaded only because `load_again_next_time/2` said
+%% so: the file on disk is still the version that was loaded.
+-spec put_off([string()], beamtalk_workspace_meta:file_mtimes()) -> [string()].
+put_off(Paths, Recorded) ->
+    [
+        Path
+     || Path <- Paths,
+        #{Path := {load_again, Mtime}} <- [Recorded],
+        beamtalk_workspace_project_files:get_file_mtime(Path) =:= Mtime
+    ].
 
 -doc "Record file mtimes from a pre-load snapshot.".
 -spec record_file_mtimes_from_snapshot([{string(), calendar:datetime()}]) -> ok.

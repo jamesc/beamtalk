@@ -45,7 +45,10 @@ dependency_sync_test_() ->
             with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
             with(fun a_native_file_that_failed_is_compiled_again/1),
             with(fun a_native_file_that_never_loaded_is_not_unloaded/1),
-            with(fun an_unsaved_edit_that_failed_is_compiled_again/1)
+            with(fun an_unsaved_edit_that_failed_is_compiled_again/1),
+            with(fun an_edit_of_a_file_that_failed_stays/1),
+            with(fun an_edit_of_a_loaded_test_stays/1),
+            with(fun a_file_that_failed_in_a_forced_load_is_compiled_again/1)
         ]}}.
 
 with(Test) ->
@@ -387,39 +390,30 @@ a_stopped_sync_leaves_the_project_to_be_compiled(Dir) ->
     ok = with_workspace(Dir),
     File = filename:join([Dir, "src", "bt6888_app.bt"]),
     ok = file:write_file(File, "Object subclass: Bt6888App\n"),
-    Test = self(),
-    meck:new(beamtalk_repl_loader_reload, [passthrough]),
-    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, _, _) ->
-        Test ! {compiled, Path},
-        {ok, []}
-    end),
+    compiling(fun(_) -> {ok, []} end),
     {ok, _} = sync(Dir),
-    ?assertEqual([File], compiled()),
+    ?assertEqual([{File, disk}], compiled()),
     {ok, _} = sync(Dir),
     ?assertEqual([], compiled()),
 
     write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
-    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(_, _, _) ->
-        exit(self(), kill)
-    end),
+    compiling(fun(_) -> exit(self(), kill) end),
     {Pid, Ref} = spawn_monitor(fun() -> sync(Dir) end),
     receive
         {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(killed, Reason)
     end,
     ?assertEqual({2, 1, 1}, versions()),
 
-    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, _, _) ->
-        Test ! {compiled, Path},
-        {ok, []}
-    end),
+    ?assertEqual([{File, disk}], compiled()),
+    compiling(fun(_) -> {ok, []} end),
     {ok, _} = sync(Dir),
-    ?assertEqual([File], compiled()),
+    ?assertEqual([{File, disk}], compiled()),
     {ok, _} = sync(Dir),
     ?assertEqual([], compiled()).
 
 compiled() ->
     receive
-        {compiled, Path} -> [Path | compiled()]
+        {compiled, File} -> [File | compiled()]
     after 0 -> []
     end.
 
@@ -456,31 +450,95 @@ a_native_file_that_never_loaded_is_not_unloaded(Dir) ->
 
 an_unsaved_edit_that_failed_is_compiled_again(Dir) ->
     ok = with_workspace(Dir),
-    File = filename:join([Dir, "src", "bt6888_app.bt"]),
-    ok = file:write_file(File, "Object subclass: Bt6888App\n"),
+    File = loaded_file(Dir, "src", "Bt6888App"),
+    ok = beamtalk_workspace_meta:set_class_source(<<"Bt6888App">>, "live"),
+    compiling(fun(_) -> {error, {compile_error, <<"no such method">>}} end),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertEqual([{File, "live"}], compiled()),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertEqual([{File, "live"}], compiled()),
+    compiling(fun(_) -> {ok, []} end),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+    ?assertEqual([{File, "live"}], compiled()),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+    ?assertEqual([], compiled()).
+
+%% As when the user mends the class in the workspace.
+an_edit_of_a_file_that_failed_stays(Dir) ->
+    ok = with_workspace(Dir),
+    File = loaded_file(Dir, "src", "Bt6888App"),
+    compiling(fun(_) -> {error, {compile_error, <<"no such method">>}} end),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertEqual([{File, disk}], compiled()),
+    ok = beamtalk_workspace_meta:set_class_source(<<"Bt6888App">>, "live"),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertEqual([{File, "live"}], compiled()),
+    %% Mended in the file instead: the file counts, as for any that changed.
+    ok = file:write_file(File, "Object subclass: Bt6888App\n  mended => 1\n"),
+    ok = file:change_time(File, {{2030, 1, 1}, {0, 0, 0}}),
+    compiling(fun(_) -> {ok, []} end),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+    ?assertEqual([{File, disk}], compiled()).
+
+%% A sync without tests puts off the test files that are loaded.
+an_edit_of_a_loaded_test_stays(Dir) ->
+    ok = with_workspace(Dir),
+    Before = loaded_file(Dir, "test", "Bt6888EditedBefore"),
+    After = loaded_file(Dir, "test", "Bt6888EditedAfter"),
+    ok = beamtalk_workspace_meta:set_class_source(<<"Bt6888EditedBefore">>, "live before"),
+    compiling(fun(_) -> {ok, []} end),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    {ok, _} = sync(Dir),
+    ?assertEqual([], compiled()),
+    ok = beamtalk_workspace_meta:set_class_source(<<"Bt6888EditedAfter">>, "live after"),
+    WithTests = #{include_tests => true},
+    {ok, _} = beamtalk_workspace_project_sync:sync_project(Dir, WithTests),
+    ?assertEqual(
+        [{After, "live after"}, {Before, "live before"}], lists:sort(compiled())
+    ),
+    {ok, _} = beamtalk_workspace_project_sync:sync_project(Dir, WithTests),
+    ?assertEqual([], compiled()).
+
+a_file_that_failed_in_a_forced_load_is_compiled_again(Dir) ->
+    ok = with_workspace(Dir),
+    File = loaded_file(Dir, "src", "Bt6888App"),
+    compiling(fun(_) -> {error, {compile_error, <<"no such method">>}} end),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch(
+        {ok, #{errors := [_]}},
+        beamtalk_workspace_project_sync:sync_project(Dir, #{force => true})
+    ),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertEqual([{File, disk}, {File, disk}], compiled()).
+
+%% A file of the project that is loaded as it is on disk.
+loaded_file(Dir, Folder, Class) ->
+    File = filename:join([Dir, Folder, string:lowercase(Class) ++ ".bt"]),
+    ok = filelib:ensure_dir(File),
+    Source = "Object subclass: " ++ Class ++ "\n",
+    ok = file:write_file(File, Source),
+    ok = beamtalk_workspace_meta:set_class_source(list_to_binary(Class), Source),
     ok = beamtalk_workspace_meta:set_file_mtime(
         File, beamtalk_workspace_project_files:get_file_mtime(File)
     ),
-    Live = "Object subclass: Bt6888App\n  edited => 1\n",
-    ok = beamtalk_workspace_meta:set_class_source(<<"Bt6888App">>, Live),
-    meck:new(beamtalk_repl_loader_reload, [passthrough]),
-    Answer = fun(Result) ->
-        meck:expect(beamtalk_repl_loader_reload, reload_class_source, fun(Source, _, _) ->
-            ?assertEqual(Live, Source),
-            Result
-        end)
-    end,
-    Answer({error, {compile_error, <<"no such method">>}}),
-    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
-    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
-    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
-    Answer({ok, []}),
-    ?assertMatch({ok, #{errors := [], changed_count := 1}}, sync(Dir)),
-    ?assertEqual(3, meck:num_calls(beamtalk_repl_loader_reload, reload_class_source, '_')),
-    ?assertMatch({ok, #{errors := [], changed_count := 0}}, sync(Dir)),
-    ?assertEqual(3, meck:num_calls(beamtalk_repl_loader_reload, reload_class_source, '_')).
+    File.
+
+%% Compile files with `Answer` from now on; `compiled/0` tells which, and from what.
+compiling(Answer) ->
+    Test = self(),
+    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, _, _) ->
+        Test ! {compiled, {Path, disk}},
+        Answer(Path)
+    end),
+    meck:expect(beamtalk_repl_loader_reload, reload_class_source, fun(Source, Path, _) ->
+        Test ! {compiled, {Path, Source}},
+        Answer(Path)
+    end).
 
 with_workspace(Dir) ->
+    meck:new(beamtalk_repl_loader_reload, [passthrough]),
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     {ok, _} = beamtalk_workspace_meta:start_link(#{
         workspace_id => <<"bt6888">>,

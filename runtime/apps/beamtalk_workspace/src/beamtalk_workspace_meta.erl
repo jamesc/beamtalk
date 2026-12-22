@@ -90,6 +90,11 @@ and can be queried by other components (e.g., idle monitor).
 %% content.
 -define(GIT_PREFIX_KEY, git_prefix).
 
+%% The mtime of the version of a file that is loaded. `load_again`: a project sync is to
+%% compile it again, though the file has not changed.
+-type file_mtime() :: calendar:datetime() | {load_again, calendar:datetime()}.
+-type file_mtimes() :: #{string() => file_mtime()}.
+
 -record(state, {
     workspace_id :: binary(),
     project_path :: binary() | undefined,
@@ -111,7 +116,7 @@ and can be queried by other components (e.g., idle monitor).
     protocol_source_paths :: #{binary() => string()},
     %% Map from absolute file path (string) to mtime (erlang:universaltime()).
     %% Used by incremental load-project to detect changed files.
-    file_mtimes :: #{string() => calendar:datetime()},
+    file_mtimes :: file_mtimes(),
     %% ADR 0082 Phase 4: workspace-scoped settings (e.g. `autoflush`).
     %% Keyed by atom; persisted to metadata.json. Treated as opaque so future
     %% settings slot in without a schema migration.
@@ -143,7 +148,7 @@ and can be queried by other components (e.g., idle monitor).
     loaded_modules => [atom()]
 }.
 
--export_type([init_metadata/0, metadata/0]).
+-export_type([init_metadata/0, metadata/0, file_mtime/0, file_mtimes/0]).
 
 %%% Public API
 
@@ -397,7 +402,7 @@ Store the mtime for a loaded .bt file.
 Called after each successful file load during load-project, and by the
 bootstrap for each source whose activated `.beam` was built from it.
 """.
--spec set_file_mtime(string(), calendar:datetime()) -> ok.
+-spec set_file_mtime(string(), file_mtime()) -> ok.
 set_file_mtime(FilePath, Mtime) when is_list(FilePath) ->
     try
         gen_server:cast(?MODULE, {set_file_mtime, FilePath, Mtime})
@@ -410,7 +415,7 @@ set_file_mtime(FilePath, Mtime) when is_list(FilePath) ->
 Get all tracked file mtimes.
 Returns a map from absolute file path to its mtime at last load.
 """.
--spec get_file_mtimes() -> {ok, #{string() => calendar:datetime()}} | {error, not_started}.
+-spec get_file_mtimes() -> {ok, file_mtimes()} | {error, not_started}.
 get_file_mtimes() ->
     try
         gen_server:call(?MODULE, get_file_mtimes)
