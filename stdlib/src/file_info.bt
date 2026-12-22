@@ -1,7 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// FileInfo — the type, size, executable bit and mode of one file system entry.
+/// FileInfo — the type, size, executable bit, mode, inode and device of one file
+/// system entry.
 ///
 /// Answered by `File info:`, which does not follow symbolic links. It is a
 /// snapshot: it does not change when the file does.
@@ -22,3 +23,10 @@ sealed typed Value subclass: FileInfo
   /// setMode:mode:` takes them. `nil` for a symbolic link, whose own bits mean
   /// nothing, and on Windows, which has access control lists instead.
   field: mode :: Integer | Nil = nil
+  /// The number of the file on its device. Two paths are the same file when
+  /// both `inode` and `device` are equal; a symbolic link has its own. `nil` on
+  /// Windows, which has no inodes here: do not compare them there.
+  field: inode :: Integer | Nil = nil
+  /// The number of the device (file system) the entry is on. `nil` on Windows,
+  /// where Erlang knows only the drive letter.
+  field: device :: Integer | Nil = nil
