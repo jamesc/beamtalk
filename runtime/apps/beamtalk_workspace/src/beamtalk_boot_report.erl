@@ -110,13 +110,21 @@ log(#{meta := Meta} = Event, _Config) ->
             Text = logger_formatter:format(Event, #{
                 template => [msg], single_line => false
             }),
-            true = ets:insert(
-                ?TABLE,
-                {erlang:unique_integer([monotonic]), unicode:characters_to_binary(Text)}
-            ),
-            drop_oldest(ets:info(?TABLE, size));
+            keep(unicode:characters_to_binary(Text));
         false ->
             ok
+    end.
+
+%% A handler runs in the logging process, so it may still be here after
+%% `end_capture/0` deleted the table. That message has nowhere to go; raising
+%% would have Logger remove the handler and report it.
+-spec keep(binary()) -> ok.
+keep(Text) ->
+    try
+        true = ets:insert(?TABLE, {erlang:unique_integer([monotonic]), Text}),
+        drop_oldest(ets:info(?TABLE, size))
+    catch
+        error:badarg -> ok
     end.
 
 %% `Logger error:` logs under `[beamtalk, user]`; an application's own Erlang

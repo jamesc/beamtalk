@@ -60,6 +60,10 @@ started_writes_ok_and_stops_capturing_test() ->
         ?assertMatch({error, _}, logger:get_handler_config(beamtalk_boot_report))
     end).
 
+a_message_logged_after_capture_ended_is_dropped_test() ->
+    Event = #{level => error, msg => {string, "late"}, meta => #{time => 0}},
+    ?assertEqual(ok, beamtalk_boot_report:log(Event, #{})).
+
 with_log(Test) ->
     Dir = filename:join(
         temp_dir(), "bt_boot_report_" ++ beamtalk_test_unique:id()
