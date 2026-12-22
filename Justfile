@@ -765,6 +765,14 @@ coverage-build: build-erlang
     cargo run --bin beamtalk --quiet -- build-stdlib --quiet --warnings-as-errors
     echo "✅ Coverage prerequisites complete"
 
+# The tests that depend on the operating system (BT-6871): all stdlib EUnit, the path-sensitive
+# and exec-port EUnit modules, the BUnit suite and beamtalk-exec's tests. CI runs it on
+# macOS when a path of ci-table.toml's `[gate.os_dependent]` changes; `just test` covers
+# the same suites.
+[unix]
+test-os-dependent: coverage-build build-bins
+    @{{py}} -I scripts/ci/just_recipes.py os-tests '--epmd-port={{ test_epmd_port }}'
+
 # Build all example programs (examples/**/*.bt → BEAM)
 # Unix-only (bash loop); not available on Windows — use `beamtalk build examples/<pkg>` per package there.
 [unix]
