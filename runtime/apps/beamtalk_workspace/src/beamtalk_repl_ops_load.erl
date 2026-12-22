@@ -62,14 +62,19 @@ handle_term(<<"load-project">>, Params, _Msg, SessionPid) ->
         session_pid => SessionPid,
         package_name => maps:get(<<"package_name">>, Params, undefined)
     },
-    case beamtalk_workspace_project_sync:sync_project(Path, Options) of
-        {error, Err} ->
+    %% Native modules are loaded in this process, so what their load has to say is
+    %% queued here; a session's own loads report through `Result` (BT-6784).
+    Synced = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        beamtalk_workspace_project_sync:sync_project(Path, Options)
+    end),
+    case Synced of
+        {{error, Err}, _} ->
             {error, Err};
-        {ok, Result} ->
+        {{ok, Result}, LoadWarnings} ->
             %% Surface collision warnings to the load-project caller
             %% so that cross-project class collisions produce a clear
             %% diagnostic instead of silent eviction.
-            Warnings = maps:get(warnings, Result, []),
+            Warnings = maps:get(warnings, Result, []) ++ LoadWarnings,
             {load_project, maps:get(classes, Result),
                 beamtalk_workspace_project_sync:sync_errors(Result), maps:get(summary, Result),
                 Warnings}
@@ -118,7 +123,15 @@ handle_term(<<"save-native-source">>, Params, _Msg, _SessionPid) ->
     %% native is writable — deps/stdlib are rejected read-only.
     ModuleBin = maps:get(<<"module">>, Params, <<>>),
     Source = maps:get(<<"source">>, Params, <<>>),
-    save_native_source(ModuleBin, Source);
+    Saved = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        save_native_source(ModuleBin, Source)
+    end),
+    case Saved of
+        {{value, Value}, LoadWarnings} ->
+            {value, beamtalk_repl_ops:with_warnings(Value, LoadWarnings)};
+        {{error, _} = Error, _} ->
+            Error
+    end;
 handle_term(<<"save-section">>, Params, _Msg, _SessionPid) ->
     %% Add/rename a `// === Name ===` section-divider comment at the
     %% file/class level. Exactly one of `old_name` (rename) / `before_selector`

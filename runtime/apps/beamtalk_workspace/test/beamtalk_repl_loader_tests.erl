@@ -2452,7 +2452,7 @@ t_kill_job_mid_install_recovers(Proj) ->
         ]
     ).
 
-%% Killed inside hot reload (parked on entry to `trigger_code_change/3`, with the
+%% Killed inside hot reload (parked on entry to `trigger_code_changes/1`, with the
 %% new code live and two actors running the class): recovery runs activation
 %% again and the actors end up running the new code with their state intact.
 t_kill_job_during_hot_reload(Proj) ->
@@ -2833,13 +2833,10 @@ kill_at(Point, Victim, NameBin, NameAtom, Install) ->
                     Result
                 end);
             hot_reload ->
-                ok = meck:expect(GateModule, trigger_code_change, fun(Mod, Pids, Extra) ->
-                    %% Only a reload that has instances to migrate.
-                    case Pids of
-                        [] -> ok;
-                        _ -> Park()
-                    end,
-                    meck:passthrough([Mod, Pids, Extra])
+                %% Only a reload that has instances to migrate gets here.
+                ok = meck:expect(GateModule, trigger_code_changes, fun(Changes) ->
+                    Park(),
+                    meck:passthrough([Changes])
                 end);
             {before_mark, Marker} ->
                 ok = meck:expect(GateModule, mark, fun(Id, M) ->

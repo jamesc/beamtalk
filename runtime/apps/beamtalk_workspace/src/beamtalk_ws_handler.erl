@@ -1751,7 +1751,7 @@ ADR 0123 §4 (BT-3538): encode a `'ShapeReloadFindingsCompleted'` announcement
 payload (built by `beamtalk_repl_loader_recheck:publish_reload_findings/2`) for the
 `reload_check`/`shape_findings` push frame — the class-body reload/migration
 findings table (dropped-without-bump, added-only, bumped-without-migration,
-version-decreased, instances-suspended), distinct from
+version-decreased, instances-suspended, instances-busy), distinct from
 `encode_reload_check_event/1`'s xref-dependent-caller findings.
 """.
 -spec encode_shape_reload_findings_event(map()) -> map().
