@@ -359,6 +359,24 @@ class Workflow(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn("No earlier completed review", done.stdout)
 
+    def test_the_description_reaches_the_reviewer_as_data(self):
+        name = ".claude-review-description.md"
+        self.assertIn(name, PROMPT.read_text())
+        hostile = "$(touch pwned) `touch pwned` \"; touch pwned #\n%s\\n"
+        for gh, want in (("printf '# T\\n\\nB\\n'", "# T\n\nB\n"),
+                         ("echo partial; exit 1", f"# {hostile}\n\n{hostile}\n")):
+            with self.subTest(gh=gh), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "gh").write_text(f"#!/bin/sh\n{gh}\n")
+                (Path(tmp) / "gh").chmod(0o755)
+                subprocess.run(
+                    ["bash", "-e", "-c", self.steps["Fetch PR description"]["run"]],
+                    cwd=tmp, check=True, capture_output=True,
+                    env={**ENV, "PATH": f"{tmp}:{ENV['PATH']}", "GITHUB_WORKSPACE": tmp,
+                         "GITHUB_REPOSITORY": "o/r", "PR_NUMBER": "1",
+                         "EVENT_TITLE": hostile, "EVENT_BODY": hostile})
+                self.assertEqual((Path(tmp) / name).read_text(), want)
+                self.assertFalse((Path(tmp) / "pwned").exists())
+
     def test_no_retry_without_a_prompt(self):
         for name in ("Wait before retry",
                      "Retry Claude review (no verdict from first attempt)"):

@@ -51,6 +51,24 @@ jobs:
             : > "${reviews}"
           fi
 
+      # The reviewer has no other way to see the description, and the prompt's rule on
+      # workarounds depends on it. Read now, because a re-run's event holds the old text;
+      # the event's text is the fallback. PR text: only ever data in a file, never shell.
+      - name: Fetch PR description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
+          EVENT_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          file="${GITHUB_WORKSPACE}/.claude-review-description.md"
+          rm -f "${file}"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+               --jq '"# \(.title)\n\n\(.body // "")"' > "${file}"; then
+            echo "::warning::Could not read the PR description; using the event's copy"
+            printf '# %s\n\n%s\n' "${EVENT_TITLE}" "${EVENT_BODY}" > "${file}"
+          fi
+
       # Pre-computes the two de-noised diffs the reviewer reads instead of running its own
       # `git diff` over the whole range, and a note on what changed since the last review.
       # -U20 gives generous context so the agent rarely needs to open full files.
