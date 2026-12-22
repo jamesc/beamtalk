@@ -1,0 +1,39 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6740: an improper Erlang list (`[1 | 2]`) is ordinary OTP data. Printing
+// one must show the tail, `#(1 | 2)`, and never raise.
+
+TestCase subclass: ImproperListPrintTest
+
+  // `[1 | 2]`, from its external term format.
+  improper =>
+    Erlang erlang
+      binary_to_term: (Erlang erlang list_to_binary: #(131, 108, 0, 0, 0, 1, 97, 1, 97, 2))
+
+  testPrintString => self assert: (self improper) printString equals: "#(1 | 2)"
+
+  testDisplayString =>
+    self assert: (self improper) displayString equals: "#(1 | 2)"
+
+  testSeveralHeads =>
+    self assert: #(0 | self improper) printString equals: "#(0, 1 | 2)"
+
+  testNestedInMapInTuple =>
+    t := Tuple withAll: #(#{#k => self improper})
+    self assert: t printString equals: "\{#\{#k => #(1 | 2)}}"
+
+  testNestedInList =>
+    self assert: #(self improper) printString equals: "#(#(1 | 2))"
+
+  testStringInterpolation =>
+    x := self improper
+    self assert: "got {x}" equals: "got #(1 | 2)"
+
+  // A `gen_server:call` through an alias has a `from` of `[alias | Ref]`.
+  testProcessStatusOfALiveActor =>
+    a := ImproperListPrintPinger spawn
+    Erlang sys log: a pid with: true
+    self assert: a ping equals: #pong
+    status := (Erlang sys get_status: a pid) printString
+    self assert: (status includesSubstring: " | #Ref<")

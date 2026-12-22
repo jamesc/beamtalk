@@ -25,6 +25,7 @@
 
 ### Standard Library
 
+- **Fix: printing an improper Erlang list no longer raises.** `printString` and `displayString` show the tail, `#(1 | 2)`, at any depth, as do the REPL result display and `signal:reason:` reports. It used to raise `{bad_generator, _}`, which made printing a `sys get_status:` answer fail. `size`, `do:`, `collect:` and the other `List` methods still raise on one (BT-6740).
 - **`File isSymlink:`, `File readLink:` and `File entryType:`** look at a symbolic link itself instead of following it, and **`Binary split:`** splits bytes at every match of a separator, answering `List(Binary)` (BT-6703).
 - **Fix: `File listDirectory:` no longer drops names that are not valid UTF-8.** It now answers a `parse_error` carrying them in `#invalidNames`, with the other names in `#entries` (BT-6703).
 - **Fix: a subprocess sees the SIGTERM sent to close it.** Children of `Subprocess` and `ReactiveSubprocess` started with SIGTERM and SIGHUP blocked (and SIGFPE ignored), so `close` left them running until the SIGKILL 2 s later and their cleanup handlers never ran. They now start with an empty signal mask and default dispositions; a killed child's exit code is 143 (SIGTERM) instead of 137 (BT-6719).
@@ -46,6 +47,7 @@
 
 ### Tooling
 
+- **Fix: `beamtalk fmt` wraps a declaration that is too long, so it no longer disagrees with the `long-line` lint.** A return type that does not fit moves below the last parameter, led by `->` (before, a unary or one-keyword signature could not be wrapped and a hand-written break was joined again), and a parameter, return, field or local type that is too long by itself breaks inside its type arguments or before each `|` (BT-6668, BT-6748).
 - **A `// =>` comment inside a `TestCase` method now warns (BT-6699).** It was silently ignored, so a test written with it asserted nothing and passed. Use `self assert: actual equals: expected`; `// =>` asserts only in `.btscript` files and doc examples.
 - **Fix: `beamtalk test` finds tests in a subclass of a shared test base class.** A class reaching `TestCase` through a base declared in another test file or in a dependency package was reported as "No tests found". Inherited `test*` methods run once in each concrete subclass; mark the base `abstract` to stop it running them itself. Running one file also compiles the bases it needs (BT-6694).
 - **New lint `untyped-element-send` (ADR 0166).** `beamtalk lint` and MCP `lint` report a collection declaration with no element type (`bodies :: List`, a field, a local or a `-> List` return) whose elements are sent messages, once per annotation with the number of sends: those sends are dynamic. Name the element type (`List(Body)`) so they can compile to guarded direct calls, or write `List(Dynamic)` to keep them dynamic on purpose. On by default; `beamtalk build` never reports it. The four findings in the stdlib and its tests are cleared. Packages may see new findings on their first `beamtalk lint` after upgrading.
@@ -66,6 +68,7 @@
 
 ### Runtime
 
+- **`(a to: b) do: [...]` with a block that writes compiles to a counted loop (BT-6689).** So does `(a to: b by: s) do:`. No `Interval` is built and no list is made; the answers, errors and hot-loaded replacements of `Interval>>do:` or `Integer>>to:` are unchanged. Summing 1 to 100 this way takes 269 ns instead of 2006 ns, about the same as `1 to: 100 do:`.
 - **A caught raise is about 3x faster and allocates under a fifth of the memory (BT-6688).** `on:do:` remembers which classes a filter catches, until a class is changed, instead of walking the superclass chain per raise, and the stacktrace is copied only when a frame holds argument values.
 - **Fix: renaming a class carries its subclasses and its `uses:` list (#6808), and hierarchy walks and class-object reads follow a rename of an ancestor (#6802, #6786, #6782).** Before, `B classSubclasses` answered `[]` after `A renameTo: #B`, and a subclass instance stopped understanding inherited messages.
 - **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.

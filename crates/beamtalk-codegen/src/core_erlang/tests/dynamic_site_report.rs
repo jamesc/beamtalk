@@ -63,6 +63,16 @@ fn hint_for(src: &str, selector: &str) -> String {
     matching[0].clone()
 }
 
+/// BT-6689: the body of `(a to: b) do:` is lowered twice (`interval_do.rs`),
+/// and a site in it is reported once, however deep.
+#[test]
+fn site_in_an_interval_loop_body_is_reported_once() {
+    hint_for(
+        "Object subclass: Caller\n  run: x =>\n    s := 0\n    (1 to: 3) do: [:i | (1 to: i) do: [:j | s := x frobnicate]]\n    s\n",
+        "frobnicate",
+    );
+}
+
 #[test]
 fn untyped_receiver_reports_untyped() {
     let hint = hint_for(

@@ -347,6 +347,10 @@ pub struct CoreErlangGenerator {
     /// change, so `generate_super_send` reports it
     /// (`VerifyError::StateEffectEscapesExpression`).
     pub(in crate::core_erlang) in_super_send_producer: bool,
+    /// BT-6689: set while the listed loop of an `(a to: b) do:` lowers its
+    /// body, so an interval `do:` nested in it is a listed loop too
+    /// (`with_listed_intervals`).
+    pub(in crate::core_erlang) listed_intervals: bool,
     /// The literal instance-method blocks of the `ClassBuilder` cascade being
     /// lowered, by block span, with the built class's name (ADR 0084).
     pub(in crate::core_erlang) builder_instance_blocks:
@@ -704,6 +708,7 @@ impl CoreErlangGenerator {
             rebind_frames: std::collections::HashMap::new(),
             in_private_scratch: false,
             in_super_send_producer: false,
+            listed_intervals: false,
             builder_instance_blocks: std::collections::HashMap::new(),
             builder_instance_super: None,
             source_path: None,

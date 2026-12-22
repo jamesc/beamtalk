@@ -28,7 +28,8 @@ impl CoreErlangGenerator {
     ///
     /// Instead of a full `gen_server` module with `init`/`handle_cast`/`handle_call`/etc.,
     /// this generates a lightweight facade that:
-    /// - `spawn/1` calls `BackingModule:start_link(Config)` and wraps as `#beamtalk_object{}`
+    /// - `spawn/1` starts `BackingModule:start_link(Config)` through
+    ///   `beamtalk_actor:safe_spawn_linked/2` and wraps as `#beamtalk_object{}`
     /// - `spawn/0` calls `spawn/1` with an empty map
     /// - `has_method/1` returns true for all declared selectors
     /// - `__beamtalk_meta/0` includes `native => true` and `backing_module => atom()`
@@ -166,19 +167,10 @@ impl CoreErlangGenerator {
             docs.push(Document::Str("\n"));
         };
 
-        // spawn/0 and spawn/1 — delegate to BackingModule:start_link/1
-        let backing_module = module
-            .classes
-            .first()
-            .and_then(|c| c.backing_module.as_ref().map(|id| id.name.as_str()))
-            .ok_or_else(|| {
-                super::super::CodeGenError::Internal(
-                    "native facade requires backing_module".to_string(),
-                )
-            })?;
-
+        // spawn/0 and spawn/1 — the runtime starts the backing module, which
+        // it reads from this module's `__beamtalk_meta/0`.
         push_fn(self.generate_native_spawn_0());
-        push_fn(self.generate_native_spawn_1(backing_module));
+        push_fn(self.generate_native_spawn_1());
 
         // BT-4104: the backing module's own start_link has no atomic monitor,
         // so spawn_monitored/0,1 raise instead of failing with `undef`.
@@ -268,10 +260,14 @@ impl CoreErlangGenerator {
         doc
     }
 
-    /// Generates `spawn/1` for native facade — calls `BackingModule:start_link/1`.
+    /// Generates `spawn/1` for native facade — starts the backing module
+    /// through `beamtalk_actor:safe_spawn_linked/2`.
     ///
-    /// Wraps `start_link` in try-catch to handle crashes, and matches all three
-    /// OTP return values (`{ok, Pid}`, `{error, Reason}`, `ignore`).
+    /// That is the start a supervised `native:` child uses: exits are trapped
+    /// around `BackingModule:start_link/1`, so a failing backing `init/1` is
+    /// answered as `{error, Reason}` instead of its exit signal killing a
+    /// caller that does not trap exits (BT-6743). The runtime also announces
+    /// the start (BT-4970). The success link is the backing `start_link`'s own.
     ///
     /// ```erlang
     /// 'spawn'/1 = fun (Config) ->
@@ -279,27 +275,19 @@ impl CoreErlangGenerator {
     ///       <'false'> when 'true' ->
     ///         %% type_error for non-map arguments
     ///       <'true'> when 'true' ->
-    ///         let StartResult = try call 'backing_module':'start_link'(Config)
-    ///           of _StartOk -> _StartOk
-    ///           catch <_C, CrashReason, _S> -> {'__bt_spawn_crash', CrashReason}
-    ///         in
-    ///         case StartResult of
+    ///         case call 'beamtalk_actor':'safe_spawn_linked'('module_name', Config) of
     ///           <{'ok', Pid}> when 'true' ->
     ///             {'beamtalk_object', 'ClassName', 'module_name', Pid}
     ///           <{'error', Reason}> when 'true' ->
-    ///             %% instantiation_error with reason
-    ///           <'ignore'> when 'true' ->
-    ///             %% instantiation_error with reason => 'ignore'
-    ///           <{'__bt_spawn_crash', CrashReason}> when 'true' ->
-    ///             %% instantiation_error with reason => CrashReason
+    ///             %% instantiation_error with reason (`ignore` included)
     ///         end
     ///     end
     /// ```
     #[expect(
         clippy::too_many_lines,
-        reason = "native spawn-with-args handles map validation, try-catch, and error details"
+        reason = "native spawn-with-args handles map validation and error details"
     )]
-    fn generate_native_spawn_1(&mut self, backing_module: &str) -> Document<'static> {
+    fn generate_native_spawn_1(&mut self) -> Document<'static> {
         let class_name = self.class_name();
         let module_name = self.module_name.clone();
 
@@ -365,25 +353,15 @@ impl CoreErlangGenerator {
                                 INDENT,
                                 docvec![
                                     line(),
-                                    // Wrap start_link in try-catch to handle crashes
                                     docvec![
-                                        "let StartResult = try call ",
-                                        leaf::atom(backing_module.to_string()),
-                                        ":'start_link'(Config)",
+                                        "case ",
+                                        form::call(
+                                            "beamtalk_actor",
+                                            "safe_spawn_linked",
+                                            [leaf::atom(module_name.clone()), leaf::var("Config")],
+                                        ),
+                                        " of",
                                     ],
-                                    nest(
-                                        INDENT,
-                                        docvec![
-                                            line(),
-                                            "of _StartOk -> _StartOk",
-                                            line(),
-                                            "catch <_SpawnC, SpawnCrashReason, _SpawnS> -> {'__bt_spawn_crash', SpawnCrashReason}",
-                                        ]
-                                    ),
-                                    line(),
-                                    "in",
-                                    line(),
-                                    "case StartResult of",
                                     nest(
                                         INDENT,
                                         docvec![
@@ -393,24 +371,13 @@ impl CoreErlangGenerator {
                                                 INDENT,
                                                 docvec![
                                                     line(),
-                                                    // BT-4970: announce the start (and arrange the
-                                                    // stop) from outside the backing gen_server.
-                                                    form::let_in(
-                                                        leaf::var("_NativeAnnounced"),
-                                                        form::call(
-                                                            "beamtalk_actor",
-                                                            "native_started",
-                                                            [leaf::var("Pid")],
-                                                        ),
-                                                        docvec![
-                                                            "{'beamtalk_object', ",
-                                                            leaf::atom(class_name.clone()),
-                                                            ", ",
-                                                            leaf::atom(module_name.clone()),
-                                                            ", Pid}",
-                                                        ],
-                                                        form::Layout::Block,
-                                                    ),
+                                                    docvec![
+                                                        "{'beamtalk_object', ",
+                                                        leaf::atom(class_name.clone()),
+                                                        ", ",
+                                                        leaf::atom(module_name.clone()),
+                                                        ", Pid}",
+                                                    ],
                                                 ]
                                             ),
                                             line(),
@@ -420,32 +387,6 @@ impl CoreErlangGenerator {
                                                 docvec![
                                                     line(),
                                                     spawn_error_with_reason(&class_name, "Reason"),
-                                                ]
-                                            ),
-                                            line(),
-                                            // Handle `ignore` from init/1
-                                            "<'ignore'> when 'true' ->",
-                                            nest(
-                                                INDENT,
-                                                docvec![
-                                                    line(),
-                                                    spawn_error_with_reason(
-                                                        &class_name,
-                                                        "'ignore'"
-                                                    ),
-                                                ]
-                                            ),
-                                            line(),
-                                            // Handle crash from start_link
-                                            "<{'__bt_spawn_crash', SpawnCrashReason}> when 'true' ->",
-                                            nest(
-                                                INDENT,
-                                                docvec![
-                                                    line(),
-                                                    spawn_error_with_reason(
-                                                        &class_name,
-                                                        "SpawnCrashReason"
-                                                    ),
                                                 ]
                                             ),
                                         ]

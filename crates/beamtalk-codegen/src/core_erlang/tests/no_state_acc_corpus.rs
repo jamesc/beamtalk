@@ -67,6 +67,8 @@ const ALL_SCOPES: &[Scope] = &[
 const LOOPS: &[&str] = &[
     "#(1, 2, 3) do: [:x | {s}]",
     "1 to: 3 do: [:x | {s}]",
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    "(1 to: 3) do: [:x | {s}]",
     "3 timesRepeat: [x := 1. {s}]",
     "i := 0. [i < 3] whileTrue: [x := i. i := i + 1. {s}]",
     "#(1, 2, 3) collect: [:x | {s}. x]",
