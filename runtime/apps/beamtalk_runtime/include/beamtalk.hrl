@@ -126,6 +126,11 @@
     details :: map()
 }).
 
+%% The `details` key under which a failed start's error keeps the original error
+%% (`beamtalk_error:with_start_cause/2`). `Exception>>reason` answers it;
+%% `Exception>>details` and every printed form of the error leave it out.
+-define(BT_START_CAUSE_KEY, start_cause).
+
 %% @doc Located error wrapper for compile-time errors with source spans.
 %%
 %% Compile-time errors include source location information.
