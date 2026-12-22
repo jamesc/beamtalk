@@ -60,6 +60,7 @@
     'False',
     'File',
     'FileHandle',
+    'FileInfo',
     'Float',
     'FlushCompleted',
     'Inspector',

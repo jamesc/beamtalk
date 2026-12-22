@@ -241,7 +241,7 @@ multi_site_entry_fully_committed(Entry, RenameExpectedFiles, CommittedFilesSet) 
 %%% ----------------------------------------------------------------------------
 
 prepare_splice(File, Entries) ->
-    AbsPath = binary_to_list(File),
+    AbsPath = beamtalk_native_text:to_native(File),
     case file:read_file(AbsPath) of
         {ok, Disk} ->
             case apply_splices(Disk, Entries) of

@@ -375,6 +375,19 @@ query: sql :: String -> List => self delegate
 
 The compiler emits a warning if a `self delegate` method has no return type annotation.
 
+**Secrets are declared in the backing module.** `class secretState` and `class secretSelectors` have no effect on a native actor. Export `'__beamtalk_secrets'/0`, answering `{Slots, Selectors}`, and a `format_status/1` that uses it:
+
+```erlang
+-export([format_status/1, '__beamtalk_secrets'/0]).
+
+'__beamtalk_secrets'() -> {[password], ['login:']}.
+
+format_status(Status) ->
+    beamtalk_actor_redaction:format_status(?MODULE, Status).
+```
+
+`Slots` are keys of the state map. They are also the keys of the `spawnWith:` Config whose values the runtime redacts in a supervisor's reports about the child and in the reason of a failed start.
+
 ### Sync and Async Dispatch
 
 The call site determines the dispatch mode — no annotation needed in the `.bt` file:

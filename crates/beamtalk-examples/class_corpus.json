@@ -311,13 +311,13 @@
       {
         "selector": "secretState",
         "signature": "secretState",
-        "doc": "State slots whose values are redacted in the formatted state of\nstatus and crash reports.\n\nOverride with a literal list of slot names. The compiler reads the list\nat compile time, and the actor's `format_status/1` shows each named\nslot's value as `\"[redacted]\"` in the state that `sys:get_status` and a\ncrash report show. Only the state is covered: list any accessor that\ntakes or answers a secret slot (`token`, `token:`) in `secretSelectors`\ntoo, or its arguments and reply show in the sys log. A subclass's list\nadds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretState                  // => #()\n// In a subclass:\n// class secretState -> List(Symbol) => #(#verifier)\n```",
+        "doc": "State slots whose values are redacted in the formatted state of\nstatus and crash reports.\n\nOverride with a literal list of slot names. The compiler reads the list\nat compile time, and the actor's `format_status/1` shows each named\nslot's value as `\"[redacted]\"` in the state that `sys:get_status` and a\ncrash report show; `inspect` and the REPL and workspace views of the\nactor do the same. A supervisor's reports redact the slot's value in the\nchild's start arguments. This keeps a secret out of logs and views. It is not\nan access control: code with Erlang access to the node can read the\nactor's memory. Only the state is covered: list any accessor that\ntakes or answers a secret slot (`token`, `token:`) in `secretSelectors`\ntoo, or its arguments and reply show in the sys log. A subclass's list\nadds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretState                  // => #()\n// In a subclass:\n// class secretState -> List(Symbol) => #(#verifier)\n```",
         "class_side": true
       },
       {
         "selector": "secretSelectors",
         "signature": "secretSelectors",
-        "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:)\n```",
+        "doc": "Messages whose arguments and replies are redacted in the formatted\nstatus, sys log and crash report.\n\nOverride with a literal list of selectors. The compiler reads the list\nat compile time. A send of a listed selector keeps its selector in\n`sys:get_status`'s logged events and in a crash report's last message,\nbut its arguments, and the reply to it, show as `\"[redacted]\"`. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\nA plain message (`aServer pid send: msg`) has no selector. List\n`#handleInfo:` to redact every plain message the server receives: only a\nmessage that is a bare symbol, the leading symbol of a tuple, or the class\nname of a Value still shows.\n\n## Examples\n```beamtalk\nActor secretSelectors              // => #()\n// In a subclass:\n// class secretSelectors -> List(Symbol) => #(#create:boundTo:, #handleInfo:)\n```",
         "class_side": true
       },
       {
@@ -3848,7 +3848,7 @@
   {
     "name": "File",
     "superclass": "Object",
-    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
+    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
     "methods": [
       "exists:",
       "readAll:",
@@ -3866,6 +3866,7 @@
       "isSymlink:",
       "readLink:",
       "entryType:",
+      "info:",
       "mkdir:",
       "mkdirAll:",
       "listDirectory:",
@@ -3975,6 +3976,12 @@
         "class_side": true
       },
       {
+        "selector": "info:",
+        "signature": "info: path",
+        "doc": "Return the type, size and executable bit of the entry at a path, without\nfollowing a symbolic link (class method).\n\nReturns `Result ok:` with a `FileInfo`, or `Result error: err` if the path\nis missing or cannot be examined. A link answers for the link itself\n(`#symlink`, not executable), not for its target.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type            // => #directory\n(File info: \"no/such/path\") isError     // => true\n```",
+        "class_side": true
+      },
+      {
         "selector": "mkdir:",
         "signature": "mkdir: path",
         "doc": "Create a directory (class method). Error if the parent does not exist.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile mkdir: \"target/mydir\"\n```",
@@ -4025,7 +4032,7 @@
       {
         "selector": "tempDirectory",
         "signature": "tempDirectory",
-        "doc": "Return the OS temporary directory path (class method).\n\n## Examples\n```beamtalk\nFile tempDirectory\n```",
+        "doc": "Return the OS temporary directory path (class method).\n\nRaises `parse_error` when the path (from `TMPDIR`, `TMP` or `TEMP`) is not\nvalid UTF-8.\n\n## Examples\n```beamtalk\nFile tempDirectory\n```",
         "class_side": true
       },
       {
@@ -4112,6 +4119,14 @@
         "doc": "Whether the handle is still open.\n\n## Examples\n\n```beamtalk\nhandle isOpen   // => true\n```"
       }
     ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "FileInfo",
+    "superclass": "Value",
+    "doc": "FileInfo — the type, size and executable bit of one file system entry.\n\nAnswered by `File info:`, which does not follow symbolic links. It is a\nsnapshot: it does not change when the file does.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type   // => #directory\n```",
+    "methods": [],
     "is_sealed": true,
     "is_abstract": false
   },
@@ -5845,7 +5860,7 @@
       {
         "selector": "run:",
         "signature": "run: cmd",
-        "doc": "Execute a shell command and return its trimmed stdout as a String.\n\nRuns the command through the shell with a default 30-second timeout.\nRaises a `#timeout` error if the command does not exit within the limit,\nor an `#output_too_large` error if stdout exceeds 10 MB.\n\n## Examples\n```beamtalk\nOS run: \"echo hello\"   // => \"hello\"\n```",
+        "doc": "Execute a shell command and return its trimmed stdout as a String.\n\nThe whole string is one shell command line (`/bin/sh -c` on Unix,\n`cmd.exe /c` on Windows), so `;`, `&&`, pipes and variables work there as\nthey do in that shell. The exit status is not reported: a failing command\nanswers what it wrote to stdout.\n\nRuns with a default 30-second timeout.\nRaises a `#timeout` error if the command does not exit within the limit,\nor an `#output_too_large` error if stdout exceeds 10 MB. On Unix both\nerrors also kill the command and the processes it started.\n\n## Examples\n```beamtalk\nOS run: \"echo hello\"   // => \"hello\"\n```",
         "class_side": true
       },
       {

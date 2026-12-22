@@ -189,9 +189,12 @@ TestCase subclass: ProcessNavigationTest
   testSystemTreeIsSupervisionTree =>
     self assert: (ProcessNavigation system tree isKindOf: SupervisionTree)
 
-  testDefaultIsSubsetOfSystem =>
-    // The default scope filters infra, so its node set is a subset of system's.
-    self assert: (ProcessNavigation default tree size <= ProcessNavigation system tree size)
+  testDefaultHidesWhatSystemShows =>
+    // The default scope filters infra. Looks for one process that always runs:
+    // tests of other classes start and stop supervisors between two snapshots.
+    isRuntimeSup := [:n | n registeredName =:= #beamtalk_runtime_sup]
+    self assert: (ProcessNavigation system tree anySatisfy: isRuntimeSup)
+    self deny: (ProcessNavigation default tree anySatisfy: isRuntimeSup)
 
   // === from: runtime type-error fallback (untyped FFI input) ===
   // `ProcessNavigation from: 42` is rejected STATICALLY by the type checker

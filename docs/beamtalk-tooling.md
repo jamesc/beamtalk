@@ -1040,7 +1040,35 @@ These use the stored fields:
 - **A map pattern inside another pattern** matches the stored fields only.
 - **A removed field** the instance still holds is still printed, matches a map pattern that names it, and `hasField:` answers `true` for it.
 
-An instance that has all its fields pays nothing for this.
+A field read on an instance that has all its fields costs what it did before.
+
+#### Processes that run the old code
+
+The BEAM keeps two versions of a class's code: the current one and the one before it. A process that is inside one of the class's methods when the class is reloaded finishes that method on the version it started with. That is fine for one reload. A second one needs the place of the version that process still runs, so the process is ended.
+
+A load always goes through. It first waits up to half a second for such processes to leave the old version, then ends the ones that have not, and names them in its warnings and in the workspace log:
+
+```text
+Loading Cart ended 1 process(es) that still ran its code from before the previous load: Cart <0.312.0> in gen:do_call/4, called from Cart>>waitForPayment:
+```
+
+A supervised actor that is ended this way is restarted by its supervisor, on the new code. The rule is the same for every way to load a class into a workspace: `reload`, `Workspace load:`, `:sync`, a saved method or an inline redefinition.
+
+Most waiting processes are not affected, because a method whose last act is a send leaves nothing of itself behind. A process that waits in `core resultOf: id`, where the method is only `resultOf: id => self store waitFor: id`, survives any number of reloads of `core`'s class. That holds for supervisor methods, `Value` methods and class methods, which run in the process that calls them, and for a process that waits for an actor's reply.
+
+These do keep running the class's code while they wait:
+
+- a method that still has something to do after the wait: `(self store waitFor: id) + 1`, or a statement after it;
+- a wait inside `on:do:`, `ensure:` or a block with a `^`, since the method has to be there to catch what comes out;
+- a wait directly in an Erlang function whose argument types the compiler knows (`Erlang timer sleep: 60000`), since the method turns an Erlang error into a Beamtalk one;
+- an actor that is busy in one of its own methods, since the actor sends the reply and keeps the new state afterwards.
+
+To write a long wait that survives any number of reloads, do one of these:
+
+- make the wait the last thing the method does, so that the method only delegates to it, and put the wait itself in a class you don't reload;
+- wait in a process of its own, running code you don't reload, that sends the answer on as a message. The actor then stays free between messages.
+
+Outside a workspace there is no wait and no warning: `code:load_file/1` and an OTP release upgrade with `brutal_purge` end the processes on the older version, as for any Erlang module.
 
 ### Workspace and Reflection Facades
 

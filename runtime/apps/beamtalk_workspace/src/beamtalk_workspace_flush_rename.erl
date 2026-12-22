@@ -346,7 +346,7 @@ derive_new_path(OldPath, OldClassBin, NewClassBin) ->
     % else (the original `beamtalk_source` attribute, ChangeLog
     % `old_path`/`new_path` strings), breaking `sourceFile` equality checks
     % on Windows whenever `old_path` was backslash-delimited.
-    Dir = raw_dirname(binary_to_list(OldPath)),
+    Dir = raw_dirname(beamtalk_native_text:to_native(OldPath)),
     % NOTE: `raw_basename/2`, not `filename:basename/2` — the stdlib version
     % only recognizes `\` as a separator when `os:type/0` reports `win32`,
     % so it silently fails to split a `\`-delimited path apart on any other
@@ -355,7 +355,7 @@ derive_new_path(OldPath, OldClassBin, NewClassBin) ->
     % path-splitting logic behave differently depending on which host runs
     % it — including in tests, which is why the two now share raw_dirname/1
     % and raw_basename/2's OS-independent notion of "separator" instead).
-    OldBase = raw_basename(binary_to_list(OldPath), ".bt"),
+    OldBase = raw_basename(beamtalk_native_text:to_native(OldPath), ".bt"),
     NewStem =
         case OldClassBin =/= undefined andalso list_to_binary(OldBase) =:= OldClassBin of
             true -> binary_to_list(NewClassBin);
@@ -377,7 +377,7 @@ derive_new_path(OldPath, OldClassBin, NewClassBin) ->
                     false -> Dir ++ "/" ++ NewStem ++ ".bt"
                 end
         end,
-    list_to_binary(NewPath).
+    beamtalk_native_text:from_native(NewPath).
 
 -doc """
 Like `filename:dirname/1`, but treats BOTH `/` and `\\` as path separators
@@ -548,7 +548,7 @@ prepare_rename_move(Entry, MoveUnits) ->
     OldPath = beamtalk_workspace_changelog:entry_old_path(Entry),
     NewPath = resolve_new_path(Entry),
     Units = [{Site, Entry} || Site <- MoveUnits],
-    case file:read_file(binary_to_list(OldPath)) of
+    case file:read_file(beamtalk_native_text:to_native(OldPath)) of
         {ok, OldBody} ->
             case beamtalk_workspace_flush_sites:apply_site_units(OldBody, Units) of
                 {ok, NewFileBody} ->
@@ -556,7 +556,7 @@ prepare_rename_move(Entry, MoveUnits) ->
                         ok ->
                             case
                                 beamtalk_workspace_flush_support:write_tmp(
-                                    binary_to_list(NewPath), NewFileBody
+                                    beamtalk_native_text:to_native(NewPath), NewFileBody
                                 )
                             of
                                 {ok, Tmp} ->
@@ -606,7 +606,7 @@ this is ours.
 """.
 -spec check_rename_target_safe(binary(), binary(), term()) -> ok | {conflict, map()}.
 check_rename_target_safe(NewPath, NewFileBody, Entry) ->
-    AbsNewPath = binary_to_list(NewPath),
+    AbsNewPath = beamtalk_native_text:to_native(NewPath),
     case file:read_file(AbsNewPath) of
         {ok, NewFileBody} ->
             ok;
@@ -648,7 +648,7 @@ resolve_missing_rename_source(Entry, OldPath, undefined, _Units) ->
             >>
         )};
 resolve_missing_rename_source(Entry, OldPath, NewPath, Units) ->
-    case file:read_file(binary_to_list(NewPath)) of
+    case file:read_file(beamtalk_native_text:to_native(NewPath)) of
         {ok, NewBody} ->
             case beamtalk_workspace_flush_sites:all_units_already_applied(NewBody, Units) of
                 true ->
@@ -710,7 +710,7 @@ entry's own top-level fields.
 -spec prepare_rename_site_group(binary(), [{beamtalk_workspace_changelog:site(), term()}]) ->
     {ok, #prepared{}} | {conflict, map()} | {error, #beamtalk_error{}}.
 prepare_rename_site_group(File, Units) ->
-    AbsPath = binary_to_list(File),
+    AbsPath = beamtalk_native_text:to_native(File),
     case file:read_file(AbsPath) of
         {ok, Disk} ->
             case beamtalk_workspace_flush_sites:apply_site_units(Disk, Units) of
