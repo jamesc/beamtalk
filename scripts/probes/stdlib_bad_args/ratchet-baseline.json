@@ -172,6 +172,16 @@
    "display": "nil",
    "status": "ok"
   },
+  "Binary>>split: #0 on Binary fromBytes: #(1, 2) ~ Binary": {
+   "class": "List",
+   "display": "#(\"\u0001\u0002\")",
+   "status": "ok"
+  },
+  "Binary>>split: #0 on Binary fromBytes: #(1, 2) ~ String": {
+   "class": "List",
+   "display": "#(\"\u0001\u0002\")",
+   "status": "ok"
+  },
   "Block>>valueWithArguments: #0 on [1] ~ Array": {
    "form": "arg",
    "kind": "#type_error",
@@ -1640,6 +1650,11 @@
    "status": "error"
   },
   "Binary>>part:size: #1 on Binary fromBytes: #(1, 2)": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Binary>>split: #0 on Binary fromBytes: #(1, 2)": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"

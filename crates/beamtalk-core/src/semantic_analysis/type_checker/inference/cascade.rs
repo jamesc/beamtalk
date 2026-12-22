@@ -17,7 +17,7 @@
 //! an updated copy has that copy thrown away, because the next message goes
 //! to the original receiver. See [`cascade_drops_update`].
 
-use crate::ast::{CascadeMessage, Expression, Literal, MessageSelector};
+use crate::ast::{BuilderCascade, CascadeMessage, Expression, Literal, MessageSelector};
 use crate::ast_walker::cascade_part_sends;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::semantic_analysis::type_checker::{InferredType, TypeChecker, TypeEnv};
@@ -42,6 +42,10 @@ impl TypeChecker {
         env: &mut TypeEnv,
         in_abstract_method: bool,
     ) -> InferredType {
+        if let Some(cascade) = BuilderCascade::read(receiver, messages) {
+            self.builder_method_blocks
+                .extend(cascade.instance_method_blocks.iter().map(|b| b.span));
+        }
         // To avoid walking the inner receiver subtree twice
         // (which would double-emit any DNU / type diagnostics it
         // produces), we infer the inner type once and thread it into

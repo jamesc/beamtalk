@@ -281,8 +281,19 @@ impl CoreErlangGenerator {
         &mut self,
         build_fun: impl FnOnce(&mut Self) -> super::Result<Document<'static>>,
     ) -> super::Result<Document<'static>> {
+        let (capture, fun) = self.with_actor_closure_parts(build_fun)?;
+        Ok(docvec![capture, fun])
+    }
+
+    /// [`Self::with_actor_closure`] with the capture's binding
+    /// (`let _ASCaptureN = ... in `, empty when the closure needs none) apart
+    /// from the `fun`, for a caller that names the `fun` itself.
+    pub(in crate::core_erlang) fn with_actor_closure_parts(
+        &mut self,
+        build_fun: impl FnOnce(&mut Self) -> super::Result<Document<'static>>,
+    ) -> super::Result<(Document<'static>, Document<'static>)> {
         if !self.cell_closures_apply() {
-            return build_fun(self);
+            return Ok((Document::Nil, build_fun(self)?));
         }
         // A closure created directly in a cell-mode method body is a
         // top-level closure: the method-level marker is not an enclosing
@@ -298,19 +309,13 @@ impl CoreErlangGenerator {
             self.actor_closure = saved;
             let fun = built?;
             if !used.get() {
-                return Ok(fun);
+                return Ok((Document::Nil, fun));
             }
-            return Ok(docvec![
-                "let ",
-                leaf::var(capture),
-                " = ",
-                actor_state_call(
-                    actor_state_helper::CAPTURE,
-                    [leaf::var("Self"), leaf::var(outer.capture().to_string()),],
-                ),
-                " in ",
-                fun
-            ]);
+            let source = actor_state_call(
+                actor_state_helper::CAPTURE,
+                [leaf::var("Self"), leaf::var(outer.capture().to_string())],
+            );
+            return Ok((form::let_prefix(leaf::var(capture), source), fun));
         }
         // The method's own current `State` version, where the `fun` is
         // created — or, in a bracketed region or a cell-mode method, the cell
@@ -327,7 +332,7 @@ impl CoreErlangGenerator {
                 let saved = self.actor_closure.replace(inner);
                 let built = build_fun(self);
                 self.actor_closure = saved;
-                built
+                Ok((Document::Nil, built?))
             }
             ActorStateSource::Cell => {
                 let capture = self.fresh_temp_var("ASCapture");
@@ -339,16 +344,10 @@ impl CoreErlangGenerator {
                 self.actor_closure = saved;
                 let fun = built?;
                 if !used.get() {
-                    return Ok(fun);
+                    return Ok((Document::Nil, fun));
                 }
-                Ok(docvec![
-                    "let ",
-                    leaf::var(capture),
-                    " = ",
-                    super::threaded_ir::cell_take_call(),
-                    " in ",
-                    fun
-                ])
+                let source = super::threaded_ir::cell_take_call();
+                Ok((form::let_prefix(leaf::var(capture), source), fun))
             }
         }
     }

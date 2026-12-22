@@ -830,7 +830,7 @@ pub fn while_condition_has_state_effects(condition: &Expression, in_class_method
 
 /// BT-4062: the body block of a keyword `whileTrue:`/`whileFalse:` when it is
 /// lowered in place: a bare block literal. Only then does codegen consider the
-/// stateful lowering (`generate_while_true`/`generate_while_false`), which is
+/// stateful lowering (`generate_while`), which is
 /// the only lowering that carries a write in the condition; any other body (a
 /// variable, a computed block) takes the simple lowering,
 /// which runs the condition as a plain closure. (The parser drops the

@@ -1,0 +1,74 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6700: a superclass's `printString`, `displayString` and `hash` win over the
+// Object protocol for a ClassBuilder class, as they do for a compiled subclass.
+// `hash` is sent with `perform:`: a literal `x hash` send is inlined.
+
+TestCase subclass: ClassBuilderInheritOverrideTest
+  field: cls = nil
+
+  tearDown => self.cls isNil ifFalse: [self.cls removeFromSystem]
+
+  testOverridesAreInherited =>
+    Bt6700Base classBuilder name: #BT6700Built; superclass: Bt6700Base; register
+    self.cls := Beamtalk classNamed: #BT6700Built
+    built := self.cls new
+    compiled := Bt6700Sub new
+    self assert: built printString equals: compiled printString
+    self assert: built printString equals: "a Bt6700Base"
+    self assert: built displayString equals: compiled displayString
+    self assert: built displayString equals: "Bt6700"
+    self assert: (built perform: #hash) equals: (compiled perform: #hash)
+    self assert: (built perform: #hash) equals: 6700
+
+  testDisplayStringFollowsAnInheritedPrintString =>
+    Bt6700PrintOnly classBuilder name: #BT6700Print; superclass: Bt6700PrintOnly; register
+    self.cls := Beamtalk classNamed: #BT6700Print
+    self assert: self.cls new displayString equals: "a Bt6700PrintOnly"
+    self assert: self.cls new displayString equals: Bt6700PrintOnly new displayString
+
+  testDisplayStringFollowsTheBuiltClasssPrintString =>
+    Object classBuilder name: #BT6700Own;
+      superclass: Object;
+      methods: #{#printString => [:inst | "own"]};
+      register
+    self.cls := Beamtalk classNamed: #BT6700Own
+    self assert: self.cls new displayString equals: "own"
+
+  testBuilderOverrideWinsOverTheSuperclass =>
+    Bt6700Base classBuilder name: #BT6700Wins;
+      superclass: Bt6700Base;
+      methods: #{#printString => [:inst | "mine, not " ++ super printString]};
+      register
+    self.cls := Beamtalk classNamed: #BT6700Wins
+    self assert: self.cls new printString equals: "mine, not a Bt6700Base"
+
+  testSuperDisplayStringFollowsTheBuiltClasssPrintString =>
+    Object classBuilder name: #BT6700Display;
+      superclass: Object;
+      methods: #{
+        #printString => [:inst | "shown"],
+        #displayString => [:inst | "<" ++ super displayString ++ ">"]
+      };
+      register
+    self.cls := Beamtalk classNamed: #BT6700Display
+    self assert: self.cls new displayString equals: "<shown>"
+
+  testNoOverrideKeepsTheObjectProtocol =>
+    Object classBuilder name: #BT6700Plain; superclass: Object; fields: #{#a => 1}; register
+    self.cls := Beamtalk classNamed: #BT6700Plain
+    instance := self.cls new
+    self assert: instance printString equals: "BT6700Plain(a: 1)"
+    self assert: instance displayString equals: instance printString
+    self assert: instance class equals: self.cls
+    self assert: (instance respondsTo: #printString)
+
+  testValueSuperclassKeepsTheBuiltClassReflection =>
+    Value classBuilder name: #BT6700Value; superclass: Value; fields: #{#a => 1}; register
+    self.cls := Beamtalk classNamed: #BT6700Value
+    instance := self.cls new
+    self assert: instance class equals: self.cls
+    self assert: instance fieldNames equals: #(#a)
+    self assert: instance printString equals: "BT6700Value(a: 1)"
+    self assert: instance displayString equals: instance printString
