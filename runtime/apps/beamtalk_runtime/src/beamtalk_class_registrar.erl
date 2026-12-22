@@ -54,7 +54,8 @@ A process that is killed after its start leaves a row whose owner is dead, as an
 does, and the class monitor restarts it. A registrar that is killed in the middle of a
 request is restarted by `beamtalk_runtime_sup`. It keeps no state, so nothing is lost but
 that request, whose caller gets `{error, {registrar_down, Reason}}`: the change may have
-been made in part, and making it again completes it. The next registration of a class
+been made in part, and making it again completes it. The new registrar drops the process of a restart that has no
+row yet, so the class can be restarted. The next registration of a class
 whose process holds the name without a row adopts that process.
 
 ## persistent_term
@@ -305,7 +306,26 @@ init([]) ->
     ok = beamtalk_logging_config:set_domain(runtime),
     ok = beamtalk_class_metadata:new(),
     ok = beamtalk_class_registry:ensure_pid_table(),
+    ok = drop_unfinished_restarts(),
     {ok, no_state}.
+
+%% A registrar killed while it restarted a class can leave a process that holds the class's
+%% name while the row still names the dead one. Without that process the class is a crashed
+%% one like any other, which the next lookup restarts.
+-spec drop_unfinished_restarts() -> ok.
+drop_unfinished_restarts() ->
+    lists:foreach(
+        fun({Name, Owner}) ->
+            case beamtalk_class_registry:whereis_class(Name) of
+                Pid when is_pid(Pid), Pid =/= Owner ->
+                    ok = release_name(Name, Pid),
+                    true = exit(Pid, kill);
+                _ ->
+                    ok
+            end
+        end,
+        beamtalk_class_metadata:crashed()
+    ).
 
 handle_call(Request, _From, State) ->
     {reply, handle(Request), State}.

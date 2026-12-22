@@ -106,6 +106,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     lookup_owner/1,
     is_published/1,
     classes_backing_module/1,
+    crashed/0,
     owners/0,
     lookup_module/1,
     lookup_methods/1,
@@ -846,13 +847,24 @@ message.
 """.
 -spec owners() -> [{class_name(), pid()}].
 owners() ->
+    [Row || {_Name, Pid} = Row <- local_owners(), is_process_alive(Pid)].
+
+-doc """
+Every class whose process has crashed and that was not restarted, as `{Name, DeadPid}`.
+""".
+-spec crashed() -> [{class_name(), pid()}].
+crashed() ->
+    [Row || {_Name, Pid} = Row <- local_owners(), not is_process_alive(Pid)].
+
+-spec local_owners() -> [{class_name(), pid()}].
+local_owners() ->
     Head = erlang:make_tuple(record_info(size, class_metadata), '_', [
         {1, class_metadata},
         {#class_metadata.name, '$1'},
         {#class_metadata.owner, '$2'}
     ]),
     try ets:select(?TABLE, [{Head, [{is_pid, '$2'}], [{{'$1', '$2'}}]}]) of
-        Rows -> [{Name, Pid} || {Name, Pid} <- Rows, node(Pid) =:= node(), is_process_alive(Pid)]
+        Rows -> [Row || {_Name, Pid} = Row <- Rows, node(Pid) =:= node()]
     catch
         error:badarg -> []
     end.

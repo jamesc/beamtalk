@@ -53,7 +53,7 @@ registrar_test_() ->
         {"a class redefined by its module's own reload takes the new module's metadata",
             fun redefined_on_load/0},
         {"a crash restart that cannot be published keeps the class", fun failed_restart/0},
-        {"a crash restart whose registrar is killed is completed by the next one",
+        {"a crash restart whose registrar is killed leaves a class that can be recovered",
             fun interrupted_restart/0},
         {"an index that dies during a definition does not undo it", fun index_dies/0},
         {"a class method is found while its class is renamed", fun send_during_rename/0},
@@ -377,13 +377,24 @@ interrupted_restart() ->
     Registrar = held(),
     ok = beamtalk_test_proc:kill_and_wait(Registrar),
     ?assertEqual({error, {registrar_down, killed}}, answer(Restart)),
-    New = beamtalk_class_registry:whereis_class(Name),
     ?assertEqual({ok, Class}, beamtalk_class_metadata:lookup_owner(Name)),
-    ?assertEqual({ok, New}, beamtalk_class_registry:restart_class(Name)),
+    Next = next_registrar(),
+    New = beamtalk_class_registry:ensure_class(Name),
     ?assertEqual({ok, New}, beamtalk_class_metadata:lookup_owner(Name)),
     ?assertEqual(Name, beamtalk_object_class:class_name(New)),
     stop([Name]),
-    beamtalk_test_module:unload(Module).
+    beamtalk_test_module:unload(Module),
+    beamtalk_test_boot:stop_server(Next).
+
+%% The supervisor starts the next registrar, or the test does when it has no runtime.
+next_registrar() ->
+    case whereis(beamtalk_runtime_sup) of
+        undefined ->
+            beamtalk_test_boot:ensure_server(beamtalk_class_registrar, [], #{unlink => true});
+        _ ->
+            ok = beamtalk_test_wait:until(fun() -> beamtalk_class_registrar:sync(1000) =:= ok end),
+            {running, whereis(beamtalk_class_registrar)}
+    end.
 
 index_dies() ->
     {Name, Module, Info0} = compiled_class("BT5940NoIndex"),

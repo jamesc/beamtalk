@@ -1629,8 +1629,9 @@ remove_class_process(ClassName, Module, down) ->
         {alive, _} = Revived ->
             Revived;
         {error, Reason} ->
-            %% The class is still there: nothing is unloaded or announced, and the user can
-            %% remove it again.
+            %% Nothing is unloaded or announced, and the user can remove the class again. (A
+            %% registrar killed right after it dropped the row leaves only the module: then
+            %% the class is not found any more.)
             beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
         Dropped ->
             ok = beamtalk_class_removal:row_dropped(ClassName),
