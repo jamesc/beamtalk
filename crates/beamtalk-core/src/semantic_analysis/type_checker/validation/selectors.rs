@@ -43,6 +43,7 @@ impl TypeChecker {
     pub(in super::super) fn check_class_side_send(
         &mut self,
         class_name: &EcoString,
+        self_class: &EcoString,
         selector: &str,
         span: Span,
         hierarchy: &ClassHierarchy,
@@ -109,7 +110,8 @@ impl TypeChecker {
             // abstract-class guard inside `infer_constructor_type`).
             _ if ConstructorSelectors::Constructing.contains(selector) => {
                 Self::infer_constructor_type(
-                    class_name,
+                    self_class,
+                    hierarchy.find_class_method(class_name, selector),
                     hierarchy,
                     selector,
                     arg_types,
@@ -120,11 +122,13 @@ impl TypeChecker {
                 if let Some(method) = hierarchy.find_class_method(class_name, selector)
                     && let Some(ref ret_ty) = method.return_type
                 {
-                    // `Self` resolves to the static receiver class —
+                    // `Self` resolves to `self_class` (the static receiver
+                    // class; the sending class for a `super` send) —
                     // with constructor inference for generic classes (ADR 0068 Phase 1c)
                     if matches!(ret_ty, DeclaredType::SelfType) {
                         return Self::infer_constructor_type(
-                            class_name,
+                            self_class,
+                            Some(method),
                             hierarchy,
                             selector,
                             arg_types,
@@ -170,25 +174,40 @@ impl TypeChecker {
                     // resolves to `Result(Box(Integer), Error)` rather
                     // than the erased `Result(Box, Error)`. CodeRabbit
                     // on PR #2065.
+                    let self_subst = Self::self_class_substitution(
+                        self_class,
+                        hierarchy,
+                        method,
+                        arg_types,
+                        &self.structural_cx(),
+                    );
+                    // An unbound parameter of a class that inherits `method`
+                    // is unknown: the method's own names say nothing of it.
+                    // The defining class's own stays named after itself, as
+                    // its method bodies see it.
+                    let inherited = *self_class != method.defined_in;
                     let self_type_args: Vec<InferredType> = hierarchy
-                        .get_class(class_name)
+                        .get_class(self_class)
                         .map(|info| {
                             info.type_params
                                 .iter()
                                 .map(|param| {
-                                    class_subst
-                                        .get(param)
-                                        .cloned()
-                                        .unwrap_or_else(|| InferredType::known(param.clone()))
+                                    self_subst.get(param).cloned().unwrap_or_else(|| {
+                                        if inherited {
+                                            InferredType::Dynamic(DynamicReason::Unknown)
+                                        } else {
+                                            InferredType::known(param.clone())
+                                        }
+                                    })
                                 })
                                 .collect()
                         })
                         .unwrap_or_default();
                     let self_type = if self_type_args.is_empty() {
-                        InferredType::known(class_name.clone())
+                        InferredType::known(self_class.clone())
                     } else {
                         InferredType::Known {
-                            class_name: class_name.clone(),
+                            class_name: self_class.clone(),
                             type_args: self_type_args,
                             provenance: crate::semantic_analysis::TypeProvenance::Inferred(
                                 crate::source_analysis::Span::default(),
@@ -301,6 +320,58 @@ impl TypeChecker {
         (!is_field_reflection && hierarchy.resolves_selector("Class", selector))
             || is_implicit_constructor
             || (is_factory_selector && hierarchy.resolves_selector(class_name, selector))
+    }
+
+    /// The bindings of `self_class`'s own type parameters that the arguments
+    /// of the class method `method` give. `method`'s parameter types name the
+    /// type parameters of the class that defines it, so for an inherited
+    /// method (a `super` send included) they are bound there and carried to
+    /// `self_class` through its superclass type arguments, never by name alone.
+    fn self_class_substitution(
+        self_class: &EcoString,
+        hierarchy: &ClassHierarchy,
+        method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
+        arg_types: &[InferredType],
+        cx: &TypeCx<'_>,
+    ) -> HashMap<EcoString, InferredType> {
+        let declared =
+            Self::class_method_substitution(&method.defined_in, hierarchy, method, arg_types, cx);
+        if *self_class == method.defined_in {
+            return declared;
+        }
+        let Some(info) = hierarchy.get_class(self_class) else {
+            return HashMap::new();
+        };
+        let own: Vec<InferredType> = info
+            .type_params
+            .iter()
+            .map(|param| InferredType::TypeVar {
+                name: param.clone(),
+                provenance: super::super::TypeProvenance::Inferred(Span::default()),
+            })
+            .collect();
+        let mut subst = HashMap::new();
+        for (theirs, ty) in
+            Self::build_inherited_substitution_map(hierarchy, self_class, &own, &method.defined_in)
+        {
+            let InferredType::TypeVar { name, .. } = ty else {
+                continue;
+            };
+            let Some(bound) = declared.get(&theirs) else {
+                continue;
+            };
+            // Two superclass parameters can share one of ours; when their
+            // bindings differ it is unknown, whatever order they come in.
+            subst
+                .entry(name)
+                .and_modify(|seen| {
+                    if seen != bound {
+                        *seen = InferredType::Dynamic(DynamicReason::Unknown);
+                    }
+                })
+                .or_insert_with(|| bound.clone());
+        }
+        subst
     }
 
     /// Build the class-level substitution map for a class-method call.
@@ -451,6 +522,7 @@ impl TypeChecker {
     /// not checked against the abstract class's instance protocol.
     fn infer_constructor_type(
         class_name: &EcoString,
+        method: Option<&crate::semantic_analysis::class_hierarchy::MethodInfo>,
         hierarchy: &ClassHierarchy,
         selector: &str,
         arg_types: &[InferredType],
@@ -473,8 +545,8 @@ impl TypeChecker {
 
         // Build inference map from class method param types → argument types
         // (shared with non-`Self` returns via `class_method_substitution`).
-        let mut inferred = if let Some(method) = hierarchy.find_class_method(class_name, selector) {
-            Self::class_method_substitution(class_name, hierarchy, method, arg_types, cx)
+        let mut inferred = if let Some(method) = method {
+            Self::self_class_substitution(class_name, hierarchy, method, arg_types, cx)
         } else {
             HashMap::new()
         };

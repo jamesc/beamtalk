@@ -132,9 +132,9 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
             %% each class-method fun's arity here and surface a structured
             %% #beamtalk_error{} naming the selector and expected shape instead.
             ClassMethodSpecs = maps:get(classMethods, BuilderState, #{}),
-            case validate_methods(ClassName, SuperclassRef, BuilderState) of
-                {error, _} = MethodsErr ->
-                    MethodsErr;
+            case validate_class_method_arities(ClassName, ClassMethodSpecs) of
+                {error, _} = ArityErr ->
+                    ArityErr;
                 ok ->
                     %% Probed before the registration (afterwards the class's module is
                     %% the new row's), logged only once it succeeded (ADR 0166 decision 12).
@@ -146,8 +146,14 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
                     ClassInfo = build_class_info(
                         ClassName, SuperclassName, FieldSpecs, MethodSpecs, Modifiers, BuilderState
                     ),
+                    Register = fun() ->
+                        case check_sealed_methods(ClassInfo, BuilderState) of
+                            ok -> do_register(ClassName, ClassInfo);
+                            {error, _} = SealedErr -> SealedErr
+                        end
+                    end,
                     case
-                        register_locked(ClassName, ClassInfo, SuperclassPid, BuilderPid, StartedAt)
+                        register_locked(ClassInfo, SuperclassPid, BuilderPid, StartedAt, Register)
                     of
                         {ok, ClassPid} ->
                             warn_shadowed_compiled_class_methods(ClassName, Shadowed),
@@ -166,22 +172,19 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
 %%% Internal functions
 %%% ============================================================================
 
-%% The checks on the methods themselves. A compiled class (`moduleName`) skips the
-%% sealed one, which the compiler made (BT-6769, see `beamtalk_sealed_methods`).
--spec validate_methods(atom(), term(), map()) -> ok | {error, #beamtalk_error{}}.
-validate_methods(ClassName, SuperclassRef, BuilderState) ->
-    ClassMethodSpecs = maps:get(classMethods, BuilderState, #{}),
-    case validate_class_method_arities(ClassName, ClassMethodSpecs) of
-        ok when is_map(ClassMethodSpecs), not is_map_key(moduleName, BuilderState) ->
-            beamtalk_sealed_methods:check_builder(
-                ClassName,
-                resolve_superclass_name(SuperclassRef),
-                maps:keys(maps:get(methodSpecs, BuilderState, #{})),
-                maps:keys(ClassMethodSpecs)
-            );
-        Result ->
-            Result
-    end.
+%% Runs with the registration, under its lock, so that a reload which seals a method
+%% runs before the check or after the class is in place, where the reload warns about
+%% it (with no workspace running there is no queue, see `register_locked/5`). A
+%% compiled class (`moduleName`) is not checked: the compiler did (BT-6769, see
+%% `beamtalk_sealed_methods`).
+-spec check_sealed_methods(map(), map()) -> ok | {error, #beamtalk_error{}}.
+check_sealed_methods(_ClassInfo, #{moduleName := _}) ->
+    ok;
+check_sealed_methods(#{name := ClassName, superclass := SuperclassName} = ClassInfo, _State) ->
+    #{instance_methods := InstanceMethods, class_methods := ClassMethods} = ClassInfo,
+    beamtalk_sealed_methods:check_builder(
+        ClassName, SuperclassName, maps:keys(InstanceMethods), maps:keys(ClassMethods)
+    ).
 
 %% BT-6558: a superclass named by a rename that is in flight (`mark_renaming/2`) is waited for
 %% (`beamtalk_class_registry:await_rename/1`, bounded as a reader's wait is) and then resolved
@@ -266,18 +269,24 @@ superclass_after_rename(Ref, _Deadline) ->
 %% and it is refused as busy ("nothing changed, try again") if the queue does not
 %% reach it within its deadline. Registrations of two subclasses of one
 %% superclass queue behind each other and do not refuse each other (BT-5858).
--spec register_locked(atom(), map(), pid() | undefined, pid() | undefined, integer()) ->
+-spec register_locked(
+    map(),
+    pid() | undefined,
+    pid() | undefined,
+    integer(),
+    fun(() -> {ok, pid()} | {error, #beamtalk_error{}})
+) ->
     {ok, pid()} | {error, #beamtalk_error{}}.
-register_locked(ClassName, ClassInfo, _SuperclassPid, undefined, _StartedAt) ->
-    do_register(ClassName, ClassInfo);
-register_locked(ClassName, ClassInfo, SuperclassPid, _BuilderPid, StartedAt) ->
+register_locked(_ClassInfo, _SuperclassPid, undefined, _StartedAt, Register) ->
+    Register();
+register_locked(#{name := ClassName} = ClassInfo, SuperclassPid, _BuilderPid, StartedAt, Register) ->
     try
         beamtalk_workspace_callback:with_free_class_edit_lock(
             [ClassName],
             fun() ->
                 case superclass_moved(ClassInfo, SuperclassPid) of
                     {true, SuperclassName} -> {error, superclass_gone_error(SuperclassName)};
-                    false -> do_register(ClassName, ClassInfo)
+                    false -> Register()
                 end
             end,
             StartedAt
