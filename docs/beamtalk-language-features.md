@@ -5305,7 +5305,7 @@ Supervisor lifecycle methods that can fail at a startup / registry boundary retu
 | `Supervisor class>>spawnAs: n` / `spawnWith: args as: n` (both bases) | `-> Result(Self, Error)` | `#name_registered`, `#reserved_name`, `#type_error`, `#supervisor_start_failed` |
 | `Supervisor class>>named: n` (both bases) | `-> Result(Self, Error)` | `#name_not_registered`, `#wrong_class`, `#type_error` |
 | `Supervisor>>terminate: aClass` | `-> Result(Nil, Error)` | `#terminate_failed`, `#stale_handle` |
-| `Supervisor>>which: aClass` | `-> Result(Object, Error)` | `#stale_handle` |
+| `Supervisor>>which: aClass` | `-> Result(Object, Error)` | `#ambiguous_child`, `#stale_handle` |
 | `DynamicSupervisor class>>supervise` | `-> Result(Self, Error)` | `#supervisor_start_failed`, `#stale_handle` |
 | `DynamicSupervisor>>startChild` / `startChild: args` | `-> Result(C, Error)` | `#child_start_failed`, `#max_children`, `#stale_handle` |
 | `DynamicSupervisor>>startChild: args name: aSymbol` | `-> Result(C, Error)` | `#child_start_failed`, `#max_children`, `#name_registered`, `#reserved_name`, `#stale_handle` |
@@ -5334,8 +5334,8 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 `Error` is reserved for outcomes the caller cannot trivially ignore:
 - `#supervisor_start_failed` — `start_link` returned a non-`already_started` reason (init crash, config error, resource exhaustion).
 - `#child_start_failed` — child's `init/1` raised, or the supervisor rejected the spec.
-- `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found` (supervisor crash, timeout).
-- `#stale_handle` — the supervisor process itself is dead.
+- `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found`.
+- `#stale_handle` — the supervisor is not running, or exited while the call was under way (killed, stopped, or out of restarts). `details` carries `reason` (`#noproc` for one already gone). No handle call leaks the raw exit.
 - `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.
 
 `isAlive` and `stop` are sealed on `Supervisor` and `DynamicSupervisor`: the runtime answers them on a handle without a method lookup, so overriding either is a compile error. `isAlive` on a remote supervisor asks its node, as it does for an actor, and raises `#node_down` (as above, `reason` `#noconnection` or `#timeout`) when that node cannot answer.

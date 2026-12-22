@@ -180,7 +180,8 @@ stale_handle_error(ClassName, Selector) ->
         selector => Selector,
         domain => [beamtalk, runtime]
     }),
-    Error = beamtalk_error:stale_handle(
+    Error0 = beamtalk_error:stale_handle(
         ClassName, Selector, <<"supervisor is not running; the handle is stale">>
     ),
-    {error, Error}.
+    Error1 = beamtalk_error:with_message_fmt(Error0, "Supervisor ~ts is not running", [ClassName]),
+    {error, beamtalk_error:with_details(Error1, #{reason => noproc})}.
