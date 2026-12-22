@@ -10,7 +10,7 @@ still runs on Linux on every pull request and in the nightly on every platform.
 neither the list nor its list of exceptions.
 
 The body is here and not in just_recipes.py so that the gate can name it: a change
-to what the job does starts the job.
+to this file starts the job.
 """
 
 import argparse
@@ -45,7 +45,8 @@ def selection(root=j.ROOT):
     table = ci_table.load(j.ROOT)
     modules = [Path(p).stem for p in matching(root, table, "runtime/apps/*/test/*_tests.erl")]
     tests = [p for p in matching(root, table, "stdlib/test/**/*.bt")
-             if not p.startswith("stdlib/test/fixtures/")]
+             # A run that was killed leaves its copies behind, and the gate matches those too.
+             if not p.startswith(("stdlib/test/fixtures/", BUNIT_RUN_DIR + "/"))]
     return modules, tests, matching(root, table, "stdlib/test/fixtures/**/*")
 
 
