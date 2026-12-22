@@ -325,7 +325,8 @@ value_type(Value) when is_binary(Value) ->
     end;
 value_type({beamtalk_character, _}) ->
     <<"character">>;
-value_type(Value) when is_list(Value) ->
+%% An improper list is sent as text, not an array, so it is not tagged `list`.
+value_type(Value) when is_list(Value), length(Value) >= 0 ->
     <<"list">>;
 value_type(Value) when is_function(Value) -> <<"block">>;
 value_type({beamtalk_future, Pid}) when is_pid(Pid) -> <<"future">>;

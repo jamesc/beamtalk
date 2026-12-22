@@ -15,7 +15,7 @@ a comprehension or `lists:` call over it raises `bad_generator` or
 prints the tail with the cons-literal spelling, `#(1 | 2)` (BT-6740).
 """.
 
--export([is_proper/1, split/1, render/2]).
+-export([is_proper/1, split/2, render/2]).
 
 -doc "True only for a proper (nil-terminated) list.".
 -spec is_proper(term()) -> boolean().
@@ -23,14 +23,16 @@ is_proper(List) when length(List) >= 0 -> true;
 is_proper(_) -> false.
 
 -doc """
-The elements of a list and its final tail, which is `[]` for a proper list.
+At most `Max` elements from the front of a list, and what follows them: `[]`
+when that was the whole of a proper list, a non-empty list when `Max` cut it
+short, otherwise the tail of an improper list. Walks no further than `Max`.
 """.
--spec split(maybe_improper_list()) -> {list(), term()}.
-split(List) ->
-    split(List, []).
+-spec split(maybe_improper_list(), non_neg_integer()) -> {list(), term()}.
+split(List, Max) ->
+    split(List, Max, []).
 
-split([H | T], Acc) -> split(T, [H | Acc]);
-split(Tail, Acc) -> {lists:reverse(Acc), Tail}.
+split([H | T], Max, Acc) when Max > 0 -> split(T, Max - 1, [H | Acc]);
+split(Rest, _Max, Acc) -> {lists:reverse(Acc), Rest}.
 
 -doc """
 Render `#(a, b)`, or `#(a, b | tail)` for an improper list, with `Fun`

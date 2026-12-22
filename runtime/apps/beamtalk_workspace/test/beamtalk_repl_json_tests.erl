@@ -179,6 +179,7 @@ term_to_json_list_elements_print_as_top_level_test() ->
 
 %% BT-6740: an improper list has no JSON array form, so it travels as text.
 term_to_json_improper_list_test() ->
+    ?assertEqual(undefined, beamtalk_repl_json:value_type([1 | 2])),
     ?assertEqual(<<"#(1 | 2)">>, beamtalk_repl_json:term_to_json([1 | 2])),
     ?assertEqual([<<"#(1 | 2)">>], beamtalk_repl_json:term_to_json([[1 | 2]])),
     ?assertEqual(

@@ -23,8 +23,9 @@ is_proper_test() ->
     ?assertNot(beamtalk_list_shape:is_proper(nil)).
 
 split_test() ->
-    ?assertEqual({[1, 2], []}, beamtalk_list_shape:split([1, 2])),
-    ?assertEqual({[1, 2], 3}, beamtalk_list_shape:split([1, 2 | 3])).
+    ?assertEqual({[1, 2], []}, beamtalk_list_shape:split([1, 2], 2)),
+    ?assertEqual({[1, 2], 3}, beamtalk_list_shape:split([1, 2 | 3], 2)),
+    ?assertEqual({[1], [2 | 3]}, beamtalk_list_shape:split([1, 2 | 3], 1)).
 
 print_string_test() ->
     ?assertEqual(<<"#()">>, beamtalk_primitive:print_string([])),

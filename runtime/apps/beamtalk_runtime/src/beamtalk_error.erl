@@ -358,9 +358,16 @@ reason_doc(Bin, _Depth, B) when is_binary(Bin) ->
     {Cut, Marker} = cut_binary(Bin),
     {[beamtalk_primitive:print_string(Cut), Marker], B - 1};
 reason_doc(List, Depth, B) when is_list(List) ->
-    {Elements, Tail} = beamtalk_list_shape:split(List),
-    {Elems, B1} = reason_elems(cap_elems(Elements), Depth - 1, B - 1),
-    {TailDocs, B2} = reason_tail(Tail, length(Elements), Depth - 1, B1),
+    %% Split before rendering so the work is bounded by the element cap, not by
+    %% the list's length.
+    {Heads, Rest} = beamtalk_list_shape:split(List, ?REASON_MAX_ELEMS),
+    {Elements, Tail} =
+        case Rest of
+            [_ | _] -> {Heads ++ ['$reason_elided'], []};
+            _ -> {Heads, Rest}
+        end,
+    {Elems, B1} = reason_elems(Elements, Depth - 1, B - 1),
+    {TailDocs, B2} = reason_tail(Tail, Depth - 1, B1),
     {[<<"#(">>, lists:join(<<", ">>, Elems), TailDocs, <<")">>], B2};
 reason_doc(Tuple, Depth, B) when is_tuple(Tuple) ->
     {Elems, B1} = reason_elems(cap_elems(tuple_to_list(Tuple)), Depth - 1, B - 1),
@@ -400,12 +407,11 @@ cap_elems(List) ->
         false -> lists:sublist(List, ?REASON_MAX_ELEMS) ++ ['$reason_elided']
     end.
 
-%% The ` | tail` of an improper list; nothing for a proper one, or for one cut
-%% short by `cap_elems/1` (its `...` already stands for the rest).
--spec reason_tail(term(), non_neg_integer(), integer(), integer()) -> {iodata(), integer()}.
-reason_tail(Tail, Count, _Depth, B) when Tail =:= []; Count > ?REASON_MAX_ELEMS ->
+%% The ` | tail` of an improper list; nothing for a proper (or cut) one.
+-spec reason_tail(term(), integer(), integer()) -> {iodata(), integer()}.
+reason_tail([], _Depth, B) ->
     {[], B};
-reason_tail(Tail, _Count, Depth, B) ->
+reason_tail(Tail, Depth, B) ->
     {Doc, B1} = reason_doc(Tail, Depth, B),
     {[<<" | ">>, Doc], B1}.
 
