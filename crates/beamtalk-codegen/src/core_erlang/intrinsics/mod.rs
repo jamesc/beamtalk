@@ -211,6 +211,7 @@ mod block_calls;
 mod boolean;
 mod logger;
 mod object;
+pub(in crate::core_erlang) use block_calls::zero_arg_block_case;
 #[cfg(test)]
 pub(in crate::core_erlang) use object::KindOfFn;
 

@@ -618,6 +618,13 @@ pub struct TypeChecker {
     /// expected-type threading through `infer_expr`, so this side channel is
     /// how a declared type reaches the literal.
     pub(super) block_param_pushdown: HashMap<Span, Vec<InferredType>>,
+    /// The instance-method blocks of `ClassBuilder` cascades being inferred:
+    /// `super` in one belongs to the class being built, not to the enclosing
+    /// `self`, so it is not validated against that class.
+    builder_method_blocks: std::collections::HashSet<Span>,
+    /// How many of `builder_method_blocks` enclose the expression being
+    /// inferred.
+    pub(super) builder_method_depth: usize,
     /// BT-4526: spans of the sends whose own selector `check_class_side_send`
     /// found unresolved (`DynamicReason::UnresolvedSelector`). The reason
     /// flows on through wrappers and through sends that only pass a block's
@@ -817,6 +824,8 @@ impl TypeChecker {
             module_bare_generics: HashMap::new(),
             block_param_bare_generics: HashMap::new(),
             block_param_pushdown: HashMap::new(),
+            builder_method_blocks: std::collections::HashSet::new(),
+            builder_method_depth: 0,
             unresolved_selector_sends: std::collections::HashSet::new(),
             judged_type_arg_spans: std::collections::HashSet::new(),
         }
@@ -856,6 +865,8 @@ impl TypeChecker {
             module_bare_generics: HashMap::new(),
             block_param_bare_generics: HashMap::new(),
             block_param_pushdown: HashMap::new(),
+            builder_method_blocks: std::collections::HashSet::new(),
+            builder_method_depth: 0,
             unresolved_selector_sends: std::collections::HashSet::new(),
             judged_type_arg_spans: std::collections::HashSet::new(),
         }

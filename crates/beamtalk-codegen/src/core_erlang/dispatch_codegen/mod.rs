@@ -554,7 +554,22 @@ impl CoreErlangGenerator {
         }
         let mut seq = self.sequence_call(&all_exprs, "Disp")?;
         let actual_receiver = seq.next();
+        let arg_docs = seq.rest();
+        let call_doc = self.dynamic_send_doc(receiver, actual_receiver, &selector_atom, arg_docs);
+        Ok(seq.close(self, call_doc, "DispRes"))
+    }
 
+    /// The dynamic send of `selector_atom` to `receiver`, whose operands are
+    /// already bound: `receiver_doc` and `arg_docs`. The call a send no
+    /// handler claims ends in ([`Self::generate_runtime_dispatch`]), and the
+    /// not-a-Block arm of a guarded Block intrinsic (BT-6664).
+    pub(in crate::core_erlang) fn dynamic_send_doc(
+        &mut self,
+        receiver: &Expression,
+        receiver_doc: Document<'static>,
+        selector_atom: &str,
+        arg_docs: Vec<Document<'static>>,
+    ) -> Document<'static> {
         // BT-4070: the call shape itself lives in `runtime_send_call`,
         // shared with the pure-conditional fallback arm — byte-identical
         // to the inline splice this replaces.
@@ -563,22 +578,15 @@ impl CoreErlangGenerator {
         // threaded send) runs the callee against the cell and leaves its
         // writes there when it raises. Away from home the runtime helper sends
         // the message as usual.
-        let call_doc = if self.in_method_cell_mode() && receiver.is_self() && self.is_class_sealed()
-        {
+        if self.in_method_cell_mode() && receiver.is_self() && self.is_class_sealed() {
             // BT-5994: a sealed actor's self-send in a method body (not a
             // closure, which may run away from home) is bound statically.
-            self.cell_sealed_self_send_doc(actual_receiver, selector_atom.as_str(), seq.rest())
+            self.cell_sealed_self_send_doc(receiver_doc, selector_atom, arg_docs)
         } else if self.in_cell_mode_method() && receiver.is_self() {
-            self.cell_self_send_doc(
-                actual_receiver,
-                selector_atom.as_str(),
-                send_arg_list_doc(seq.rest()),
-            )
+            self.cell_self_send_doc(receiver_doc, selector_atom, send_arg_list_doc(arg_docs))
         } else {
-            self.runtime_send_call(actual_receiver, &selector_atom, seq.rest())
-        };
-
-        Ok(seq.close(self, call_doc, "DispRes"))
+            self.runtime_send_call(receiver_doc, selector_atom, arg_docs)
+        }
     }
 }
 

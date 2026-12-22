@@ -1,0 +1,171 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6664: on:do: / ensure: / whileTrue: / whileFalse: sent to a receiver whose
+// type is unknown. A Block runs the intrinsic; any other object answers with its
+// own method.
+
+TestCase subclass: UntypedBlockSelectorsTest
+
+  // --- the sends under test: every receiver below is untyped ---
+  onDo: r => r on: "abc" do: [:n | 7]
+
+  onError: r => r on: Error do: [:e | "caught"]
+
+  ensuring: r => r ensure: [1]
+
+  whileTrue: r => r whileTrue: [1]
+
+  whileFalse: r => r whileFalse: [1]
+
+  // `Object` has no `ensure:`; the receiver may still be a Block.
+  objectEnsuring: r :: Object =>
+    @expect dnu
+    r ensure: [1]
+
+  writingWhileTrue: r =>
+    x := 0
+    r whileTrue: [x := x + 1]
+    x
+
+  writingWhileFalse: r =>
+    x := 0
+    r whileFalse: [x := x + 1]
+    x
+
+  typedWritingWhileTrue: r :: Block(Boolean) =>
+    x := 0
+    r whileTrue: [x := x + 1]
+    x
+
+  typedWritingWhileFalse: r :: Block(Boolean) =>
+    x := 0
+    r whileFalse: [x := x + 1]
+    x
+
+  returning: r =>
+    r whileTrue: [^42]
+    0
+
+  blockArgument: r body: b => r whileTrue: b
+
+  // A block answering true `count` times, then false.
+  trueTimes: count :: Integer =>
+    left := Bt6664Countdown spawnWith: #{#left => count}
+    [left next]
+
+  falseTimes: count :: Integer =>
+    left := Bt6664Countdown spawnWith: #{#left => count}
+    [left next not]
+
+  // --- a user object that defines the selector ---
+  testValueObjectRunsItsOwnMethod =>
+    r := Bt6640Router new
+    self assert: (self onDo: r) equals: 7
+    self assert: (self ensuring: r) equals: 101
+    self assert: (self whileTrue: r) equals: 201
+    self assert: (self whileFalse: r) equals: 301
+    self assert: (self objectEnsuring: r) equals: 101
+
+  testActorRunsItsOwnMethod =>
+    r := Bt6640Registry spawn
+    self assert: (self onDo: r) equals: 1
+    self assert: (self ensuring: r) equals: 101
+    self assert: (self whileTrue: r) equals: 201
+    self assert: (self whileFalse: r) equals: 301
+    self assert: (self objectEnsuring: r) equals: 101
+
+  testNonLocalReturnFromTheUserMethodsBlock =>
+    self assert: (self returning: Bt6640Router new) equals: 42
+
+  testBlockArgumentHeldInAVariable =>
+    self assert: (self blockArgument: Bt6640Router new body: [5]) equals: 205
+
+  // --- a Block still runs the intrinsic ---
+  testBlockOnDo =>
+    self assert: (self onError: [1 / 0]) equals: "caught"
+    self assert: (self onError: [3]) equals: 3
+
+  testBlockEnsure =>
+    self assert: (self ensuring: [9]) equals: 9
+    self assert: (self objectEnsuring: [9]) equals: 9
+
+  testBlockLoops =>
+    self assert: (self whileTrue: (self trueTimes: 3)) equals: nil
+    self assert: (self whileFalse: (self falseTimes: 3)) equals: nil
+    self assert: (self returning: [true]) equals: 42
+
+  // --- a block that writes an outer local ---
+  testBlockLoopThreadsTheWrite =>
+    self assert: (self writingWhileTrue: (self trueTimes: 3)) equals: 3
+    self assert: (self writingWhileFalse: (self falseTimes: 4)) equals: 4
+    self assert: (self writingWhileTrue: [false]) equals: 0
+
+  testBlockTypedLoopThreadsTheWrite =>
+    self assert: (self typedWritingWhileTrue: (self trueTimes: 3)) equals: 3
+    self assert: (self typedWritingWhileFalse: (self falseTimes: 3)) equals: 3
+
+  testStoredBlockLoopThreadsTheWrite =>
+    more := self trueTimes: 2
+    x := 0
+    more whileTrue: [x := x + 1]
+    self assert: x equals: 2
+    done := self falseTimes: 3
+    done whileFalse: [x := x + 1]
+    self assert: x equals: 5
+
+  // A stored block captured `x` when it was made, so the loop's writes do not
+  // reach it. The condition stays true and only the `^` leaves the loop.
+  testStoredConditionKeepsTheValueItCaptured =>
+    self assert: self loopOnCapturedLocal equals: 10
+
+  loopOnCapturedLocal =>
+    x := 0
+    below := [x < 3]
+    below whileTrue: [
+      x := x + 1
+      x =:= 10 ifTrue: [^x]
+    ]
+    x
+
+  testUserMethodCannotReturnTheWrite =>
+    self should: [self writingWhileTrue: Bt6640Router new] raise: #stateful_block_dispatch
+    self should: [self writingWhileFalse: Bt6640Registry spawn] raise: #stateful_block_dispatch
+
+  // --- a receiver that is neither ---
+  testReceiverWithoutTheMethod =>
+    self should: [self onDo: nil] raise: #does_not_understand
+    self should: [self ensuring: 3] raise: #does_not_understand
+    self should: [self whileTrue: nil] raise: #does_not_understand
+    self should: [self writingWhileTrue: nil] raise: #does_not_understand
+
+  // --- operands are evaluated once ---
+  testReceiverExpressionIsEvaluatedOnce =>
+    log := Bt6664Countdown spawnWith: #{#left => 100}
+    x := 0
+    (self counting: log answer: (self trueTimes: 3)) whileTrue: [x := x + 1]
+    self assert: x equals: 3
+    self assert: log left equals: 99
+    (self counting: log answer: Bt6640Router new) ensure: [1]
+    self assert: log left equals: 98
+
+  counting: log answer: r =>
+    log next
+    r
+
+  // --- inside an actor ---
+  testActorBlocksWriteFields =>
+    a := Bt6664BlockSelectorUser spawn
+    self assert: (a onDoWritingField: Bt6640Router new) equals: 10
+    self assert: (a ensureWritingField: Bt6640Router new) equals: 20
+    self assert: (a loopWritingField: Bt6640Router new) equals: 30
+    self assert: (a ensureWritingField: [1]) equals: 40
+    self assert: (a loopWritingField: [false]) equals: 40
+
+  testActorLoopsThreadLocals =>
+    a := Bt6664BlockSelectorUser spawn
+    self assert: (a countTo: 5) equals: 5
+    self assert: (a loopWritingLocal: [false]) equals: 0
+    self assert: (a nonLocalReturn: [true]) equals: 47
+    self assert: (a nonLocalReturn: Bt6640Router new) equals: 47
+    self should: [a loopWritingLocal: Bt6640Router new] raise: #stateful_block_dispatch

@@ -71,6 +71,15 @@ pub enum CodeGenContext {
     Repl,
 }
 
+/// `super` inside a `ClassBuilder` instance-method block: it starts above
+/// `class` (the built class) and passes `receiver` (the Core variable of the
+/// block's first parameter).
+#[derive(Debug, Clone)]
+pub(in crate::core_erlang) struct BuilderInstanceSuper {
+    pub class: String,
+    pub receiver: String,
+}
+
 /// The generator delegates to specialized submodules:
 /// - [`control_flow`] - Iteration and loop compilation
 /// - [`dispatch_codegen`] - Message sending and dispatch
@@ -342,6 +351,13 @@ pub struct CoreErlangGenerator {
     /// body, so an interval `do:` nested in it is a listed loop too
     /// (`with_listed_intervals`).
     pub(in crate::core_erlang) listed_intervals: bool,
+    /// The literal instance-method blocks of the `ClassBuilder` cascade being
+    /// lowered, by block span, with the built class's name (ADR 0084).
+    pub(in crate::core_erlang) builder_instance_blocks:
+        std::collections::HashMap<beamtalk_core::source_analysis::Span, String>,
+    /// Set while lowering the body of one of `builder_instance_blocks`: where a
+    /// `super` send in it starts, and on whom.
+    pub(in crate::core_erlang) builder_instance_super: Option<BuilderInstanceSuper>,
     /// Source file path to embed as `beamtalk_source` module attribute.
     /// Set from `CodegenOptions::source_path` before generation begins.
     pub(in crate::core_erlang) source_path: Option<String>,
@@ -693,6 +709,8 @@ impl CoreErlangGenerator {
             in_private_scratch: false,
             in_super_send_producer: false,
             listed_intervals: false,
+            builder_instance_blocks: std::collections::HashMap::new(),
+            builder_instance_super: None,
             source_path: None,
             codegen_warnings: Vec::new(),
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),

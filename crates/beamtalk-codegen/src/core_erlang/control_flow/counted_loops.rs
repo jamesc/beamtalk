@@ -309,14 +309,26 @@ impl CoreErlangGenerator {
         if matches!(start, Expression::Literal(Literal::Integer(_), _)) {
             return Document::Nil;
         }
+        let is_integer = form::call("erlang", "is_integer", [leaf::var(start_var.to_string())]);
+        Self::writing_loop_guard_doc(is_integer, start_var, selector)
+    }
+
+    /// `do case <inlinable> of 'false' -> <receiver guard>`: a loop whose block
+    /// writes state the send cannot hand back runs in place only when its
+    /// receiver passes the `inlinable` test; any other receiver raises what
+    /// `beamtalk_collection:guard_writing_fold/2` raises.
+    pub(super) fn writing_loop_guard_doc(
+        inlinable: Document<'static>,
+        receiver_var: &str,
+        selector: &str,
+    ) -> Document<'static> {
         let refuse = form::call(
             "beamtalk_collection",
             "guard_writing_fold",
-            [leaf::var(start_var.to_string()), leaf::atom(selector)],
+            [leaf::var(receiver_var.to_string()), leaf::atom(selector)],
         );
-        let is_integer = form::call("erlang", "is_integer", [leaf::var(start_var.to_string())]);
         form::do_prefix(form::case_of(
-            is_integer,
+            inlinable,
             [
                 form::clause([leaf::atom("true")], None, leaf::atom("ok"), Layout::Flat),
                 form::clause([leaf::atom("false")], None, refuse, Layout::Flat),

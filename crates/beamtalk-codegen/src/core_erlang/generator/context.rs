@@ -275,6 +275,7 @@ pub(in crate::core_erlang) struct SavedClassMethodCtx {
     // would silently clobber the enclosing method's in-progress `State`
     // version, producing two bindings for the same version — caught by the
     // ADR-0111 verifier as `NonLinearVersion`.
+    builder_instance_super: Option<super::BuilderInstanceSuper>,
     state_version: usize,
     // same unguarded-reset shape as `state_version` above, for the
     // enclosing method's own parameter list/types. `generate_class_method_fun_from_block`
@@ -362,6 +363,7 @@ impl CoreErlangGenerator {
             class_method_selectors: self.class_method_selectors().clone(),
             class_slot_constructor_selector: self.class_slot_constructor_selector().cloned(),
             builder_class_method_class: self.builder_class_method_class(),
+            builder_instance_super: self.builder_instance_super.take(),
             state_version: self.state_version(),
             current_method_params: self.current_method_params.clone(),
             current_method_param_types: self.current_method_param_types.clone(),
@@ -399,6 +401,7 @@ impl CoreErlangGenerator {
         // value leaves that method's `State` version counter reset to 0
         // instead of wherever it legitimately was.
         self.set_state_version(saved.state_version);
+        self.builder_instance_super = saved.builder_instance_super;
         // same reasoning as `state_version` above — restore
         // unconditionally, independent of `had_context`.
         self.current_method_params = saved.current_method_params;
