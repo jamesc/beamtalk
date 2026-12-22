@@ -369,7 +369,9 @@ Hello, Alice!
   `.dylib`) is therefore a build error that names the package and the files.
   Any other file in `priv/` is a warning that names them (an error with
   `--warnings-as-errors`): the program cannot read or run it, but many packages
-  never do at run time. The same goes for the project's own `priv/`. An
+  never do at run time. The same goes for the project's own `priv/`. A link in
+  `priv/` to a directory outside its package is an error, as in a release: a
+  native library could be behind it. An
   application that a bundled one needs and that is neither built nor part of
   the building machine's Erlang/OTP is an error. Unpacking `priv/` when the
   program starts was rejected: it needs a writable directory that outlives the
