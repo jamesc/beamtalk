@@ -75,3 +75,41 @@ fn self_sends_pass_class_self() {
         "the keyword constructor gets the class reference, not nil: {keyword}"
     );
 }
+
+/// BT-6780: `self x: n`, where `x:` is the class's generated keyword
+/// constructor, calls it directly only when the receiver is exactly this class
+/// and nothing shadows it, like a self-send to any other selector the class
+/// defines. Any other receiver is dispatched from its own class, so a
+/// subclass's `class x:` answers.
+#[test]
+fn self_send_of_the_keyword_constructor_is_guarded() {
+    let code = codegen_checked(
+        concat!(
+            "Value subclass: Pt\n",
+            "  field: x = 0\n\n",
+            "  class make: n -> Self => self x: n\n",
+            "  class named: n -> Pt => Pt x: n\n",
+        ),
+        "test",
+    );
+    let make = function_text(&code, "'class_make:'/2 = fun");
+    let guard = make
+        .find("of <'Pt'> when 'true' -> case call 'persistent_term':'get'('Pt class', 'false')")
+        .unwrap_or_else(|| panic!("the receiver is checked first: {make}"));
+    let direct = make
+        .find("call 'test':'class_x:'(ClassSelf, ")
+        .unwrap_or_else(|| panic!("the declaring class keeps the direct call: {make}"));
+    assert!(guard < direct, "{make}");
+    assert!(
+        make.contains(
+            "<_> when 'true' -> call 'beamtalk_class_dispatch':'class_self_send'(ClassSelf, 'x:', ["
+        ),
+        "any other receiver is dispatched from its own class: {make}"
+    );
+    // Naming the class builds that class, whoever the receiver is.
+    let named = function_text(&code, "'class_named:'/2 = fun");
+    assert!(
+        !named.contains("'class_self_send'("),
+        "`Pt x:` does not late-bind: {named}"
+    );
+}

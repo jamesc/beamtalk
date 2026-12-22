@@ -342,7 +342,11 @@ impl CoreErlangGenerator {
         // receiver's, and its fallback resolves `foo` from this class (its
         // extension, its runtime fun, then its own method and the chain above
         // it). Both pass the method's own `ClassSelf`, the receiver.
-        let defines_selector = self.class_method_selectors().contains(&selector_atom);
+        //
+        // BT-6780: a Value class's generated keyword constructor is one of the
+        // selectors it defines: a subclass may define its own `class a:`.
+        let defines_selector = self.class_method_selectors().contains(&selector_atom)
+            || self.class_slot_constructor_selector() == Some(&selector_atom);
         if defines_selector {
             // Bind every argument once, before the guarded `case`: the doc is
             // spliced into both arms, and an inline block argument containing
@@ -440,40 +444,6 @@ impl CoreErlangGenerator {
                 }
             };
             return Ok(self.class_self_send_value(&args_preamble, call_doc));
-        }
-        // Auto-generated keyword constructor for Value subclass: classes.
-        // `ClassName slot: value` inside a class method routes here when the selector
-        // matches the auto-generated slot keyword constructor (e.g. `symName:` → `class_symName:/2`).
-        if self
-            .class_slot_constructor_selector()
-            .map(String::as_str)
-            .is_some_and(|kw| kw == selector_atom)
-        {
-            let module = self.module_name.clone();
-            let (args_preamble, args_doc) = self.thread_class_send_args(arguments)?;
-            let comma = if arguments.is_empty() { "" } else { ", " };
-            // Hash long keyword constructor atoms to stay within
-            // Erlang's 255-char atom limit.
-            let safe_fn =
-                crate::core_erlang::selector_mangler::safe_class_method_fn_name(&selector_atom);
-            // The constructor gets the receiver like every other class
-            // method, and builds an instance of it (BT-6750).
-            let call_doc = docvec![
-                "call ",
-                leaf::atom(module),
-                ":",
-                leaf::atom(safe_fn),
-                "(",
-                leaf::var(CLASS_SELF_VAR),
-                comma,
-                args_doc,
-                ")"
-            ];
-            let doc = self.close_prelude(&args_preamble, call_doc, "Slot");
-            return Ok(ThreadedValue {
-                prelude: Vec::new(),
-                value: ValueRef::Doc(doc),
-            });
         }
         // Instantiation selectors (new, new:, spawn, spawnWith:) must bypass
         // gen_server to avoid deadlock — route through class_self_new/class_self_spawn

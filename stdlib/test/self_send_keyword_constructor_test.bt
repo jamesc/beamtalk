@@ -1,0 +1,34 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: `self a: n` in a class method, where `a:` is the class's generated
+// keyword constructor, finds the receiver's own `class a:`.
+// Reload is covered by tests/repl-protocol/cases/self_send_keyword_constructor.btscript.
+//
+// Fixtures: fixtures/bt6780base.bt, bt6780own.bt, bt6780deep.bt, bt6780plain.bt.
+TestCase subclass: SelfSendKeywordConstructorTest
+
+  testTheDeclaringClass =>
+    self assert: (Bt6780Base make: 1) equals: (Bt6780Base a: 1)
+    self assert: (Bt6780Base make: 1) class equals: Bt6780Base
+
+  testOneLevel =>
+    self assert: (Bt6780Own a: 1) a equals: 101
+    self assert: (Bt6780Own make: 1) a equals: 101
+    self assert: (Bt6780Own make: 1) class equals: Bt6780Own
+
+  testTwoLevels =>
+    self assert: (Bt6780Deep a: 1) a equals: 101
+    self assert: (Bt6780Deep make: 1) a equals: 101
+    self assert: (Bt6780Deep make: 1) class equals: Bt6780Deep
+
+  testInsideABlock =>
+    self assert: ((Bt6780Deep makeAll: #(1, 2)) collect: [:each | each a]) equals: #(101, 102)
+
+  testASubclassWithoutItsOwnConstructor =>
+    self assert: (Bt6780Plain make: 1) a equals: 1
+    self assert: (Bt6780Plain make: 1) class equals: Bt6780Plain
+
+  // Naming the class is not a send to `self`: it builds that class.
+  testNamingTheClass =>
+    self assert: (Bt6780Own named: 1) equals: (Bt6780Base a: 1)
