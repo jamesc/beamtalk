@@ -56,6 +56,28 @@ TestCase subclass: AtomicCounterTest
   testNewAlreadyExistsRaisesError =>
     self should: [AtomicCounter new: #atomicCounterBUnitTest] raise: #already_exists
 
+  testNamedAnswersAnEqualCounter =>
+    self assert: (AtomicCounter named: #atomicCounterBUnitTest) equals: self.counter
+
+  testCounterNameIsNotAnEtsTableName =>
+    self should: [Ets named: #atomicCounterBUnitTest] raise: #not_found
+
+  testLeavingThe64BitRangeRaisesError =>
+    self.counter incrementBy: 9223372036854775807
+    self should: [self.counter increment] raise: #argument_error
+    self assert: self.counter value equals: 9223372036854775807
+
+  testStaleCounterFindsANewCounterOfItsName =>
+    self.counter incrementBy: 5
+    self.counter delete
+    fresh := AtomicCounter new: #atomicCounterBUnitTest
+    fresh increment
+    self assert: self.counter value equals: 1
+    // `delete` is for the handle's own counter, not for one that took its name.
+    self should: [self.counter delete] raise: #stale_counter
+    self assert: fresh value equals: 1
+    fresh delete
+
   testNamedNotFoundRaisesError =>
     self should: [AtomicCounter named: #noSuchCounterXyz] raise: #not_found
 
