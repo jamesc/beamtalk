@@ -64,7 +64,11 @@ fn no_override_keeps_the_hint() {
             let instance = chain(root, "  other => 1", &format!("{class} {new} zork"));
             assert_eq!(dnu_count(&instance), 1, "{root} / {class}: {instance:?}");
             let class_side = chain(root, "  other => 1", &format!("{class} zork"));
-            assert_eq!(dnu_count(&class_side), 1, "{root} / {class}: {class_side:?}");
+            assert_eq!(
+                dnu_count(&class_side),
+                1,
+                "{root} / {class}: {class_side:?}"
+            );
         }
     }
 }
