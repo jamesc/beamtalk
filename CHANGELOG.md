@@ -39,6 +39,7 @@
 
 ### Standard Library
 
+- **Fix: `RetryPolicy>>intervalForAttempt:` rounds up once, not at every step (BT-6844).** With a coefficient above 1, `ceiling` was applied after each multiplication, so the rounding added up: an interval of 1 ms with coefficient 1.01 gave 3 ms for attempt 3, and grew by at least 1 ms per attempt. The delay is now the documented formula rounded up once, or the cap.
 - **Fix: `File deleteAll:` on Windows deletes a folder that contains a symbolic link to a directory (BT-6834).** It answered an `io_error` and left the link and the folders above it. The same goes for a directory junction. The clean-up of stale workspaces and staging directories uses the same function. The docs now say that a read-only file on Windows is not deleted, as before.
 - **`File deleteAll: "link/"` is refused when `link` is a symbolic link (BT-6813).** It deleted everything in the directory the link points at and then answered an error. It now answers an `io_error` (reason `#follows_link`) and deletes nothing. Migration: write `File deleteAll: "link"` to delete the link, or name the directory itself.
 - **Fix: `OS run:` on Windows runs a command that contains double quotes (BT-6840).** Each `"` reached `cmd.exe` as `\"`, so `type "my file.txt"` failed and no path with a space could be passed. The command line now arrives as written. `cmd.exe` is started with `/d /s /c`, so a user's `AutoRun` commands no longer run first. The docs of `Subprocess` now say that list arguments are never shell syntax, also for a `.cmd` or `.bat` file.

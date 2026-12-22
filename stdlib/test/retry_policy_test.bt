@@ -80,6 +80,51 @@ TestCase subclass: RetryPolicyTest
     self assert: ((uncapped intervalForAttempt: 5000) isKindOf: Integer)
     self assert: (uncapped intervalForAttempt: 5000) > 0
 
+  // BT-6844: `ceiling` after every multiplication added a millisecond or so
+  // per attempt. 1.01² = 1.0201, rounded up once, is 2.
+  testIntervalForAttemptRoundsUpOnceNotAtEveryStep =>
+    rp := RetryPolicy new: #{#initialInterval => 1, #backoffCoefficient => 1.01}
+    self assert: (rp intervalForAttempt: 3) equals: 2
+    self assert: (rp intervalForAttempt: 70) equals: 2
+
+  // The delay is the documented formula rounded up once, or the cap. The
+  // expected value is worked out in exact Integer arithmetic, with the
+  // coefficient as a number of ten-thousandths, and allowed to differ by the
+  // part in 10^9 that Float arithmetic may be off by.
+  testPropertyIntervalForAttemptIsTheFormulaRoundedUpOnce =>
+    cases := Arbitrary tuple: {
+      Arbitrary integerFrom: 0 to: 100000,
+      Arbitrary integerFrom: 1 to: 20000,
+      Arbitrary integerFrom: 1 to: 150,
+      Arbitrary integerFrom: 0 to: 1000000000
+    }
+    self
+      forAll: cases
+      check: [:drawn |
+        initial := drawn at: 1
+        tenThousandths := 10000 + (drawn at: 2)
+        attempt := drawn at: 3
+        cap := drawn at: 4
+        steps := 1 to: attempt - 1
+        numerator := steps inject: initial into: [:acc :i | acc * tenThousandths]
+        denominator := steps inject: 1 into: [:acc :i | acc * 10000]
+        scaled := denominator * 1000000000
+        lowest := (numerator * 999999999 + scaled - 1) div: scaled
+        highest := (numerator * 1000000001 + scaled - 1) div: scaled
+        rp := RetryPolicy new: #{
+          #initialInterval => initial,
+          #backoffCoefficient => tenThousandths / 10000,
+          #maximumInterval => cap
+        }
+        delay := rp intervalForAttempt: attempt
+        delay >= (lowest min: cap) and: [delay <= (highest min: cap)]
+      ]
+
+  testIntervalForAttemptNearOneStaysAnIntegerAfterThousandsOfAttempts =>
+    rp := RetryPolicy new: #{#initialInterval => 1, #backoffCoefficient => 1.01}
+    self assert: ((rp intervalForAttempt: 5000) isKindOf: Integer)
+    self assert: (rp intervalForAttempt: 5000) equals: 1000 * 60 * 60 * 24 * 365 * 34
+
   // Regression: the cap-guard in growInterval:remaining:cap: divides by
   // backoffCoefficient to check whether the next multiplication would cross
   // the cap. A zero (or negative) coefficient must skip that division
