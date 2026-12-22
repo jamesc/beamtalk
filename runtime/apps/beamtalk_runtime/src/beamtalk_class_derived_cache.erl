@@ -119,7 +119,9 @@ hundreds of them, and puts are serialised, so even a put of a new key can wait
 behind a GC in flight (BT-6104). The fetcher is a dispatch path, so it never
 writes the entry itself: it is served from ETS, and one short-lived process at
 a time writes the promotion (`promote_off_caller/4`). A promotion is therefore
-visible shortly after the fetch that earned it, not at once. The one write a
+visible shortly after the fetch that earned it, not at once. At the node's process
+limit that process cannot start: the key stays ETS-only until a fetch that finds
+room (BT-6884). The one write a
 fetcher still makes is the rare same-generation repair after a failed `Valid`
 check. The number of rewrites after one class
 write is the number of *distinct hot keys* the program touches next, each
@@ -539,23 +541,34 @@ claim_and_promote(Key, Gen, Ref, Value) ->
     %% has no `?PROMOTING_SLOT`. Promotion is an optimisation, so such a node
     %% runs ETS-only until it restarts.
     try atomics:compare_exchange(Ref, ?PROMOTING_SLOT, 0, 1) of
-        ok ->
-            note_promoted(Ref),
-            _ = spawn(fun() ->
-                try
-                    promote_current(Key, Gen, Ref, Value)
-                catch
-                    %% An optimisation: a failure leaves the key in ETS only.
-                    _:_ -> ok
-                after
-                    atomics:put(Ref, ?PROMOTING_SLOT, 0)
-                end
-            end),
-            ok;
+        ok -> start_promotion(Key, Gen, Ref, Value);
         _Claimed ->
             ok
     catch
         error:badarg -> ok
+    end.
+
+%% Start the promotion for a caller that holds `?PROMOTING_SLOT`. The new process
+%% releases the slot, so when it does not start (the node is at its process limit,
+%% BT-6884) the caller must: the slot is one for the whole node, and one left
+%% claimed ends promotion for good. The key stays in ETS, which has answered the
+%% caller already, and a later fetch promotes it.
+-spec start_promotion(term(), integer(), atomics:atomics_ref(), term()) -> ok.
+start_promotion(Key, Gen, Ref, Value) ->
+    Promote = fun() ->
+        try
+            promote_current(Key, Gen, Ref, Value)
+        catch
+            %% An optimisation: a failure leaves the key in ETS only.
+            _:_ -> ok
+        after
+            atomics:put(Ref, ?PROMOTING_SLOT, 0)
+        end
+    end,
+    try spawn(Promote) of
+        _Pid -> note_promoted(Ref)
+    catch
+        error:system_limit -> atomics:put(Ref, ?PROMOTING_SLOT, 0)
     end.
 
 %% The off-caller half of `promote/5`. The caller read `Gen` before it read

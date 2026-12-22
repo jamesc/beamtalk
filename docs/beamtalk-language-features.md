@@ -5485,7 +5485,7 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 
 `Error` is reserved for outcomes the caller cannot trivially ignore:
 - `#supervisor_start_failed` — `start_link` returned a non-`already_started` reason (init crash, config error, resource exhaustion).
-- `#child_start_failed` — child's `init/1` raised, or the supervisor rejected the spec.
+- `#child_start_failed` — child's `init/1` raised, or the supervisor rejected the spec. As for `#supervisor_start_failed`, `details` carries the child's own error as `cause`, or, when there is none, the `reason`: `#system_limit` when the node is at its process limit.
 - `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found`.
 - `#stale_handle` — the supervisor is not running, or exited while the call was under way (killed, stopped, or out of restarts). `details` carries `reason` (`#noproc` for one already gone). No handle call leaks the raw exit.
 - `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.

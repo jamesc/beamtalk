@@ -581,11 +581,25 @@ native_started(Pid) when is_pid(Pid) ->
             ok = beamtalk_actor:do_announce_actor_lifecycle('ActorSpawned', #{
                 actorClass => Class, pid => Pid
             }),
-            _Observer = erlang:spawn(fun() -> native_stop_observer(Pid, Class) end),
-            ok
+            start_native_stop_observer(Pid, Class)
     end;
 native_started(_NotAPid) ->
     ok.
+
+%% The actor runs already, so at the node's process limit (BT-6884) the start still
+%% succeeds; what is lost, its `ActorStopped`, is logged.
+-spec start_native_stop_observer(pid(), atom()) -> ok.
+start_native_stop_observer(Pid, Class) ->
+    try erlang:spawn(fun() -> native_stop_observer(Pid, Class) end) of
+        _Observer -> ok
+    catch
+        error:system_limit ->
+            ?LOG_WARNING(
+                "Process limit reached: the stop of a native actor will not be announced",
+                #{class => Class, pid => Pid, domain => [beamtalk, runtime]}
+            ),
+            ok
+    end.
 
 %% The observer sets its monitor when it is first scheduled, which can be after
 %% `native_started/1` has returned and after the starter has handed the actor
