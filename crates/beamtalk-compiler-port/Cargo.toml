@@ -22,6 +22,8 @@ path = "src/main.rs"
 beamtalk-core = { workspace = true }
 # why: BT-4689 — shared package-root discovery and manifest package-name reader.
 beamtalk-project.workspace = true
+# why: BT-6837 — the name of the variable that relaxes the `min-beamtalk` check.
+beamtalk-env.workspace = true
 # why: ADR 0117 step 5 (BT-3361) — the compiler-port protocol's `queries`
 # commands (diagnostics, completions, senders/sends/announce-sites/
 # references/field-accesses/ffi-sites queries, selector rename) moved out of

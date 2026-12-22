@@ -996,6 +996,7 @@ pub fn run_tests(
 /// and deduplicates by canonical path so relative and absolute references to
 /// the same directory compare equal.
 fn discover_packages_with_manifests(
+    env: &Env,
     test_path: &Utf8Path,
     test_files: &[Utf8PathBuf],
 ) -> Result<Vec<(Utf8PathBuf, manifest::PackageManifest)>> {
@@ -1031,7 +1032,9 @@ fn discover_packages_with_manifests(
     // Load manifests, skip roots without a beamtalk.toml
     let mut pkgs = Vec::new();
     for root in roots {
-        if let Some(pkg) = manifest::find_manifest(&root)? {
+        if let Some(pkg) = manifest::find_manifest(&root)
+            .map_err(|e| super::deps::toolchain::explain_manifest_error(env, &root, e))?
+        {
             pkgs.push((root, pkg));
         }
     }
@@ -1096,7 +1099,7 @@ fn initialize_pipeline(
     build_options: &beamtalk_core::CompilerOptions,
     jobs: usize,
 ) -> Result<TestPipeline> {
-    let discovered_packages = discover_packages_with_manifests(&test_path, &test_files)?;
+    let discovered_packages = discover_packages_with_manifests(env, &test_path, &test_files)?;
 
     // Map from package root -> package name for test module naming.
     // `test_file_module_name` puts the owning package in every test module name

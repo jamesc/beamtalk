@@ -54,7 +54,8 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     build_class_module_index_in_source/3,
     module_name_for_path/3,
     scan_source_dependencies/1,
-    project_alias_declarations/1
+    project_alias_declarations/1,
+    check_min_beamtalk/1
 ]).
 
 -doc """
@@ -624,6 +625,16 @@ see `beamtalk_compiler_port:project_alias_declarations/2'.
 -spec project_alias_declarations(binary()) -> {ok, [map()]} | {error, atom(), binary()}.
 project_alias_declarations(ProjectRoot) ->
     beamtalk_compiler_server:project_alias_declarations(ProjectRoot).
+
+-doc """
+Whether this toolchain supports the project at `ProjectRoot` and its
+dependencies, by their `min-beamtalk` (BT-6837) — see
+`beamtalk_compiler_port:check_min_beamtalk/2'.
+""".
+-spec check_min_beamtalk(binary()) ->
+    supported | {refused | allowed, binary()} | {error, atom(), binary()}.
+check_min_beamtalk(ProjectRoot) ->
+    beamtalk_compiler_server:check_min_beamtalk(ProjectRoot).
 
 -doc """
 Field-level default-value presence for `ClassName''s `state:'/`field:'

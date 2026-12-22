@@ -69,7 +69,8 @@ to avoid temp files on disk.
     build_class_module_index_in_source/3,
     module_name_for_path/3,
     scan_source_dependencies/1,
-    project_alias_declarations/1
+    project_alias_declarations/1,
+    check_min_beamtalk/1
 ]).
 
 %% gen_server callbacks
@@ -109,6 +110,7 @@ to avoid temp files on disk.
     {module_name_for_path, 4},
     {scan_source_dependencies, 2},
     {project_alias_declarations, 2},
+    {check_min_beamtalk, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
     {complete_method_source, 3}
@@ -756,6 +758,20 @@ The `type` aliases declared by the source files of the project at
 project_alias_declarations(ProjectRoot) ->
     safe_call(
         {port_call, project_alias_declarations, [ProjectRoot]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Whether this toolchain supports the project at `ProjectRoot` (BT-6837) — see
+`beamtalk_compiler_port:check_min_beamtalk/2'.
+""".
+-spec check_min_beamtalk(binary()) ->
+    supported | {refused | allowed, binary()} | {error, atom(), binary()}.
+check_min_beamtalk(ProjectRoot) ->
+    safe_call(
+        {port_call, check_min_beamtalk, [ProjectRoot]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT

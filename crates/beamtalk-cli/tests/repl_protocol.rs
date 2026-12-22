@@ -2393,6 +2393,55 @@ fn e2e_load_project_accepts_alias_only_file() {
     );
 }
 
+/// BT-6837: a project, or a dependency on disk, that needs a newer Beamtalk is
+/// refused by `load-project` (`:sync`, MCP `load_project`) with the message
+/// `beamtalk build` gives, and nothing of it is loaded.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_load_project_refuses_a_newer_min_beamtalk() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let write = |name: &str, manifest: &str, class: &str| {
+        let root = tmp_dir.path().join(name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("beamtalk.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n{manifest}"),
+        )
+        .unwrap();
+        fs::write(
+            root.join(format!("src/{class}.bt")),
+            format!("Value subclass: {class}\n  answer -> Integer => 42\n"),
+        )
+        .unwrap();
+        root
+    };
+    write("newer_dep", "min-beamtalk = \"999.0.0\"\n", "NewerDepThing");
+    let project = write(
+        "newer_app",
+        "\n[dependencies]\nnewer_dep = { path = \"../newer_dep\" }\n",
+        "NewerAppThing",
+    );
+    let manager = ProcessManager::start();
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    let response = client
+        .send_op(&RequestBuilder::load_project(
+            &project.to_string_lossy(),
+            false,
+        ))
+        .expect("load-project failed");
+    assert!(response.is_error(), "loaded a project that is too new");
+    let message = response.error_message().unwrap_or_default().to_string();
+    assert!(
+        message.contains("newer_dep 1.0.0 (required by newer_app) needs Beamtalk 999.0.0 or newer"),
+        "{message}"
+    );
+    assert!(
+        client.eval("NewerAppThing new answer").is_err(),
+        "nothing is loaded"
+    );
+}
+
 /// BT-6589: `:help <Alias>` answers for an alias declared in a file the
 /// workspace loaded (not typed at the prompt, not stdlib), with its
 /// parameter list, its doc comment and the recursive marker.
