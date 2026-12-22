@@ -70,8 +70,10 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     ensure_pending_errors_table/0,
     record_class_pid/2,
     class_name_for_pid/1,
+    removed_class_name/1,
     forget_class_pids/2,
     forget_dead_incarnations/1,
+    forget_renames_to/1,
     dead_pids_named/1,
     move_class_pids/3,
     mark_renaming/2,
@@ -1365,6 +1367,42 @@ prune_dead_class_pids(ClassName) ->
     end.
 
 -doc """
+The name the class behind `Pid` had when it was removed (BT-6776), or
+`not_found`. A removal drops `Pid`'s reverse-index row, so `class_name_for_pid/1`
+(and `Behaviour liveName`) answer nothing for it; this record is read only by a
+send that found the process gone, to say which class the held class object was
+for. The newest `?MAX_DEAD_CLASS_PIDS` per name are kept.
+""".
+-spec removed_class_name(pid()) -> {ok, class_name()} | not_found.
+removed_class_name(Pid) ->
+    try ets:lookup(beamtalk_class_pids, {removed, Pid}) of
+        [{_, {removed_class, ClassName}}] -> {ok, ClassName};
+        [] -> not_found
+    catch
+        error:badarg -> not_found
+    end.
+
+%% Keyed `{removed, Pid}` with a tagged value, so no match on the `{Pid, Name}`
+%% rows of the reverse index sees it.
+%% The cap is per name only. A held class object can outlive any number of later
+%% removals, so there is no point at which a record is known to be unused: a node
+%% that keeps removing classes under fresh names keeps one small row per name,
+%% and the match below reads the whole table. Accepted, as removals are rare.
+-spec record_removed_pid(pid(), class_name()) -> ok.
+record_removed_pid(Pid, ClassName) ->
+    true = ets:insert(beamtalk_class_pids, {{removed, Pid}, {removed_class, ClassName}}),
+    Removed = lists:sort([
+        P
+     || [P] <- ets:match(beamtalk_class_pids, {{removed, '$1'}, {removed_class, ClassName}})
+    ]),
+    Excess = length(Removed) - ?MAX_DEAD_CLASS_PIDS,
+    _ = [
+        ets:delete(beamtalk_class_pids, {removed, P})
+     || Excess > 0, P <- lists:sublist(Removed, Excess)
+    ],
+    ok.
+
+-doc """
 Whether a class process's exit `Reason` is a deliberate stop rather than a
 crash: `normal`, `shutdown` or `{shutdown, _}` — what `gen_server:stop/1`
 (`removeFromSystem`, rename, reload) and supervisor shutdown use.
@@ -1440,6 +1478,9 @@ replacement process already recorded under the same name is not clobbered
 -spec forget_class_pids(pid(), class_name()) -> ok.
 forget_class_pids(Pid, ClassName) ->
     try
+        %% The record goes in before the row goes, so a send that finds the
+        %% process gone always reads one of the two.
+        record_removed_pid(Pid, ClassName),
         ets:delete(beamtalk_class_pids, Pid),
         forget_renames_to(ClassName),
         forget_dead_class_pids(ClassName)
@@ -1457,7 +1498,10 @@ left alone, so a replacement process recorded under the same name survives.
 forget_dead_class_pids(ClassName) ->
     try
         _ = [
-            ets:delete(beamtalk_class_pids, P)
+            begin
+                record_removed_pid(P, ClassName),
+                ets:delete(beamtalk_class_pids, P)
+            end
          || [P] <- ets:match(beamtalk_class_pids, {'$1', ClassName}),
             node(P) =:= node(),
             not is_process_alive(P)

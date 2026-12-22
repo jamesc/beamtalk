@@ -1599,6 +1599,60 @@ bs_fail_collection_renders_as_bounded_term_test() ->
     Map = wrapped_failure(fun() -> bs_sized(#{'$beamtalk_class' => 'Point', x => 1}, 8) end),
     ?assertNotEqual(nomatch, binary:match(message_of(Map), <<"'$beamtalk_class' => 'Point'">>)).
 
+%% BT-6798: a value whose class overrides `printString` may hide a field that way,
+%% so the message shows none of its fields, and does not run the override.
+bs_fail_hides_the_fields_of_a_value_with_its_own_print_test_() ->
+    Value = #{'$beamtalk_class' => 'BtBsOwnPrint', secret => {beamtalk_string, <<"s3cret">>}},
+    Print = fun(_) -> error(override_must_not_run) end,
+    {setup,
+        fun() ->
+            beamtalk_test_boot:registry(),
+            beamtalk_test_class:start('BtBsOwnPrint', #{
+                name => 'BtBsOwnPrint',
+                module => 'BtBsOwnPrint',
+                superclass => none,
+                instance_methods => #{'printString' => #{block => Print, arity => 0}},
+                class_methods => #{}
+            })
+        end,
+        fun beamtalk_test_class:stop/1, [
+            {Title, fun() ->
+                Message = message_of(wrapped_failure(fun() -> bs_sized(Term, 8) end)),
+                ?assertEqual(
+                    <<
+                        "binary construction: segment 1 of type 'integer': "
+                        "expected an integer but got: ",
+                        Expected/binary
+                    >>,
+                    Message
+                )
+            end}
+         || {Title, Term, Expected} <- [
+                {"the value itself", Value, <<"BtBsOwnPrint(...)">>},
+                {"in a list", [1, Value], <<"[1,{'BtBsOwnPrint','...'}]">>},
+                {"in a tuple", {a, Value}, <<"{a,{'BtBsOwnPrint','...'}}">>},
+                {"in a dictionary", #{k => Value}, <<"#{k => {'BtBsOwnPrint','...'}}">>},
+                {"as a dictionary key", #{Value => 1}, <<"#{{'BtBsOwnPrint','...'} => 1}">>}
+            ]
+        ]}.
+
+%% BT-6798: only the part of a wide term that the message can show is walked.
+bs_fail_walks_only_what_the_message_shows_test_() ->
+    Wide = lists:duplicate(1000, #{x => 1}),
+    [
+        {Title, fun() ->
+            Hidden = beamtalk_exception_handler:bs_fail_hide(Term, 20),
+            ?assert(erts_debug:flat_size(Hidden) < 1000),
+            Format = fun(T) -> lists:flatten(io_lib:format("~0tP", [T, 20])) end,
+            ?assertEqual(Format(Term), Format(Hidden))
+        end}
+     || {Title, Term} <- [
+            {"list", Wide},
+            {"tuple", list_to_tuple(Wide)},
+            {"tuple in a tuple", {a, list_to_tuple(Wide)}}
+        ]
+    ].
+
 %% A future nested in a container is never awaited by the formatter: the
 %% container is rendered with the bounded Erlang term format, so the error
 %% path cannot block (EUnit's 5 s default timeout would fail this test).

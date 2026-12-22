@@ -143,6 +143,80 @@ TestCase subclass: ServerDeferredReplyTest
     results delete
     server stop
 
+  // === A second answer to a caller that has not taken the first (BT-6793) ===
+  //
+  // The caller is suspended while both answers are sent. A second answer that
+  // is sent stays in its mailbox and reaches its handleInfo: before the
+  // `result` call that follows.
+  testSecondReplyDoesNotReachTheCaller =>
+    server := DeferredReplyServer spawn
+    caller := ReplyCallerServer spawn
+    caller ask: server!
+    self assert: server awaitParked equals: #parked
+    (Erlang erlang) suspend_process: caller pid
+    server releaseTwice: #k first: 1 second: 2
+    (Erlang erlang) resume_process: caller pid
+    self assert: caller result equals: 1
+    self assert: caller strays equals: 0
+    caller stop
+    server stop
+
+  testReplyErrorAfterReplyDoesNotReachTheCaller =>
+    server := DeferredReplyServer spawn
+    caller := ReplyCallerServer spawn
+    caller ask: server!
+    self assert: server awaitParked equals: #parked
+    (Erlang erlang) suspend_process: caller pid
+    server releaseThenError: #k with: 1
+    (Erlang erlang) resume_process: caller pid
+    self assert: caller result equals: 1
+    self assert: caller strays equals: 0
+    caller stop
+    server stop
+
+  testReplyAfterReplyErrorDoesNotReachTheCaller =>
+    server := DeferredReplyServer spawn
+    caller := ReplyCallerServer spawn
+    caller ask: server!
+    self assert: server awaitParked equals: #parked
+    (Erlang erlang) suspend_process: caller pid
+    server releaseErrorThenReply: #k with: 1
+    (Erlang erlang) resume_process: caller pid
+    self assert: caller result equals: "denied"
+    self assert: caller strays equals: 0
+    caller stop
+    server stop
+
+  testRaiseAfterReplyingDoesNotReachTheCaller =>
+    server := DeferredReplyServer spawn
+    caller := ReplyCallerServer spawn
+    caller askAnswerThenFail: server!
+    self assert: server awaitParked equals: #parked
+    server resume: caller pid
+    self assert: caller result equals: 1
+    self assert: caller strays equals: 0
+    caller stop
+    server stop
+
+  testReplyAfterARaiseThatAnsweredTheErrorIsNotSent =>
+    server := DeferredReplyServer spawn
+    caller := ReplyCallerServer spawn
+    caller askKeepThenFail: server!
+    self assert: server awaitParked equals: #parked
+    self assert: (server replyKept: 2) equals: #ok
+    server resume: caller pid
+    self assert: (caller result includesSubstring: "failed before answering")
+    self assert: caller strays equals: 0
+    caller stop
+    server stop
+
+  testHandlePrintsAndCompares =>
+    server := DeferredReplyServer spawn
+    shown := server describeHandle
+    self assert: (shown at: 1) equals: "ReplyTo"
+    self assert: (shown at: 2)
+    server stop
+
   // === Stop interaction ===
   testStopWithParkedCallerRaisesActorDead =>
     results := Ets new: #deferredStop type: #set

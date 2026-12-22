@@ -388,6 +388,8 @@ format_status(Status) ->
 
 `Slots` are keys of the state map. They are also the keys of the `spawnWith:` Config whose values the runtime redacts in a supervisor's reports about the child and in the reason of a failed start.
 
+The Inspector and the `inspect` op of the REPL, MCP and workspace redact the same keys in the live state, in every map in it (so also in the data of a `gen_statem`). A state kept in a record has no keys to find, so its fields are shown: keep a secret in a map.
+
 ### Sync and Async Dispatch
 
 The call site determines the dispatch mode — no annotation needed in the `.bt` file:

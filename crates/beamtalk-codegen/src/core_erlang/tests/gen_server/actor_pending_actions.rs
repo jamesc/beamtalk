@@ -321,10 +321,12 @@ fn test_handle_call_success_arm_checks_deferred_before_encode() {
     );
 }
 
-/// BT-4090: the error arm ignores the deferred flag, so a method that raises
-/// after deferring replies the error to its caller instead of hanging it.
+/// BT-4090, BT-6793: the error arm does not branch on the deferred flag itself,
+/// so a method that raises after deferring never leaves its caller hanging. It
+/// hands the flag and its `{'error', _}` reply to `error_reply/3`, which drops
+/// the reply only for a method that had already answered.
 #[test]
-fn test_handle_call_error_arm_discards_deferred_flag() {
+fn test_handle_call_error_arm_replies_through_error_reply() {
     let code = codegen_named(
         concat!(
             "Server subclass: Parker\n",
@@ -344,12 +346,12 @@ fn test_handle_call_error_arm_discards_deferred_flag() {
         .next()
         .expect("error arm tail");
     assert!(
-        !tail.contains("_CallDeferred"),
-        "the error arm must not consult the deferred flag. Got:\n{tail}"
+        !tail.contains("case _CallDeferred of <'true'>"),
+        "the error arm must not branch on the deferred flag. Got:\n{tail}"
     );
     assert!(
-        tail.contains("{'reply', {'error', "),
-        "the error arm must reply. Got:\n{tail}"
+        tail.contains("call 'beamtalk_actor':'error_reply'(_CallDeferred, {'error', "),
+        "the error arm must reply through error_reply/3. Got:\n{tail}"
     );
 }
 

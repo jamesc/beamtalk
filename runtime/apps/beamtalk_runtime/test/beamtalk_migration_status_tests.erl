@@ -13,6 +13,8 @@ workspace's `beamtalk_repl_loader_shape_recheck_tests` runs it through real ones
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
+-export(['__beamtalk_secrets'/0]).
+
 plain() ->
     beamtalk_error:actor_timeout(peer).
 
@@ -122,3 +124,28 @@ failure_text_test() ->
         <<"migration failed (the reason is in the log)">>,
         beamtalk_migration_status:failure_text({badmatch, #{password => <<"hunter2">>}})
     ).
+
+%% BT-6798: the log keeps the whole reason for a class without secrets; for one
+%% with secrets, or that cannot be read, it keeps no value.
+log_reason_test_() ->
+    Raised = beamtalk_error:new(type_error, 'Cart', x, <<"hunter2">>),
+    Failed = beamtalk_error:with_details(
+        beamtalk_error:new(shape_migration_failed, 'Cart', 'migrateFromV1:', <<"raised hunter2">>),
+        #{reason => {error, #{error => Raised}}}
+    ),
+    Hidden = #{class => 'Cart', selector => 'migrateFromV1:', error => type_error},
+    [
+        ?_assertEqual({error, Failed}, beamtalk_migration_status:log_reason(lists, {error, Failed}))
+        | [
+            ?_assertEqual(Expected, beamtalk_migration_status:log_reason(Module, Reason))
+         || {Module, Reason, Expected} <- [
+                {?MODULE, Failed, Hidden},
+                {?MODULE, {error, Failed}, Hidden},
+                {bt_no_such_module, Failed, Hidden},
+                {?MODULE, {'EXIT', {{badmatch, hunter2}, []}}, #{error => badmatch}},
+                {?MODULE, #{password => hunter2}, #{error => unknown}}
+            ]
+        ]
+    ].
+
+'__beamtalk_secrets'() -> {[password], []}.

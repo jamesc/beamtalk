@@ -74,7 +74,8 @@ runs(Selector, Args, Total) ->
 %% A class an older build compiled publishes the list it was built with.
 older_build() ->
     {ok, Current} = beamtalk_class_metadata:lookup_process_bound_selectors('BifFallbackTestCase'),
-    Older = Current ++ [spawn, 'spawnWith:', runAll, 'runAll:', 'run:', 'run:replay:', 'run:method:'],
+    Older =
+        Current ++ [spawn, 'spawnWith:', runAll, 'runAll:', 'run:', 'run:replay:', 'run:method:'],
     ok = beamtalk_test_class_row:put_facts('BifFallbackTestCase', #{
         process_bound_selectors => Older
     }),
@@ -174,6 +175,7 @@ race_test_() ->
         {"a removal that failed keeps the actor", fun failed_removal_during_start/0},
         {"a spawn sent while the class is being removed", fun spawn_during_removal/0},
         {"a module replaced before its spawn is entered", fun module_replaced/0},
+        {"a spawn through the object of a removed class", fun removed_class_object/0},
         {"a class process that is down is restarted, and one actor starts", fun class_down/0}
     ]}.
 
@@ -182,7 +184,9 @@ removed_during_start() ->
         {Sender, Actor} = held_start(Class),
         nil = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Class),
         Sender ! go,
-        ?assertMatch({raised, #beamtalk_error{kind = class_not_found, class = Class}}, answer(Sender)),
+        ?assertMatch(
+            {raised, #beamtalk_error{kind = class_not_found, class = Class}}, answer(Sender)
+        ),
         ?assertNot(is_process_alive(Actor))
     end).
 
@@ -245,6 +249,29 @@ module_replaced() ->
         beamtalk_test_proc:kill_and_wait(Actor)
     end),
     beamtalk_test_module:unload(New).
+
+%% A held class object stands for its name (BT-6776).
+removed_class_object() ->
+    with_held_class(fun(Class) ->
+        Held = beamtalk_class_registry:whereis_class(Class),
+        nil = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Class),
+        ?assertBtError(
+            class_not_found, Class, spawn, beamtalk_class_dispatch:class_send(Held, spawn, [])
+        ),
+        %% Defined again, with another module.
+        Module = beamtalk_test_unique:atom("bt6706_again"),
+        beamtalk_test_module:with_module(Module, held_source(Module, Class), fun() ->
+            with_actor_class(Class, Module, fun() ->
+                Sender = send_to(Held, spawn, []),
+                Actor = held(Sender),
+                Sender ! go,
+                ?assertMatch(
+                    {value, #beamtalk_object{class_mod = Module, pid = Actor}}, answer(Sender)
+                ),
+                beamtalk_test_proc:kill_and_wait(Actor)
+            end)
+        end)
+    end).
 
 class_down() ->
     ClassPid = beamtalk_class_registry:whereis_class('Counter'),
@@ -414,12 +441,15 @@ suspended_in(Name, Selector, Args) ->
 
 %% Send from a process of its own, so that one that is never answered cannot outlast the test.
 send(Name, Selector, Args) ->
+    send_to(beamtalk_class_registry:whereis_class(Name), Selector, Args).
+
+send_to(ClassPid, Selector, Args) ->
     Test = self(),
     spawn(fun() ->
         put(bt6706_test, Test),
         Answer =
             try
-                {value, class_send(Name, Selector, Args)}
+                {value, beamtalk_class_dispatch:class_send(ClassPid, Selector, Args)}
             catch
                 error:#{error := Error} -> {raised, Error}
             end,

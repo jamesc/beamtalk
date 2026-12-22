@@ -26,7 +26,8 @@ used to guarantee is kept here:
   An actor that a send started meanwhile, after the removal looked, is stopped here, and
   the send raises `class_not_found` (`beamtalk_class_removal:removed_since/2`).
 - **A class process that is down** is restarted first, or the send raises the restart
-  limit's error, as every class send does (`class_send_with_recovery/3`).
+  limit's error, as every class send does (`class_send_with_recovery/3`). A send through an
+  object of a removed class goes to the class that holds the name now (BT-6776).
 """.
 
 -include("beamtalk.hrl").
@@ -72,7 +73,13 @@ start_actor(#send{class_pid = ClassPid, selector = Selector, wait = Wait} = Send
         {ok, ClassName} ->
             start_actor(ClassName, settled_generation(ClassName, Selector), Send);
         not_found ->
-            raise_gone(beamtalk_class_registry:registered_class_name(ClassPid), Selector)
+            %% Removed, or stopped, since it was found alive.
+            Name =
+                case beamtalk_class_dispatch:name_before_call(ClassPid) of
+                    undefined -> beamtalk_class_registry:registered_class_name(ClassPid);
+                    Known -> Known
+                end,
+            raise_gone(Name, Selector)
     end.
 
 %% The class's removal generation, read while no removal of it runs. One that is running is
@@ -254,7 +261,8 @@ live_class(ClassPid, Selector) ->
     beamtalk_class_dispatch:class_send_with_recovery(ClassPid, Selector, fun(Pid) ->
         case beamtalk_class_dispatch:local_class_alive(Pid) of
             true -> Pid;
-            false -> exit({noproc, Pid})
+            %% The shape of the exit the recovery reads the dead process from.
+            false -> exit({noproc, {gen_server, call, [Pid, Selector]}})
         end
     end).
 
