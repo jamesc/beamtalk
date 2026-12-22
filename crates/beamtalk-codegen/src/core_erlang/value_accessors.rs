@@ -385,13 +385,13 @@ impl CoreErlangGenerator {
     /// Builds a single `'selector' => <binary>` selector-map entry for a
     /// compiler-derived signature or doc string. The value is a human-readable
     /// data string (not a Core Erlang structural fragment), so it is wrapped once
-    /// in a `binary_lit` typed leaf — mirroring how the AST-driven maps embed
+    /// in an `embedded_text` typed leaf — mirroring how the AST-driven maps embed
     /// `unparse_method_display_signature` / `doc_comment` strings.
     fn synthetic_selector_map_entry(selector: &str, value: &str) -> Document<'static> {
         docvec![
             leaf::atom(selector.to_string()),
             " => ",
-            leaf::binary_lit(value),
+            leaf::embedded_text(value),
         ]
     }
 
