@@ -1,0 +1,28 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: with the fields its reload adds.
+Value subclass: VfrPoint
+  field: x = 0
+  field: y = 0
+  field: z = 3 + 4
+
+  sum => self.x + self.y + self.z
+
+  zNow => self.z
+
+  zIf: flag => flag ifTrue: [self.z] ifFalse: [self.x]
+
+  zInBlock => #(1, 2) collect: [:n | self.z + n]
+
+  zAfterSend: other => other sum + self.z
+
+  bumpThenZ: holder =>
+    holder bump
+    #(1) inject: 0 into: [:acc :n | acc + self.z]
+
+  isStill: other => self.z > 0 and: [self =:= other]
+
+  reflectZ => self fieldAt: #z
+
+  moved => (self withX: 10) withZ: self.z + 1

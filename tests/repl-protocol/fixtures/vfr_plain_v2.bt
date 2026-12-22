@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: with the fields its reload adds.
+Value subclass: VfrPlain
+  field: a = 1
+  field: b
+  field: c :: Integer
+
+  both => #(self.a, self.b, self.c)

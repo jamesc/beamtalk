@@ -49,10 +49,16 @@ leaving only the fields defined by the class or added at runtime.
 A `Value` class whose instances are not maps — `Bitstring` is a raw
 `bitstring()` (ADR 0141) — has no fields, so it answers `[]`, as the
 primitive classes' `fieldNames` does.
+
+A `Value` built before a hot reload changed its class's fields answers the
+fields the class declares now (BT-6773, `beamtalk_value_shape`).
 """.
 -spec field_names(term()) -> [atom()].
 field_names(State) when is_map(State) ->
-    beamtalk_tagged_map:user_field_keys(State);
+    case beamtalk_value_shape:current_fields(State) of
+        current -> beamtalk_tagged_map:user_field_keys(State);
+        Fields -> Fields
+    end;
 field_names(_NotAMap) ->
     [].
 
@@ -70,6 +76,9 @@ on *declared* late, via
 `beamtalk_behaviour_intrinsics:classAllFieldKindsByName/1`, not on mere
 absence — a typo'd field name is also missing, and must keep today's `nil`
 behaviour.
+
+A `Value` built before a hot reload changed its class's fields is read in the
+class's current shape (BT-6773, `beamtalk_value_shape`).
 """.
 -spec read_field(atom(), term()) -> term().
 read_field(Name, State) when is_atom(Name), not is_map(State) ->
@@ -79,6 +88,18 @@ read_field(Name, State) when is_atom(Name), not is_map(State) ->
     %% agrees with the inline intrinsic.
     raise_no_fields('fieldAt:', State);
 read_field(Name, State) when is_atom(Name), is_map(State) ->
+    case beamtalk_value_shape:view(State) of
+        current ->
+            read_held_field(Name, State);
+        #{fields := Fields, unset := Unset} ->
+            case lists:member(Name, Unset) of
+                true -> beamtalk_value_shape:raise_unset(Name, State);
+                false -> maps:get(Name, Fields, nil)
+            end
+    end.
+
+-spec read_held_field(atom(), map()) -> term().
+read_held_field(Name, State) ->
     case declared_late(Name, State) of
         true ->
             %% BT-4061: the presence question IS `has_field/2` — the raising
@@ -113,11 +134,19 @@ Never raises, unlike `read_field/2` — the reflective counterpart to
 `self hasField: #name`. `maps:is_key/2` alone answers correctly for both an
 eager field and a declared-`late` one: absence is exactly what `hasField:`
 means to test, and there is no separate "declared but not yet assigned" case
-to special-case here the way `read_field/2` must.
+to special-case here the way `read_field/2` must. On a `Value` built before a hot
+reload added the field, it answers whether a read of the field has a value. A
+key the instance holds answers `true` with no look at the class, so a field that
+a reload removed still does.
 """.
 -spec has_field(atom(), term()) -> boolean().
+has_field(Name, State) when is_atom(Name), is_map_key(Name, State) ->
+    true;
 has_field(Name, State) when is_atom(Name), is_map(State) ->
-    maps:is_key(Name, State);
+    case beamtalk_value_shape:view(State) of
+        current -> false;
+        #{fields := Fields} -> maps:is_key(Name, Fields)
+    end;
 has_field(Name, _NotAMap) when is_atom(Name) ->
     %% No fields at all (see field_names/1).
     false.

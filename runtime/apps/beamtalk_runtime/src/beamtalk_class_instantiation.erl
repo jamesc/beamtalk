@@ -41,6 +41,7 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 
 -export([
     handle_spawn/4,
+    declared_fields/2,
     handle_new/3,
     class_self_new/3,
     class_self_new_declared/3,

@@ -44,6 +44,7 @@ other while keeping both DRY.
     normalize_env/4,
     confirm_spawn/4,
     confirm_spawn/5,
+    confirm_spawn_unless_down/5,
     enter_call/1,
     unknown_call_meta/1,
     handle_write_line/4,
@@ -173,8 +174,30 @@ confirm_spawn(Class, Port, ChildId, Options) ->
 -doc "`confirm_spawn/4` with the time to wait for the answer.".
 -spec confirm_spawn(atom(), port(), non_neg_integer(), map(), timeout()) ->
     ok | {error, #beamtalk_error{}}.
-confirm_spawn(Class, Port, ChildId, #{clean_env := _}, Timeout) ->
+confirm_spawn(Class, Port, ChildId, Options, Timeout) ->
+    %% `none` matches no `'DOWN'`, so this never answers `opener_down`.
+    case await_spawn(Class, Port, ChildId, Options, none, Timeout) of
+        {error, #beamtalk_error{}} = Refused -> Refused;
+        ok -> ok
+    end.
+
+-doc """
+`confirm_spawn/4` that gives up with `{error, opener_down}` when the monitor
+`MRef`, on whoever waits for this spawn, fires first (BT-6788). `MRef = none`
+watches nobody. A plain spawn waits for nothing, so its `'DOWN'` is left in the
+mailbox for the owner.
+""".
+-spec confirm_spawn_unless_down(
+    atom(), port(), non_neg_integer(), map(), reference() | none
+) ->
+    ok | {error, #beamtalk_error{} | opener_down}.
+confirm_spawn_unless_down(Class, Port, ChildId, Options, MRef) ->
+    await_spawn(Class, Port, ChildId, Options, MRef, ?SPAWN_ACCEPT_TIMEOUT_MS).
+
+await_spawn(Class, Port, ChildId, #{clean_env := _}, MRef, Timeout) ->
     receive
+        {'DOWN', MRef, process, _, _} ->
+            {error, opener_down};
         {Port, {data, Packet}} ->
             case erlang:binary_to_term(Packet, [safe]) of
                 {spawn_accepted, ChildId} ->
@@ -192,7 +215,7 @@ confirm_spawn(Class, Port, ChildId, #{clean_env := _}, Timeout) ->
     after Timeout ->
         spawn_refused(Class, <<"beamtalk-exec did not answer">>)
     end;
-confirm_spawn(_Class, _Port, _ChildId, _Options, _Timeout) ->
+await_spawn(_Class, _Port, _ChildId, _Options, _MRef, _Timeout) ->
     ok.
 
 spawn_refused(Class, Message) ->

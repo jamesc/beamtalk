@@ -45,6 +45,7 @@ impl CoreErlangGenerator {
                 .as_ref()
                 .map(|h| h.defines_user_class_new0(&self.class_name())),
             class_new1_routing: self.own_class_new1_routing,
+            aliases: Some(&self.alias_registry),
         }
     }
 

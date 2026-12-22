@@ -54,7 +54,8 @@ is free between files, and an edit queued behind the load runs there.
 """.
 -spec handle_load(string(), beamtalk_repl_state:state(), map()) ->
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
-handle_load(Path, State, PrebuiltIndexes) ->
+handle_load(Path, State, Indexes) ->
+    {LoadWait, PrebuiltIndexes} = beamtalk_repl_loader_support:take_load_wait(Indexes),
     case filelib:is_file(Path) of
         false ->
             {error, {file_not_found, Path}, State};
@@ -71,12 +72,10 @@ handle_load(Path, State, PrebuiltIndexes) ->
                             FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
                                 PrebuiltIndexes
                             ),
-                            install_compiled(
-                                compile_file_named(Source, Path, StdlibMode, FullIndexes),
-                                Source,
-                                Path,
-                                State
-                            )
+                            Compiled = compile_file_named(Source, Path, StdlibMode, FullIndexes),
+                            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                                install_compiled(Compiled, Source, Path, State)
+                            end)
                         end,
                         fun(Refusal) -> {error, Refusal, State} end
                     )

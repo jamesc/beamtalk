@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: as first loaded.
+VfrParent subclass: VfrChild
+  field: c = 2
+
+  total => self.p + self.c

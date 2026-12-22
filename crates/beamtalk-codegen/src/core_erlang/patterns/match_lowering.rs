@@ -167,6 +167,7 @@ impl CoreErlangGenerator {
             }
         }
 
+        let value_doc = &self.current_shape_scrutinee(arms, value_doc);
         let match_var = self.fresh_temp_var("Match");
 
         // Guard against unsupported pattern forms reaching array-match codegen.

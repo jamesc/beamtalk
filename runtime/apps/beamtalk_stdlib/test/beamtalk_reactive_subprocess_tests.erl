@@ -762,12 +762,14 @@ stalled_helper_does_not_block_another_open() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     {Notify, Collector} = make_collector(),
     Before = children(),
-    {Opener, OpenerRef} = with_exec_binary(stalled_helper(), fun() ->
-        Started = spawn_monitor(fun() -> exit({opened, open_clean(Notify)}) end),
-        %% Its server owns a port once the stand-in has been started.
-        beamtalk_test_wait:until(fun() -> stalled_server(Before) =/= none end),
-        Started
-    end),
+    {Opener, OpenerRef} = beamtalk_subprocess_test_helpers:with_exec_binary(
+        stalled_helper(), fun() ->
+            Started = spawn_monitor(fun() -> exit({opened, open_clean(Notify)}) end),
+            %% Its server owns a port once the stand-in has been started.
+            beamtalk_test_wait:until(fun() -> stalled_server(Before) =/= none end),
+            Started
+        end
+    ),
     Stalled = stalled_server(Before),
     ?assertMatch(#{'okValue' := #beamtalk_object{}}, open_clean(Notify)),
     ?assert(is_process_alive(Stalled)),
@@ -791,7 +793,9 @@ refused_spawn_is_an_error_result() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     {Notify, Collector} = make_collector(),
     Before = children(),
-    Answer = with_exec_binary(script("exit 3"), fun() -> open_clean(Notify) end),
+    Answer = beamtalk_subprocess_test_helpers:with_exec_binary(
+        beamtalk_subprocess_test_helpers:script("exit 3"), fun() -> open_clean(Notify) end
+    ),
     ?assertMatch(
         #{
             'isOk' := false,
@@ -821,7 +825,11 @@ refused_spawn_without_an_opener_fails_the_start() ->
     Config = #{executable => Exe, args => Args, clean_env => #{}, notify => Notify},
     ?assertMatch(
         {error, #beamtalk_error{kind = runtime_error, class = 'ReactiveSubprocess'}},
-        with_exec_binary(script("exit 3"), fun() -> beamtalk_reactive_subprocess:start(Config) end)
+        beamtalk_subprocess_test_helpers:with_exec_binary(
+            beamtalk_subprocess_test_helpers:script("exit 3"), fun() ->
+                beamtalk_reactive_subprocess:start(Config)
+            end
+        )
     ),
     Collector ! stop.
 
@@ -848,6 +856,101 @@ clean_environment_values_are_not_kept_test() ->
         Collector ! stop
     end.
 
+%%% ============================================================================
+%%% BT-6788: the caller of `open` dies while it waits
+%%% ============================================================================
+
+%% The stand-in runs the real helper, which starts the program, but holds the
+%% helper's answers back until the gate file exists. The opener is killed while
+%% it waits, and only then is the gate opened.
+opener_killed_while_waiting_leaves_nothing_test_() ->
+    case os:type() of
+        {unix, _} -> fun opener_killed_while_waiting_leaves_nothing/0;
+        {win32, _} -> []
+    end.
+
+opener_killed_while_waiting_leaves_nothing() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Notify, Collector} = make_collector(),
+    Before = children(),
+    Dir = beamtalk_test_fs:tmp_dir("bt6788"),
+    Gate = filename:join(Dir, "gate"),
+    PidFile = filename:join(Dir, "pids"),
+    try
+        beamtalk_subprocess_test_helpers:with_exec_binary(
+            beamtalk_subprocess_test_helpers:gated_helper(Gate), fun() ->
+                {Exe, Args} = shell_cmd(
+                    beamtalk_subprocess_test_helpers:program_recording_pids(PidFile)
+                ),
+                {Opener, OpenerRef} = spawn_monitor(fun() ->
+                    beamtalk_reactive_subprocess:openClean(Exe, Args, #{}, <<"/">>, Notify)
+                end),
+                Programs = beamtalk_test_wait:value(
+                    fun() -> beamtalk_subprocess_test_helpers:recorded_pids(PidFile) end, 5000
+                ),
+                Server = stalled_server(Before),
+                ServerRef = erlang:monitor(process, Server),
+                exit(Opener, kill),
+                ?awaitMessage({'DOWN', OpenerRef, process, Opener, killed}),
+                ok = file:write_file(Gate, <<>>),
+                ?awaitMessage({'DOWN', ServerRef, process, Server, _}, 3000),
+                beamtalk_test_wait:until(fun() ->
+                    not lists:any(fun beamtalk_subprocess_test_helpers:os_alive/1, Programs)
+                end)
+            end
+        )
+    after
+        %% Ends the stand-in's wait if the test failed before opening the gate.
+        _ = file:write_file(Gate, <<>>),
+        [exit(Pid, kill) || Pid <- children() -- Before],
+        _ = file:del_dir_r(Dir),
+        Collector ! stop
+    end.
+
+%% The same when the caller dies after the server has answered it but before it
+%% has taken the answer.
+opener_gone_before_it_takes_the_answer_stops_the_server_test() ->
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    {Opener, OpenerRef} = spawn_monitor(fun() -> ok end),
+    ?awaitMessage({'DOWN', OpenerRef, process, Opener, _}),
+    Ref = make_ref(),
+    {ok, State0, {continue, Continue}} = beamtalk_reactive_subprocess:init(#{
+        executable => Exe, args => Args, notify => Notify, opener => {Opener, Ref}
+    }),
+    {noreply, State} = beamtalk_reactive_subprocess:handle_continue(Continue, State0),
+    try
+        receive
+            {'DOWN', _, process, Opener, _} = Down ->
+                ?assertMatch(
+                    {stop, {shutdown, _}, _},
+                    beamtalk_reactive_subprocess:handle_info(Down, State)
+                )
+        after 3000 ->
+            error(opener_not_watched)
+        end
+    after
+        beamtalk_reactive_subprocess:terminate(normal, State),
+        Collector ! stop
+    end.
+
+%% Once `open` has answered, the subprocess does not depend on its opener.
+opener_death_after_the_answer_leaves_the_subprocess_running_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    Self = self(),
+    {Opener, OpenerRef} = spawn_monitor(fun() ->
+        Self ! {opened, beamtalk_reactive_subprocess:open(Exe, Args, Notify)}
+    end),
+    ?awaitMessage({opened, #{'okValue' := #beamtalk_object{pid = Server}}}),
+    ?awaitMessage({'DOWN', OpenerRef, process, Opener, _}),
+    %% A call is answered after everything already in the server's mailbox.
+    ?assertEqual(nil, gen_server:call(Server, {exitCode, []})),
+    ?assertEqual(nil, gen_server:call(Server, {close, []})),
+    ok = beamtalk_test_proc:stop(Server),
+    Collector ! stop.
+
 open_clean(Notify) ->
     {Exe, Args} = sleep_cmd(),
     beamtalk_reactive_subprocess:openClean(Exe, Args, #{}, <<"/">>, Notify).
@@ -870,27 +973,8 @@ stalled_server(Before) ->
         [] -> none
     end.
 
-stalled_helper() -> script("exec cat >/dev/null").
-
-script(Body) ->
-    Path = filename:join(beamtalk_test_fs:tmp_dir("bt6770"), "helper"),
-    ok = file:write_file(Path, ["#!/bin/sh\n", Body, "\n"]),
-    ok = file:change_mode(Path, 8#755),
-    Path.
-
-with_exec_binary(Path, Fun) ->
-    Var = "BEAMTALK_EXEC_PORT_BIN",
-    Old = os:getenv(Var),
-    true = os:putenv(Var, Path),
-    try
-        Fun()
-    after
-        case Old of
-            false -> os:unsetenv(Var);
-            _ -> os:putenv(Var, Old)
-        end,
-        file:del_dir_r(filename:dirname(Path))
-    end.
+stalled_helper() ->
+    beamtalk_subprocess_test_helpers:script("exec cat >/dev/null").
 
 %%% ============================================================================
 %%% BT-6768: the supervisor's reports do not hold the environment's values
