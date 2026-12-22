@@ -411,24 +411,19 @@ impl CoreErlangGenerator {
                         Pattern::Variable(id) | Pattern::Type { binding: id, .. } => {
                             let core_var = Self::to_core_erlang_var(&id.name);
                             self.bind_var(&id.name, &core_var);
-                            let key_doc = super::map_pattern_key_doc(&pair.key);
                             let lookup = if pair.is_optional() {
                                 // ADR 0155: an absent optional key binds its default.
                                 form::call(
                                     "maps",
                                     "get",
                                     [
-                                        key_doc,
+                                        super::map_pattern_key_doc(&pair.key),
                                         leaf::var(rhs_var.to_string()),
                                         super::map_pattern_default_doc(pair),
                                     ],
                                 )
                             } else {
-                                form::call(
-                                    "erlang",
-                                    "map_get",
-                                    [key_doc, leaf::var(rhs_var.to_string())],
-                                )
+                                self.destructured_key_doc(&pair.key, rhs_var)
                             };
                             docs.push(docvec![
                                 indent,

@@ -447,6 +447,7 @@ const HAND_WRITTEN_CAPITALIZED: &[&str] = &[
     "Self",
     "ServerName",
     "SlotArg",
+    "SlotValue",
     "SpawnErr",
     "Spec",
     "Stacktrace",

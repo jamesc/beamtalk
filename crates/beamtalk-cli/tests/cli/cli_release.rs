@@ -1736,6 +1736,110 @@ fn release_output_in_place_after_stop_test() {
     );
 }
 
+/// BT-6773: a `Value` built by one release is read by the next, which added
+/// fields to its class. A release upgrades by restart, so the instance gets
+/// there through whatever stored it (here a file). A module of the new release
+/// loaded into the running old one meets an instance already in memory. Both
+/// read the added field's default, through a getter, a method and `fieldAt:`.
+#[test]
+fn release_upgrade_reads_a_value_older_than_its_field_test() {
+    const HEADER: &str =
+        "// Copyright 2026 James Casey\n// SPDX-License-Identifier: Apache-2.0\n\n";
+    const NAME: &str = "cli_subprocess_fixture";
+    const MODULE: &str = "bt@cli_subprocess_fixture@setting";
+    const EXPECTED: &str = "#(3, 6, 3, #shape_migration_failed, Setting(name: \"a\", owner: <unassigned>, retries: 3))";
+
+    let project = cli_common::fixture_project();
+    let root = project.path();
+    make_releasable(root);
+    let write = |file: &str, body: &str| {
+        std::fs::write(root.join("src").join(file), format!("{HEADER}{body}"))
+            .expect("write a fixture class");
+    };
+    let release = |dir: &str| {
+        let output_dir = root.join(dir);
+        cli_common::beamtalk()
+            .current_dir(root)
+            .args(["release", "--output"])
+            .arg(&output_dir)
+            .timeout(std::time::Duration::from_mins(3))
+            .assert()
+            .success();
+        output_dir
+    };
+    // Runs `entry`, which writes `<report>`, and answers what it wrote.
+    let eval = |release_dir: &std::path::Path, tag: &str, entry: &str, report: &str| {
+        let out = isolated_launcher(release_dir, NAME, tag)
+            .current_dir(root)
+            .args(["eval", entry])
+            .output()
+            .expect("spawn bin/<name> eval");
+        assert!(
+            out.status.success(),
+            "eval `{entry}` failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read(root.join(report)).expect("the entry's report")
+    };
+
+    write(
+        "ValueProbe.bt",
+        &format!(
+            "Object subclass: ValueProbe\n\
+             \n\
+             \x20\x20class save => (File writeBinary: \"old.bin\" contents: (Binary serialize: Setting new)) unwrap\n\
+             \n\
+             \x20\x20class restored =>\n\
+             \x20\x20\x20\x20self report: (Binary deserialize: (File readBinary: \"old.bin\") unwrap) to: \"restored.txt\"\n\
+             \n\
+             \x20\x20class hotLoaded =>\n\
+             \x20\x20\x20\x20setting := Setting new\n\
+             \x20\x20\x20\x20(Erlang code) load_abs: ((Erlang erlang) binary_to_atom: \"{MODULE}\")\n\
+             \x20\x20\x20\x20self report: setting to: \"hot.txt\"\n\
+             \n\
+             \x20\x20class report: setting to: path =>\n\
+             \x20\x20\x20\x20owner := [setting owner] on: Error do: [:e | e kind]\n\
+             \x20\x20\x20\x20found := #(setting retries, setting twice, setting fieldAt: #retries, owner, setting)\n\
+             \x20\x20\x20\x20(File writeAll: path contents: found printString) unwrap\n"
+        ),
+    );
+    write(
+        "Setting.bt",
+        "typed Value subclass: Setting\n\
+         \x20\x20field: name :: String = \"a\"\n",
+    );
+    let old_release = release("dist-old");
+    eval(&old_release, "value_save", "ValueProbe save", "old.bin");
+
+    write(
+        "Setting.bt",
+        "typed Value subclass: Setting\n\
+         \x20\x20field: name :: String = \"a\"\n\
+         \x20\x20field: retries :: Integer = 3\n\
+         \x20\x20field: owner :: String\n\
+         \n\
+         \x20\x20twice -> Integer => self.retries * 2\n",
+    );
+    let new_release = release("dist-new");
+    let restored = eval(
+        &new_release,
+        "value_restored",
+        "ValueProbe restored",
+        "restored.txt",
+    );
+    assert_eq!(String::from_utf8_lossy(&restored), EXPECTED);
+
+    let beam = format!("{MODULE}.beam");
+    let new_module = walk_files(&new_release)
+        .into_iter()
+        .find(|path| path.ends_with(&beam))
+        .expect("the new release holds Setting's module");
+    std::fs::copy(new_release.join(new_module), root.join(&beam)).expect("copy the new module");
+    let hot = eval(&old_release, "value_hot", "ValueProbe hotLoaded", "hot.txt");
+    assert_eq!(String::from_utf8_lossy(&hot), EXPECTED);
+}
+
 /// `PATH` without the directories that hold an `epmd.exe` (BT-5381).
 fn path_without_epmd() -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap_or_default();

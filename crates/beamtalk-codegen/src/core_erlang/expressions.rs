@@ -693,6 +693,10 @@ impl CoreErlangGenerator {
         // is not valid (Beamtalk enforces encapsulation) and is rejected with a
         // diagnostic in the fall-through below.
         if receiver.is_self() {
+            // BT-6773: a `Value` method's head has matched the field already.
+            if let Some(var) = self.slot_var(field.name.as_str()) {
+                return Ok(leaf::var(var.to_string()));
+            }
             let class_name = self.class_name();
             // BT-5352: a `late` read the method definitely assigned earlier
             // cannot raise, so it is read bare like an eager field.

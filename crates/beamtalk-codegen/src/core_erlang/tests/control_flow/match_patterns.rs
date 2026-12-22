@@ -1094,14 +1094,15 @@ fn test_equality_guard_is_not_kind_checked() {
 }
 
 #[test]
-fn test_destructure_optional_map_key_uses_maps_get_and_required_uses_map_get() {
+fn test_destructure_optional_map_key_uses_maps_get_and_required_is_matched() {
     let src = "Object subclass: Foo\n  test: x =>\n    #{#host => h, ?\"port\" => p = 80, ?#path => q} := x\n    {h, p, q}\n";
     let code = codegen_named(src, "foo");
     assert_has(
         "required key raises, optional keys default",
         &code,
         &[
-            "call 'erlang':'map_get'('host', ",
+            "<~{'host' := ",
+            "call 'beamtalk_value_shape':'pattern_key'('host', ",
             "call 'maps':'get'({'beamtalk_string'",
             ", 80)",
             "call 'maps':'get'('path', ",
@@ -1117,6 +1118,29 @@ fn test_destructure_required_only_map_has_no_dictionary_check() {
     let src = "Object subclass: Foo\n  test: x =>\n    #{#host => h} := x\n    h\n";
     let code = codegen_named(src, "foo");
     assert_lacks("no Dictionary check", &code, &["DictOk"]);
+}
+
+/// BT-6773: a `Value` built before a hot reload added a field is matched in its
+/// class's current shape. A string key names no field, and a pattern with an
+/// optional key matches no `Value`, so neither pays for the check.
+#[test]
+fn test_match_on_a_symbol_key_brings_an_old_value_to_the_current_shape() {
+    let code_of = |arm: &str| {
+        let src = format!("Object subclass: Foo\n  test: x => x match: [{arm}; _ -> 0]\n");
+        codegen_named(&src, "foo")
+    };
+    assert_has(
+        "a tagged map without the key goes through the runtime",
+        &code_of("#{#host => h} -> h"),
+        &["'host' := _Held", "call 'beamtalk_value_shape':'current'("],
+    );
+    for arm in [
+        "#{\"host\" => h} -> h",
+        "#{?#host => h} -> h",
+        "h :: Integer -> h",
+    ] {
+        assert_lacks(arm, &code_of(arm), &["beamtalk_value_shape"]);
+    }
 }
 
 // --- BT-5853: a whole-arm tuple pattern does not match a reserved tagged tuple ---
