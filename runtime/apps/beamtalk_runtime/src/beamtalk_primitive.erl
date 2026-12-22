@@ -559,7 +559,8 @@ print_string(nil) ->
 print_string(X) when is_atom(X) ->
     symbol_literal(erlang:atom_to_binary(X, utf8));
 print_string(X) when is_list(X) ->
-    iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [print_string(E) || E <- X]), <<")">>]);
+    %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
+    iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/1));
 print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
@@ -683,7 +684,8 @@ display_string_1(nil) ->
     <<"nil">>;
 display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
 display_string_1(X) when is_list(X) ->
-    iolist_to_binary([<<"#(">>, lists:join(<<", ">>, [display_string(E) || E <- X]), <<")">>]);
+    %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
+    iolist_to_binary(beamtalk_list_shape:render(X, fun display_string/1));
 display_string_1({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
 display_string_1({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->

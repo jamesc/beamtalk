@@ -4298,7 +4298,7 @@ fn test_native_facade_spawn_does_not_register_instance() {
     assert_has(
         "native facade must start the backing module",
         &code,
-        &["'my_mod':'start_link'"],
+        &["'beamtalk_actor':'safe_spawn_linked'('wrapper', Config)"],
     );
     assert_lacks(
         "native facade spawn must not register the instance (ADR 0150).",
