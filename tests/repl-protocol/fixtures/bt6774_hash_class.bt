@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6774: defining `hash` is a compile error.
+
+Value subclass: Bt6774Hashing
+
+  hash -> Integer => 6774

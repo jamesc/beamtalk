@@ -1700,6 +1700,8 @@ fn run_class_aware_validators(
     // lowers straight to Erlang BIFs (`=:=`, `=/=`, `==`, `/=`, ADR 0002) —
     // they never dispatch, so such a method is silently dead code.
     validators::check_non_overridable_operator_methods(module, &mut result.diagnostics);
+    // BT-6774: `hash` is inlined too, so a class's own would never be used.
+    validators::check_hash_methods(module, &result.class_hierarchy, &mut result.diagnostics);
     validators::check_empty_method_bodies(module, &mut result.diagnostics);
     // ADR 0153: a class has no slots, so class-side `self.x` is an error.
     validators::check_class_side_self_field_access(module, &mut result.diagnostics);
