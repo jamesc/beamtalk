@@ -600,7 +600,13 @@ hard_link_error(Os, Selector, Path, Target, Reason) ->
     Specific =
         case Reason of
             enoent ->
-                case file:read_link_info(Target) of
+                %% macOS follows a symbolic link given as the target.
+                Looked =
+                    case Os of
+                        {unix, darwin} -> file:read_file_info(Target);
+                        _ -> file:read_link_info(Target)
+                    end,
+                case Looked of
                     {error, enoent} ->
                         [{enoent, file_not_found, <<"The file to link to does not exist">>}];
                     _ ->

@@ -2992,7 +2992,14 @@ make_link_errors_test() ->
         ?assertEqual(already_exists, Link(Dir, File)),
         ?assertEqual(file_not_found, Link(New, <<Root/binary, "/no">>)),
         ?assertEqual(directory_not_found, Link(<<Root/binary, "/no/new">>, File)),
-        ?assertEqual(not_a_directory, Link(<<File/binary, "/new">>, File)),
+        %% Windows answers `enoent` for a parent that is a file.
+        ?assertEqual(
+            case is_windows() of
+                true -> directory_not_found;
+                false -> not_a_directory
+            end,
+            Link(<<File/binary, "/new">>, File)
+        ),
         ?assertEqual(unsupported, Link(New, Dir)),
         ?assertMatch(
             #beamtalk_error{
@@ -3077,6 +3084,24 @@ a_hard_link_the_system_cannot_make_is_unsupported_test() ->
     ?assertEqual(unsupported, Kind({win32, nt}, einval)),
     ?assertEqual(io_error, Kind({unix, linux}, einval)),
     ?assertEqual(permission_denied, Kind({unix, linux}, eperm)).
+
+%% macOS links what a symbolic link points at, so there a broken one is a missing
+%% target; Linux links the link, so there `enoent` is about the new name.
+a_hard_link_to_a_broken_symlink_names_the_missing_end_test() ->
+    is_windows() orelse
+        with_root("bt6825_broken", fun(Root) ->
+            Broken = <<Root/binary, "/broken">>,
+            ok = file:make_symlink(<<"no_such">>, Broken),
+            Kind = fun(Os) ->
+                ok_or_kind(
+                    beamtalk_file:hard_link_error(
+                        Os, 'makeLink:to:', <<Root/binary, "/new">>, Broken, enoent
+                    )
+                )
+            end,
+            ?assertEqual(file_not_found, Kind({unix, darwin})),
+            ?assertEqual(directory_not_found, Kind({unix, linux}))
+        end).
 
 info_answers_inode_and_device_test() ->
     with_root("bt6825_inode", fun(Root) ->
