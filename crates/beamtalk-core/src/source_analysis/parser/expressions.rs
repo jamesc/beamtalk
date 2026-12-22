@@ -2246,8 +2246,26 @@ impl Parser {
     /// `ExpectDirective` that would silently suppress every diagnostic on
     /// the next expression.
     fn parse_expect_directive(&mut self) -> Expression {
+        let in_operand_position = self.operand_at == Some(self.current);
         let start_token = self.advance(); // consume AtExpect
         let (categories, reason, span, error_message) = self.parse_expect_tail(start_token.span());
+        // A directive has no value (codegen emits nothing for it), so it must
+        // be a whole statement: not an operand, and not the receiver of a
+        // message written after it on the same line (BT-6839).
+        let ends_statement = self.is_at_end()
+            || self.current_token().has_leading_newline()
+            || matches!(
+                self.current_kind(),
+                TokenKind::Period | TokenKind::RightBracket
+            );
+        if !categories.is_empty() && (in_operand_position || !ends_statement) {
+            let message: EcoString = "`@expect` is a directive, not an expression: put it on a \
+                                      line of its own, before the expression it applies to"
+                .into();
+            self.diagnostics
+                .push(Diagnostic::error(message.clone(), span));
+            return Expression::Error { message, span };
+        }
         if categories.is_empty() {
             let message = error_message.unwrap_or_else(|| "invalid @expect directive".into());
             Expression::Error { message, span }

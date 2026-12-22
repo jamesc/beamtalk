@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6839 regression fixture: a union with a Value member
+// (`origin :: ShapePoint | Nil`) packs the nested Value in its own envelope.
+
+typed Value subclass: ShapeUnionBox
+  field: origin :: ShapePoint | Nil = nil
