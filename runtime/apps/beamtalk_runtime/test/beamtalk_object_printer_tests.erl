@@ -169,6 +169,18 @@ equal_siblings_print_in_full_test() ->
         ])
     ).
 
+%% 50 fields that hold one value, four levels deep, are 6 million places to print
+%% it. The length cap stops the work, not only the text.
+length_cap_bounds_the_work_test() ->
+    Names = [list_to_atom("f" ++ integer_to_list(N)) || N <- lists:seq(1, 50)],
+    Wide = fun(Held) -> maps:from_list([{Name, Held} || Name <- Names]) end,
+    Tree = lists:foldl(
+        fun(_, Held) -> (Wide(Held))#{'$beamtalk_class' => 'BtWide'} end, 1, lists:seq(1, 4)
+    ),
+    Text = beamtalk_object_printer:structural('Top', maps:to_list(Wide(Tree))),
+    ?assertEqual(10003, byte_size(Text)),
+    ?assertEqual(<<"...">>, binary:part(Text, 10000, 3)).
+
 length_cap_never_splits_a_character_test() ->
     %% The text is `Big(n: "éé…")`: each `é` is two bytes, so of two caps in a
     %% row one falls inside a character.

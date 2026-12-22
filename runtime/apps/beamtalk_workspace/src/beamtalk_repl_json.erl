@@ -167,8 +167,9 @@ term_to_json(Value) ->
 
 -doc """
 `term_to_json/1`, with a warning text for each class whose own `printString`
-failed for a value shown directly, or as an element of a list or tuple: that
-value shows as `ClassName(...)`, so the reply has to say why (BT-6809).
+failed, or was not run because the result's print budget was spent, for a value
+shown directly, or as an element of a list or tuple: that value shows as
+`ClassName(...)`, so the reply has to say why (BT-6809).
 """.
 -spec term_to_json_with_warnings(term()) -> {term(), [binary()]}.
 term_to_json_with_warnings(Value) ->
@@ -176,23 +177,28 @@ term_to_json_with_warnings(Value) ->
     try
         Json = term_to_json(Value),
         {Json, [
-            <<"printString of ", (atom_to_binary(Class, utf8))/binary,
-                " failed: it raised, did not answer in time or did not answer a String">>
-         || Class <- lists:reverse(erlang:get(?FAILED_PRINTS_KEY))
+            <<"printString of ", (atom_to_binary(Class, utf8))/binary, (why_elided(Why))/binary>>
+         || {Class, Why} <- lists:reverse(erlang:get(?FAILED_PRINTS_KEY))
         ]}
     after
         erlang:erase(?FAILED_PRINTS_KEY)
     end.
 
--spec note_failed_print(atom()) -> ok.
-note_failed_print(ClassName) ->
+-spec why_elided(failed | not_run) -> binary().
+why_elided(failed) ->
+    <<" failed: it raised, did not answer in time or did not answer a String">>;
+why_elided(not_run) ->
+    <<" was not run: printing the rest of the result took all the time allowed">>.
+
+-spec note_failed_print(atom(), failed | not_run) -> ok.
+note_failed_print(ClassName, Why) ->
     case erlang:get(?FAILED_PRINTS_KEY) of
         undefined ->
             ok;
-        Classes ->
+        Noted ->
             _ =
-                lists:member(ClassName, Classes) orelse
-                    erlang:put(?FAILED_PRINTS_KEY, [ClassName | Classes]),
+                lists:keymember(ClassName, 1, Noted) orelse
+                    erlang:put(?FAILED_PRINTS_KEY, [{ClassName, Why} | Noted]),
             ok
     end.
 
@@ -483,7 +489,7 @@ once it is spent the rest render with the structural label (as actors do).
 value_object_label_with_fallback(Value, ClassName) ->
     case beamtalk_actor_print:value_timeout_ms() of
         0 ->
-            failed_label(Value, ClassName);
+            elided_label(Value, ClassName, not_run);
         Timeout ->
             Dispatch = fun() ->
                 case
@@ -503,17 +509,17 @@ value_object_label_with_fallback(Value, ClassName) ->
                     beamtalk_actor_print:credit(erlang:monotonic_time(millisecond) - Start),
                     Text;
                 _ ->
-                    failed_label(Value, ClassName)
+                    elided_label(Value, ClassName, failed)
             end
     end.
 
--spec failed_label(map(), atom()) -> binary().
-failed_label(Value, ClassName) ->
+-spec elided_label(map(), atom(), failed | not_run) -> binary().
+elided_label(Value, ClassName, Why) ->
     case beamtalk_value_print:override(ClassName) of
         none ->
             value_object_label(Value);
         _ ->
-            ok = note_failed_print(ClassName),
+            ok = note_failed_print(ClassName, Why),
             beamtalk_value_print:elided(ClassName)
     end.
 
