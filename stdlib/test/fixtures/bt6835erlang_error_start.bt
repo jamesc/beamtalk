@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): an `initialize` that fails with an
+// Erlang error that no Beamtalk code has made an exception of.
+
+Bt6835FailingStart subclass: Bt6835ErlangErrorStart
+
+  class supervisionPolicy -> Symbol => #temporary
+
+  initialize => self.port / 0

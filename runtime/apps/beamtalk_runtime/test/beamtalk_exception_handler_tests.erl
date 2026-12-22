@@ -1991,3 +1991,88 @@ catch_signal(Fun) ->
     catch
         error:Wrapped -> Wrapped
     end.
+
+%%% ============================================================================
+%%% start_cause/1 (BT-6835): the original error in the reason of a failed start
+%%% ============================================================================
+
+start_cause_test_() ->
+    Stack = [{some_module, initialize, 2, [{file, "x.erl"}, {line, 1}]}],
+    Exception = beamtalk_exception_handler:wrap(
+        beamtalk_error:new(type_error, 'Counter', initialize)
+    ),
+    [
+        {Name, ?_assertEqual(Expected, beamtalk_exception_handler:start_cause(Reason))}
+     || {Name, Expected, Reason} <- [
+            {"an Erlang error of `initialize`", badarith, {error, badarith, Stack}},
+            {"an exit of `initialize`", bye, {exit, bye, Stack}},
+            {"a throw of `initialize`", {oops, 1}, {throw, {oops, 1}, Stack}},
+            {"an Erlang error of a callback", {badmatch, 1}, {{badmatch, 1}, Stack}},
+            {"a raise of a start function", undef, {'EXIT', {undef, Stack}}},
+            {"an exit of a start function", bye, {'EXIT', bye}},
+            {"an opaque stacktrace", badarith, {error, badarith, {1 bsl 200, true, []}}},
+            {"a plain reason", timeout, timeout},
+            {"a structured reason", Exception, maps:get(error, Exception)},
+            {"an exception object", Exception, Exception},
+            %% Not a stacktrace: the term itself is the reason.
+            {"a pair", {shutdown, [a, b]}, {shutdown, [a, b]}},
+            {"a pair with a list of nothing", {shutdown, []}, {shutdown, []}},
+            {"a triple", {failed, a, b}, {failed, a, b}},
+            {"a triple that starts with a class", {error, enoent, "/etc/app.conf"},
+                {error, enoent, "/etc/app.conf"}},
+            {"a triple with a list of nothing", {exit, bye, []}, {exit, bye, []}}
+        ]
+    ].
+
+%% The raw traces the VM really makes, from a `catch` in Core Erlang as generated
+%% code has it: an OTP release that changes their shape fails here.
+start_cause_of_a_raw_trace_test_() ->
+    [
+        {Name,
+            ?_test(begin
+                {_Class, Error, _Raw} = Reason = catch_raw(Fun),
+                ?assertEqual(Error, beamtalk_exception_handler:start_cause(Reason))
+            end)}
+     || {Name, Fun} <- [
+            {"error", fun() -> erlang:error(boom) end},
+            {"exit", fun() -> erlang:exit(boom) end},
+            {"throw", fun() -> erlang:throw(boom) end},
+            {"a BIF", fun() -> atom_to_list(hd([1])) end},
+            {"function_clause", fun() -> lists:foldl(1, 2, 3) end},
+            {"error with arguments", fun() -> erlang:error(boom, [1, 2]) end},
+            {"a raise again", fun() -> erlang:raise(error, boom, []) end}
+        ]
+    ].
+
+%% `try Fun() catch <C, R, S> -> {C, R, S}` in Core Erlang; Erlang's `catch C:R:S`
+%% would build the frames.
+catch_raw(Fun) ->
+    Mod = beamtalk_raw_trace_fixture,
+    X = cerl:c_var('X'),
+    F = cerl:c_var('F'),
+    Vars = [cerl:c_var('C'), cerl:c_var('R'), cerl:c_var('S')],
+    Body = cerl:c_try(cerl:c_apply(F, []), [X], X, Vars, cerl:c_tuple(Vars)),
+    Name = cerl:c_fname(run, 1),
+    Core = cerl:c_module(cerl:c_atom(Mod), [Name], [{Name, cerl:c_fun([F], Body)}]),
+    {ok, Mod, Beam} = compile:forms(Core, [from_core, binary]),
+    {module, Mod} = code:load_binary(Mod, "beamtalk_raw_trace_fixture", Beam),
+    try
+        Mod:run(Fun)
+    after
+        beamtalk_test_module:unload(Mod)
+    end.
+
+%% The exception object keeps where it was raised, as one caught by `on:do:` does.
+start_cause_keeps_the_stacktrace_of_an_exception_test() ->
+    Stack = [{some_module, initialize, 2, [{file, "x.erl"}, {line, 1}]}],
+    Error = beamtalk_error:new(type_error, 'Counter', initialize),
+    Exception = beamtalk_exception_handler:wrap(Error),
+    [
+        ?assertMatch(
+            #{error := Error, raw_stacktrace := [{some_module, initialize, 2, _}]},
+            beamtalk_exception_handler:start_cause(Reason)
+        )
+     || Reason <- [
+            {error, Exception, Stack}, {error, Error, Stack}, {Exception, Stack}, {Error, Stack}
+        ]
+    ].

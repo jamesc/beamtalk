@@ -1060,7 +1060,7 @@ takes no `receiver_class_side/1` hop, and the liveness checks are inline.
 -spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
 isKindOfNamed({beamtalk_future, _}, _Name, _NamePid) ->
     %% An FFI-only future handle (BT-5909) is `undecided` here, so `isKindOf:`
-    %% falls back to a real send, which sees a plain 2-tuple. A match arm
+    %% falls back to a real send, which sees a `Future` (BT-6887). A match arm
     %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
     %% only for this FFI-only value.
     undecided;

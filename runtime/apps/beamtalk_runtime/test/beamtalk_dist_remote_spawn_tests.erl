@@ -96,6 +96,9 @@ remote_spawn_test_() ->
                 {"a native: actor's failing init answers as a local spawn's (BT-6753)", fun() ->
                     native_failing_init_answers_an_error(PeerNode)
                 end},
+                {"the reason of a failed remote spawn is the original error (BT-6835)", fun() ->
+                    failed_spawn_keeps_the_original_error(PeerNode)
+                end},
                 {"allRegisteredOn: lists the target node's registered actors, node-qualified",
                     fun() -> all_registered_on_lists_target_node(PeerNode) end}
             ]
@@ -239,7 +242,11 @@ native_failing_init_answers_an_error(PeerNode) ->
             ?assertMatch(
                 #beamtalk_error{class = 'Bt6753Native', selector = 'spawnWith:on:'}, Error
             ),
-            ?assertEqual(Kind, Error#beamtalk_error.kind)
+            ?assertEqual(Kind, Error#beamtalk_error.kind),
+            %% BT-6835: a wrapped failure keeps the original one.
+            ?assertEqual(
+                Kind =:= instantiation_error, is_map_key(start_cause, Error#beamtalk_error.details)
+            )
         end
      || Name <- [undefined, beamtalk_test_unique:atom("bt6753_failing")],
         {Failure, Kind} <- [
@@ -249,6 +256,42 @@ native_failing_init_answers_an_error(PeerNode) ->
             {ignore, instantiation_error}
         ]
     ].
+
+%%====================================================================
+%% The original error of a failed `initialize` (BT-6835)
+%%====================================================================
+
+failed_spawn_keeps_the_original_error(PeerNode) ->
+    ok = rpc:call(PeerNode, beamtalk_test_class_row, insert, [
+        'Bt6835Failing', test_init_ack_actor, undefined, none, false
+    ]),
+    Subclass = beamtalk_error:with_details(
+        beamtalk_error:new(user_error, 'Bt6835StartError'), #{signal_reason => eaddrinuse}
+    ),
+    Plain = beamtalk_error:new(user_error, 'Bt6835Failing', 'error:'),
+    [
+        begin
+            Mode = {raise, error, Raised},
+            {error, Error} = beamtalk_actor_remote:remote_spawn_with(
+                PeerNode, 'Bt6835Failing', Name, #{mode => Mode}, 'spawnWith:on:'
+            ),
+            ?assertMatch(#beamtalk_error{kind = instantiation_error}, Error),
+            Reason = beamtalk_exception_handler:dispatch(
+                reason, [], beamtalk_exception_handler:wrap(Error)
+            ),
+            ?assertEqual(Expected, without_stacktrace(Reason))
+        end
+     || Name <- [undefined, beamtalk_test_unique:atom("bt6835_failing")],
+        {Expected, Raised} <- [
+            {badarith, badarith}
+            | [{E, E} || E <- [beamtalk_exception_handler:wrap(R) || R <- [Subclass, Plain]]]
+        ]
+    ].
+
+without_stacktrace(#{raw_stacktrace := [_ | _]} = Exception) ->
+    maps:remove(raw_stacktrace, Exception);
+without_stacktrace(Term) ->
+    Term.
 
 %%====================================================================
 %% Named remote spawn (spawnAs:on:) + named:on: round-trip
