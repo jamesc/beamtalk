@@ -141,8 +141,8 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
   /// `nil`, as with any pipe: `nil` means written, not read.
   ///
   /// `data` is shown as `[redacted]` in `sys:get_status` and in crash reports of
-  /// this actor, so a secret can be written. The crash reason of a caller whose
-  /// call fails is not redacted.
+  /// this actor, so a secret can be written. It is not in the error of a caller
+  /// whose call fails either.
   ///
   /// ## Examples
   /// ```beamtalk

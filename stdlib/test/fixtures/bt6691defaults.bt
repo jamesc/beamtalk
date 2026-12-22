@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: computed (non-literal) field defaults.
+Object subclass: Bt6691Defaults
+
+  class base -> List => #(1, 2) collect: [:n | n * 10]
+
+  class mid -> Integer => "four" size
+
+  class leaf -> Integer => 2 + 3

@@ -245,13 +245,20 @@ the_memory_bound_ends_the_job(_) ->
     fun() ->
         application:set_env(beamtalk_workspace, install_job_max_heap_mb, 1),
         Error = try_error(fun() ->
-            run_edit(fun() ->
+            beamtalk_workspace_edit_executor:run(#{keys => ['Foo']}, fun() ->
                 %% Grow the heap past 1 MB, keeping every term live.
                 lists:foldl(fun(I, Acc) -> [{I, Acc} | Acc] end, [], lists:seq(1, 3000000))
             end)
         end),
         ?assertMatch(#beamtalk_error{kind = load_error}, Error),
         ?assertNotEqual(nomatch, string:find(message_text(Error), "memory")),
+        %% BT-6764: it names the class and the limit, and says how to raise it.
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "The edit of Foo ")),
+        ?assertNotEqual(nomatch, string:find(message_text(Error), "1 MB")),
+        ?assertNotEqual(
+            nomatch,
+            string:find(hint_text(Error), "par: #install_job_max_heap_mb val: 2")
+        ),
         %% The slot is free again.
         ?assertEqual([], beamtalk_workspace_edit_executor:queued()),
         ?assertEqual(
@@ -321,6 +328,9 @@ run_edit(Fun) ->
 
 message_text(#beamtalk_error{message = {beamtalk_string, Text}}) -> Text;
 message_text(#beamtalk_error{message = Text}) -> Text.
+
+hint_text(#beamtalk_error{hint = {beamtalk_string, Text}}) -> Text;
+hint_text(#beamtalk_error{hint = Text}) -> Text.
 
 try_error(Fun) ->
     try

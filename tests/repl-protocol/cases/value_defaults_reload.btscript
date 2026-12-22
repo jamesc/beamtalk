@@ -1,0 +1,610 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: a subclass's constructors take the inherited defaults from the
+// parent as it is now. Reloading the root of a three-level chain with a changed
+// default, an added field or removed fields shows in the next construction of
+// the middle and leaf classes, which are never recompiled. Every constructor
+// runs twice before each reload, so anything it caches is warm.
+
+:load tests/repl-protocol/fixtures/bt6691_live_base_v1.bt
+// => Loaded: Bt6691LiveBase
+
+:load tests/repl-protocol/fixtures/bt6691_live_mid.bt
+// => Loaded: Bt6691LiveMid
+
+:load tests/repl-protocol/fixtures/bt6691_live_leaf.bt
+// => Loaded: Bt6691LiveLeaf
+
+:load tests/repl-protocol/fixtures/bt6691_live_tail_v1.bt
+// => Loaded: Bt6691LiveTail
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [1,2,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [1,2,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
+// => [1,2,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m)
+// => [1,2,6]
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [1,2,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [1,2,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
+// => [1,2,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m)
+// => [1,2,6]
+
+// A changed default.
+:load tests/repl-protocol/fixtures/bt6691_live_base_v2.bt
+// => Loaded: Bt6691LiveBase
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [10,2,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [10,2,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [10,2,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [10,2,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
+// => [10,2,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m)
+// => [10,2,6]
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [10,2,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [10,2,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [10,2,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [10,2,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
+// => [10,2,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m)
+// => [10,2,6]
+
+// An added field.
+:load tests/repl-protocol/fixtures/bt6691_live_base_v3.bt
+// => Loaded: Bt6691LiveBase
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m, (Bt6691LiveLeaf l: 9) z)
+// => [10,2,9,5,3]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m, Bt6691LiveLeaf build z)
+// => [10,2,9,5,3]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m, Bt6691LiveLeaf new z)
+// => [10,2,7,5,3]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m, (Bt6691LiveLeaf new: #{#l => 8}) z)
+// => [10,2,8,5,3]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m, #z) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m, (Bt6691LiveMid m: 6) z)
+// => [10,2,6,3]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m, #z) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m, (Bt6691LiveTail m: 6) z)
+// => [10,2,6,3]
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m, (Bt6691LiveLeaf l: 9) z)
+// => [10,2,9,5,3]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m, Bt6691LiveLeaf build z)
+// => [10,2,9,5,3]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m, Bt6691LiveLeaf new z)
+// => [10,2,7,5,3]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m, (Bt6691LiveLeaf new: #{#l => 8}) z)
+// => [10,2,8,5,3]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m, #z) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m, (Bt6691LiveMid m: 6) z)
+// => [10,2,6,3]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m, #z) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m, (Bt6691LiveTail m: 6) z)
+// => [10,2,6,3]
+
+// Removed fields.
+:load tests/repl-protocol/fixtures/bt6691_live_base_v4.bt
+// => Loaded: Bt6691LiveBase
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [11,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [11,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [11,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [11,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) m)
+// => [11,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) m)
+// => [11,6]
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [11,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [11,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [11,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [11,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) m)
+// => [11,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) m)
+// => [11,6]
+
+// Back to the shape the subclasses were compiled against.
+:load tests/repl-protocol/fixtures/bt6691_live_base_v1.bt
+// => Loaded: Bt6691LiveBase
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [1,2,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [1,2,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
+// => [1,2,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m)
+// => [1,2,6]
+
+(Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf l: 9) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf build class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
+// => [1,2,9,5]
+
+Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+Bt6691LiveLeaf new class
+// => Bt6691LiveLeaf
+
+#(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
+// => [1,2,7,5]
+
+(Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
+// => true
+
+(Bt6691LiveLeaf new: #{#l => 8}) class
+// => Bt6691LiveLeaf
+
+#((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
+// => [1,2,8,5]
+
+(Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveMid m: 6) class
+// => Bt6691LiveMid
+
+#((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
+// => [1,2,6]
+
+(Bt6691LiveTail m: 6) fieldNames asSet == #(#a, #b, #m) asSet
+// => true
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) a, (Bt6691LiveTail m: 6) b, (Bt6691LiveTail m: 6) m)
+// => [1,2,6]
+
+// BT-6750: the subclass that inherits its constructor, itself reloaded.
+(Bt6691LiveTail m: 6) who
+// => 1
+
+(Bt6691LiveTail m: 6) who
+// => 1
+
+:load tests/repl-protocol/fixtures/bt6691_live_tail_v2.bt
+// => Loaded: Bt6691LiveTail
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) m, (Bt6691LiveTail m: 6) t, (Bt6691LiveTail m: 6) who)
+// => [6,4,2]
+
+(Bt6691LiveTail m: 6) class
+// => Bt6691LiveTail
+
+#((Bt6691LiveTail m: 6) m, (Bt6691LiveTail m: 6) t, (Bt6691LiveTail m: 6) who)
+// => [6,4,2]
+
+Bt6691LiveTail removeFromSystem
+// => nil
+
+Bt6691LiveLeaf removeFromSystem
+// => nil
+
+Bt6691LiveMid removeFromSystem
+// => nil
+
+Bt6691LiveBase removeFromSystem
+// => nil

@@ -16,6 +16,31 @@ pub fn escape_core_erlang_string(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Escapes the UTF-8 bytes of `s` for a Core Erlang double-quoted string whose
+/// characters are those bytes (`0..=255`).
+///
+/// The result is printable ASCII on one line: every other byte is a
+/// three-digit octal escape, so a digit after it cannot be read as part of it.
+#[must_use]
+pub fn escape_core_erlang_bytes(s: &str) -> String {
+    let mut result = String::with_capacity(s.len() + s.len() / 8);
+    for byte in s.bytes() {
+        match byte {
+            b'\\' => result.push_str("\\\\"),
+            b'"' => result.push_str("\\\""),
+            b'\n' => result.push_str("\\n"),
+            b' '..=b'~' => result.push(char::from(byte)),
+            _ => {
+                result.push('\\');
+                for shift in [6, 3, 0] {
+                    result.push(char::from(b'0' + ((byte >> shift) & 7)));
+                }
+            }
+        }
+    }
+    result
+}
+
 /// Escapes backslash, control characters, and the given quote character,
 /// shared by [`escape_atom_chars`] and [`escape_erlang_string`].
 fn escape_with_quote(s: &str, quote: char) -> String {
@@ -127,6 +152,18 @@ mod tests {
             escape_core_erlang_string("C:\\Users\\foo\\bar.bt"),
             "C:\\\\Users\\\\foo\\\\bar.bt"
         );
+    }
+
+    #[test]
+    fn test_escape_core_erlang_bytes() {
+        assert_eq!(escape_core_erlang_bytes(""), "");
+        assert_eq!(escape_core_erlang_bytes("a\\\"b\nc"), "a\\\\\\\"b\\nc");
+        // Three octal digits always, so a digit that follows stays a digit.
+        assert_eq!(
+            escape_core_erlang_bytes("\u{0}1\t2\u{7f}3"),
+            "\\0001\\0112\\1773"
+        );
+        assert_eq!(escape_core_erlang_bytes("é9"), "\\303\\2519");
     }
 
     #[test]

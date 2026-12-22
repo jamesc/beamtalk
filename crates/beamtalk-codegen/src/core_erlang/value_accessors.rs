@@ -38,6 +38,19 @@ pub(super) struct AutoSlotMethods {
     pub(super) keyword_constructor: Option<String>,
 }
 
+/// Where a sub-subclass's keyword constructor gets its inherited fields.
+pub(super) enum KeywordInheritance {
+    /// From the parent's `new/0`. `fields` is every field the parent has as of
+    /// this compilation, `None` when the parent class is not known.
+    Parent {
+        module: String,
+        fields: Option<Vec<String>>,
+    },
+    /// From the class's own user-written class-side `new`, through
+    /// `beamtalk_class_instantiation:new_declared/4`.
+    OwnNew { module: String },
+}
+
 impl AutoSlotMethods {
     /// Computes the `with*:` selector name for a slot.
     ///
@@ -216,26 +229,27 @@ impl CoreErlangGenerator {
 
     /// Generates the all-fields keyword constructor class method.
     ///
-    /// For direct `Value subclass:` classes, builds a flat map:
     /// ```erlang
     /// 'class_x:y:'/3 = fun (ClassSelf, X, Y) ->
-    ///     ~{'$beamtalk_class' => 'Point', 'x' => X, 'y' => Y}~
+    ///   case call 'erlang':'element'(2, ClassSelf) of
+    ///     <'Point'> when 'true' ->
+    ///         ~{'$beamtalk_class' => 'Point', 'x' => X, 'y' => Y}~
+    ///     <ClassName> when 'true' ->
+    ///         call 'beamtalk_class_instantiation':'class_self_new_declared'(
+    ///             ClassName, ['x', 'y'], ~{'x' => X, 'y' => Y}~)
+    ///   end
     /// ```
+    /// The second arm is a subclass that inherited the constructor.
     ///
-    /// For sub-subclasses, delegates to `new:` so inherited fields
-    /// from the parent are included:
-    /// ```erlang
-    /// 'class_y:'/2 = fun (_ClassSelf, SlotArg0) ->
-    ///     call 'beamtalk_class_instantiation':'new_declared'('Child', 'child', ['y'], ~{'y' => SlotArg0}~)
-    /// ```
+    /// For a sub-subclass (`inheritance` is `Some`), the inherited fields take
+    /// their values from the parent's `new/0`: see [`Self::inheriting_instance_doc`].
     pub(in crate::core_erlang) fn generate_keyword_constructor_fn(
         class_name: &str,
         kw_selector: &str,
         slots: &[String],
-        is_sub_subclass: bool,
-        module_name: &str,
+        inheritance: Option<&KeywordInheritance>,
     ) -> Document<'static> {
-        let arity = slots.len() + 1; // _ClassSelf + N slot args
+        let arity = slots.len() + 1; // ClassSelf + N slot args
 
         // Pre-compute slot argument names once; write! instead of format! per codegen rules.
         let slot_arg_names: Vec<String> = (0..slots.len())
@@ -246,7 +260,7 @@ impl CoreErlangGenerator {
             })
             .collect();
 
-        // Extra slot parameters appended after "_ClassSelf": ", SlotArg0", ...
+        // Extra slot parameters appended after "ClassSelf": ", SlotArg0", ...
         let slot_param_docs: Vec<Document<'static>> = slot_arg_names
             .iter()
             .flat_map(|name| [Document::Str(", "), leaf::var(name.clone())])
@@ -256,72 +270,184 @@ impl CoreErlangGenerator {
         // 255-char atom limit.
         let safe_fn_name = super::selector_mangler::safe_class_method_fn_name(kw_selector);
 
-        // Sub-subclasses delegate to new: to include inherited fields.
-        if is_sub_subclass {
-            // Build a map of own slot args: ~{'slot0' => SlotArg0, 'slot1' => SlotArg1}~
-            let mut map_parts: Vec<Document<'static>> = Vec::new();
-            for (i, slot_name) in slots.iter().enumerate() {
-                if i > 0 {
-                    map_parts.push(Document::Str(", "));
-                }
-                map_parts.extend([
-                    leaf::atom(slot_name.clone()),
-                    Document::Str(" => "),
-                    leaf::var(slot_arg_names[i].clone()),
-                ]);
-            }
+        let own: Vec<(String, Document<'static>)> = slots
+            .iter()
+            .cloned()
+            .zip(slot_arg_names.iter().map(|name| leaf::var(name.clone())))
+            .collect();
+        let own_map = || {
+            form::map_literal(
+                own.iter()
+                    .map(|(name, value)| (leaf::atom(name.clone()), value.clone())),
+            )
+        };
+        let mut sorted_slots = slots.to_vec();
+        sorted_slots.sort();
+        let keys = CoreErlangGenerator::atom_list_doc(&sorted_slots);
 
-            // BT-6058: every key is an own slot, so the runtime can prove them
-            // declared once per class generation and skip `check_init_args/5`;
-            // anything it cannot prove calls `Module:new/1` as before.
-            let mut sorted_slots = slots.to_vec();
-            sorted_slots.sort();
-            return docvec![
-                leaf::fname(safe_fn_name, arity),
-                " = fun (_ClassSelf",
-                concat(slot_param_docs),
-                ") ->\n",
-                "    ",
-                form::call(
-                    "beamtalk_class_instantiation",
-                    "new_declared",
-                    [
-                        leaf::atom(class_name.to_string()),
-                        leaf::atom(module_name.to_string()),
-                        CoreErlangGenerator::atom_list_doc(&sorted_slots),
-                        docvec!["~{", concat(map_parts), "}~"],
-                    ],
+        let own_instance = match inheritance {
+            None => Self::tagged_map_doc(class_name, &own),
+            Some(KeywordInheritance::Parent { module, fields }) => docvec![
+                form::let_header(
+                    leaf::var("ParentState"),
+                    form::call(module.clone(), "new", []),
                 ),
-                "\n",
-                "\n",
-            ];
-        }
+                "\n    ",
+                Self::inheriting_instance_doc(class_name, fields.as_deref(), &own),
+            ],
+            // BT-6058: every key is an own slot, so the runtime can prove
+            // them declared once per class generation and skip
+            // `check_init_args/5`.
+            Some(KeywordInheritance::OwnNew { module }) => form::call(
+                "beamtalk_class_instantiation",
+                "new_declared",
+                [
+                    leaf::atom(class_name.to_string()),
+                    leaf::atom(module.clone()),
+                    keys.clone(),
+                    own_map(),
+                ],
+            ),
+        };
 
-        // Direct Value subclass: build a flat map with all own fields.
-        let mut map_field_docs: Vec<Document<'static>> = vec![
-            leaf::atom(sentinel_tags::CLASS_TAG),
-            Document::Str(" => "),
-            leaf::atom(class_name.to_string()),
-        ];
-        for (i, slot_name) in slots.iter().enumerate() {
-            map_field_docs.extend([
-                Document::Str(", "),
-                leaf::atom(slot_name.clone()),
-                Document::Str(" => "),
-                leaf::var(slot_arg_names[i].clone()),
-            ]);
-        }
-
+        // BT-6750: a subclass inherits this constructor, so `ClassSelf` may
+        // name another class. That class builds its own instance, with its own
+        // defaults, exactly as `self new: #{...}` does.
+        let body = form::case_of(
+            form::element(2, leaf::var("ClassSelf")),
+            [
+                form::clause(
+                    [leaf::atom(class_name.to_string())],
+                    None,
+                    own_instance,
+                    form::Layout::Flat,
+                ),
+                form::clause(
+                    [leaf::var("ClassName")],
+                    None,
+                    form::call(
+                        "beamtalk_class_instantiation",
+                        "class_self_new_declared",
+                        [leaf::var("ClassName"), keys, own_map()],
+                    ),
+                    form::Layout::Flat,
+                ),
+            ],
+            form::Layout::Flat,
+        );
         docvec![
             leaf::fname(safe_fn_name, arity),
-            " = fun (_ClassSelf",
+            " = fun (ClassSelf",
             concat(slot_param_docs),
-            ") ->\n",
-            "    ~{",
-            concat(map_field_docs),
-            "}~\n",
-            "\n",
+            ") ->\n    ",
+            body,
+            "\n\n",
         ]
+    }
+
+    /// `~{'$beamtalk_class' => 'Point', 'x' => X}~`: an instance from its fields.
+    fn tagged_map_doc(
+        class_name: &str,
+        fields: &[(String, Document<'static>)],
+    ) -> Document<'static> {
+        let tag = (
+            leaf::atom(sentinel_tags::CLASS_TAG),
+            leaf::atom(class_name.to_string()),
+        );
+        form::map_literal(
+            std::iter::once(tag).chain(
+                fields
+                    .iter()
+                    .map(|(name, value)| (leaf::atom(name.clone()), value.clone())),
+            ),
+        )
+    }
+
+    /// An instance of a Value subclass built from `ParentState`, the instance
+    /// the parent's *current* `new/0` answered, plus the class's own fields:
+    /// the shared tail of a sub-subclass's `new/0` and keyword constructor.
+    ///
+    /// `inherited` is every field the parent had when this class was compiled
+    /// (`None`: parent unknown). When `ParentState` holds exactly those, the
+    /// instance is one map literal; otherwise it is the general merge:
+    ///
+    /// ```erlang
+    /// case ParentState of
+    ///   <~{'$beamtalk_class' := _ParentTag, 'x' := Inherited0}~>
+    ///     when call 'erlang':'=:='(call 'erlang':'map_size'(ParentState), 2) ->
+    ///       ~{'$beamtalk_class' => 'Child', 'x' => Inherited0, 'y' => SlotArg0}~
+    ///   <_> when 'true' ->
+    ///       call 'maps':'merge'(ParentState, ~{'$beamtalk_class' => 'Child', 'y' => SlotArg0}~)
+    /// end
+    /// ```
+    ///
+    /// The parent's defaults are never baked in here: a hot reload of the
+    /// parent that changes a default is seen by the call to its `new/0`, and
+    /// one that adds or removes a field takes the merge, both without
+    /// recompiling this class.
+    ///
+    /// The `own` values appear in both arms, so pass variables or literals.
+    pub(in crate::core_erlang) fn inheriting_instance_doc(
+        class_name: &str,
+        inherited: Option<&[String]>,
+        own: &[(String, Document<'static>)],
+    ) -> Document<'static> {
+        let own_entries = || {
+            std::iter::once((
+                leaf::atom(sentinel_tags::CLASS_TAG),
+                leaf::atom(class_name.to_string()),
+            ))
+            .chain(
+                own.iter()
+                    .map(|(name, value)| (leaf::atom(name.clone()), value.clone())),
+            )
+        };
+        let merge = form::call(
+            "maps",
+            "merge",
+            [leaf::var("ParentState"), form::map_literal(own_entries())],
+        );
+        let Some(inherited) = inherited else {
+            return merge;
+        };
+
+        // The class tag and one entry per inherited field; a field the class
+        // redeclares only has to be present. Every variable is distinct: Core
+        // Erlang rejects a pattern with two `_` as binding one name twice.
+        let tag = leaf::atom(sentinel_tags::CLASS_TAG);
+        let mut pattern = vec![docvec![tag, " := ", leaf::var("_ParentTag")]];
+        let mut entries: Vec<_> = own_entries().collect();
+        for (i, field) in inherited.iter().enumerate() {
+            let key = leaf::atom(field.clone());
+            let mut var = String::from("Inherited");
+            let _ = write!(&mut var, "{i}");
+            pattern.push(docvec![key.clone(), " := ", leaf::var(var.clone())]);
+            if !own.iter().any(|(name, _)| name == field) {
+                entries.push((key, leaf::var(var)));
+            }
+        }
+        let size = i64::try_from(pattern.len()).unwrap_or(i64::MAX);
+        let same_fields = form::call(
+            "erlang",
+            "=:=",
+            [
+                form::call("erlang", "map_size", [leaf::var("ParentState")]),
+                leaf::int_lit(size),
+            ],
+        );
+        form::case_of(
+            leaf::var("ParentState"),
+            [
+                form::clause(
+                    [docvec!["~{", join(pattern, &Document::Str(", ")), "}~"]],
+                    Some(same_fields),
+                    form::map_literal(entries),
+                    form::Layout::Flat,
+                ),
+                form::clause([leaf::var("_")], None, merge, form::Layout::Flat),
+            ],
+            form::Layout::Flat,
+        )
     }
 
     /// Generates dispatch arms for auto-generated getter and `with*:` setter methods.
@@ -385,13 +511,13 @@ impl CoreErlangGenerator {
     /// Builds a single `'selector' => <binary>` selector-map entry for a
     /// compiler-derived signature or doc string. The value is a human-readable
     /// data string (not a Core Erlang structural fragment), so it is wrapped once
-    /// in a `binary_lit` typed leaf — mirroring how the AST-driven maps embed
+    /// in an `embedded_text` typed leaf — mirroring how the AST-driven maps embed
     /// `unparse_method_display_signature` / `doc_comment` strings.
     fn synthetic_selector_map_entry(selector: &str, value: &str) -> Document<'static> {
         docvec![
             leaf::atom(selector.to_string()),
             " => ",
-            leaf::binary_lit(value),
+            leaf::embedded_text(value),
         ]
     }
 
