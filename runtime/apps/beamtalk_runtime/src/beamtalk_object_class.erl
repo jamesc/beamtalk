@@ -2138,4 +2138,12 @@ apply_class_info(State, ClassInfo) ->
     beamtalk_class_publish:warn_stale_subclass_constructors(
         State#class_state.name, State#class_state.class_methods, NewClassMethods
     ),
+    %% BT-6769: a loaded subclass that overrides a method this reload sealed.
+    #class_state{name = Name} = State,
+    beamtalk_sealed_methods:warn_newly_sealed(
+        Name, class, State#class_state.class_methods, NewClassMethods
+    ),
+    beamtalk_sealed_methods:warn_newly_sealed(
+        Name, instance, State#class_state.instance_methods, NewState#class_state.instance_methods
+    ),
     NewState.

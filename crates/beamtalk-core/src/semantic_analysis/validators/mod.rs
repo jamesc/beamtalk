@@ -81,7 +81,8 @@ pub(crate) use lint_validators::{
     check_empty_method_bodies, check_literal_boolean_condition,
     check_narrowing_local_type_annotation, check_redundant_assignment,
     check_redundant_local_type_annotation, check_redundant_super_initialize,
-    check_testcase_setup_drops_field_assignments, find_narrowing_casts, is_effect_free,
+    check_stored_loop_condition, check_testcase_setup_drops_field_assignments,
+    find_narrowing_casts, is_effect_free,
 };
 pub(crate) use match_arm_block_validators::check_match_arm_block;
 pub use match_validators::STATIC_ONLY_HANDLE_CLASSES;

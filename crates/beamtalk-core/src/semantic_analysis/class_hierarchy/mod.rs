@@ -11,7 +11,7 @@
 //! - **Diagnostics**: sealed class enforcement, method existence validation
 //!
 //! The hierarchy uses simple depth-first MRO (no multiple inheritance).
-use crate::ast::{ClassDefinition, Module};
+use crate::ast::{ClassDefinition, MethodDefinition, Module};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 use std::collections::{HashMap, HashSet};
@@ -1016,69 +1016,138 @@ impl ClassHierarchy {
         // superclass and method-override checks so ancestor lookups are
         // deterministic regardless of class definition order within the module.
         for class in &module.classes {
-            // Check sealed class enforcement (skip for root classes with no superclass).
-            // Still register the class so downstream passes (codegen routing,
-            // completions) can reason about it despite the error.
-            let sealed_superclass_reported =
-                if let Some(diag) = self.check_sealed_superclass(class, stdlib_mode) {
-                    diagnostics.push(diag);
-                    true
-                } else {
-                    false
-                };
-            // Check sealed method override enforcement.
-            // Built-in stdlib classes (e.g. Metaclass) are allowed to override
-            // sealed methods when compiling in stdlib mode.
-            // Abstract stdlib classes (e.g. Behaviour) are also allowed to override
-            // sealed methods, as they provide class-side dispatch methods whose
-            // selectors coincide with sealed instance-side methods on Object, but are
-            // dispatched through a separate runtime namespace.
-            // Every method of a sealed class counts as sealed (BT-5008), so when
-            // the superclass is itself sealed and already reported, a per-method
-            // override error would repeat the same mistake once per method.
-            if !sealed_superclass_reported && let Some(ref superclass) = class.superclass {
-                let is_stdlib_builtin =
-                    stdlib_mode && Self::is_builtin_class(class.name.name.as_str());
-                let is_abstract_stdlib = stdlib_mode && class.is_abstract;
-                // Instance-method sealed checks: exempt builtin AND abstract stdlib classes.
-                if !is_stdlib_builtin && !is_abstract_stdlib {
-                    for method in &class.methods {
-                        let selector = method.selector.name();
-                        if let Some((sealed_class, _)) = self
-                            .find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
-                        {
-                            diagnostics.push(Diagnostic::error(
-                                format!(
-                                    "Cannot override sealed method `{selector}` from class `{sealed_class}`"
-                                ),
-                                method.span,
-                            ).with_hint(format!("Method `{selector}` is sealed in `{sealed_class}` — use a different method name"))
-                            .with_category(DiagnosticCategory::Inheritance));
-                        }
-                    }
-                }
-                // Class-method sealed checks: only exempt builtin stdlib classes.
-                // Abstract stdlib classes must still respect sealed class-method overrides.
-                if !is_stdlib_builtin {
-                    for method in &class.class_methods {
-                        let selector = method.selector.name();
-                        if let Some((sealed_class, _)) = self.find_sealed_class_method_in_ancestors(
-                            superclass.name.as_str(),
-                            &selector,
-                        ) {
-                            diagnostics.push(Diagnostic::error(
-                                format!(
-                                    "Cannot override sealed method `{selector}` from class `{sealed_class}`"
-                                ),
-                                method.span,
-                            ).with_hint(format!("Method `{selector}` is sealed in `{sealed_class}` — use a different method name"))
-                            .with_category(DiagnosticCategory::Inheritance));
-                        }
-                    }
+            self.check_sealed_rules(class, stdlib_mode, &mut diagnostics);
+        }
+        diagnostics
+    }
+    /// The sealed-class and sealed-method checks again, for the classes of
+    /// `module` that had an ancestor in another file (BT-6769).
+    ///
+    /// [`Self::build_with_options`] sees one module, so there the superclass
+    /// chain of such a class ends at the first ancestor defined elsewhere and
+    /// only `Object`'s sealed methods count. Call this once the other files'
+    /// classes are in the hierarchy. `rechecked` names the classes whose chain
+    /// was incomplete before that ([`Self::classes_with_cross_file_ancestor`]);
+    /// `reported` is what the build already said, and is not said twice.
+    ///
+    /// An ancestor that is still unknown, or whose name more than one package
+    /// declares (the runtime decides which one is loaded), is no error: the
+    /// walk treats it as it treats an unknown one.
+    pub(in crate::semantic_analysis) fn check_sealed_rules_across_files(
+        &self,
+        module: &Module,
+        rechecked: &HashSet<EcoString>,
+        stdlib_mode: bool,
+        reported: &[Diagnostic],
+    ) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
+        for class in &module.classes {
+            if rechecked.contains(&class.name.name) && !self.has_shadowed_ancestor(class) {
+                self.check_sealed_rules(class, stdlib_mode, &mut diagnostics);
+            }
+        }
+        diagnostics.retain(|new| {
+            !reported
+                .iter()
+                .any(|old| old.span == new.span && old.message == new.message)
+        });
+        diagnostics
+    }
+    /// The classes of `module` with an ancestor this hierarchy does not know.
+    pub(in crate::semantic_analysis) fn classes_with_cross_file_ancestor(
+        &self,
+        module: &Module,
+    ) -> HashSet<EcoString> {
+        module
+            .classes
+            .iter()
+            .map(|class| &class.name.name)
+            .filter(|name| self.has_cross_file_parent(name))
+            .cloned()
+            .collect()
+    }
+    fn has_shadowed_ancestor(&self, class: &ClassDefinition) -> bool {
+        self.superclass_chain(&class.name.name)
+            .iter()
+            .any(|ancestor| self.is_shadowed_class(ancestor))
+    }
+    /// Reports `class` extending a sealed class, or overriding a sealed method
+    /// of an ancestor.
+    fn check_sealed_rules(
+        &self,
+        class: &ClassDefinition,
+        stdlib_mode: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        // The class is still registered, so downstream passes (codegen routing,
+        // completions) can reason about it despite the error.
+        //
+        // Every method of a sealed class counts as sealed (BT-5008), so when
+        // the superclass is itself sealed, a per-method override error would
+        // repeat the same mistake once per method.
+        if let Some(diag) = self.check_sealed_superclass(class, stdlib_mode) {
+            diagnostics.push(diag);
+            return;
+        }
+        let Some(ref superclass) = class.superclass else {
+            return;
+        };
+        // Built-in stdlib classes (e.g. Metaclass) may override sealed methods
+        // when compiling in stdlib mode.
+        if stdlib_mode && Self::is_builtin_class(class.name.name.as_str()) {
+            return;
+        }
+        // Abstract stdlib classes (e.g. Behaviour) provide class-side dispatch
+        // methods whose selectors coincide with sealed instance-side methods on
+        // Object, but are dispatched through a separate runtime namespace. They
+        // must still respect sealed class-side methods.
+        if !(stdlib_mode && class.is_abstract) {
+            for method in &class.methods {
+                let selector = method.selector.name();
+                if let Some((owner, _)) =
+                    self.find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
+                {
+                    diagnostics.push(self.sealed_override_error(&selector, &owner, false, method));
                 }
             }
         }
-        diagnostics
+        for method in &class.class_methods {
+            let selector = method.selector.name();
+            if let Some((owner, _)) =
+                self.find_sealed_class_method_in_ancestors(superclass.name.as_str(), &selector)
+            {
+                diagnostics.push(self.sealed_override_error(&selector, &owner, true, method));
+            }
+        }
+    }
+    /// The error for `method` overriding `owner`'s sealed `selector`.
+    fn sealed_override_error(
+        &self,
+        selector: &str,
+        owner: &str,
+        class_side: bool,
+        method: &MethodDefinition,
+    ) -> Diagnostic {
+        let package = self
+            .classes
+            .get(owner)
+            .and_then(|info| info.package.as_ref())
+            .map(|package| format!(" (package `{package}`)"))
+            .unwrap_or_default();
+        let advice = if class_side && owner == "Value" && matches!(selector, "new" | "new:") {
+            "a Value is always built from its fields; give the constructor a name of its \
+             own, for example `class withDefaults => self new: #{...}`"
+        } else {
+            "use a different method name"
+        };
+        Diagnostic::error(
+            format!("Cannot override sealed method `{selector}` from class `{owner}`"),
+            method.span,
+        )
+        .with_hint(format!(
+            "Method `{selector}` is sealed in `{owner}`{package} — {advice}"
+        ))
+        .with_category(DiagnosticCategory::Inheritance)
     }
 }
 impl Default for ClassHierarchy {

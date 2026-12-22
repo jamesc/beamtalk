@@ -60,6 +60,8 @@ into `peer:start_it/2` — the stacktrace only says where it was parked.
     stop_peer/1,
     partition/1,
     heal/2,
+    forbid_auto_connect/1,
+    restore_auto_connect/1,
     epmd_port/0,
     epmd_port_from/1,
     ensure_epmd/1,
@@ -702,6 +704,33 @@ peer_connect(Peer, Node) ->
     catch
         exit:{timeout, _} -> false
     end.
+
+-doc """
+From now on, on this node and on `Peer`'s, only an explicit
+`net_kernel:connect_node/1` connects (BT-6792): `net_kernel` reads the
+kernel variable `dist_auto_connect` at each auto-connect, and refuses it when
+that is `never`. For a suite that drops the link with
+`erlang:disconnect_node/1` and must decide itself when it comes back. By
+default any message to the other node re-dials it, and `global` still sends
+some for a connection that has just been dropped. Unlike `partition/1`,
+this leaves the nodes able to connect.
+
+Answers the setting to give `restore_auto_connect/1` in the suite's cleanup.
+The peer's is not restored: it is stopped with the suite.
+""".
+-spec forbid_auto_connect(peer:server_ref()) -> {ok, term()} | undefined.
+forbid_auto_connect(Peer) ->
+    Old = application:get_env(kernel, dist_auto_connect),
+    ok = peer:call(Peer, application, set_env, [kernel, dist_auto_connect, never]),
+    ok = application:set_env(kernel, dist_auto_connect, never),
+    Old.
+
+-doc "Undo `forbid_auto_connect/1` on this node.".
+-spec restore_auto_connect({ok, term()} | undefined) -> ok.
+restore_auto_connect({ok, Old}) ->
+    application:set_env(kernel, dist_auto_connect, Old);
+restore_auto_connect(undefined) ->
+    application:unset_env(kernel, dist_auto_connect).
 
 -doc """
 A deterministic pid on `Name@localhost`, a node that is never started, built
