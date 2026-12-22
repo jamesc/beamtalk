@@ -165,7 +165,7 @@ fn sub_subclass_keyword_constructor_builds_one_map_from_the_parents_new() {
     ] {
         assert!(ctor.contains(expected), "missing {expected}\nGot:\n{ctor}");
     }
-    assert!(!ctor.contains("new_declared"), "Got:\n{ctor}");
+    assert!(!ctor.contains("'new_declared'"), "Got:\n{ctor}");
 }
 
 #[test]

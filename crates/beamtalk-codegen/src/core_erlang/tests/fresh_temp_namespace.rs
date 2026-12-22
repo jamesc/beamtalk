@@ -186,7 +186,7 @@ fn temps_and_user_names_are_disjoint() {
 /// `register_class`, spawn/`new`, protocol registration, `dispatch`/4
 /// fallbacks), in `@primitive` method bodies, which hold no user statements
 /// (`_H`, `_T`, `_Value`, `_Reason`), as parameters read only in the
-/// prologue before user code (`_ExtArgs`, `_ClassSelf`,
+/// prologue before user code (`_ExtArgs`,
 /// `_InitArgs`, `_Selector`), or as tail bindings whose body is generated
 /// code only (`_Result`).
 ///
@@ -207,7 +207,6 @@ const HAND_WRITTEN: &[&str] = &[
     "_ChkVal",
     "_ClassMarker",
     "_ClassRegResult",
-    "_ClassSelf",
     "_ClearStack",
     "_ClfBadArgs",
     "_ContDiscarded",

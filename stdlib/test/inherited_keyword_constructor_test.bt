@@ -38,7 +38,8 @@ TestCase subclass: InheritedKeywordConstructorTest
     self assert: (Bt6750Sub build: 3) class equals: Bt6750Sub
     self assert: (Bt6750Leaf build: 3) b equals: 7
 
-  // The static type is the receiver's class: `b` is only defined on the leaf.
+  // The static type is the receiver's class: only the leaf defines `b`, so
+  // this would not compile if `Bt6750Leaf a:` were typed as the base.
   testStaticTypeIsTheReceivingClass =>
-    leaf :: Bt6750Leaf := Bt6750Leaf a: 1
+    leaf := Bt6750Leaf a: 1
     self assert: leaf b equals: 7

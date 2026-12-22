@@ -73,3 +73,23 @@ Elixir `construct`:
 1.0 calls/op to 1 distinct functions
     1.00  Elixir.VeBench:construct_loop/4
 ```
+
+### Spread, on the final code
+
+The table above predates the BT-6750 fix, which added one class check to every generated keyword constructor. The words, reductions and calls did not change. Times on this container are noisy, so row 2e was measured again on the final code, on a restarted machine.
+
+Four more `bench 15 2b,2e` runs, net ns:
+
+| Run | 2b | 2e |
+|---|--:|--:|
+| 1 | 47.8 | 68.1 |
+| 2 | 35.7 | 66.9 |
+| 3 | 47.0 | 73.0 |
+| 4 | 42.2 | 52.9 |
+
+The same compiled modules, timed alternately in one VM (median of 11 rounds of 2M calls, loop included, two runs):
+
+| | direct Value (`VbPoint`) | indirect Value (`VbLeaf`) | ratio |
+|---|--:|--:|--:|
+| constructor called directly | 20.1 / 20.3 | 22.3 / 21.9 | 1.1 |
+| through the `vb_bench` loop | 33.9 / 37.9 | 43.2 / 43.1 | 1.1 to 1.3 |
