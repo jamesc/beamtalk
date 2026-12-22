@@ -3,4 +3,5 @@
 
 // BT-6700: only `printString` overridden; `displayString` follows it.
 Value subclass: Bt6700PrintOnly
+
   printString -> String => "a Bt6700PrintOnly"

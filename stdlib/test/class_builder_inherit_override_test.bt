@@ -29,24 +29,29 @@ TestCase subclass: ClassBuilderInheritOverrideTest
     self assert: self.cls new displayString equals: Bt6700PrintOnly new displayString
 
   testDisplayStringFollowsTheBuiltClasssPrintString =>
-    Object classBuilder name: #BT6700Own; superclass: Object; methods: #{
-        #printString => [:inst | "own"]
-      }; register
+    Object classBuilder name: #BT6700Own;
+      superclass: Object;
+      methods: #{#printString => [:inst | "own"]};
+      register
     self.cls := Beamtalk classNamed: #BT6700Own
     self assert: self.cls new displayString equals: "own"
 
   testBuilderOverrideWinsOverTheSuperclass =>
-    Bt6700Base classBuilder name: #BT6700Wins; superclass: Bt6700Base; methods: #{
-        #printString => [:inst | "mine, not " ++ super printString]
-      }; register
+    Bt6700Base classBuilder name: #BT6700Wins;
+      superclass: Bt6700Base;
+      methods: #{#printString => [:inst | "mine, not " ++ super printString]};
+      register
     self.cls := Beamtalk classNamed: #BT6700Wins
     self assert: self.cls new printString equals: "mine, not a Bt6700Base"
 
   testSuperDisplayStringFollowsTheBuiltClasssPrintString =>
-    Object classBuilder name: #BT6700Display; superclass: Object; methods: #{
+    Object classBuilder name: #BT6700Display;
+      superclass: Object;
+      methods: #{
         #printString => [:inst | "shown"],
         #displayString => [:inst | "<" ++ super displayString ++ ">"]
-      }; register
+      };
+      register
     self.cls := Beamtalk classNamed: #BT6700Display
     self assert: self.cls new displayString equals: "<shown>"
 
