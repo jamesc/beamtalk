@@ -22,6 +22,37 @@ pub(super) fn unparse_type_annotation_wrapping(ty: &TypeAnnotation) -> Document<
     annotation(ty, true)
 }
 
+/// `Head(T1, …, Tn)`: a generic type or `Self(…)`. Type arguments that do
+/// not fit go one per line (BT-6309).
+fn applied_type(
+    head: Document<'static>,
+    parameters: &[TypeAnnotation],
+    wrap: bool,
+) -> Document<'static> {
+    let param_docs: Vec<Document<'static>> =
+        parameters.iter().map(|t| annotation(t, wrap)).collect();
+    if !wrap {
+        let joined = join_docs(param_docs, ", ");
+        return docvec![head, "(", joined, ")"];
+    }
+    let last = param_docs.len().saturating_sub(1);
+    let mut body: Vec<Document<'static>> = vec![break_("", "")];
+    for (i, param) in param_docs.into_iter().enumerate() {
+        body.push(param);
+        if i < last {
+            body.push(Document::Str(","));
+            body.push(break_("", " "));
+        }
+    }
+    group(docvec![
+        head,
+        "(",
+        nest(2, concat(body)),
+        break_("", ""),
+        ")"
+    ])
+}
+
 fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
     match ty {
         TypeAnnotation::Simple(id) => leaf::ident(&id.name),
@@ -44,30 +75,9 @@ fn annotation(ty: &TypeAnnotation, wrap: bool) -> Document<'static> {
         }
         TypeAnnotation::Generic {
             base, parameters, ..
-        } => {
-            let param_docs: Vec<Document<'static>> =
-                parameters.iter().map(|t| annotation(t, wrap)).collect();
-            if !wrap {
-                let joined = join_docs(param_docs, ", ");
-                return docvec![leaf::ident(&base.name), "(", joined, ")"];
-            }
-            // BT-6309: type arguments that do not fit go one per line.
-            let last = param_docs.len().saturating_sub(1);
-            let mut body: Vec<Document<'static>> = vec![break_("", "")];
-            for (i, param) in param_docs.into_iter().enumerate() {
-                body.push(param);
-                if i < last {
-                    body.push(Document::Str(","));
-                    body.push(break_("", " "));
-                }
-            }
-            group(docvec![
-                leaf::ident(&base.name),
-                "(",
-                nest(2, concat(body)),
-                break_("", ""),
-                ")"
-            ])
+        } => applied_type(leaf::ident(&base.name), parameters, wrap),
+        TypeAnnotation::SelfApplied { arguments, .. } => {
+            applied_type(Document::Str("Self"), arguments, wrap)
         }
         TypeAnnotation::Difference { base, excluded, .. } => {
             // Re-derive grouping parens where re-parsing would

@@ -447,15 +447,13 @@ pub struct ClassInfo {
     /// class's own [`crate::ast::MethodDefinition`]s (ADR 0124 §6), both
     /// here and by `beamtalk-cli`'s `build_stdlib` for generated-builtin
     /// `ClassInfo`s (mirroring how [`Self::initialize_assigns`] is
-    /// computed in both places). `false` only for cross-file metadata that
-    /// predates this field (`#[serde(default)]`) or arrives through a wire
-    /// format that doesn't carry it (`beamtalk-compiler-port`'s
-    /// cross-package `__beamtalk_meta` decode) — a conservative
-    /// under-approximation there, not a source of false positives:
-    /// [`super::ClassHierarchy::all_initialize_assigns`]'s
-    /// `has_dynamic_writer` only *demotes* BT-1948's construction-site
-    /// finding from Warning to Hint, it never suppresses it, so missing
-    /// this signal costs confidence, not correctness.
+    /// computed in both places). `false` only for metadata that predates
+    /// this field (`#[serde(default)]`, or a `.beam` built before
+    /// `__beamtalk_meta` carried `'has_dynamic_field_writer'`, BT-6644). It
+    /// feeds [`super::ClassHierarchy::all_initialize_assigns`]'s
+    /// `has_dynamic_writer` (which only demotes BT-1948's construction-site
+    /// finding from Warning to Hint) and the undeclared-field check's
+    /// exemption for a chain that can add a field at run time.
     #[cfg_attr(feature = "serde", serde(default))]
     pub has_dynamic_field_writer: bool,
     /// Methods defined directly on this class (instance-side).

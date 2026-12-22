@@ -19,6 +19,6 @@ Collection subclass: AbstractSpeciesCollection
     self.items do: block
     nil
 
-  species -> Self class => Collection
+  species -> Collection class => Collection
 
   printString -> String => "AbstractSpeciesCollection"

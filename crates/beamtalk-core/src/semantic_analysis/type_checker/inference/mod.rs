@@ -41,7 +41,7 @@ pub(super) mod block_outer_writes;
 pub(super) mod blocks;
 mod cascade;
 mod flow;
-mod generics;
+pub(in crate::semantic_analysis::type_checker) mod generics;
 mod literals;
 mod loop_head;
 mod send;
@@ -103,6 +103,10 @@ impl TypeChecker {
         // Test-only instrumentation — see `CHECK_MODULE_CALL_COUNT`'s doc.
         #[cfg(any(test, feature = "test"))]
         super::CHECK_MODULE_CALL_COUNT.with(|c| c.set(c.get() + 1));
+
+        // `Self(T)` is only a return type, on a generic class, with one
+        // argument per type parameter.
+        self.check_self_applied_in_module(module, hierarchy);
 
         let mut env = TypeEnv::new();
 

@@ -22,6 +22,7 @@
 
 ### Standard Library
 
+- **Fix: a subprocess sees the SIGTERM sent to close it.** Children of `Subprocess` and `ReactiveSubprocess` started with SIGTERM and SIGHUP blocked (and SIGFPE ignored), so `close` left them running until the SIGKILL 2 s later and their cleanup handlers never ran. They now start with an empty signal mask and default dispositions; a killed child's exit code is 143 (SIGTERM) instead of 137 (BT-6719).
 - **Fix: `x perform: #class` answers the class object (BT-6604).** On a primitive, a `Value` and an `Actor` it answered the bare class-name atom (`$A perform: #class` was `#Character`); it now answers the same class object as `x class`.
 - **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.
 - **`JsonValue` is recursive (ADR 0164).** `type JsonValue = Nil | Boolean | Integer | Float | String | List(JsonValue) | Dictionary(String, JsonValue)`: the elements of a JSON array and the values of a JSON object are `JsonValue`s instead of `Dynamic`, so a send no JSON value understands on one now warns. No new diagnostics in the stdlib, the examples, the learning guide or the ten package repositories (BT-6542).
@@ -40,6 +41,7 @@
 
 ### Tooling
 
+- **Fix: `beamtalk test` finds tests in a subclass of a shared test base class.** A class reaching `TestCase` through a base declared in another test file or in a dependency package was reported as "No tests found". Inherited `test*` methods run once in each concrete subclass; mark the base `abstract` to stop it running them itself. Running one file also compiles the bases it needs (BT-6694).
 - **New lint `untyped-element-send` (ADR 0166).** `beamtalk lint` and MCP `lint` report a collection declaration with no element type (`bodies :: List`, a field, a local or a `-> List` return) whose elements are sent messages, once per annotation with the number of sends: those sends are dynamic. Name the element type (`List(Body)`) so they can compile to guarded direct calls, or write `List(Dynamic)` to keep them dynamic on purpose. On by default; `beamtalk build` never reports it. The four findings in the stdlib and its tests are cleared. Packages may see new findings on their first `beamtalk lint` after upgrading.
 - **The large examples moved to [beamtalk-examples](https://github.com/jamesc/beamtalk-examples).** MAL, Conduit (the RealWorld API) and the Benchmarks Game left `examples/`; each is a package there, built and tested against the nightly toolchain in that repository's CI (Conduit's BUnit tests included, which never ran here), and run by the acceptance gate as a downstream canary. `examples/` keeps the small examples and SICP. `just test-conduit` is gone, and an example with `[dependencies]` in `examples/` now fails `just test-examples` and `build-examples` instead of being skipped.
 - **Editor navigation for type alias parameters (ADR 0164).** In `type Table(K, V) = Dictionary(K, List(V))`, go-to-definition on a `K` or `V` in the right-hand side jumps to its parameter, find-references lists the parameter and its uses, and completion inside the right-hand side offers the alias's own parameters.
@@ -58,6 +60,7 @@
 
 ### Runtime
 
+- **A caught raise is about 3x faster and allocates under a fifth of the memory (BT-6688).** `on:do:` remembers which classes a filter catches, until a class is changed, instead of walking the superclass chain per raise, and the stacktrace is copied only when a frame holds argument values.
 - **Fix: renaming a class carries its subclasses and its `uses:` list (#6808), and hierarchy walks and class-object reads follow a rename of an ancestor (#6802, #6786, #6782).** Before, `B classSubclasses` answered `[]` after `A renameTo: #B`, and a subclass instance stopped understanding inherited messages.
 - **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.
 - **Fix: removing a class no longer races a restart or a crash.** `removeFromSystem` tolerates a class that dies between unwatch and stop (BT-6420, #6684); a lazy class recovery no longer revives a class removed while it restarted (BT-6427, #6688, #6689); `update_class/2` recovers a crashed class instead of exiting (BT-6419, #6683).

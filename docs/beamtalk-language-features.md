@@ -1381,6 +1381,8 @@ self.total := self.total * factor
 
 **Note:** `self.field` compiles to direct map access, not a message send. For external access to another actor's state, use message sends.
 
+**Undeclared fields are a compile error.** `self.x`, read or written, must name a field (`field:` or `state:`) declared on the class or an ancestor; otherwise the compiler reports ``unknown field `x` on `Helper` `` rather than failing at run time with "key not found". When the class has a unary method `x` the hint says "did you mean `self x`?" (a common slip: `self.msgId` for `self msgId`), otherwise it suggests a close field name. Classes whose fields are not fully known stay exempt: a superclass whose definition the compiler cannot see, `native:` classes, `TestCase` subclasses (fixture fields are set in `setUp`), and a class whose own superclass chain sends `fieldAt:put:` or `perform:` (it can add a field at run time; a sender elsewhere does not count).
+
 **Parenthesized assignment:** A field assignment used as an operand (the receiver or argument of a send, an element of a literal, an assigned value) must be wrapped in parentheses. There, `(self.x := 5)` answers the assigned value:
 
 <!-- btskip: method-body code shown outside a method -->
@@ -2540,14 +2542,20 @@ maybeName: flag :: Boolean -> Integer | String =>
 
 // Self return type — resolves to the static receiver class at call sites
 // (only valid in return position, not parameters)
-collect: block :: Block(E, R) -> Self =>
+select: block :: Block(E, Boolean) -> Self =>
   self species withAll: (self inject: #() into: [:acc :each |
-    acc addFirst: (block value: each)
+    (block value: each) ifTrue: [acc addFirst: each] ifFalse: [acc]
   ]) reversed
 
 // At call sites, Self resolves to the static receiver type:
-// (List new collect: [:each | each])  — inferred return type: List
-// (Set new collect: [:each | each])   — inferred return type: Set
+// (aList select: [:each | each > 0])  — inferred return type: List(Integer)
+// (aSet select: [:each | each > 0])   — inferred return type: Set(Integer)
+
+// Self(R) — the receiver's class with new type arguments (see below)
+collect: block :: Block(E, R) -> Self(R) =>
+  self species withAll: (self inject: #() into: [:acc :each |
+    acc addFirst: (block value: each)
+  ]) reversed
 
 // Self also substitutes inside nested generic return types
 class named: name :: Symbol -> Result(Self, Error) => ...
@@ -2606,6 +2614,10 @@ field: transport :: Transport class = TCPTransport
 #(1, 2, 3) collect: [:x :: Integer | x + 1]
 self run: [:x :: (Integer | String) | x]
 ```
+
+**`Self(T)` — the receiver's class with new type arguments.** A method on a generic class may declare `-> Self(T1, …, Tn)`: the receiver's own class, with the *declaring* class's type parameters replaced, in order, by `T1…Tn`. `Collection(E)` declares `collect:` and both `parallelCollect:` forms `Block(E, R) -> Self(R)`, so mapping changes the element type and keeps the class: a `List(Integer)` collected to strings is a `List(String)`, a `Set(Integer)` a `Set(String)`, and a `Dictionary(K, V)` (which extends `Collection(V)`) a `Dictionary(K, R)` — a receiver parameter the declaring class's parameter does not land in keeps its argument. A receiver class that fixes the parameter (`Interval` extends `Collection(Integer)`) has nowhere to put `R`, so the result is the declaring class re-parameterised, `Collection(R)`; `Interval` overrides `collect:` to say `List(R)`. A class with no type parameters that inherits the declaring class unparameterised (`Tuple`, `String`) answers its own class, as plain `Self` does. An untyped block gives `Dynamic` for `R`. Inside the declaring method the body is checked against the declaring class re-parameterised (`Collection(R)`), and an override's return type must fit `Self(…)` as it resolves for the overriding class (`List>>collect: -> List(R)`, `Interval>>collect: -> List(R)`, `String>>collect: -> String`). `Self(…)` is only allowed as the whole return type of an instance method on a generic class, with one argument per type parameter: in a parameter, field, local, protocol, class-side method or nested type (`Self(R) | Nil`) it is an error, as are `Self(…)` on a class with no type parameters and the wrong number of arguments.
+
+A `-> Self class` method must answer the receiver's own class or a subclass of it: `species -> Self class => List` on a class that is not a `List` is an error, because a subclass's receiver would get the wrong class back. Declare the class it answers instead (`species -> List class => List`).
 
 ### Current Semantics
 
@@ -10636,7 +10648,13 @@ StackContractTest subclass: ListStackTest
   subject => ListStack
 ```
 
-Put the abstract class under `fixtures/` (fixtures are compiled for every test file, so the subclasses in other test files can name it as their superclass).
+A shared base class can sit in any file: another file under `test/` (subdirectories included), `test/fixtures/`, `src/`, or a dependency package. `beamtalk test` runs every subclass however many classes lie between it and `TestCase`, also when you ask for one file (`beamtalk test test/list_stack_test.bt` compiles the base it needs).
+
+Which classes run:
+
+- An inherited `test*` method runs once in **each** concrete class that inherits it. A base with its own `test*` methods therefore runs them itself too, unless it is marked `abstract`.
+- A class with no `test*` method, own or inherited, is not run, so a base that only holds `setUp` and helpers does not show up as an empty case.
+- Give a base class a name no other test file in the package declares.
 
 #### Parallel Test Execution
 

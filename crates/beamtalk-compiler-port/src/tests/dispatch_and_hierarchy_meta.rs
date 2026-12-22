@@ -430,6 +430,7 @@ fn self_type_return_survives_etf_meta() {
         (atom("withX"), method(atom("Self"))),
         (atom("species"), method(atom("Self class"))),
         (atom("actorClass"), method(atom("Actor class"))),
+        (atom("remap"), method(atom("Self(R)"))),
     ]);
 
     let meta_map = Map::from([
@@ -474,6 +475,11 @@ fn self_type_return_survives_etf_meta() {
         return_type_of("actorClass"),
         Some(DeclaredType::ClassOf("Actor".into())),
         "'Actor class' atom must round-trip as ClassOf(\"Actor\")"
+    );
+    assert_eq!(
+        return_type_of("remap"),
+        Some(DeclaredType::SelfApplied(vec![DeclaredType::simple("R")])),
+        "'Self(R)' atom must round-trip as SelfApplied, not Generic(\"Self\")"
     );
 }
 
@@ -828,4 +834,70 @@ fn generic_class_params_and_superclass_args_survive_etf_meta() {
             .superclass_type_args
             .is_empty()
     );
+}
+
+/// BT-6644: a `.beam` artifact with no `fields` key has an *unknown* field
+/// set, not an empty one. It decodes with `surface_incomplete` so the
+/// undeclared-field check does not read `state: []` as "no fields declared".
+#[test]
+fn missing_fields_key_decodes_as_an_unknown_field_set() {
+    let meta = |with_fields: bool| {
+        let mut entries = vec![
+            (atom("class"), atom("old_counter")),
+            (atom("superclass"), atom("Actor")),
+            (atom("meta_version"), Term::from(eetf::FixInteger::from(2))),
+            (atom("is_sealed"), atom("false")),
+            (atom("is_abstract"), atom("false")),
+            (atom("is_value"), atom("false")),
+            (atom("is_typed"), atom("false")),
+        ];
+        if with_fields {
+            entries.push((atom("fields"), Term::from(List::from(vec![]))));
+        }
+        Term::from(Map::from([(
+            atom("old_counter"),
+            Term::from(Map::from(
+                entries
+                    .into_iter()
+                    .collect::<std::collections::HashMap<_, _>>(),
+            )),
+        )]))
+    };
+    let without = parse_class_hierarchy_from_term(&meta(false));
+    let with = parse_class_hierarchy_from_term(&meta(true));
+    assert!(without[0].surface_incomplete, "no `fields` key: unknown");
+    assert!(!with[0].surface_incomplete, "empty `fields`: known empty");
+}
+
+/// BT-6644: `'has_dynamic_field_writer'` survives the `__beamtalk_meta` wire,
+/// and an artifact without the key decodes as "may write".
+#[test]
+fn has_dynamic_field_writer_survives_the_meta_wire() {
+    let meta = |flag: Option<&str>| {
+        let mut entries: Vec<(Term, Term)> = vec![
+            (atom("class"), atom("dyn")),
+            (atom("superclass"), atom("Actor")),
+            (atom("meta_version"), Term::from(eetf::FixInteger::from(2))),
+            (atom("is_sealed"), atom("false")),
+            (atom("is_abstract"), atom("false")),
+            (atom("is_value"), atom("false")),
+            (atom("is_typed"), atom("false")),
+            (atom("fields"), Term::from(List::from(vec![]))),
+        ];
+        if let Some(f) = flag {
+            entries.push((atom("has_dynamic_field_writer"), atom(f)));
+        }
+        Term::from(Map::from([(
+            atom("dyn"),
+            Term::from(Map::from(
+                entries
+                    .into_iter()
+                    .collect::<std::collections::HashMap<_, _>>(),
+            )),
+        )]))
+    };
+    assert!(parse_class_hierarchy_from_term(&meta(Some("true")))[0].has_dynamic_field_writer);
+    assert!(!parse_class_hierarchy_from_term(&meta(Some("false")))[0].has_dynamic_field_writer);
+    // A real meta map from before the key existed: unknown, so "may write".
+    assert!(parse_class_hierarchy_from_term(&meta(None))[0].has_dynamic_field_writer);
 }

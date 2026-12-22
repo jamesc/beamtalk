@@ -1,0 +1,62 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6688: the memoised `on: F do:` verdict follows a class that is renamed or
+// removed, and a caught error's stack frames read correctly. Redefinition under
+// another superclass needs a live workspace:
+// tests/repl-protocol/cases/exception_match_reload.btscript.
+
+TestCase subclass: ExceptionMatchMemoTest
+  field: base = nil
+  field: err = nil
+
+  setUp =>
+    self.base := Object classBuilder name: #Bt6688Base; superclass: MyCustomError; register
+    self.err := Object classBuilder name: #Bt6688Err; superclass: self.base; register
+
+  tearDown =>
+    self.err isNil ifFalse: [self.err removeFromSystem]
+    self.base isNil ifFalse: [self.base removeFromSystem]
+
+  // #caught when `on: filter do:` catches a signal of `held`, else #missed.
+  signal: held :: Exception on: filter =>
+    [[held signal] on: filter do: [:e | #caught]] on: Exception do: [:e | #missed]
+
+  // An exception of the class, after enough catches to warm the memo.
+  heldAfterWarming =>
+    held := [self.err signal: "held"] on: Exception do: [:e | e]
+    1 to: 50 do: [:i | self signal: held on: self.base]
+    held
+
+  testMatchesSuperclass =>
+    held := self heldAfterWarming
+    self assert: (self signal: held on: self.base) equals: #caught
+    self assert: (self signal: held on: MyCustomError) equals: #caught
+    self assert: (self signal: held on: TypeError) equals: #missed
+
+  testRemovedClassNoLongerMatches =>
+    held := self heldAfterWarming
+    self assert: (self signal: held on: self.base) equals: #caught
+    self.err removeFromSystem
+    self.err := nil
+    self assert: (self signal: held on: self.base) equals: #missed
+    // An exception of a class that is gone is a plain Error.
+    self assert: (self signal: held on: Error) equals: #caught
+
+  testRenamedClassMatchesUnderItsNewName =>
+    held := self heldAfterWarming
+    self assert: (self signal: held on: self.base) equals: #caught
+    self.err := self.err renameTo: #Bt6688Renamed
+    self assert: (self signal: held on: self.base) equals: #missed
+    renamed := [self.err signal: "new"] on: Exception do: [:e | e]
+    self assert: (self signal: renamed on: self.base) equals: #caught
+    self assert: (self signal: renamed on: self.err) equals: #caught
+
+  testFramesOfCaughtErrorReadLater =>
+    caught := [MyCustomError signal: "later"] on: MyCustomError do: [:e | e]
+    frames := caught fullStackTrace
+    methods := frames collect: [:f | f method]
+    self assert: (methods includes: #testFramesOfCaughtErrorReadLater)
+    // An arity, never the argument values.
+    self assert: (frames allSatisfy: [:f | f arguments isKindOf: Integer])
+    self assert: (caught stackTrace first printString includesSubstring: "ExceptionMatchMemoTest")
