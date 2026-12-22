@@ -2010,6 +2010,8 @@ start_cause_test_() ->
             {"an exit of `initialize`", bye, {exit, bye, Stack}},
             {"a throw of `initialize`", {oops, 1}, {throw, {oops, 1}, Stack}},
             {"an Erlang error of a callback", {badmatch, 1}, {{badmatch, 1}, Stack}},
+            {"a raise of a start function", undef, {'EXIT', {undef, Stack}}},
+            {"an exit of a start function", bye, {'EXIT', bye}},
             {"an opaque stacktrace", badarith, {error, badarith, {1 bsl 200, true, []}}},
             {"a plain reason", timeout, timeout},
             {"a structured reason", Exception, maps:get(error, Exception)},

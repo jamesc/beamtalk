@@ -1158,7 +1158,10 @@ generic_spawn_error(ClassName, Selector, Reason) ->
     Error = beamtalk_error:new_fmt(
         instantiation_error, ClassName, Selector, "spawn failed: ~tp", [Reason]
     ),
-    beamtalk_error:with_start_cause(Error, Reason).
+    beamtalk_error:with_start_cause(
+        beamtalk_error:with_details(Error, beamtalk_supervisor_errors:reason_details(Reason)),
+        Reason
+    ).
 
 -doc """
 Catch-all for an unusual `erpc`/remote-side failure on a non-spawn remote op

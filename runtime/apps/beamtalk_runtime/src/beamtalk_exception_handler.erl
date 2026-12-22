@@ -1052,7 +1052,8 @@ stop reason of a generated actor whose `initialize` raised, and `{Error, Stack}`
 what OTP makes of a raise in a callback. In the first one `Stack` can be the opaque
 trace of `safe_dispatch`, which only generated code can turn into frames, so it is
 not looked at. A Beamtalk error keeps the frames there are, as one caught by `on:do:`
-does; for an Erlang term they are dropped. Any other reason (`timeout`, a
+does; for an Erlang term they are dropped. `{'EXIT', Reason}` is what a supervisor
+makes of a start function that raised. Any other reason (`timeout`, a
 `{stop, Reason}` of a backing gen_server) is the error itself.
 """.
 -spec start_cause(term()) -> term().
@@ -1062,6 +1063,8 @@ start_cause({Error, [{Module, Function, _, _} | _] = Stack}) when
     is_atom(Module), is_atom(Function)
 ->
     start_cause(Error, Stack);
+start_cause({'EXIT', Reason}) ->
+    start_cause(Reason);
 start_cause(#beamtalk_error{} = Error) ->
     wrap(Error);
 start_cause(Reason) ->
