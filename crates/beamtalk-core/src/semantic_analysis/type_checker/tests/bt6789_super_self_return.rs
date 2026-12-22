@@ -6,6 +6,7 @@
 //! superclass the method was looked up in.
 
 use super::common::*;
+use crate::semantic_analysis::alias_registry::{AliasInfo, AliasRegistry};
 
 fn assert_clean(source: &str) {
     let found = diags(source);
@@ -219,5 +220,67 @@ typed PsBase(R) subclass: PsSub(R)
   class of -> PsSub(String) => super item: 1
 ",
         "PsSub(Integer)",
+    );
+}
+
+/// A fixed return type is resolved on the superclass, aliases included
+/// (`Bag(Num)` answers `Num`'s expansion, not a class named `Num`).
+#[test]
+fn super_send_expands_an_alias_in_a_superclass_type_argument() {
+    let (module, hierarchy) = parse_and_build(
+        "typed Value subclass: PsBase(E)
+  first -> E => self subclassResponsibility
+
+typed PsBase(Num) subclass: PsSub
+  total -> Object => super first abs
+",
+    );
+    let mut aliases = AliasRegistry::new();
+    aliases.register_test_alias(AliasInfo {
+        name: "Num".into(),
+        params: vec![],
+        annotation: TypeAnnotation::simple("String", Span::default()),
+        is_internal: false,
+        package: None,
+        span: Span::default(),
+        file: None,
+    });
+    let mut checker = TypeChecker::new();
+    checker.set_alias_registry(aliases);
+    checker.check_module(&module, &hierarchy);
+    let found = checker.take_diagnostics();
+    assert!(
+        found.iter().any(|d| d.message.contains("abs")),
+        "got: {found:#?}"
+    );
+}
+
+/// An inherited class method sent without `super` binds the same way.
+#[test]
+fn inherited_class_method_type_arguments_follow_the_superclass_mapping() {
+    assert_body_returns(
+        "typed Value subclass: PsBase(E)
+  class wrap: v :: E -> Self => self new
+
+typed PsBase(R) subclass: PsSub(R)
+
+typed Object subclass: PsUser
+  run -> PsSub(String) => PsSub wrap: 1
+",
+        "PsSub(Integer)",
+    );
+}
+
+/// Two superclass parameters mapped to one, bound differently: the answer
+/// must not depend on which is visited first.
+#[test]
+fn conflicting_bindings_for_one_type_parameter_are_unknown() {
+    assert_clean(
+        "typed Value subclass: PsBase(A, B)
+  class pair: a :: A with: b :: B -> Self => self new
+
+typed PsBase(R, R) subclass: PsSub(R)
+  class mixed -> PsSub(Symbol) => super pair: 1 with: \"x\"
+",
     );
 }

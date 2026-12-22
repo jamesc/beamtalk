@@ -181,6 +181,8 @@ impl TypeChecker {
                     );
                     // An unbound parameter of a class that inherits `method`
                     // is unknown: the method's own names say nothing of it.
+                    // The defining class's own stays named after itself, as
+                    // its method bodies see it.
                     let inherited = *self_class != method.defined_in;
                     let self_type_args: Vec<InferredType> = hierarchy
                         .get_class(self_class)
@@ -346,15 +348,28 @@ impl TypeChecker {
                 provenance: super::super::TypeProvenance::Inferred(Span::default()),
             })
             .collect();
-        Self::build_inherited_substitution_map(hierarchy, self_class, &own, &method.defined_in)
-            .into_iter()
-            .filter_map(|(theirs, ty)| match ty {
-                InferredType::TypeVar { name, .. } => {
-                    declared.get(&theirs).map(|bound| (name, bound.clone()))
-                }
-                _ => None,
-            })
-            .collect()
+        let mut subst = HashMap::new();
+        for (theirs, ty) in
+            Self::build_inherited_substitution_map(hierarchy, self_class, &own, &method.defined_in)
+        {
+            let InferredType::TypeVar { name, .. } = ty else {
+                continue;
+            };
+            let Some(bound) = declared.get(&theirs) else {
+                continue;
+            };
+            // Two superclass parameters can share one of ours; when their
+            // bindings differ it is unknown, whatever order they come in.
+            subst
+                .entry(name)
+                .and_modify(|seen| {
+                    if seen != bound {
+                        *seen = InferredType::Dynamic(DynamicReason::Unknown);
+                    }
+                })
+                .or_insert_with(|| bound.clone());
+        }
+        subst
     }
 
     /// Build the class-level substitution map for a class-method call.
