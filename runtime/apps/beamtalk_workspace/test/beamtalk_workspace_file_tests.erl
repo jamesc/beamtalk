@@ -82,6 +82,98 @@ path_inside_symlink_test_() ->
         ] ++ windows_case_cases(RootLink, Root)
     end}.
 
+%% BT-6823: a link to something that does not exist yet is judged by where it
+%% points: a write through it creates the file there. On Windows OTP cannot
+%% read such a link, so it passed for a plain name.
+path_inside_broken_link_test_() ->
+    {setup, fun make_link_fixture/0, fun beamtalk_test_fs:rm_rf/1, fun(Dir) ->
+        Root = long_root(Dir),
+        Outside = filename:join(filename:dirname(Root), "outside"),
+        Link = fun(Name, Target) -> ok = file:make_symlink(Target, filename:join(Root, Name)) end,
+        Link("out é", filename:join(Outside, "new file.bt")),
+        Link("out_dir", filename:join(Outside, "no/such/dir")),
+        Link("chain", filename:join(Root, "out é")),
+        Link("in", filename:join(Root, "src/new.bt")),
+        Link("in_dir", filename:join(Root, "new_dir")),
+        Inside = fun(Name) ->
+            beamtalk_workspace_file:path_inside(Root, filename:join(Root, Name))
+        end,
+        RootBin = unicode:characters_to_binary(Root),
+        [
+            {Name, ?_assertEqual(Expected, Inside(Name))}
+         || {Name, Expected} <- [
+                {"out é", false},
+                {"out_dir", false},
+                {"out_dir/a.bt", false},
+                {"chain", false},
+                {"in", true},
+                {"in_dir/a.bt", true},
+                {"src/not_there_yet.bt", true}
+            ] ++ junction_cases(Root, Outside)
+        ] ++
+            [
+                {"a tool's path through it is refused",
+                    ?_assertEqual(
+                        {error, outside}, beamtalk_repl_paths:resolve(RootBin, <<"out_dir/a.bt">>)
+                    )}
+            ]
+    end}.
+
+%% A Windows junction is a link to a directory that needs no privilege.
+junction_cases(Root, Outside) ->
+    case os:type() of
+        {win32, _} ->
+            [
+                begin
+                    Quoted = [
+                        ["\"", filename:nativename(P), "\" "]
+                     || P <- [filename:join(Root, Name), Target]
+                    ],
+                    _ = os:cmd(lists:flatten(["mklink /J " | Quoted])),
+                    {ok, _} = file:read_link_info(filename:join(Root, Name)),
+                    {Name ++ "/a.bt", Expected}
+                end
+             || {Name, Target, Expected} <- [
+                    {"junction", Outside, false},
+                    {"junction_broken", filename:join(Outside, "gone"), false},
+                    {"junction_in", filename:join(Root, "src"), true}
+                ]
+            ];
+        _ ->
+            []
+    end.
+
+%% The Windows reading of a failed `file:read_link_all/1`, on any platform.
+windows_link_step_test_() ->
+    Step = fun(Path, Reason) ->
+        beamtalk_workspace_file:link_step({win32, nt}, Path, {error, Reason})
+    end,
+    {setup,
+        fun() ->
+            Dir = beamtalk_test_fs:tmp_dir("bt6823"),
+            ok = file:make_symlink(filename:join(Dir, "missing"), filename:join(Dir, "broken")),
+            Dir
+        end,
+        fun beamtalk_test_fs:rm_rf/1, fun(Dir) ->
+            In = fun(Name) -> filename:join(Dir, Name) end,
+            [
+                {"a broken link is read",
+                    ?_assertEqual({link, In("missing")}, Step(In("broken"), enoent))},
+                {"a path that does not exist",
+                    ?_assertEqual(not_a_link, Step(In("missing"), enoent))},
+                {"a path that is no link", ?_assertEqual(not_a_link, Step(Dir, einval))},
+                %% `Dir` is no link, so the helper fails on it.
+                {"a link that cannot be read", ?_assertEqual(unreadable, Step(Dir, eacces))},
+                {"elsewhere the first answer stands",
+                    ?_assertEqual(
+                        not_a_link,
+                        beamtalk_workspace_file:link_step(
+                            {unix, linux}, In("broken"), {error, enoent}
+                        )
+                    )}
+            ]
+        end}.
+
 %% The project root in the spelling Windows reports for a link to it (BT-5122).
 %% `TMP` on a Windows runner holds an 8.3 short name (`RUNNER~1`) that
 %% `path_inside/2` cannot expand, while `file:read_link_all/1` answers the long
