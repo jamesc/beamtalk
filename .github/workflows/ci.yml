@@ -891,6 +891,9 @@ jobs:
       - name: Setup Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
+          # The same debug build as platform-check on macOS, which saves the entry.
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: OS-dependent tests (EUnit, BUnit, beamtalk-exec)
