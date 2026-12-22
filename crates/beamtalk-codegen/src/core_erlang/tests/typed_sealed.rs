@@ -1740,8 +1740,7 @@ fn sealed_value_typed_class_is_inlined_behind_the_tag_guard() {
         3,
         "every miss arm should fall back to class_of_object/1. Got:\n{code}"
     );
-    // Only the `classOf:` body: the value class's own `dispatch/3` `class`
-    // arm (BT-6604) legitimately calls `class_of_object_by_name`.
+    // Only the `classOf:` body: the value class's own `dispatch/3` follows it.
     let class_of_body = code
         .split("'classOf:'/2 = fun")
         .nth(1)

@@ -17,6 +17,8 @@ See also: docs/internal/design-self-as-object.md Section 3.3
 -define(POWER_MAX_BITS, 4000000).
 
 -export([
+    reflected_responds_to/3,
+    reflected_perform/4,
     class_of/1,
     ensure_class_module_loaded/2,
     string_from_binary/1,
@@ -1138,6 +1140,46 @@ responds_to_map(X, Selector) ->
         {value, Class, Module} ->
             value_type_responds_to(Class, Module, Selector)
     end.
+
+-doc """
+`respondsTo:` from a compiled class module's `dispatch/3` arm (BT-6665).
+
+A class or metaclass object runs the arms of `Class`, `Metaclass` and their
+superclasses, so it is answered as a direct send is (`responds_to/2`), which
+also sees the class's own class-side methods. Any other receiver, and a
+`Selector` that is not a Symbol, asks `Module`'s `has_method/1`.
+""".
+-spec reflected_responds_to(term(), module(), term()) -> boolean().
+reflected_responds_to({?BT_CLASS_OBJECT_TAG, _, _} = Self, _Module, Selector) when
+    is_atom(Selector)
+->
+    responds_to(Self, Selector);
+reflected_responds_to({?BT_METACLASS_OBJECT_TAG, _, _} = Self, _Module, Selector) when
+    is_atom(Selector)
+->
+    responds_to(Self, Selector);
+reflected_responds_to(_Self, Module, Selector) ->
+    Module:has_method(Selector).
+
+-doc """
+`perform:` and `perform:withArguments:` from a compiled class module's
+`dispatch/3` arm, reached by a `perform:` that names a `perform:` (BT-6665).
+
+A class or metaclass object is sent `Selector` as a direct send is, so its
+class-side methods answer; `Module`'s `dispatch/3` would only know the `Class`
+protocol. Any other receiver re-dispatches through `Module`.
+""".
+-spec reflected_perform(term(), module(), term(), term()) -> term().
+reflected_perform({?BT_CLASS_OBJECT_TAG, _, _} = Self, _Module, Selector, Args) when
+    is_atom(Selector), is_list(Args)
+->
+    beamtalk_message_dispatch:send(Self, Selector, Args);
+reflected_perform({?BT_METACLASS_OBJECT_TAG, _, _} = Self, _Module, Selector, Args) when
+    is_atom(Selector), is_list(Args)
+->
+    beamtalk_message_dispatch:send(Self, Selector, Args);
+reflected_perform(Self, Module, Selector, Args) ->
+    Module:dispatch(Selector, Args, Self).
 
 -doc "Dispatch a value using its mapped stdlib module.".
 -spec dispatch_via_module(term(), atom(), list()) -> term().

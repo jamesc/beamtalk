@@ -144,23 +144,37 @@ pub(in crate::core_erlang) fn class_has_catch_all_dnu(class: &ClassDefinition) -
 /// selector. The arm list and the selector list handed to [`DispatchSpec`]
 /// both come from this one table, so they cannot drift apart.
 ///
-/// `perform:` re-dispatches through the class's own module so error
-/// attribution stays correct.
+/// BT-6665: the receiver need not be an instance of the module's own class.
+/// Class and metaclass objects run the arms of `Class`, `Metaclass` and their
+/// superclasses, so each arm answers for `Self` and not for the module:
+/// `class` asks `class_of_object/1` (what a direct send asks), and
+/// `respondsTo:` and `perform:` go through the `reflected_*` functions of
+/// `beamtalk_primitive`, which keep the module's own `has_method/1` and
+/// `dispatch/3` (and so error attribution) for every other receiver.
+///
+/// `Character` is the one class whose instances carry no runtime trace of it
+/// (they are plain integers), so its `class` arm names itself.
 pub(in crate::core_erlang) fn value_core_reflection_arms(
     class_name: &str,
     mod_name: &str,
 ) -> Vec<(&'static str, Document<'static>)> {
+    let class_of_self = if class_name == "Character" {
+        form::call(
+            "beamtalk_primitive",
+            "class_of_object_by_name",
+            [leaf::atom(class_name.to_string())],
+        )
+    } else {
+        form::call("beamtalk_primitive", "class_of_object", [leaf::var("Self")])
+    };
+    let module = || leaf::atom(mod_name.to_string());
     vec![
         (
             "class",
             docvec![
                 "        <'class'> when 'true' ->\n",
                 "            ",
-                form::call(
-                    "beamtalk_primitive",
-                    "class_of_object_by_name",
-                    [leaf::atom(class_name.to_string())],
-                ),
+                class_of_self,
                 "\n",
             ],
         ),
@@ -169,9 +183,13 @@ pub(in crate::core_erlang) fn value_core_reflection_arms(
             docvec![
                 "        <'respondsTo:'> when 'true' ->\n",
                 "            case Args of\n",
-                "                <[RtSelector | _]> when 'true' -> call ",
-                leaf::atom(mod_name.to_string()),
-                ":'has_method'(RtSelector)\n",
+                "                <[RtSelector | _]> when 'true' -> ",
+                form::call(
+                    "beamtalk_primitive",
+                    "reflected_responds_to",
+                    [leaf::var("Self"), module(), leaf::var("RtSelector")],
+                ),
+                "\n",
                 "                <_> when 'true' -> 'false'\n",
                 "            end\n",
             ],
@@ -181,9 +199,18 @@ pub(in crate::core_erlang) fn value_core_reflection_arms(
             docvec![
                 "        <'perform:'> when 'true' ->\n",
                 "            let <PerfSel> = call 'erlang':'hd'(Args) in\n",
-                "            call ",
-                leaf::atom(mod_name.to_string()),
-                ":'dispatch'(PerfSel, [], Self)\n",
+                "            ",
+                form::call(
+                    "beamtalk_primitive",
+                    "reflected_perform",
+                    [
+                        leaf::var("Self"),
+                        module(),
+                        leaf::var("PerfSel"),
+                        Document::Str("[]"),
+                    ],
+                ),
+                "\n",
             ],
         ),
         (
@@ -192,9 +219,18 @@ pub(in crate::core_erlang) fn value_core_reflection_arms(
                 "        <'perform:withArguments:'> when 'true' ->\n",
                 "            let <PwaSel> = call 'erlang':'hd'(Args) in\n",
                 "            let <PwaArgs> = call 'erlang':'hd'(call 'erlang':'tl'(Args)) in\n",
-                "            call ",
-                leaf::atom(mod_name.to_string()),
-                ":'dispatch'(PwaSel, PwaArgs, Self)\n",
+                "            ",
+                form::call(
+                    "beamtalk_primitive",
+                    "reflected_perform",
+                    [
+                        leaf::var("Self"),
+                        module(),
+                        leaf::var("PwaSel"),
+                        leaf::var("PwaArgs"),
+                    ],
+                ),
+                "\n",
             ],
         ),
     ]
