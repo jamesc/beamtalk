@@ -536,7 +536,11 @@ bounded_print_string(Term, Fallback) ->
             Fallback;
         Base ->
             Timeout = Base + erlang:external_size(Term) div 4096,
-            case beamtalk_value_print:run_bounded(fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout) of
+            case
+                beamtalk_value_print:run_bounded(
+                    fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout
+                )
+            of
                 {ok, Text} when is_binary(Text) -> Text;
                 _ -> Fallback
             end

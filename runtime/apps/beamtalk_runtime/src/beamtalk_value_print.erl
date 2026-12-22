@@ -217,7 +217,8 @@ runs_user_code(#beamtalk_object{}) ->
     true;
 runs_user_code(Map) when is_map(Map) ->
     case beamtalk_tagged_map:class_of(Map) of
-        undefined -> false;
+        undefined ->
+            false;
         ClassName ->
             override(ClassName) =:= user orelse override(ClassName, 'displayString') =:= user
     end orelse
