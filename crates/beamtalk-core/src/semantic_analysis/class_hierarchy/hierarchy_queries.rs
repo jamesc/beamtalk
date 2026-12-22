@@ -7,7 +7,7 @@
 //! questions about class relationships (is-actor, is-value, is-typed, etc.)
 //! and aggregate inherited state information.
 
-use crate::ast::{ClassDefinition, ClassKind, Module, SlotKind};
+use crate::ast::{ClassDefinition, ClassKind, Expression, MethodDefinition, Module, SlotKind};
 use crate::semantic_analysis::type_checker::well_known::WellKnownClass;
 use ecow::EcoString;
 use std::collections::{BTreeSet, HashSet};
@@ -728,70 +728,85 @@ impl ClassHierarchy {
         self.explicit_class_constructor_builds_in_caller(class, "new")
     }
 
-    /// BT-4475: whether `class`'s own explicit class-side `new:` may run in
-    /// the caller as an ordinary class method: the `new:` case of
+    /// The process-bound constructors `class` itself defines on the class side
+    /// that run in the caller as ordinary class methods, in the order of
+    /// [`IN_CALLER_CONSTRUCTORS`]: `new:` (BT-4475), `startLink` and
+    /// `startLink:` (ADR 0167 §4), each by
     /// [`Self::explicit_class_constructor_builds_in_caller`].
     ///
-    /// `new:` with a non-map argument has no direct constructor
-    /// (`Module:new/1` is the synthesized map initialiser), and the class
-    /// process's `{new, [Arg]}` handler only calls the class method `new:`
-    /// (`has_class_new_in_chain`). So codegen drops `new:` from this class's
-    /// published `process_bound_class_selectors`, and a `new:` send takes the
-    /// ADR 0142 in-caller path (`beamtalk_class_dispatch:in_caller_owner/2`)
-    /// with the real class reference as `self`, behind the same run-time
-    /// guard (`beamtalk_class_shadow_flags:direct_call_ok/2`) as every
-    /// in-caller class method. The published list only ever speaks for the
-    /// receiving class: a subclass inheriting this `new:` publishes its own,
-    /// complete list and keeps the class process.
+    /// Codegen drops them from this class's published
+    /// `process_bound_class_selectors`, and a send of one takes the ADR 0142
+    /// in-caller path (`beamtalk_class_dispatch:in_caller_owner/2`) with the
+    /// real class reference as `self`, behind the same run-time guard
+    /// (`beamtalk_class_shadow_flags:direct_call_ok/2`) as every in-caller
+    /// class method. A constructor that stays on the published list needs a
+    /// process that outlives the caller. The published list only ever speaks
+    /// for the receiving class: a subclass inheriting such a constructor
+    /// publishes its own, complete list.
+    ///
+    /// `new` is not here: it has no such path. Its verdict is the `new` entry
+    /// of the published `direct_constructors`.
     #[must_use]
-    pub fn explicit_class_new1_runs_in_caller(&self, class: &ClassDefinition) -> bool {
-        self.explicit_class_constructor_builds_in_caller(class, "new:")
+    pub fn in_caller_constructors_of(&self, class: &ClassDefinition) -> Vec<EcoString> {
+        if self.constructor_chain_allows_in_caller(&class.name.name) {
+            Self::in_caller_constructor_shapes(class)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The chain-independent half of [`Self::in_caller_constructors_of`]
+    /// ([`Self::explicit_class_constructor_shape`]), which
+    /// `from_class_definition` publishes as
+    /// [`ClassInfo::in_caller_constructors`].
+    pub(super) fn in_caller_constructor_shapes(class: &ClassDefinition) -> Vec<EcoString> {
+        IN_CALLER_CONSTRUCTORS
+            .iter()
+            .filter(|selector| Self::explicit_class_constructor_shape(class, selector))
+            .map(|selector| EcoString::from(*selector))
+            .collect()
     }
 
     /// The one rule behind [`Self::explicit_class_new_builds_in_caller`]
-    /// (`new`, BT-4464) and [`Self::explicit_class_new1_runs_in_caller`]
-    /// (`new:`, BT-4475): whether `class`'s own explicit class-side
-    /// `selector` needs nothing from the class process. Both selectors are
-    /// process-bound (ADR 0142 rule 3), yet the class process adds nothing
-    /// but a serialisation point whenever the body does not need it: the body
-    /// is a single statement that is
+    /// (`new`, BT-4464) and [`Self::in_caller_constructors_of`] (`new:`,
+    /// `startLink`, `startLink:`; BT-4475, ADR 0167 §4): whether `class`'s own
+    /// explicit class-side `selector` is proven to create nothing tied to the
+    /// process that runs it, so that it may run in the caller. Everything else
+    /// needs a process that outlives the caller to own what it may create. It
+    /// is an allow-list: what is not recognised answers `false`, which costs a
+    /// hop, not a lost resource.
     ///
-    /// - (`new` only) `self delegate` on a `native:` class (lowered to
-    ///   `beamtalk_erlang_proxy:native_call/5` on the backing module). Not
-    ///   for `new:`: what a backing module's constructor creates is not
-    ///   visible here, and a `native:` class may well create a resource owned
-    ///   by whichever process runs it, which must stay the class process;
+    /// The body must be a single statement that is
+    ///
     /// - a direct `(Erlang mod) fn` FFI call whose arguments are all literals
-    ///   (or, for `new:`, the method's own parameter) and which is not a row of
-    ///   the curated class-method FFI table read by the
-    ///   `class-method-process-resource` lint (`ets new:`, `erlang self`,
-    ///   `spawn_link`, `gen_udp open:`, ...): those keep the class process,
-    ///   which owns what they create. FFI outside that table is not recognised,
-    ///   exactly as for the lint, and runs in the caller like any other
-    ///   in-caller class method;
-    /// - (`new:` only) a send to `self`, with literal or parameter
-    ///   arguments, of one of the class's own class methods that already runs
-    ///   in the caller ([`Self::is_direct_call_eligible`]: not process-bound)
-    ///   and whose own body passes this test
-    ///   one level down: a plain FFI forward as above, or its own selector
-    ///   primitive (`class withAll: list => @primitive`, the target of the
-    ///   `List class new: elements => self withAll: elements` shape). The
-    ///   target's body is checked, not just its routing: a target that is
-    ///   `self delegate` or a process-sensitive FFI call would hand what it
-    ///   creates to the caller exactly as a direct one would. A forward to a
-    ///   forward is not recognised. `new` cannot forward to `self`: its
-    ///   direct path is the `new/0` delegate, whose `self` is `undefined`;
+    ///   or the method's own parameters, `mod:fn` being on the curated safe
+    ///   table (`RESOURCE_FREE_FFI`, `class_process_ffi_validators.rs`);
+    /// - `self delegate` on a `native:` class (lowered to
+    ///   `beamtalk_erlang_proxy:native_call/5`), when the backing module's
+    ///   function of that selector is on the same table. Any other delegate
+    ///   can do anything;
+    /// - (not `new`) its own selector primitive (`class withAll: list =>
+    ///   @primitive`);
+    /// - (not `new`) a send to `self`, with literal or parameter arguments, of
+    ///   one of the class's own class methods that already runs in the caller
+    ///   ([`Self::is_direct_call_eligible`]: not process-bound) and whose own
+    ///   body is one of the three shapes above: `List class new: elements =>
+    ///   self withAll: elements`. The target's body is checked, not just its
+    ///   routing, and never another class's, so the verdict cannot go stale
+    ///   when another class is reloaded. A forward to a forward is not
+    ///   recognised. `new` is excluded because its direct path is the `new/0`
+    ///   delegate, whose `self` is `undefined`.
     ///
-    /// so it reads nothing from the class process's
-    /// dictionary (`basicNew` does, which is why `self basicNew` is never
-    /// eligible). The class must also be concrete, compile as a non-actor,
-    /// have a fully known surface and no instance-side method of the same
-    /// selector. This only makes the
-    /// class eligible to *try* the in-caller path: an ADR 0084 runtime fun of
-    /// the selector turns the direct call off through the run-time guard, and
-    /// the dynamic send that answers instead runs the fun (in the caller, as
-    /// the selector is not process-bound; ADR 0153 §5). As for any in-caller class method
-    /// (ADR 0142), a resource the body creates belongs to the caller.
+    /// Value construction has no explicit constructor to classify (`Value`
+    /// seals `new` and `new:`): its synthesized `new`/`new:` are the verdict of
+    /// [`Self::direct_constructors`].
+    ///
+    /// The class must also be concrete, compile as a non-actor, have a fully
+    /// known surface and no instance-side method of the same selector. This
+    /// only makes the class eligible to *try* the in-caller path: an ADR 0084
+    /// runtime fun of the selector turns the direct call off through the
+    /// run-time guard, and the dynamic send that answers instead runs the fun
+    /// (in the caller, as the selector is not process-bound; ADR 0153 §5).
     #[must_use]
     pub fn explicit_class_constructor_builds_in_caller(
         &self,
@@ -810,7 +825,7 @@ impl ClassHierarchy {
     /// sibling-file ancestor injected later is seen (BT-4640); both codegen
     /// (through that method) and cross-file callers
     /// ([`Self::runs_class_method_in_caller`], from the published
-    /// [`ClassInfo::in_caller_new1`] shape) call it. `supervisor_kind` and
+    /// [`ClassInfo::in_caller_constructors`] shapes) call it. `supervisor_kind` and
     /// `is_abstract` are AST facts already folded into the shape.
     pub(super) fn constructor_chain_allows_in_caller(&self, class_name: &str) -> bool {
         let Some(info) = self.get_class(class_name) else {
@@ -844,23 +859,21 @@ impl ClassHierarchy {
     /// The chain-independent half of
     /// [`Self::explicit_class_constructor_builds_in_caller`]: everything
     /// decided by `class`'s own AST (BT-4640). It is what `from_class_definition`
-    /// publishes as [`ClassInfo::in_caller_new1`] for `new:`, so it survives
+    /// publishes as [`ClassInfo::in_caller_constructors`], so it survives
     /// Pass 1 extraction and cross-file callers combine it with their own view
     /// of the chain ([`Self::constructor_chain_allows_in_caller`]).
     #[must_use]
     pub fn explicit_class_constructor_shape(class: &ClassDefinition, selector: &str) -> bool {
-        use crate::ast::Expression;
         fn primary<'m>(
-            methods: &'m [crate::ast::MethodDefinition],
+            methods: &'m [MethodDefinition],
             selector: &str,
-        ) -> Option<&'m crate::ast::MethodDefinition> {
+        ) -> Option<&'m MethodDefinition> {
             methods.iter().find(|m| m.selector.name() == selector)
         }
-        let keyword = match selector {
-            "new" => false,
-            "new:" => true,
-            _ => return false,
-        };
+        let is_new = selector == "new";
+        if !is_new && !IN_CALLER_CONSTRUCTORS.contains(&selector) {
+            return false;
+        }
         if class.is_abstract || class.supervisor_kind.is_some() {
             return false;
         }
@@ -870,19 +883,21 @@ impl ClassHierarchy {
         let Some(method) = primary(&class.class_methods, selector) else {
             return false;
         };
-        if !keyword && class.backing_module.is_some() && method.is_self_delegate() {
+        if resource_free_ffi_body(class, method) {
             return true;
         }
+        // `new/0` calls the method with an `undefined` self (see
+        // `explicit_class_constructor_builds_in_caller`).
+        if is_new {
+            return false;
+        }
+        if is_selector_primitive_body(method) {
+            return true;
+        }
+        // `self <sel> <args>`, one level down and never further.
         let [stmt] = method.body.as_slice() else {
             return false;
         };
-        if plain_ffi_forward(method, &stmt.expression, keyword) {
-            return true;
-        }
-        // `new:` only: `self <sel> <args>`, `<sel>` one of the class's own
-        // in-caller class methods whose own body passes the same test one
-        // level down (a plain FFI forward, or its selector primitive). Never
-        // further: a forward to a forward is not recognised.
         let Expression::MessageSend {
             receiver,
             selector: sent,
@@ -893,20 +908,11 @@ impl ClassHierarchy {
             return false;
         };
         let sent = sent.name();
-        keyword
-            && receiver.is_self()
-            && arguments
-                .iter()
-                .all(|arg| plain_argument(method, arg, keyword))
+        receiver.is_self()
+            && arguments.iter().all(|arg| plain_argument(method, arg))
             && !ClassInfo::is_process_bound_class_selector(&sent)
             && primary(&class.class_methods, &sent).is_some_and(|target| {
-                matches!(target.body.as_slice(), [only] if
-                plain_ffi_forward(target, &only.expression, true)
-                || matches!(&only.expression, Expression::Primitive {
-                    is_inferred: true,
-                    is_intrinsic: false,
-                    ..
-                }))
+                resource_free_ffi_body(class, target) || is_selector_primitive_body(target)
             })
     }
 
@@ -1456,44 +1462,58 @@ pub(super) enum KeywordDecision {
     Ambiguous,
 }
 
-/// An argument of a constructor forward that reads nothing: a literal, or
-/// (when `params_ok`, for `new:`) one of `method`'s own parameters
+/// The process-bound constructors that a class may publish as running in the
+/// caller ([`ClassHierarchy::in_caller_constructors_of`]).
+const IN_CALLER_CONSTRUCTORS: &[&str] = &["new:", "startLink", "startLink:"];
+
+/// An argument of a constructor's call that reads nothing: a literal, or one of
+/// `method`'s own parameters
 /// (`ClassHierarchy::explicit_class_constructor_builds_in_caller`).
-fn plain_argument(
-    method: &crate::ast::MethodDefinition,
-    arg: &crate::ast::Expression,
-    params_ok: bool,
-) -> bool {
+fn plain_argument(method: &MethodDefinition, arg: &Expression) -> bool {
     match arg {
-        crate::ast::Expression::Literal(..) => true,
-        crate::ast::Expression::Identifier(id) => {
-            params_ok && method.parameters.iter().any(|p| p.name.name == id.name)
-        }
+        Expression::Literal(..) => true,
+        Expression::Identifier(id) => method.parameters.iter().any(|p| p.name.name == id.name),
         _ => false,
     }
 }
 
-/// Whether `expr`, the whole body of `method`, is a direct `(Erlang mod) fn`
-/// call with plain arguments ([`plain_argument`]) that is not a row of the
-/// curated process-sensitive class-method FFI table
-/// (`ClassHierarchy::explicit_class_constructor_builds_in_caller`).
-fn plain_ffi_forward(
-    method: &crate::ast::MethodDefinition,
-    expr: &crate::ast::Expression,
-    params_ok: bool,
-) -> bool {
-    let crate::ast::Expression::MessageSend {
+/// Whether `method`'s whole body is one call of an Erlang function on the
+/// resource-free table (`validators::ffi_call_is_resource_free`): a direct
+/// `(Erlang mod) fn` with plain arguments ([`plain_argument`]), or
+/// `self delegate` to the backing module of `class`.
+fn resource_free_ffi_body(class: &ClassDefinition, method: &MethodDefinition) -> bool {
+    use crate::semantic_analysis::validators::ffi_call_is_resource_free;
+    if method.is_self_delegate() {
+        return class
+            .backing_module
+            .as_ref()
+            .is_some_and(|module| ffi_call_is_resource_free(&module.name, &method.selector));
+    }
+    let [stmt] = method.body.as_slice() else {
+        return false;
+    };
+    let Expression::MessageSend {
         receiver,
         selector,
         arguments,
         ..
-    } = expr
+    } = &stmt.expression
     else {
         return false;
     };
-    crate::ffi_receiver::erlang_module_of_receiver(receiver).is_some_and(|module| {
-        !crate::semantic_analysis::validators::ffi_call_is_process_sensitive(module, selector)
-    }) && arguments
-        .iter()
-        .all(|arg| plain_argument(method, arg, params_ok))
+    crate::ffi_receiver::erlang_module_of_receiver(receiver)
+        .is_some_and(|module| ffi_call_is_resource_free(module, selector))
+        && arguments.iter().all(|arg| plain_argument(method, arg))
+}
+
+/// Whether `method`'s whole body is its own selector primitive (`=> @primitive`).
+fn is_selector_primitive_body(method: &MethodDefinition) -> bool {
+    matches!(method.body.as_slice(), [only] if matches!(
+        &only.expression,
+        Expression::Primitive {
+            is_inferred: true,
+            is_intrinsic: false,
+            ..
+        }
+    ))
 }

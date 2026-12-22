@@ -282,7 +282,7 @@ impl ClassHierarchy {
                     handle_scope: None,
                     surface_incomplete: false,
                     // Synthetic: no `.bt` `new:` to inspect.
-                    in_caller_new1: false,
+                    in_caller_constructors: Vec::new(),
                     // Synthetic entry: no compiled module exists.
                     is_module_less: true,
                     state: vec![],
@@ -470,9 +470,9 @@ impl ClassHierarchy {
     /// ([`ClassInfo::is_process_bound_class_selector`]). A class method named
     /// `fieldAt:`, `hasField:` etc. is no exception: since BT-5155 the class
     /// process no longer intercepts those selectors.
-    /// A class's own explicit `new:` of the in-caller shape
-    /// ([`ClassInfo::in_caller_new1`]) runs in the caller too, when its chain
-    /// allows it.
+    /// A class's own explicit constructor of the in-caller shape
+    /// ([`ClassInfo::in_caller_constructors`]) runs in the caller too, when its
+    /// chain allows it.
     ///
     /// `sealed` and `class sealed` play no part. The method may be inherited:
     /// a dynamic send runs an inherited stateless method in the caller too
@@ -489,15 +489,17 @@ impl ClassHierarchy {
     /// (ADR 0153 §5).
     #[must_use]
     pub fn runs_class_method_in_caller(&self, class_name: &str, selector: &str) -> bool {
-        if selector == "new:"
-            && self.get_class(class_name).is_some_and(|c| c.in_caller_new1)
-            && self.constructor_chain_allows_in_caller(class_name)
+        if self.get_class(class_name).is_some_and(|c| {
+            c.in_caller_constructors
+                .iter()
+                .any(|own| own.as_str() == selector)
+        }) && self.constructor_chain_allows_in_caller(class_name)
         {
-            // BT-4501: the class's own explicit `new:` is published out of
+            // BT-4501: such a constructor is published out of
             // `process_bound_class_selectors` (codegen), so it runs in the
-            // caller like any in-caller class method. `in_caller_new1` is the
-            // chain-independent body shape (BT-4640); the chain half is
-            // answered here against this hierarchy.
+            // caller like any in-caller class method. The published shapes are
+            // chain-independent (BT-4640); the chain half is answered here
+            // against this hierarchy.
             return true;
         }
         !ClassInfo::is_process_bound_class_selector(selector)
@@ -646,7 +648,7 @@ impl ClassHierarchy {
                         // ClosedComplete.
                         surface_incomplete: true,
                         // Stub: its `new:` (if any) is unknown; the class process is the safe default.
-                        in_caller_new1: false,
+                        in_caller_constructors: Vec::new(),
                         // Stub: no compiled module is known.
                         is_module_less: true,
                         state: Vec::new(),

@@ -62,7 +62,9 @@ pub(crate) const CACHE_FILENAME: &str = ".beamtalk-pass1-cache.json";
 /// (BT-4640).
 /// v9: entries no longer carry per-file extension definitions (ADR 0152).
 /// v10: `MethodInfo` dropped its single-variant `kind` field (BT-5220).
-const CACHE_VERSION: u32 = 10;
+/// v11: `ClassInfo` replaced `in_caller_new1` with `in_caller_constructors`
+/// (ADR 0167 §4).
+const CACHE_VERSION: u32 = 11;
 
 /// On-disk representation of the Pass 1 metadata cache.
 ///

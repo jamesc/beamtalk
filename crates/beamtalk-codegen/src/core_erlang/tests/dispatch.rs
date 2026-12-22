@@ -4862,7 +4862,7 @@ fn test_explicit_ffi_class_new_bakes_direct_new() {
     // `ClassSelf`): pin that shape for both accepted bodies, so a change to
     // `generate_delegating_new` cannot leave the verdict stale silently.
     let native = codegen_source(
-        "Value subclass: Q native: my_queue\n\n  class sealed new -> Q => self delegate\n",
+        "Value subclass: Q native: beamtalk_queue\n\n  class sealed new -> Q => self delegate\n",
     );
     for (what, module) in [("FFI forward", &code), ("native `self delegate`", &native)] {
         assert_has(
@@ -4909,6 +4909,40 @@ fn test_explicit_forwarding_class_new1_is_not_process_bound() {
         "`self basicNew` keeps `new:` process-bound",
         &basic,
         &[full],
+    );
+}
+
+/// ADR 0167 §4: a class-side constructor leaves the class's published
+/// `process_bound_class_selectors` only when every call it makes is on the
+/// safe table, and `startLink` / `startLink:` follow the same rule as `new:`.
+#[test]
+fn test_unproven_constructors_stay_process_bound() {
+    let published = |source: &str| {
+        let code = codegen_source(source);
+        let list = code
+            .lines()
+            .find_map(|l| l.split("'process_bound_class_selectors' => [").nth(1))
+            .and_then(|rest| rest.split(']').next())
+            .expect("process_bound_class_selectors in meta")
+            .to_string();
+        ["new:", "startLink", "startLink:"]
+            .into_iter()
+            .filter(|s| list.split(", ").any(|entry| entry == format!("'{s}'")))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        published(
+            "Object subclass: Tag\n\n  class new: x => (Erlang lists) reverse: x\n\n  class startLink => (Erlang erlang) make_ref\n\n  class startLink: x => (Erlang lists) reverse: x\n",
+        ),
+        Vec::<&str>::new(),
+        "proven constructors run in the caller"
+    );
+    assert_eq!(
+        published(
+            "Object subclass: Tag\n\n  class new: x => (Erlang my_native) open: x\n\n  class startLink => (Erlang my_native) start_link\n\n  class startLink: x => (Erlang my_native) start_link: x\n",
+        ),
+        ["new:", "startLink", "startLink:"],
+        "a call nobody has looked at keeps the class process"
     );
 }
 
@@ -4964,7 +4998,10 @@ fn test_runs_class_method_in_caller_new1_agrees_with_published_list_over_stdlib(
     }
     assert!(checked > 50, "expected to check the stdlib, got {checked}");
     in_caller.sort();
-    assert_eq!(in_caller, ["Array", "List", "Set", "Tuple"]);
+    assert_eq!(
+        in_caller,
+        ["Array", "AtomicCounter", "List", "Set", "Tuple"]
+    );
 }
 
 /// BT-4640: with the superclass in a sibling file, a caller file that only has
