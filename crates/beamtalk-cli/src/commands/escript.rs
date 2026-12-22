@@ -257,10 +257,8 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
         let mut files = Vec::new();
         let mut seen = HashSet::new();
         for (dir, kind) in priv_dirs(app) {
-            match resolve_priv_dir(&dir, kind)? {
-                (_, Some(package)) => collect_files(&dir, &package, &mut files, &mut seen)?,
-                (_, None) => files.push(dir),
-            }
+            let (_, package) = resolve_priv_dir(&dir, kind)?;
+            collect_files(&dir, &package, &mut files, &mut seen)?;
         }
         files.sort();
         let (native, rest): (Vec<_>, Vec<_>) =
@@ -320,9 +318,10 @@ fn list_files(out: &mut String, app: &str, files: &[Utf8PathBuf]) {
 
 /// Add every file under `dir` to `files`, following links to directories of
 /// the same `package` (a canonical path), as a release does when it copies
-/// `priv/`. A link that leaves the package is listed itself, not followed: it
-/// can lead to any part of the disk. `seen` holds the canonical directories
-/// already walked, so a link back to one ends there.
+/// `priv/`. A link to a directory outside the package is an error, as there: it
+/// can lead to any part of the disk, and may hide a native library. `seen`
+/// holds the canonical directories already walked, so a link back to one ends
+/// there.
 fn collect_files(
     dir: &Utf8Path,
     package: &Path,
@@ -334,8 +333,12 @@ fn collect_files(
         .into_diagnostic()
         .wrap_err_with(context)?;
     if !canonical.starts_with(package) {
-        files.push(dir.to_path_buf());
-        return Ok(());
+        miette::bail!(
+            "'{dir}' is a symlink to '{}', outside its package '{}'. \
+             Copy the files into priv/ instead.",
+            canonical.display(),
+            package.display()
+        );
     }
     if !seen.insert(canonical) {
         return Ok(());
@@ -942,30 +945,29 @@ mod tests {
         assert!(err.contains("priv/lib/nif.so"), "got: {err}");
     }
 
-    /// A link that leaves the package is named, and nothing behind it is read:
-    /// one inside `priv/`, and a dependency's `priv` itself.
+    /// A directory link that leaves the package is an error whatever it leads
+    /// to, and nothing behind it is read: one inside `priv/`, and a
+    /// dependency's `priv` itself.
     #[cfg(unix)]
     #[test]
-    fn test_priv_link_out_of_the_package_is_listed_not_followed() {
+    fn test_priv_directory_link_out_of_the_package_is_an_error() {
         use std::os::unix::fs::symlink;
 
         let dir = ScratchDir::new("priv-outside");
-        let strict = beamtalk_core::CompilerOptions {
-            warnings_as_errors: true,
-            ..Default::default()
-        };
         std::fs::create_dir_all(dir.path.join("outside")).expect("mkdir outside");
-        std::fs::write(dir.path.join("outside/secret.txt"), b"").expect("write secret.txt");
+        std::fs::write(dir.path.join("outside/nif.so"), b"").expect("write nif.so");
         let inner = app_with(&dir.path, "inner", &[]);
         std::fs::create_dir_all(dir.path.join("inner/priv")).expect("mkdir priv");
         symlink("../../outside", dir.path.join("inner/priv/data")).expect("link data");
         let whole = app_with(&dir.path, "whole", &[]);
         symlink("../outside", dir.path.join("whole/priv")).expect("link priv");
 
-        for (app, link) in [(inner, "inner/priv/data\n"), (whole, "whole/priv\n")] {
-            let err = check_priv_dirs(&[app], &strict).unwrap_err().to_string();
+        let options = beamtalk_core::CompilerOptions::default();
+        for (app, link) in [(inner, "inner/priv/data'"), (whole, "whole/priv'")] {
+            let err = check_priv_dirs(&[app], &options).unwrap_err().to_string();
             assert!(err.contains(link), "got: {err}");
-            assert!(!err.contains("secret.txt"), "got: {err}");
+            assert!(err.contains("is a symlink to"), "got: {err}");
+            assert!(!err.contains("nif.so"), "got: {err}");
         }
     }
 
