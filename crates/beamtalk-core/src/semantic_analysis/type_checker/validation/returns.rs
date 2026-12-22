@@ -58,6 +58,32 @@ impl ReturnSite {
 }
 
 impl TypeChecker {
+    /// What `-> Self(T1, …)` means inside the method that declares it: the
+    /// declaring class re-parameterised (`Collection(R)`), `R` a rigid
+    /// method-local variable.
+    pub(in crate::semantic_analysis::type_checker) fn self_applied_in_declaring_method(
+        &mut self,
+        arguments: &[TypeAnnotation],
+        span: Span,
+        class_name: &EcoString,
+        hierarchy: &ClassHierarchy,
+    ) -> InferredType {
+        let declaring = TypeAnnotation::generic(
+            crate::ast::Identifier::new(class_name.clone(), span),
+            arguments.to_vec(),
+            span,
+        );
+        let (ty, deps) = type_resolver::resolve_type_annotation_with_alias_deps_in(
+            &declaring,
+            &type_resolver::SubstitutionMap::new(),
+            None,
+            self.alias_registry.as_deref(),
+            Some(hierarchy),
+        );
+        self.referenced_aliases.extend(deps);
+        ty
+    }
+
     /// Check that a method body's inferred return type matches its declared return type.
     #[allow(clippy::too_many_lines)] // includes the type_args comparison arm
     pub(in super::super) fn check_return_type(
@@ -118,25 +144,10 @@ impl TypeChecker {
                 self.check_self_class_return(method, body_type, class_name, hierarchy, site);
                 return;
             }
-            // Inside the declaring method, `Self(T1, …)` is the declaring
-            // class re-parameterised (`Collection(R)`), `R` a rigid
-            // method-local variable: every receiver's resolution is
-            // assignable to it.
+            // Every receiver's resolution of `Self(T1, …)` is assignable to
+            // the declaring method's own.
             TypeAnnotation::SelfApplied { arguments, span } => {
-                let declaring = TypeAnnotation::generic(
-                    crate::ast::Identifier::new(class_name.clone(), *span),
-                    arguments.clone(),
-                    *span,
-                );
-                let (expected, deps) = type_resolver::resolve_type_annotation_with_alias_deps_in(
-                    &declaring,
-                    &type_resolver::SubstitutionMap::new(),
-                    None,
-                    self.alias_registry.as_deref(),
-                    Some(hierarchy),
-                );
-                self.referenced_aliases.extend(deps);
-                expected
+                self.self_applied_in_declaring_method(arguments, *span, class_name, hierarchy)
             }
             _ => {
                 // ADR 0108 hot-reload re-check trigger: a declared
@@ -418,13 +429,6 @@ impl TypeChecker {
         ty.clone()
     }
 
-    /// BT-4440: warn when a method whose body is a class object (`C class` /
-    /// `P class`) declares a return type that class object does not fit,
-    /// judged by `metatype_assignable` with the
-    /// `assignable` tower (the same rule as an argument,
-    /// which keeps return checking's unknown-class escape). A declared
-    /// `P class` the class misses gets the ADR 0144 conformance wording with
-    /// the missing selectors. A `Dynamic` declared return accepts anything.
     /// `-> Self class` promises the receiver's own class object: a body
     /// answering another class's (`species -> Self class => List` on a
     /// class that is not a `List`) is an error, since a subclass's receiver
@@ -466,6 +470,13 @@ impl TypeChecker {
         );
     }
 
+    /// BT-4440: warn when a method whose body is a class object (`C class` /
+    /// `P class`) declares a return type that class object does not fit,
+    /// judged by `metatype_assignable` with the
+    /// `assignable` tower (the same rule as an argument,
+    /// which keeps return checking's unknown-class escape). A declared
+    /// `P class` the class misses gets the ADR 0144 conformance wording with
+    /// the missing selectors. A `Dynamic` declared return accepts anything.
     fn check_class_object_return(
         &mut self,
         method: &crate::ast::MethodDefinition,

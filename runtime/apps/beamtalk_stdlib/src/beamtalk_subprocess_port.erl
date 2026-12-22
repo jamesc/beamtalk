@@ -33,11 +33,16 @@ other while keeping both DRY.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
+%% How long a clean-environment spawn waits for the exec binary to accept it.
+-define(SPAWN_ACCEPT_TIMEOUT_MS, 5000).
+
 -export([
     flush_and_collect/2,
     bt_array_to_list/4,
     normalize_args/4,
     normalize_env/4,
+    confirm_spawn/4,
+    confirm_spawn/5,
     enter_call/1,
     handle_write_line/4,
     handle_stdin_event/3,
@@ -148,6 +153,54 @@ normalize_env(Class, Env, Selector, Hint) when is_map(Env) ->
 %%% ============================================================================
 %%% Shared gen_server steps
 %%% ============================================================================
+
+-doc """
+After `beamtalk_exec_port:spawn_child/5`, make sure the exec binary understood
+a clean-environment spawn (BT-6730). A plain spawn needs no answer.
+
+A `spawn_clean` is acknowledged with `spawn_accepted` before anything else; a
+binary too old to know the command refuses it instead, and starts nothing.
+Either way no other event is consumed. Call it from the process that owns
+`Port`.
+""".
+-spec confirm_spawn(atom(), port(), non_neg_integer(), map()) ->
+    ok | {error, #beamtalk_error{}}.
+confirm_spawn(Class, Port, ChildId, Options) ->
+    confirm_spawn(Class, Port, ChildId, Options, ?SPAWN_ACCEPT_TIMEOUT_MS).
+
+-doc "`confirm_spawn/4` with the time to wait for the answer.".
+-spec confirm_spawn(atom(), port(), non_neg_integer(), map(), timeout()) ->
+    ok | {error, #beamtalk_error{}}.
+confirm_spawn(Class, Port, ChildId, #{clean_env := _}, Timeout) ->
+    receive
+        {Port, {data, Packet}} ->
+            case erlang:binary_to_term(Packet, [safe]) of
+                {spawn_accepted, ChildId} ->
+                    ok;
+                {error, ChildId, spawn_clean, _Reason} ->
+                    spawn_refused(
+                        Class,
+                        <<"beamtalk-exec is out of date: it cannot start a clean environment">>
+                    );
+                _Other ->
+                    spawn_refused(Class, <<"beamtalk-exec gave an unexpected answer">>)
+            end;
+        {Port, {exit_status, _Status}} ->
+            spawn_refused(Class, <<"beamtalk-exec exited before starting the process">>)
+    after Timeout ->
+        spawn_refused(Class, <<"beamtalk-exec did not answer">>)
+    end;
+confirm_spawn(_Class, _Port, _ChildId, _Options, _Timeout) ->
+    ok.
+
+spawn_refused(Class, Message) ->
+    Selector =
+        case Class of
+            'Subprocess' -> 'open:args:cleanEnv:dir:';
+            'ReactiveSubprocess' -> 'open:args:cleanEnv:dir:notify:'
+        end,
+    Err0 = beamtalk_error:new(runtime_error, Class, Selector),
+    {error, beamtalk_error:with_message(Err0, Message)}.
 
 -doc """
 The `handle_call` prelude both subprocess servers share: every call starts
