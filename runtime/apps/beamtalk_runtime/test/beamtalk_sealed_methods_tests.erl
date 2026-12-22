@@ -85,11 +85,8 @@ assert_refused(Selector, Owner, State) ->
     }} =
         beamtalk_class_builder:register(State),
     ?assertMatch(#{class := ?SUB, selector := Selector, sealed_in := Owner}, Details),
-    %% The `hash` hint says why, not which class seals it.
-    Selector =:= hash orelse
-        ?assertNotEqual(nomatch, binary:match(Hint, atom_to_binary(Owner))),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)),
-    Hint.
+    ?assertNotEqual(nomatch, binary:match(Hint, atom_to_binary(Owner))),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
 
 builder_refuses_an_instance_override() ->
     with_chain(fun() ->
@@ -105,14 +102,26 @@ builder_refuses_a_class_side_override() ->
 builder_refuses_new_on_a_value() ->
     assert_refused(new, 'Value', builder('Value', #{}, #{new => fun(_ClassSelf) -> 2 end})).
 
-%% `Object>>hash` is sealed; `class hash` overrides nothing and is refused too.
+%% No class may define `hash`, whether or not an ancestor seals one: a
+%% `ProtoObject` chain never reaches `Object`, and an ancestor may not be loaded.
 builder_refuses_hash() ->
     Method = fun(_Self) -> 1 end,
     with_chain(fun() ->
-        Hint = assert_refused(hash, 'Object', builder(?MID, #{hash => Method}, #{})),
-        Hint = assert_refused(hash, 'Object', builder(?MID, #{}, #{hash => Method})),
-        ?assertNotEqual(nomatch, binary:match(Hint, <<"cacheKey">>))
+        [
+            assert_hash_refused(builder(Super, Methods, ClassMethods))
+         || Super <- [?MID, 'ProtoObject', 'BT6774NotLoaded'],
+            {Methods, ClassMethods} <- [{#{hash => Method}, #{}}, {#{}, #{hash => Method}}]
+        ]
     end).
+
+assert_hash_refused(State) ->
+    {error, #beamtalk_error{
+        kind = instantiation_error, hint = {beamtalk_string, Hint}, details = Details
+    }} =
+        beamtalk_class_builder:register(State),
+    ?assertEqual(#{class => ?SUB, selector => hash}, Details),
+    ?assertNotEqual(nomatch, binary:match(Hint, <<"cacheKey">>)),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
 
 builder_accepts_what_is_not_sealed() ->
     with_chain(fun() ->
