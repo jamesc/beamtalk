@@ -520,11 +520,11 @@ start_native_trapped(Backing, Config, Registration, Link) ->
     Result =
         try Backing:start_link(Config) of
             {ok, Pid} when is_pid(Pid) -> register_native_started(Registration, Pid);
-            {error, Reason} -> {error, Reason};
+            {error, Reason} -> {error, start_failure(Backing, Reason)};
             ignore -> {error, ignore};
-            Other -> {error, {bad_start_link_return, Other}}
+            Other -> {error, {bad_start_link_return, start_failure(Backing, Other)}}
         catch
-            _:CrashReason -> {error, CrashReason}
+            _:CrashReason -> {error, start_failure(Backing, CrashReason)}
         end,
     case Result of
         {ok, Started} ->
@@ -535,6 +535,11 @@ start_native_trapped(Backing, Config, Registration, Link) ->
     end,
     erlang:process_flag(trap_exit, OldTrap),
     Result.
+
+%% BT-6768: the reason is printed and logged, and can hold `Config`.
+-spec start_failure(module(), term()) -> term().
+start_failure(Backing, Reason) ->
+    beamtalk_actor_redaction:redact_start_failure(Backing, Reason).
 
 -doc """
 BT-4970: announce a started `native:` actor as `ActorSpawned`, and arrange for

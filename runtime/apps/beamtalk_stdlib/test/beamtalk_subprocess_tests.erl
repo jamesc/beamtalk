@@ -22,6 +22,10 @@ Tests cover:
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+
+%% The supervisor callback of `supervisor_reports_hide_the_environment_test_/0`.
+-export([init/1]).
+
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
@@ -805,3 +809,43 @@ unknown_call_log_hides_the_arguments_test() ->
 assert_not_planted(Term) ->
     Text = lists:flatten(io_lib:format("~p", [Term])),
     ?assertEqual(nomatch, string:find(Text, ?PLANTED)).
+
+%%% ============================================================================
+%%% BT-6768: a supervisor's reports do not hold the environment's values
+%%% ============================================================================
+
+init(empty_supervisor) -> {ok, {#{strategy => one_for_one, intensity => 3}, []}}.
+
+supervisor_reports_hide_the_environment_test_() ->
+    [
+        {atom_to_list(Key), fun() -> supervisor_reports_hide_the_environment(Key) end}
+     || Key <- [env, cleanEnv]
+    ].
+
+%% Start, crash and restart of a supervised `Subprocess`.
+supervisor_reports_hide_the_environment(Key) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {module, _} = code:ensure_loaded('bt@stdlib@subprocess'),
+    {Exe, Args} = sleep_cmd(),
+    Config = #{executable => Exe, args => Args, Key => #{<<"TOKEN">> => <<"zqxv-planted-env">>}},
+    {ok, Sup} = supervisor:start_link(?MODULE, empty_supervisor),
+    Spec = #{
+        id => child,
+        start => {beamtalk_supervisor, start_actor_child, ['bt@stdlib@subprocess', Config]}
+    },
+    Events = beamtalk_test_log:with_capture(debug, fun() ->
+        {ok, Child} = supervisor:start_child(Sup, Spec),
+        exit(Child, deliberate_crash),
+        beamtalk_test_wait:until(fun() ->
+            [{child, New, _, _}] = supervisor:which_children(Sup),
+            is_pid(New) andalso New =/= Child
+        end),
+        beamtalk_test_log:collect(50)
+    end),
+    ok = beamtalk_test_proc:stop(Sup),
+    Labels = [L || #{msg := {report, #{label := {supervisor, L}}}} <- Events],
+    ?assertEqual([], [progress, child_terminated] -- Labels),
+    Text = fun(Term) -> lists:flatten(io_lib:format("~p", [Term])) end,
+    Leaks = [M || #{msg := M} <- Events, string:find(Text(M), "zqxv-planted-env") =/= nomatch],
+    ?assertEqual([], [L || {report, #{label := L}} <- Leaks]),
+    ?assertEqual([], Leaks).

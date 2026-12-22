@@ -44,13 +44,22 @@ sends still queued in its `messages` (the mailbox); and, in its
 and secret slots in any actor state still held there (defense in depth:
 every crash path uninstalls the state cell before re-raising).
 
-`sys:get_state/1`, `sys:replace_state/2`, `sys:log(Pid, get)`,
-`sys:log(Pid, print)` and `sys:trace/2` do not go through `format_status/1`
-(OTP gives them no hook), so they show raw values. Neither do the raw
-process dictionary and `Debug` terms `sys:get_status/1` returns next to the
-formatted status: with `sys:log` on, the debug term holds the raw log. Only
-the formatted part (the "State" and "Logged events" data) is redacted. These
-are debugging tools with full access to the process.
+A supervisor's reports name a child's start arguments (BT-6768). The same
+filter redacts the values of the child class's secret slots there; see
+"Start arguments" below.
+
+Beamtalk's own views of a live actor (the Inspector, the REPL / MCP /
+workspace `inspect` op) redact the secret slots with redact_actor_state/1
+(BT-6762).
+
+The declarations protect logs and views; they are not an access control.
+Anyone with Erlang access to the node can read the actor's memory:
+`sys:get_state/1`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:trace/2`,
+`sys:log_to_file/2` and `erlang:process_info/2` show raw values (OTP gives
+them no hook), and so do the process dictionary and `Debug` terms that
+`sys:get_status/1` returns next to the formatted status: with `sys:log` on,
+the debug term holds the raw log. Only the formatted part (the "State" and
+"Logged events" data) is redacted.
 
 ## Message shapes
 
@@ -67,14 +76,54 @@ put on the wire:
 
 A `perform:` send naming a secret selector, at any depth of nested
 `perform:` forms, is treated as a send of that selector.
+
+## Plain messages (BT-6762)
+
+A plain message (one that reaches a `Server`'s `handleInfo:`) has no selector
+of its own. An actor marks all of them secret by listing `#handleInfo:` in
+`class secretSelectors`. Each one then shows as redact_plain/1 makes it: a
+message that is a bare atom is kept, a tuple keeps its first element if that
+is an atom (`{loaded, <<"[redacted]">>}`), a tagged Value keeps its class name
+in the same form, and anything else is `<<"[redacted]">>`.
+
+A crash report's last message has no envelope that tells a plain message from
+a call's request (`{loaded, [Secret]}` has the shape of `{Selector, Args}`),
+so with `#handleInfo:` listed anything without a known envelope is redacted
+as a plain message.
+
+## Start arguments (BT-6768)
+
+A child's start arguments (`supervisionSpec withArgs:`, `startChild:`) are a
+map keyed by slot name, so they hold the values of secret slots. OTP writes
+them out in a supervisor's `progress`, `child_terminated`, `start_error`,
+`shutdown` and `shutdown_error` reports, as the child's `mfargs`, and in the
+report of a supervisor that itself crashes, as its state.
+
+The class is found from the start MFA: every shape `beamtalk_supervisor`
+builds has the child's module as an argument, a capped pool's inside its
+parameter map. In such a report the value under a secret slot's name is
+redacted in every map, so in the reason too: a stack frame of a failed start
+can hold the arguments. A `native:` actor's module has no secret metadata of
+its own; its backing module's `'__beamtalk_secrets'/0` is used, where the
+slots are the secret keys of the start arguments.
+
+Arguments a supervisor passes on that are not keyed by slot name, and the
+arguments of a child that is itself a supervisor, are not covered: a
+supervisor class declares no secret state. Nor is a `startChild:` request still
+queued in the mailbox of a dynamic supervisor that crashes: its `proc_lib`
+report names no child class.
 """.
 
 -include("beamtalk.hrl").
 
--export([format_status/2, merge_secrets/3, redacted/0, secret_slots/1]).
+-export([format_status/2, merge_secrets/3, redact_actor_state/1, redacted/0, secret_slots/1]).
+-export([redact_start_failure/2, redact_supervisor_state/1]).
 -export([install_crash_report_filter/0, crash_report_filter/2]).
 
 -define(REDACTED, <<"[redacted]">>).
+
+%% BT-6762: listed in `class secretSelectors`, marks every plain message secret.
+-define(PLAIN_MESSAGE_SELECTOR, 'handleInfo:').
 
 %% BT-4666: the logger primary filter that redacts `proc_lib` crash reports.
 -define(CRASH_FILTER_ID, beamtalk_actor_secrets).
@@ -109,6 +158,23 @@ secret_slots(Module) ->
                 Other -> erlang:error({malformed_secret_metadata, Module, Other})
             end
     end.
+
+-doc """
+An actor's state map with its secret slots redacted, for Beamtalk's own views
+of a live actor (BT-6762). The class is the one the state map names; a state
+without one (a `native:` or foreign process) and a class with no secrets pass
+unchanged. Never raises: if the metadata cannot be read, every slot is
+redacted.
+""".
+-spec redact_actor_state(term()) -> term().
+redact_actor_state(#{?BT_CLASS_MOD_KEY := Module} = State) when is_atom(Module) ->
+    try
+        redact_state(State, secret_slots(Module))
+    catch
+        _:_ -> redact_state(State, beamtalk_tagged_map:user_field_keys(State))
+    end;
+redact_actor_state(State) ->
+    State.
 
 -doc """
 `'__beamtalk_secrets'/0` helper: append a class's own secret slots and
@@ -183,23 +249,29 @@ install_crash_report_filter() ->
     end.
 
 -doc """
-Logger primary filter for the `proc_lib` crash report (`label =>
-{proc_lib, crash}`) that OTP writes when a process crashes. That report does
-not go through `format_status/1`: it lists the process's mailbox
-(`messages`) and process dictionary (`dictionary`) raw.
+Logger primary filter for the reports OTP writes about an actor that do not
+go through its `format_status/1`.
+
+The `proc_lib` crash report (`label => {proc_lib, crash}`) lists the process's
+mailbox (`messages`) and process dictionary (`dictionary`) raw.
 
 For an actor whose class declares secrets, a queued send of a secret
 selector keeps its selector but its arguments become `<<"[redacted]">>`, as
 in format_status/2; so do secret-selector entries in the pending
 `continueWith:` queue in the dictionary, and secret slots in the actor-state
-cell if one is still installed. The actor is found by
-the report's `initial_call`, `{Module, init, _}`, and its compiled
+cell if one is still installed, or in a map in `error_info`. The actor is
+found by the report's `initial_call`, `{Module, init, _}`, and its compiled
 `'__beamtalk_secrets'/0`; no user code runs. Any other event, a non-actor
 process, or an actor with no secrets passes unchanged.
 
+A supervisor's reports (`label => {supervisor, _}`, and the `gen_server`
+report of a supervisor that crashes) have the children's start arguments
+redacted; see "Start arguments" in the module doc.
+
 The filter never raises: logger removes a primary filter that crashes. If
 redacting an actor's report fails, its `messages` and `dictionary` are
-replaced (fail closed).
+replaced (fail closed), and in a supervisor's report the arguments and the
+reason.
 """.
 -spec crash_report_filter(logger:log_event(), term()) -> logger:filter_return().
 crash_report_filter(
@@ -207,11 +279,34 @@ crash_report_filter(
     _Extra
 ) when is_list(Info) ->
     case actor_module(Info) of
+        supervisor ->
+            case redact_supervisor_info(Info) of
+                Info -> ignore;
+                Redacted -> Event#{msg := {report, Report#{report := [Redacted | Linked]}}}
+            end;
         none ->
             ignore;
         Module ->
-            Redacted = redact_crash_info(Module, Info),
-            Event#{msg := {report, Report#{report := [Redacted | Linked]}}}
+            RedactedInfo = redact_crash_info(Module, Info),
+            Event#{msg := {report, Report#{report := [RedactedInfo | Linked]}}}
+    end;
+crash_report_filter(
+    #{msg := {report, #{label := {supervisor, _}, report := Items} = Report}} = Event, _Extra
+) when is_list(Items) ->
+    case redact_supervisor_report(Items) of
+        Items -> ignore;
+        Redacted -> Event#{msg := {report, Report#{report := Redacted}}}
+    end;
+%% OTP's `supervisor` keeps its state, child specs included, in a `#state{}`
+%% record and has no `format_status/1`. Any other server with a `#state{}` that
+%% names no such class passes unchanged, after one walk of its state.
+crash_report_filter(
+    #{msg := {report, #{label := {gen_server, terminate}, state := State} = Report}} = Event,
+    _Extra
+) when element(1, State) =:= state ->
+    case redact_supervisor_crash(Report) of
+        Report -> ignore;
+        Redacted -> Event#{msg := {report, Redacted}}
     end;
 crash_report_filter(_Event, _Extra) ->
     ignore.
@@ -219,9 +314,12 @@ crash_report_filter(_Event, _Extra) ->
 %% The compiled actor module behind a crash report, from its
 %% `{initial_call, {Module, init, _}}` (gen_server's `'$initial_call'`), or
 %% `none` for a process that is not a loaded Beamtalk actor.
--spec actor_module(list()) -> module() | none.
+%% `supervisor` for an OTP supervisor, whose callback module is `F` there.
+-spec actor_module(list()) -> module() | supervisor | none.
 actor_module(Info) ->
     case lists:keyfind(initial_call, 1, Info) of
+        {initial_call, {supervisor, _Callback, _}} ->
+            supervisor;
         {initial_call, {Module, init, _}} when is_atom(Module) ->
             case erlang:function_exported(Module, '__beamtalk_secrets', 0) of
                 true -> Module;
@@ -249,6 +347,8 @@ redact_info_item({messages, Messages}, _Slots, Selectors) when is_list(Messages)
     {messages, [redact_msg(Msg, Selectors) || Msg <- Messages]};
 redact_info_item({dictionary, Dict}, Slots, Selectors) when is_list(Dict) ->
     {dictionary, [redact_dict_entry(Entry, Slots, Selectors) || Entry <- Dict]};
+redact_info_item({error_info, Error}, Slots, _Selectors) ->
+    {error_info, redact_slots(Error, Slots)};
 redact_info_item(Item, _Slots, _Selectors) ->
     Item.
 
@@ -272,6 +372,197 @@ fail_closed_info(Info) ->
         end
      || Item <- Info
     ].
+
+%%% Start arguments (BT-6768)
+
+-doc """
+Why a `native:` actor's backing module `Backing` failed to start, for the
+caller, with its secret start arguments redacted: a stack frame of the failed
+`init/1` can hold them, and a start failure is printed and logged. Never
+raises.
+""".
+-spec redact_start_failure(module(), term()) -> term().
+redact_start_failure(Backing, Reason) ->
+    try
+        redact_slots(Reason, exported_slots(Backing))
+    catch
+        _:_ -> ?REDACTED
+    end.
+
+-doc """
+A supervisor's own state (what `sys:get_state/1` answers) with its children's
+secret start arguments redacted, for Beamtalk's own views of the process. Any
+other term passes unchanged. Never raises.
+""".
+-spec redact_supervisor_state(term()) -> term().
+redact_supervisor_state(State) when element(1, State) =:= state ->
+    try
+        redact_slots(State, mentioned_slots(State))
+    catch
+        _:_ -> ?REDACTED
+    end;
+redact_supervisor_state(State) ->
+    State.
+
+-spec redact_supervisor_report(list()) -> list().
+redact_supervisor_report(Items) ->
+    try
+        redact_slots(Items, lists:usort(lists:flatmap(fun report_item_slots/1, Items)))
+    catch
+        _:_ -> [fail_closed_supervisor_item(Item) || Item <- Items]
+    end.
+
+%% Only the start MFA and the reason are searched, not the arguments
+%% themselves, so a child without secrets costs a few lookups.
+-spec report_item_slots(term()) -> [atom()].
+report_item_slots({Key, Child}) when Key =:= offender; Key =:= started ->
+    case lists:keyfind(mfargs, 1, Child) of
+        {mfargs, {M, F, Args}} -> mfa_slots(M, F, Args);
+        _ -> []
+    end;
+report_item_slots({reason, Reason}) ->
+    %% A failed start of a nested supervisor: the child whose arguments the
+    %% reason holds is not this report's own child.
+    mentioned_slots(Reason);
+report_item_slots(_Item) ->
+    [].
+
+-spec fail_closed_supervisor_item(term()) -> term().
+fail_closed_supervisor_item({Key, Child}) when
+    is_list(Child), (Key =:= offender orelse Key =:= started)
+->
+    {Key, lists:keystore(mfargs, 1, Child, {mfargs, ?REDACTED})};
+fail_closed_supervisor_item({Key, _}) when Key =:= offender; Key =:= started; Key =:= reason ->
+    {Key, ?REDACTED};
+fail_closed_supervisor_item(Item) ->
+    Item.
+
+-spec redact_supervisor_crash(map()) -> map().
+redact_supervisor_crash(Report) ->
+    try
+        %% Only inside these values: a slot may be named like a report key. All
+        %% are searched: a child still being started is only in the last message.
+        Values = maps:with([state, last_message, reason, log], Report),
+        Slots = mentioned_slots(maps:values(Values)),
+        maps:merge(Report, maps:map(fun(_Key, Value) -> redact_slots(Value, Slots) end, Values))
+    catch
+        _:_ ->
+            maps:merge(Report, #{
+                state => ?REDACTED, last_message => ?REDACTED, reason => ?REDACTED, log => []
+            })
+    end.
+
+%% A crashed supervisor's `proc_lib` report: a queued `start_child` request and
+%% the reason can hold start arguments.
+-spec redact_supervisor_info(list()) -> list().
+redact_supervisor_info(Info) ->
+    try
+        Slots = mentioned_slots([
+            Value
+         || {Key, Value} <- Info, Key =:= messages orelse Key =:= error_info
+        ]),
+        [
+            case Item of
+                {Key, Value} when Key =:= messages; Key =:= error_info ->
+                    {Key, redact_slots(Value, Slots)};
+                _ ->
+                    Item
+            end
+         || Item <- Info
+        ]
+    catch
+        _:_ ->
+            [
+                case Item of
+                    {messages, _} -> {messages, ?REDACTED};
+                    {error_info, {Class, _, _}} -> {error_info, {Class, ?REDACTED, []}};
+                    _ -> Item
+                end
+             || Item <- Info
+            ]
+    end.
+
+%% The secret slots of every class whose module is named by an MFA or a stack
+%% frame anywhere in `Term`.
+-spec mentioned_slots(term()) -> [atom()].
+mentioned_slots(Term) ->
+    lists:usort(mentioned_slots(Term, [])).
+
+-spec mentioned_slots(term(), [atom()]) -> [atom()].
+mentioned_slots([Head | Tail], Acc) ->
+    mentioned_slots(Tail, mentioned_slots(Head, Acc));
+mentioned_slots(Map, Acc) when is_map(Map) ->
+    maps:fold(fun(_Key, Value, In) -> mentioned_slots(Value, In) end, Acc, Map);
+mentioned_slots({M, F, Args}, Acc) when is_atom(M), is_atom(F), is_list(Args) ->
+    mentioned_slots(Args, mfa_slots(M, F, Args) ++ Acc);
+mentioned_slots({M, F, Args, Where}, Acc) when is_atom(M), is_atom(F), is_list(Args) ->
+    mentioned_slots([Where | Args], mfa_slots(M, F, Args) ++ Acc);
+mentioned_slots(Tuple, Acc) when is_tuple(Tuple) ->
+    mentioned_slots(tuple_to_list(Tuple), Acc);
+mentioned_slots(_Term, Acc) ->
+    Acc.
+
+%% The secret slots of the classes a start MFA names: its own module, and any
+%% module among its arguments. A capped pool's template MFA is in the
+%% parameter map `beamtalk_supervisor_capacity:wrap_capped_child_spec/3` builds.
+-spec mfa_slots(term(), term(), term()) -> [atom()].
+mfa_slots(M, _F, [#{m := InnerM, f := InnerF, args := InnerArgs} | Extra]) ->
+    module_slots(M) ++ mfa_slots(InnerM, InnerF, InnerArgs) ++ args_slots(Extra);
+mfa_slots(M, _F, Args) ->
+    module_slots(M) ++ args_slots(Args).
+
+-spec args_slots(term()) -> [atom()].
+args_slots([Arg | Rest]) -> module_slots(Arg) ++ args_slots(Rest);
+args_slots(_) -> [].
+
+%% Never loads a module: an atom argument need not name one, and a child that
+%% was started has its module loaded.
+-spec module_slots(term()) -> [atom()].
+module_slots(Module) when is_atom(Module) ->
+    case erlang:function_exported(Module, '__beamtalk_secrets', 0) of
+        true ->
+            exported_slots(Module);
+        false ->
+            case erlang:function_exported(Module, '__beamtalk_meta', 0) of
+                true ->
+                    exported_slots(
+                        beamtalk_class_registry:meta_backing_module(Module:'__beamtalk_meta'())
+                    );
+                false ->
+                    []
+            end
+    end;
+module_slots(_Arg) ->
+    [].
+
+-spec exported_slots(module()) -> [atom()].
+exported_slots(Module) ->
+    case erlang:function_exported(Module, '__beamtalk_secrets', 0) of
+        true -> secret_slots(Module);
+        false -> []
+    end.
+
+%% `Term` with the value under each name in `Slots` redacted in every map at
+%% any depth.
+-spec redact_slots(term(), [atom()]) -> term().
+redact_slots(Term, []) ->
+    Term;
+redact_slots([Head | Tail], Slots) ->
+    [redact_slots(Head, Slots) | redact_slots(Tail, Slots)];
+redact_slots(Map, Slots) when is_map(Map) ->
+    maps:map(
+        fun(Key, Value) ->
+            case lists:member(Key, Slots) of
+                true -> ?REDACTED;
+                false -> redact_slots(Value, Slots)
+            end
+        end,
+        Map
+    );
+redact_slots(Tuple, Slots) when is_tuple(Tuple) ->
+    list_to_tuple(redact_slots(tuple_to_list(Tuple), Slots));
+redact_slots(Term, _Slots) ->
+    Term.
 
 %%% State
 
@@ -304,7 +595,24 @@ redact_msg({'$gen_cast', Cast}, Selectors) ->
 redact_msg({continue, {?BT_CONTINUE_TAG, Queue}}, Selectors) when is_list(Queue) ->
     {continue, {?BT_CONTINUE_TAG, [redact_request(Step, Selectors) || Step <- Queue]}};
 redact_msg(Msg, Selectors) ->
-    redact_request(Msg, Selectors).
+    case lists:member(?PLAIN_MESSAGE_SELECTOR, Selectors) of
+        true -> redact_plain(Msg);
+        false -> redact_request(Msg, Selectors)
+    end.
+
+%% BT-6762: a plain message to an actor that lists `#handleInfo:`. Keeps only
+%% what names the kind of message, never a part of its content.
+-spec redact_plain(term()) -> term().
+redact_plain(Msg) when is_atom(Msg) ->
+    Msg;
+redact_plain({beamtalk_string, _}) ->
+    ?REDACTED;
+redact_plain(Msg) when is_tuple(Msg), tuple_size(Msg) > 1, is_atom(element(1, Msg)) ->
+    {element(1, Msg), ?REDACTED};
+redact_plain(#{?BT_CLASS_TAG_KEY := Class}) when is_atom(Class) ->
+    {Class, ?REDACTED};
+redact_plain(_Msg) ->
+    ?REDACTED.
 
 -spec redact_request(term(), [atom()]) -> term().
 redact_request({?BT_WIRE_TAG, V, Kind, Sel, WireArgs, Ctx}, Ss) when is_atom(Sel) ->

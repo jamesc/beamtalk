@@ -661,9 +661,9 @@ make_self_test() ->
     Self = gen_server:call(Pid, {test_make_self, []}),
 
     %% Verify the record structure
-    ?assertMatch({beamtalk_object, 'Counter', 'counter', _}, Self),
+    ?assertMatch({beamtalk_object, 'Counter', test_counter, _}, Self),
     ?assertEqual('Counter', element(2, Self)),
-    ?assertEqual('counter', element(3, Self)),
+    ?assertEqual(test_counter, element(3, Self)),
     ?assertEqual(Pid, element(4, Self)),
 
     gen_server:stop(Pid).
@@ -866,7 +866,7 @@ object_delegation_zero_state_test_() ->
                 end},
                 {"yourself returns the actor object", fun() ->
                     Result = gen_server:call(Counter, {yourself, []}),
-                    ?assertMatch({beamtalk_object, 'Counter', counter, _}, Result)
+                    ?assertMatch({beamtalk_object, 'Counter', test_counter, _}, Result)
                 end},
                 {"class returns the class object", fun() ->
                     Result = gen_server:call(Counter, {class, []}),
