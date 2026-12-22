@@ -255,6 +255,9 @@ Value subclass: TestCase
   /// `self assert: 1 equals: 1.0` still fails, since strict comparison does
   /// not coerce across numeric types.
   ///
+  /// The failure names both classes when they differ, or when the two values
+  /// print the same: a String and a Binary with the same bytes are not equal.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// self assert: (1 + 1) equals: 2   // passes
@@ -264,8 +267,15 @@ Value subclass: TestCase
     // `beamtalk_equality:eq/2`, not a bare `equals:` send: asserting on an
     // actor would otherwise be a blocking `gen_server:call` into it. See
     // `Collection>>includes:`.
-    ((Erlang beamtalk_equality) eq: actual with: expected)
-      ifFalse: [self fail: "Expected {expected}, got {actual}"]
+    ((Erlang beamtalk_equality) eq: actual with: expected) ifFalse: [
+      expectedText := expected displayString
+      actualText := actual displayString
+      (expected class =:= actual class and: [expectedText =/= actualText])
+        ifTrue: [self fail: "Expected {expectedText}, got {actualText}"]
+        ifFalse: [
+          self fail: "Expected {expectedText} ({expected class}), got {actualText} ({actual class})"
+        ]
+    ]
     nil
 
   /// Assert that evaluating `block` raises an error of kind `errorKind`.

@@ -50,6 +50,30 @@ TestCase subclass: TestCaseAssertionTest
     // Test fail: unconditional failure
     self should: [TestCase new fail: "this test should fail"] raise: #assertion_failed
 
+  failureOf: actual expected: expected =>
+    [TestCase new assert: actual equals: expected] on: Error do: [:e | e message]
+
+  testEqualsFailureOfOneClassShowsTheValues =>
+    self assert: (self failureOf: 3 expected: 4) equals: "Expected 4, got 3"
+
+  testEqualsFailureNamesDifferingClasses =>
+    // BT-6811: the two print alike, and a String never equals a Binary.
+    self
+      assert: (self failureOf: (Binary fromBytes: #(97)) expected: "a")
+      equals: "Expected a (String), got ""a"" (Binary)"
+    self
+      assert: (self failureOf: 1 expected: "1")
+      equals: "Expected 1 (String), got 1 (Integer)"
+    self
+      assert: (self failureOf: nil expected: 1)
+      equals: "Expected 1 (Integer), got nil (UndefinedObject)"
+
+  testEqualsFailureNamesTheClassWhenTheTextsMatch =>
+    // Two Lists that print alike: one holds a Binary, the other a String.
+    self
+      assert: (self failureOf: #(Binary fromBytes: #(97)) expected: #("a"))
+      equals: "Expected #(""a"") (List), got #(""a"") (List)"
+
   testShouldRaiseTests =>
     // Test should:raise: with matching error kind
     self assert: (TestCase new should: [1 / 0] raise: #badarith) equals: nil

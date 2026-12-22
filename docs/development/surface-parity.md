@@ -1010,8 +1010,9 @@ is surface-specific.
 
 A provably raw `Binary` (built by a Binary-only producer — `Binary
 fromBytes:`/`fromIolist:`/`withAll:`/`serialize:`/`empty`, a `Digest` hash,
-`<<...>>`, `concat:`/`part:size:` of one of those — or a local last assigned
-from one) compared with a `String`-typed value by `==`/`/=`/`=:=`/`=/=`, or
+`<<...>>`, `unwrap` of a `File readBinary:`, `FileHandle read:` or `FileHandle
+readAll` Result, `concat:`/`part:size:` of one of those — or a local last
+assigned from one) compared with a `String`-typed value by `==`/`/=`/`=:=`/`=/=`, or
 used as the key of a `Dictionary(String, V)` key operation or the argument of
 a `Set(String)` `includes:`/`add:`, gets a `binary-string-compare` hint on the
 send: a String and a Binary are never equal. It is computed by the

@@ -9364,8 +9364,9 @@ hint[binary-string-compare]: a Binary never equals a String, even with the same 
 
 "Provably a raw Binary" means built by a Binary-only producer — `Binary
 fromBytes:`/`fromIolist:`/`withAll:`/`serialize:`/`empty`, a `Digest` hash,
-`<<...>>`, or `concat:`/`part:size:` of one of those — or a local last
-assigned from one. A value merely *typed* `Binary` (a parameter, a field, a
+`<<...>>`, `unwrap` of what `File readBinary:`, `FileHandle read:` or
+`FileHandle readAll` answers, or `concat:`/`part:size:` of one of those — or a
+local last assigned from one. A value merely *typed* `Binary` (a parameter, a field, a
 method result) may be a String (String is a subclass of Binary), so it never
 triggers the hint, and neither does `Dynamic`. For the same reason a
 `Dictionary(Binary, V)` probed with a String is not reported. Suppress the

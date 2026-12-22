@@ -675,8 +675,11 @@ impl TypeChecker {
 
         // BT-4257: classify before the write below clears the target's own
         // raw-Binary fact (`x := x concat: y` reads it).
-        let value_is_raw_binary =
-            binary_string_compare::is_raw_binary(value, &|name| env.is_raw_binary_local(name));
+        let value_is_raw_binary = binary_string_compare::is_raw_binary(
+            value,
+            &|name| env.is_raw_binary_local(name),
+            &self.type_map,
+        );
         // A local some block writes may change behind the flow fact's back.
         let target_written_by_block = matches!(target, Expression::Identifier(ident)
             if self.block_written_locals.contains(&ident.name));
