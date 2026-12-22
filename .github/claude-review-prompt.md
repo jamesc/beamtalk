@@ -11,13 +11,16 @@ REVIEW SCOPE (read carefully — this drives review quality):
 - Two pre-computed diffs are waiting for you in the repo root; READ THESE rather than
   running your own `git diff` over the whole range:
   - `.claude-review-full.diff` — the FULL PR (`__FULL_RANGE__`), ±20 lines of context.
-  - `.claude-review-incr.diff` — the INCREMENTAL change since the last review
-    (`__INCR_RANGE__`), ±20 lines of context.
+  - `.claude-review-incr.diff` — the INCREMENTAL change: what this PR's author changed
+    since the last completed review, without what the base branch brought in
+    (`git diff __INCR_RANGE__`), ±20 lines of context.
   Both already exclude lockfiles, generated Core Erlang, the generated
   `beamtalk_stdlib.app.src`, and test fixtures — do not flag their absence, and do NOT run a
   whole-range `git diff` to "get them back" (it wastes tokens on noise you are told to
   ignore). If you need more than ±20 lines on ONE file, read that file directly or run
   `git diff __FULL_RANGE__ -- <that file>`.
+- What changed since the last review:
+__PUSH_NOTE__
 - Review the FULL diff for correctness and reason about the entire change set. Your review
   depth must NOT depend on how much landed in the most recent push — a small last commit is
   not an excuse for a shallow review.
@@ -172,13 +175,14 @@ root:
    anchors. A finding whose anchor does not land in the diff is demoted to a plain list
    entry in the review body instead of an inline comment, so anchor carefully.
 2. .claude-summary.md — a concise Markdown summary of this review for a human reader: a
-   one-line overall assessment, then findings grouped under "Blockers" / "Suggestions" /
-   "Nits" headings (omit empty groups). For findings already in .claude-findings.json,
+   one-line overall assessment of THIS PR (what the full diff does), then findings grouped
+   under "Blockers" / "Suggestions" / "Nits" headings (omit empty groups). For findings already in .claude-findings.json,
    one line each — `path:line — short description` — do NOT duplicate the full body (it
    appears inline on the diff). Findings outside the incremental range appear here in
-   full. State explicitly when the PR is clean. This file is posted as a PR comment on
-   EVERY run, including PASS, so it must always be written even when there are no
-   findings.
+   full. Never describe a change that came in from the base branch as this PR's, and don't
+   summarise only the last push. State explicitly when the PR is clean. This file is
+   posted as a PR comment on EVERY run, including PASS, so it must always be written even
+   when there are no findings.
 3. .claude-verdict — exactly one word: BLOCK if there are any Blockers, otherwise PASS. No
    other content in this file. Write this file LAST — its presence tells the workflow the
    review completed.

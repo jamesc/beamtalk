@@ -37,40 +37,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false  # the agent can run file-reading shell commands; keep the token out of .git/config
 
+      # The script finds the last completed review by the marker "Post PR review" leaves
+      # in the review body. Without a list (API failure) every review is of the full PR.
+      - name: List earlier reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          reviews="${RUNNER_TEMP}/claude-reviews.jsonl"
+          if ! gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews?per_page=100" \
+               --jq '.[] | {user: .user.login, body: .body}' > "${reviews}"; then
+            echo "::warning::Could not list the earlier reviews; the incremental diff is the full PR"
+            : > "${reviews}"
+          fi
+
+      # Pre-computes the two de-noised diffs the reviewer reads instead of running its own
+      # `git diff` over the whole range, and a note on what changed since the last review.
+      # -U20 gives generous context so the agent rarely needs to open full files.
+      # Tested in scripts/ci/test_claude_review_ranges.py (`just test-ci-ok`).
       - name: Compute diff ranges
         id: ranges
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          before="${{ github.event.before }}"
-          # opened/reopened/ready_for_review have no usable `before`; a force-push
-          # can leave `before` pointing at a vanished commit. Fall back to full range.
-          if [ -z "$before" ] \
-             || [ "$before" = "0000000000000000000000000000000000000000" ] \
-             || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
-            incr="${base}...${head}"
-          else
-            incr="${before}...${head}"
-          fi
-          echo "full=${base}...${head}" >> "$GITHUB_OUTPUT"
-          echo "incr=${incr}" >> "$GITHUB_OUTPUT"
-
-          # Pre-compute de-noised diffs the reviewer reads instead of running its own
-          # `git diff` over the whole range. Excluding lockfiles, generated Core Erlang,
-          # the generated beamtalk_stdlib.app.src, and test fixtures keeps token cost down
-          # with no loss of review-relevant signal (these match the prompt's DO-NOT-FLAG
-          # list). The other *.app.src files are hand-maintained config and are kept.
-          # -U20 gives generous context so the agent rarely needs to open full files.
-          excludes=(.
-            ':(exclude,glob)**/*.lock'
-            ':(exclude,glob)**/*.core'
-            ':(exclude,glob)**/beamtalk_stdlib.app.src'
-            ':(exclude,glob)**/fixtures/**'
-            ':(exclude,glob)**/test_fixtures/**')
-          git diff -U20 "${base}...${head}" -- "${excludes[@]}" \
-            > "${GITHUB_WORKSPACE}/.claude-review-full.diff" || true
-          git diff -U20 "${incr}" -- "${excludes[@]}" \
-            > "${GITHUB_WORKSPACE}/.claude-review-incr.diff" || true
+          python3 scripts/ci/claude_review_ranges.py \
+            --base-ref "${BASE_REF}" --base-sha "${BASE_SHA}" --head "${HEAD_SHA}" \
+            --reviews "${RUNNER_TEMP}/claude-reviews.jsonl" \
+            --out "${GITHUB_WORKSPACE}" \
+            --note "${RUNNER_TEMP}/claude-review-note.txt" \
+            --github-output "${GITHUB_OUTPUT}"
 
       - name: Select model
         id: model
@@ -107,7 +104,8 @@ jobs:
       # without touching the workflow. The action's `prompt` input is a plain string and
       # ${{ }} does not interpolate inside an external file, so the diff ranges are injected
       # here via __INCR_RANGE__ / __FULL_RANGE__ placeholders (ranges are git SHAs — no shell
-      # metacharacters), and the result is handed to the action through a step output.
+      # metacharacters) and the script's note replaces the __PUSH_NOTE__ line (fixed text and
+      # SHAs, no PR text), and the result is handed to the action through a step output.
       - name: Load review prompt
         id: load_prompt
         env:
@@ -117,6 +115,7 @@ jobs:
           prompt_file="${RUNNER_TEMP}/claude-review-prompt.txt"
           sed -e "s|__INCR_RANGE__|${INCR_RANGE}|g" \
               -e "s|__FULL_RANGE__|${FULL_RANGE}|g" \
+              -e "/^__PUSH_NOTE__\$/{" -e "r ${RUNNER_TEMP}/claude-review-note.txt" -e "d" -e "}" \
               .github/claude-review-prompt.md > "${prompt_file}"
           {
             echo 'prompt<<__BTPROMPTEOF__'
@@ -290,6 +289,11 @@ jobs:
               }
             }
 
+            // The last line names the reviewed head, for the next run's incremental diff
+            // (scripts/ci/claude_review_ranges.py). Only a completed review counts.
+            const headMarker = verdict === null ? ''
+              : `\n\n<!-- claude-review-head: ${context.payload.pull_request.head.sha} -->`;
+
             // GitHub can still reject an anchor the index considered valid (e.g. a
             // multi-line span crossing hunks) — fall back body-only so nothing is
             // lost. An APPROVE additionally falls back to COMMENT for repos where
@@ -311,7 +315,7 @@ jobs:
                   owner, repo, pull_number,
                   commit_id: context.payload.pull_request.head.sha,
                   event: ev,
-                  body: b,
+                  body: b + headMarker,
                   comments: cs,
                 });
                 core.info(`Posted ${ev} review with ${cs.length} inline comment(s) (${unanchored.length} unanchored)`);
