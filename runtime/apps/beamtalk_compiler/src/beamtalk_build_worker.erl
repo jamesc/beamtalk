@@ -244,7 +244,7 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
                         OutDir,
                         atom_to_list(ModuleName) ++ ".beam"
                     ),
-                    case file:write_file(BeamFile, BeamBinary) of
+                    case write_beam(BeamFile, BeamBinary) of
                         ok ->
                             {ok, ModuleName};
                         {error, WriteReason} ->
@@ -277,6 +277,21 @@ compile_core_file(CoreFile, OutDir, ExtraOpts) ->
             ),
             error
     end.
+
+%% Replace `BeamFile` in one step, so another process that loads from the same directory
+%% (a running `beamtalk test`) reads the old file or the new one, never part of one. On
+%% Windows OTP's rename moves the old file away first, so a reader can find none for a
+%% moment. The temporary name does not end in `.beam`, so nothing takes it for a module.
+-spec write_beam(file:filename(), binary()) -> ok | {error, term()}.
+write_beam(BeamFile, BeamBinary) ->
+    Tmp = BeamFile ++ ".tmp-" ++ os:getpid(),
+    Written =
+        case file:write_file(Tmp, BeamBinary) of
+            ok -> file:rename(Tmp, BeamFile);
+            {error, _} = Error -> Error
+        end,
+    _ = Written =:= ok orelse file:delete(Tmp),
+    Written.
 
 %% Compile Core Erlang to BEAM bytecode in memory.
 %%
