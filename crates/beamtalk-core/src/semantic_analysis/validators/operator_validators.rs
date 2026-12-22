@@ -123,10 +123,10 @@ fn is_hash(method: &MethodDefinition) -> bool {
         && !is_primitive_declaration(method)
 }
 
-/// `provider` is the protocol whose provided method this is, so that the error
+/// `protocol` is the one that provides the method, if any, so that the error
 /// names the method to change and not only the class that takes it.
-fn hash_error(span: Span, provider: Option<&str>) -> Diagnostic {
-    let provided = provider
+fn hash_error(span: Span, protocol: Option<&str>) -> Diagnostic {
+    let provided = protocol
         .map(|protocol| format!(" (provided by `{protocol} >> hash`)"))
         .unwrap_or_default();
     Diagnostic::error(
