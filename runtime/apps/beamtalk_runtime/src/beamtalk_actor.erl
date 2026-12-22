@@ -119,11 +119,10 @@ so it runs for ALL spawn paths — direct, supervised, and named.
 | withClassMethod: supervisor child | start_child_via_class_method/4 → factory's `self spawn`/`spawnWith:`/`spawnAs:`/`spawnWith:as:` → safe_spawn/2 or safe_spawn_named/5, linked | Supervised | Yes |
 
 A `native:` actor's facade module (ADR 0056) has no `init/1`. Its own
-`spawn/0,1` calls `BackingModule:start_link/1`. When one of the paths above
-is handed the facade instead (a supervised child, `spawnAs:`),
-`safe_spawn_linked/2` and `safe_spawn_named/5` start the backing module the
-same way (`safe_start_native/4`, BT-4577). There is no Beamtalk
-`initialize` to await.
+`spawn/0,1`, and the paths above that are handed the facade (a supervised
+child, `spawnAs:`), all start `BackingModule:start_link/1` with exits trapped
+(`safe_start_native/4`, BT-4577, BT-6743), through `safe_spawn_linked/2` or
+`safe_spawn_named/5`. There is no Beamtalk `initialize` to await.
 
 unnamed `Module:spawn/0,1` (via `beamtalk_actor:safe_spawn/2`)
 spawns unlinked in the common case — the caller (which can be a class
@@ -247,7 +246,8 @@ decode/encode helpers and the pending-action helpers.
 %% BT-4033: the awaited linked start of an anonymous supervised actor child.
 -export([safe_spawn_linked/2]).
 %% BT-4970: announce a `native:` actor's start and, when it goes down, its stop.
-%% Called by the facade's generated `spawn/1` and by `safe_start_native/4`.
+%% Called by `safe_start_native/4`, and by the generated `spawn/1` of a facade
+%% compiled before BT-6743 (which starts the backing module itself).
 -export([native_started/1]).
 %% BT-4104: an anonymous start that leaves the caller monitoring the actor,
 %% with the monitor created atomically with the process.
