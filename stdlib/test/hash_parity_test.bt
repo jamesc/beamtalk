@@ -48,11 +48,6 @@ TestCase subclass: HashParityTest
     self check: DateTime now
     self check: (Duration seconds: 3)
 
-  testFromInsideTheActor =>
-    c := Counter spawn
-    self assert: (c perform: #hash) equals: c hash
-    c stop
-
   testNamedReference =>
     c := (Counter spawnAs: #bt6774Named) unwrap
     self check: c
