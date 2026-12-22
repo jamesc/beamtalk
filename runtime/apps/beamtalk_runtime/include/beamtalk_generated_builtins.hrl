@@ -86,6 +86,7 @@
     'ObjectStateChanged',
     'Package',
     'Parallel',
+    'PendingCall',
     'PersistentTerm',
     'Pid',
     'Port',

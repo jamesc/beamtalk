@@ -1,0 +1,16 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for pending_call_test.bt (ADR 0168 § 5): a plain Actor never sees the answer
+// of a pending call, so the compiler warns (`pending-call-unanswered`). `@expect all`
+// acknowledges it. If the warning stopped, the `@expect` would go stale and fail the
+// build.
+
+typed Actor subclass: PendingCallPlainActor
+
+  ask: actor :: Actor -> Nil =>
+    @expect all
+    PendingCall send: #value to: actor
+    nil
+
+  isWell -> Boolean => true

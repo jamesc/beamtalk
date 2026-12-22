@@ -104,14 +104,9 @@ stream() ->
         undefined ->
             none;
         Pid ->
-            case erlang:process_info(Pid, dictionary) of
-                {dictionary, Dict} ->
-                    case lists:keyfind('$initial_call', 1, Dict) of
-                        {'$initial_call', {?STREAM_MODULE, init, 1}} -> {ok, Pid};
-                        _ -> none
-                    end;
-                undefined ->
-                    none
+            case beamtalk_process_dictionary:read(Pid, '$initial_call') of
+                {ok, {?STREAM_MODULE, init, 1}} -> {ok, Pid};
+                _ -> none
             end
     end.
 

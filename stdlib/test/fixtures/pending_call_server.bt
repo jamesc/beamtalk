@@ -1,0 +1,47 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for pending_call_test.bt (ADR 0168): a Server that makes pending calls,
+// several at once if asked, and keeps each answer under the call's name.
+
+typed Server subclass: PendingCallServer
+  state: calls :: Dictionary(Symbol, PendingCall) = #{}
+  state: answers :: Dictionary(Symbol, Dynamic) = #{}
+  state: others :: Integer = 0
+
+  ask: name :: Symbol send: sel :: Symbol to: actor :: Actor -> Nil =>
+    self.calls := self.calls at: name put: (PendingCall send: sel to: actor)
+    nil
+
+  ask: name :: Symbol send: sel :: Symbol to: actor :: Actor withArguments: args :: List -> Nil =>
+    self.calls := self.calls at: name put: (PendingCall send: sel to: actor withArguments: args)
+    nil
+
+  /// The block ends this method early with `^`, once the method has returned.
+  askWithReturningBlock: actor :: Actor -> Symbol =>
+    self ask: #block send: #run: to: actor withArguments: #([:x | ^#tooLate])
+    #returned
+
+  askSelf -> Nil => self ask: #self send: #count to: self
+
+  cancel: name :: Symbol -> Boolean => (self.calls at: name) cancel
+
+  call: name :: Symbol -> PendingCall => self.calls at: name
+
+  count -> Integer => self.answers size
+
+  others -> Integer => self.others
+
+  answer: name :: Symbol -> Dynamic => self.answers at: name
+
+  handleInfo: msg :: Object -> Nil =>
+    self.others := self.others + 1
+    self.calls keysAndValuesDo: [:name :call |
+      (call answerIn: msg) ifNotNil: [:answer | self take: answer from: name]
+    ]
+    nil
+
+  take: answer :: Result(Dynamic, Exception) from: name :: Symbol -> Nil =>
+    self.others := self.others - 1
+    self.answers := self.answers at: name put: answer
+    nil

@@ -1,0 +1,207 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0168: PendingCall, a send whose answer arrives in `handleInfo:`.
+//
+// Fixtures: stdlib/test/fixtures/pending_call_server.bt
+//           stdlib/test/fixtures/pending_call_worker.bt
+//           stdlib/test/fixtures/pending_call_plain_actor.bt
+//           stdlib/test/fixtures/bt4577native_counter.bt
+//
+// The mailbox and every kind of death notice: beamtalk_pending_call_tests.erl.
+// Two nodes: beamtalk_dist_pending_call_tests.erl.
+// Reloads: tests/repl-protocol/cases/pending_call_reload.btscript.
+
+TestCase subclass: PendingCallTest
+
+  // The answer of the call `name`, once `server` has it.
+  answerOf: name in: server =>
+    100 timesRepeat: [server count =:= 0 ifTrue: [Timer sleep: 10]]
+    server answer: name
+
+  // What `server` gets for `sel` sent to `actor`.
+  send: sel to: actor =>
+    server := PendingCallServer spawn
+    server ask: #it send: sel to: actor
+    answer := self answerOf: #it in: server
+    server stop
+    answer
+
+  // === What the answer is ===
+  testValue =>
+    self assert: (self send: #value to: PendingCallWorker spawn) unwrap equals: "value"
+
+  testNilIsAnAnswer =>
+    answer := self send: #nothing to: PendingCallWorker spawn
+    self assert: answer isOk
+    self assert: answer unwrap equals: nil
+
+  testArguments =>
+    server := PendingCallServer spawn
+    server ask: #sum send: #add:to: to: PendingCallWorker spawn withArguments: #(3, 4)
+    self assert: (self answerOf: #sum in: server) unwrap equals: 7
+
+  testRaisedErrorIsTheOneOnDoGives =>
+    worker := PendingCallWorker spawn
+    expected := [worker fail] on: Exception do: [:e | e]
+    actual := (self send: #fail to: worker) error
+    self assert: actual class equals: expected class
+    self assert: actual message equals: expected message
+    self assert: worker isAlive
+
+  testUnknownSelector =>
+    answer := self send: #noSuchThing to: PendingCallWorker spawn
+    self assert: answer error kind equals: #does_not_understand
+
+  testReceiverDiesWhileWorking =>
+    answer := self send: #crash to: PendingCallWorker spawn
+    self assert: answer isError
+
+  testReceiverStoppedWhileWaiting =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    server ask: #it send: #park to: worker
+    worker stop
+    self assert: (self answerOf: #it in: server) error kind equals: #actor_dead
+
+  testReceiverAlreadyDead =>
+    worker := PendingCallWorker spawn
+    worker stop
+    self assert: (self send: #value to: worker) error kind equals: #actor_dead
+
+  testNameNobodyHolds =>
+    worker := (PendingCallWorker spawnAs: #pendingCallGone) unwrap
+    named := (PendingCallWorker named: #pendingCallGone) unwrap
+    self assert: (self send: #value to: named) unwrap equals: "value"
+    worker stop
+    self assert: (self send: #value to: named) error kind equals: #no_such_process
+
+  testBlockThatReturnsFromAFinishedMethod =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    self assert: (server askWithReturningBlock: worker) equals: #returned
+    self assert: (self answerOf: #block in: server) error kind equals: #invalid_pending_call
+    self assert: worker isAlive
+
+  // === Receivers ===
+  testNativeActor =>
+    counter := Bt4577NativeCounter spawnWith: #{#initial => 41}
+    self assert: (self send: #increment to: counter) unwrap equals: 42
+    counter stop
+    self assert: (self send: #increment to: counter) error kind equals: #actor_dead
+
+  testNativeActorError =>
+    counter := Bt4577NativeCounter spawnWith: #{#initial => 41}
+    self assert: (self send: #noSuchThing to: counter) isError
+    counter stop
+
+  testTimeoutProxy =>
+    worker := PendingCallWorker spawn
+    self assert: (self send: #value to: (worker withTimeout: 5000)) unwrap equals: "value"
+    answer := self send: #park to: (worker withTimeout: 20)
+    self assert: answer error kind equals: #timeout
+
+  testDeferredReplyAnswersOnce =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    server ask: #it send: #park to: worker
+    self assert: server count equals: 0
+    worker release: "late"
+    self assert: (self answerOf: #it in: server) unwrap equals: "late"
+    self assert: server others equals: 0
+
+  // === The sender ===
+  testSenderServesOthersWhileItWaits =>
+    server := PendingCallServer spawn
+    server ask: #it send: #park to: PendingCallWorker spawn
+    self assert: server count equals: 0
+    self assert: server isAlive
+
+  testReceiverMayCallTheSenderBack =>
+    server := PendingCallServer spawn
+    server ask: #it send: #ask: to: PendingCallWorker spawn withArguments: #(server)
+    self assert: (self answerOf: #it in: server) unwrap equals: 0
+
+  testSeveralCallsAnswerInAnyOrder =>
+    server := PendingCallServer spawn
+    slow := PendingCallWorker spawn
+    server ask: #slow send: #park to: slow
+    server ask: #fast send: #value to: PendingCallWorker spawn
+    self assert: (self answerOf: #fast in: server) unwrap equals: "value"
+    slow release: 2
+    100 timesRepeat: [server count < 2 ifTrue: [Timer sleep: 10]]
+    self assert: (server answer: #slow) unwrap equals: 2
+
+  testCancelDropsALaterAnswer =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    server ask: #it send: #park to: worker
+    self assert: (server cancel: #it)
+    self deny: (server cancel: #it)
+    worker release: "too late"
+    self assert: server count equals: 0
+    self assert: server others equals: 0
+
+  testCancelAfterTheAnswerIsFalse =>
+    server := PendingCallServer spawn
+    server ask: #it send: #value to: PendingCallWorker spawn
+    self answerOf: #it in: server
+    self deny: (server cancel: #it)
+
+  testTimeoutErrorDoesNotCancel =>
+    server := PendingCallServer spawn
+    worker := PendingCallWorker spawn
+    server ask: #it send: #park to: worker
+    error := (server call: #it) timeoutError
+    self assert: error kind equals: #timeout
+    self assert: error selector equals: #park
+    worker release: 5
+    self assert: (self answerOf: #it in: server) unwrap equals: 5
+
+  // === Mistakes in the call itself ===
+  testCallToItselfRaises =>
+    server := PendingCallServer spawn
+    self should: [server askSelf] raise: #invalid_pending_call
+
+  testReceiverThatIsNoActorRaises =>
+    self should: [PendingCall send: #size to: (self untyped: "abc")] raise: #type_error
+    self should: [PendingCall send: #new to: (self untyped: PendingCallWorker)] raise: #type_error
+
+  testSelectorOrArgumentsOfTheWrongTypeRaise =>
+    worker := PendingCallWorker spawn
+    self
+      should: [PendingCall send: (self untyped: "value") to: worker]
+      raise: #type_error
+    self
+      should: [PendingCall send: #value to: worker withArguments: (self untyped: 3)]
+      raise: #type_error
+
+  testSelectorAnsweredInTheCallerRaises =>
+    worker := PendingCallWorker spawn
+    #(#stop, #kill, #pid, #monitor, #isAlive, #hash)
+      do: [:sel | self should: [PendingCall send: sel to: worker] raise: #unsupported_operation]
+    self assert: worker isAlive
+
+  testOnlyTheMakerCanUseIt =>
+    server := PendingCallServer spawn
+    server ask: #it send: #park to: PendingCallWorker spawn
+    call := server call: #it
+    self should: [call cancel] raise: #invalid_pending_call
+    self should: [call answerIn: #tick] raise: #invalid_pending_call
+
+  untyped: value => value
+
+  // === Views ===
+  testPrintStringNamesTheSelectorOnly =>
+    call := PendingCall
+      send: #add:to:
+      to: PendingCallWorker spawn
+      withArguments: #("zqxv-argument", 1)
+    self assert: call printString equals: "PendingCall(#add:to:)"
+    self deny: (call inspect printString includesSubstring: "zqxv-argument")
+
+  // The warning itself is compile-time; the fixture's `@expect` pins it.
+  testPlainActorIgnoresTheAnswer =>
+    actor := PendingCallPlainActor spawn
+    actor ask: PendingCallWorker spawn
+    self assert: actor isWell

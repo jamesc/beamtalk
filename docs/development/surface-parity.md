@@ -846,6 +846,22 @@ same message at the same span. No operation is surface-specific.
 - A tuple-pattern arm (`{a, b}`) is never a catch-all, even when every element
   is a variable.
 
+### `pending-call-unanswered` diagnostic (ADR 0168)
+
+A `PendingCall send:to:` or `send:to:withArguments:` in an instance method of an
+actor that never sees the answer (a plain `Actor`, or a `Server` with no
+`handleInfo:` in it or an ancestor) gets a `pending-call-unanswered` warning at the
+send. It is computed in `beamtalk-core` semantic analysis (`analyse_full`,
+`validators/pending_call_validators.rs`), so every surface that reports semantic
+diagnostics (CLI `build`/`check`/`lint`/`test`, REPL load, LSP
+`textDocument/publishDiagnostics`, MCP `lint`/`diagnostic_summary`) reports the same
+message at the same span. No operation is surface-specific.
+
+- Category `PendingCallUnanswered`; `[diagnostics]` key `pending-call-unanswered`
+  (`"off"` drops it). No dedicated `@expect` category; `@expect all` covers it.
+- Not reported: a call made in a class method or a `Value` (they run in the caller,
+  which may be a `Server`), through a variable or `perform:`, or in a `native:` actor.
+
 ### `narrowing-cast` diagnostic (BT-4719)
 
 A local annotation narrower than its right-hand side (`n :: Integer := opts at: #max`)
