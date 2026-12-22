@@ -38,8 +38,11 @@ load_window_test_() ->
         {"a class method sent before the row, to a class loaded by on_load, does not stall the load",
             fun no_stall/0},
         {"a class that stays in its first start is reported as loading", fun still_loading/0},
-        {"two loads that send to each other's class while both are in their first start",
+        {"two loads that send to each other's class, one still in its first start",
             fun loads_send_to_each_other/0},
+        {"an owner lookup under the class's tag lock does not wait for a start that needs it",
+            fun no_wait_under_tag_lock/0},
+        {"a class being removed is not waited for", fun no_wait_for_a_removal/0},
         {"a class sending to itself inside its own start does not wait for itself",
             fun send_inside_own_start/0},
         {"a reload that adds an override: the inherited method answers until the code is current",
@@ -159,9 +162,10 @@ still_loading() ->
     ?assertEqual({ok, Name}, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
     beamtalk_test_class:stop(Name).
 
-%% Each loader registers its own class and then sends to the other's. `B` is held in its
-%% first start when `A`'s loader sends to it, and once `B` is released its loader sends to
-%% `A`, whose loader is still waiting for that answer or has just had it.
+%% Each loader registers its own class and then sends to the other's, as an `-on_load` that
+%% uses another class does. Class starts run one at a time under `beamtalk_class_sup`, so
+%% `B` starts once `A` has; `A`'s loader sends to `B` while `B` is held in its first start,
+%% and `B`'s loader then sends to `A`.
 loads_send_to_each_other() ->
     A = beamtalk_test_unique:atom("BT6781MutualA"),
     B = beamtalk_test_unique:atom("BT6781MutualB"),
@@ -170,20 +174,57 @@ loads_send_to_each_other() ->
         run(fun() ->
             Info = info(none, #{foo => fun(_Self) -> Name end}),
             {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
-            class_send(Other, foo)
+            receive
+                send -> class_send(Other, foo)
+            end
         end)
     end,
-    LoadA = Load(A, B),
+    {LoaderA, _} = LoadA = Load(A, B),
     ClassA = held(),
-    LoadB = Load(B, A),
-    ClassB = held(),
+    {LoaderB, _} = LoadB = Load(B, A),
+    LoaderB ! send,
     ClassA ! release,
+    ClassB = held(),
+    LoaderA ! send,
     settled(LoadA),
     ClassB ! release,
     ?assertEqual({value, B}, answer(LoadA)),
     ?assertEqual({value, A}, answer(LoadB)),
     beamtalk_test_class:stop(A),
     beamtalk_test_class:stop(B).
+
+%% `static_call_target/4` looks the owner up under the class's tag lock, which the start
+%% takes to publish its row: waiting for the start there would hold both up. The lock is
+%% held until the lookup has answered, with the start already waiting for it.
+no_wait_under_tag_lock() ->
+    Name = beamtalk_test_unique:atom("BT6781Locked"),
+    Tag = beamtalk_class_registry:class_object_tag(Name),
+    hold_at(publish_class, 5, Name),
+    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
+    Class = held(),
+    Lookup = run(fun() ->
+        beamtalk_class_shadow_flags:with_tag_lock(Tag, fun() ->
+            Class ! release,
+            settled({Class, none}),
+            beamtalk_class_dispatch:in_caller_owner(Class, foo)
+        end)
+    end),
+    ?assertEqual({value, decline}, answer(Lookup)),
+    ?assertEqual({ok, Class}, answer(Definer)),
+    ?assertEqual({value, foo}, answer(send(Name, foo))),
+    beamtalk_test_class:stop(Name).
+
+no_wait_for_a_removal() ->
+    Name = beamtalk_test_unique:atom("BT6781Removed"),
+    hold_at(publish_class, 5, Name),
+    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
+    Class = held(),
+    ok = beamtalk_class_removal:mark(Name),
+    ?assertEqual(not_found, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
+    ok = beamtalk_class_removal:unmark(Name),
+    Class ! release,
+    _ = answer(Definer),
+    beamtalk_test_class:stop(Name).
 
 send_inside_own_start() ->
     Name = beamtalk_test_unique:atom("BT6781Own"),
@@ -248,8 +289,10 @@ hold_at(Fun, Arity, Names) ->
         [
             begin
                 Test ! {held, self()},
+                %% sleep: bounded, so a failed test does not hold every later class start.
                 receive
                     release -> ok
+                after 4500 -> ok
                 end
             end
          || {I, Name} <- lists:enumerate(Names),

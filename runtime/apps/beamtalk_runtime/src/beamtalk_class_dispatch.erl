@@ -88,6 +88,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
         in_caller_owner/2,
         in_caller_declined/6,
         class_method_owner/2,
+        class_method_owner/3,
         in_caller_or/6,
         send_in_caller_or/4
     ]}
@@ -498,8 +499,10 @@ in_caller_owner(ClassPid, Selector) ->
     %% Alive before the memo is consulted: a send to a dead incarnation takes
     %% the crash recovery path and never derives a memo from a class mid-init.
     %% Readiness only, never the derived flag (BT-5267): this runs under a tag
-    %% lock in `static_call_ref/4`, and must take no lock itself.
-    case local_class_alive(ClassPid) andalso class_method_owner(ClassPid, Selector) of
+    %% lock in `static_call_ref/4`, and must take no lock itself. Nor may it wait for
+    %% a class that is starting (BT-6781): `init/1` takes that lock to publish the row.
+    %% It declines, and the dynamic send waits with no lock held.
+    case local_class_alive(ClassPid) andalso class_method_owner(ClassPid, Selector, nowait) of
         {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName, _DefiningTag} ->
             case beamtalk_class_shadow_flags:is_ready() of
                 true -> {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName};
@@ -536,20 +539,31 @@ A class is registered by name before its `init/1` runs, so a send can reach one 
 first start has not returned (BT-6781). Its chain walk would find nothing, since readers
 by name do not see that class yet (`beamtalk_class_metadata:is_acknowledged/1`), and the
 send would answer `does_not_understand` for a method the class has. So on a memo miss the
-caller first waits for the start (`started_class_name/3`); a hit costs nothing more.
+caller first waits for the start (`started_class_name/3`); a hit costs nothing more. With
+`nowait` such a class answers `decline`, for a caller that holds a lock the start needs.
 """.
 -spec class_method_owner(pid(), selector()) -> verdict().
 class_method_owner(ClassPid, Selector) ->
+    class_method_owner(ClassPid, Selector, wait).
+
+-spec class_method_owner(pid(), selector(), wait | nowait) -> verdict().
+class_method_owner(ClassPid, Selector, Wait) ->
     %% BT-5987: `fetch_cold/2` keeps this send path's read budget at the
     %% generation plus the definer's flag (BT-5267).
     beamtalk_class_derived_cache:fetch_cold(
         {ClassPid, Selector},
-        fun() -> compute_class_method_owner(ClassPid, Selector) end
+        fun() -> compute_class_method_owner(ClassPid, Selector, Wait) end
     ).
 
--spec compute_class_method_owner(pid(), selector()) -> {cache | nocache, verdict()}.
-compute_class_method_owner(ClassPid, Selector) ->
-    case started_class_name(ClassPid, Selector, class_method_call_timeout(Selector)) of
+-spec compute_class_method_owner(pid(), selector(), wait | nowait) ->
+    {cache | nocache, verdict()}.
+compute_class_method_owner(ClassPid, Selector, Wait) ->
+    Started =
+        case Wait of
+            wait -> started_class_name(ClassPid, Selector, class_method_call_timeout(Selector));
+            nowait -> acknowledged_class_name(ClassPid)
+        end,
+    case Started of
         {ok, ClassName} -> compute_class_method_owner_of(ClassName, Selector);
         not_found -> {nocache, decline}
     end.
@@ -559,25 +573,43 @@ compute_class_method_owner(ClassPid, Selector) ->
 %% call is the whole wait. The caller waits, not the class process on its behalf: a
 %% method run in the class process while the module's `-on_load` is still running would
 %% wait for that `-on_load`, which waits for the class process. `not_found` when the class
-%% died or is the calling process.
+%% died, is being removed or is the calling process.
 %%
-%% The wait cannot be part of a cycle: a start waits only for the xref server, which sends
-%% to no class, and an `-on_load` that sends to another class does so with its own class's
-%% start already returned. It is bounded all the same, as any class send is, and a start
-%% that has still not returned then raises that the class is loading.
+%% Never call it holding a lock a start takes: `init/1` waits for the class's tag lock
+%% (`beamtalk_class_shadow_flags:with_tag_lock/2`) to publish the row, and `in_caller_owner/2`
+%% runs under it, so it does not wait. Otherwise a start waits only for the xref server,
+%% which sends to no class, and an `-on_load` that sends to another class does so with its
+%% own class's start already returned. The wait is bounded all the same, as any class send
+%% is, and a start that has still not returned then raises that the class is loading.
 -spec started_class_name(pid(), selector(), timeout()) -> {ok, class_name()} | not_found.
 started_class_name(ClassPid, Selector, Timeout) ->
     case acknowledged_class_name(ClassPid) of
         {ok, _} = Found ->
             Found;
         not_found ->
-            try beamtalk_object_class_read:await_name(ClassPid, Timeout) of
-                {ok, _} -> acknowledged_class_name(ClassPid);
-                none -> not_found
-            catch
-                exit:{timeout, _} -> raise_class_loading(ClassPid, Selector, Timeout);
-                exit:_ -> not_found
+            case is_starting(ClassPid) of
+                true -> await_started_class_name(ClassPid, Selector, Timeout);
+                false -> not_found
             end
+    end.
+
+-spec await_started_class_name(pid(), selector(), timeout()) -> {ok, class_name()} | not_found.
+await_started_class_name(ClassPid, Selector, Timeout) ->
+    try beamtalk_object_class_read:await_name(ClassPid, Timeout) of
+        {ok, _} -> acknowledged_class_name(ClassPid);
+        none -> not_found
+    catch
+        exit:{timeout, _} -> raise_class_loading(ClassPid, Selector, Timeout);
+        exit:_ -> not_found
+    end.
+
+%% Whether a class pid with no acknowledged row is a first start: it holds a class's
+%% registered name, and no removal of that class (which drops the row too) is running.
+-spec is_starting(pid()) -> boolean().
+is_starting(ClassPid) ->
+    case beamtalk_class_registry:registered_class_name(ClassPid) of
+        unknown -> false;
+        ClassName -> not beamtalk_class_removal:in_progress(ClassName)
     end.
 
 -spec raise_class_loading(pid(), selector(), timeout()) -> no_return().
