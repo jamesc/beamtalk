@@ -360,33 +360,3 @@ seed_reads_class_side_from_class_method_info_test() ->
     after
         beamtalk_test_class_row:delete('FixtureClass')
     end.
-
-%%====================================================================
-%% meta_type_to_binary/1 (exported for TEST)
-%%====================================================================
-
-meta_type_to_binary_test_() ->
-    [
-        ?_assertEqual(<<"Dynamic">>, beamtalk_workspace_signature_store:meta_type_to_binary(none)),
-        ?_assertEqual(
-            <<"Integer">>, beamtalk_workspace_signature_store:meta_type_to_binary('Integer')
-        ),
-        ?_assertEqual(
-            <<"T">>,
-            beamtalk_workspace_signature_store:meta_type_to_binary({type_param, 'T', 0})
-        ),
-        ?_assertEqual(
-            <<"Result(Integer, String)">>,
-            beamtalk_workspace_signature_store:meta_type_to_binary(
-                {generic, 'Result', ['Integer', 'String']}
-            )
-        ),
-        %% The term codegen emits for `Self(Integer | Nil, #north)` and the text
-        %% `DeclaredType` displays for it (asserted by class_meta/tests.rs).
-        ?_assertEqual(
-            <<"Self(Integer | Nil, #north)">>,
-            beamtalk_workspace_signature_store:meta_type_to_binary(
-                {generic, 'Self', [{union, ['Integer', 'Nil']}, {singleton, 'north'}]}
-            )
-        )
-    ].

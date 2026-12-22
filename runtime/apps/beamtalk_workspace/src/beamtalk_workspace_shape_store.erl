@@ -153,7 +153,6 @@ moduledoc already declined for the same complexity/benefit tradeoff.
     capture/1,
     previous/1,
     clear/0,
-    field_type_to_binary/1,
     normalize_shape/2
 ]).
 
@@ -333,7 +332,7 @@ Read `ClassNameBin`'s currently-installed, **flattened** `field_types`/
 ancestor's, closer levels winning; ADR 0124 §9/B9: `field_kinds` flattened
 the same way), normalised to `shape()` (binary field name -> `{binary type
 name, binary kind}` — `<<"Dynamic">>` for an untyped field, the same
-sentinel `beamtalk_workspace_signature_store:meta_type_to_binary/1` uses, so
+sentinel `beamtalk_meta_type:to_binary/1` uses, so
 a meta-seeded shape compares equal to a freshly-compiled one when nothing
 changed). Best-effort: any resolution failure on `ClassNameBin` itself (class
 not registered, no `__beamtalk_meta/0` exported) returns `undefined` rather
@@ -393,7 +392,7 @@ closer-to-`ClassAtom` level always wins a same-named-field conflict, via
 `maps:merge/2`'s "second argument wins" rule with `OwnFieldTypes` as the
 second argument.
 """.
--spec flattened_field_types(atom(), map()) -> #{atom() => atom()}.
+-spec flattened_field_types(atom(), map()) -> #{atom() => beamtalk_meta_type:repr()}.
 flattened_field_types(ClassAtom, OwnMeta) ->
     OwnFieldTypes = maps:get(field_types, OwnMeta, #{}),
     maps:merge(ancestor_field_types(ClassAtom), OwnFieldTypes).
@@ -425,9 +424,9 @@ into `shape` and later subtracted back out — a subtraction that is lossy for
 a shadowed ancestor field (see `beamtalk_shape_diff:generation/0`'s doc). See
 the moduledoc's "Flattened shape" section for why this walk does not reuse
 `beamtalk_behaviour_intrinsics:classAllFieldTypesByName/1`. Values are still
-raw atoms at this point (`field_type_to_binary/1` normalises after).
+raw type terms at this point (`normalize_shape/2` renders them after).
 """.
--spec ancestor_field_types(atom()) -> #{atom() => atom()}.
+-spec ancestor_field_types(atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 ancestor_field_types(ClassAtom) ->
     ancestor_field_map(ClassAtom, field_types).
 
@@ -449,7 +448,7 @@ Shared ancestor walk-and-merge, parameterised by `MetaKey` (`field_types` or
 `field_kinds`) — the one hierarchy-walk algorithm `ancestor_field_types/1`
 and `ancestor_field_kinds/1` are both thin wrappers over.
 """.
--spec ancestor_field_map(atom(), atom()) -> #{atom() => atom()}.
+-spec ancestor_field_map(atom(), atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 ancestor_field_map(ClassAtom, MetaKey) ->
     %% The walk-and-merge itself is `beamtalk_class_metadata:
     %% flatten_ancestor_map/2` — the one ancestor-flatten primitive this
@@ -476,7 +475,7 @@ already-loaded code, so an ancestor whose module happens not to be loaded yet
 this session (rather than genuinely lacking `__beamtalk_meta/0`) would wrongly
 read back `#{}`. A missing export, unusable meta or crash all degrade to `#{}`.
 """.
--spec ancestor_own_field_map(atom(), atom()) -> #{atom() => atom()}.
+-spec ancestor_own_field_map(atom(), atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 ancestor_own_field_map(ClassAtom, MetaKey) ->
     case beamtalk_class_metadata:lookup_module(ClassAtom) of
         {ok, Module} ->
@@ -500,19 +499,8 @@ Delegates to `beamtalk_class_metadata:normalize_field_shape/2` (ADR 0125
 §2.2/§3.4, BT-3574) — the shared leaf both this live flattener and the
 build-time `beamtalk_release_shapes` extractor use, rather than two
 independent implementations of the same `field_types`/`field_kinds` ->
-`shape()` zip (AGENTS.md's no-duplicate-implementations rule). See also
-`field_type_to_binary/1`, this function's per-value normaliser, which
-delegates the same way.
+`shape()` zip (AGENTS.md's no-duplicate-implementations rule).
 """.
--spec normalize_shape(#{atom() => atom()}, #{atom() => atom()}) -> shape().
+-spec normalize_shape(#{atom() => beamtalk_meta_type:repr()}, #{atom() => atom()}) -> shape().
 normalize_shape(FieldTypes, FieldKinds) ->
     beamtalk_class_metadata:normalize_field_shape(FieldTypes, FieldKinds).
-
--doc """
-The `none` -> `<<"Dynamic">>` sentinel normalisation every `field_types`
-read in this module uses. Delegates to
-`beamtalk_class_metadata:field_type_to_binary/1` — see `normalize_shape/2`'s
-doc.
-""".
--spec field_type_to_binary(atom()) -> binary().
-field_type_to_binary(Atom) -> beamtalk_class_metadata:field_type_to_binary(Atom).
