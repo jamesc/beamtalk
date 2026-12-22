@@ -977,14 +977,9 @@ beamtalk_supervisor_class(Pid, Id) ->
 %% generated module; `nil` if the process is not a marked supervisor.
 -spec supervisor_callback_module(pid()) -> module() | nil.
 supervisor_callback_module(Pid) ->
-    case erlang:process_info(Pid, dictionary) of
-        {dictionary, Dict} when is_list(Dict) ->
-            case lists:keyfind('$initial_call', 1, Dict) of
-                {'$initial_call', {supervisor, Module, _Arity}} -> Module;
-                _ -> nil
-            end;
-        _ ->
-            nil
+    case beamtalk_process_dictionary:read(Pid, '$initial_call') of
+        {ok, {supervisor, Module, _Arity}} -> Module;
+        _ -> nil
     end.
 
 %% Map a compiled module atom to its Beamtalk class name via the class
@@ -1027,15 +1022,7 @@ is_supervisor_pid(Pid, _Unknown) ->
 %% future behaviour-based probe; Phase 1 relies on the standard marker.
 -spec looks_like_supervisor(pid()) -> boolean().
 looks_like_supervisor(Pid) when is_pid(Pid) ->
-    case erlang:process_info(Pid, dictionary) of
-        {dictionary, Dict} when is_list(Dict) ->
-            case lists:keyfind('$initial_call', 1, Dict) of
-                {'$initial_call', {supervisor, _Mod, _Arity}} -> true;
-                _ -> false
-            end;
-        _ ->
-            false
-    end.
+    supervisor_callback_module(Pid) =/= nil.
 
 %%% ============================================================================
 %%% Inspector child handles (ADR 0095 supervisor-aware inspection)
