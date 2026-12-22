@@ -1055,8 +1055,8 @@ fn class_references(module: &Module) -> Vec<(String, Span)> {
 }
 
 /// Collects every class reference in `expr` — expression-position
-/// `ClassReference`s plus the class names in `match:` arm and destructuring
-/// patterns — walking with the shared
+/// `ClassReference`s, the class names in `match:` arm and destructuring
+/// patterns, and those in the types of locals and block parameters — walking with the shared
 /// [`crate::ast_walker::walk_expression_and_patterns`]. Hits within one call
 /// are left in source order.
 fn collect_all_references(expr: &Expression, hits: &mut Vec<(String, Span)>) {
@@ -1068,7 +1068,12 @@ fn collect_all_references(expr: &Expression, hits: &mut Vec<(String, Span)>) {
         WalkNode::Pattern(Pattern::Constructor { class, .. } | Pattern::Type { class, .. }) => {
             hits.push((class.name.to_string(), class.span));
         }
-        _ => {}
+        WalkNode::Expr(expr) => {
+            crate::ast_walker::for_each_expr_type_annotation(expr, &mut |ann| {
+                collect_all_type_refs(ann, hits);
+            });
+        }
+        WalkNode::Pattern(_) => {}
     });
     hits[first_new..].sort_by_key(|hit| hit.1.start());
 }
@@ -2044,6 +2049,20 @@ mod tests {
         assert_eq!(counter.line, 2);
         let integer = hits.iter().find(|h| h.class == "Integer").unwrap();
         assert_eq!(integer.line, 3);
+    }
+
+    #[test]
+    fn all_refs_collects_the_types_of_locals_and_block_parameters() {
+        let src = "m =>\n  c :: Counter := Clock new\n  items collect: [:x :: List(Integer) | x]";
+        let hits: Vec<(String, u32)> = find_all_references_in_source(src)
+            .into_iter()
+            .map(|hit| (hit.class, hit.line))
+            .collect();
+        let expected = [("Counter", 2), ("Clock", 2), ("List", 3), ("Integer", 3)];
+        assert_eq!(
+            hits,
+            expected.map(|(class, line)| (class.to_string(), line))
+        );
     }
 
     #[test]
