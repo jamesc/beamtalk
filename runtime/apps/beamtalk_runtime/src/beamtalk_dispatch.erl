@@ -89,7 +89,8 @@ never an `{error, _}` result: it propagates unchanged.
     super_value/4,
     inherited_target/2,
     invoke_resolved/6,
-    responds_to/2
+    responds_to/2,
+    overrides_object/2
 ]).
 
 -include("beamtalk.hrl").
@@ -565,6 +566,37 @@ Used by Object's `respondsTo:` implementation to check the full hierarchy.
 -spec responds_to(selector(), class_name()) -> boolean().
 responds_to(Selector, ClassName) ->
     beamtalk_behaviour_intrinsics:classCanUnderstandFromName(ClassName, Selector).
+
+-doc """
+Whether some class from `ClassName` up to, but not including, `Object` has its
+own method for `Selector`: one written on the class (in source, patched with
+`>>`, or given to `ClassBuilder`), so it wins over the `Object` protocol.
+
+Read from the published method records, not from `has_method_local/1`, which
+also accepts the reflection arms a compiled class's dispatch function generates
+(`class`, `fieldNames`, ...). Those are not overrides.
+""".
+-spec overrides_object(class_name(), selector()) -> boolean().
+overrides_object(ClassName, Selector) ->
+    Step = fun
+        (Root, _Depth) when Root =:= 'Object'; Root =:= 'ProtoObject' ->
+            {found, false};
+        (Name, _Depth) ->
+            case beamtalk_class_metadata:lookup_method_record(Name, instance, Selector) of
+                {ok, _} ->
+                    {found, true};
+                not_found ->
+                    case beamtalk_class_metadata:lookup_superclass(Name) of
+                        {ok, Super} when Super =/= none, Super =/= nil -> {next, Super};
+                        _ -> {found, false}
+                    end
+            end
+    end,
+    Ctx = #{start => ClassName, selector => Selector},
+    case beamtalk_hierarchy:walk_or_warn(ClassName, Step, overrides_object, Ctx) of
+        {found, Overrides} -> Overrides;
+        _ -> false
+    end.
 
 %%% ============================================================================
 %%% Internal Functions

@@ -1596,6 +1596,20 @@ file-defined method produces, so `super` /
 `self` resolve — it is not a naive runtime closure. Class methods built this way
 are callable and reflectable (ADR 0084).
 
+**`super` in a method block.** In a `methods:`, `addMethod:body:`,
+`classMethods:` or `addClassMethod:body:` block of a `classBuilder … register`
+cascade, `super` starts above the class being built, not above the class the
+block is written in. The block's first parameter is the receiver. As with any
+`super`, the cascade must be inside a method (the REPL's top level rejects it).
+It needs a literal `name:` symbol in the same cascade: a `super` in an instance-method block
+of a cascade with a computed name is a compile error. A block stored in a
+variable first, or given to a builder outside such a cascade, is an ordinary
+closure, and its `super` belongs to the method that wrote it.
+
+**Inherited methods.** A built class inherits its superclass's methods, following
+a reload of the superclass. A `printString`, `displayString` or `hash` a
+superclass writes wins over `Object`'s, as in a file-defined subclass.
+
 **Incremental piece API.** A class can be assembled one piece at a time before
 `register` — the "browser" use case. The `add*` setters write the same maps the
 bulk setters do, and `removeMethod:` / `removeClassMethod:` drop a piece:

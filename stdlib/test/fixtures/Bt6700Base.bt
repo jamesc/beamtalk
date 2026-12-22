@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6700: a superclass that writes its own Object-protocol methods.
+Value subclass: Bt6700Base
+
+  printString -> String => "a Bt6700Base"
+
+  displayString -> String => "Bt6700"
+
+  hash -> Integer => 6700

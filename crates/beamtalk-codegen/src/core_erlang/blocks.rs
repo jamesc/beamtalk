@@ -34,6 +34,7 @@
 //! x holder x what the block writes) through the full pipeline to show that
 //! every validated source takes one of those two routes.
 
+use super::generator::BuilderInstanceSuper;
 use super::{CodeGenError, CoreErlangGenerator, Result};
 use crate::core_erlang::carrier::Lowered;
 use crate::core_erlang::threading_analysis::ThreadedLocals;
@@ -296,17 +297,31 @@ impl CoreErlangGenerator {
             this.block_depth += 1;
 
             let mut param_parts: Vec<Document<'static>> = Vec::new();
+            let mut first_param = None;
             for (i, param) in block.parameters.iter().enumerate() {
                 if i > 0 {
                     param_parts.push(Document::Str(", "));
                 }
                 let var_name = this.fresh_var(&param.name);
+                first_param.get_or_insert_with(|| var_name.clone());
                 param_parts.push(leaf::var(var_name));
             }
             let header = docvec!["fun (", Document::Vec(param_parts), ") -> "];
 
+            // A `ClassBuilder` instance-method block: `super` in its body
+            // (nested blocks included) starts above the built class.
+            let outer_super = this.builder_instance_super.clone();
+            if let (Some(class), Some(receiver)) =
+                (this.builder_instance_blocks.get(&block.span), first_param)
+            {
+                this.builder_instance_super = Some(BuilderInstanceSuper {
+                    class: class.clone(),
+                    receiver,
+                });
+            }
             // Generate block body as Document; restore block_depth even on error.
             let body = this.generate_block_body(block);
+            this.builder_instance_super = outer_super;
             this.block_depth -= 1;
             body.map(|body| (header, body))
         });

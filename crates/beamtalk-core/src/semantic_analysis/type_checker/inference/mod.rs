@@ -997,6 +997,9 @@ impl TypeChecker {
             // `Concrete` for `IntBase extends Base(Integer)`). Falls back to
             // the parent's symbolic placeholders when no extends-annotation
             // mapping is recorded.
+            Expression::Super(_) if self.builder_method_depth > 0 => {
+                InferredType::Dynamic(DynamicReason::Unknown)
+            }
             Expression::Super(_) => {
                 if let Some(InferredType::Known {
                     class_name,
