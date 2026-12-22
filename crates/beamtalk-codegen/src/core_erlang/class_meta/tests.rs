@@ -1096,3 +1096,18 @@ fn test_meta_self_applied_renders_structurally_so_long_types_fit_an_atom() {
     let longest = doc.split('\'').skip(1).step_by(2).map(str::len).max();
     assert!(longest.is_some_and(|n| n <= 255), "{doc}");
 }
+
+#[test]
+fn test_meta_self_applied_union_and_singleton_arguments() {
+    // beamtalk_workspace_signature_store_tests renders this same term back to
+    // this same text.
+    let dt = DeclaredType::parse("Self(Integer | Nil, #north)");
+    let doc = CoreErlangGenerator::meta_type_repr_doc(
+        &CoreErlangGenerator::declared_type_to_meta_repr(&dt, &[]),
+    );
+    assert_eq!(
+        doc.to_pretty_string(),
+        "{'generic', 'Self', [{'union', ['Integer', 'Nil']}, {'singleton', 'north'}]}"
+    );
+    assert_eq!(dt.to_string(), "Self(Integer | Nil, #north)");
+}
