@@ -8,7 +8,7 @@
 //! Validators that check for code quality issues:
 //! - Redundant assignment `x := x`
 //! - Literal boolean conditions
-//! - Stored loop conditions that cannot change
+//! - Stored loop conditions that cannot see the body's writes
 //! - Empty method bodies
 //! - Effect-free statements
 
@@ -67,8 +67,8 @@ pub(crate) fn check_redundant_assignment(module: &Module, diagnostics: &mut Vec<
 /// things that do change, so the message does not claim the loop cannot end.
 ///
 /// A block keeps the values its locals had when it was created, so in
-/// `c := [x < 3]. c whileTrue: [x := x + 1]` the condition answers the same on
-/// every turn and the loop never ends.
+/// `c := [x < 3]. c whileTrue: [x := x + 1]` the condition never sees the new
+/// `x`; here it answers the same on every turn and the loop never ends.
 ///
 /// Silent when the variable holds anything but one block literal in this method
 /// (it is reassigned, or it is a parameter), when the condition is inline, when
