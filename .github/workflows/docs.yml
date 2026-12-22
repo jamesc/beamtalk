@@ -52,6 +52,9 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
+          # The same debug build as ci.yml's `build`, which saves the entry.
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: Build compiler

@@ -223,8 +223,8 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-workspaces: desktop/src-tauri -> target
-          rust-cache-save-if: 'true'
+          # No cache: runs on a release tag or by hand, where no other run can reuse it.
+          rust-cache: 'false'
 
       - name: Install Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6

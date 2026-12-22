@@ -113,7 +113,8 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang-cache: 'true'
-          rust-cache-save-if: 'true'
+          # No cache: instrumented once a day, evicted before the next run.
+          rust-cache: 'false'
 
       - name: Add the llvm-tools component
         run: rustup component add llvm-tools-preview
@@ -250,7 +251,8 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang-cache: 'true'
-          rust-cache-save-if: 'true'
+          # No cache: instrumented once a day, evicted before the next run.
+          rust-cache: 'false'
 
       # Lean pre-build (no `cargo build --all-targets`): the Erlang suites
       # drive `cargo run --bin beamtalk`, which builds just the binary and

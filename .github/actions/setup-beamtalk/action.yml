@@ -40,9 +40,20 @@ inputs:
   rust-cache-workspaces:
     description: rust-cache `workspaces`
     default: '.'
+  # The Rust cache rule (BT-6862). The repository has 10 GB of Actions cache for
+  # everything, and what is saved past it evicts what pull requests restore.
+  #   1. An entry is saved only on main. One saved on a pull request's or a tag's
+  #      ref can be read by no other pull request or tag.
+  #   2. One entry per distinct build (toolchain, image, profile, flags), saved by
+  #      one job. Every other job with that build takes its `shared-key` and sets
+  #      `rust-cache-save-if: 'false'`.
+  #   3. A job that runs only on a schedule, a tag or by hand owns no entry: it
+  #      restores a push job's, or runs without one.
+  # So the default saves on a push to main only. `scripts/ci/test_rust_cache_rule.py`
+  # lists the owners and checks the rest.
   rust-cache-save-if:
-    description: rust-cache `save-if`
-    default: ${{ github.ref == 'refs/heads/main' }}
+    description: rust-cache `save-if` (see the Rust cache rule above)
+    default: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
   rust-cache-on-failure:
     description: rust-cache `cache-on-failure` (save the cache even when a later step fails)
     default: 'false'
