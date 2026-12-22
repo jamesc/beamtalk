@@ -170,6 +170,7 @@ bounded(ClassName, #send{deadline = Deadline} = Send, Start) ->
 
 %% In a supervised child's factory the supervisor makes the send, and the actor is linked to
 %% it. One started in a helper process gets its link here.
+%% One that crashed before that is reported to the supervisor as `noproc`.
 -spec supervised(T) -> T.
 supervised({ok, #beamtalk_object{pid = Pid}} = Result) ->
     case get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY) of

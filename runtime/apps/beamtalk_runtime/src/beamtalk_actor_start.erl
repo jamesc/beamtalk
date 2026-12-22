@@ -878,16 +878,17 @@ start_link_and_await(StartFun, InitArgs, Link) ->
     end.
 
 -doc """
-Run `Start`, which starts an actor linked to this process and answers its object, and drop
-the link before exits stop being trapped, so neither the actor's exit nor its kill reaches
-the caller. Any other answer of `Start`, and an exception, passes through.
+Run `Start`, which starts a process linked to this one and answers its pid or its object, and
+drop the link before exits stop being trapped, so neither the new process's exit nor its kill
+reaches the caller. Any other answer of `Start`, and an exception, passes through. For an
+actor's dynamic spawn and for a top-level supervisor (ADR 0135 §1: unlinked, like `Actor
+spawn`; a failing `init/1` exits through the link, BT-3965).
 
-The caller is any process that sends `spawn`, with links of its own. A process it was linked
-to that exits while `Start` runs has its effect when `Start` is over: a crash ends a caller
-that does not trap exits, a normal exit leaves nothing in its mailbox.
+The caller is any process that sends `spawn` or `supervise`, with links of its own. A process
+it was linked to that exits while `Start` runs has its effect when `Start` is over: a crash
+ends a caller that does not trap exits, a normal exit leaves nothing in its mailbox.
 """.
--spec start_unlinked(fun(() -> {ok, #beamtalk_object{} | Other} | {error, term()})) ->
-    {ok, #beamtalk_object{} | Other} | {error, term()}.
+-spec start_unlinked(fun(() -> Result)) -> Result.
 start_unlinked(Start) ->
     {links, Linked} = erlang:process_info(self(), links),
     OldTrap = erlang:process_flag(trap_exit, true),
@@ -895,6 +896,7 @@ start_unlinked(Start) ->
         Result = Start(),
         case Result of
             {ok, #beamtalk_object{pid = Pid}} -> ok = maybe_unlink_started(unlinked, Pid);
+            {ok, Pid} when is_pid(Pid) -> ok = maybe_unlink_started(unlinked, Pid);
             _ -> ok
         end,
         Result
