@@ -215,6 +215,7 @@ TestCase subclass: ServerDeferredReplyTest
     shown := server describeHandle
     self assert: (shown at: 1) equals: "ReplyTo"
     self assert: (shown at: 2)
+    server stop
 
   // === Stop interaction ===
   testStopWithParkedCallerRaisesActorDead =>

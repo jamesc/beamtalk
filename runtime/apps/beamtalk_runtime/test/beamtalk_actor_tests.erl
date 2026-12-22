@@ -4636,6 +4636,13 @@ bt6793_answer_after_caller_timeout_is_silent_test() ->
     ?awaitMessage({answered, ok, ok}, 1000),
     ?assertEqual({messages, []}, process_info(self(), messages)).
 
+%% White-box: a `'$bt_call_from'` cell in the shape the previous version of
+%% the module wrote, as a reload during a dispatch leaves it.
+bt6793_uninstall_call_from_reads_the_previous_cell_shape_test() ->
+    bt4090_clean(),
+    put('$bt_call_from', {deferred, {self(), make_ref()}}),
+    ?assert(beamtalk_actor:uninstall_call_from()).
+
 bt4090_reply_to_dead_caller_is_silent_test() ->
     Dead = spawn(fun() -> ok end),
     Ref = monitor(process, Dead),

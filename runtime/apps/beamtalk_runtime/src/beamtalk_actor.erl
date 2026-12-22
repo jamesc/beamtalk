@@ -1032,6 +1032,7 @@ clear_pending_actions() ->
             ok
     end,
     _ = erase(?CALL_FROM_KEY),
+    _ = erase(?DEFERRED_ANSWERED_KEY),
     ok.
 
 -doc """
@@ -1057,6 +1058,9 @@ uninstall_call_from() ->
     case erase(?CALL_FROM_KEY) of
         {deferred, _From, Answered} ->
             put(?DEFERRED_ANSWERED_KEY, Answered),
+            true;
+        %% Left by this module's previous version, reloaded mid-dispatch.
+        {deferred, _From} ->
             true;
         _ ->
             false
