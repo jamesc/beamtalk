@@ -58,12 +58,12 @@ const FRAGMENTS: &[&str] = &[
     "ParentThing subclass: ChildThing\n  state: extra = 0\n  bump => extra := extra + 1",
 ];
 
-// `has_balanced_delimiters`/`FORMAT_ARTIFACT_PATTERNS` live in
+// `has_balanced_delimiters`/`core_erlang_format_artifacts` live in
 // `beamtalk_core::test_helpers::test_support` so the `compile_pipeline`
 // fuzz target can share the same structural-validity checks instead of
 // duplicating them.
 use beamtalk_core::test_helpers::test_support::{
-    CORE_ERLANG_FORMAT_ARTIFACT_PATTERNS as FORMAT_ARTIFACT_PATTERNS, arb_program,
+    arb_program, core_erlang_format_artifacts,
     core_erlang_has_balanced_delimiters as has_balanced_delimiters, core_erlang_structural_issues,
 };
 use beamtalk_core::unparse::unparse_module;
@@ -134,15 +134,14 @@ proptest! {
         let module = parse_source(&input);
         let options = CodegenOptions::new("prop_artifact_test");
         if let Ok(output) = generate_module(&module, options) {
-            for pattern in FORMAT_ARTIFACT_PATTERNS {
-                prop_assert!(
-                    !output.contains(pattern),
-                    "Core Erlang output contains format artifact {:?} for input {:?}:\n{}",
-                    pattern,
-                    input,
-                    &output[..output.floor_char_boundary(500)],
-                );
-            }
+            let artifacts = core_erlang_format_artifacts(&output);
+            prop_assert!(
+                artifacts.is_empty(),
+                "Core Erlang output contains format artifacts {:?} for input {:?}:\n{}",
+                artifacts,
+                input,
+                &output[..output.floor_char_boundary(500)],
+            );
         }
     }
 }
