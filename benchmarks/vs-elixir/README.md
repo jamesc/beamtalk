@@ -24,7 +24,7 @@ just bench-vs-elixir profile              # per-row function call counts
 just bench-vs-elixir invalidate 20        # invalidate/1 over N subclasses x K static call keys
 ```
 
-or `benchmarks/vs-elixir/run.sh [bench|profile|invalidate] [ROUNDS] [ROWS]`. The script
+or `benchmarks/vs-elixir/run.sh [--layouts N] [bench|profile|invalidate] [ROUNDS] [ROWS]`. The script
 builds the Beamtalk package with `beamtalk build --force --optimize`, compiles the mix
 project, compiles the harness, then starts one `erl` node with the Beamtalk
 runtime and stdlib, Elixir, and both sides' modules on the code path.
@@ -32,6 +32,32 @@ runtime and stdlib, Elixir, and both sides' modules on the code path.
 runtime and stdlib (an installed `dist/` or a dev tree's `runtime/`), which is
 how the in-flight PRs below were measured. Elixir comes from the repo's
 `.tool-versions`.
+
+## Code layouts (BT-6669)
+
+Where the JIT places a module's machine code moves a timing by tens of percent
+with no change to the code it runs (BT-6661: `benchmarks-game`'s binary-trees
+by up to 40%). Rounds repeat one layout, so they agree with each other and do
+not show it. `--layouts N` (1 to 13, default 1) times the same build under N
+layouts and prints one report per layout, each after a `# layout i/N (pad P)`
+line. A layout loads an unrelated module of P trivial functions before anything
+else (`erl -s padP start`), which moves every module loaded after it; the first
+is no pad at all, so 1 is a plain run. The method and pad sizes are
+`bench/bench.py --layouts` in beamtalk-examples; the code is
+[`../layouts.sh`](../layouts.sh), shared with `../dispatch-overhead/run.sh`.
+
+To compare two builds, run each with `--layouts 5` or more and compare the two
+results with the nightly's script:
+
+```bash
+BEAMTALK=/path/a/beamtalk benchmarks/vs-elixir/run.sh --layouts 5 bench 5 7a,16a > a.md
+BEAMTALK=/path/b/beamtalk benchmarks/vs-elixir/run.sh --layouts 5 bench 5 7a,16a > b.md
+python3 scripts/ci/vs_elixir_nightly.py parse a.md --out a.json
+python3 scripts/ci/vs_elixir_nightly.py parse b.md --out b.json
+python3 scripts/ci/vs_elixir_nightly.py compare b.json --baseline a.json
+```
+
+A difference that matters moves both the best and the median over the layouts.
 
 | Path | What |
 |---|---|
@@ -53,8 +79,9 @@ with the previous night. Nothing else in this directory changes.
 |---|---|
 | Rows | 7a-7d (actor sync read, state update, cast, `self hasField:`) and 16a-16d (actor start-up: async start + `continueWith:` + stop, with args, plain `Actor` spawn + stop, 100 in flight) |
 | Rounds | 5 (`BENCH_ROUNDS` in the workflow); row 0 always runs |
-| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. ns/op is from the untraced timed pass (see Method); it was taken under the GC trace until `results/bench-untraced-time.md`, so the first night after that change compares untraced figures with a traced baseline (rows 16a-16d drop sharply and pass; 7a-7d move less), and the 45% threshold below was derived from traced runs. The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
-| Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), timed in the same node and rounds. A row is *over the threshold* when that ratio is more than **45%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
+| Layouts | 5 (`BENCH_LAYOUTS` in the workflow), each with its own 5 rounds (see [Code layouts](#code-layouts-bt-6669)) |
+| Recorded | Beamtalk ns/op, reductions/op and words/op, net of the loop baseline, plus Elixir ns/op measured in the same node as a control. ns/op is from the untraced timed pass (see Method); it was taken under the GC trace until `results/bench-untraced-time.md`, so the first night after that change compares untraced figures with a traced baseline (rows 16a-16d drop sharply and pass; 7a-7d move less). The control is each row's Elixir equivalent; for 16a, 16b and 16d it was the bare `spawn_monitor` floor until `results/bench-equivalents.md`, so the first night after that change compares a lower BT/EX ratio with a baseline taken against the floor (it passes, and becomes the new baseline) |
+| Gate | Time only: Beamtalk ns/op **relative to the Elixir ns/op of the same row** (BT/EX), taken per layout (both sides are timed in the same node and rounds). A row is *over the threshold* when **both** its best and its median BT/EX over the layouts are more than **35%** above the baseline's (`THRESHOLD_PCT`), or when a baseline row is missing tonight (a row must be in every layout's report). `ok (layout)` in the table marks a row where only one of the two is over. Reductions and words are shown, never gated: BT-4842 showed reductions staying flat while latency rose 5x |
 | Confirmation | A row **fails the night only when it is over the threshold in two measurements on different runners** (BT-4853). When the first comparison finds a row over, job `vs-elixir-confirm` runs the same rows on a fresh runner in the same nightly and compares with the same baseline; the night fails only for rows over in both. A row over in the first measurement only is reported as "not confirmed" in the job summary and the night passes. A normal night does not start the second job. A retry inside one job would not count: runner speed is the noise, and the retry shares the runner |
 | Baseline | the `vs-elixir-nightly` artifact (`results.json`) of the latest earlier run on the same branch. It is uploaded only when the night passes, so a confirmed regression never becomes the baseline. A night that passes because a row was not confirmed stores that row at its **old baseline figures** (tonight's figures for the other rows), so a slow drift cannot ratchet the baseline up |
 | First run | no earlier artifact: the table shows the current figures, the check passes and the night becomes the baseline |
@@ -62,46 +89,43 @@ with the previous night. Nothing else in this directory changes.
 
 A row whose Elixir control is under 0.5 ns net is shown but not gated. The summary shows raw ns and the Elixir control beside the gated ratio.
 
-### Why 45%, and row 7c (BT-4853)
+### Why best and median, and why 35% (BT-6669)
 
-Nine reports from `main` between 14 and 18 Nov (the `vs-elixir-nightly-report`
-artifacts, including the failed nightly of 18 Nov and its re-run). The table is
-the BT/EX ratio of each gated row: the largest rise between any earlier run
-and a later one (what a stale baseline can produce), and max/min over the
-runs. Rows 7a-7d never changed code (reductions are identical in every run), so
-their spread is runner noise alone. Rows 16a-16d dropped sharply from the
-17 Nov run on (reductions 180 -> 40 for 16a): that is a real speed-up, so
-their figures are taken for the six runs before it and for the three after it
-separately.
+Eight runs of one build, 5 layouts and 5 rounds each, on a shared 4-vCPU cloud
+container (OTP 28, Elixir 1.20.1). "Worst rise" is the largest increase of a
+row's BT/EX from any of the 8 runs to any other, all of them the same code, so
+all of it is noise:
 
-| Row | Worst rise vs an earlier run | max/min | Runs |
-|---|--:|--:|---|
-| 7a | +38% | +42% | all 9 |
-| 7b | +39% | +39% | all 9 |
-| 7c | +23% | +53% | all 9 |
-| 7d | +17% | +17% | all 9 |
-| 16a | +28% / +11% | +28% / +40% | before / after the speed-up (6 / 3 runs) |
-| 16b | +21% / +14% | +21% / +36% | before / after |
-| 16c | +32% / -6% | +32% / +41% | before / after |
-| 16d | +15% / +30% | +15% / +44% | before / after |
+| Row | Spread over the layouts of one run (median run) | Worst rise, one layout | Worst rise, best | Worst rise, median | Worst rise, both (the gate) |
+|---|--:|--:|--:|--:|--:|
+| 7a | 39% | +70% | +29% | +28% | +21% |
+| 7b | 43% | +56% | +23% | +27% | +14% |
+| 7c | 31% | +51% | +41% | +23% | +20% |
+| 7d | 35% | +81% | +30% | +51% | +30% |
+| 16a | 71% | +106% | +41% | +31% | +31% |
+| 16b | 74% | +174% | +53% | +73% | +32% |
+| 16c | 56% | +131% | +43% | +35% | +32% |
+| 16d | 19% | +97% | +37% | +32% | +32% |
 
-* The old 25% was inside the noise: five of the eight rows rose by more than
-  25% between two runs of unchanged code, and two runs failed on it with no
-  Beamtalk slowdown (a bench run on 15 Nov on 16a, the nightly of 18 Nov on 7a;
-  the 18 Nov re-run passed).
-  The Elixir control alone moves 25-40% between runners (7a: 1362 to 2303 ns).
-* **45%** is just above the worst single rise seen (+39%). A real slowdown
-  below 45% is not caught by one night; the confirmation rule is what keeps the
-  threshold from having to sit higher still, and the figures stay in the table
-  for review.
+* One layout, what the nightly timed before, rose by up to 174% between two
+  runs of the same build. The best or the median alone still reaches 53% and
+  73%. A rise in **both** stayed at or below +32%.
+* **35%** is just above that. The old 45% was set just above the worst rise of a
+  single layout across nightly runners (+39%, BT-4853), and later `main`
+  nightlies went past it (7c +70% from one night to the next).
+* The measurement above is on one machine. Between two nightlies the runners
+  also differ; the confirming job covers a row that a runner pushes over, and
+  the nightly table shows both rises and both times for every row, so the
+  threshold can be revisited from the nightlies.
 * The confirmation rule does not remove baseline noise: both measurements are
-  compared with the same baseline, so a baseline that happened to be taken on a
-  fast control runner makes both look slow. The threshold is what covers that.
-* **Row 7c stays gated, at the same threshold.** Its Elixir control is small
-  (220-350 ns), but its ratio moved less than 7a's and 7b's (worst rise +23%
-  against +38% and +39%), so the data gives no reason for a different
-  threshold, report-only status or more rounds. Revisit if a night shows
-  otherwise.
+  compared with the same baseline. The threshold is what covers that.
+* The first night after this change compares 5 layouts with a baseline taken
+  from one, which counts as both its best and its median: it errs towards
+  passing for that night.
+
+Cost: on the same container these rows took 25 s with one layout and 119 s with
+five (both with the package build), so about 1.5 minutes more in a job that runs
+8 to 15 minutes of its 30. The 5 rounds per layout stay.
 
 To try it on a branch: run the Nightly workflow with `workflow_dispatch`,
 `bench_only` set (skips the macOS, Windows and dist jobs). The first dispatch

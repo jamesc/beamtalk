@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       threshold_pct:
-        description: 'vs-elixir bench: override the regression threshold in percent (default 45; a tight value such as 0 exercises the confirming job)'
+        description: 'vs-elixir bench: override the regression threshold in percent (default 35; a tight value such as 0 exercises the confirming job)'
         type: string
         default: ''
       baseline_branch:
@@ -57,10 +57,13 @@ env:
   CARGO_INCREMENTAL: "0"
   # Names the channel in `beamtalk --version` (BT-4812).
   BEAMTALK_BUILD_CHANNEL: nightly
-  # vs-elixir-bench and vs-elixir-confirm (BT-4844, BT-4853): both jobs must use the same rows, rounds and threshold.
+  # vs-elixir-bench and vs-elixir-confirm (BT-4844, BT-4853): both jobs must use the same rows, rounds, layouts and threshold.
   BENCH_ROWS: 7a,7b,7c,7d,16a,16b,16c,16d
   BENCH_ROUNDS: '5'
-  THRESHOLD_PCT: ${{ inputs.threshold_pct || '45' }}
+  # Code layouts each measurement times the build under (BT-6669): a row is over only when
+  # its best and its median over them both are (see benchmarks/vs-elixir/README.md).
+  BENCH_LAYOUTS: '5'
+  THRESHOLD_PCT: ${{ inputs.threshold_pct || '35' }}
   ARTIFACT_NAME: vs-elixir-nightly
 
 jobs:
@@ -606,8 +609,9 @@ jobs:
 
   # ─── vs-elixir actor rows: time compared with the previous night (BT-4844) ─
   # Runs rows 7a-7d and 16a-16d of benchmarks/vs-elixir and compares each row's
-  # Beamtalk ns/op, relative to the same row's Elixir control, with the last
-  # stored night of the same branch. Runner speed is the noise source, so a
+  # Beamtalk ns/op, relative to the same row's Elixir control, at its best and
+  # median over BENCH_LAYOUTS code layouts, with the last stored night of the
+  # same branch. Runner speed and code layout are the noise sources, so a
   # row over THRESHOLD_PCT does not fail the night on its own (BT-4853): when
   # anything is over, job vs-elixir-confirm measures again on a fresh runner
   # and fails only the rows that are over in both. A normal night runs one job.
@@ -636,6 +640,7 @@ jobs:
         with:
           rows: ${{ env.BENCH_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
+          layouts: ${{ env.BENCH_LAYOUTS }}
 
       - name: Fetch the previous night's results
         id: baseline
@@ -730,6 +735,7 @@ jobs:
         with:
           rows: ${{ env.BENCH_ROWS }}
           rounds: ${{ env.BENCH_ROUNDS }}
+          layouts: ${{ env.BENCH_LAYOUTS }}
 
       - name: Fetch the first measurement and the same baseline
         run: |
