@@ -90,12 +90,6 @@ and are enumerated through the owner of their metadata row
 
 -type class_name() :: atom().
 -type selector() :: atom().
-%% ADR 0068: Runtime representation of types in method_info metadata.
-%% Atoms for concrete types, tagged tuples for type parameters and generic types.
--type meta_type_repr() ::
-    atom()
-    | {type_param, Name :: atom(), Index :: integer()}
-    | {generic, Base :: atom(), Params :: [meta_type_repr()]}.
 -type method_info() :: #{
     arity => non_neg_integer(),
     block => fun(),
@@ -130,11 +124,9 @@ and are enumerated through the owner of their metadata row
     %% Class-side method display signatures for :help command
     class_method_signatures = #{} :: #{selector() => binary()},
     %% ADR 0045: Machine-readable return-type map for chain resolution.
-    %% ADR 0068: Values may be atoms (concrete types) or tagged tuples:
-    %%   {type_param, Name :: atom(), Index :: integer()}
-    %%   {generic, Base :: atom(), Params :: [meta_type_repr()]}
-    method_return_types = #{} :: #{selector() => meta_type_repr()},
-    class_method_return_types = #{} :: #{selector() => meta_type_repr()},
+    %% ADR 0068: Values are atoms (concrete types) or tagged tuples.
+    method_return_types = #{} :: #{selector() => beamtalk_meta_type:repr()},
+    class_method_return_types = #{} :: #{selector() => beamtalk_meta_type:repr()},
     %% ADR 0033: Runtime-embedded documentation
     doc = none :: binary() | none,
     method_docs = #{} :: #{selector() => binary()},

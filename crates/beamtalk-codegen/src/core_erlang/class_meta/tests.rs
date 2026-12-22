@@ -1013,7 +1013,7 @@ fn test_meta_synthesized_value_methods_agree_with_hierarchy() {
 #[test]
 fn test_meta_field_types_map_records_shape_as_dictionary() {
     // A shape lists every key, so its raw text can exceed Erlang's 255-byte
-    // atom limit; metadata erases it to `Dictionary` (`DeclaredType::erase_shapes`).
+    // atom limit; metadata records it as `Dictionary`.
     let keys: String = (0..20)
         .map(|i| format!("#aVeryLongFieldKeyName{i} => String"))
         .collect::<Vec<_>>()
@@ -1022,7 +1022,7 @@ fn test_meta_field_types_map_records_shape_as_dictionary() {
     let (module, diags) =
         beamtalk_core::source_analysis::parse(beamtalk_core::source_analysis::lex_with_eof(&src));
     assert!(diags.is_empty(), "{diags:?}");
-    let doc = CoreErlangGenerator::meta_field_types_map(&module.classes[0].state);
+    let doc = CoreErlangGenerator::meta_field_types_map(&module.classes[0].state, &[]);
     let text = doc.to_pretty_string();
     assert!(text.contains("'cfg' => 'Dictionary'"), "{text}");
 }
@@ -1096,17 +1096,38 @@ fn test_meta_self_applied_renders_structurally_so_long_types_fit_an_atom() {
     assert!(longest.is_some_and(|n| n <= 255), "{doc}");
 }
 
+/// `beamtalk_meta_type_tests` (Erlang) reads the same file and renders each
+/// term back to its text, so the two sides cannot drift.
 #[test]
-fn test_meta_self_applied_union_and_singleton_arguments() {
-    // beamtalk_workspace_signature_store_tests renders this same term back to
-    // this same text.
-    let dt = DeclaredType::parse("Self(Integer | Nil, #north)");
-    let doc = CoreErlangGenerator::meta_type_repr_doc(
-        &CoreErlangGenerator::declared_type_to_meta_repr(&dt, &[]),
+fn meta_type_repr_matches_shared_fixture() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/apps/beamtalk_runtime/test/fixtures/meta_type_conformance.json");
+    let raw = std::fs::read_to_string(&path).expect("read meta_type_conformance.json");
+    let cases: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("fixture is JSON");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let text = case["text"].as_str().expect("text");
+        let dt = DeclaredType::parse(text);
+        assert_eq!(dt.to_string(), text);
+        let doc = CoreErlangGenerator::meta_type_repr_doc(
+            &CoreErlangGenerator::declared_type_to_meta_repr(&dt, &[]),
+        );
+        assert_eq!(doc.to_pretty_string(), case["term"], "{text}");
+    }
+}
+
+#[test]
+fn test_meta_field_types_map_uses_the_method_signature_encoding() {
+    let module = parse_single_class_module(
+        "Object subclass: Foo(T)\n  state: a :: T = nil\n  state: b :: List(T) | Nil = nil\n  state: c = nil\n",
     );
-    assert_eq!(
-        doc.to_pretty_string(),
-        "{'generic', 'Self', [{'union', ['Integer', 'Nil']}, {'singleton', 'north'}]}"
+    let class = &module.classes[0];
+    let text = CoreErlangGenerator::meta_field_types_map(&class.state, &class.type_params)
+        .to_pretty_string();
+    assert!(text.contains("'a' => {'type_param', 'T', 0}"), "{text}");
+    assert!(
+        text.contains("'b' => {'union', [{'generic', 'List', [{'type_param', 'T', 0}]}, 'Nil']}"),
+        "{text}"
     );
-    assert_eq!(dt.to_string(), "Self(Integer | Nil, #north)");
+    assert!(text.contains("'c' => 'none'"), "{text}");
 }

@@ -34,6 +34,9 @@ used to guarantee is kept here:
 
 -export([spawn_actor/4, run_tests/5]).
 
+%% The reply tag `[alias | Alias]` is OTP's own improper list.
+-dialyzer({no_improper_lists, run_tests/5}).
+
 %% The class send being answered, and when its wait for a loading class ends.
 -record(send, {
     class_pid :: pid(),
