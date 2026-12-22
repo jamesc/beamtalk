@@ -106,6 +106,13 @@ def capture(cmd, env=None, cwd=None):
     return proc.returncode, proc.stdout
 
 
+def utf8_stdio():
+    """Print UTF-8 whatever the console's code page is (cp1252 on a Windows runner)."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def have(program):
     return shutil.which(program) is not None
 
@@ -1279,9 +1286,7 @@ def cmd_git_bash(args):
 
 
 def main(argv=None):
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    utf8_stdio()
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("runtime")

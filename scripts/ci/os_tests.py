@@ -81,6 +81,7 @@ def bunit(tests, fixtures, root=j.ROOT):
 
 def main(argv=None):
     """Every stage after the build runs, so one run names every failure."""
+    j.utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--epmd-port", required=True)
     args = parser.parse_args(argv)

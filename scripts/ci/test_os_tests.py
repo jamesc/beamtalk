@@ -8,8 +8,11 @@ below: one that uses them is in the list, or is in `NOT_RUN` with the reason.
 """
 
 import fnmatch
+import io
+import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,6 +100,16 @@ class Selection(unittest.TestCase):
                                text=True).stdout.splitlines()
         for pattern in table["gate"]["os_dependent"]["patterns"]:
             self.assertTrue(any(fnmatch.fnmatchcase(f, pattern) for f in files), pattern)
+
+
+class Main(unittest.TestCase):
+    def test_prints_on_a_cp1252_console(self):
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with mock.patch.object(sys, "stdout", console), mock.patch.dict(os.environ), \
+                mock.patch.object(os_tests, "build", lambda: 0), \
+                mock.patch.object(os_tests, "bunit", lambda *_: 0), \
+                mock.patch.object(j, "run", lambda *_, **__: 0):
+            self.assertEqual(os_tests.main(["--epmd-port=1"]), 0)
 
 
 class Bunit(unittest.TestCase):
