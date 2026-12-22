@@ -249,14 +249,12 @@ Nested values expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x:
 - **depth cap** (default 5) — guards pathological nesting
 - **width cap** (default ~50 elements per collection, matching Elixir's `:limit`)
 - **total-length cap** — guards wide-and-shallow blowups
-- **cycle guard** — prints an elision marker (`...`) / back-reference instead of
-  looping
 
 When any bound is hit, the truncated position renders as `...`. Common cases (a
 `Line` of two `Point`s, a small record-of-records) expand fully; only genuinely
-large or cyclic graphs are elided. Values are immutable trees post-ADR 0042, so
-cycles are rare among `Value`s; the guard primarily protects against
-actor/collection references.
+large graphs are elided. Values are immutable trees post-ADR 0042, so a `Value`
+cannot contain itself, and an actor renders as its label. There was also a cycle
+guard; it only ever elided the second of two equal siblings, so BT-6809 removed it.
 
 **Overrides (added by BT-6787).** A nested value whose class overrides
 `printString` renders through the override, not through its fields, at any depth
@@ -272,9 +270,8 @@ never falls back to the fields. An override is bounded:
 - A stdlib override that reaches no user code (`DateTime`, `Duration`) runs in
   the caller, at no extra cost.
 
-The REPL's own answer is an exception, unchanged from before: when the override
-of the answered value fails, or that of an element of an answered list or tuple,
-the REPL shows the value's fields (`Tok(secret: "s3cret")`).
+The REPL's own answer follows the same rule (BT-6809): a value whose override
+fails shows as `Tok(...)`, and the reply carries a warning that names the class.
 
 Who overrides `printString` is resolved at every print, by the same lookup as a
 send, so a hot reload that adds or removes an override shows in the next print.
@@ -300,7 +297,7 @@ is not part of any protocol and its contract change creates no conformance issue
 The compiled stdlib (`object.bt`, `value.bt`) and the runtime fallback
 (`beamtalk_object_ops.erl`, `beamtalk_primitive.erl`, `beamtalk_reflection.erl`)
 must produce **byte-identical** output for the same value. The structural
-renderer (format, sorting, bounds, cycle guard) is implemented once as a shared
+renderer (format, sorting, bounds) is implemented once as a shared
 runtime primitive and called from both paths. All Core Erlang fragments are built
 via the `Document`/typed-leaf API.
 

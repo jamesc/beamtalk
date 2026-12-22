@@ -255,67 +255,81 @@ result encoder (`beamtalk_repl_json`).
 -spec run_bounded(fun(() -> term()), pos_integer()) -> {ok, term()} | error.
 run_bounded(Fun, Timeout) ->
     Caller = self(),
-    Tag = make_ref(),
+    %% The worker's messages come through an alias, so one that is late (the
+    %% scheduler stalled) is dropped, not left in the caller's mailbox, where an
+    %% actor's `handleInfo:` would get it (BT-6809).
+    Alias = erlang:alias(),
     Deadline = erlang:monotonic_time(millisecond) + Timeout,
     %% The watchdog is spawned first and itself spawns the worker, so there is
     %% no instant at which a live worker has no watchdog: if the caller dies at
     %% any point, the watchdog (monitoring it from its first action; a monitor
     %% on an already dead process fires at once) kills the worker.
-    _Watchdog = spawn(fun() ->
-        CallerRef = erlang:monitor(process, Caller),
-        {Worker, WorkerRef} = spawn_opt(
-            fun() ->
-                _ = erlang:put(?DEADLINE_KEY, Deadline),
-                Result =
-                    try
-                        {ok, Fun()}
-                    catch
-                        _:_ -> error
-                    end,
-                Caller ! {Tag, Result}
-            end,
-            [
-                monitor,
-                {max_heap_size, #{
-                    size => ?WORKER_MAX_HEAP_WORDS, kill => true, error_logger => false
-                }}
-            ]
-        ),
-        Caller ! {Tag, worker, Worker},
+    Watchdog = spawn(fun() -> watchdog(Caller, Alias, Fun, Deadline, Timeout) end),
+    Result =
         receive
-            {'DOWN', CallerRef, process, _, _} -> ok;
-            {'DOWN', WorkerRef, process, _, _} -> ok
-        after Timeout + ?WATCHDOG_GRACE_MS -> ok
+            {Alias, worker, Worker} ->
+                await_bounded(Worker, Alias, Deadline)
+        after Timeout ->
+            Watchdog ! {Alias, stop},
+            error
         end,
-        exit(Worker, kill)
-    end),
-    receive
-        {Tag, worker, Pid} ->
-            await_bounded(Pid, Tag, Timeout)
-    after ?WATCHDOG_GRACE_MS * 5 ->
-        error
-    end.
+    _ = erlang:unalias(Alias),
+    ok = flush(Alias),
+    Result.
 
--spec await_bounded(pid(), reference(), pos_integer()) -> {ok, term()} | error.
-await_bounded(Pid, Tag, Timeout) ->
-    Ref = erlang:monitor(process, Pid),
+-spec watchdog(pid(), reference(), fun(() -> term()), integer(), pos_integer()) -> true.
+watchdog(Caller, Alias, Fun, Deadline, Timeout) ->
+    CallerRef = erlang:monitor(process, Caller),
+    {Worker, WorkerRef} = spawn_opt(
+        fun() ->
+            _ = erlang:put(?DEADLINE_KEY, Deadline),
+            Result =
+                try
+                    {ok, Fun()}
+                catch
+                    _:_ -> error
+                end,
+            Alias ! {Alias, Result}
+        end,
+        [
+            monitor,
+            {max_heap_size, #{
+                size => ?WORKER_MAX_HEAP_WORDS, kill => true, error_logger => false
+            }}
+        ]
+    ),
+    Alias ! {Alias, worker, Worker},
     receive
-        {Tag, Result} ->
+        {'DOWN', CallerRef, process, _, _} -> ok;
+        {'DOWN', WorkerRef, process, _, _} -> ok;
+        %% The caller gave up before it knew the worker.
+        {Alias, stop} -> ok
+    after Timeout + ?WATCHDOG_GRACE_MS -> ok
+    end,
+    exit(Worker, kill).
+
+-spec await_bounded(pid(), reference(), integer()) -> {ok, term()} | error.
+await_bounded(Worker, Alias, Deadline) ->
+    Ref = erlang:monitor(process, Worker),
+    receive
+        {Alias, Result} ->
             erlang:demonitor(Ref, [flush]),
             Result;
-        {'DOWN', Ref, process, Pid, _Reason} ->
+        {'DOWN', Ref, process, Worker, _Reason} ->
             %% Heap-killed or crashed before replying.
             error
-    after Timeout ->
-        exit(Pid, kill),
-        %% Once the worker's 'DOWN' arrives it can send nothing more, so the
-        %% flush below leaves no stray reply in the caller's mailbox.
+    after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
+        exit(Worker, kill),
         receive
-            {'DOWN', Ref, process, Pid, _} -> ok
-        end,
-        receive
-            {Tag, _} -> ok
-        after 0 -> ok
-        end,
-        error
+            {'DOWN', Ref, process, Worker, _} -> error
+        end
+    end.
+
+%% Drop what arrived before the alias was turned off.
+-spec flush(reference()) -> ok.
+flush(Alias) ->
+    receive
+        {Alias, _} -> flush(Alias);
+        {Alias, worker, _} -> flush(Alias)
+    after 0 -> ok
     end.
