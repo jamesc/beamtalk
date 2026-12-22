@@ -20,61 +20,61 @@
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(1, 2, 7, 5)
+// => [1,2,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(1, 2, 8, 5)
+// => [1,2,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
-// => #(1, 2, 6)
+// => [1,2,6]
 
 (Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(1, 2, 7, 5)
+// => [1,2,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(1, 2, 8, 5)
+// => [1,2,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
-// => #(1, 2, 6)
+// => [1,2,6]
 
 // A changed default.
 :load tests/repl-protocol/fixtures/bt6691_live_base_v2.bt
@@ -84,61 +84,61 @@ Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(10, 2, 9, 5)
+// => [10,2,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(10, 2, 9, 5)
+// => [10,2,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(10, 2, 7, 5)
+// => [10,2,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(10, 2, 8, 5)
+// => [10,2,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
-// => #(10, 2, 6)
+// => [10,2,6]
 
 (Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(10, 2, 9, 5)
+// => [10,2,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(10, 2, 9, 5)
+// => [10,2,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(10, 2, 7, 5)
+// => [10,2,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(10, 2, 8, 5)
+// => [10,2,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
-// => #(10, 2, 6)
+// => [10,2,6]
 
 // An added field.
 :load tests/repl-protocol/fixtures/bt6691_live_base_v3.bt
@@ -148,61 +148,61 @@ Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m, (Bt6691LiveLeaf l: 9) z)
-// => #(10, 2, 9, 5, 3)
+// => [10,2,9,5,3]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m, Bt6691LiveLeaf build z)
-// => #(10, 2, 9, 5, 3)
+// => [10,2,9,5,3]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m, Bt6691LiveLeaf new z)
-// => #(10, 2, 7, 5, 3)
+// => [10,2,7,5,3]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m, (Bt6691LiveLeaf new: #{#l => 8}) z)
-// => #(10, 2, 8, 5, 3)
+// => [10,2,8,5,3]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m, #z) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m, (Bt6691LiveMid m: 6) z)
-// => #(10, 2, 6, 3)
+// => [10,2,6,3]
 
 (Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m, (Bt6691LiveLeaf l: 9) z)
-// => #(10, 2, 9, 5, 3)
+// => [10,2,9,5,3]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m, Bt6691LiveLeaf build z)
-// => #(10, 2, 9, 5, 3)
+// => [10,2,9,5,3]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m, Bt6691LiveLeaf new z)
-// => #(10, 2, 7, 5, 3)
+// => [10,2,7,5,3]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m, (Bt6691LiveLeaf new: #{#l => 8}) z)
-// => #(10, 2, 8, 5, 3)
+// => [10,2,8,5,3]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m, #z) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m, (Bt6691LiveMid m: 6) z)
-// => #(10, 2, 6, 3)
+// => [10,2,6,3]
 
 // Removed fields.
 :load tests/repl-protocol/fixtures/bt6691_live_base_v4.bt
@@ -212,61 +212,61 @@ Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m, #z) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(11, 9, 5)
+// => [11,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(11, 9, 5)
+// => [11,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(11, 7, 5)
+// => [11,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(11, 8, 5)
+// => [11,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) m)
-// => #(11, 6)
+// => [11,6]
 
 (Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(11, 9, 5)
+// => [11,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(11, 9, 5)
+// => [11,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(11, 7, 5)
+// => [11,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(11, 8, 5)
+// => [11,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) m)
-// => #(11, 6)
+// => [11,6]
 
 // Back to the shape the subclasses were compiled against.
 :load tests/repl-protocol/fixtures/bt6691_live_base_v1.bt
@@ -276,61 +276,61 @@ Bt6691LiveLeaf new fieldNames asSet == #(#a, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(1, 2, 7, 5)
+// => [1,2,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(1, 2, 8, 5)
+// => [1,2,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
-// => #(1, 2, 6)
+// => [1,2,6]
 
 (Bt6691LiveLeaf l: 9) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf l: 9) a, (Bt6691LiveLeaf l: 9) b, (Bt6691LiveLeaf l: 9) l, (Bt6691LiveLeaf l: 9) m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf build fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf build a, Bt6691LiveLeaf build b, Bt6691LiveLeaf build l, Bt6691LiveLeaf build m)
-// => #(1, 2, 9, 5)
+// => [1,2,9,5]
 
 Bt6691LiveLeaf new fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #(Bt6691LiveLeaf new a, Bt6691LiveLeaf new b, Bt6691LiveLeaf new l, Bt6691LiveLeaf new m)
-// => #(1, 2, 7, 5)
+// => [1,2,7,5]
 
 (Bt6691LiveLeaf new: #{#l => 8}) fieldNames asSet == #(#a, #b, #l, #m) asSet
 // => true
 
 #((Bt6691LiveLeaf new: #{#l => 8}) a, (Bt6691LiveLeaf new: #{#l => 8}) b, (Bt6691LiveLeaf new: #{#l => 8}) l, (Bt6691LiveLeaf new: #{#l => 8}) m)
-// => #(1, 2, 8, 5)
+// => [1,2,8,5]
 
 (Bt6691LiveMid m: 6) fieldNames asSet == #(#a, #b, #m) asSet
 // => true
 
 #((Bt6691LiveMid m: 6) a, (Bt6691LiveMid m: 6) b, (Bt6691LiveMid m: 6) m)
-// => #(1, 2, 6)
+// => [1,2,6]
 
 Bt6691LiveLeaf removeFromSystem
 // => nil

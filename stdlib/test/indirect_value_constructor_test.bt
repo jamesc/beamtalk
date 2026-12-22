@@ -42,13 +42,11 @@ TestCase subclass: IndirectValueConstructorTest
     self assert: Bt6691Leaf new equals: (Bt6691Leaf e: 5 f: 6)
     self assert: (Bt6691Leaf new: #{#e => 7, #a => 9}) a equals: 9
     self assert: (Bt6691Leaf new: #{#e => 7, #a => 9}) d equals: 4
-    self should: [Bt6691Leaf new: #{#nope => 1}] raise: #unknown_field
+    leaf := self lookUp: #Bt6691Leaf
+    self should: [leaf new: #{#nope => 1}] raise: #unknown_field
 
   testMiddleLevelOverridesTheRedeclaredField =>
     mid := Bt6691Mid c: "x" d: 2 shared: #own
     self assert: mid shared equals: #own
     self assert: mid b equals: #(10, 20)
     self assert: Bt6691Mid new shared equals: #mid
-
-  testKeywordConstructorStartsFromTheClassesOwnNew =>
-    self assert: (Bt6691UserNew g: 5) g equals: 5

@@ -759,8 +759,9 @@ class_self_new_checked(ClassName, InitMap) ->
     class_self_new(ClassName, resolve_module_or_raise(ClassName, 'new:'), [InitMap]).
 
 -doc """
-BT-6058: the keyword constructor of a sub-subclass (`class x: a y: b`,
-auto-generated) builds `#{x => A, y => B}` for its own class and calls its own
+BT-6058: the keyword constructor of a sub-subclass with its own class-side
+`new` (`class x: a y: b`, auto-generated; any other sub-subclass builds its map
+from the parent's `new/0` without coming here, BT-6691) builds `#{x => A, y => B}` for its own class and calls its own
 module's `new/1`. `Module` is that module and `Keys` the literal's keys: when
 `declared_fast/2` says every key is declared for `ClassName` and the verdict's
 module is `Module`, call `Module:__new_unchecked/1`; otherwise `Module:new/1`,
