@@ -46,6 +46,10 @@ heir_test_() ->
                 fun ensure_shared_table_creates_then_adopts/0},
             {"ensure_shared_table/2 tolerates a creation race",
                 fun ensure_shared_table_tolerates_race/0},
+            {"ensure_heir_owned_table/2: the heir owns it, whoever asks",
+                fun ensure_heir_owned_table_owner/0},
+            {"ensure_heir_owned_table/2 with bad options leaves the heir alive",
+                fun ensure_heir_owned_table_bad_options/0},
             {"ensure_table/2 on a caller-owned table does not call the heir",
                 fun ensure_table_owned_skips_heir_call/0},
             {"trace store crash: tables survive and are reclaimed by the new store",
@@ -192,6 +196,24 @@ ensure_shared_table_tolerates_race() ->
     [P ! stop || P <- Pids],
     ?assertEqual(lists:duplicate(20, ok), Results),
     ?assertNotEqual(undefined, ets:whereis(?TABLE)).
+
+%% White-box: ?TABLE is a scratch table this test creates, to pin that a second call keeps its rows.
+ensure_heir_owned_table_owner() ->
+    HeirPid = whereis(beamtalk_ets_heir),
+    Opts = [named_table, public, set],
+    ?assertEqual(ok, beamtalk_ets_heir:ensure_heir_owned_table(?TABLE, Opts)),
+    ?assertEqual(HeirPid, ets:info(?TABLE, owner)),
+    ets:insert(?TABLE, {kept, 1}),
+    ?assertEqual(ok, beamtalk_ets_heir:ensure_heir_owned_table(?TABLE, Opts)),
+    ?assertEqual([{kept, 1}], ets:lookup(?TABLE, kept)).
+
+ensure_heir_owned_table_bad_options() ->
+    HeirPid = whereis(beamtalk_ets_heir),
+    ?assertEqual(
+        {error, badarg},
+        beamtalk_ets_heir:ensure_heir_owned_table(?TABLE, [named_table, no_such_option])
+    ),
+    ?assertEqual(HeirPid, whereis(beamtalk_ets_heir)).
 
 restart_diagnostics(Name, OldPid) ->
     Sup = whereis(beamtalk_runtime_sup),
