@@ -25,6 +25,7 @@
 //! harness.
 
 use beamtalk_cli::env::Env;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -254,8 +255,9 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
     let mut others = String::new();
     for app in apps {
         let mut files = Vec::new();
+        let mut seen = HashSet::new();
         for (dir, _) in priv_dirs(app) {
-            collect_files(&dir, &mut files)?;
+            collect_files(&dir, &mut files, &mut seen)?;
         }
         files.sort();
         let (native, rest): (Vec<_>, Vec<_>) =
@@ -313,18 +315,33 @@ fn list_files(out: &mut String, app: &str, files: &[Utf8PathBuf]) {
     }
 }
 
-/// Add every file under `dir` to `files`.
-fn collect_files(dir: &Utf8Path, files: &mut Vec<Utf8PathBuf>) -> Result<()> {
+/// Add every file under `dir` to `files`, following directory links as a
+/// release does when it copies `priv/`. `seen` holds the canonical directories
+/// already walked, so a link back to one ends there.
+fn collect_files(
+    dir: &Utf8Path,
+    files: &mut Vec<Utf8PathBuf>,
+    seen: &mut HashSet<Utf8PathBuf>,
+) -> Result<()> {
+    let context = || format!("Failed to read '{dir}'");
+    let canonical = dir
+        .canonicalize_utf8()
+        .into_diagnostic()
+        .wrap_err_with(context)?;
+    if !seen.insert(canonical) {
+        return Ok(());
+    }
     let entries = dir
         .read_dir_utf8()
         .into_diagnostic()
-        .wrap_err_with(|| format!("Failed to read '{dir}'"))?;
+        .wrap_err_with(context)?;
     for entry in entries {
-        let entry = entry.into_diagnostic()?;
-        if entry.file_type().into_diagnostic()?.is_dir() {
-            collect_files(entry.path(), files)?;
+        let path = entry.into_diagnostic()?.into_path();
+        // `is_dir` follows links; a dangling one is listed as a file.
+        if path.is_dir() {
+            collect_files(&path, files, seen)?;
         } else {
-            files.push(entry.path().to_path_buf());
+            files.push(path);
         }
     }
     Ok(())
@@ -894,6 +911,26 @@ mod tests {
             assert!(err.contains(library), "got: {err}");
             assert!(!err.contains("data.txt"), "got: {err}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_priv_native_library_behind_a_directory_link_is_an_error() {
+        use std::os::unix::fs::symlink;
+
+        let dir = ScratchDir::new("priv-link");
+        let app = app_with(&dir.path, "pkg", &[]);
+        let (out, private) = (dir.path.join("pkg/out"), dir.path.join("pkg/priv"));
+        std::fs::create_dir_all(&out).expect("mkdir out");
+        std::fs::create_dir_all(&private).expect("mkdir priv");
+        std::fs::write(out.join("nif.so"), b"").expect("write nif.so");
+        symlink("../out", private.join("lib")).expect("link lib");
+        // A cycle ends the walk instead of repeating it.
+        symlink("../priv", out.join("back")).expect("link back");
+
+        let options = beamtalk_core::CompilerOptions::default();
+        let err = check_priv_dirs(&[app], &options).unwrap_err().to_string();
+        assert!(err.contains("priv/lib/nif.so"), "got: {err}");
     }
 
     #[test]
