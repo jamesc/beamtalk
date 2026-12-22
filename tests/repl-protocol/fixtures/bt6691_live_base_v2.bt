@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: reloaded over by value_defaults_reload.btscript: a changed default.
+Value subclass: Bt6691LiveBase
+  field: a = 10
+  field: b = 2

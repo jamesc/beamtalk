@@ -15,9 +15,15 @@ sealed typed Object subclass: OS
 
   /// Execute a shell command and return its trimmed stdout as a String.
   ///
-  /// Runs the command through the shell with a default 30-second timeout.
+  /// The whole string is one shell command line (`/bin/sh -c` on Unix,
+  /// `cmd.exe /c` on Windows), so `;`, `&&`, pipes and variables work there as
+  /// they do in that shell. The exit status is not reported: a failing command
+  /// answers what it wrote to stdout.
+  ///
+  /// Runs with a default 30-second timeout.
   /// Raises a `#timeout` error if the command does not exit within the limit,
-  /// or an `#output_too_large` error if stdout exceeds 10 MB.
+  /// or an `#output_too_large` error if stdout exceeds 10 MB. On Unix both
+  /// errors also kill the command and the processes it started.
   ///
   /// ## Examples
   /// ```beamtalk

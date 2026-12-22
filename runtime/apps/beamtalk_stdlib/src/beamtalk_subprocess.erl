@@ -229,7 +229,7 @@ dispatch_call({exitCode, []}, _From, State) ->
 dispatch_call({close, []}, _From, State) ->
     handle_close(State);
 dispatch_call(Msg, _From, State) ->
-    ?LOG_WARNING("Unknown call", #{message => Msg, domain => [beamtalk, stdlib]}),
+    ?LOG_WARNING("Unknown call", beamtalk_subprocess_port:unknown_call_meta(Msg)),
     {reply, {error, unknown_call}, State}.
 
 -doc "Ignore casts.".

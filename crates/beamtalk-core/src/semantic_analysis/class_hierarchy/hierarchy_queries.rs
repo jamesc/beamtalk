@@ -1092,7 +1092,7 @@ impl ClassHierarchy {
         class_methods.push(MethodInfo::synthesized(
             kw_sel.clone(),
             class_name.clone(),
-            Some(crate::synthetic_selectors::synthesized_constructor_return_type(class_name)),
+            Some(crate::synthetic_selectors::synthesized_constructor_return_type()),
             slots.iter().map(|(_, ty)| ty.clone()).collect(),
             Some(EcoString::from("*(compiler-generated)*")),
         ));

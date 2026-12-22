@@ -215,7 +215,9 @@ When generating hints in Core Erlang, use the binary literal format:
   #<100>(8,1,'integer',['unsigned'|['big']])}#
 ```
 
-Or use a helper function in the codegen to generate this automatically.
+In codegen, `leaf::binary_lit` writes this form. For a text the module carries as data (a
+source, a doc comment, a signature) use `leaf::embedded_text`: the same literal in the `.beam`,
+at about a fiftieth of the `.core` text.
 
 ### Benefits
 

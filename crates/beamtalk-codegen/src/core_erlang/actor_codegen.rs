@@ -384,7 +384,7 @@ impl CoreErlangGenerator {
             docs.push(docvec![
                 "\n",
                 "'__beamtalk_protocol_source'/0 = fun () ->\n    ",
-                leaf::binary_lit(source),
+                leaf::embedded_text(source),
                 "\n",
             ]);
         }
