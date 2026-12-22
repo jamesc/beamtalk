@@ -162,15 +162,4 @@ Used by Dictionary>>printString and REPL display.
 -spec print_string(map()) -> binary().
 print_string(Map) ->
     %% Strip the $beamtalk_class tag if present (plain dictionaries don't have it)
-    PlainMap = maps:remove(?BT_CLASS_TAG_KEY, Map),
-    Pairs = maps:fold(
-        fun(K, V, Acc) ->
-            KeyStr = beamtalk_primitive:print_string(K),
-            ValStr = beamtalk_primitive:print_string(V),
-            [iolist_to_binary([KeyStr, <<" => ">>, ValStr]) | Acc]
-        end,
-        [],
-        PlainMap
-    ),
-    SortedPairs = lists:sort(Pairs),
-    iolist_to_binary([<<"#{">>, lists:join(<<", ">>, SortedPairs), <<"}">>]).
+    beamtalk_primitive:print_string(maps:remove(?BT_CLASS_TAG_KEY, Map)).

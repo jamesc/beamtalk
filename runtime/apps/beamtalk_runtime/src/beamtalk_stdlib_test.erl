@@ -276,8 +276,11 @@ format_result(V) when
     %% live actor instances — beamtalk_primitive:print_string/1 handles all three.
     beamtalk_primitive:print_string(V);
 format_result(V) when is_map(V) ->
-    %% Use print_string for Beamtalk display format
-    beamtalk_primitive:print_string(V);
+    %% Use print_string for Beamtalk display format, with the oracle's hang
+    %% guard (see the list clause) as the only bound on a nested printString.
+    beamtalk_actor_print:with_value_guard(
+        ?ORACLE_PRINT_HANG_GUARD_MS, fun() -> beamtalk_primitive:print_string(V) end
+    );
 format_result(V) when is_list(V) ->
     case V of
         [] ->

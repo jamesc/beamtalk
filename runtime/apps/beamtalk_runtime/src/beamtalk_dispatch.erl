@@ -91,7 +91,8 @@ never an `{error, _}` result: it propagates unchanged.
     inherited_target/2,
     invoke_resolved/6,
     responds_to/2,
-    overrides_object/2
+    overrides_object/2,
+    method_owner/2
 ]).
 
 -include("beamtalk.hrl").
@@ -663,6 +664,21 @@ overrides_object(ClassName, Selector) ->
     case beamtalk_hierarchy:walk_or_warn(ClassName, Step, overrides_object, Ctx) of
         {found, Overrides} -> Overrides;
         _ -> false
+    end.
+
+-doc """
+The class whose method answers a send of `Selector` to an instance of
+`ClassName`, and its module (`undefined` for a method held as a runtime fun, a
+module-less `ClassBuilder` class), or `none`. The same resolution, and the same
+memo, as the send itself (`resolve_owner/2`), so a hot reload shows at once.
+""".
+-spec method_owner(class_name(), selector()) ->
+    {ok, class_name(), module() | undefined} | none.
+method_owner(ClassName, Selector) ->
+    case resolve_owner(ClassName, Selector) of
+        {owner, Owner, Module} -> {ok, Owner, Module};
+        {runtime_fun, Owner, _ClassPid} -> {ok, Owner, undefined};
+        _ -> none
     end.
 
 %%% ============================================================================
