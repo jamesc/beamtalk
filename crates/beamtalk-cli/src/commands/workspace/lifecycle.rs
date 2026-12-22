@@ -19,7 +19,9 @@ use super::epmd::{
     EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS, EPMD_CONFLICT_MAX_RETRIES,
     EPMD_CONFLICT_RETRY_INTERVAL_MS, is_epmd_name_conflict, wait_for_epmd_deregistration,
 };
-use super::node_state::{is_node_running, recorded_process_alive, workspace_node_may_be_live};
+use super::node_state::{
+    is_node_running, recorded_process_alive, unresponsive_node_error, workspace_node_may_be_live,
+};
 use super::process::start_detached_node;
 use super::storage::{
     NodeInfo, WorkspaceMetadata, acquire_workspace_lock, cleanup_stale_node_info, generate_cookie,
@@ -302,14 +304,8 @@ pub fn get_or_start_workspace(
         // not answer: keep its node.info (prune relies on it to spare the
         // directory) and say so, rather than starting a second node that
         // epmd would reject.
-        if recorded_process_alive(&node_info) {
-            return Err(miette!(
-                "Workspace '{workspace_id}' has a node (PID {}) that is still running but \
-                 does not answer on port {}. Run `beamtalk workspace stop {workspace_id} \
-                 --force` or end that process, then try again.",
-                node_info.pid,
-                node_info.port
-            ));
+        if let Some(err) = unresponsive_node_error(&workspace_id, &node_info) {
+            return Err(err);
         }
         // Stale node.info file - orphaned workspace detected
         eprintln!("Cleaning up orphaned workspace: {workspace_id}");
@@ -382,14 +378,25 @@ pub fn get_or_start_workspace(
 /// The error for a workspace whose node name another node already holds in
 /// epmd (BT-5396): typically a same-named workspace started under another
 /// `HOME`/`BEAMTALK_HOME` by another user or CI job on the same epmd.
+///
+/// A node this workspace has on record never gets here
+/// ([`unresponsive_node_error`] names its PID first), so the holder's PID is
+/// unknown: the message says how to look it up instead (BT-6894).
 fn node_name_in_use_error(workspace_id: &str, node_name: &str) -> miette::Report {
     let port = beamtalk_workspace::epmd::epmd_port();
+    // The node name is on the node's command line (`-sname`).
+    let find = if cfg!(unix) {
+        let short_name = node_name.split('@').next().unwrap_or(node_name);
+        format!("\nTo find the process that holds the name: `pgrep -fl {short_name}`")
+    } else {
+        String::new()
+    };
     miette!(
         "Node name '{node_name}' is already in use: another node registered it with epmd \
          (port {port}) and it did not go away within {EPMD_CONFLICT_DEREGISTER_TIMEOUT_SECS}s.\n\
          A workspace named '{workspace_id}' is probably running under another HOME or \
          BEAMTALK_HOME. Stop it, pick a different workspace name, or give each user or CI \
-         job its own epmd with ERL_EPMD_PORT."
+         job its own epmd with ERL_EPMD_PORT.{find}"
     )
 }
 
@@ -660,7 +667,7 @@ pub fn list_workspaces(paths: &BeamtalkPaths) -> Result<WorkspaceListing> {
             };
 
             let (status, node) = probe_node_status(paths, &workspace_id);
-            let port = node.as_ref().map(|i| i.port);
+            let port = node.as_ref().and_then(NodeInfo::reported_port);
             let pid = node.as_ref().map(|i| i.pid);
 
             summaries.push(WorkspaceSummary {
@@ -1116,7 +1123,7 @@ pub fn workspace_status(
 
     let (status, node) = probe_node_status(paths, &workspace_id);
     let node_name = node.as_ref().map(|i| i.node_name.clone());
-    let port = node.as_ref().map(|i| i.port);
+    let port = node.as_ref().and_then(NodeInfo::reported_port);
     let pid = node.as_ref().map(|i| i.pid);
 
     Ok(WorkspaceDetail {

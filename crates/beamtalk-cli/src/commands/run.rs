@@ -497,6 +497,9 @@ fn run_connected(
         );
     };
     if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
+        if let Some(err) = workspace::unresponsive_node_error(&workspace_id, &node_info) {
+            return Err(err);
+        }
         miette::bail!(
             "The workspace for this project (`{workspace_id}`) is registered but not \
              running.\n\

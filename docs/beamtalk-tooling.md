@@ -483,6 +483,8 @@ beamtalk -C ~/src/app repl   # Run as if started in that directory (like `git -C
 
 **Remote workspaces (ADR 0165).** `beamtalk repl` and `beamtalk workspace attach` accept an `ssh://[user@]host[:port]/<dir>` address and `beamtalk-mcp` takes `--remote ssh://...`; the remote `beamtalk` runs `-C <dir>` on that host over the system `ssh`, so the workspace cookie never leaves it. `--remote-command <path>` (or `BEAMTALK_REMOTE_COMMAND`) names the remote program. See [Remote Access](development/remote-access.md).
 
+**Stopping a node with undelivered output.** When a workspace node stops, output still queued to a port (for example, for a child process that has stopped reading its input) is given 5 seconds to be delivered. What is left after that is dropped, and the node's exit status is then 255 instead of 0. The workspace has saved its state by then. The limit is the VM flag `+zhft 5000`; without it the node would wait for ever. Releases don't set it.
+
 **Session idle period.** A REPL session whose client disconnected stays resumable for 4 hours, then the workspace stops it. A session no client ever attached to (a dist-attached LiveView) is stopped after the same period without an eval. Change the period with the `BEAMTALK_SESSION_IDLE_SECONDS` environment variable of the workspace node, or with `{beamtalk_workspace, [{session_idle_seconds, N}]}` in `sys.config` (which wins). This is separate from `--idle-timeout`, which stops the whole workspace node.
 
 On startup, the REPL prints the version and a help hint:
@@ -824,9 +826,9 @@ Flushed 1 change(s) across 1 file(s)
 
 If `flush` detects an external edit on a target file the offending entries stay
 pending and surface under the result's `#conflicts` field. Recover with
-`Workspace changes revert: anEntry` (undo one patch by re-installing its prior
-body), `Workspace changes clear` (drop the pending ChangeLog entries — note
-already-installed patches remain live until workspace restart; use `revert:` if
+`Workspace changes revert: anEntry` (undo one change, e.g. by re-installing a
+method's prior body), `Workspace changes clear` (drop the pending ChangeLog
+entries — note already-installed patches remain live until workspace restart; use `revert:` if
 you also want to roll back the in-memory method body), or reconcile the file by
 hand and retry `:flush`.
 

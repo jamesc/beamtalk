@@ -5,6 +5,8 @@ Implemented (2026-09-24) — via Epic
 [BT-3567](https://linear.app/beamtalk/issue/BT-3567) (Phases A–F,
 BT-3568…BT-3576).
 
+> **Correction (2026-12-22, BT-6873).** `beamtalk_actor_sup` is removed. No actor was ever started under it: `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start actors with no supervisor and no link to their creator ([ADR 0059](0059-supervision-tree-syntax.md)), so a crash is logged and the actor stays gone. A restart needs a `Supervisor` class. It is no longer a child in any mode of the table in §1.4. No upgrade step is needed: releases are restart-based (§2.1), so no running node changes its supervisor's child list in place.
+
 ## Context
 
 ### Problem statement
