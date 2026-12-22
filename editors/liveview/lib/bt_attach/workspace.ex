@@ -1935,11 +1935,12 @@ defmodule BtAttach.Workspace do
   end
 
   @doc """
-  Revert one pending in-memory method patch by its `(class, selector)` (ADR 0082
+  Revert one pending in-memory change by its `(class, selector)` (ADR 0082
   Phase 5 `Workspace changes revert:`, BT-2293). This is the ChangeLog viewer's
-  per-entry "revert" action: it re-installs the recorded prior body of the most
-  recent active entry for that target, itself emitting a fresh durable
-  ChangeEntry (the original entry stays in the audit log).
+  per-entry "revert" action: it undoes the most recent active entry for that
+  target. A changed or removed method gets its prior body back; an added method
+  or a new class is removed; a removed class or a rename is restored. For a
+  class-level entry, which has no selector, pass `"new-class"`.
 
   `side` disambiguates a same-selector instance-side entry from a class-side
   one (ADR 0112, BT-3187) — e.g. an unflushed instance-side patch to `#foo` and
@@ -1954,8 +1955,8 @@ defmodule BtAttach.Workspace do
   binaries carried by a `change_history/0` row.
 
   Returns `{:ok, class}` on a successful revert, or `{:error, reason_term}` for
-  a non-revertable entry (new-class creation, class-side patch, no recorded
-  prior body, or no active entry) / an unreachable workspace.
+  an entry that cannot be reverted (no recoverable prior source, or no active
+  entry) / an unreachable workspace.
   """
   def revert(class, selector, side \\ nil) when is_binary(class) and is_binary(selector) do
     # `side` is optional on the wire: a row with no recorded side (a new-class

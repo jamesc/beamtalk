@@ -6681,7 +6681,7 @@ Workspace changes clear                           // drop the pending ChangeLog 
                                                   //   (already-installed patches stay in memory
                                                   //    until workspace restart — use `revert:` to
                                                   //    actually re-install the prior method body)
-Workspace changes revert: anEntry                 // undo one patch (re-install prior body)
+Workspace changes revert: anEntry                 // undo one change (e.g. re-install the prior body)
 // or open the file, reconcile by hand, then:
 Workspace flush                                   // retry once disk matches expectations
 ```
@@ -6916,7 +6916,7 @@ current project's source tree. `Workspace flush` writes only entries where
 | `do: block` | `Nil` | Iterate active entries |
 | `select: block` | `List` | Filter **all** entries (reaches orphans, prior-epoch, and shadowed entries too) |
 | `dirtyMethods` | `Dictionary` | `#{Class => Set(selectors)}` for the active set |
-| `revert: anEntry` | class | Re-install `prev_source` for that entry (itself a durable patch) |
+| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed or renamed |
 | `clear` | `ChangeLog` | Discard every pending entry without writing to disk (memory keeps the patches until restart) |
 | `flushKinds: kinds` | `FlushResult` | Flush only entries matching a Set of `#instance` / `#class` / `#'new-class'` / `#'remove-method'` / `#'remove-class'` / `#'rename-class'` / `#'rename-method'` / `#'class-def'` / `#human` / `#agent` symbols (both dimensions AND together) |
 | `allEntries` | `List(ChangeEntry)` | Every logged entry, including prior-epoch, orphan, shadowed, and clean entries |

@@ -136,18 +136,27 @@ sealed typed Value subclass: ChangeLog
 
   // === Mutating ===
 
-  /// Re-install the prior body of `anEntry`'s method, undoing the patch
-  /// (ADR 0082 Phase 4).
+  /// Undo the change `anEntry` records, in the running system (ADR 0082).
   ///
-  /// The re-install is itself a durable patch that emits a fresh ChangeEntry —
-  /// the original entry is preserved in the log so the audit history is intact.
-  /// `anEntry` is a ChangeEntry obtained from `do:` / `select:`. Raises a
-  /// structured error when the entry's method has no active prior body to
-  /// restore, when the entry is a `#'new-class'` creation (destructive — out of
-  /// scope for this phase), or when re-installing the prior body fails to
-  /// compile.
+  /// `anEntry` is a ChangeEntry obtained from `do:` / `select:`. It names the
+  /// target; what is undone is the most recent active change to that target:
+  ///   - a changed or removed method: its prior body is re-installed, as a
+  ///     durable patch with a ChangeEntry of its own
+  ///   - an added method: the method is removed
+  ///   - a `#'new-class'` creation: the class is removed (ADR 0113)
+  ///   - a `#'remove-class'` removal: the class is re-installed (ADR 0113)
+  ///   - a `#'rename-class'` or `#'rename-method'`: every rewritten site is
+  ///     restored (ADR 0114)
   ///
-  /// Returns the patched class object (matching `compile:source:`).
+  /// Only the first emits a new ChangeEntry. The original entry stays in
+  /// `allEntries`, so the audit history is intact.
+  ///
+  /// Raises a structured error when the target has no active entry (a flushed
+  /// change is undone with git), when the prior source cannot be recovered or no
+  /// longer compiles, when a removed or renamed class's source has changed since,
+  /// and in a release.
+  ///
+  /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///
   /// ## Examples
   /// ```beamtalk
