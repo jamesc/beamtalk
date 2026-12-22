@@ -86,13 +86,17 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang-cache: 'true'
+          # Named so nightly.yml's `windows` and windows-bundle-ctrl-c.yml can restore it.
+          rust-cache-shared-key: platform-check
           # Only main saves. A cache saved from a PR is scoped to that PR's ref, so
           # it never helps another PR and only crowds main's entries out (BT-4609).
           # PR runs restore main's entry.
           # The shards of one OS share one key (the matrix is not part of it), so only
           # the last shard saves: it lints too, so its target dir has everything
           # (each shard builds every test binary), and two shards racing to save
-          # would keep whichever ended first.
+          # would keep whichever ended first. Not only on a push (the Rust cache
+          # rule's default): a push runs this only when Cargo files change, so the
+          # nightly run also refreshes the same entry.
           rust-cache-save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == matrix.shards }}
           rust-cache-on-failure: 'true'
 

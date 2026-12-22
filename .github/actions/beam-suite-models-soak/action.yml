@@ -37,7 +37,7 @@ runs:
       with:
         otp-version: ${{ inputs.otp }}
         rust-cache-shared-key: linux-test
-        rust-cache-save-if: 'true'
+        rust-cache-save-if: 'false'
         erlang-cache: 'true'
         erlang-cache-infix: -otp${{ inputs.otp }}
 

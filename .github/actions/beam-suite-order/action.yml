@@ -24,10 +24,6 @@ inputs:
     description: "Run the run-only recipe over the `build` job's download (ci.yml) instead of building (nightly.yml)"
     required: false
     default: 'false'
-  rust-cache-save-if:
-    description: rust-cache `save-if` (nightly saves; a pull request restores only)
-    required: false
-    default: ${{ github.ref == 'refs/heads/main' }}
 runs:
   using: composite
   steps:
@@ -37,7 +33,7 @@ runs:
         rust: ${{ inputs.from-build != 'true' }}
         rust-cache: ${{ inputs.from-build != 'true' }}
         rust-cache-shared-key: linux-test
-        rust-cache-save-if: ${{ inputs.rust-cache-save-if }}
+        rust-cache-save-if: 'false'
         erlang-cache: ${{ inputs.from-build != 'true' }}
         from-build: ${{ inputs.from-build }}
 

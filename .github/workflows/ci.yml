@@ -298,7 +298,8 @@ jobs:
   # Windows are ci-platforms.yml's opt-in `platform-check` job.
   #
   # Rust cache policy (BT-4609): every job that runs the dev-profile
-  # `just build` shares one rust-cache entry (`shared-key: linux-test`), and
+  # `just build` shares one rust-cache entry (`shared-key: linux-test`), which the
+  # `build` job alone saves (the rule is in setup-beamtalk's action.yml, BT-6862), and
   # every rust-cache in this workflow saves only from main. A cache saved
   # from a PR is scoped to that PR's ref, so per-job keys saved per PR
   # multiplied into dozens of near-identical entries that pushed the repo
@@ -753,6 +754,7 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: Snapshot the .core output (snapshot-only)
@@ -780,6 +782,7 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: Snapshot the .core output (full)
@@ -811,6 +814,7 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: Snapshot the .core output of a relocated worktree (snapshot-only)
@@ -876,6 +880,9 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           erlang: 'false'
+          # `just otp-matrix` builds the debug CLI, as `build` does.
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
 
       # BT-6082 (ADR 0159 decision 2): the newest OTP in the window (`last`
       # after the numeric sort), unless `changes` says the full window runs
