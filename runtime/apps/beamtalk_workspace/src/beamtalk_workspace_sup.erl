@@ -10,11 +10,9 @@
 Per-workspace supervisor
 
 This supervisor manages all components of a persistent workspace:
-- Actor registry (workspace-wide actor tracking)
 - REPL TCP server for client connections
 - Idle monitor for auto-cleanup
 - Workspace metadata tracking
-- Actor supervision (shared across sessions)
 - Session supervision (one per REPL connection)
 
 Architecture (from ADR 0004):
