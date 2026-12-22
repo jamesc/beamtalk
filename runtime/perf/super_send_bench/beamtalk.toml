@@ -4,6 +4,6 @@
 [package]
 name = "super_send_bench"
 version = "0.1.0"
-description = "BT-6570 timing check: a super send costs a small multiple of a self-send"
+description = "BT-6570 cost check: a super send costs a small multiple of a self-send"
 
 [dependencies]

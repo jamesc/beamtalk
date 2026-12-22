@@ -1,63 +1,68 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// BT-6570 / BT-6596: the wall-clock half of stdlib/test/super_send_cost_test.bt.
-// A ratio of two timings is noise-sensitive, so it lives here, in
-// `just test-perf-smoke` (nightly), and not in the default BUnit suite. The
-// Bt6570Super* fixtures are copied in from stdlib/test/fixtures by
+// BT-6570 / BT-6596 / BT-6619: the cost half of
+// stdlib/test/super_send_cost_test.bt, run by `just test-perf-smoke` (nightly).
+// The Bt6570Super* fixtures are copied in from stdlib/test/fixtures by
 // scripts/ci/test-perf-smoke.sh; they are not duplicated in this directory.
 //
-// Serial: the timing must not share the node with other test classes.
+// The unit is reductions (the VM's count of the calls a process makes), not
+// time. Do not compare these ratios with the wall-clock ones this test had
+// before. Those depended on the CPU: a healthy super send took 3.0-3.9x a self
+// send on Linux x86-64 but 5.9-9.2x on macOS arm64 (BT-6821). The reductions of
+// a warm send do not depend on the clock or on what else the machine runs.
+//
+// It does not see a slowdown that costs time but no reductions, such as a
+// slower built-in function or worse machine code.
+//
+// Serial: a class loaded by another test would empty the cache being measured.
 
 TestCase subclass: SuperSendRatioTest
 
   class serial -> Boolean => true
 
-  // A `super` send reads its memoised owner from `persistent_term` and calls
-  // it, so it is compared with one such read, with a key of the same shape.
+  // Reductions of the super sends over those of the self sends (the same on
+  // OTP 28 and 29):
   //
-  // It used to be compared with a self send (limit 5x). A self send costs next
-  // to nothing, so that ratio measured the loop around it, which an M1 runs
-  // twice as fast: a healthy ratio is 3.0-3.9x on Linux x86-64 but 5.9-9.2x on
-  // macOS arm64, and the nightly failed there (BT-6821).
-  testSuperSendIsASmallMultipleOfACachedRead =>
+  //   healthy (memoised owner)            3.8x
+  //   owner computed on every send       12.4x
+  //   full walk, no memoised owner       16.2x
+  testSuperSendIsASmallMultipleOfASelfSend =>
     s := Bt6570SuperSub new
-    key := Tuple withAll: #(
-      #superSendRatioTest,
-      Tuple withAll: #(#super_owner, #Bt6570SuperSub, #foo:)
-    )
-    // The raw read, not `PersistentTerm`, whose own send would be timed too.
-    Erlang persistent_term put: key with: #owner
-    // Each round is ~25ms+, far above the timer's resolution.
-    n := 300000
-    // Warm both paths, then take 7 interleaved rounds (interleaving spreads
-    // slow drift, such as CPU frequency changes, over both sides) and compare
-    // the medians, so a scheduler hiccup or one lucky round cannot decide it.
-    s timeSuper: n
-    self timeRead: n of: key
-    supers := List new
-    reads := List new
-    1
-      to: 7
-      do: [:i |
-        supers := supers add: (s timeSuper: n)
-        reads := reads add: (self timeRead: n of: key)
-      ]
-    Erlang persistent_term erase: key
-    supers := supers sort
-    reads := reads sort
-    ratio := (supers at: 4) / ((reads at: 4) max: 1)
-    // The limit sits between the two measured ranges (macOS: 20 runs each):
-    //
-    //                                  Linux x86-64   macOS arm64
-    //   healthy                        1.35-1.56x     1.07-1.44x
-    //   full walk, no memoised owner   4.0-9.1x       4.03-5.26x
-    ratio < 3 ifFalse: [
-      self fail: "a super send took {ratio}x a cached read (limit 3x): median {supers at: 4} us against {reads at: 4} us for {n} sends; all rounds, sorted: super {supers}, read {reads}"
+    n := 10000
+    self warmUp: s
+    selfCost := self reductionsOf: [s sendSelf: n]
+    superCost := self reductionsOf: [s sendSuper: n]
+    superCost < (selfCost * 5) ifFalse: [
+      self fail: "a super send costs {superCost / selfCost}x a self send (limit 5x): {superCost} reductions against {selfCost} for {n} sends"
     ]
 
-  /// Microseconds for `n` reads of the persistent term `key`.
-  internal timeRead: n :: Integer of: key :: Object -> Integer =>
-    t0 := Time monotonic: #microsecond
-    1 to: n do: [:i | Erlang persistent_term get: key]
-    (Time monotonic: #microsecond) - t0
+  /// Sends until the owner of `super foo:` is in the warm tier of
+  /// `beamtalk_class_derived_cache`. Another process puts it there, for a send
+  /// made at least 100 ms after the last class change; sends cost more before.
+  internal warmUp: s :: Bt6570SuperSub =>
+    deadline := (Time monotonic: #millisecond) + 10000
+    [self isOwnerWarm or: [(Time monotonic: #millisecond) > deadline]] whileFalse: [
+      self reductionsOf: [s sendSelf: 100]
+      self reductionsOf: [s sendSuper: 100]
+    ]
+    self isOwnerWarm ifFalse: [
+      self fail: "the owner of `super foo:` was not in the warm tier of beamtalk_class_derived_cache after 10 s of sends: super sends no longer memoise it, or its key changed"
+    ]
+
+  // An entry of an older generation is stale: a send does not use it.
+  internal isOwnerWarm -> Boolean =>
+    owner := Tuple withAll: #(#super_owner, #Bt6570SuperSub, #foo:)
+    key := Tuple withAll: #(#beamtalk_class_derived_cache, #warm, owner)
+    entry := Erlang persistent_term get: key default: nil
+    entry isNil ifTrue: [^false]
+    (entry at: 1) =:= (Erlang beamtalk_class_derived_cache generation)
+
+  /// Reductions this process spends evaluating `block`.
+  internal reductionsOf: block :: Block -> Integer =>
+    before := self reductions
+    block value
+    self reductions - before
+
+  internal reductions -> Integer =>
+    (Erlang erlang process_info: (Erlang erlang self) item: #reductions) at: 2

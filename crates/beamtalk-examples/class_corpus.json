@@ -5868,12 +5868,12 @@
       {
         "selector": "min:",
         "signature": "min: other",
-        "doc": "Return the smaller of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 min: 7        // => 3\n10 min: 2       // => 2\n1.5 min: 3.0    // => 1.5\n```\nReturn type is `Number` because `other` may be any numeric type;\nif `other` is the smaller value, the result carries its runtime type."
+        "doc": "Return the smaller of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 min: 7        // => 3\n10 min: 2       // => 2\n1.5 min: 3.0    // => 1.5\n```\nThe result is one of the two operands, and the type checker types it so:\n`Integer` for two Integers, `Integer | Float` for a mixed send, and\n`Number` when either operand is only known to be a `Number`."
       },
       {
         "selector": "max:",
         "signature": "max: other",
-        "doc": "Return the larger of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 max: 7        // => 7\n10 max: 2       // => 10\n1.5 max: 3.0    // => 3.0\n```\nReturn type is `Number` because `other` may be any numeric type;\nif `other` is the larger value, the result carries its runtime type."
+        "doc": "Return the larger of the receiver and `other`.\n\n## Examples\n```beamtalk\n3 max: 7        // => 7\n10 max: 2       // => 10\n1.5 max: 3.0    // => 3.0\n```\nThe result is one of the two operands, and the type checker types it so:\n`Integer` for two Integers, `Integer | Float` for a mixed send, and\n`Number` when either operand is only known to be a `Number`."
       },
       {
         "selector": "reciprocal",
