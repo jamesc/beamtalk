@@ -211,6 +211,22 @@ sealed typed Binary subclass: String
   /// ```
   asciiLowercase -> String => @primitive
 
+  /// The receiver in Unicode Normalization Form C (composed).
+  ///
+  /// Text that looks the same can be spelled with different code points: "é"
+  /// is one (U+00E9) or two ("e" and U+0301). Such Strings are not equal until
+  /// both are normalised. Text already in NFC is answered unchanged. Raises
+  /// `type_error` if the receiver is not valid UTF-8 (only possible after
+  /// `asStringUnchecked`).
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (String fromCodePoints: #(101, 769)) asNFC =:= (String fromCodePoint: 233)
+  /// // => true
+  /// "hello" asNFC    // => "hello"
+  /// ```
+  asNFC -> String => (Erlang beamtalk_string) asNFC: self
+
   /// Capitalize the first character.
   ///
   /// ## Examples
