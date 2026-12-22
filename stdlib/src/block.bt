@@ -96,13 +96,14 @@ sealed typed Object subclass: Block
   /// ```
   whileFalse -> Nil => @intrinsic unaryWhileFalse
 
-  /// Evaluate the block repeatedly forever (until an exception is raised).
+  /// Evaluate the block repeatedly forever. It never answers: the loop only
+  /// ends by an exception or a `^` inside the block, so its type is `Never`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// [self processNextMessage] repeat
   /// ```
-  repeat -> Nil => @intrinsic repeat
+  repeat -> Never => @intrinsic repeat
 
   /// Evaluate the block; if an exception of class `exClass` is raised, evaluate `handler`.
   ///
