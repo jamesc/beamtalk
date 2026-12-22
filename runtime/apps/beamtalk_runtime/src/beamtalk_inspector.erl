@@ -1453,9 +1453,7 @@ eval_failed_error(Reason) ->
         eval_failed,
         'Inspector',
         'evaluate:',
-        beamtalk_error:chars_to_binary(
-            io_lib:format("evaluate: failed: ~tp", [beamtalk_value_redaction:redact(Reason)])
-        )
+        beamtalk_error:format_text("evaluate: failed: ~tp", [Reason])
     ).
 
 %% The workspace eval pipeline is not running (e.g. a bare runtime), so value

@@ -166,11 +166,9 @@ setContext(Other) ->
         class = 'Tracing',
         selector = 'setContext:',
         message = beamtalk_primitive:string_from_binary(
-            beamtalk_error:chars_to_binary(
-                io_lib:format("setContext: requires a Dictionary, got: ~tp", [
-                    beamtalk_value_redaction:redact(Other)
-                ])
-            )
+            beamtalk_error:format_text("setContext: requires a Dictionary, got: ~tp", [
+                Other
+            ])
         ),
         hint = beamtalk_primitive:string_from_binary(
             <<"Pass a dictionary, e.g. Tracing setContext: #{#workflowId => \"wf-123\"}">>
@@ -586,11 +584,9 @@ extract_pid(Other) ->
         class = 'Tracing',
         selector = undefined,
         message = beamtalk_primitive:string_from_binary(
-            beamtalk_error:chars_to_binary(
-                io_lib:format("Expected an actor or pid, got: ~tp", [
-                    beamtalk_value_redaction:redact(Other)
-                ])
-            )
+            beamtalk_error:format_text("Expected an actor or pid, got: ~tp", [
+                Other
+            ])
         ),
         hint = beamtalk_primitive:string_from_binary(
             <<"Pass an actor instance, e.g. Tracing tracesFor: myActor">>
@@ -629,11 +625,9 @@ positive_integer_error(Selector, Value, Hint) ->
         class = 'Tracing',
         selector = Selector,
         message = beamtalk_primitive:string_from_binary(
-            beamtalk_error:chars_to_binary(
-                io_lib:format("~ts requires a positive Integer, got: ~tp", [
-                    atom_to_list(Selector), beamtalk_value_redaction:redact(Value)
-                ])
-            )
+            beamtalk_error:format_text("~ts requires a positive Integer, got: ~tp", [
+                atom_to_list(Selector), Value
+            ])
         ),
         hint = beamtalk_primitive:string_from_binary(Hint),
         details = #{}

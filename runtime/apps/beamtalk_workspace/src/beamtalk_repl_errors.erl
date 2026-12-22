@@ -312,11 +312,9 @@ ensure_structured_error({registration_error, {ModuleName, Reason}}) ->
     make(
         registration_error,
         'Runtime',
-        beamtalk_error:chars_to_binary(
-            io_lib:format("Class registration failed for ~ts: ~tp", [
-                ModuleName, beamtalk_value_redaction:redact(Reason)
-            ])
-        )
+        beamtalk_error:format_text("Class registration failed for ~ts: ~tp", [
+            ModuleName, Reason
+        ])
     );
 ensure_structured_error({registration_error, Reason}) ->
     make(

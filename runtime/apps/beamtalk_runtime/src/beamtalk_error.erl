@@ -17,6 +17,7 @@ See docs/internal/design-self-as-object.md Section 3.8 for error taxonomy.
 
 -export([
     chars_to_binary/1,
+    format_text/2,
     term_text/1,
     new/2,
     new/3,
@@ -229,10 +230,10 @@ format_safe(#beamtalk_error{} = Error) ->
     try
         format(Error)
     catch
-        _:_ -> format_args("~0tp", [Error])
+        _:_ -> format_text("~0tp", [Error])
     end;
 format_safe(Term) ->
-    format_args("~0tp", [Term]).
+    format_text("~0tp", [Term]).
 
 -doc """
 Safely format an error term, searching the stacktrace for a
@@ -754,7 +755,7 @@ generate_message(io_error, Class, Selector) ->
 generate_message(user_error, _Class, undefined) ->
     <<"Error">>;
 generate_message(user_error, _Class, Selector) ->
-    chars_to_binary(io_lib:format("~tp", [Selector]));
+    term_text(Selector);
 generate_message(stdlib_shadowing, Class, undefined) ->
     chars_to_binary(io_lib:format("Cannot redefine stdlib class '~ts'", [Class]));
 generate_message(stdlib_shadowing, Class, Selector) ->
@@ -867,7 +868,7 @@ format_reason(_ErrClass, #beamtalk_error{kind = Kind, class = Class, message = M
 format_reason(_ErrClass, #{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{} = Err}) ->
     format_reason(error, Err);
 format_reason(ErrClass, Reason) ->
-    format_args("~tp:~tp", [ErrClass, Reason]).
+    format_text("~tp:~tp", [ErrClass, Reason]).
 
 -doc """
 Encode formatted text (e.g. `io_lib:format/2` output) as a UTF-8 binary.
@@ -894,16 +895,20 @@ through `chars_to_binary/1` (so `~ts` is safe for any codepoint).
 """.
 -spec new_fmt(atom(), atom(), atom(), io:format(), [term()]) -> #beamtalk_error{}.
 new_fmt(Kind, Class, Selector, Fmt, Args) ->
-    new(Kind, Class, Selector, format_args(Fmt, Args)).
+    new(Kind, Class, Selector, format_text(Fmt, Args)).
 
 -doc "Like `with_message/2`, with the message built from `io_lib:format(Fmt, Args)`.".
 -spec with_message_fmt(#beamtalk_error{}, io:format(), [term()]) -> #beamtalk_error{}.
 with_message_fmt(Error, Fmt, Args) ->
-    with_message(Error, format_args(Fmt, Args)).
+    with_message(Error, format_text(Fmt, Args)).
 
-%% `io_lib:format/2` as text, with the secret fields of values redacted.
--spec format_args(io:format(), [term()]) -> binary().
-format_args(Fmt, Args) ->
+-doc """
+`io_lib:format(Fmt, Args)` as UTF-8 text, with the secret fields of the values in
+`Args` redacted (`class secretFields`, BT-6812). Use this for every text with a
+`~p` that a user can see, never `chars_to_binary(io_lib:format(...))`.
+""".
+-spec format_text(io:format(), [term()]) -> binary().
+format_text(Fmt, Args) ->
     chars_to_binary(io_lib:format(Fmt, [beamtalk_value_redaction:redact(Arg) || Arg <- Args])).
 
 -doc """
@@ -913,7 +918,7 @@ a term which may hold a value.
 """.
 -spec term_text(term()) -> binary().
 term_text(Term) ->
-    format_args("~tp", [Term]).
+    format_text("~tp", [Term]).
 
 -doc """
 A `type_error` for a rejected argument: the formatted text is the hint and the

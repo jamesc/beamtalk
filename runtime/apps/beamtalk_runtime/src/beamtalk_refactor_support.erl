@@ -650,9 +650,7 @@ rename_rewrite_failed_error(ErrClass, _Op, _Noun, NoSitesMsg, no_sites) ->
     beamtalk_error:with_message(Error0, NoSitesMsg);
 rename_rewrite_failed_error(ErrClass, _Op, Noun, _NoSitesMsg, Reason) ->
     Error0 = beamtalk_error:new(runtime_error, ErrClass),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("Could not rename ~ts: ~tp", [Noun, beamtalk_value_redaction:redact(Reason)])
-    ),
+    Msg = beamtalk_error:format_text("Could not rename ~ts: ~tp", [Noun, Reason]),
     beamtalk_error:with_message(Error0, Msg).
 
 %% Best-effort ChangeLog append after a successful rename (ADR 0114 §

@@ -104,9 +104,7 @@ compile_regex(Pattern, Selector, CompileOpts) ->
                 }}
             );
         {error, {ErrStr, Pos}} ->
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("~ts at position ~tp", [ErrStr, Pos])
-            ),
+            Msg = beamtalk_error:format_text("~ts at position ~tp", [ErrStr, Pos]),
             beamtalk_result:from_tagged_tuple(
                 {error, compile_error('Regex', Selector, Msg, {ErrStr, Pos})}
             )
@@ -331,9 +329,7 @@ under the call's options, e.g. `(#)` with `extended`).
 """.
 -spec raise_bad_pattern(atom(), {string(), non_neg_integer()}) -> no_return().
 raise_bad_pattern(Selector, {ErrStr, Pos}) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Invalid pattern: ~ts at position ~tp", [ErrStr, Pos])
-    ),
+    Hint = beamtalk_error:format_text("Invalid pattern: ~ts at position ~tp", [ErrStr, Pos]),
     beamtalk_error:raise(compile_error('String', Selector, Hint, {ErrStr, Pos})).
 
 -doc """
@@ -379,11 +375,9 @@ translate_option(Option) ->
         false ->
             Error0 = beamtalk_error:new(regex_error, 'Regex'),
             Valid = lists:join(", ", [atom_to_list(O) || O <- valid_options()]),
-            Hint = beamtalk_error:chars_to_binary(
-                io_lib:format("Unknown option: ~tp. Valid: ~ts", [
-                    beamtalk_value_redaction:redact(Option), Valid
-                ])
-            ),
+            Hint = beamtalk_error:format_text("Unknown option: ~tp. Valid: ~ts", [
+                Option, Valid
+            ]),
             Error1 = beamtalk_error:with_hint(Error0, Hint),
             beamtalk_error:raise(Error1)
     end.

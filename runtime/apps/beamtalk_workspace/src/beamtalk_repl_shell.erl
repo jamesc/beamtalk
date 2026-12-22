@@ -453,9 +453,7 @@ eval_crashed_error(Reason) ->
     Err0 = beamtalk_error:new(eval_crashed, 'REPL'),
     beamtalk_error:with_message(
         Err0,
-        beamtalk_error:chars_to_binary(
-            io_lib:format("Evaluation crashed: ~tp", [beamtalk_value_redaction:redact(Reason)])
-        )
+        beamtalk_error:format_text("Evaluation crashed: ~tp", [Reason])
     ).
 
 -doc """

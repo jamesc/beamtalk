@@ -408,11 +408,9 @@ on_timeout_error(Name) ->
 on_error(Name, Reason) ->
     Error0 = beamtalk_error:with_hint(
         beamtalk_error:new(runtime_error, 'ProcessNavigation', 'on:'),
-        beamtalk_error:chars_to_binary(
-            io_lib:format("remote snapshot fetch failed: ~tp", [
-                beamtalk_value_redaction:redact(Reason)
-            ])
-        )
+        beamtalk_error:format_text("remote snapshot fetch failed: ~tp", [
+            Reason
+        ])
     ),
     beamtalk_error:with_details(Error0, #{node => Name}).
 

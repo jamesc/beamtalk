@@ -180,12 +180,10 @@ abi_mismatch_error(ClassName, Module, Found) ->
                         ]
                     )}
         end,
-    Message = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Module ~ts (class ~ts) was compiled with ~ts, but this runtime requires "
-            "module_abi ~tp",
-            [Module, ClassName, Declared, ?BT_MODULE_ABI]
-        )
+    Message = beamtalk_error:format_text(
+        "Module ~ts (class ~ts) was compiled with ~ts, but this runtime requires "
+        "module_abi ~tp",
+        [Module, ClassName, Declared, ?BT_MODULE_ABI]
     ),
     Error0 = beamtalk_error:new(abi_mismatch, ClassName),
     Error1 = beamtalk_error:with_message(Error0, Message),

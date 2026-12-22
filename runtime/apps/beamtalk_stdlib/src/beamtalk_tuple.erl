@@ -37,11 +37,9 @@ See: ADR 0007
 at(Tuple, Idx) when is_integer(Idx), Idx >= 1, Idx =< tuple_size(Tuple) ->
     element(Idx, Tuple);
 at(Tuple, Idx) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Index ~tp is out of bounds for tuple of size ~tp (1-based indexing)",
-            [beamtalk_value_redaction:redact(Idx), tuple_size(Tuple)]
-        )
+    Hint = beamtalk_error:format_text(
+        "Index ~tp is out of bounds for tuple of size ~tp (1-based indexing)",
+        [Idx, tuple_size(Tuple)]
     ),
     beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'Tuple', 'at:', Hint)).
 

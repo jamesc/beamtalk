@@ -475,9 +475,9 @@ handle_list_classes(Params) ->
                         beamtalk_repl_errors:make(
                             runtime_error,
                             'Object',
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format("Failed to list classes: ~tp", [AllClassesErr])
-                            ),
+                            beamtalk_error:format_text("Failed to list classes: ~tp", [
+                                AllClassesErr
+                            ]),
                             <<"Is the runtime started?">>
                         )}
             end
@@ -818,9 +818,9 @@ compile_class_source(ClassBin, ClassAtom, ClassPid) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     ClassAtom,
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Cannot read source file ~ts: ~tp", [SourcePath, Reason])
-                    )
+                    beamtalk_error:format_text("Cannot read source file ~ts: ~tp", [
+                        SourcePath, Reason
+                    ])
                 )}
     end.
 
@@ -883,11 +883,9 @@ run_test_op(undefined) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Test run failed: ~tp", [
-                            beamtalk_value_redaction:redact(Reason)
-                        ])
-                    )
+                    beamtalk_error:format_text("Test run failed: ~tp", [
+                        Reason
+                    ])
                 )}
     end;
 run_test_op(ClassName) when is_binary(ClassName) ->
@@ -909,11 +907,9 @@ run_test_op(ClassName) when is_binary(ClassName) ->
                         beamtalk_repl_errors:make(
                             runtime_error,
                             'TestRunner',
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format("Test run failed for ~ts: ~tp", [
-                                    ClassName, beamtalk_value_redaction:redact(Reason)
-                                ])
-                            )
+                            beamtalk_error:format_text("Test run failed for ~ts: ~tp", [
+                                ClassName, Reason
+                            ])
                         )}
             end
     end.
@@ -935,11 +931,9 @@ run_replay_op(Token) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Test replay failed: ~tp", [
-                            beamtalk_value_redaction:redact(Reason)
-                        ])
-                    )
+                    beamtalk_error:format_text("Test replay failed: ~tp", [
+                        Reason
+                    ])
                 )}
     end.
 
@@ -974,11 +968,9 @@ run_test_op_file(FilePath) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Test run failed for file ~ts: ~tp", [
-                            FilePath, beamtalk_value_redaction:redact(Reason)
-                        ])
-                    )
+                    beamtalk_error:format_text("Test run failed for file ~ts: ~tp", [
+                        FilePath, Reason
+                    ])
                 )}
     end.
 

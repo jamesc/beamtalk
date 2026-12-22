@@ -236,6 +236,15 @@ error_texts_hide_the_secret_test_() ->
         ]
     ].
 
+%% Alike once redacted, but still separate entries.
+keys_that_differ_in_the_secret_only_stay_separate_test() ->
+    K = fun(Secret) -> (key())#{key := Secret} end,
+    H = hidden_key(),
+    ?assertEqual(
+        #{H => a, {H, 2} => b, {H, 3} => c, other => d},
+        beamtalk_value_redaction:redact(#{K(1) => a, K(2) => b, K(3) => c, other => d})
+    ).
+
 %% With a short other field, so that the cut of a long value does not hide it.
 failed_binary_construction_quotes_the_value_without_its_secret_test_() ->
     [

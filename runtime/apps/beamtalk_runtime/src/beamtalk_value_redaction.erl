@@ -215,7 +215,8 @@ loaded_fields(Name, Module) ->
 
 -doc """
 `Term` with the secret fields of every value in it replaced, at any depth, in map
-keys too. Never raises: if it fails, the whole term is replaced.
+keys too. Never raises: if it fails, the whole term is replaced. Map keys that
+differ in a secret field only stay separate entries: `Key`, `{Key, 2}`, ...
 """.
 -spec redact(term()) -> term().
 redact(Term) ->
@@ -301,12 +302,26 @@ walk(Map, {Left, Policies}) when is_map(Map) ->
         {Left - 1, Policies1},
         maps:to_list(hide(Map, Hidden))
     ),
-    {maps:from_list(Pairs), Walk1};
+    {lists:foldl(fun put_pair/2, #{}, Pairs), Walk1};
 walk(Tuple, {Left, Policies}) when is_tuple(Tuple) ->
     {Elements, Walk1} = lists:mapfoldl(fun walk/2, {Left - 1, Policies}, tuple_to_list(Tuple)),
     {list_to_tuple(Elements), Walk1};
 walk(Leaf, {Left, Policies}) ->
     {Leaf, {Left - 1, Policies}}.
+
+%% Two keys that differ in a secret field only are alike once it is replaced. The
+%% second is put in as `{Key, 2}`, and so on, so that no entry goes missing.
+-spec put_pair({term(), term()}, map()) -> map().
+put_pair({Key, Value}, Map) when not is_map_key(Key, Map) ->
+    Map#{Key => Value};
+put_pair({Key, Value}, Map) ->
+    put_numbered(Key, 2, Value, Map).
+
+-spec put_numbered(term(), pos_integer(), term(), map()) -> map().
+put_numbered(Key, N, Value, Map) when is_map_key({Key, N}, Map) ->
+    put_numbered(Key, N + 1, Value, Map);
+put_numbered(Key, N, Value, Map) ->
+    Map#{{Key, N} => Value}.
 
 %%====================================================================
 %% Logger events

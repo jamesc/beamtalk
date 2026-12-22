@@ -101,11 +101,9 @@ runAll(0) ->
 runAll(MaxJobs) when is_integer(MaxJobs), MaxJobs >= 1 ->
     run_all_impl(MaxJobs);
 runAll(Invalid) ->
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "runAll: expects a non-negative integer, got: ~tp",
-            [beamtalk_value_redaction:redact(Invalid)]
-        )
+    Msg = beamtalk_error:format_text(
+        "runAll: expects a non-negative integer, got: ~tp",
+        [Invalid]
     ),
     Error0 = beamtalk_error:new(invalid_argument, 'TestRunner'),
     Error1 = beamtalk_error:with_selector(Error0, 'runAll:'),
@@ -250,11 +248,9 @@ run(ClassRef) when is_tuple(ClassRef), tuple_size(ClassRef) >= 2 ->
     ClassName = extract_class_name(ClassRef),
     run_class_by_name(ClassName);
 run(Invalid) ->
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "run: expects a class reference (tuple), got: ~tp",
-            [beamtalk_value_redaction:redact(Invalid)]
-        )
+    Msg = beamtalk_error:format_text(
+        "run: expects a class reference (tuple), got: ~tp",
+        [Invalid]
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:', Msg).
 
@@ -273,19 +269,15 @@ run(ClassRef, TestName) when
     is_tuple(ClassRef), tuple_size(ClassRef) >= 2
 ->
     %% ClassRef is valid but TestName is not an atom
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "run:method: expects a method name (atom), got: ~tp",
-            [beamtalk_value_redaction:redact(TestName)]
-        )
+    Msg = beamtalk_error:format_text(
+        "run:method: expects a method name (atom), got: ~tp",
+        [TestName]
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:method:', Msg);
 run(Invalid, _TestName) ->
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "run:method: expects a class reference (tuple with >= 2 elements), got: ~tp",
-            [beamtalk_value_redaction:redact(Invalid)]
-        )
+    Msg = beamtalk_error:format_text(
+        "run:method: expects a class reference (tuple with >= 2 elements), got: ~tp",
+        [Invalid]
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:method:', Msg).
 
@@ -503,11 +495,9 @@ the escript would die with no results at all.
 """.
 -spec degraded_result_json(map(), term()) -> binary().
 degraded_result_json(Result, Reason) ->
-    Note = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Per-test details omitted: the BUnit runner could not encode them as JSON (~tp)",
-            [beamtalk_value_redaction:redact(Reason)]
-        )
+    Note = beamtalk_error:format_text(
+        "Per-test details omitted: the BUnit runner could not encode them as JSON (~tp)",
+        [Reason]
     ),
     Count = fun(Key) -> safe_number(maps:get(Key, Result, 0)) end,
     iolist_to_binary(
@@ -888,11 +878,9 @@ extract_class_name(ClassRef) ->
 -doc "Raise a structured error for an invalid class reference tuple.".
 -spec raise_invalid_class_ref(term()) -> no_return().
 raise_invalid_class_ref(ClassRef) ->
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "expected a class reference (a class object), got: ~tp",
-            [beamtalk_value_redaction:redact(ClassRef)]
-        )
+    Msg = beamtalk_error:format_text(
+        "expected a class reference (a class object), got: ~tp",
+        [ClassRef]
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:', Msg).
 
@@ -1086,13 +1074,11 @@ spawn_class_worker_process(ClassName, Parent, Ref) ->
                 end)
             catch
                 Class:Reason:ST ->
-                    ErrMsg = beamtalk_error:chars_to_binary(
-                        io_lib:format("Test class crashed: ~tp:~tp~n~tp", [
-                            Class,
-                            beamtalk_value_redaction:redact(Reason),
-                            beamtalk_value_redaction:redact(ST)
-                        ])
-                    ),
+                    ErrMsg = beamtalk_error:format_text("Test class crashed: ~tp:~tp~n~tp", [
+                        Class,
+                        Reason,
+                        ST
+                    ]),
                     make_test_result(
                         1,
                         0,

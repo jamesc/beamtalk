@@ -756,10 +756,10 @@ do_attach(HandlerId, EventNames, Block, Sel) ->
                     error_with_hint(
                         handler_exists,
                         Sel,
-                        beamtalk_error:chars_to_binary(
-                            io_lib:format("A telemetry handler with id ~tp is already attached", [
-                                beamtalk_value_redaction:redact(HandlerId)
-                            ])
+                        beamtalk_error:format_text(
+                            "A telemetry handler with id ~tp is already attached", [
+                                HandlerId
+                            ]
                         )
                     )}
             );
@@ -834,10 +834,10 @@ check_not_reserved(HandlerId, Sel) ->
                 error_with_hint(
                     reserved_name,
                     Sel,
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("~tp is a runtime telemetry handler id and is reserved", [
-                            beamtalk_value_redaction:redact(HandlerId)
-                        ])
+                    beamtalk_error:format_text(
+                        "~tp is a runtime telemetry handler id and is reserved", [
+                            HandlerId
+                        ]
                     )
                 )
             );

@@ -95,9 +95,7 @@ raise_empty(Selector) ->
 -doc "Raise `index_out_of_bounds` for an in-range-shaped but out-of-range index.".
 -spec raise_out_of_bounds(integer(), binary()) -> no_return().
 raise_out_of_bounds(N, Suffix) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Index ~tp is out of bounds~ts", [beamtalk_value_redaction:redact(N), Suffix])
-    ),
+    Hint = beamtalk_error:format_text("Index ~tp is out of bounds~ts", [N, Suffix]),
     beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'List', 'at:', Hint)).
 
 -doc """
@@ -175,11 +173,9 @@ implementation and one set of error shapes (BT-5090).
 """.
 -spec take(atom(), list(), term()) -> list().
 take(Class, List, N) when is_list(List), is_integer(N), N < 0 ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Argument must be a non-negative integer, got: ~tp", [
-            beamtalk_value_redaction:redact(N)
-        ])
-    ),
+    Hint = beamtalk_error:format_text("Argument must be a non-negative integer, got: ~tp", [
+        N
+    ]),
     beamtalk_error:raise_type_error(Class, 'take:', Hint);
 take(_Class, List, N) when is_list(List), is_integer(N), N >= 0 ->
     lists:sublist(List, N).
@@ -192,11 +188,9 @@ drop(List, N) ->
 -doc "Drop N elements with validation, naming `Class` in the error (see `take/3`).".
 -spec drop(atom(), list(), term()) -> list().
 drop(Class, List, N) when is_list(List), is_integer(N), N < 0 ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Argument must be a non-negative integer, got: ~tp", [
-            beamtalk_value_redaction:redact(N)
-        ])
-    ),
+    Hint = beamtalk_error:format_text("Argument must be a non-negative integer, got: ~tp", [
+        N
+    ]),
     beamtalk_error:raise_type_error(Class, 'drop:', Hint);
 drop(_Class, List, N) when is_list(List), is_integer(N), N >= 0 ->
     safe_nthtail(N, List).
@@ -294,11 +288,9 @@ from_to(List, Start, End) when
 ->
     [];
 from_to(List, Start, _End) when is_list(List), is_integer(Start), Start < 1 ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Start index ~tp is out of bounds (must be >= 1)", [
-            beamtalk_value_redaction:redact(Start)
-        ])
-    ),
+    Hint = beamtalk_error:format_text("Start index ~tp is out of bounds (must be >= 1)", [
+        Start
+    ]),
     beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'List', 'from:to:', Hint)).
 
 %% Internal helpers
@@ -339,7 +331,7 @@ For other values, shows the Beamtalk class name.
 -spec describe_value(term()) -> binary().
 describe_value(V) when is_function(V) ->
     {arity, A} = erlang:fun_info(V, arity),
-    beamtalk_error:chars_to_binary(io_lib:format("a ~tp-argument block", [A]));
+    beamtalk_error:format_text("a ~tp-argument block", [A]);
 describe_value(V) ->
     ClassName = beamtalk_primitive:class_of(V),
     atom_to_binary(ClassName).

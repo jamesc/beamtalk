@@ -1940,7 +1940,7 @@ and `displayString` answer this form: a Bitstring has no text reading.
 """.
 -spec bitstring_print_string(bitstring()) -> binary().
 bitstring_print_string(X) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~w", [X])).
+    beamtalk_error:format_text("~w", [X]).
 
 -doc """
 Escape string content per the ADR 0138 shared escape mapping: `\\` doubles,

@@ -73,8 +73,11 @@ Object subclass: Value
   /// views, also when the instance is inside an actor's state, a message or a
   /// collection. Reading the field, `==`, `hash`, `withX:` and JSON are not
   /// changed, so this keeps a secret out of logs and views; it is not an access
-  /// control. A class that overrides `printString` decides its own text. A
-  /// subclass's list adds to its superclass's. Defaults to `#()`.
+  /// control. A class that overrides `printString` decides its own text.
+  ///
+  /// A subclass's list adds to its superclass's: the fields of both are hidden.
+  /// The method itself answers only the list of the nearest class that defines
+  /// it, without the superclass's names. Defaults to `#()`.
   ///
   /// ## Examples
   /// ```beamtalk

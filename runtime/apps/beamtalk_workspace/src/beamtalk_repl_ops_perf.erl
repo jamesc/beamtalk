@@ -108,9 +108,7 @@ do_handle_term(<<"export-traces">>, Params, _Msg, _SessionPid) ->
                 <<"count">> => Count
             }};
         {error, Reason} ->
-            ErrMsg = beamtalk_error:chars_to_binary(
-                io_lib:format("Failed to export traces: ~tp", [Reason])
-            ),
+            ErrMsg = beamtalk_error:format_text("Failed to export traces: ~tp", [Reason]),
             error(#beamtalk_error{
                 kind = io_error,
                 class = 'Tracing',
@@ -245,9 +243,7 @@ build_trace_filter_opts(Params) ->
                 kind = invalid_argument,
                 class = 'Tracing',
                 message = beamtalk_primitive:string_from_binary(
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Invalid min_duration_ns: ~tp", [BadNs])
-                    )
+                    beamtalk_error:format_text("Invalid min_duration_ns: ~tp", [BadNs])
                 ),
                 hint = beamtalk_primitive:string_from_binary(
                     <<"min_duration_ns must be a non-negative integer (nanoseconds).">>

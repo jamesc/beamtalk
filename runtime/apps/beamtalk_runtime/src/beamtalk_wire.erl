@@ -180,11 +180,9 @@ wire_version_unsupported_error(Class, Selector, SentVersion, ExtraDetails) ->
     beamtalk_error:with_details(
         beamtalk_error:with_hint(
             beamtalk_error:new(wire_version_unsupported, Class, Selector),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "wire envelope version ~tp is not supported by this node (known version ~tp)",
-                    [SentVersion, ?BT_WIRE_VERSION]
-                )
+            beamtalk_error:format_text(
+                "wire envelope version ~tp is not supported by this node (known version ~tp)",
+                [SentVersion, ?BT_WIRE_VERSION]
             )
         ),
         maps:merge(#{sent => SentVersion, known => ?BT_WIRE_VERSION, node => node()}, ExtraDetails)

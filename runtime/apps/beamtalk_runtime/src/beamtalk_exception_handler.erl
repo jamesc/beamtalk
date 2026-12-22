@@ -491,9 +491,7 @@ wrap_raw({?BT_ORDERING_TYPE_ERROR_TAG, Left, Op, Right} = Reason, _Context) ->
     );
 wrap_raw({badkey, Key}, Context) ->
     {Sel, Cls} = breadcrumb(Context),
-    Core = beamtalk_error:chars_to_binary(
-        io_lib:format("key not found: ~tp", [beamtalk_value_redaction:redact(Key)])
-    ),
+    Core = beamtalk_error:format_text("key not found: ~tp", [Key]),
     Message = located(Sel, Cls, Core),
     Hint = <<"Use 'includesKey:' to test first, or 'at:ifAbsent:' to supply a default.">>,
     wrap_classified(classify_kind({badkey, Key}), Cls, Sel, Message, Hint, #{
@@ -778,7 +776,7 @@ bs_fail_term(Value) ->
             beamtalk_value_print:elided(ClassName);
         false ->
             Shown = bs_fail_hide(Value, ?BS_FAIL_VALUE_DEPTH),
-            beamtalk_error:chars_to_binary(io_lib:format("~0tP", [Shown, ?BS_FAIL_VALUE_DEPTH]))
+            beamtalk_error:format_text("~0tP", [Shown, ?BS_FAIL_VALUE_DEPTH])
     end.
 
 %% `Term` with each value whose class overrides `printString` replaced by

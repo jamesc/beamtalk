@@ -1383,12 +1383,10 @@ no_such_process_error_record(Name, Selector) ->
         no_such_process,
         unknown,
         Selector,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "No process is currently registered under name '~tp'", [
-                    beamtalk_value_redaction:redact(Name)
-                ]
-            )
+        beamtalk_error:format_text(
+            "No process is currently registered under name '~tp'", [
+                Name
+            ]
         )
     ),
     beamtalk_error:with_details(Error, #{name => Name}).

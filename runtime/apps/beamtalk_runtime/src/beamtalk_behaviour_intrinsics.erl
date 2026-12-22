@@ -1794,11 +1794,9 @@ classReload(Self) ->
                     );
                 {error, Reason} ->
                     Error0 = beamtalk_error:new(reload_failed, ClassName),
-                    Msg = beamtalk_error:chars_to_binary(
-                        io_lib:format("Reload failed: ~tp", [
-                            beamtalk_value_redaction:redact(Reason)
-                        ])
-                    ),
+                    Msg = beamtalk_error:format_text("Reload failed: ~tp", [
+                        Reason
+                    ]),
                     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
             end
     end.
@@ -2621,9 +2619,7 @@ ensure_code_step(_ClassName, _Module, _Step, true) ->
     ok;
 ensure_code_step(ClassName, Module, Step, false) ->
     Error0 = beamtalk_error:new(runtime_error, ClassName),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("Failed to ~tp module ~tp during unload", [Step, Module])
-    ),
+    Msg = beamtalk_error:format_text("Failed to ~tp module ~tp during unload", [Step, Module]),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg)).
 
 -doc """

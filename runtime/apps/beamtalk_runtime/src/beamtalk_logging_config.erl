@@ -260,22 +260,18 @@ logLevel(Level) when is_atom(Level) ->
         false ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', logLevel),
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "Invalid log level: ~tp. Valid levels: ~tp",
-                        [beamtalk_value_redaction:redact(Level), ?VALID_LEVELS]
-                    )
+                beamtalk_error:format_text(
+                    "Invalid log level: ~tp. Valid levels: ~tp",
+                    [Level, ?VALID_LEVELS]
                 )
             )
     end;
 logLevel(Level) ->
     beamtalk_error:with_message(
         beamtalk_error:new(type_error, 'Logger', logLevel),
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "Log level must be an atom, got: ~tp",
-                [beamtalk_value_redaction:redact(Level)]
-            )
+        beamtalk_error:format_text(
+            "Log level must be an atom, got: ~tp",
+            [Level]
         )
     ).
 
@@ -317,21 +313,17 @@ logFormat(json) ->
 logFormat(Format) when is_atom(Format) ->
     beamtalk_error:with_message(
         beamtalk_error:new(type_error, 'Logger', logFormat),
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "Invalid log format: ~tp. Valid formats: ~tp",
-                [beamtalk_value_redaction:redact(Format), ?VALID_FORMATS]
-            )
+        beamtalk_error:format_text(
+            "Invalid log format: ~tp. Valid formats: ~tp",
+            [Format, ?VALID_FORMATS]
         )
     );
 logFormat(Format) ->
     beamtalk_error:with_message(
         beamtalk_error:new(type_error, 'Logger', logFormat),
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "Log format must be an atom, got: ~tp",
-                [beamtalk_value_redaction:redact(Format)]
-            )
+        beamtalk_error:format_text(
+            "Log format must be an atom, got: ~tp",
+            [Format]
         )
     ).
 
@@ -373,11 +365,9 @@ enableDebug(Target) when is_atom(Target) ->
                 {error, Reason} ->
                     beamtalk_error:with_message(
                         beamtalk_error:new(runtime_error, 'Logger', enableDebug),
-                        beamtalk_error:chars_to_binary(
-                            io_lib:format(
-                                "Failed to write MCP debug signal file: ~tp",
-                                [Reason]
-                            )
+                        beamtalk_error:format_text(
+                            "Failed to write MCP debug signal file: ~tp",
+                            [Reason]
                         )
                     )
             end;
@@ -398,11 +388,9 @@ enableDebug(Target) when is_atom(Target) ->
         unknown ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', enableDebug),
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "Unknown debug target: ~tp. Available: ~tp",
-                        [beamtalk_value_redaction:redact(Target), debugTargets()]
-                    )
+                beamtalk_error:format_text(
+                    "Unknown debug target: ~tp. Available: ~tp",
+                    [Target, debugTargets()]
                 )
             )
     end;
@@ -415,11 +403,9 @@ enableDebug(Target) ->
         unknown ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', enableDebug),
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "enableDebug: expects a symbol, class, or actor, got: ~tp",
-                        [beamtalk_value_redaction:redact(Target)]
-                    )
+                beamtalk_error:format_text(
+                    "enableDebug: expects a symbol, class, or actor, got: ~tp",
+                    [Target]
                 )
             )
     end.
@@ -455,11 +441,9 @@ disableDebug(Target) when is_atom(Target) ->
         unknown ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', disableDebug),
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "Unknown debug target: ~tp. Available: ~tp",
-                        [beamtalk_value_redaction:redact(Target), debugTargets()]
-                    )
+                beamtalk_error:format_text(
+                    "Unknown debug target: ~tp. Available: ~tp",
+                    [Target, debugTargets()]
                 )
             )
     end;
@@ -472,11 +456,9 @@ disableDebug(Target) ->
         unknown ->
             beamtalk_error:with_message(
                 beamtalk_error:new(type_error, 'Logger', disableDebug),
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "disableDebug: expects a symbol, class, or actor, got: ~tp",
-                        [beamtalk_value_redaction:redact(Target)]
-                    )
+                beamtalk_error:format_text(
+                    "disableDebug: expects a symbol, class, or actor, got: ~tp",
+                    [Target]
                 )
             )
     end.
@@ -793,9 +775,7 @@ format_debug_target(T) when is_atom(T) ->
             {mcp_signal, _} ->
                 <<"signal file (cross-process)">>;
             {domain, D} ->
-                beamtalk_error:chars_to_binary(
-                    io_lib:format("domain=~tp", [D])
-                );
+                beamtalk_error:format_text("domain=~tp", [D]);
             unknown ->
                 <<"(unknown)">>
         end,
