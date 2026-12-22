@@ -106,13 +106,16 @@ routing_test_() ->
             ?assertBtError(does_not_understand, Class, startLink, send(Class, startLink, [])),
             ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class))
         end},
-        {"an abstract class gets the error, and no owner", fun(Class) ->
-            Methods = #{'new:' => fun(_, F) -> F() end},
-            {ok, _} = beamtalk_class_builder:start_or_update(Class, #{
-                superclass => none, is_abstract => true, class_methods => runtime_funs(Methods)
-            }),
+        {"new: on an abstract class gets the error, and no owner", fun(Class) ->
+            ok = define_abstract(Class),
             ?assertBtError(instantiation_error, Class, 'new:', new(Class, fun self/0)),
             ?assertEqual(not_found, beamtalk_constructor_owner:lookup(Class))
+        end},
+        {"startLink: on an abstract class runs in the owner", fun(Class) ->
+            ok = define_abstract(Class),
+            Owner = send(Class, 'startLink:', [fun self/0]),
+            ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Class)),
+            ?assertNotEqual(self(), Owner)
         end},
         {"the owners count the constructors they run", fun(Class) ->
             #{owners := Owners, calls := Calls} = beamtalk_constructor_owner:stats(),
@@ -609,6 +612,30 @@ killed_test_() ->
             ?assertEqual(1, counters:get(Ran, 1)),
             ?assert(is_pid(new(Class, fun self/0)))
         end},
+        {"an owner that starts while the old one's tables are deleted stays", fun(Class) ->
+            {Old, OldTable} = new(Class, fun() -> {self(), ets:new(bt6709, [public])} end),
+            ok = beamtalk_test_proc:kill_and_wait(Old),
+            Test = self(),
+            ok = meck:new(beamtalk_ets_heir, [passthrough]),
+            ok = meck:expect(beamtalk_ets_heir, drop, fun(Table) ->
+                Test ! {started, new(Class, fun() -> {self(), ets:new(bt6709, [public])} end)},
+                meck:passthrough([Table])
+            end),
+            ok = beamtalk_constructor_owner:stop_all(Class),
+            ok = meck:unload(beamtalk_ets_heir),
+            {Next, Table} =
+                receive
+                    {started, Started} -> Started
+                after 0 -> erlang:error(not_started)
+                end,
+            ?assertEqual(undefined, ets:info(OldTable)),
+            ?assertEqual({ok, Next}, beamtalk_constructor_owner:lookup(Class)),
+            ?assertEqual(Next, new(Class, fun self/0)),
+            %% Its table is still known, so it goes with the class.
+            ok = beamtalk_test_proc:kill_and_wait(Next),
+            ok = remove(Class),
+            ?assertEqual(undefined, ets:info(Table))
+        end},
         {"an owner that is stopped before it takes the call is replaced", fun(Class) ->
             Owner = new(Class, fun self/0),
             ok = sys:suspend(Owner),
@@ -646,6 +673,12 @@ methods() ->
 define(Class, Methods) ->
     {ok, _} = beamtalk_class_builder:start_or_update(Class, #{
         superclass => none, class_methods => runtime_funs(Methods)
+    }),
+    ok.
+
+define_abstract(Class) ->
+    {ok, _} = beamtalk_class_builder:start_or_update(Class, #{
+        superclass => none, is_abstract => true, class_methods => runtime_funs(methods())
     }),
     ok.
 

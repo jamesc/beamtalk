@@ -365,26 +365,34 @@ retire(ClassName) ->
         Pids -> lists:foreach(fun(Pid) -> gen_server:cast(Pid, class_removed) end, Pids)
     end.
 
-%% Delete the tables the constructors of `ClassName` made, and everything known of it.
+%% Delete the tables the constructors of `ClassName` made, and everything known of it. The
+%% class can be defined again meanwhile: a new owner keeps its rows, and those of its tables.
 -spec forget(class_name()) -> ok.
 forget(ClassName) ->
     try
         Tids = ets:match(?TABLE, {{table, '$1'}, ClassName}),
         lists:foreach(
             fun([Tid]) ->
-                ok = drop_table(Tid),
-                ets:delete(?TABLE, {table, Tid})
+                case is_other_owner(ets:info(Tid, owner)) of
+                    true ->
+                        ok;
+                    false ->
+                        ok = drop_table(Tid),
+                        ets:delete(?TABLE, {table, Tid})
+                end
             end,
             Tids
         ),
         true = ets:delete(?TABLE, {calls, ClassName}),
-        true = ets:match_delete(?TABLE, {{owner, '_'}, ClassName}),
-        true = ets:delete(?TABLE, ClassName),
-        ok
+        drop_dead_owners()
     catch
         %% No registry: no class ever had an owner.
         error:badarg -> ok
     end.
+
+-spec is_other_owner(pid() | undefined) -> boolean().
+is_other_owner(Pid) ->
+    Pid =/= self() andalso ets:member(?TABLE, {owner, Pid}).
 
 %% A table a constructor gave to another process is that process's.
 -spec drop_table(ets:tid()) -> ok.
@@ -436,6 +444,10 @@ move(OldName, NewName) ->
 
 %% Give every table this process owns, and that has no heir, the ETS heir, and record it. A
 %% table whose constructor chose an heir keeps it. The rows of deleted tables go.
+%%
+%% This looks at every table of the node (about 77 µs for 319 tables, ADR 0167 §4), after each
+%% constructor during which the node's table count changed: accepted, as only constructors that
+%% are not proven to create nothing come here.
 -spec adopt_tables(class_name()) -> ok.
 adopt_tables(ClassName) ->
     Self = self(),

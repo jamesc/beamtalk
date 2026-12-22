@@ -267,8 +267,9 @@ construct_resolved(Kind, #send{class_pid = ClassPid0, selector = Selector} = Sen
     ClassName = started_class(Send),
     _ = settled_generation(ClassName, Selector),
     {_Module, IsAbstract} = loaded_class(ClassName, Send),
+    %% `run/4` refuses to instantiate an abstract class, but runs its class methods.
     case
-        not IsAbstract andalso
+        (Kind =:= class_method orelse not IsAbstract) andalso
             beamtalk_class_constructor:needs_owner(Kind, ClassName, Selector)
     of
         false ->
