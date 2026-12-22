@@ -152,7 +152,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
       # sent to a named object and not to one reached some other way.
       receiver:
         if(match?([_], path) and Enum.any?(socket.assigns.names, &(&1.name == root)), do: root),
-      printed: if(parts == [], do: [term] |> rendered() |> hd()),
+      printed: if(parts == [], do: [{:term, term}] |> rendered() |> hd()),
       rows:
         Enum.zip_with(parts, values, fn part, value ->
           %{
@@ -180,6 +180,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   # The parts of a term as `{[%{name, term, shown, open}], note}`: slots of an
   # actor, children of a supervisor, entries of a map, elements of a list.
+  # `shown` is `{:term, term}`, or `{:printed, text}` for what is text already.
   defp parts(socket, term) do
     cond do
       Workspace.inspectable?(term) ->
@@ -190,7 +191,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
                do: %{
                  name: row.name,
                  term: row.term,
-                 shown: {:text, row.value},
+                 shown: {:printed, row.value},
                  open: row.drillable
                }
              ), nil}
@@ -209,7 +210,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
       is_map(term) and not is_struct(term) and term != %{} ->
         entries = Enum.take(term, @rows_shown)
-        keys = entries |> Enum.map(&elem(&1, 0)) |> rendered()
+        keys = entries |> Enum.map(&{:term, elem(&1, 0)}) |> rendered()
 
         keys
         |> Enum.zip_with(entries, fn key, {_, value} -> {key, value} end)
@@ -232,7 +233,7 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
     parts =
       for {name, value} <- Enum.take(pairs, @rows_shown),
-          do: %{name: name, term: value, shown: value, open: opens?(value)}
+          do: %{name: name, term: value, shown: {:term, value}, open: opens?(value)}
 
     {parts, if(count > @rows_shown, do: "The first #{@rows_shown} of #{count}.")}
   end
@@ -242,14 +243,19 @@ defmodule BtAttachWeb.Live.Next.Objects do
   defp opens?(value) when is_list(value), do: value != [] and not List.improper?(value)
   defp opens?(value), do: Workspace.inspectable?(value)
 
-  # Values as the workspace prints them, in one round trip. `{:text, _}` is
-  # already text.
-  defp rendered(values) do
-    {texts, terms} = Enum.split_with(values, &match?({:text, _}, &1))
+  # The text of each `shown`, in order. Every term is printed by the workspace, in
+  # one round trip. Each value carries its own tag, because a user's term can
+  # look like anything, a tagged tuple included.
+  defp rendered(shown) do
+    printed = Workspace.render_terms(for {:term, term} <- shown, do: term)
 
-    if terms == [],
-      do: Enum.map(texts, fn {:text, text} -> text end),
-      else: terms |> Workspace.render_terms() |> Enum.map(&shorten/1)
+    {texts, []} =
+      Enum.map_reduce(shown, printed, fn
+        {:printed, text}, rest -> {text, rest}
+        {:term, _term}, [text | rest] -> {shorten(text), rest}
+      end)
+
+    texts
   end
 
   defp shorten(text) do
