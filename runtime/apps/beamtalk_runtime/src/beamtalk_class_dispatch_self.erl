@@ -222,8 +222,8 @@ ADR 0166 §6a: the body of every compiled class module's
 `'$handle_undefined_function'/2`, which `error_handler` calls when code asks
 `Module` for a function it does not export.
 
-The case it is for: code of an older version of `Module` is still running a
-class method, and the reload removed a class method that code self-sends. The
+It is for two cases. In the first, code of an older version of `Module` is still
+running a class method, and the reload removed a class method that code self-sends. The
 old code's guarded direct call `Module:class_<sel>(ClassSelf, ...)` reaches the
 new module, which no longer exports `class_<sel>`. The call becomes the send it
 stood for: the class-side chain walk from `ClassName` (the class `Module`
@@ -242,11 +242,16 @@ subclass override again, and for `super` would re-run the method that sent it.
 For a self-send's direct call the receiver is `ClassName` itself
 (`class_self_direct_ok/4`), so the two starts agree.
 
-It cannot loop: when the walk resolves `Selector` to `Module`'s own compiled
-`class_<sel>`, still not exported (the registry has not caught up with the
-load yet), it raises `does_not_understand` instead of calling it again. The
-walk from `ClassName` only goes up the chain, so it never reaches a method
-that sent into `Module`.
+In the second, the registry and the code disagree for a moment: a reload publishes the
+class's new row from the new module's `-on_load`, before that module's code is current
+(BT-6781). The walk then resolves `Selector` to `Module`'s own compiled `class_<sel>`,
+which the current code does not export. The class does not have that method yet, so the
+send resolves as if the row did not list it: the walk goes on from the superclass, and a
+reload that adds an override of an inherited method answers the inherited one until the
+new code is current. A selector nothing else answers is `does_not_understand`.
+
+It cannot loop: a method `Module` does not export is never called again, and the walk
+only goes up the chain, so it never reaches a method that sent into `Module`.
 
 Any other undefined function raises `undef` exactly as it would without the
 handler (`error_handler:raise_undef_exception/3`, whose top frame is
@@ -266,35 +271,19 @@ undefined_class_function(Module, ClassName, FunName, [ClassSelf | MethodArgs] = 
             Found = beamtalk_class_dispatch:find_class_side_method_from_class(
                 Selector, ClassName
             ),
-            case is_missing_export(Found, Module, Selector, FunName, length(Args)) of
-                true ->
-                    raise_removed_class_method(ClassName, Module, Selector);
-                false ->
-                    beamtalk_class_dispatch:class_side_dispatch_found(
-                        ClassName, Selector, MethodArgs, Found, ClassSelf
-                    )
-            end;
+            Current =
+                case is_missing_export(Found, Module, Selector, FunName, length(Args)) of
+                    true -> beamtalk_class_dispatch:find_class_super_method(Selector, ClassName);
+                    false -> Found
+                end,
+            beamtalk_class_dispatch:class_side_dispatch_found(
+                ClassName, Selector, MethodArgs, Current, ClassSelf
+            );
         error ->
             error_handler:raise_undef_exception(Module, FunName, Args)
     end;
 undefined_class_function(Module, _ClassName, FunName, Args) ->
     error_handler:raise_undef_exception(Module, FunName, Args).
-
-%% The registry still lists `Selector` for `ClassName`, but `Module` (its newly
-%% loaded code) no longer defines it.
--spec raise_removed_class_method(
-    beamtalk_class_dispatch:class_name(),
-    module(),
-    beamtalk_class_dispatch:selector()
-) -> no_return().
-raise_removed_class_method(ClassName, Module, Selector) ->
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Class method '~ts' of '~ts' was removed: its module '~ts' no longer defines it",
-            [atom_to_list(Selector), atom_to_list(ClassName), atom_to_list(Module)]
-        )
-    ),
-    beamtalk_error:raise(beamtalk_error:new(does_not_understand, ClassName, Selector, Hint)).
 
 %% The selector `FunName` is the class-method function of, when it is one and
 %% takes `Arity` arguments after `ClassSelf`. The inverse of

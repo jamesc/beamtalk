@@ -96,6 +96,9 @@ compile_core_file_test_() ->
     {setup, fun setup_temp_dir/0, fun cleanup_temp_dir/1, fun(TmpDir) ->
         [
             {"compiles a valid .core file to .beam", fun() -> compile_core_file_valid(TmpDir) end},
+            {"a reader of the old .beam never sees part of the new one", fun() ->
+                compile_core_file_replaces_whole_file(TmpDir)
+            end},
             {"returns error for missing .core file", fun() -> compile_core_file_missing(TmpDir) end},
             {"returns error for invalid .core content", fun() ->
                 compile_core_file_invalid(TmpDir)
@@ -111,6 +114,26 @@ compile_core_file_valid(TmpDir) ->
     {ok, test_build_worker_mod} = beamtalk_build_worker:compile_core_file(CoreFile, OutDir),
     BeamFile = filename:join(OutDir, "test_build_worker_mod.beam"),
     ?assert(filelib:is_regular(BeamFile)).
+
+%% A reader that opened the file before the rebuild still reads all of the old one: the
+%% rebuild puts a new file in its place instead of truncating the one being read.
+compile_core_file_replaces_whole_file(TmpDir) ->
+    CoreFile = filename:join(TmpDir, "test_build_worker_mod.core"),
+    OutDir = filename:join(TmpDir, "replace_ebin"),
+    ok = filelib:ensure_dir(filename:join(OutDir, "dummy")),
+    ok = file:write_file(CoreFile, valid_core_erlang_source()),
+    BeamFile = filename:join(OutDir, "test_build_worker_mod.beam"),
+    Old = binary:copy(<<"old">>, 10000),
+    ok = file:write_file(BeamFile, Old),
+    {ok, Reader} = file:open(BeamFile, [read, raw, binary]),
+    {ok, First} = file:read(Reader, 10),
+    {ok, test_build_worker_mod} = beamtalk_build_worker:compile_core_file(CoreFile, OutDir),
+    {ok, Rest} = file:read(Reader, byte_size(Old)),
+    ok = file:close(Reader),
+    ?assertEqual(Old, <<First/binary, Rest/binary>>),
+    ?assertMatch({ok, <<"FOR1", _/binary>>}, file:read_file(BeamFile)),
+    %% No temporary file is left behind.
+    ?assertEqual({ok, ["test_build_worker_mod.beam"]}, file:list_dir(OutDir)).
 
 compile_core_file_missing(TmpDir) ->
     OutDir = filename:join(TmpDir, "ebin"),
