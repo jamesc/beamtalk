@@ -357,7 +357,7 @@ unsupported_field('spawnAs:scope:') -> "scope: #global";
 unsupported_field('spawnWith:as:scope:') -> "scope: #global";
 unsupported_field('spawnAs:') -> "withName: on a DynamicSupervisor's child class";
 unsupported_field('spawnWith:as:') -> "withName: on a DynamicSupervisor's child class";
-unsupported_field(Other) -> io_lib:format("~p", [Other]).
+unsupported_field(Other) -> io_lib:format("~p", [beamtalk_value_redaction:redact(Other)]).
 
 -doc """
 Translate a Beamtalk shutdown value into the OTP child-spec `shutdown` term

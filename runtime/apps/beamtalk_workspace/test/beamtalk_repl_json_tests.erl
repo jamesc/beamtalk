@@ -1081,6 +1081,7 @@ term_to_json_spent_budget_sends_no_further_messages_test() ->
 looping_value_object_print_string_is_bounded_test_() ->
     {setup,
         fun() ->
+            Known = beamtalk_test_class:start_known(['Spinner'], ?MODULE),
             ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
             ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
                 ('printString', [], _Self, _State, Class) when
@@ -1113,11 +1114,13 @@ looping_value_object_print_string_is_bounded_test_() ->
                     spin();
                 (State) ->
                     meck:passthrough([State])
-            end)
+            end),
+            Known
         end,
-        fun(_) ->
+        fun(Known) ->
             meck:unload(beamtalk_object_printer),
-            meck:unload(beamtalk_runtime_api)
+            meck:unload(beamtalk_runtime_api),
+            lists:foreach(fun beamtalk_test_class:stop/1, Known)
         end,
         fun(_) ->
             [
@@ -1350,6 +1353,7 @@ bound_ms_floor_is_granted_once_test() ->
 oracle_path_formats_slow_value_in_full_test_() ->
     {setup,
         fun() ->
+            Known = beamtalk_test_class:start_known(['SlowPrint'], ?MODULE),
             ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
             ok = meck:expect(beamtalk_runtime_api, dispatch_lookup, fun
                 ('printString', [], _Self, State, 'SlowPrint') ->
@@ -1358,9 +1362,14 @@ oracle_path_formats_slow_value_in_full_test_() ->
                     {reply, {beamtalk_string, <<"slow text">>}, State};
                 (Sel, Args, Self, State, Class) ->
                     meck:passthrough([Sel, Args, Self, State, Class])
-            end)
+            end),
+            Known
         end,
-        fun(_) -> meck:unload(beamtalk_runtime_api) end, fun(_) ->
+        fun(Known) ->
+            meck:unload(beamtalk_runtime_api),
+            lists:foreach(fun beamtalk_test_class:stop/1, Known)
+        end,
+        fun(_) ->
             [
                 {timeout, 20, fun() ->
                     Slow = #{'$beamtalk_class' => 'SlowPrint', n => 7},

@@ -439,7 +439,11 @@ node_arg_to_atom(Other) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor'),
-            beamtalk_error:chars_to_binary(io_lib:format("Expected a Node value, got ~tp", [Other]))
+            beamtalk_error:chars_to_binary(
+                io_lib:format("Expected a Node value, got ~tp", [
+                    beamtalk_value_redaction:redact(Other)
+                ])
+            )
         )}.
 
 %% Whether the peer exports `?BT_ACTOR_WIRE_MODULE:TargetFun/Arity` (BT-5863).

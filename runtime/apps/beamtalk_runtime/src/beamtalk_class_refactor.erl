@@ -395,7 +395,9 @@ remove_local_method(ClassName, Selector, Side, Author) ->
         {error, Reason} ->
             Error0 = beamtalk_error:new(runtime_error, ClassName, Selector),
             Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Could not remove method: ~tp", [Reason])
+                io_lib:format("Could not remove method: ~tp", [
+                    beamtalk_value_redaction:redact(Reason)
+                ])
             ),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end.
@@ -794,7 +796,7 @@ rename_partial_failure_error(OldName, NewName, Reason) ->
 reason_text(#beamtalk_error{message = {beamtalk_string, Message}}) when is_binary(Message) ->
     Message;
 reason_text(Reason) ->
-    io_lib:format("~tp", [Reason]).
+    io_lib:format("~tp", [beamtalk_value_redaction:redact(Reason)]).
 
 %% Full site list: the union of `referencesTo:`/`direct_subclasses/1`
 %% translated into `rewrite_site()` maps, plus the class's own declaration
@@ -1390,7 +1392,9 @@ do_compile_source(Self, Selector, Source, Intent) ->
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
             Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Could not compile method: ~tp", [Reason])
+                io_lib:format("Could not compile method: ~tp", [
+                    beamtalk_value_redaction:redact(Reason)
+                ])
             ),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end.
@@ -1443,7 +1447,9 @@ classPrecheckCompileSource(Self, Selector, Source) ->
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
             Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Could not precheck method: ~tp", [Reason])
+                io_lib:format("Could not precheck method: ~tp", [
+                    beamtalk_value_redaction:redact(Reason)
+                ])
             ),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end.
@@ -1461,7 +1467,9 @@ ensure_precheck_source_binary(Source, _ClassName) when is_binary(Source) ->
 ensure_precheck_source_binary(Source, ClassName) ->
     Error0 = beamtalk_error:new(type_error, ClassName),
     Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("precheckCompile:source: expects a String body, got: ~tp", [Source])
+        io_lib:format("precheckCompile:source: expects a String body, got: ~tp", [
+            beamtalk_value_redaction:redact(Source)
+        ])
     ),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg)).
 
@@ -1551,7 +1559,9 @@ ensure_source_binary(_Selector, Source, Intent, ClassName) ->
     Error0 = beamtalk_error:new(type_error, ClassName),
     SelectorName = intent_selector(Intent),
     Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("~ts expects a String body, got: ~tp", [SelectorName, Source])
+        io_lib:format("~ts expects a String body, got: ~tp", [
+            SelectorName, beamtalk_value_redaction:redact(Source)
+        ])
     ),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg)).
 

@@ -10010,13 +10010,14 @@
     "methods": [
       "printString",
       "new",
-      "new:"
+      "new:",
+      "secretFields"
     ],
     "method_details": [
       {
         "selector": "printString",
         "signature": "printString",
-        "doc": "Return a developer-readable string representation showing fields.\n\nProduces `ClassName(field: value, ...)` via the canonical structural\nrenderer (ADR 0094). Field values are rendered with their own\n`printString` (strings stay quoted, nested values show their structural\nform), in sorted field order. A class with no fields produces\n`ClassName()`. Recursion is bounded by depth/width/length caps.\n\n## Examples\n```beamtalk\nValuePoint x: 3 y: 4        printString   // => \"ValuePoint(x: 3, y: 4)\"\nValuePoint new              printString   // => \"ValuePoint(x: 0, y: 0)\"\n```"
+        "doc": "Return a developer-readable string representation showing fields.\n\nProduces `ClassName(field: value, ...)` via the canonical structural\nrenderer (ADR 0094). Field values are rendered with their own\n`printString` (strings stay quoted, nested values show their structural\nform), in sorted field order. A class with no fields produces\n`ClassName()`. Recursion is bounded by depth/width/length caps. A field in\n`secretFields` shows as `\"[redacted]\"`.\n\n## Examples\n```beamtalk\nValuePoint x: 3 y: 4        printString   // => \"ValuePoint(x: 3, y: 4)\"\nValuePoint new              printString   // => \"ValuePoint(x: 0, y: 0)\"\n```"
       },
       {
         "selector": "new",
@@ -10028,6 +10029,12 @@
         "selector": "new:",
         "signature": "new: initArgs",
         "doc": "Create a new instance with initialization arguments.\n\n## Examples\n```beamtalk\nPoint new: #{#x => 3, #y => 4}\n```",
+        "class_side": true
+      },
+      {
+        "selector": "secretFields",
+        "signature": "secretFields",
+        "doc": "Fields whose values are hidden wherever an instance is shown.\n\nOverride with a literal list of field names. The compiler reads the list,\nand a name that is not a field is a compile error. The field's value shows\nas `\"[redacted]\"` in the default `printString`, in error messages, crash\nreports and other log events, and in the Inspector, REPL and workspace\nviews, also when the instance is inside an actor's state, a message or a\ncollection. Reading the field, `==`, `hash`, `withX:` and JSON are not\nchanged, so this keeps a secret out of logs and views; it is not an access\ncontrol. A class that overrides `printString` decides its own text. A\nsubclass's list adds to its superclass's. Defaults to `#()`.\n\n## Examples\n```beamtalk\nValue secretFields                 // => #()\n// In a subclass:\n// class secretFields -> List(Symbol) => #(#key)\n```",
         "class_side": true
       }
     ],

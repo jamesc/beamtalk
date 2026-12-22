@@ -225,7 +225,9 @@ failed_error(RunId, Reason) ->
     beamtalk_repl_errors:make(
         runtime_error,
         'TestRunner',
-        beamtalk_error:chars_to_binary(io_lib:format("Test run failed: ~tp", [Reason]))
+        beamtalk_error:chars_to_binary(
+            io_lib:format("Test run failed: ~tp", [beamtalk_value_redaction:redact(Reason)])
+        )
     ).
 
 -spec run_group(binary()) -> {?MODULE, run, binary()}.

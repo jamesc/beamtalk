@@ -299,4 +299,4 @@ meta_type_to_binary({singleton, Name}) when is_atom(Name) ->
 meta_type_to_binary(Other) ->
     %% Defensive fallback for a shape this module doesn't recognise — never
     %% crash the capture hook over a cosmetic rendering gap.
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other])).
+    beamtalk_error:term_text(Other).

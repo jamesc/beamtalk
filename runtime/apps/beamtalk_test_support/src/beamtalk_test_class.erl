@@ -17,6 +17,8 @@ module on demand. Replaces the per-file `start_class/N`, `stop_class/1`,
     start_or_get/2,
     stop/1,
     with_class/2,
+    start_known/2,
+    with_known/3,
     ensure_fixture_loaded/2,
     ensure_counter_loaded/0,
     stop_graceful/1,
@@ -80,6 +82,37 @@ with_class(Pids, Fun) when is_list(Pids) ->
         Fun()
     after
         lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+-doc """
+Register each of `Names` as a class without fields or methods of its own, backed
+by the loaded `Module` (the test module), and return the pids for `stop/1`. A
+hand-built tagged map then shows its fields when printed or inspected: those of
+a class that is not registered, or whose code is not loaded, are all hidden
+(`beamtalk_value_redaction`, BT-6812).
+""".
+-spec start_known([atom()], module()) -> [pid()].
+start_known(Names, Module) ->
+    _ = beamtalk_test_boot:registry(),
+    [
+        start(Name, #{
+            name => Name,
+            module => Module,
+            superclass => none,
+            instance_methods => #{},
+            class_methods => #{}
+        })
+     || Name <- Names
+    ].
+
+-doc "Run `Fun` with `start_known/2` classes, and stop them after it.".
+-spec with_known([atom()], module(), fun(() -> Result)) -> Result.
+with_known(Names, Module, Fun) ->
+    Pids = start_known(Names, Module),
+    try
+        Fun()
+    after
+        lists:foreach(fun stop/1, Pids)
     end.
 
 -doc """

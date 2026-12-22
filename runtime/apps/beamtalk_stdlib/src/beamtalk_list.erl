@@ -96,7 +96,7 @@ raise_empty(Selector) ->
 -spec raise_out_of_bounds(integer(), binary()) -> no_return().
 raise_out_of_bounds(N, Suffix) ->
     Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Index ~tp is out of bounds~ts", [N, Suffix])
+        io_lib:format("Index ~tp is out of bounds~ts", [beamtalk_value_redaction:redact(N), Suffix])
     ),
     beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'List', 'at:', Hint)).
 
@@ -176,7 +176,9 @@ implementation and one set of error shapes (BT-5090).
 -spec take(atom(), list(), term()) -> list().
 take(Class, List, N) when is_list(List), is_integer(N), N < 0 ->
     Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Argument must be a non-negative integer, got: ~tp", [N])
+        io_lib:format("Argument must be a non-negative integer, got: ~tp", [
+            beamtalk_value_redaction:redact(N)
+        ])
     ),
     beamtalk_error:raise_type_error(Class, 'take:', Hint);
 take(_Class, List, N) when is_list(List), is_integer(N), N >= 0 ->
@@ -191,7 +193,9 @@ drop(List, N) ->
 -spec drop(atom(), list(), term()) -> list().
 drop(Class, List, N) when is_list(List), is_integer(N), N < 0 ->
     Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Argument must be a non-negative integer, got: ~tp", [N])
+        io_lib:format("Argument must be a non-negative integer, got: ~tp", [
+            beamtalk_value_redaction:redact(N)
+        ])
     ),
     beamtalk_error:raise_type_error(Class, 'drop:', Hint);
 drop(_Class, List, N) when is_list(List), is_integer(N), N >= 0 ->
@@ -291,7 +295,9 @@ from_to(List, Start, End) when
     [];
 from_to(List, Start, _End) when is_list(List), is_integer(Start), Start < 1 ->
     Hint = beamtalk_error:chars_to_binary(
-        io_lib:format("Start index ~tp is out of bounds (must be >= 1)", [Start])
+        io_lib:format("Start index ~tp is out of bounds (must be >= 1)", [
+            beamtalk_value_redaction:redact(Start)
+        ])
     ),
     beamtalk_error:raise(beamtalk_error:new(index_out_of_bounds, 'List', 'from:to:', Hint)).
 

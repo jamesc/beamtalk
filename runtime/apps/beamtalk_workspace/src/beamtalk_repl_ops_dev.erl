@@ -591,7 +591,7 @@ property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
                         <<"' must be ">>,
                         Expected,
                         <<", got: ">>,
-                        io_lib:format("~tp", [Value])
+                        io_lib:format("~tp", [beamtalk_value_redaction:redact(Value)])
                     ])
                 )}
     end.
@@ -619,7 +619,7 @@ profiled(Params, Run) ->
                     'TestRunner',
                     iolist_to_binary([
                         <<"'profile' must be true or false, got: ">>,
-                        io_lib:format("~tp", [Other])
+                        io_lib:format("~tp", [beamtalk_value_redaction:redact(Other)])
                     ])
                 )}
     end.
@@ -883,7 +883,11 @@ run_test_op(undefined) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(io_lib:format("Test run failed: ~tp", [Reason]))
+                    beamtalk_error:chars_to_binary(
+                        io_lib:format("Test run failed: ~tp", [
+                            beamtalk_value_redaction:redact(Reason)
+                        ])
+                    )
                 )}
     end;
 run_test_op(ClassName) when is_binary(ClassName) ->
@@ -906,7 +910,9 @@ run_test_op(ClassName) when is_binary(ClassName) ->
                             runtime_error,
                             'TestRunner',
                             beamtalk_error:chars_to_binary(
-                                io_lib:format("Test run failed for ~ts: ~tp", [ClassName, Reason])
+                                io_lib:format("Test run failed for ~ts: ~tp", [
+                                    ClassName, beamtalk_value_redaction:redact(Reason)
+                                ])
                             )
                         )}
             end
@@ -930,7 +936,9 @@ run_replay_op(Token) ->
                     runtime_error,
                     'TestRunner',
                     beamtalk_error:chars_to_binary(
-                        io_lib:format("Test replay failed: ~tp", [Reason])
+                        io_lib:format("Test replay failed: ~tp", [
+                            beamtalk_value_redaction:redact(Reason)
+                        ])
                     )
                 )}
     end.
@@ -967,7 +975,9 @@ run_test_op_file(FilePath) ->
                     runtime_error,
                     'TestRunner',
                     beamtalk_error:chars_to_binary(
-                        io_lib:format("Test run failed for file ~ts: ~tp", [FilePath, Reason])
+                        io_lib:format("Test run failed for file ~ts: ~tp", [
+                            FilePath, beamtalk_value_redaction:redact(Reason)
+                        ])
                     )
                 )}
     end.
@@ -1384,7 +1394,7 @@ validate_list_classes_filter(FilterBin) when is_binary(FilterBin) ->
         {error, badarg} -> {error, FilterBin}
     end;
 validate_list_classes_filter(Other) ->
-    {error, beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other]))}.
+    {error, beamtalk_error:term_text(Other)}.
 
 -doc """
 Filter predicate for list-classes op.

@@ -622,8 +622,8 @@ format_segment({field, Field}) when is_atom(Field) ->
 format_segment({index, Index}) when is_integer(Index) ->
     io_lib:format("[~p]", [Index]);
 format_segment({key, Key}) ->
-    io_lib:format("{~p}", [Key]);
+    io_lib:format("{~p}", [beamtalk_value_redaction:redact(Key)]);
 format_segment(nlr_value) ->
     ".<nlr value>";
 format_segment(Other) ->
-    io_lib:format("[~p]", [Other]).
+    io_lib:format("[~p]", [beamtalk_value_redaction:redact(Other)]).

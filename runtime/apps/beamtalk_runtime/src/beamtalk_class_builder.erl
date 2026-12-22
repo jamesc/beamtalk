@@ -343,7 +343,11 @@ do_register(ClassName, ClassInfo) ->
             Error1 = beamtalk_error:new(internal_error, 'ClassBuilder', register),
             Error = beamtalk_error:with_hint(
                 Error1,
-                beamtalk_error:chars_to_binary(io_lib:format("~ts failed: ~tp", [Phase, Reason]))
+                beamtalk_error:chars_to_binary(
+                    io_lib:format("~ts failed: ~tp", [
+                        Phase, beamtalk_value_redaction:redact(Reason)
+                    ])
+                )
             ),
             {error, Error}
     end.
@@ -521,7 +525,7 @@ validate(_ClassName, SuperclassRef, _) when
             beamtalk_error:chars_to_binary(
                 io_lib:format(
                     "superclassRef must be an atom, pid, or class object, got: ~tp",
-                    [SuperclassRef]
+                    [beamtalk_value_redaction:redact(SuperclassRef)]
                 )
             )
         )};

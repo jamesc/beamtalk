@@ -491,6 +491,7 @@ impl CoreErlangGenerator {
             shape_version_doc,
             shape_migrations_doc,
             Self::meta_required_fields_entry(class, provenance.aliases),
+            Self::meta_secret_fields_entry(class, module),
             // ADR 0098 Phase 3: producing-toolchain identity (omitted when unknown).
             Self::meta_provenance_entries(provenance),
             Self::meta_process_bound_class_selectors_entry(provenance.class_new1_routing),
@@ -554,6 +555,26 @@ impl CoreErlangGenerator {
         docvec![
             ",\n      'required_fields' => ",
             Self::meta_atom_list(&required)
+        ]
+    }
+
+    /// BT-6812: `'secret_fields' => ['x', ...]`, including its leading
+    /// separator: the names in the class's own `class secretFields`.
+    /// `beamtalk_value_redaction` reads it, with those of the superclasses,
+    /// when a value is shown. Omitted when empty.
+    fn meta_secret_fields_entry(class: &ClassDefinition, module: &Module) -> Document<'static> {
+        let secret: Vec<String> =
+            beamtalk_core::semantic_analysis::value_secrets::declared_secret_fields(module, class)
+                .names()
+                .iter()
+                .map(|secret| secret.name.to_string())
+                .collect();
+        if secret.is_empty() {
+            return Document::Nil;
+        }
+        docvec![
+            ",\n      'secret_fields' => ",
+            Self::meta_atom_list(&secret)
         ]
     }
 

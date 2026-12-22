@@ -454,7 +454,7 @@
   },
   "Dictionary>>merge: #0 on #{#a => 1, #b => 2} ~ tagged map (a Value instance)": {
    "class": "ArgRatchetRecord",
-   "display": "ArgRatchetRecord(a: 1, b: 2, key: 1)",
+   "display": "ArgRatchetRecord(a: \"[redacted]\", b: \"[redacted]\", key: 1)",
    "status": "ok"
   },
   "Dictionary>>parallelCollect: #0 on #{#a => 1, #b => 2} ~ user object implementing value": {

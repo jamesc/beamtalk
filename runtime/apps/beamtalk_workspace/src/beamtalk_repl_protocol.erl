@@ -379,7 +379,7 @@ encode_test_entry(#{name := Name, status := fail, error := Error} = Entry) ->
     ErrorBin =
         case is_binary(Error) of
             true -> Error;
-            false -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [Error]))
+            false -> beamtalk_error:term_text(Error)
         end,
     Encoded = #{
         <<"name">> => atom_to_binary(Name, utf8),
@@ -408,7 +408,7 @@ encode_test_entry(#{name := Name, status := skip} = Entry) ->
                 Base0#{<<"reason">> => Reason};
             {ok, Reason} ->
                 Base0#{
-                    <<"reason">> => beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason]))
+                    <<"reason">> => beamtalk_error:term_text(Reason)
                 };
             error ->
                 Base0

@@ -75,7 +75,7 @@ TestCase subclass: SelectorAuditUnusedTest
     #(
       #handleInfo:, #onLinkedExit:reason:, #asJson, #childSpecs, #strategy, #maxRestarts,
       #restartWindow, #childClass, #maxChildren, #childShutdown, #supervisionSpec, #equals:,
-      #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors
+      #supervisionPolicy, #isSupervisor, #secretState, #secretSelectors, #secretFields
     )
       do: [:s | self assert: (rcs includes: s)]
 

@@ -283,7 +283,7 @@ ensure_structured_error({compile_error, Msg}) when is_list(Msg) ->
         try
             list_to_binary(Msg)
         catch
-            error:badarg -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [Msg]))
+            error:badarg -> beamtalk_error:term_text(Msg)
         end,
     make(compile_error, 'Compiler', MsgBin);
 ensure_structured_error({compile_error, Reason}) ->
@@ -313,7 +313,9 @@ ensure_structured_error({registration_error, {ModuleName, Reason}}) ->
         registration_error,
         'Runtime',
         beamtalk_error:chars_to_binary(
-            io_lib:format("Class registration failed for ~ts: ~tp", [ModuleName, Reason])
+            io_lib:format("Class registration failed for ~ts: ~tp", [
+                ModuleName, beamtalk_value_redaction:redact(Reason)
+            ])
         )
     );
 ensure_structured_error({registration_error, Reason}) ->
@@ -406,7 +408,7 @@ ensure_structured_error(empty_expression) ->
 ensure_structured_error(timeout) ->
     make(timeout, 'REPL', <<"Request timed out">>);
 ensure_structured_error(Reason) ->
-    make(internal_error, 'REPL', beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason]))).
+    make(internal_error, 'REPL', beamtalk_error:term_text(Reason)).
 
 -doc """
 Ensure an error reason is structured, with exception class context.
@@ -432,7 +434,7 @@ ensure_structured_error(Reason, Class) ->
                 iolist_to_binary([
                     atom_to_binary(Class, utf8),
                     <<": ">>,
-                    io_lib:format("~p", [Reason])
+                    io_lib:format("~p", [beamtalk_value_redaction:redact(Reason)])
                 ])
             )
     end.
@@ -508,7 +510,7 @@ normalize_diagnostic(D) when is_map(D) ->
 normalize_diagnostic(D) when is_binary(D) ->
     #{message => D};
 normalize_diagnostic(D) ->
-    #{message => beamtalk_error:chars_to_binary(io_lib:format("~tp", [D]))}.
+    #{message => beamtalk_error:term_text(D)}.
 
 -doc """
 Resolve a class name that may be package-qualified (ADR 0070 Phase 6).

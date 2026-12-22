@@ -380,7 +380,9 @@ translate_option(Option) ->
             Error0 = beamtalk_error:new(regex_error, 'Regex'),
             Valid = lists:join(", ", [atom_to_list(O) || O <- valid_options()]),
             Hint = beamtalk_error:chars_to_binary(
-                io_lib:format("Unknown option: ~tp. Valid: ~ts", [Option, Valid])
+                io_lib:format("Unknown option: ~tp. Valid: ~ts", [
+                    beamtalk_value_redaction:redact(Option), Valid
+                ])
             ),
             Error1 = beamtalk_error:with_hint(Error0, Hint),
             beamtalk_error:raise(Error1)

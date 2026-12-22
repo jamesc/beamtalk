@@ -268,7 +268,9 @@ dispatched_less(Class, A, B) ->
             Bool;
         Other ->
             Hint = beamtalk_error:chars_to_binary(
-                io_lib:format("sort: `<` must answer a Boolean, got ~tp", [Other])
+                io_lib:format("sort: `<` must answer a Boolean, got ~tp", [
+                    beamtalk_value_redaction:redact(Other)
+                ])
             ),
             beamtalk_error:raise_type_error(Class, sort, Hint)
     end.

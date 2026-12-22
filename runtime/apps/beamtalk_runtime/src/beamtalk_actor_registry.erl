@@ -144,7 +144,9 @@ register_name(Name, Pid) ->
             beamtalk_error:new(type_error, 'Actor', registerAs),
             beamtalk_error:chars_to_binary(
                 io_lib:format(
-                    "register_name/2 expects (atom, pid), got (~tp, ~tp)", [Name, Pid]
+                    "register_name/2 expects (atom, pid), got (~tp, ~tp)", [
+                        beamtalk_value_redaction:redact(Name), Pid
+                    ]
                 )
             )
         )}.
@@ -191,7 +193,9 @@ unregister_name(Name) ->
             beamtalk_error:new(type_error, 'Actor', unregister),
             beamtalk_error:chars_to_binary(
                 io_lib:format(
-                    "unregister_name/1 expects atom, got ~tp", [Name]
+                    "unregister_name/1 expects atom, got ~tp", [
+                        beamtalk_value_redaction:redact(Name)
+                    ]
                 )
             )
         )}.
@@ -215,7 +219,7 @@ whereis_name(Name) ->
             beamtalk_error:new(type_error, 'Actor', whereisName),
             beamtalk_error:chars_to_binary(
                 io_lib:format(
-                    "whereis_name/1 expects atom, got ~tp", [Name]
+                    "whereis_name/1 expects atom, got ~tp", [beamtalk_value_redaction:redact(Name)]
                 )
             )
         )}.
@@ -275,7 +279,11 @@ boundary can translate to `Result error: ...`.
             beamtalk_error:chars_to_binary(
                 io_lib:format(
                     "spawnAs/3 expects (atom, module, term), got (~tp, ~tp, ~tp)",
-                    [Name, Module, Args]
+                    [
+                        beamtalk_value_redaction:redact(Name),
+                        Module,
+                        beamtalk_value_redaction:redact(Args)
+                    ]
                 )
             )
         )}.
@@ -307,7 +315,11 @@ and `'spawnAs'/3` (AGENTS.md "No duplicate implementations").
             beamtalk_error:chars_to_binary(
                 io_lib:format(
                     "spawnAsGlobal/3 expects (atom, module, term), got (~tp, ~tp, ~tp)",
-                    [Name, Module, Args]
+                    [
+                        beamtalk_value_redaction:redact(Name),
+                        Module,
+                        beamtalk_value_redaction:redact(Args)
+                    ]
                 )
             )
         )}.

@@ -622,7 +622,7 @@ print_string(X, _Max) when is_pid(X) -> beamtalk_opaque_ops:pid_to_string(X);
 print_string(X, _Max) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 print_string(X, _Max) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
 print_string(X, _Max) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
+    beamtalk_error:term_text(X).
 
 -doc """
 Format tagged maps for display, under the contract of `print_string/2`.
@@ -737,7 +737,7 @@ display_string_1({beamtalk_string, Bin}) when is_binary(Bin) ->
 display_string_1(X) when is_binary(X) ->
     case unicode:characters_to_binary(X) of
         Utf8 when is_binary(Utf8) -> Utf8;
-        _ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [X]))
+        _ -> beamtalk_error:term_text(X)
     end;
 display_string_1(X) when is_bitstring(X) ->
     bitstring_print_string(X);
@@ -782,7 +782,7 @@ display_string_1(X) when is_pid(X) ->
 display_string_1(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 display_string_1(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
 display_string_1(X) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
+    beamtalk_error:term_text(X).
 
 %% An element of a displayed list or tuple: a value object's `displayString` is
 %% bounded and cannot raise into the text around it (BT-6787).
@@ -850,7 +850,7 @@ identity_inner({registered, Name, Node}) when is_atom(Name), is_atom(Node) ->
 identity_inner({global, Name}) when is_atom(Name) ->
     iolist_to_binary([<<"global, ">>, atom_to_binary(Name, utf8)]);
 identity_inner(Other) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other])).
+    beamtalk_error:term_text(Other).
 
 -doc """
 `Block/N` label for a bare fun, `N` being its arity.

@@ -933,7 +933,7 @@ section_io_error(ClassBin, Verb, Reason) ->
             <<" source for '">>,
             ClassBin,
             <<"': ">>,
-            beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason]))
+            beamtalk_error:term_text(Reason)
         ]),
         <<"Check file permissions and try again.">>
     ).

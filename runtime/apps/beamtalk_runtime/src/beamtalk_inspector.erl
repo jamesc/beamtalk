@@ -495,13 +495,18 @@ sizeOf(_) ->
 %% slots (ADR-0094 sort order — `user_field_keys/1` is unsorted, so we sort).
 %% `Prov` scopes the charlist→`String` heuristic: native Beamtalk slots
 %% (`beamtalk`) never reinterpret an integer list; foreign-scoped slots do.
+%% The secret fields of a `Value` are replaced (BT-6812).
 -spec slot_fields(map(), provenance()) -> [field_map()].
 slot_fields(State, Prov) ->
     Values =
         case beamtalk_value_shape:view(State) of
-            current -> maps:with(beamtalk_tagged_map:user_field_keys(State), State);
+            current ->
+                Shown = beamtalk_value_redaction:redact_fields(State),
+                maps:with(beamtalk_tagged_map:user_field_keys(Shown), Shown);
             %% BT-6773: a field with no value in the current shape shows as `nil`.
-            #{fields := Fields, unset := Unset} -> maps:merge(Fields, #{K => nil || K <- Unset})
+            #{fields := Fields, unset := Unset} ->
+                Shown = beamtalk_value_redaction:redact_fields(maps:merge(State, Fields)),
+                maps:merge(maps:with(maps:keys(Fields), Shown), #{K => nil || K <- Unset})
         end,
     [
         field_record(K, coerce_foreign_value(V, Prov))
@@ -579,7 +584,7 @@ actor_pid(_) ->
 -spec label_for(term()) -> binary().
 label_for(Key) when is_atom(Key) -> atom_to_binary(Key, utf8);
 label_for(Key) when is_binary(Key) -> Key;
-label_for(Key) -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [Key])).
+label_for(Key) -> beamtalk_error:term_text(Key).
 
 %%====================================================================
 %% Collection field derivation & windowing (ADR 0095 §6)
@@ -1278,7 +1283,7 @@ value_string(Value) ->
     try
         beamtalk_primitive:print_string(Value)
     catch
-        _:_ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value]))
+        _:_ -> beamtalk_error:term_text(Value)
     end.
 
 %% Provenance-scoped leaf summary. Under `foreign` provenance every
@@ -1448,7 +1453,9 @@ eval_failed_error(Reason) ->
         eval_failed,
         'Inspector',
         'evaluate:',
-        beamtalk_error:chars_to_binary(io_lib:format("evaluate: failed: ~tp", [Reason]))
+        beamtalk_error:chars_to_binary(
+            io_lib:format("evaluate: failed: ~tp", [beamtalk_value_redaction:redact(Reason)])
+        )
     ).
 
 %% The workspace eval pipeline is not running (e.g. a bare runtime), so value

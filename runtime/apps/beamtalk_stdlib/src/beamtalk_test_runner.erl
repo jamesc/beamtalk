@@ -104,7 +104,7 @@ runAll(Invalid) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "runAll: expects a non-negative integer, got: ~tp",
-            [Invalid]
+            [beamtalk_value_redaction:redact(Invalid)]
         )
     ),
     Error0 = beamtalk_error:new(invalid_argument, 'TestRunner'),
@@ -253,7 +253,7 @@ run(Invalid) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "run: expects a class reference (tuple), got: ~tp",
-            [Invalid]
+            [beamtalk_value_redaction:redact(Invalid)]
         )
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:', Msg).
@@ -276,7 +276,7 @@ run(ClassRef, TestName) when
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "run:method: expects a method name (atom), got: ~tp",
-            [TestName]
+            [beamtalk_value_redaction:redact(TestName)]
         )
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:method:', Msg);
@@ -284,7 +284,7 @@ run(Invalid, _TestName) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "run:method: expects a class reference (tuple with >= 2 elements), got: ~tp",
-            [Invalid]
+            [beamtalk_value_redaction:redact(Invalid)]
         )
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:method:', Msg).
@@ -506,7 +506,7 @@ degraded_result_json(Result, Reason) ->
     Note = beamtalk_error:chars_to_binary(
         io_lib:format(
             "Per-test details omitted: the BUnit runner could not encode them as JSON (~tp)",
-            [Reason]
+            [beamtalk_value_redaction:redact(Reason)]
         )
     ),
     Count = fun(Key) -> safe_number(maps:get(Key, Result, 0)) end,
@@ -891,7 +891,7 @@ raise_invalid_class_ref(ClassRef) ->
     Msg = beamtalk_error:chars_to_binary(
         io_lib:format(
             "expected a class reference (a class object), got: ~tp",
-            [ClassRef]
+            [beamtalk_value_redaction:redact(ClassRef)]
         )
     ),
     beamtalk_error:raise_type_error_message('TestRunner', 'run:', Msg).
@@ -1087,7 +1087,11 @@ spawn_class_worker_process(ClassName, Parent, Ref) ->
             catch
                 Class:Reason:ST ->
                     ErrMsg = beamtalk_error:chars_to_binary(
-                        io_lib:format("Test class crashed: ~tp:~tp~n~tp", [Class, Reason, ST])
+                        io_lib:format("Test class crashed: ~tp:~tp~n~tp", [
+                            Class,
+                            beamtalk_value_redaction:redact(Reason),
+                            beamtalk_value_redaction:redact(ST)
+                        ])
                     ),
                     make_test_result(
                         1,

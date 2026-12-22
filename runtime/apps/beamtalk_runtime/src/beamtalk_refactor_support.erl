@@ -651,7 +651,7 @@ rename_rewrite_failed_error(ErrClass, _Op, _Noun, NoSitesMsg, no_sites) ->
 rename_rewrite_failed_error(ErrClass, _Op, Noun, _NoSitesMsg, Reason) ->
     Error0 = beamtalk_error:new(runtime_error, ErrClass),
     Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("Could not rename ~ts: ~tp", [Noun, Reason])
+        io_lib:format("Could not rename ~ts: ~tp", [Noun, beamtalk_value_redaction:redact(Reason)])
     ),
     beamtalk_error:with_message(Error0, Msg).
 

@@ -1385,7 +1385,9 @@ no_such_process_error_record(Name, Selector) ->
         Selector,
         beamtalk_error:chars_to_binary(
             io_lib:format(
-                "No process is currently registered under name '~tp'", [Name]
+                "No process is currently registered under name '~tp'", [
+                    beamtalk_value_redaction:redact(Name)
+                ]
             )
         )
     ),

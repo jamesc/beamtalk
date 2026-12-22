@@ -345,12 +345,41 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
 - **This protects logs and views; it is not an access control.** Anyone with Erlang access to the node (a remote shell, `observer`, or FFI calls such as `Erlang sys get_state:`) can read an actor's memory. `sys:get_state`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:log_to_file`, `sys:trace`, and the raw process dictionary and debug terms that `sys:get_status` returns beside the formatted status all show raw values, and with `sys:log` on that debug term holds the whole raw log. Don't print or log those results for an actor with secrets.
-- The crash **reason** and its stacktrace are not redacted in the actor's own `gen_server` crash report, or in the dispatch telemetry and trace of the send that failed. The `proc_lib` report and a supervisor's reports redact only a value stored under a secret slot's name in a Dictionary there. Don't raise an error whose message or value carries a secret. A raw Erlang error inside a method (a failed match, a `function_clause`) can also carry slot values in its reason or stacktrace.
+- The crash **reason** and its stacktrace are not redacted by these declarations in the actor's own `gen_server` crash report, or in the dispatch telemetry and trace of the send that failed. The `proc_lib` report and a supervisor's reports redact only a value stored under a secret slot's name in a Dictionary there. Don't raise an error whose message or value carries a secret. A raw Erlang error inside a method (a failed match, a `function_clause`) can also carry slot values in its reason or stacktrace.
 - Native actors (`native:`, ADR 0056) are not covered: their backing gen_server is hand-written, so declaring either method on one is a warning. Implement `format_status/1` in the backing module instead. To redact its state in the Inspector and the `inspect` views, and its start arguments in a supervisor's reports, export `'__beamtalk_secrets'/0` from the backing module. Only values under a listed key of a Dictionary are found, so a state kept in an Erlang record is shown as it is; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
-- **A `printString` that hides a field does not protect a crash log.** A crash log writes a value as its raw Erlang term, with every field: in a slot that is not in `secretState`, in the arguments of a send that is not in `secretSelectors`, and in the crash reason. Keep a secret in a slot that `secretState` names, and list each message that takes it as an argument in `secretSelectors`. (The message of a failed binary construction shows the value as `Tok(...)`, but the error's `details` keep the value itself.)
+- **A `printString` that hides a field does not protect a crash log.** A crash log writes a value as its raw Erlang term, not its `printString`. Declare the field in the value's `class secretFields`: it is then redacted wherever the value is, also in a slot, a message or a crash reason that these two lists do not name (see [Secret Fields of a Value](#secret-fields-of-a-value-bt-6812)).
 - A supervisor class declares no secrets, so its own start arguments (`superviseWith:`) are not covered. Don't log or inspect a supervisor that is started with a secret under a name no child's `secretState` lists.
 - Declare both methods in the class's own file (in the class body, or as a same-file `SessionStore class >> secretState => ...`). The compiler bakes the list in from that file; a `class >> secretState` in another file is a compile error (cross-file extension methods were removed, ADR 0152).
 - `fieldAt:` and an actor's own accessors answer the real value.
+
+### Secret Fields of a Value (BT-6812)
+
+A `Value` that carries a secret names the field in `class secretFields`. The field's value then shows as `"[redacted]"` wherever an instance is shown:
+
+<!-- btskip: fragment: a class declaration only -->
+```beamtalk
+typed Value subclass: ApiKey
+  field: owner :: String
+  field: key :: String
+
+  class secretFields -> List(Symbol) => #(#key)
+```
+
+`(ApiKey owner: "ann" key: "s3cret") printString` answers `ApiKey(key: "[redacted]", owner: "ann")`.
+
+| Where | What is redacted |
+|-------|------------------|
+| the default `printString`, and with it `displayString`, string interpolation, `Transcript show:` and the REPL, MCP and workspace display | the secret fields, also of a value inside another value or a collection |
+| error messages that quote a value (a type error, a failed match or binary construction, an unknown key, the reason of a failed spawn) | the same |
+| every log event: crash reports of actors, supervisors and plain processes, and whatever else is logged | the secret fields of each value in the message, its arguments and its metadata, at any depth and as a dictionary key too |
+| `sys:get_status` of an actor | the same, in its state, its last messages and its log, also when the actor declares no secrets itself |
+| the Inspector, and the `inspect` op of the REPL, MCP and workspace | the field is listed, with `"[redacted]"` as its value |
+
+- **Nothing else changes.** Reading the field, `fieldAt:`, `==`, `=:=`, `hash`, `match:`, `withKey:`, `asJson` and what is sent to another node all use the real value. Building a value, reading a field and sending a message cost what they did before: the list is read only when a value is shown.
+- The body must be a **literal list of symbols**, since the compiler reads it. Anything else is a compile error, and so is a name that is not a field of the class or a superclass. A subclass's list **adds to** its superclass's. On an Actor it is a compile error that points to `class secretState`, and on any other class that is not a `Value` it is an error too.
+- **What cannot be known is hidden.** The class is looked up when the value is shown, so a hot reload that changes the list applies at once, also to values built before it. If the class was removed, its code is not loaded, or it exists only on another node, every field shows as `"[redacted]"`. So does a field the class no longer declares: it may be the secret one under its old name. A class that `ClassBuilder` gives a `secretFields` method hides all its fields, because the compiler never read that list. Past one million terms the rest of a logged term is replaced as well.
+- **A class that overrides `printString` decides its own text.** The override can read the real field, so a `printString` that includes it shows the secret in the REPL, in interpolated strings and in anything that logs that text. The declaration still protects crash logs and the Inspector, which do not use `printString`.
+- **This protects logs and views; it is not an access control.** Any code that holds the value can read the field. A secret that code puts into a String of its own (`"key is {k key}"`), or passes to a function by itself, is an ordinary String and is not redacted. OTP's raw views (`sys:get_state`, `sys:log(Pid, get)`, `sys:trace`, and the process dictionary and debug terms that `sys:get_status` answers beside the formatted status) show raw values, as for an actor's secrets, and so does the `sys:get_status` of a hand-written gen_server or an OTP supervisor. Their crash reports are redacted.
 
 ### Three Class Kinds (ADR 0067)
 
@@ -3375,7 +3404,7 @@ Value forms carry `field:` **labels** while process forms are **positional**; th
 
 Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
-**An override hides a field from printed text only.** The Inspector shows every field of a value, and a crash log writes the raw value, not its `printString`. Keep a secret in an actor slot that `class secretState` names, and list the messages that take it as an argument in `class secretSelectors` (see [Secret State and Selectors](#secret-state-and-selectors-bt-4567)).
+**An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](#secret-fields-of-a-value-bt-6812)).
 
 ### Printable Protocol and Display Methods
 
@@ -10078,7 +10107,7 @@ Rules (BT-5191):
 - **Built once per class.** `asJson` encodes with `JsonMapping forClass: self class`: `class jsonMapping` runs once, is validated, and is cached until any class is loaded, reloaded or removed. It must answer the same mapping every time.
 - **nil.** A nil (converted) value is emitted as `null`. `|> omittingNil` answers a mapping that leaves such keys out.
 - **Inheritance.** A subclass inherits `asJson` and the parent's `class jsonMapping`. If it declares fields of its own, `asJson` raises a `user_error` naming them; override `class jsonMapping` (`super jsonMapping |> mapField: #extra`, or `super jsonMapping` to keep them off on purpose).
-- **Secrets.** On an Actor, a mapped `secretState` slot (inherited ones included) is emitted as `"[redacted]"`, as in `sys:get_status`. A converter on that entry is the explicit opt-out: it receives the real value, so *any* converter on a secret slot (even `[:v | v asString]`) puts the secret on the wire. If the secret metadata cannot be read, `encode:` raises a `runtime_error`.
+- **Secrets.** On an Actor, a mapped `secretState` slot (inherited ones included) is emitted as `"[redacted]"`, as in `sys:get_status`. A `Value`'s `secretFields` are not redacted in JSON: leave the field out of `class jsonMapping` to keep it off the wire. A converter on a secret slot's entry is the explicit opt-out: it receives the real value, so *any* converter on a secret slot (even `[:v | v asString]`) puts the secret on the wire. If the secret metadata cannot be read, `encode:` raises a `runtime_error`.
 - **Validation.** `encode:` validates the entries however they were built (`withEntries:` included): each needs a Symbol `#field`, a String or Symbol `#key` and a Block or nil `#using`, with no repeated key.
 - **Errors and cycles.** A converter's error is re-signalled as the same exception (class and kind kept) with a message naming the field and key. `encode:` is shallow; `Json generate:` encodes converter results and nested `asJson` objects, and raises a `type_error` on a cycle.
 

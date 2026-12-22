@@ -263,7 +263,7 @@ logLevel(Level) when is_atom(Level) ->
                 beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Invalid log level: ~tp. Valid levels: ~tp",
-                        [Level, ?VALID_LEVELS]
+                        [beamtalk_value_redaction:redact(Level), ?VALID_LEVELS]
                     )
                 )
             )
@@ -274,7 +274,7 @@ logLevel(Level) ->
         beamtalk_error:chars_to_binary(
             io_lib:format(
                 "Log level must be an atom, got: ~tp",
-                [Level]
+                [beamtalk_value_redaction:redact(Level)]
             )
         )
     ).
@@ -320,7 +320,7 @@ logFormat(Format) when is_atom(Format) ->
         beamtalk_error:chars_to_binary(
             io_lib:format(
                 "Invalid log format: ~tp. Valid formats: ~tp",
-                [Format, ?VALID_FORMATS]
+                [beamtalk_value_redaction:redact(Format), ?VALID_FORMATS]
             )
         )
     );
@@ -330,7 +330,7 @@ logFormat(Format) ->
         beamtalk_error:chars_to_binary(
             io_lib:format(
                 "Log format must be an atom, got: ~tp",
-                [Format]
+                [beamtalk_value_redaction:redact(Format)]
             )
         )
     ).
@@ -401,7 +401,7 @@ enableDebug(Target) when is_atom(Target) ->
                 beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Unknown debug target: ~tp. Available: ~tp",
-                        [Target, debugTargets()]
+                        [beamtalk_value_redaction:redact(Target), debugTargets()]
                     )
                 )
             )
@@ -418,7 +418,7 @@ enableDebug(Target) ->
                 beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "enableDebug: expects a symbol, class, or actor, got: ~tp",
-                        [Target]
+                        [beamtalk_value_redaction:redact(Target)]
                     )
                 )
             )
@@ -458,7 +458,7 @@ disableDebug(Target) when is_atom(Target) ->
                 beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "Unknown debug target: ~tp. Available: ~tp",
-                        [Target, debugTargets()]
+                        [beamtalk_value_redaction:redact(Target), debugTargets()]
                     )
                 )
             )
@@ -475,7 +475,7 @@ disableDebug(Target) ->
                 beamtalk_error:chars_to_binary(
                     io_lib:format(
                         "disableDebug: expects a symbol, class, or actor, got: ~tp",
-                        [Target]
+                        [beamtalk_value_redaction:redact(Target)]
                     )
                 )
             )

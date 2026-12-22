@@ -167,7 +167,9 @@ setContext(Other) ->
         selector = 'setContext:',
         message = beamtalk_primitive:string_from_binary(
             beamtalk_error:chars_to_binary(
-                io_lib:format("setContext: requires a Dictionary, got: ~tp", [Other])
+                io_lib:format("setContext: requires a Dictionary, got: ~tp", [
+                    beamtalk_value_redaction:redact(Other)
+                ])
             )
         ),
         hint = beamtalk_primitive:string_from_binary(
@@ -585,7 +587,9 @@ extract_pid(Other) ->
         selector = undefined,
         message = beamtalk_primitive:string_from_binary(
             beamtalk_error:chars_to_binary(
-                io_lib:format("Expected an actor or pid, got: ~tp", [Other])
+                io_lib:format("Expected an actor or pid, got: ~tp", [
+                    beamtalk_value_redaction:redact(Other)
+                ])
             )
         ),
         hint = beamtalk_primitive:string_from_binary(
@@ -627,7 +631,7 @@ positive_integer_error(Selector, Value, Hint) ->
         message = beamtalk_primitive:string_from_binary(
             beamtalk_error:chars_to_binary(
                 io_lib:format("~ts requires a positive Integer, got: ~tp", [
-                    atom_to_list(Selector), Value
+                    atom_to_list(Selector), beamtalk_value_redaction:redact(Value)
                 ])
             )
         ),

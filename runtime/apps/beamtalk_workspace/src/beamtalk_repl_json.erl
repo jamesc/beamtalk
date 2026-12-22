@@ -328,7 +328,7 @@ render_term(Value) when is_tuple(Value) ->
     end;
 render_term(Value) ->
     beamtalk_primitive:ensure_utf8(
-        beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value]))
+        beamtalk_error:term_text(Value)
     ).
 
 -doc """
@@ -678,4 +678,4 @@ format_error_message(Reason) ->
 format_rejection_reason(#beamtalk_error{} = Error) ->
     beamtalk_error:format(Error);
 format_rejection_reason(Reason) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason])).
+    beamtalk_error:term_text(Reason).

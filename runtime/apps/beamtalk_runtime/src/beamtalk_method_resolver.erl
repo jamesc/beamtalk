@@ -68,7 +68,9 @@ resolve(#beamtalk_object{class = ClassTag, pid = ClassPid} = Obj, _Selector) whe
     Error2 = beamtalk_error:with_hint(
         Error1,
         beamtalk_error:chars_to_binary(
-            io_lib:format(">> expects a class, got instance ~tp", [Obj])
+            io_lib:format(">> expects a class, got instance ~tp", [
+                beamtalk_value_redaction:redact(Obj)
+            ])
         )
     ),
     beamtalk_error:raise(Error2);
@@ -80,7 +82,7 @@ resolve(Other, _Selector) ->
     Error2 = beamtalk_error:with_hint(
         Error1,
         beamtalk_error:chars_to_binary(
-            io_lib:format(">> expects a class, got ~tp", [Other])
+            io_lib:format(">> expects a class, got ~tp", [beamtalk_value_redaction:redact(Other)])
         )
     ),
     beamtalk_error:raise(Error2).

@@ -89,10 +89,12 @@ value_fields_sorted_test() ->
     ?assertEqual([x, y], Names).
 
 value_field_values_test() ->
-    I = beamtalk_inspector:on(point(3, 4)),
-    [XF, YF] = beamtalk_inspector:fieldsOf(I),
-    ?assertEqual(3, maps:get(value, XF)),
-    ?assertEqual(4, maps:get(value, YF)).
+    beamtalk_test_class:with_known(['Point'], ?MODULE, fun() ->
+        I = beamtalk_inspector:on(point(3, 4)),
+        [XF, YF] = beamtalk_inspector:fieldsOf(I),
+        ?assertEqual(3, maps:get(value, XF)),
+        ?assertEqual(4, maps:get(value, YF))
+    end).
 
 scalar_field_not_drillable_test() ->
     I = beamtalk_inspector:on(point(3, 4)),
@@ -100,11 +102,13 @@ scalar_field_not_drillable_test() ->
     ?assertEqual(false, maps:get(drillable, XF)).
 
 nested_value_field_drillable_test() ->
-    Nested = #{'$beamtalk_class' => 'Pair', a => point(1, 2), b => 9},
-    I = beamtalk_inspector:on(Nested),
-    Fields = beamtalk_inspector:fieldsOf(I),
-    [AF] = [F || F <- Fields, maps:get(name, F) =:= a],
-    ?assertEqual(true, maps:get(drillable, AF)).
+    beamtalk_test_class:with_known(['Pair'], ?MODULE, fun() ->
+        Nested = #{'$beamtalk_class' => 'Pair', a => point(1, 2), b => 9},
+        I = beamtalk_inspector:on(Nested),
+        Fields = beamtalk_inspector:fieldsOf(I),
+        [AF] = [F || F <- Fields, maps:get(name, F) =:= a],
+        ?assertEqual(true, maps:get(drillable, AF))
+    end).
 
 field_records_tagged_inspectorfield_test() ->
     I = beamtalk_inspector:on(point(3, 4)),
@@ -119,10 +123,12 @@ field_records_tagged_inspectorfield_test() ->
 %% `inspector/2` returns the raw `{ok, Child} | {error, Err}` tuple; the FFI
 %% boundary (`coerce_result/1`) lifts it to a Beamtalk `Result` at the call site.
 at_drills_into_child_test() ->
-    I = beamtalk_inspector:on(point(3, 4)),
-    {ok, Child} = beamtalk_inspector:inspector(I, x),
-    ?assertEqual(3, beamtalk_inspector:subjectOf(Child)),
-    ?assertEqual([x], beamtalk_inspector:pathOf(Child)).
+    beamtalk_test_class:with_known(['Point'], ?MODULE, fun() ->
+        I = beamtalk_inspector:on(point(3, 4)),
+        {ok, Child} = beamtalk_inspector:inspector(I, x),
+        ?assertEqual(3, beamtalk_inspector:subjectOf(Child)),
+        ?assertEqual([x], beamtalk_inspector:pathOf(Child))
+    end).
 
 at_child_parent_is_cursor_test() ->
     I = beamtalk_inspector:on(point(3, 4)),
@@ -478,12 +484,14 @@ beamtalk_integer_list_not_coerced_test() ->
 %% An actor's own state is native Beamtalk, never foreign-scoped: a printable
 %% integer-list slot stays a drillable `List`, not a `String`.
 actor_state_integer_list_slot_not_coerced_test() ->
-    Pid = start_actor(#{'$beamtalk_class' => 'Holder', items => [72, 73]}),
-    I = beamtalk_inspector:on(Pid),
-    [F] = [X || X <- beamtalk_inspector:fieldsOf(I), maps:get(name, X) =:= items],
-    ?assertEqual([72, 73], maps:get(value, F)),
-    ?assertEqual(true, maps:get(drillable, F)),
-    gen_server:stop(Pid).
+    beamtalk_test_class:with_known(['Holder'], ?MODULE, fun() ->
+        Pid = start_actor(#{'$beamtalk_class' => 'Holder', items => [72, 73]}),
+        I = beamtalk_inspector:on(Pid),
+        [F] = [X || X <- beamtalk_inspector:fieldsOf(I), maps:get(name, X) =:= items],
+        ?assertEqual([72, 73], maps:get(value, F)),
+        ?assertEqual(true, maps:get(drillable, F)),
+        gen_server:stop(Pid)
+    end).
 
 %% Even within foreign provenance the heuristic is conservative: a list of
 %% non-printable control codes (`[1, 2, 3]`) is not a string, so it stays an
@@ -538,12 +546,14 @@ foreign_nested_charlist_in_tuple_text_tree_renders_as_string_test() ->
 %% (`#(72, 73)`) is **unchanged** in the text tree — the provenance scope keeps
 %% the heuristic off the native path, so it never regresses to `"HI"`.
 beamtalk_nested_integer_list_text_tree_not_coerced_test() ->
-    Pid = start_actor(#{'$beamtalk_class' => 'Holder', items => [72, 73]}),
-    I = beamtalk_inspector:on(Pid),
-    {beamtalk_string, Out} = beamtalk_inspector:printString(I, 3),
-    ?assertNotEqual(nomatch, binary:match(Out, <<"#(72, 73)">>)),
-    ?assertEqual(nomatch, binary:match(Out, <<"\"HI\""/utf8>>)),
-    gen_server:stop(Pid).
+    beamtalk_test_class:with_known(['Holder'], ?MODULE, fun() ->
+        Pid = start_actor(#{'$beamtalk_class' => 'Holder', items => [72, 73]}),
+        I = beamtalk_inspector:on(Pid),
+        {beamtalk_string, Out} = beamtalk_inspector:printString(I, 3),
+        ?assertNotEqual(nomatch, binary:match(Out, <<"#(72, 73)">>)),
+        ?assertEqual(nomatch, binary:match(Out, <<"\"HI\""/utf8>>)),
+        gen_server:stop(Pid)
+    end).
 
 %%====================================================================
 %% Registered-name and global pid form classification (ADR 0126 §3/§4)
@@ -675,6 +685,7 @@ actor_pid_registered_drillable_when_found_test_() ->
     RegName = bt_test_actorpid_reg_drillable,
     {setup,
         fun() ->
+            Known = beamtalk_test_class:start_known(['Holder'], ?MODULE),
             InnerPid = start_actor(point(1, 2)),
             erlang:register(RegName, InnerPid),
             OuterState = #{
@@ -686,18 +697,19 @@ actor_pid_registered_drillable_when_found_test_() ->
                 }
             },
             OuterPid = start_actor(OuterState),
-            {InnerPid, OuterPid}
+            {InnerPid, OuterPid, Known}
         end,
-        fun({InnerPid, OuterPid}) ->
+        fun({InnerPid, OuterPid, Known}) ->
             try
                 erlang:unregister(RegName)
             catch
                 _:_ -> ok
             end,
             gen_server:stop(InnerPid),
-            gen_server:stop(OuterPid)
+            gen_server:stop(OuterPid),
+            lists:foreach(fun beamtalk_test_class:stop/1, Known)
         end,
-        fun({_InnerPid, OuterPid}) ->
+        fun({_InnerPid, OuterPid, _Known}) ->
             I = beamtalk_inspector:on(OuterPid),
             Fields = beamtalk_inspector:fieldsOf(I),
             [RefF] = [F || F <- Fields, maps:get(name, F) =:= ref],
@@ -727,6 +739,7 @@ actor_pid_node_qualified_drillable_when_found_test_() ->
     RegName = bt_test_actorpid_nodeq_drillable,
     {setup,
         fun() ->
+            Known = beamtalk_test_class:start_known(['Holder'], ?MODULE),
             InnerPid = start_actor(point(1, 2)),
             erlang:register(RegName, InnerPid),
             OuterState = #{
@@ -738,18 +751,19 @@ actor_pid_node_qualified_drillable_when_found_test_() ->
                 }
             },
             OuterPid = start_actor(OuterState),
-            {InnerPid, OuterPid}
+            {InnerPid, OuterPid, Known}
         end,
-        fun({InnerPid, OuterPid}) ->
+        fun({InnerPid, OuterPid, Known}) ->
             try
                 erlang:unregister(RegName)
             catch
                 _:_ -> ok
             end,
             gen_server:stop(InnerPid),
-            gen_server:stop(OuterPid)
+            gen_server:stop(OuterPid),
+            lists:foreach(fun beamtalk_test_class:stop/1, Known)
         end,
-        fun({_InnerPid, OuterPid}) ->
+        fun({_InnerPid, OuterPid, _Known}) ->
             I = beamtalk_inspector:on(OuterPid),
             Fields = beamtalk_inspector:fieldsOf(I),
             [RefF] = [F || F <- Fields, maps:get(name, F) =:= ref],
