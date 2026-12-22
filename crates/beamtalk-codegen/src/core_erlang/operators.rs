@@ -124,12 +124,14 @@ pub(in crate::core_erlang) use beamtalk_core::state_threading_selectors::{
 };
 
 /// Whether the binary selector `op` is lowered structurally by the compiler
-/// ([`structural_binary`]) rather than dispatched as a message. Every other
-/// binary selector (arithmetic, comparison, user-defined) dispatches.
+/// ([`structural_binary`]) whatever its receiver is, rather than dispatched as
+/// a message. Every other binary selector (arithmetic, comparison,
+/// user-defined) dispatches, and so does `++`: its List and String lowerings
+/// are fast arms, and any other receiver is sent the message (BT-6919).
 /// BT-3985: the one predicate behind `binary_self_send_dispatches` (a binary
 /// selector sent to `self`).
 pub(in crate::core_erlang) fn is_structurally_lowered_binary(op: &str) -> bool {
-    structural_binary(op).is_some()
+    structural_binary(op).is_some_and(|lowering| lowering != StructuralBinary::Concat)
 }
 
 /// Whether `op` is an ordering comparison (`< > <= >=`): a dispatchable
@@ -370,7 +372,8 @@ impl CoreErlangGenerator {
     /// Maps Beamtalk binary operators to Erlang's built-in operators:
     /// - Arithmetic: `+`, `-`, `*`, `/`, `%` (rem), `**` (exponentiation)
     /// - Comparison: `==`, `=:=` (strict), `/=` (inequality), `=/=` (strict inequality), `<`, `>`, `<=`, `>=`
-    /// - Concatenation: `++` (list append via `erlang:'++'`, String via one binary construction)
+    /// - Concatenation: `++` (list append via `erlang:'++'`, String via one binary construction,
+    ///   any other receiver via message dispatch)
     ///
     /// # Arguments
     ///
@@ -400,7 +403,7 @@ impl CoreErlangGenerator {
             Some(StructuralBinary::Power) => {
                 return self.generate_power_op(left, &arguments[0]);
             }
-            // `++` works on both lists and strings
+            // `++` appends lists and strings, and is a message to any other receiver
             Some(StructuralBinary::Concat) => {
                 return self.generate_concat_op(left, &arguments[0]);
             }
@@ -1042,6 +1045,37 @@ pub(in crate::core_erlang) fn right_tested_comparison(
     CoreErlangGenerator::type_test_case(kind.test_doc(right_var), bare_bif, wrong_kind)
 }
 
+/// The two classes whose `++` is lowered in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConcatKind {
+    List,
+    String,
+}
+
+/// The kind the syntax of the first operand of a `++` proves, if any: a list
+/// or string literal, an interpolated string, or a `++` that itself starts
+/// with one (both append only to their own kind, or raise). Nothing else is
+/// proven: a declared type is not enforced at run time.
+fn proven_concat_kind(expr: &Expression) -> Option<ConcatKind> {
+    use beamtalk_core::ast::Literal;
+    match expr {
+        Expression::ListLiteral { .. } | Expression::Literal(Literal::List(_), _) => {
+            Some(ConcatKind::List)
+        }
+        Expression::Literal(Literal::String(_), _) | Expression::StringInterpolation { .. } => {
+            Some(ConcatKind::String)
+        }
+        Expression::MessageSend {
+            receiver,
+            selector: MessageSelector::Binary(op),
+            ..
+        } if structural_binary(op) == Some(StructuralBinary::Concat) => {
+            proven_concat_kind(receiver)
+        }
+        _ => None,
+    }
+}
+
 /// What [`CoreErlangGenerator::guarded_op_doc`] knows of the right operand.
 #[derive(Clone, Copy)]
 struct RightOperand {
@@ -1361,9 +1395,8 @@ impl CoreErlangGenerator {
     /// `text := text ++ part` in a loop is linear. `iolist_to_binary/1` always
     /// copied both, which made that loop quadratic.
     ///
-    /// The first `string_to_binary` raises for a non-String first operand
-    /// (the left operand's class is not proven before it), so each later
-    /// operand's check runs in a branch that has proven `String`.
+    /// The caller has proven that the first operand is a `String`
+    /// ([`Self::generate_concat_op`]).
     fn string_concat_chain_doc(
         &mut self,
         operands: &[String],
@@ -1417,29 +1450,61 @@ impl CoreErlangGenerator {
         body
     }
 
-    /// Generates `++`: List append or String concatenation.
+    /// The remaining arm of a `++` chain, whose first operand is neither a List
+    /// nor a String (BT-6919): one ordinary send of `++` per step, left-nested
+    /// as the source is, so a class's own `++` runs and a class without it
+    /// raises `does_not_understand`. Each answer decides, by dispatch, what the
+    /// next step does; `String>>++` and `List>>++` check their own arguments.
+    fn send_concat_chain_doc(
+        &mut self,
+        operands: &[String],
+        spans: &[Option<Span>],
+    ) -> Document<'static> {
+        let mut receiver = operands[0].clone();
+        let mut lets: Vec<Document<'static>> = Vec::new();
+        let last = operands.len() - 1;
+        for i in 1..last {
+            let send = self.concat_send_doc(&receiver, &operands[i], spans[i - 1]);
+            receiver = self.fresh_temp_var("ConcatSent");
+            lets.push(form::let_prefix(var(receiver.clone()), send));
+        }
+        let send = self.concat_send_doc(&receiver, &operands[last], spans[last - 1]);
+        docvec![Document::Vec(lets), send]
+    }
+
+    /// One send of `++`, carrying the line of its own step.
+    fn concat_send_doc(
+        &mut self,
+        receiver: &str,
+        argument: &str,
+        span: Option<Span>,
+    ) -> Document<'static> {
+        self.at_concat_step(span, |this| {
+            this.runtime_send_call(
+                var(receiver.to_string()),
+                "++",
+                vec![var(argument.to_string())],
+            )
+        })
+    }
+
+    /// Generates `++`: List append, String concatenation, or a message send.
     ///
     /// A left-nested chain (`a ++ b ++ c`, see [`Self::concat_chain`]) is
     /// lowered as one: every operand is bound in order, then the first
-    /// operand's class picks the arm. A list literal proves `List`, a string
-    /// literal proves `String`; otherwise a run-time `is_list` test chooses,
-    /// and a first operand that is neither raises from `string_to_binary` in
-    /// the String arm, as it always has. Lists append with `erlang:'++'`;
-    /// Strings build one binary (`string_concat_chain_doc`), which the BEAM
-    /// can append to in place (BT-6580).
+    /// operand's class picks the arm. [`proven_concat_kind`] may prove it a
+    /// `List` or a `String`; otherwise run-time tests for a List, then a String
+    /// choose, and any other first operand is sent `++` as a message
+    /// ([`Self::send_concat_chain_doc`], BT-6919). Lists append with
+    /// `erlang:'++'`; Strings build one binary (`string_concat_chain_doc`),
+    /// which the BEAM can append to in place (BT-6580).
     fn generate_concat_op(
         &mut self,
         left: &Expression,
         right: &Expression,
     ) -> Result<Document<'static>> {
-        use beamtalk_core::ast::Literal;
-
         let (head, steps) = self.concat_chain(left, right);
-        let is_list = matches!(
-            head,
-            Expression::ListLiteral { .. } | Expression::Literal(Literal::List(_), _)
-        );
-        let is_string = matches!(head, Expression::Literal(Literal::String(_), _));
+        let head_kind = proven_concat_kind(head);
 
         // Capture every operand preserving evaluation order. When any operand
         // has an open scope, all of them are force-hoisted into the preamble
@@ -1457,18 +1522,24 @@ impl CoreErlangGenerator {
         // ADR 0160 §2a: each step's right operand is checked in the arm that
         // proves the first operand's class (every step's result has that
         // class).
-        let chain = if is_list {
+        let chain = if head_kind == Some(ConcatKind::List) {
             self.list_concat_chain_doc(&operands, &spans)
-        } else if is_string {
+        } else if head_kind == Some(ConcatKind::String) {
             self.string_concat_chain_doc(&operands, &spans)
         } else {
             let list_arm = self.list_concat_chain_doc(&operands, &spans);
             let string_arm = self.string_concat_chain_doc(&operands, &spans);
+            let send_arm = self.send_concat_chain_doc(&operands, &spans);
+            let not_a_list = Self::type_test_case(
+                OrderingKind::String.test_doc(&operands[0]),
+                string_arm,
+                send_arm,
+            );
             form::case_of(
                 form::call("erlang", "is_list", [var(operands[0].clone())]),
                 [
                     form::clause([atom("true")], None, list_arm, form::Layout::Flat),
-                    form::clause([atom("false")], None, string_arm, form::Layout::Flat),
+                    form::clause([atom("false")], None, not_a_list, form::Layout::Flat),
                 ],
                 form::Layout::Flat,
             )
