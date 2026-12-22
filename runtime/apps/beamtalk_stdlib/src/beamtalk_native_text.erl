@@ -10,8 +10,8 @@ Conversion of Beamtalk Strings (UTF-8 binaries) to the VM's native OS string
 encoding, shared by every primitive that hands text to the OS (environment
 variables, shell commands).
 
-BT-5737 / BT-6390: `os:getenv/1`, `os:putenv/2`, `os:unsetenv/1` and
-`open_port({spawn, Cmd}, _)` take strings in the VM's native name encoding
+BT-5737 / BT-6390: `os:getenv/1`, `os:putenv/2`, `os:unsetenv/1` and the
+`args` of `open_port/2` take strings in the VM's native name encoding
 (the `+fnu` / `+fnl` flag; always Unicode on Windows). In a Unicode VM that is
 a list of code points, so a UTF-8 binary converts with
 `unicode:characters_to_list/1`; `list_to_binary/1` raises `badarg` above U+00FF

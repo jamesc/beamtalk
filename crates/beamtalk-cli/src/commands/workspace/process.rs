@@ -31,6 +31,7 @@ use super::node_state::{
     is_process_alive,
 };
 use super::startup_command::build_detached_node_command;
+use super::startup_report;
 
 use crate::beam_compiler::escape_erlang_string;
 use crate::commands::protocol::ProtocolClient;
@@ -158,6 +159,7 @@ fn prepare_workspace_paths(
     // attempts) preserve the log for their panic message.
     let ws_dir = workspace_dir(paths, workspace_id)?;
     remove_file_if_exists(&ws_dir.join("startup.log"))?;
+    remove_file_if_exists(&ws_dir.join(startup_report::STATUS_FILE))?;
 
     // Write the tombstone before spawning the BEAM node.  If startup is
     // interrupted at any point after this, the next call will detect the file
@@ -373,24 +375,15 @@ pub fn start_detached_node(
     // {workspace_dir}/pid immediately on startup. This avoids flaky sysinfo process-list scanning
     // which can miss newly-forked -detached processes on loaded CI runners (the double-fork in
     // Erlang's daemon mode means the final process PID is not predictable from the outside).
-    let pid = 'retry: {
-        for attempt in 0..PID_DISCOVERY_MAX_RETRIES {
-            if attempt > 0 {
-                std::thread::sleep(Duration::from_millis(PID_DISCOVERY_RETRY_DELAY_MS));
-            } else {
-                // Initial delay before first attempt
-                std::thread::sleep(Duration::from_millis(PID_DISCOVERY_INITIAL_DELAY_MS));
-            }
-            if let Some(pid) = read_pid_file(paths, workspace_id)? {
-                break 'retry pid;
-            }
-        }
-        let detail = read_startup_log_detail(paths, workspace_id);
-        return Err(miette!(
-            "BEAM node did not write PID file within timeout.\n\
-             The workspace may have failed to start.{detail}"
-        ));
-    };
+    let pid = discover_pid(paths, workspace_id)?;
+
+    // The REPL port opens before the application starts, so a healthy port
+    // does not mean the start succeeded: wait for the node to say how it went.
+    startup_report::wait_for_boot(
+        &workspace_dir(paths, workspace_id)?,
+        Duration::from_secs(PORT_DISCOVERY_BUDGET_SECS),
+        || is_process_alive(pid),
+    )?;
 
     // Recorded on every platform `proc_start_time` supports (Linux, macOS,
     // Windows); `None` elsewhere. Kill paths use it as the PID-identity check.
@@ -468,6 +461,26 @@ pub fn start_detached_node(
     remove_file_if_exists(&tombstone_path)?;
 
     Ok(node_info)
+}
+
+/// The PID the node wrote to its PID file, waiting for it to appear.
+fn discover_pid(paths: &BeamtalkPaths, workspace_id: &str) -> Result<u32> {
+    for attempt in 0..PID_DISCOVERY_MAX_RETRIES {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(PID_DISCOVERY_RETRY_DELAY_MS));
+        } else {
+            // Initial delay before first attempt
+            std::thread::sleep(Duration::from_millis(PID_DISCOVERY_INITIAL_DELAY_MS));
+        }
+        if let Some(pid) = read_pid_file(paths, workspace_id)? {
+            return Ok(pid);
+        }
+    }
+    let detail = read_startup_log_detail(paths, workspace_id);
+    Err(miette!(
+        "BEAM node did not write PID file within timeout.\n\
+         The workspace may have failed to start.{detail}"
+    ))
 }
 
 /// Poll until the WebSocket health endpoint responds on the given port.
@@ -695,8 +708,10 @@ fn read_startup_log_detail(paths: &BeamtalkPaths, workspace_id: &str) -> String 
 
 /// Build the Erlang `-eval` string for workspace node startup.
 ///
-/// The entire startup sequence is wrapped in a `try/catch` that writes any
-/// crash reason to `startup.log` via `file:write_file/2`.  This is necessary
+/// The entire startup sequence is wrapped in a `try/catch` that hands any
+/// failure to `beamtalk_boot_report`, which writes it to `startup.log` and
+/// says in `startup.status` how the start ended (see
+/// [`startup_report`](super::startup_report)).  Writing the files is necessary
 /// because Erlang's `-detached` flag internally redirects all file descriptors
 /// (including stderr) to `/dev/null` after forking, so the Rust-side stderr
 /// redirect to `startup.log` never captures anything.  Writing to the file
@@ -721,6 +736,7 @@ fn build_workspace_eval_cmd(
 ) -> String {
     format!(
         "try \
+         ok = beamtalk_boot_report:begin_boot(), \
          ok = file:write_file(\"{pid_file_path_str}\", os:getpid()), \
          application:set_env(beamtalk_runtime, log_level, {log_level}), \
          {root_package_start}\
@@ -738,11 +754,15 @@ fn build_workspace_eval_cmd(
          {otp_app_start}\
          {{ok, ActualPort}} = beamtalk_repl_server:get_port(), \
          io:format(\"Workspace {workspace_id} started on port ~B~n\", [ActualPort]), \
+         ok = beamtalk_boot_report:started(\"{startup_log_path_str}\"), \
          receive stop -> ok end \
          catch C___:R___:S___ -> \
+         try beamtalk_boot_report:failed(C___, R___, S___, \"{startup_log_path_str}\") \
+         catch _:_ -> \
          Msg___ = iolist_to_binary(io_lib:format(\"~p:~p~n~p~n\", [C___, R___, S___])), \
          file:write_file(\"{startup_log_path_str}\", Msg___, [append]), \
          halt(1) \
+         end \
          end."
     )
 }
