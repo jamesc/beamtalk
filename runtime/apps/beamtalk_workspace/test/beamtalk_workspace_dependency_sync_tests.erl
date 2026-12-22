@@ -45,7 +45,9 @@ dependency_sync_test_() ->
         ]}}.
 
 with(Test) ->
-    fun(Dir) -> {atom_to_list(element(2, erlang:fun_info(Test, name))), fun() -> Test(Dir) end} end.
+    fun({Dir, _Owner}) ->
+        {atom_to_list(element(2, erlang:fun_info(Test, name))), fun() -> Test(Dir) end}
+    end.
 
 boot() ->
     ok = beamtalk_test_boot:boot_real_stdlib('Actor'),
@@ -54,6 +56,7 @@ boot() ->
 %% A project with the dependencies `bt6888_a` and, on top of it, `bt6888_b`, all
 %% version 1 and activated as at the workspace's start.
 project() ->
+    Owner = table_owner(),
     meck:new(beamtalk_compiler, [passthrough]),
     meck:new(beamtalk_compiler_port, [passthrough]),
     meck:expect(beamtalk_compiler, check_min_beamtalk, fun(_) -> supported end),
@@ -68,16 +71,29 @@ project() ->
     write_native(Dir, 1),
     state(true),
     [] = beamtalk_workspace_bootstrap:activate_dependency_modules(Dir),
-    Dir.
+    {Dir, Owner}.
 
-cleanup(Dir) ->
+%% The table of loaded code lives as long as its owner, as in a workspace.
+table_owner() ->
+    Test = self(),
+    Owner = spawn(fun() ->
+        ok = beamtalk_workspace_dependency_sync:ensure_table(),
+        Test ! {table_ready, self()},
+        receive
+            stop -> ok
+        end
+    end),
+    receive
+        {table_ready, Owner} -> Owner
+    end.
+
+cleanup({Dir, Owner}) ->
     meck:unload(),
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- [?CHILD, ?BASE]],
     [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?NATIVE, ?PACKAGE]],
     [code:del_path(P) || P <- code:get_path(), lists:prefix(Dir, P)],
-    %% White-box: a workspace never forgets what it loaded; the next test's node is new.
-    ets:delete(beamtalk_workspace_dependency_code),
+    ok = beamtalk_test_proc:kill_and_wait(Owner),
     beamtalk_test_fs:rm_rf(Dir).
 
 %% The compiler port's answer about the dependencies.
