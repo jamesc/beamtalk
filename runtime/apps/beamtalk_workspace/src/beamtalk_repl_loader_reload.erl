@@ -126,7 +126,8 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName) ->
 -spec reload_compile_and_load(
     string(), string(), binary() | undefined, atom() | undefined, map()
 ) -> {ok, [map()]} | {error, term()}.
-reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts) ->
+reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Opts) ->
+    {LoadWait, BatchOpts} = beamtalk_repl_loader_support:take_load_wait(Opts),
     %% BT-6242: the compile and the install are one edit of the single writer
     %% (ADR 0157 A2), as a method save's are, so the protocol sources the compile
     %% reads cannot change before the install lands, and a protocol reload (an
@@ -136,9 +137,11 @@ reload_compile_and_load(Source, Path, ModuleNameOverride, ExpectedClassName, Bat
     beamtalk_repl_loader_support:run_edit_of(
         reload_subject(ExpectedClassName, Path),
         fun() ->
-            reload_compile_and_load_locked(
-                Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
-            )
+            beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+                reload_compile_and_load_locked(
+                    Source, Path, ModuleNameOverride, ExpectedClassName, BatchOpts
+                )
+            end)
         end,
         fun(Refusal) -> {error, Refusal} end
     ).

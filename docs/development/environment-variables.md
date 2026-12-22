@@ -90,6 +90,7 @@ Read by shipped binaries and the runtime. Unset means the default behaviour.
 | `ERL_EPMD_ADDRESS` | Erlang's epmd address (a comma-separated list). The REPL sets a loopback value unless an operator exported one. A node's distribution listener stays on loopback unless an entry is a non-loopback IP address; `localhost`, `::1`, any `127.x.x.x` and unparseable values keep it pinned (`tests/conformance/loopback_dist_conformance.json`). |
 | `ERL_EPMD_PORT` | Non-default epmd port (`crates/beamtalk-workspace/src/epmd.rs`). The CLI's epmd queries use it, and every `erl` it spawns, including detached workspace nodes, gets it (`pin_epmd_loopback`), so setting it gives a user or CI job its own node-name namespace. |
 | `ERL_CRASH_DUMP_SECONDS` | Set to `0` on every node the CLI, the desktop broker and the release launchers start (`crates/beamtalk-workspace/src/lib.rs`, `disable_crash_dump`), so no `erl_crash.dump` is written into the project directory. |
+| `ERL_COMPILER_OPTIONS` | Erlang's own extra compiler options, which `erlc` applies to a package's `native/*.erl` modules. `beamtalk build` and `beamtalk test` read it only to notice a change (`crates/beamtalk-cli/src/erlc.rs`): a different value compiles every native module again. |
 | `GIT_ALLOW_PROTOCOL` | Set by the build on the rebar3 it runs for native dependencies (`https:ssh`, plus `http:git` with `BEAMTALK_ALLOW_INSECURE_GIT=1` and `file` when a declared or locked dependency uses `file://`), so git refuses any other transport before connecting, transitive dependencies included (`crates/beamtalk-cli/src/commands/build/native.rs`). An inherited value is not passed through. |
 | `RUST_LOG` | Enables tracing in the CLI when set; default is no logs. |
 | `NO_COLOR` | Disables REPL colour output. |
@@ -176,6 +177,7 @@ Only affect test, coverage, bless and benchmark runs. None changes shipped behav
 | `PHX_PLAYWRIGHT` | Selects the Playwright browser suite in LiveView tests. |
 | `PLAYWRIGHT_HEADLESS` | `false` runs the browser suite headed. |
 | `CARGO_TARGET_DIR` | Target directory used by the example corpus builder. |
+| `BOOT_BENCH_LOAD` | Benchmarks (boot, `just bench-boot`): colon-separated directories whose `bt@*.beam` modules are loaded and timed after the boot; default none. |
 | `VS_BENCH_BT_EBIN` | Benchmarks (vs-elixir): Beamtalk ebin directory. |
 | `VS_BENCH_BT_PROFILE` | Benchmarks (vs-elixir): BEAM profile label `run.sh` built with, printed in the run header (BT-6099). |
 | `VS_BENCH_DEBUG` | Benchmarks (vs-elixir): debug output. |
