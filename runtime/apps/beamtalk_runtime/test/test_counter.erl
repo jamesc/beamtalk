@@ -44,7 +44,7 @@ start(InitialValue) ->
 init(InitialValue) ->
     test_actor_host:init(#{
         '$beamtalk_class' => 'Counter',
-        '__class_mod__' => 'counter',
+        '__class_mod__' => ?MODULE,
         '__methods__' => #{
             increment => fun ?MODULE:handle_increment/2,
             decrement => fun ?MODULE:handle_decrement/2,

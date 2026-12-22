@@ -193,7 +193,7 @@ actor_cursor_from_state(Pid, State, Parent, Path) ->
         kind => actor,
         pid => Pid,
         available => true,
-        subject => State,
+        subject => beamtalk_actor_redaction:redact_actor_state(State),
         page => 0,
         parent => Parent,
         path => Path,
@@ -337,7 +337,8 @@ remote_cursor(Pid, Parent, Path) ->
 actor_cursor(Pid, Parent, Path) ->
     {Available, Snapshot} =
         case beamtalk_process_navigation:guarded_state(Pid) of
-            {ok, State} -> {true, State};
+            %% BT-6762: a view never shows a `class secretState` slot.
+            {ok, State} -> {true, beamtalk_actor_redaction:redact_actor_state(State)};
             unavailable -> {false, nil}
         end,
     #{
@@ -864,7 +865,13 @@ foreign_state_fields(Pid) ->
         {ok, State0} ->
             %% Foreign-scoped: a charlist state (an Erlang string) renders as a
             %% `String` leaf, not a drillable Integer `#collection`.
-            State = coerce_foreign_value(State0, foreign),
+            %% BT-6768: a supervisor's state holds its children's start arguments.
+            State = coerce_foreign_value(
+                beamtalk_actor_redaction:redact_actor_state(
+                    beamtalk_actor_redaction:redact_supervisor_state(State0)
+                ),
+                foreign
+            ),
             [inspector_field(state, <<"state">>, State, processInfo, is_drillable(State))];
         unavailable ->
             []

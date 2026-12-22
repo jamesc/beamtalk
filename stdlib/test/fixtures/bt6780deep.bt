@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: inherits `class a:` from the level between it and the base.
+Bt6780Own subclass: Bt6780Deep

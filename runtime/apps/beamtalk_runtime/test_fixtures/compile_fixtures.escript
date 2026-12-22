@@ -143,7 +143,13 @@ main([]) ->
         %% BT-4567 - beamtalk_actor_redaction_tests: a compiled actor declaring
         %% `class secretState` / `class secretSelectors`, for the compiled
         %% format_status/1 against sys:get_status and a real crash report.
-        "secret_vault_actor"
+        "secret_vault_actor",
+        %% BT-6762 - a Server that also marks its plain messages secret.
+        "secret_inbox_server",
+        %% BT-6768 - actors with a secret start argument, for a supervisor's
+        %% reports: a compiled one and a `native:` one.
+        "secret_worker",
+        "secret_native_actor"
     ],
     lists:foreach(
         fun(Basename) -> build_local_fixture(Beamtalk, FixturesDir, FixtureBuildDir, RepoRoot, Basename) end,
