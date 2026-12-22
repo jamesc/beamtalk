@@ -707,6 +707,7 @@ mod tests {
         assert_eq!(
             args(&cmd),
             [
+                "+fnu",
                 "-noshell",
                 "-mode",
                 "minimal",
