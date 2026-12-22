@@ -23,7 +23,7 @@ TestCase subclass: PerformClassTest
     v := Bt6023RootAssignValue new
     self assert: (v perform: #class) equals: Bt6023RootAssignValue
     a := Bt6023RootAssignActor spawn
-    self assert: (a perform: #class) equals: Bt6023RootAssignActor
+    [self assert: (a perform: #class) equals: Bt6023RootAssignActor] ensure: [a stop]
 
   testPerformClassIsClassObject =>
     self assert: (($A perform: #class) respondsTo: #name)
@@ -35,5 +35,7 @@ TestCase subclass: PerformClassTest
     self assert: ($A perform: #'==' withArguments: #($A)) equals: ($A == $A)
     self assert: ($A perform: #respondsTo: withArguments: #(#class)) equals: ($A respondsTo: #class)
     a := Bt6023RootAssignActor spawn
-    self assert: (a perform: #isNil) equals: a isNil
-    self assert: (a perform: #respondsTo: withArguments: #(#class)) equals: (a respondsTo: #class)
+    [
+      self assert: (a perform: #isNil) equals: a isNil
+      self assert: (a perform: #respondsTo: withArguments: #(#class)) equals: (a respondsTo: #class)
+    ] ensure: [a stop]
