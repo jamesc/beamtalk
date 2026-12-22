@@ -877,7 +877,7 @@ jobs:
   # platform-checks.yml, because `ci-ok` can only wait for jobs of this
   # workflow and that file's checks are opt-in. It builds for itself (the
   # `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
-  # job uses, and saves its caches from main like every other job.
+  # job uses. It restores platform-check's Rust cache and saves none.
   test-macos-os:
     needs: changes
     if: needs.changes.outputs.os_dependent == 'true'
@@ -891,6 +891,9 @@ jobs:
       - name: Setup Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
+          # The same debug build as platform-check on macOS, which saves the entry.
+          rust-cache-shared-key: platform-check
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       - name: OS-dependent tests (EUnit, BUnit, beamtalk-exec)
