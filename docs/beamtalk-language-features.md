@@ -1272,8 +1272,6 @@ This holds however the receiver is typed: an untyped local or parameter, an `:: 
 
 This covers every send: an inlined `5 < x`, `perform:`, and the methods built on the four operators (`max:`, `min:`, `between:and:`). An argument whose class has no hook raises `does_not_understand` for the hook, with a hint naming the operator typed, instead of answering by the BEAM's term order (`3 <= nil` used to be `true`, `3 max: nil` used to be `nil`):
 
-`min:` and `max:` on a number answer one of their two operands, and the type checker types them so ([BT-6660](https://linear.app/beamtalk/issue/BT-6660)): `3 max: 5` is an `Integer`, `1.5 min: 3.0` a `Float`, and the mixed `3 max: 2.5` an `Integer | Float`. It is `Number` when either operand is only known to be a `Number`.
-
 <!-- btskip: fragment: uses names or state defined elsewhere (placeholder variables or classes) -->
 ```beamtalk
 3 <= nil

@@ -1715,40 +1715,6 @@ impl TypeChecker {
         self.resolve_declared_return(method, ret_ty, &site, arg_types, hierarchy)
     }
 
-    /// `Number>>min:` and `max:` answer one of their two operands, which no
-    /// declared type can say while `other` stays checked as a `Number`
-    /// (BT-6660). The result is the receiver's type or the argument's:
-    /// `Integer` for two Integers, `Integer | Float` for a mixed send.
-    ///
-    /// `None`, leaving the declared `Number`, unless both operands are known
-    /// subclasses of `Number`.
-    fn number_extremum_return(
-        method: &MethodInfo,
-        self_ty: &InferredType,
-        arg_types: &[InferredType],
-        hierarchy: &ClassHierarchy,
-    ) -> Option<InferredType> {
-        fn is_number_subclass(ty: &InferredType, hierarchy: &ClassHierarchy) -> bool {
-            match ty {
-                InferredType::Known { class_name, .. } => {
-                    class_name != "Number" && hierarchy.is_subclass_of(class_name, "Number")
-                }
-                InferredType::Union { members, .. } => {
-                    members.iter().all(|m| is_number_subclass(m, hierarchy))
-                }
-                _ => false,
-            }
-        }
-        if method.defined_in != "Number" || !matches!(method.selector.as_str(), "min:" | "max:") {
-            return None;
-        }
-        let [arg_ty] = arg_types else {
-            return None;
-        };
-        (is_number_subclass(self_ty, hierarchy) && is_number_subclass(arg_ty, hierarchy))
-            .then(|| InferredType::union_of(&[self_ty.clone(), arg_ty.clone()]))
-    }
-
     /// The one resolution of a method's declared return type to an
     /// [`InferredType`] for a receiver described by `site`: `Self`,
     /// `Self class`, `X class`, `Never`, generic and method-local
@@ -1763,10 +1729,6 @@ impl TypeChecker {
         arg_types: &[InferredType],
         hierarchy: &ClassHierarchy,
     ) -> InferredType {
-        if let Some(ty) = Self::number_extremum_return(method, &site.self_ty, arg_types, hierarchy)
-        {
-            return ty;
-        }
         match ret_ty {
             DeclaredType::SelfType => return site.self_ty.clone(),
             DeclaredType::SelfClass => return site.self_class.clone(),
@@ -2713,14 +2675,7 @@ fn is_endless_loop(receiver: &Expression, selector: &MessageSelector) -> bool {
         Some(WellKnownSelector::WhileFalse) => "false",
         _ => return false,
     };
-    matches!(
-        receiver.unwrap_parens(),
-        Expression::Block(b) if b.parameters.is_empty()
-            && matches!(
-                b.body.as_slice(),
-                [stmt] if matches!(&stmt.expression, Expression::Identifier(id) if id.name == condition)
-            )
-    )
+    crate::ast::normalize::is_constant_condition_block(receiver.unwrap_parens(), condition)
 }
 
 /// Whether `ty` names a class other than `Boolean`/`True`/`False`, directly or
