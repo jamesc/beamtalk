@@ -1,0 +1,6 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: inherits the long constructor.
+Bt6780Long subclass: Bt6780LongSub
+  field: g = 7

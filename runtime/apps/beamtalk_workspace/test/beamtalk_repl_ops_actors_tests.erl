@@ -24,6 +24,8 @@ inside the `try`).
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
+-export([init/1, handle_call/3, handle_cast/2, '__beamtalk_secrets'/0]).
+
 %%====================================================================
 %% Helpers
 %%====================================================================
@@ -166,6 +168,37 @@ handle_term_inspect_live_tagged_actor_returns_inspect_map_term_test() ->
             end
         end
     end)().
+
+%% BT-6762: the `inspect` op (REPL, MCP, workspace UI) never shows a
+%% `class secretState` slot. The process is a plain gen_server whose state names
+%% this module as its class, and this module declares the slot `token` secret.
+handle_term_inspect_redacts_secret_slots_test() ->
+    {ok, ActorPid} = gen_server:start_link(?MODULE, [], []),
+    PidBin = list_to_binary(pid_to_list(ActorPid)),
+    Msg = beamtalk_test_repl:make_msg(<<"inspect">>, <<"i-secret">>, undefined),
+    try
+        ?assertEqual(
+            {inspect, #{token => <<"[redacted]">>, count => 7}},
+            beamtalk_repl_ops_actors:handle_term(
+                <<"inspect">>, #{<<"actor">> => PidBin}, Msg, self()
+            )
+        )
+    after
+        gen_server:stop(ActorPid)
+    end.
+
+'__beamtalk_secrets'() -> {[token], []}.
+
+init([]) ->
+    erlang:put('$beamtalk_actor', 'Bt6762Secret'),
+    {ok, #{
+        '$beamtalk_class' => 'Bt6762Secret',
+        '__class_mod__' => ?MODULE,
+        token => <<"tok-s3cret">>,
+        count => 7
+    }}.
+handle_call(_Req, _From, State) -> {reply, ok, State}.
+handle_cast(_Msg, State) -> {noreply, State}.
 
 %%====================================================================
 %% System actors (BT-4960): listed and flagged; inspect works; kill refuses
