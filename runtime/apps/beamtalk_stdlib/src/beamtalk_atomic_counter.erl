@@ -25,6 +25,11 @@ carries the reference, so counting reads no table:
 ```
 A handle still means "the counter with this name": when its own counter has
 been deleted it looks the name up again, and is stale only if there is none.
+Only `delete` never does that: it deletes the handle's own counter or nothing.
+
+If the heir is killed the registry is lost with it. Handles held then keep
+counting, but `named:` no longer finds their counters, and `new:` makes a second
+counter of the same name.
 
 An `atomics` slot is a signed 64-bit integer. An operation that would leave
 that range raises `argument_error` instead of wrapping.
@@ -58,7 +63,7 @@ deletes the table; a new counter of that name is then a current one.
 
 ## References
 
-- `atomics:add_get/3` for atomic increment
+- `atomics:compare_exchange/4` for atomic increment
 - Existing FFI pattern: `beamtalk_ets.erl`
 """.
 
@@ -219,28 +224,36 @@ reset(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
 Delete the counter. Returns nil.
 
 Raises `stale_counter` if it no longer exists. Of several processes deleting
-one counter at once, one gets nil and the others `stale_counter`.
+one counter at once, one gets nil and the others `stale_counter`, also when a
+new counter has taken the name by then: that one is not this handle's to delete.
 """.
 -spec delete(t()) -> nil.
 delete(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
-    case store(Self) of
-        undefined ->
-            stale_counter_error('delete', Self);
-        {legacy_table, Table} ->
+    case delete_own(Self) of
+        true -> nil;
+        false -> stale_counter_error('delete', Self)
+    end.
+
+%% Whether this call deleted the counter the handle was made for.
+-spec delete_own(t()) -> boolean().
+delete_own(#{name := Name, ref := Ref}) ->
+    case atomics:exchange(Ref, ?DELETED, 1) of
+        0 ->
+            unregister_counter(Name, Ref),
+            true;
+        1 ->
+            false
+    end;
+delete_own(#{table := Name}) ->
+    case find_legacy(Name) of
+        {legacy_table, Name} ->
             try
-                true = ets:delete(Table),
-                nil
+                ets:delete(Name)
             catch
-                error:badarg -> stale_counter_error('delete', Self)
+                error:badarg -> false
             end;
-        Ref ->
-            case atomics:exchange(Ref, ?DELETED, 1) of
-                0 ->
-                    unregister_counter(counter_name(Self), Ref),
-                    nil;
-                1 ->
-                    stale_counter_error('delete', Self)
-            end
+        undefined ->
+            false
     end.
 
 %%% ============================================================================
@@ -380,16 +393,22 @@ add(Self, Selector, By) ->
             catch
                 error:badarg -> stale_counter_error(Selector, Self)
             end;
-        Ref when By >= ?MIN_VALUE, By =< ?MAX_VALUE ->
-            New = atomics:add_get(Ref, ?VALUE, By),
-            case New - By of
-                Old when Old >= ?MIN_VALUE, Old =< ?MAX_VALUE ->
-                    New;
-                _Wrapped ->
-                    ok = atomics:sub(Ref, ?VALUE, By),
-                    range_error(Selector)
+        Ref ->
+            add_in_range(Ref, Selector, By, atomics:get(Ref, ?VALUE))
+    end.
+
+%% The range is checked before the value is written. `atomics:add_get/3` would
+%% save the read, but it wraps, and undoing that afterwards lets other processes
+%% see and count on from the wrapped value.
+-spec add_in_range(atomics:atomics_ref(), atom(), integer(), integer()) -> integer().
+add_in_range(Ref, Selector, By, Old) ->
+    case Old + By of
+        New when New >= ?MIN_VALUE, New =< ?MAX_VALUE ->
+            case atomics:compare_exchange(Ref, ?VALUE, Old, New) of
+                ok -> New;
+                Changed -> add_in_range(Ref, Selector, By, Changed)
             end;
-        _Ref ->
+        _ ->
             range_error(Selector)
     end.
 

@@ -51,11 +51,14 @@ cases() ->
         {decrement_by_returns_new_value, fun decrement_by_returns_new_value/0},
         {non_integer_step_is_a_type_error, fun non_integer_step_is_a_type_error/0},
         {leaving_the_64_bit_range_raises, fun leaving_the_64_bit_range_raises/0},
+        {concurrent_steps_never_wrap, fun concurrent_steps_never_wrap/0},
         {reset_sets_to_zero, fun reset_sets_to_zero/0},
         {every_method_of_a_deleted_counter_is_stale,
             fun every_method_of_a_deleted_counter_is_stale/0},
         {stale_handle_finds_a_new_counter_of_its_name,
             fun stale_handle_finds_a_new_counter_of_its_name/0},
+        {stale_handle_does_not_delete_a_new_counter_of_its_name,
+            fun stale_handle_does_not_delete_a_new_counter_of_its_name/0},
         {concurrent_increment, fun concurrent_increment/0},
         {legacy_counter_keeps_working, fun legacy_counter_keeps_working/0},
         {legacy_counter_step_is_checked, fun legacy_counter_step_is_checked/0},
@@ -266,9 +269,43 @@ leaving_the_64_bit_range_raises() ->
         ?assertEqual(-1, ?C:incrementBy(C, ?MIN)),
         ?assertEqual(?MIN, ?C:decrementBy(C, ?MAX)),
         ?assertBtError(argument_error, 'AtomicCounter', ?C:decrement(C)),
-        ?assertBtError(argument_error, 'AtomicCounter', ?C:decrementBy(C, ?MIN)),
-        ?assertEqual(?MIN, ?C:readValue(C))
+        ?assertEqual(?MIN, ?C:readValue(C)),
+        %% A step outside the range is fine if it ends inside it.
+        ?assertEqual(0, ?C:decrementBy(C, ?MIN))
     end).
+
+%% Nobody may see, or count on from, a value that a refused step wrapped to.
+concurrent_steps_never_wrap() ->
+    NumProcs = 8,
+    with_counter(bt_ac_test_no_wrap, fun(C) ->
+        ?MAX = ?C:incrementBy(C, ?MAX),
+        Parent = self(),
+        [
+            spawn(fun() ->
+                Outcomes = [
+                    {try_increment(C), ?C:readValue(C)}
+                 || _ <- lists:seq(1, 2000)
+                ],
+                Parent ! {outcomes, lists:usort(Outcomes)}
+            end)
+         || _ <- lists:seq(1, NumProcs)
+        ],
+        [
+            begin
+                ?awaitMessage({outcomes, Seen}),
+                ?assertEqual([{refused, ?MAX}], Seen)
+            end
+         || _ <- lists:seq(1, NumProcs)
+        ],
+        ?assertEqual(?MAX, ?C:readValue(C))
+    end).
+
+try_increment(C) ->
+    try
+        ?C:increment(C)
+    catch
+        error:_ -> refused
+    end.
 
 reset_sets_to_zero() ->
     with_counter(bt_ac_test_reset, fun(C) ->
@@ -312,9 +349,17 @@ stale_handle_finds_a_new_counter_of_its_name() ->
     nil = ?C:delete(Old),
     with_counter(bt_ac_test_again, fun(New) ->
         ?assertEqual(1, ?C:increment(Old)),
-        ?assertEqual(2, ?C:increment(New)),
-        ?assertEqual(nil, ?C:delete(Old)),
-        assert_stale(New)
+        ?assertEqual(2, ?C:increment(New))
+    end).
+
+%% A second deleter that comes late must not delete the counter that has taken
+%% the name since.
+stale_handle_does_not_delete_a_new_counter_of_its_name() ->
+    Old = ?C:new(bt_ac_test_late_delete),
+    nil = ?C:delete(Old),
+    with_counter(bt_ac_test_late_delete, fun(New) ->
+        ?assertBtError(stale_counter, 'AtomicCounter', ?C:delete(Old)),
+        ?assertEqual(1, ?C:increment(New))
     end).
 
 %%% ============================================================================
@@ -350,5 +395,7 @@ legacy_counter_deleted_and_made_again() ->
     with_counter(Name, fun(New) ->
         ?assertEqual(1, ?C:increment(New)),
         ?assertEqual(2, ?C:increment(Held)),
+        ?assertBtError(stale_counter, 'AtomicCounter', ?C:delete(Held)),
+        ?assertEqual(2, ?C:readValue(New)),
         ?assertEqual(undefined, ets:whereis(Name))
     end).

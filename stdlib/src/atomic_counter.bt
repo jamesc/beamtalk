@@ -126,7 +126,8 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// Delete the counter. Returns nil.
   ///
   /// Every AtomicCounter with this name is stale afterwards, until a new
-  /// counter of the same name is created.
+  /// counter of the same name is created. A stale AtomicCounter can use that
+  /// one, but not delete it: `delete` again raises `stale_counter`.
   ///
   /// ## Examples
   /// ```beamtalk

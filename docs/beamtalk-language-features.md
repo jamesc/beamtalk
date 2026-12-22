@@ -10463,7 +10463,7 @@ c increment
 
 #### Counter Lifecycle
 
-A counter belongs to the runtime, not to the process that created it: it lives until `delete` or until the node stops. After `delete` the counter is stale, and any operation on it raises `stale_counter`, until `new:` creates a counter with the same name again.
+A counter belongs to the runtime, not to the process that created it: it lives until `delete` or until the node stops. After `delete` the counter is stale, and any operation on it raises `stale_counter`, until `new:` creates a counter with the same name again. The stale counter can then use the new one, but not delete it: `delete` only deletes the counter it was sent to.
 
 The value is a signed 64-bit integer. An operation that would leave that range raises `argument_error` and leaves the counter unchanged.
 

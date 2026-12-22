@@ -73,6 +73,10 @@ TestCase subclass: AtomicCounterTest
     fresh := AtomicCounter new: #atomicCounterBUnitTest
     fresh increment
     self assert: self.counter value equals: 1
+    // `delete` is for the handle's own counter, not for one that took its name.
+    self should: [self.counter delete] raise: #stale_counter
+    self assert: fresh value equals: 1
+    fresh delete
 
   testNamedNotFoundRaisesError =>
     self should: [AtomicCounter named: #noSuchCounterXyz] raise: #not_found
