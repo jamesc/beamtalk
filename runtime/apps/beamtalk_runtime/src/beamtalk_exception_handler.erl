@@ -1049,20 +1049,27 @@ the exception object that was raised, or the Erlang term.
 
 Two shapes carry the error together with a stacktrace: `{Class, Error, Stack}`, the
 stop reason of a generated actor whose `initialize` raised, and `{Error, Stack}`,
-what OTP makes of a raise in a callback. In the first one `Stack` can be the opaque
-trace of `safe_dispatch`, which only generated code can turn into frames, so it is
-not looked at. A Beamtalk error keeps the frames there are, as one caught by `on:do:`
+what OTP makes of a raise in a callback. `Stack` tells them from a term of the same
+size that somebody stopped with (`{error, enoent, Path}`), which is the error itself.
+In the first one `Stack` can be the raw trace of `safe_dispatch`, which only generated
+code can turn into frames. A Beamtalk error keeps the frames there are, as one caught by `on:do:`
 does; for an Erlang term they are dropped. `{'EXIT', Reason}` is what a supervisor
 makes of a start function that raised. Any other reason (`timeout`, a
 `{stop, Reason}` of a backing gen_server) is the error itself.
 """.
 -spec start_cause(term()) -> term().
-start_cause({Class, Error, Stack}) when Class =:= error; Class =:= exit; Class =:= throw ->
-    start_cause(Error, Stack);
-start_cause({Error, [{Module, Function, _, _} | _] = Stack}) when
-    is_atom(Module), is_atom(Function)
+start_cause({Class, Error, Stack} = Reason) when
+    Class =:= error; Class =:= exit; Class =:= throw
 ->
-    start_cause(Error, Stack);
+    case is_frames(Stack) orelse is_raw_trace(Stack) of
+        true -> start_cause(Error, Stack);
+        false -> Reason
+    end;
+start_cause({Error, Stack} = Reason) when is_list(Stack) ->
+    case is_frames(Stack) of
+        true -> start_cause(Error, Stack);
+        false -> Reason
+    end;
 start_cause({'EXIT', Reason}) ->
     start_cause(Reason);
 start_cause(#beamtalk_error{} = Error) ->
@@ -1077,6 +1084,19 @@ start_cause(#{?BT_CLASS_TAG_KEY := _, error := #beamtalk_error{}} = Exception, S
     ensure_wrapped(Exception, Stack);
 start_cause(Term, _Stack) ->
     Term.
+
+-spec is_frames(term()) -> boolean().
+is_frames([{Module, Function, _, _} | _]) -> is_atom(Module) andalso is_atom(Function);
+is_frames(_) -> false.
+
+%% A trace as Core Erlang's `catch` binds it, before `primop 'build_stacktrace'`:
+%% the VM's `{Trace, true | Args, ErrorInfo}`. `start_cause_of_a_raw_trace_test_`
+%% checks the shape against the VM.
+-spec is_raw_trace(term()) -> boolean().
+is_raw_trace({Trace, Args, ErrorInfo}) ->
+    is_integer(Trace) andalso (Args =:= true orelse is_list(Args)) andalso is_list(ErrorInfo);
+is_raw_trace(_) ->
+    false.
 
 -doc """
 Idempotent exception wrapper with a dispatch breadcrumb.

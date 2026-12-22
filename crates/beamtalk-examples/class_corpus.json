@@ -173,7 +173,7 @@
       {
         "selector": "spawn",
         "signature": "spawn",
-        "doc": "Spawn a new actor process with default state.\n\nThe compiler's static `Counter spawn` and `self spawn` call sites lower\ndirectly to `beamtalk_actor:safe_spawn`/`class_self_spawn` (BT-3072) —\nthis declaration is the documented, xref-visible source of behaviour for\nthe *dynamic* dispatch path (workspace bindings, `perform:`), not the\nmethod actually invoked by those fast paths.\n\nIf `initialize` raises, `spawn` raises an `InstantiationError` whose\n`reason` is the original error. This holds for every way to spawn.\n\n## Examples\n```beamtalk\nc := Counter spawn\n```",
+        "doc": "Spawn a new actor process with default state.\n\nThe compiler's static `Counter spawn` and `self spawn` call sites lower\ndirectly to `beamtalk_actor:safe_spawn`/`class_self_spawn` (BT-3072) —\nthis declaration is the documented, xref-visible source of behaviour for\nthe *dynamic* dispatch path (workspace bindings, `perform:`), not the\nmethod actually invoked by those fast paths.\n\nIf `initialize` raises, `spawn` raises an `InstantiationError` whose\n`reason` is the original error; `spawnAs:` answers it in its `Result`.\n\n## Examples\n```beamtalk\nc := Counter spawn\n```",
         "class_side": true
       },
       {

@@ -2019,9 +2019,50 @@ start_cause_test_() ->
             %% Not a stacktrace: the term itself is the reason.
             {"a pair", {shutdown, [a, b]}, {shutdown, [a, b]}},
             {"a pair with a list of nothing", {shutdown, []}, {shutdown, []}},
-            {"a triple", {failed, a, b}, {failed, a, b}}
+            {"a triple", {failed, a, b}, {failed, a, b}},
+            {"a triple that starts with a class", {error, enoent, "/etc/app.conf"},
+                {error, enoent, "/etc/app.conf"}},
+            {"a triple with a list of nothing", {exit, bye, []}, {exit, bye, []}}
         ]
     ].
+
+%% The raw traces the VM really makes, from a `catch` in Core Erlang as generated
+%% code has it: an OTP release that changes their shape fails here.
+start_cause_of_a_raw_trace_test_() ->
+    [
+        {Name,
+            ?_test(begin
+                {_Class, Error, _Raw} = Reason = catch_raw(Fun),
+                ?assertEqual(Error, beamtalk_exception_handler:start_cause(Reason))
+            end)}
+     || {Name, Fun} <- [
+            {"error", fun() -> erlang:error(boom) end},
+            {"exit", fun() -> erlang:exit(boom) end},
+            {"throw", fun() -> erlang:throw(boom) end},
+            {"a BIF", fun() -> atom_to_list(hd([1])) end},
+            {"function_clause", fun() -> lists:foldl(1, 2, 3) end},
+            {"error with arguments", fun() -> erlang:error(boom, [1, 2]) end},
+            {"a raise again", fun() -> erlang:raise(error, boom, []) end}
+        ]
+    ].
+
+%% `try Fun() catch <C, R, S> -> {C, R, S}` in Core Erlang; Erlang's `catch C:R:S`
+%% would build the frames.
+catch_raw(Fun) ->
+    Mod = beamtalk_raw_trace_fixture,
+    X = cerl:c_var('X'),
+    F = cerl:c_var('F'),
+    Vars = [cerl:c_var('C'), cerl:c_var('R'), cerl:c_var('S')],
+    Body = cerl:c_try(cerl:c_apply(F, []), [X], X, Vars, cerl:c_tuple(Vars)),
+    Name = cerl:c_fname(run, 1),
+    Core = cerl:c_module(cerl:c_atom(Mod), [Name], [{Name, cerl:c_fun([F], Body)}]),
+    {ok, Mod, Beam} = compile:forms(Core, [from_core, binary]),
+    {module, Mod} = code:load_binary(Mod, "beamtalk_raw_trace_fixture", Beam),
+    try
+        Mod:run(Fun)
+    after
+        beamtalk_test_module:unload(Mod)
+    end.
 
 %% The exception object keeps where it was raised, as one caught by `on:do:` does.
 start_cause_keeps_the_stacktrace_of_an_exception_test() ->

@@ -38,7 +38,7 @@ Object subclass: Actor
   /// method actually invoked by those fast paths.
   ///
   /// If `initialize` raises, `spawn` raises an `InstantiationError` whose
-  /// `reason` is the original error. This holds for every way to spawn.
+  /// `reason` is the original error; `spawnAs:` answers it in its `Result`.
   ///
   /// ## Examples
   /// ```beamtalk
