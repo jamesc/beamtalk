@@ -105,8 +105,8 @@ TestCase subclass: OverridableEqualityTest
 
   // ===== Actors answer by identity, never by dispatch (BT-2997) =====
   //
-  // `beamtalk_primitive:is_object/1` accepts actor references (pids and
-  // `#beamtalk_object{}`), so an earlier cut of this change would have sent a
+  // `beamtalk_primitive:is_object/1` accepts actor references
+  // (`#beamtalk_object{}`), so an earlier cut of this change would have sent a
   // synchronous `equals:` message to every actor element of a collection on a
   // raw miss — turning a side-effect-free membership test into something that
   // blocks on live processes and can raise `deadlock_detected` or time out.
