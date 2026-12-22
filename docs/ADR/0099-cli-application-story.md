@@ -353,9 +353,31 @@ Hello, Alice!
 ```
 
 - **Archive contents.** The escript embeds a zip archive (standard escript
-  format) containing: all project `bt@*.beam`, the `beamtalk_runtime` and
-  `beamtalk_stdlib` application beams, and a generated bootstrap module
+  format) containing: the project's application, every dependency's (BT-6911,
+  below), the `beamtalk_runtime`, `beamtalk_stdlib` and `beamtalk_workspace`
+  applications with the ones they need, and a generated bootstrap module
   exposing `main/1`.
+- **Dependencies (BT-6911).** Path, git and registry packages, `native/*.erl`
+  modules and native (hex or git) applications are bundled, transitive ones
+  included. The list is the application closure `beamtalk release` stages
+  (ADR 0125 §1.2), without the compiler, plus every native package in
+  `beamtalk.lock`, which `beamtalk run` starts. The bootstrap starts those
+  native applications, loads the dependencies' `.app` files and registers their
+  classes with the project's, in one superclass order.
+- **What cannot be bundled is reported.** Only Erlang's code loader reads from
+  inside the archive. A native library in a package's `priv/` (`.so`, `.dll`,
+  `.dylib`) is therefore a build error that names the package and the files.
+  Any other file in `priv/` is a warning that names them (an error with
+  `--warnings-as-errors`): the program cannot read or run it, but many packages
+  never do at run time. The same goes for the project's own `priv/`. A link in
+  `priv/` to a directory outside its package is an error, as in a release: a
+  native library could be behind it. (A path dependency's `priv/` is the
+  exception: it is checked as its build copied it, with links already
+  followed.) An application that a bundled one needs and that is neither built
+  nor part of the building machine's Erlang/OTP is an error. Unpacking `priv/` when the
+  program starts was rejected: it needs a writable directory that outlives the
+  run, or a clean-up after every exit. Use `beamtalk release` for a program
+  that needs those files.
 - **Entry resolution.** Escript requires a `main/1`. We generate a tiny wrapper
   whose `main(Args)`:
   1. starts `beamtalk_runtime` (with `node_owning => true`),
