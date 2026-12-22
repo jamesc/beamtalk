@@ -187,7 +187,10 @@ defmodule BtAttachWeb.Live.DockTest do
 
       assert socket.assigns.result =~ "→ "
 
-      assert [["ws_insert_result", %{text: _, target: "workspace-editor-overlay"}]] =
+      assert [
+               ["lint_refresh", _],
+               ["ws_insert_result", %{text: _, target: "workspace-editor-overlay"}]
+             ] =
                socket.private.live_temp[:push_events]
     end
 
@@ -693,7 +696,8 @@ defmodule BtAttachWeb.Live.DockTest do
 
       {:noreply, socket} = Dock.handle_event("eval", %{"expr" => "ignored"}, socket)
 
-      assert [["ws_insert_result", %{anchor: nil}]] = socket.private.live_temp[:push_events]
+      assert [["lint_refresh", _], ["ws_insert_result", %{anchor: nil}]] =
+               socket.private.live_temp[:push_events]
     end
   end
 

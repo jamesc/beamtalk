@@ -12,8 +12,10 @@ TestCase subclass: SupervisorInitializeTest
   class serial -> Boolean => true
 
   tearDown =>
-    sup := SupWithInitialize current
-    sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    #(SupWithInitialize, StarterProbeSup) do: [:cls |
+      sup := cls current
+      sup isNil ifFalse: [[sup stop] on: Error do: [:e | nil]]
+    ]
 
   // The hook runs once, in the caller, after the children started; `self` is
   // the new supervisor, so `self which:` reaches a sibling.
@@ -27,6 +29,29 @@ TestCase subclass: SupervisorInitializeTest
   testSupervisorInitializeDefaultIsNil =>
     sup := Bt3963PlainSup supervise unwrap
     self assert: sup initialize equals: nil
+    sup stop
+
+  // A start made in one of the class's own class methods runs in the caller too, and its
+  // configuration may send to the class (BT-6706).
+  testStartInOwnClassMethodRunsInTheCaller =>
+    (Erlang erlang) erase: #starter
+    made := StarterProbeSup make
+    self assert: ((Erlang erlang) get: #starter) equals: (Erlang erlang) self
+    self assert: made count equals: 1
+    made stop
+    (Erlang erlang) erase: #starter
+    ensured := StarterProbeSup ensure unwrap
+    self assert: ((Erlang erlang) get: #starter) equals: (Erlang erlang) self
+    self assert: ensured count equals: 1
+    ensured stop
+
+  // `startLink` runs in the constructor owner, so a start in it does not run in the caller.
+  testStartInOwnStartLinkDoesNotRunInTheCaller =>
+    (Erlang erlang) erase: #starter
+    self assert: StarterProbeSup current equals: nil
+    sup := StarterProbeSup startLink unwrap
+    self deny: ((Erlang erlang) get: #starter) =:= (Erlang erlang) self
+    self assert: sup count equals: 1
     sup stop
 
   // SupWithInitialize inherits strategy from Supervisor

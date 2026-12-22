@@ -202,14 +202,20 @@ death_notices() ->
 
 unregistered_names() ->
     Name = beamtalk_test_unique:atom("pending_call_nobody"),
+    %% Titles are fixed: they name the kind of reference, and `eunit-node-groups` compares
+    %% the titles of two runs, which the unique name and the node name would change.
     [
-        {lists:flatten(io_lib:format("~p", [Ref])), fun() ->
+        {Title, fun() ->
             {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
             ?assertEqual(
                 no_such_process, kind(answer(beamtalk_pending_call:send(value, actor(Ref), [1])))
             )
         end}
-     || Ref <- [{registered, Name}, {registered, Name, node()}, {global, Name}]
+     || {Title, Ref} <- [
+            {"a registered name", {registered, Name}},
+            {"a registered name with its node", {registered, Name, node()}},
+            {"a global name", {global, Name}}
+        ]
     ].
 
 %%% ----------------------------------------------------------------------

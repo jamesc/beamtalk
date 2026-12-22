@@ -21,14 +21,15 @@ code is current, nor hold the load up.
 
 setup() ->
     beamtalk_test_boot:registry(),
+    StopOwners = beamtalk_test_boot:constructor_owners(),
     ok = beamtalk_class_shadow_flags:mark_ready(),
     ok = meck:new(beamtalk_class_publish, [passthrough]),
-    ok.
+    StopOwners.
 
-teardown(_) ->
+teardown(StopOwners) ->
     %% Every module a test mocked too.
     _ = meck:unload(),
-    ok.
+    StopOwners().
 
 load_window_start_test_() ->
     {foreach, fun setup/0, fun teardown/1, [

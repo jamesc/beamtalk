@@ -36,12 +36,13 @@ type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne
 ///   (`#supervisor_start_failed`, with the child's error in the hint)
 ///   instead of the child crash-looping after the start reported success.
 ///   Put slow setup in a `continueWith:` step.
-/// - **A start made from inside one of the class's own class methods**
-///   (`class make => self spawnWith: …`, or `self supervise`) runs in that
-///   class's process, like any class method body. Its configuration must not
-///   send to that same class (`MySup settings`): the class is busy and the
-///   send fails. Starts from anywhere else run in the caller, so there such
-///   sends are fine.
+/// - **A start runs in the process that makes it**, also from inside one of
+///   the class's own class methods (`class make => self spawnWith: …`), so
+///   its configuration may send to the class (`MySup settings`). Only a start
+///   inside a class-side `startLink` or `startLink:` runs elsewhere, in the
+///   class's constructor owner: its configuration must not send `new`,
+///   `new:`, `startLink` or `startLink:` to the class, because the owner is
+///   busy with the start.
 ///
 /// Each setting is a separate send, so put expensive work (reading files,
 /// say) in `childSpecs` only.

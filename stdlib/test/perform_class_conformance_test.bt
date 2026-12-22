@@ -1,0 +1,98 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6665: `x class`, `x perform: #class` and the nested `perform:` forms answer
+// the same class object for one value of every runtime-dispatched kind, and the
+// reflective selectors answer a class object the same way however they are sent.
+
+TestCase subclass: PerformClassConformanceTest
+
+  // `x` has no static type here, so every send is dispatched at run time.
+  check: x expected: expected =>
+    self assert: x class equals: expected
+    self assert: (x perform: #class) equals: x class
+    self assert: (x perform: #class withArguments: #()) equals: x class
+    self assert: (x perform: #perform: withArguments: #(#class)) equals: x class
+    self assert: (x perform: #perform:withArguments: withArguments: #(#class, #())) equals: x class
+
+  testNumbersAndText =>
+    self check: 3 expected: Integer
+    self check: 2.5 expected: Float
+    self check: "x" expected: String
+    self check: #sym expected: Symbol
+    self check: (Erlang erlang list_to_binary: #(255)) expected: Binary
+    self check: (Erlang erlang list_to_bitstring: #(<<1:3>>)) expected: Bitstring
+
+  testBooleansAndNil =>
+    self check: nil expected: UndefinedObject
+    self check: true expected: True
+    self check: false expected: False
+
+  // A `Character` is a plain integer: only a send whose receiver is statically a
+  // `Character` can answer `Character`.
+  testCharacter =>
+    self assert: ($A perform: #class) equals: $A class
+    self assert: ($A perform: #class) equals: Character
+    self assert: ($A perform: #perform: withArguments: #(#class)) equals: Character
+
+  testCollections =>
+    self check: #(1, 2) expected: List
+    self check: {1, 2} expected: Tuple
+    self check: #{#a => 1} expected: Dictionary
+    self check: (Set new) expected: Set
+    self check: [:x | x] expected: Block
+
+  testProcessTerms =>
+    self check: (Erlang erlang self) expected: Pid
+    self check: (Erlang erlang make_ref) expected: Reference
+    self check: ((Erlang beamtalk_future) new) expected: Future
+
+  testObjects =>
+    self check: (Bt6023RootAssignValue new) expected: Bt6023RootAssignValue
+    a := Bt6023RootAssignActor spawn
+    [self check: a expected: Bt6023RootAssignActor] ensure: [a stop]
+
+  testSupervisor =>
+    sup := (Bt6727SupervisorProxy supervise) unwrap
+    [self check: sup expected: Bt6727SupervisorProxy] ensure: [sup stop]
+
+  testRuntimeRecords =>
+    ex := [Error signal: "x"] on: Error do: [:e | e]
+    self check: ex expected: Error
+    frame := [1 / 0] on: Exception do: [:e | e stackTrace first]
+    self check: frame expected: StackFrame
+    self check: (Counter >> #getValue) expected: CompiledMethod
+    self check: (Erlang lists) expected: ErlangModule
+
+  testClassObjects =>
+    self check: Integer expected: Integer class
+    self check: Counter expected: Counter class
+    self check: Erlang expected: Erlang class
+    self check: Bt6023RootAssignValue expected: Bt6023RootAssignValue class
+
+  testMetaclasses =>
+    self check: Integer class expected: Integer class
+    self check: Counter class expected: Counter class
+
+  testClassObjectRespondsTo =>
+    k := Counter
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#spawn))
+      equals: (k respondsTo: #spawn)
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#new))
+      equals: (k respondsTo: #new)
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#new))
+      equals: true
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#fieldAt:))
+      equals: (k respondsTo: #fieldAt:)
+    self
+      assert: (k perform: #respondsTo: withArguments: #(#fieldAt:))
+      equals: false
+
+  testNestedPerformReachesClassMethods =>
+    k := Bt6023RootAssignClass
+    self assert: (k perform: #perform:withArguments: withArguments: #(#plain:, #(0))) equals: 1
+    self assert: (k perform: #perform: withArguments: #(#superclass)) equals: Object

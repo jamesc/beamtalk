@@ -143,6 +143,7 @@ _rel/
 .claude-verdict
 .claude-summary.md
 .claude-review-*.diff
+.claude-review-description.md
 
 # Build outputs
 /build/
