@@ -252,7 +252,7 @@ real_walk([Seg | Rest], Acc, Hops) ->
 -spec workspace_root() -> file:filename_all() | undefined.
 workspace_root() ->
     case application:get_env(beamtalk_runtime, workspace_project_root) of
-        {ok, Root} when is_binary(Root) -> unicode:characters_to_list(Root);
+        {ok, Root} when is_binary(Root) -> beamtalk_native_text:to_native(Root);
         {ok, Root} when is_list(Root) -> Root;
         _ -> undefined
     end.

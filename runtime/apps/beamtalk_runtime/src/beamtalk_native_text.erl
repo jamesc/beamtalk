@@ -20,7 +20,7 @@ a Latin-1 VM (no UTF-8 locale) the list holds the raw bytes instead, so the
 UTF-8 bytes go in unchanged.
 """.
 
--export([to_native/1]).
+-export([to_native/1, from_native/1, from_native/2]).
 
 -doc "Convert a UTF-8 binary to a string in the VM's native name encoding.".
 -spec to_native(binary()) -> string().
@@ -35,3 +35,20 @@ to_native(Bin) ->
         latin1 ->
             binary_to_list(Bin)
     end.
+
+-doc "`from_native/2` under this node's file name encoding.".
+-spec from_native(file:filename_all()) -> binary().
+from_native(Name) ->
+    from_native(Name, file:native_name_encoding()).
+
+-doc """
+The bytes on disk of a name as `file`, `filelib` or `os` answers it: the
+inverse of `to_native/1`.
+
+A binary is a raw name already. A charlist holds characters in `utf8` mode, and
+one character per byte in `latin1` mode (a node started under `LANG=C`).
+""".
+-spec from_native(file:filename_all(), latin1 | utf8) -> binary().
+from_native(Name, _Encoding) when is_binary(Name) -> Name;
+from_native(Name, latin1) -> list_to_binary(Name);
+from_native(Name, utf8) -> unicode:characters_to_binary(Name).

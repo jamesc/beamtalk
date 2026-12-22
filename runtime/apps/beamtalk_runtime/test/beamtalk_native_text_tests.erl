@@ -1,0 +1,25 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_native_text_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+%% Under `LANG=C` the VM runs in `latin1` mode and answers a name as one
+%% character per byte on disk; encoding those as UTF-8 would double-encode a
+%% UTF-8 name and turn invalid bytes into valid ones.
+from_native_latin1_keeps_the_bytes_on_disk_test() ->
+    ?assertEqual(<<"caf", 16#C3, 16#A9>>, beamtalk_native_text:from_native("caf\xC3\xA9", latin1)),
+    ?assertEqual(<<"bad", 255>>, beamtalk_native_text:from_native("bad\xFF", latin1)).
+
+from_native_utf8_encodes_the_characters_test() ->
+    ?assertEqual(<<"caf", 16#C3, 16#A9>>, beamtalk_native_text:from_native("caf\x{E9}", utf8)).
+
+from_native_keeps_a_raw_name_test() ->
+    ?assertEqual(<<"bad", 255>>, beamtalk_native_text:from_native(<<"bad", 255>>, utf8)).
+
+from_native_inverts_to_native_test() ->
+    Path = <<"caf", 16#C3, 16#A9, "/x">>,
+    ?assertEqual(
+        Path, beamtalk_native_text:from_native(beamtalk_native_text:to_native(Path))
+    ).

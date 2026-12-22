@@ -83,7 +83,7 @@ that registers modules in workspace_meta and stores source text for
 activate_project_modules(undefined) ->
     ok;
 activate_project_modules(ProjectPath) when is_binary(ProjectPath), byte_size(ProjectPath) > 0 ->
-    AbsPath = binary_to_list(ProjectPath),
+    AbsPath = beamtalk_native_text:to_native(ProjectPath),
     %% Activate dependency classes BEFORE project classes so that project code
     %% (e.g. Orchestrator.initialize calling config on a dependency class) can
     %% reference them immediately at startup, not only after :sync.

@@ -9,6 +9,9 @@ type FileMode = #read | #write | #append | #readWrite
 /// `file` module. All operations are class methods. Errors use structured
 /// `#beamtalk_error{}` records.
 ///
+/// A path names the file whose name is the UTF-8 bytes of the String, whatever
+/// the locale the node started under.
+///
 /// ## Examples
 /// ```beamtalk
 /// File exists: "test.txt"
@@ -288,6 +291,20 @@ sealed typed Object subclass: File native: beamtalk_file
   /// (File entryType: "no/such/path") isError   // => true
   /// ```
   class entryType: path :: String -> Result(Symbol, Error) => self delegate
+
+  /// Return the type, size and executable bit of the entry at a path, without
+  /// following a symbolic link (class method).
+  ///
+  /// Returns `Result ok:` with a `FileInfo`, or `Result error: err` if the path
+  /// is missing or cannot be examined. A link answers for the link itself
+  /// (`#symlink`, not executable), not for its target.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// (File info: ".") unwrap type            // => #directory
+  /// (File info: "no/such/path") isError     // => true
+  /// ```
+  class info: path :: String -> Result(FileInfo, Error) => self delegate
 
   // === Directory operations ===
 

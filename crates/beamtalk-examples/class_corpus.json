@@ -3848,7 +3848,7 @@
   {
     "name": "File",
     "superclass": "Object",
-    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
+    "doc": "File — File system operations.\n\nProvides file I/O operations and lazy file streaming using Erlang's\n`file` module. All operations are class methods. Errors use structured\n`#beamtalk_error{}` records.\n\nA path names the file whose name is the UTF-8 bytes of the String, whatever\nthe locale the node started under.\n\n## Examples\n```beamtalk\nFile exists: \"test.txt\"\nFile readAll: \"test.txt\"\nFile writeAll: \"output.txt\" contents: \"hello\"\nFile readBinary: \"image.png\"\nFile writeBinary: \"output.bin\" contents: data\nFile appendBinary: \"log.bin\" contents: data\n(File lines: \"data.csv\") do: [:line | Transcript show: line]\nFile open: \"data.csv\" do: [:handle | handle lines take: 10]\nFile open: \"events.log\" mode: #append do: [:h | h writeLine: \"e\". h sync]\n```\n\n@see System (for environment variables and OS information)\n@see Json (for reading/writing JSON files)",
     "methods": [
       "exists:",
       "readAll:",
@@ -3866,6 +3866,7 @@
       "isSymlink:",
       "readLink:",
       "entryType:",
+      "info:",
       "mkdir:",
       "mkdirAll:",
       "listDirectory:",
@@ -3972,6 +3973,12 @@
         "selector": "entryType:",
         "signature": "entryType: path",
         "doc": "Return what kind of entry is at a path, without following a symbolic\nlink (class method).\n\nReturns `Result ok:` with `#file`, `#directory`, `#symlink` or `#other`\n(a device, socket or named pipe), or `Result error: err` if the path is\nmissing or cannot be examined. A link answers `#symlink` whether it\npoints at a file, a directory or nothing. Where there are no symbolic\nlinks, `#symlink` is never answered.\n\n## Examples\n```beamtalk\n(File entryType: \".\") unwrap        // => #directory\n(File entryType: \"no/such/path\") isError   // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "info:",
+        "signature": "info: path",
+        "doc": "Return the type, size and executable bit of the entry at a path, without\nfollowing a symbolic link (class method).\n\nReturns `Result ok:` with a `FileInfo`, or `Result error: err` if the path\nis missing or cannot be examined. A link answers for the link itself\n(`#symlink`, not executable), not for its target.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type            // => #directory\n(File info: \"no/such/path\") isError     // => true\n```",
         "class_side": true
       },
       {
@@ -4112,6 +4119,14 @@
         "doc": "Whether the handle is still open.\n\n## Examples\n\n```beamtalk\nhandle isOpen   // => true\n```"
       }
     ],
+    "is_sealed": true,
+    "is_abstract": false
+  },
+  {
+    "name": "FileInfo",
+    "superclass": "Value",
+    "doc": "FileInfo — the type, size and executable bit of one file system entry.\n\nAnswered by `File info:`, which does not follow symbolic links. It is a\nsnapshot: it does not change when the file does.\n\n## Examples\n```beamtalk\n(File info: \".\") unwrap type   // => #directory\n```",
+    "methods": [],
     "is_sealed": true,
     "is_abstract": false
   },

@@ -323,7 +323,7 @@ compile_fanout_user(ClassAtom, ProtocolSources, BatchOpts) ->
     Path =
         case SourceFileBin of
             nil -> "";
-            _ -> binary_to_list(SourceFileBin)
+            _ -> beamtalk_native_text:to_native(SourceFileBin)
         end,
     PrebuiltIndexes = maps:merge(
         beamtalk_repl_compiler:build_class_indexes(),
@@ -847,7 +847,7 @@ protocol_edit_target(ProtocolBin, SelectorBin, Verb) ->
     Path =
         case beamtalk_repl_loader_changelog_entries:class_source_file(ProtocolBin) of
             nil -> "";
-            FileBin -> binary_to_list(FileBin)
+            FileBin -> beamtalk_native_text:to_native(FileBin)
         end,
     case beamtalk_workspace_meta:get_protocol_source(ProtocolBin) of
         undefined ->

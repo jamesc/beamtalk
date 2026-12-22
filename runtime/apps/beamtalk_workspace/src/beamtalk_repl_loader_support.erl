@@ -458,7 +458,7 @@ patch_module_target(ClassNameBin) ->
         {ok, Module} ->
             case beamtalk_reflection:source_file_from_module(Module) of
                 Path when is_binary(Path) ->
-                    {atom_to_binary(Module, utf8), binary_to_list(Path)};
+                    {atom_to_binary(Module, utf8), beamtalk_native_text:to_native(Path)};
                 _ ->
                     {undefined, undefined}
             end;
@@ -468,7 +468,7 @@ patch_module_target(ClassNameBin) ->
 
 -spec source_path_binary(string() | undefined) -> binary() | undefined.
 source_path_binary(undefined) -> undefined;
-source_path_binary(Path) -> list_to_binary(Path).
+source_path_binary(Path) -> beamtalk_native_text:from_native(Path).
 
 -spec source_path_or_empty(string() | undefined) -> string().
 source_path_or_empty(undefined) -> "";

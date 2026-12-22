@@ -1273,11 +1273,11 @@ class_source_file(ClassNameBin) ->
 -spec classify_source_file(binary()) ->
     {flushable, string()} | {not_flushable, binary()}.
 classify_source_file(SourceFile) ->
-    SourceStr = binary_to_list(SourceFile),
+    SourceStr = beamtalk_native_text:to_native(SourceFile),
     AbsPath = filename:absname(SourceStr),
     case beamtalk_workspace_meta:get_metadata() of
         {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
-            ProjectRoot = filename:absname(binary_to_list(ProjectPath)),
+            ProjectRoot = filename:absname(beamtalk_native_text:to_native(ProjectPath)),
             case beamtalk_workspace_file:path_inside(ProjectRoot, AbsPath) of
                 true -> {flushable, AbsPath};
                 false -> {not_flushable, dependency_reason(SourceFile)}
