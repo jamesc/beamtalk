@@ -758,9 +758,9 @@ impl ClassHierarchy {
     ///
     /// - (`new` only) `self delegate` on a `native:` class (lowered to
     ///   `beamtalk_erlang_proxy:native_call/5` on the backing module). Not
-    ///   for `new:`: no `new:` delegate qualifies today, and the one in the
-    ///   stdlib (`AtomicCounter new:`) creates a named ETS table owned by
-    ///   whichever process runs it, which must stay the class process;
+    ///   for `new:`: what a backing module's constructor creates is not
+    ///   visible here, and a `native:` class may well create a resource owned
+    ///   by whichever process runs it, which must stay the class process;
     /// - a direct `(Erlang mod) fn` FFI call whose arguments are all literals
     ///   (or, for `new:`, the method's own parameter) and which is not a row of
     ///   the curated class-method FFI table read by the
