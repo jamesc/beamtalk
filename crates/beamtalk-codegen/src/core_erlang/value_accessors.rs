@@ -231,15 +231,15 @@ impl CoreErlangGenerator {
     ///
     /// ```erlang
     /// 'class_x:y:'/3 = fun (ClassSelf, X, Y) ->
-    ///   case ClassSelf of
-    ///     <{_ClassMarker, ClassName, _Pid}> when ClassName =/= 'Point' ->
+    ///   case call 'erlang':'element'(2, ClassSelf) of
+    ///     <'Point'> when 'true' ->
+    ///         ~{'$beamtalk_class' => 'Point', 'x' => X, 'y' => Y}~
+    ///     <ClassName> when 'true' ->
     ///         call 'beamtalk_class_instantiation':'class_self_new_declared'(
     ///             ClassName, ['x', 'y'], ~{'x' => X, 'y' => Y}~)
-    ///     <_> when 'true' ->
-    ///         ~{'$beamtalk_class' => 'Point', 'x' => X, 'y' => Y}~
     ///   end
     /// ```
-    /// The first arm is a subclass that inherited the constructor.
+    /// The second arm is a subclass that inherited the constructor.
     ///
     /// For a sub-subclass (`inheritance` is `Some`), the inherited fields take
     /// their values from the parent's `new/0`: see [`Self::inheriting_instance_doc`].
@@ -314,19 +314,17 @@ impl CoreErlangGenerator {
         // name another class. That class builds its own instance, with its own
         // defaults, exactly as `self new: #{...}` does.
         let body = form::case_of(
-            leaf::var("ClassSelf"),
+            form::element(2, leaf::var("ClassSelf")),
             [
                 form::clause(
-                    [form::tuple([
-                        leaf::var("_ClassMarker"),
-                        leaf::var("ClassName"),
-                        leaf::var("_Pid"),
-                    ])],
-                    Some(form::call(
-                        "erlang",
-                        "=/=",
-                        [leaf::var("ClassName"), leaf::atom(class_name.to_string())],
-                    )),
+                    [leaf::atom(class_name.to_string())],
+                    None,
+                    own_instance,
+                    form::Layout::Flat,
+                ),
+                form::clause(
+                    [leaf::var("ClassName")],
+                    None,
                     form::call(
                         "beamtalk_class_instantiation",
                         "class_self_new_declared",
@@ -334,7 +332,6 @@ impl CoreErlangGenerator {
                     ),
                     form::Layout::Flat,
                 ),
-                form::clause([leaf::var("_")], None, own_instance, form::Layout::Flat),
             ],
             form::Layout::Flat,
         );

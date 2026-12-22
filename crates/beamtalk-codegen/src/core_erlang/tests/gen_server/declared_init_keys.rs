@@ -211,11 +211,11 @@ fn keyword_constructor_builds_the_class_it_was_sent_to() {
     );
     let ctor = extract_core_fn(&code, "'class_y:x:'/3 = fun").expect("keyword constructor");
     for expected in [
-        "case ClassSelf of <{_ClassMarker, ClassName, _Pid}> \
-         when call 'erlang':'=/='(ClassName, 'Point') -> \
+        "case call 'erlang':'element'(2, ClassSelf) of <'Point'> when 'true' -> \
+         ~{'$beamtalk_class' => 'Point', 'y' => SlotArg0, 'x' => SlotArg1}~",
+        "<ClassName> when 'true' -> \
          call 'beamtalk_class_instantiation':'class_self_new_declared'(\
          ClassName, ['x', 'y'], ~{'y' => SlotArg0, 'x' => SlotArg1}~)",
-        "<_> when 'true' -> ~{'$beamtalk_class' => 'Point', 'y' => SlotArg0, 'x' => SlotArg1}~",
     ] {
         assert!(ctor.contains(expected), "missing {expected}\nGot:\n{ctor}");
     }
