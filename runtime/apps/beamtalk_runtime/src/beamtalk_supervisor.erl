@@ -178,9 +178,8 @@ An ordinary `X supervise` send never reaches this body: the runtime routes
 it straight to `class_start/4` in the caller (`beamtalk_class_dispatch`), so
 the start does not run in the class gen_server. This shim serves the
 remaining paths: a `self supervise` (or `super supervise`) inside one of the
-class's own class methods, which runs in that class's process like the rest
-of the method body, so configuration started from there must not send to the
-same class.
+class's own class methods, which runs where that method runs: in the process
+that sent it, or in the class process for a process-bound `startLink`.
 """.
 -spec startLink(beamtalk_object()) ->
     {ok, {beamtalk_supervisor, atom(), module(), pid()}} | {error, #beamtalk_error{}}.

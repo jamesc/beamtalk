@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// A supervisor that its own class methods start (BT-6706). `initialize` runs in the process
+// that makes the start and leaves that process's pid under `#starter` in its dictionary. The
+// configuration sends to the class while the tree starts.
+
+Supervisor subclass: StarterProbeSup
+
+  childSpecs => StarterProbeSup workers
+
+  initialize => (Erlang erlang) put: #starter val: (Erlang erlang) self
+
+  class workers => #(Bt3963Worker)
+
+  class make => self spawnWith: nil
+
+  class ensure => self supervise
+
+  // Process-bound: runs in the class process.
+  class startLink => self supervise

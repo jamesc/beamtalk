@@ -29,6 +29,28 @@ TestCase subclass: SupervisorInitializeTest
     self assert: sup initialize equals: nil
     sup stop
 
+  // A start made in one of the class's own class methods runs in the caller too, and its
+  // configuration may send to the class (BT-6706).
+  testStartInOwnClassMethodRunsInTheCaller =>
+    (Erlang erlang) erase: #starter
+    made := StarterProbeSup make
+    self assert: ((Erlang erlang) get: #starter) equals: (Erlang erlang) self
+    self assert: made count equals: 1
+    made stop
+    (Erlang erlang) erase: #starter
+    ensured := StarterProbeSup ensure unwrap
+    self assert: ((Erlang erlang) get: #starter) equals: (Erlang erlang) self
+    self assert: ensured count equals: 1
+    ensured stop
+
+  // `startLink` is process-bound, so a start in it does not run in the caller.
+  testStartInOwnStartLinkRunsInTheClassProcess =>
+    (Erlang erlang) erase: #starter
+    sup := StarterProbeSup startLink unwrap
+    self deny: ((Erlang erlang) get: #starter) =:= (Erlang erlang) self
+    self assert: sup count equals: 1
+    sup stop
+
   // SupWithInitialize inherits strategy from Supervisor
   testSupWithInitializeStrategyDefault =>
     sup := SupWithInitialize supervise unwrap
