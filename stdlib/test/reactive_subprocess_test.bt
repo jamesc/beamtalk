@@ -209,3 +209,24 @@ TestCase subclass: ReactiveSubprocessTest
   waitForExit: delegate from: _proc =>
     500 timesRepeat: [delegate exitReceived ifFalse: [Timer sleep: 10]]
     delegate exitReceived ifFalse: [self fail: "Timed out waiting for subprocess exit notification"]
+
+  // BT-6730: cleanEnv: is the child's whole environment.
+  testCleanEnvIsTheWholeEnvironment =>
+    self.isUnix
+      ifTrue: [
+        System setEnv: "BT_PARENT_MARKER" value: "planted"
+        delegate := StubDelegate spawn
+        proc := (ReactiveSubprocess
+          open: "/usr/bin/env"
+          args: #()
+          cleanEnv: #{"BT_ONLY" => "1"}
+          dir: self envDir
+          notify: delegate
+        ) unwrap
+        self waitForExit: delegate from: proc
+        self assert: delegate stdoutLines equals: #("BT_ONLY=1")
+        System unsetEnv: "BT_PARENT_MARKER"
+        self assert: delegate stop equals: #ok
+        self assert: proc stop equals: #ok
+      ]
+

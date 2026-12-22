@@ -24,6 +24,32 @@
 ///   dir: "/path/to/project"
 /// ```
 ///
+/// ## A clean environment
+///
+/// `env:` adds variables to the ones this node was started with, so the child
+/// can read all of them, secrets included. `cleanEnv:` gives the child only the
+/// variables you pass:
+///
+/// ```beamtalk
+/// agent := (Subprocess open: "/usr/bin/env" args: #()
+///   cleanEnv: #{"GREETING" => "hello"} dir: "/") unwrap
+/// agent readLine.   // => "GREETING=hello"
+/// agent close.
+/// ```
+///
+/// Nothing is added for you, so pass what the program needs. Usually that is
+/// some of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail
+/// without `SystemRoot`, which is not passed through either:
+///
+/// ```beamtalk
+/// env := #{"PATH" => (System getEnv: "PATH"), "HOME" => (System getEnv: "HOME")}
+/// ```
+///
+/// Without a `PATH`, a bare command name is looked up in the operating system's
+/// default (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its
+/// system directories and then this node's `PATH`. An absolute path always
+/// works.
+///
 /// ## Streaming stdout
 ///
 /// ```beamtalk
@@ -70,6 +96,24 @@ typed Actor subclass: Subprocess native: beamtalk_subprocess
       dir: dir :: String -> Result(Subprocess, Exception) =>
     Result
       tryDo: [self spawnWith: #{#executable => command, #args => args, #env => env, #dir => dir}]
+
+  /// As `open:args:env:dir:`, but `env` is the child's whole environment: it
+  /// inherits no variables (see "A clean environment" above).
+  ///
+  /// Returns an error Result if the `beamtalk-exec` helper is too old to start
+  /// a clean environment; nothing is started then.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// agent := (Subprocess open: "env" args: #() cleanEnv: #{"LANG" => "C"} dir: "/") unwrap
+  /// agent readLine.   // => "LANG=C"
+  /// agent close.
+  /// ```
+  class open: command :: String
+      args: args :: List(String)
+      cleanEnv: env :: Dictionary
+      dir: dir :: String -> Result(Subprocess, Exception) =>
+    (Erlang beamtalk_subprocess) openClean: command args: args env: env dir: dir
 
   // === Writing ===
 

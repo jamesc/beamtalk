@@ -6686,7 +6686,8 @@
       "exitCode",
       "close",
       "open:args:notify:",
-      "open:args:env:dir:notify:"
+      "open:args:env:dir:notify:",
+      "open:args:cleanEnv:dir:notify:"
     ],
     "method_details": [
       {
@@ -6714,6 +6715,12 @@
         "selector": "open:args:env:dir:notify:",
         "signature": "open: command args: args env: env dir: dir notify: notify",
         "doc": "Open a subprocess with environment and working directory, delivering lines to `notify`.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```",
+        "class_side": true
+      },
+      {
+        "selector": "open:args:cleanEnv:dir:notify:",
+        "signature": "open: command args: args cleanEnv: env dir: dir notify: notify",
+        "doc": "As `open:args:env:dir:notify:`, but `env` is the child's whole\nenvironment: it inherits no variables. See `Subprocess` for the variables\na program usually still needs and how the command is found.\n\n## Examples\n```beamtalk\nproc := (ReactiveSubprocess\n  open: \"make\" args: #(\"test\")\n  cleanEnv: #{\"PATH\" => \"/usr/bin:/bin\"} dir: \"/tmp\"\n  notify: delegate) unwrap\n```",
         "class_side": true
       }
     ],
@@ -7845,7 +7852,7 @@
   {
     "name": "Subprocess",
     "superclass": "Actor",
-    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
+    "doc": "Subprocess — Actor for interactive bidirectional communication with OS processes.\n\nBacked by `beamtalk_subprocess.erl` (hand-written gen_server). State — port,\nstdout/stderr queues, exitCode, portClosed flag — lives entirely in the Erlang\ngen_server; there are no Beamtalk-level state: declarations.\n\n## Basic usage\n\n```beamtalk\nagent := (Subprocess open: \"echo\" args: #(\"hello\")) unwrap\nline := agent readLine.   // => \"hello\"\nagent exitCode.           // => 0\nagent close.\n```\n\n## Environment and working directory\n\n```beamtalk\nagent := Subprocess open: \"make\" args: #(\"test\")\n  env: #{#\"CI\" => #\"true\"}\n  dir: \"/path/to/project\"\n```\n\n## A clean environment\n\n`env:` adds variables to the ones this node was started with, so the child\ncan read all of them, secrets included. `cleanEnv:` gives the child only the\nvariables you pass:\n\n```beamtalk\nagent := (Subprocess open: \"/usr/bin/env\" args: #()\n  cleanEnv: #{\"GREETING\" => \"hello\"} dir: \"/\") unwrap\nagent readLine.   // => \"GREETING=hello\"\nagent close.\n```\n\nNothing is added for you, so pass what the program needs. Usually that is\nsome of `PATH`, `HOME`, `TMPDIR` and `LANG`. On Windows many programs fail\nwithout `SystemRoot`, which is not passed through either:\n\n```beamtalk\nenv := #{\"PATH\" => (System getEnv: \"PATH\"), \"HOME\" => (System getEnv: \"HOME\")}\n```\n\nWithout a `PATH`, a bare command name is looked up in the operating system's\ndefault (`/bin` and `/usr/bin` on Linux and macOS). Windows also searches its\nsystem directories and then this node's `PATH`. An absolute path always\nworks.\n\n## Streaming stdout\n\n```beamtalk\nagent lines do: [:line | Transcript show: line]\n```\n\n@see ReactiveSubprocess (for push-mode async delivery)\n@see OS (for simple one-shot commands via run:)",
     "methods": [
       "writeLine:",
       "readLine",
@@ -7858,7 +7865,8 @@
       "close",
       "open:args:",
       "open:args:dir:",
-      "open:args:env:dir:"
+      "open:args:env:dir:",
+      "open:args:cleanEnv:dir:"
     ],
     "method_details": [
       {
@@ -7922,6 +7930,12 @@
         "selector": "open:args:env:dir:",
         "signature": "open: command args: args env: env dir: dir",
         "doc": "Convenience factory — open a subprocess with command, args, environment, and working\ndirectory.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"make\" args: #(\"test\") env: #{#\"CI\" => #\"true\"} dir: \"/tmp\") unwrap\n```",
+        "class_side": true
+      },
+      {
+        "selector": "open:args:cleanEnv:dir:",
+        "signature": "open: command args: args cleanEnv: env dir: dir",
+        "doc": "As `open:args:env:dir:`, but `env` is the child's whole environment: it\ninherits no variables (see \"A clean environment\" above).\n\nReturns an error Result if the `beamtalk-exec` helper is too old to start\na clean environment; nothing is started then.\n\n## Examples\n```beamtalk\nagent := (Subprocess open: \"env\" args: #() cleanEnv: #{\"LANG\" => \"C\"} dir: \"/\") unwrap\nagent readLine.   // => \"LANG=C\"\nagent close.\n```",
         "class_side": true
       }
     ],

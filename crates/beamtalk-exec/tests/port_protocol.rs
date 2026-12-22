@@ -548,3 +548,88 @@ fn a_child_that_ignores_term_is_still_killed() {
         support::wait_until_gone(pid);
     }
 }
+
+// ── BT-6730: spawn_clean ────────────────────────────────────────
+
+/// A `spawn_clean` command: `spawn`, but `env` is the whole environment.
+fn spawn_clean(child_id: i32, executable: &str, env: &[(&str, &str)]) -> Term {
+    let env: std::collections::HashMap<Term, Term> = env
+        .iter()
+        .map(|(k, v)| {
+            (
+                beamtalk_etf::binary(k.as_bytes()),
+                beamtalk_etf::binary(v.as_bytes()),
+            )
+        })
+        .collect();
+    let args = if cfg!(windows) {
+        strs(&["/c", "set"])
+    } else {
+        Vec::new()
+    };
+    let Term::Map(mut map) = spawn(child_id, executable, args) else {
+        unreachable!("spawn is a map")
+    };
+    map.map.insert(atom("command"), atom("spawn_clean"));
+    map.map
+        .insert(atom("env"), Term::from(eetf::Map::from(env)));
+    Term::from(map)
+}
+
+/// The port's own environment (which a plain `spawn` inherits) is not passed
+/// on, and the command is acknowledged before anything else about the child.
+#[test]
+#[cfg(unix)]
+fn a_clean_child_sees_exactly_the_given_variables() {
+    let mut command = Command::new(exec_binary());
+    command.env("BT_PARENT_MARKER", "secret");
+    let mut port = PortProcess::launch(command, Duration::ZERO);
+    port.send(&spawn_clean(1, "/usr/bin/env", &[("BT_ONLY", "1")]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert_eq!(port.output("stdout", 1), b"BT_ONLY=1\n");
+    assert!(
+        is_event(&port.seen[0], "spawn_accepted", 1),
+        "{:?}",
+        port.seen
+    );
+
+    port.send(&spawn(2, "/usr/bin/env", Vec::new()));
+    port.wait_for_exit(2);
+    let inherited = String::from_utf8(port.output("stdout", 2)).unwrap();
+    assert!(inherited.contains("BT_PARENT_MARKER=secret"), "{inherited}");
+}
+
+/// A bare name is still found without a `PATH`, in the system default one.
+#[test]
+#[cfg(unix)]
+fn a_clean_child_without_path_is_looked_up_in_the_default_path() {
+    let mut port = PortProcess::start();
+    port.send(&spawn_clean(1, "env", &[]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert!(port.output("stdout", 1).is_empty());
+}
+
+/// A clean spawn that fails is reported like any other failed spawn.
+#[test]
+#[cfg(unix)]
+fn a_failed_clean_spawn_is_answered_with_an_error_and_exit() {
+    let mut port = PortProcess::start();
+    port.send(&spawn_clean(1, "/no/such/executable", &[]));
+    port.wait_for("error event", |e| is_event(e, "error", 1));
+    assert_eq!(port.wait_for_exit(1), int_term(-1));
+}
+
+/// `cmd` adds a few variables of its own (`PROMPT`, `COMSPEC`, ...), so only
+/// check what came from where.
+#[test]
+#[cfg(windows)]
+fn a_clean_child_inherits_nothing_on_windows() {
+    let mut command = Command::new(exec_binary());
+    command.env("BT_PARENT_MARKER", "secret");
+    let mut port = PortProcess::launch(command, Duration::ZERO);
+    port.send(&spawn_clean(1, "cmd", &[("BT_ONLY", "1")]));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    let out = String::from_utf8_lossy(&port.output("stdout", 1)).into_owned();
+    assert!(out.contains("BT_ONLY=1"), "{out}");
+    assert!(!out.contains("BT_PARENT_MARKER"), "{out}");
+}

@@ -82,6 +82,25 @@ typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
       notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
     (Erlang beamtalk_reactive_subprocess) open: command args: args env: env dir: dir notify: notify
 
+  /// As `open:args:env:dir:notify:`, but `env` is the child's whole
+  /// environment: it inherits no variables. See `Subprocess` for the variables
+  /// a program usually still needs and how the command is found.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// proc := (ReactiveSubprocess
+  ///   open: "make" args: #("test")
+  ///   cleanEnv: #{"PATH" => "/usr/bin:/bin"} dir: "/tmp"
+  ///   notify: delegate) unwrap
+  /// ```
+  class open: command :: String
+      args: args :: List(String)
+      cleanEnv: env :: Dictionary
+      dir: dir :: String
+      notify: notify :: Actor -> Result(ReactiveSubprocess, Error) =>
+    (Erlang beamtalk_reactive_subprocess)
+      openClean: command args: args env: env dir: dir notify: notify
+
   // === Instance Protocol ===
 
   /// Write a line to the subprocess's stdin (appends newline).

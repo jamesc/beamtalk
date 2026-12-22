@@ -63,6 +63,7 @@ this module only exports `start_link/1` and gen_server callbacks.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% Public API
+-export([openClean/4]).
 -export([start_link/1]).
 -ifdef(TEST).
 -export([start/1]).
@@ -88,6 +89,7 @@ this module only exports `start_link/1` and gen_server callbacks.
     executable := binary(),
     args => [binary()],
     env => #{binary() => binary()},
+    clean_env => #{binary() => binary()},
     dir => binary()
 }.
 
@@ -100,7 +102,8 @@ Start a linked subprocess gen_server.
 
 Config must contain `executable` (binary path or name on PATH).
 Optional keys: `args` (Beamtalk Array or Erlang list of binaries),
-`env` (#{binary() => binary()}), `dir` (binary()).
+`env` (#{binary() => binary()}, added to the inherited environment) or
+`cleanEnv` (the same shape, the whole environment), `dir` (binary()).
 
 Called by the native facade's `spawn/1` via `spawnWith:`.
 """.
@@ -114,6 +117,31 @@ start_link(Config) ->
 start(Config) ->
     gen_server:start(?MODULE, Config, []).
 -endif.
+
+-doc """
+Class-side constructor for `Subprocess open:args:cleanEnv:dir:` (BT-6730).
+
+Not `spawnWith:`, so that a failed start (such as an exec binary too old to
+start a clean environment) is a `Result error:`: the start is linked but
+trapped, and does not take the caller down.
+""".
+-spec openClean(term(), term(), term(), term()) -> beamtalk_result:t().
+openClean(Command, Args, Env, Dir) ->
+    Config = #{executable => Command, args => Args, cleanEnv => Env, dir => Dir},
+    case beamtalk_actor_start:safe_start_native(?MODULE, Config, none, linked) of
+        {ok, Pid} ->
+            beamtalk_result:from_tagged_tuple(
+                {ok, #beamtalk_object{
+                    class = 'Subprocess', class_mod = 'bt@stdlib@subprocess', pid = Pid
+                }}
+            );
+        {error, #beamtalk_error{} = Err} ->
+            beamtalk_result:from_tagged_tuple({error, Err});
+        {error, Reason} ->
+            Err0 = beamtalk_error:new(runtime_error, 'Subprocess', 'open:args:cleanEnv:dir:'),
+            Err = beamtalk_error:with_details(Err0, #{reason => Reason}),
+            beamtalk_result:from_tagged_tuple({error, Err})
+    end.
 
 %%% ============================================================================
 %%% gen_server callbacks
@@ -131,10 +159,22 @@ init(Config) ->
     ok = beamtalk_logging_config:set_domain(stdlib),
     try validate_config(Config) of
         #{executable := Executable, args := Args} = ValidConfig ->
-            Options = maps:with([env, dir], ValidConfig),
+            Options = maps:with([env, clean_env, dir], ValidConfig),
             Port = beamtalk_exec_port:open(),
             ChildId = 0,
             beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
+            start_state(Executable, Port, ChildId, Options)
+    catch
+        %% A bad `spawnWith:` config reaches the caller as a structured error,
+        %% not a bare tuple.
+        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
+    end.
+
+start_state(Executable, Port, ChildId, Options) ->
+    case beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, ChildId, Options) of
+        {error, Err} ->
+            {stop, Err};
+        ok ->
             ?LOG_INFO("Subprocess spawned", #{
                 executable => Executable, child_id => ChildId, domain => [beamtalk, stdlib]
             }),
@@ -152,10 +192,6 @@ init(Config) ->
                 port_closed => false
             },
             {ok, State}
-    catch
-        %% A bad `spawnWith:` config reaches the caller as a structured error,
-        %% not a bare tuple.
-        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
     end.
 
 -doc "Dispatch sync calls.".
@@ -294,20 +330,15 @@ validate_config(Config) when is_map(Config) ->
     ),
     Base = #{executable => Executable, args => Args},
     WithEnv =
-        case maps:get(env, Config, undefined) of
-            undefined ->
-                Base;
-            Env when is_map(Env) ->
-                Base#{
-                    env => beamtalk_subprocess_port:normalize_env(
-                        'Subprocess',
-                        maps:without([?BT_CLASS_TAG_KEY], Env),
-                        'spawnWith:',
-                        config_hint(env, <<"must be a Dictionary of Strings">>)
-                    )
-                };
-            _Other ->
-                config_error(config_hint(env, <<"must be a Dictionary">>))
+        case Config of
+            #{env := _, cleanEnv := _} ->
+                config_error(<<"Give config key env or cleanEnv, not both">>);
+            #{cleanEnv := CleanEnv} ->
+                Base#{clean_env => config_env(CleanEnv, cleanEnv)};
+            #{env := Env} ->
+                Base#{env => config_env(Env, env)};
+            _ ->
+                Base
         end,
     case maps:get(dir, Config, undefined) of
         undefined -> WithEnv;
@@ -315,6 +346,16 @@ validate_config(Config) when is_map(Config) ->
     end;
 validate_config(_Other) ->
     config_error(config_hint(config, <<"must be a Dictionary">>)).
+
+config_env(Env, Key) when is_map(Env) ->
+    beamtalk_subprocess_port:normalize_env(
+        'Subprocess',
+        maps:without([?BT_CLASS_TAG_KEY], Env),
+        'spawnWith:',
+        config_hint(Key, <<"must be a Dictionary of Strings">>)
+    );
+config_env(_Other, Key) ->
+    config_error(config_hint(Key, <<"must be a Dictionary">>)).
 
 %% BT-4173: paths arrive tagged from Beamtalk — unwrap to bytes.
 config_text(Value, Key, Expectation) ->
