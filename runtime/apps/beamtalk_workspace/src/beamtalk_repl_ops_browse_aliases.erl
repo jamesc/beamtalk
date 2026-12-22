@@ -312,7 +312,10 @@ alias_disk_content(<<"project">>, SourceFile) when byte_size(SourceFile) > 0 ->
             %% is needed.
             case beamtalk_workspace_meta:get_metadata() of
                 {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
-                    Path = filename:join(binary_to_list(ProjectPath), binary_to_list(SourceFile)),
+                    Path = filename:join(
+                        beamtalk_native_text:to_native(ProjectPath),
+                        beamtalk_native_text:to_native(SourceFile)
+                    ),
                     case file:read_file(Path) of
                         {ok, Bin} -> Bin;
                         {error, _} -> null
@@ -332,7 +335,7 @@ alias_disk_content(_Origin, _SourceFile) ->
 %% *unresolved* joined path).
 -spec safe_relative_path(binary()) -> boolean().
 safe_relative_path(SourceFile) ->
-    Str = binary_to_list(SourceFile),
+    Str = beamtalk_native_text:to_native(SourceFile),
     filename:pathtype(Str) =:= relative andalso
         not lists:member("..", filename:split(Str)).
 

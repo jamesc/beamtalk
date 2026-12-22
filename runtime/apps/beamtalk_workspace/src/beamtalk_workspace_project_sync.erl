@@ -101,7 +101,9 @@ sync_project(Path, Options) ->
                 beamtalk_repl_errors:make(
                     file_not_found,
                     'Workspace',
-                    iolist_to_binary(["No beamtalk.toml found in: ", AbsPath]),
+                    iolist_to_binary([
+                        "No beamtalk.toml found in: ", beamtalk_native_text:from_native(AbsPath)
+                    ]),
                     <<"Provide a directory path containing beamtalk.toml">>
                 )};
         true ->
@@ -113,7 +115,7 @@ sync_project(Path, Options) ->
             case Result of
                 {ok, _} ->
                     ok = beamtalk_workspace_meta:set_project_root_if_not_project(
-                        unicode:characters_to_binary(AbsPath)
+                        beamtalk_native_text:from_native(AbsPath)
                     );
                 _ ->
                     ok
@@ -301,7 +303,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
         beamtalk_workspace_native_build:compile_native_erl_files(NativeToCompile, AbsPath),
     %% Only record mtimes for .erl files that compiled successfully (no error entry).
     ErlErrorPaths = sets:from_list([
-        binary_to_list(maps:get(<<"path">>, E))
+        beamtalk_native_text:to_native(maps:get(<<"path">>, E))
      || E <- NativeErrors
     ]),
     SuccessfulErlMtimes = [
@@ -324,7 +326,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
         end,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
-        binary_to_list(maps:get(<<"path">>, E))
+        beamtalk_native_text:to_native(maps:get(<<"path">>, E))
      || E <- BtErrors
     ]),
     SuccessfulBtMtimes = [
@@ -434,7 +436,7 @@ refresh_package_classes(PackageName) ->
 -spec launcher_project_path() -> string() | undefined.
 launcher_project_path() ->
     case beamtalk_workspace_meta:get_metadata() of
-        {ok, #{project_path := P}} when is_binary(P) -> binary_to_list(P);
+        {ok, #{project_path := P}} when is_binary(P) -> beamtalk_native_text:to_native(P);
         _ -> undefined
     end.
 
@@ -600,7 +602,7 @@ with line numbers preserved. Other errors return a single-element list.
 structured_file_errors(Path, {compile_error, Diagnostics}) when
     is_list(Diagnostics), Diagnostics =/= []
 ->
-    PathBin = list_to_binary(Path),
+    PathBin = beamtalk_native_text:from_native(Path),
     [diagnostic_to_error_map(PathBin, D) || D <- Diagnostics];
 structured_file_errors(Path, Reason) ->
     #beamtalk_error{kind = Kind, message = Msg, hint = Hint} =
@@ -616,7 +618,7 @@ structured_file_errors(Path, Reason) ->
         end,
     Norm = beamtalk_repl_errors:normalize_diagnostic(D1),
     Base = #{
-        <<"path">> => list_to_binary(Path),
+        <<"path">> => beamtalk_native_text:from_native(Path),
         <<"kind">> => atom_to_binary(Kind, utf8),
         <<"message">> => maps:get(message, Norm)
     },
@@ -849,7 +851,7 @@ handle_deleted_files(DeletedFiles) ->
     lists:foreach(
         fun(Path) ->
             ?LOG_INFO(
-                "load-project: file deleted, unloading: ~s",
+                "load-project: file deleted, unloading: ~ts",
                 [Path],
                 #{domain => [beamtalk, runtime]}
             ),

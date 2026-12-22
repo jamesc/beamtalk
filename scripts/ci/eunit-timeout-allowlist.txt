@@ -77,4 +77,6 @@ eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_workspace_sup_tests.
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_interface_tests.erl	1 raise: BT-6299 pin of a class mid-init; classNamed: waits out the 5 s gen_server:call default in await_name/1, and the code under test has no shorter bound
 eunit-timeout	runtime/apps/beamtalk_test_support/test/beamtalk_test_model.erl	1 raise: the nightly model soak runs thousands of PropEr cases per property; the soak step has its own, shorter, timeout in nightly.yml (BT-6423)
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_model_tests.erl	1 raise: BT-6442 waits for the restart-limit window (3 s, shrunk through the application variable) to pass; the code under test has no shorter bound
+eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_file_tests.erl	1 raises: boots a peer node per file name encoding (BT-6752)
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_source_path_tests.erl	2 raises: each boots a +fnl peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_call_arguments_tests.erl	3 raises: boots a peer BEAM node and waits on distributed calls and a partition (BT-6770)

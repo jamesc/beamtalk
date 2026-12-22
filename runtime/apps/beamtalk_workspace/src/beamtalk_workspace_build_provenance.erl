@@ -60,7 +60,7 @@ project_provenance_stale(AbsPath) ->
                     false;
                 {stale, Reason} ->
                     ?LOG_INFO(
-                        "workspace provenance miss (~s) — recompiling project at ~s",
+                        "workspace provenance miss (~s) — recompiling project at ~ts",
                         [Reason, AbsPath],
                         #{domain => [beamtalk, runtime]}
                     ),

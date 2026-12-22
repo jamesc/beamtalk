@@ -137,11 +137,11 @@ project_package_name() ->
 %% less confusing than a wrong "dependency" badge.
 -spec classify_source_origin(binary()) -> project | dependency.
 classify_source_origin(SourceFile) ->
-    SourceStr = binary_to_list(SourceFile),
+    SourceStr = beamtalk_native_text:to_native(SourceFile),
     AbsPath = filename:absname(SourceStr),
     case beamtalk_workspace_meta:get_metadata() of
         {ok, #{project_path := ProjectPath}} when is_binary(ProjectPath) ->
-            ProjectRoot = filename:absname(binary_to_list(ProjectPath)),
+            ProjectRoot = filename:absname(beamtalk_native_text:to_native(ProjectPath)),
             case beamtalk_workspace_file:path_inside(ProjectRoot, AbsPath) of
                 true -> project;
                 false -> dependency

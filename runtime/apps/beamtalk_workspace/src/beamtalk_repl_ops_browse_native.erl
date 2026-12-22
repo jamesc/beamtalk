@@ -164,10 +164,7 @@ native_module_editable_target(Module) when is_atom(Module) ->
             {error, not_editable};
         Path when is_list(Path) ->
             SourceFileBin =
-                case unicode:characters_to_binary(Path) of
-                    B when is_binary(B) -> B;
-                    _ -> list_to_binary(Path)
-                end,
+                beamtalk_native_text:from_native(Path),
             case native_module_origin(Module, SourceFileBin) of
                 <<"project">> -> {ok, Path};
                 _ -> {error, not_editable}
@@ -305,10 +302,7 @@ native_module_row(Module, PkgName, Origin) ->
             undefined ->
                 null;
             Path ->
-                case unicode:characters_to_binary(Path) of
-                    B when is_binary(B) -> B;
-                    _ -> list_to_binary(Path)
-                end
+                beamtalk_native_text:from_native(Path)
         end,
     #{
         <<"module">> => atom_to_binary(Module, utf8),
@@ -332,16 +326,8 @@ backing_source(Backing) ->
         undefined ->
             {null, null};
         Path ->
-            %% `unicode:characters_to_binary/1` returns an `{error, _, _}` /
-            %% `{incomplete, _, _}` tuple (not a binary) for a malformed path, which
-            %% must not leak into the result map as `source_file`. Fall back to a
-            %% raw Latin-1 binary so the field is always a binary. Build-machine
-            %% paths are virtually always UTF-8, so the fallback is pathological-only.
             PathBin =
-                case unicode:characters_to_binary(Path) of
-                    B when is_binary(B) -> B;
-                    _ -> list_to_binary(Path)
-                end,
+                beamtalk_native_text:from_native(Path),
             case file:read_file(Path) of
                 {ok, Bin} -> {PathBin, Bin};
                 {error, _} -> {PathBin, null}

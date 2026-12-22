@@ -804,7 +804,7 @@ frame_parts(#{module := Module, function := Function} = Frame, Cwd) ->
     File =
         case frame_file(Module, maps:get(file, Frame, nil)) of
             nil -> nil;
-            Path -> unicode:characters_to_binary(format_file_path(Module, Path, Cwd))
+            Path -> beamtalk_native_text:from_native(format_file_path(Module, Path, Cwd))
         end,
     Base = #{kind => Kind, file => File, line => Line},
     case Kind of
@@ -947,11 +947,11 @@ frame_source_path(#{module := Module} = Frame) ->
             %% it, so resolving it could pick a same-named user file: leave it.
             case beamtalk_module_name:is_stdlib_module(Module) of
                 true ->
-                    unicode:characters_to_binary(Path);
+                    beamtalk_native_text:from_native(Path);
                 false ->
                     %% BT-4957: an unreadable source root is no file at all.
                     case beamtalk_source_path:resolve_strict(Module, Path) of
-                        {ok, Resolved} -> unicode:characters_to_binary(Resolved);
+                        {ok, Resolved} -> beamtalk_native_text:from_native(Resolved);
                         unresolvable -> nil
                     end
             end
@@ -961,11 +961,11 @@ frame_source_path(_) ->
 
 -spec frame_file(atom(), binary() | nil) -> string() | nil.
 frame_file(_Module, File) when is_binary(File), File =/= <<>> ->
-    unicode:characters_to_list(File);
+    beamtalk_native_text:to_native(File);
 frame_file(Module, _) when is_atom(Module), Module =/= undefined ->
     case beamtalk_reflection:source_file_from_module(Module) of
         nil -> nil;
-        Path -> unicode:characters_to_list(Path)
+        Path -> beamtalk_native_text:to_native(Path)
     end;
 frame_file(_, _) ->
     nil.
