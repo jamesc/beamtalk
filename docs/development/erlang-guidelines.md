@@ -846,6 +846,7 @@ The following functions are exposed by `beamtalk_runtime_api`:
 | `trigger_code_changes/1` | `beamtalk_hot_reload:trigger_code_changes/1` |
 | `failures_left_suspended/1` | `beamtalk_hot_reload:failures_left_suspended/1` |
 | `failures_still_busy/1` | `beamtalk_hot_reload:failures_still_busy/1` |
+| `migration_failure_text/1` | `beamtalk_migration_status:failure_text/1` |
 | `future_await/2` | `beamtalk_future:await/2` |
 | `hierarchy_foldl/2` | `beamtalk_class_metadata:foldl/2` |
 | `is_keyword_selector/1` | `beamtalk_class_builder:is_keyword_selector/1` |
