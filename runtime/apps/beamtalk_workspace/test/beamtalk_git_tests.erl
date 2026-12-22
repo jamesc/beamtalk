@@ -1302,3 +1302,35 @@ log_record(Sha, Short, Author, Ts, Subject) ->
     FS = 16#1f,
     RS = 16#1e,
     <<Sha/binary, FS, Short/binary, FS, Author/binary, FS, Ts/binary, FS, Subject/binary, RS>>.
+
+%% A helper that is gone before the spawn command is a structured error, not a
+%% `badarg` (Unix only: the stand-in is a shell script).
+run_git_in_helper_gone_before_the_command_test_() ->
+    case os:type() of
+        {unix, _} -> [fun run_git_in_helper_gone_before_the_command/0];
+        {win32, _} -> []
+    end.
+
+run_git_in_helper_gone_before_the_command() ->
+    %% Holds the command back until the port has closed.
+    meck:new(beamtalk_exec_port, [passthrough]),
+    meck:expect(beamtalk_exec_port, spawn_child, fun(Port, Id, Exe, Args, Options) ->
+        beamtalk_test_wait:until(fun() -> erlang:port_info(Port) =:= undefined end),
+        meck:passthrough([Port, Id, Exe, Args, Options])
+    end),
+    try
+        Result = beamtalk_subprocess_test_helpers:with_exec_binary(
+            beamtalk_subprocess_test_helpers:script("exit 3"),
+            fun() -> beamtalk_git:run_git_in(git_status, [<<"status">>], <<".">>) end
+        ),
+        ?assertMatch(
+            {error, #beamtalk_error{kind = runtime_error, selector = git_status}},
+            Result
+        ),
+        receive
+            {Port, _} = Stray when is_port(Port) -> error({stray_message, Stray})
+        after 0 -> ok
+        end
+    after
+        meck:unload(beamtalk_exec_port)
+    end.

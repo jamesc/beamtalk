@@ -612,6 +612,37 @@ open_start_failure_keeps_reason_test() ->
         meck:unload(beamtalk_reactive_subprocess_sup)
     end.
 
+%% Before the runtime has started the supervisor, or once it is stopping, the
+%% start is a structured error, not a bare `noproc`.
+open_without_its_supervisor_is_an_error_result_test() ->
+    meck:new(beamtalk_reactive_subprocess_sup, [passthrough]),
+    %% The real `noproc` of a supervisor that is not there.
+    meck:expect(beamtalk_reactive_subprocess_sup, start_child, fun(Config) ->
+        supervisor:start_child(bt6882_no_such_supervisor, [Config])
+    end),
+    try
+        R = beamtalk_reactive_subprocess:open(
+            <<"echo">>,
+            [],
+            #beamtalk_object{class = 'MockNotify', class_mod = 'mock', pid = self()}
+        ),
+        ?assertMatch(
+            #{
+                'isOk' := false,
+                'errReason' := #{
+                    error := #beamtalk_error{
+                        kind = runtime_error,
+                        selector = 'open:args:notify:',
+                        details = #{reason := supervisor_not_running}
+                    }
+                }
+            },
+            R
+        )
+    after
+        meck:unload(beamtalk_reactive_subprocess_sup)
+    end.
+
 %%% ============================================================================
 %%% Additional coverage — handle_call/3 DNU path
 %%% ============================================================================
@@ -929,9 +960,13 @@ opener_killed_while_waiting_leaves_nothing() ->
 opener_gone_before_it_takes_the_answer_stops_the_server_test() ->
     {Notify, Collector} = make_collector(),
     {Exe, Args} = sleep_cmd(),
-    {Opener, OpenerRef} = spawn_monitor(fun() -> ok end),
-    ?awaitMessage({'DOWN', OpenerRef, process, Opener, _}),
     Ref = make_ref(),
+    %% Ends on the server's answer, without claiming it.
+    Opener = spawn(fun() ->
+        receive
+            {Ref, ok} -> ok
+        end
+    end),
     {ok, State0, {continue, Continue}} = beamtalk_reactive_subprocess:init(#{
         executable => Exe, args => Args, notify => Notify, opener => {Opener, Ref}
     }),
@@ -980,10 +1015,10 @@ children() ->
 
 stalled_server(Before) ->
     HasPort = fun(Pid) ->
-        case process_info(Pid, links) of
-            {links, Links} -> lists:any(fun is_port/1, Links);
-            undefined -> false
-        end
+        lists:any(
+            fun(Port) -> erlang:port_info(Port, connected) =:= {connected, Pid} end,
+            erlang:ports()
+        )
     end,
     case lists:filter(HasPort, children() -- Before) of
         [Pid] -> Pid;
@@ -1013,14 +1048,15 @@ supervisor_reports_hide_the_environment(Open, Key) ->
         #{'okValue' := #beamtalk_object{pid = Child}} =
             beamtalk_reactive_subprocess:Open(Exe, Args, Env, <<"/">>, Notify),
         exit(Child, deliberate_crash),
-        %% No `notify`, so `init/1` raises with the config in its stacktrace.
-        {error, Reason} = beamtalk_reactive_subprocess_sup:start_child(#{
-            executable => Exe, args => Args, Key => Env
-        }),
+        {error, Reason} = with_crashing_start(fun() ->
+            beamtalk_reactive_subprocess_sup:start_child(#{
+                executable => Exe, args => Args, notify => Notify, Key => Env
+            })
+        end),
         {beamtalk_test_log:collect(50), Reason}
     end),
     Collector ! stop,
-    ?assertMatch({{badkey, notify}, _}, Failed),
+    ?assertMatch({deliberate_start_crash, _}, Failed),
     Labels = [L || #{msg := {report, #{label := {supervisor, L}}}} <- Events],
     ?assertEqual([], [child_terminated] -- Labels),
     Text = fun(Term) -> lists:flatten(io_lib:format("~p", [Term])) end,
@@ -1028,18 +1064,36 @@ supervisor_reports_hide_the_environment(Open, Key) ->
     ?assertEqual([], [L || {report, #{label := L}} <- Leaks]),
     ?assertEqual([], Leaks).
 
-%% BT-6798: the error of a start that fails in `init/1` does not show the
-%% environment. `open...` always passes `notify`; without it the start fails with
-%% the config in its stack frame.
+%% Runs `Fun` while a start raises inside `init/1`, with the child's options,
+%% which hold the environment, in the stack frame.
+with_crashing_start(Fun) ->
+    ok = meck:new(beamtalk_exec_port, [passthrough]),
+    try
+        ok = meck:expect(beamtalk_exec_port, start_child, fun(Port, Id, Exe, Args, Options) ->
+            Frame = {beamtalk_exec_port, start_child, [Port, Id, Exe, Args, Options], []},
+            erlang:raise(error, deliberate_start_crash, [Frame])
+        end),
+        Fun()
+    after
+        meck:unload(beamtalk_exec_port)
+    end.
+
+%% BT-6798: the error of a start that crashes in `init/1` does not show the
+%% environment.
 failed_start_error_hides_the_environment_test_() ->
     [
         {atom_to_list(Key), fun() ->
             {ok, _} = application:ensure_all_started(beamtalk_runtime),
             Config = #{
-                executable => <<"/bin/true">>, Key => #{<<"TOKEN">> => <<"zqxv-env-marker">>}
+                executable => <<"/bin/true">>,
+                args => [],
+                notify => self(),
+                Key => #{<<"TOKEN">> => <<"zqxv-env-marker">>}
             },
             Result = beamtalk_test_log:quietly(fun() ->
-                beamtalk_reactive_subprocess:start_subprocess(Config, 'open:args:notify:')
+                with_crashing_start(fun() ->
+                    beamtalk_reactive_subprocess:start_subprocess(Config, 'open:args:notify:')
+                end)
             end),
             Text = lists:flatten(io_lib:format("~p", [Result])),
             ?assertNotEqual(nomatch, string:find(Text, "Failed to start reactive subprocess")),
