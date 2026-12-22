@@ -26,6 +26,7 @@ runtime/apps/beamtalk_runtime/test_fixtures/
 ├── shape_hook_cart.bt   # Class-side migrateFromV1: hook (BT-3535, ADR 0123 Phase 1 spike)
 ├── shape_hook_raising_cart.bt # migrateFromV1: hook that always raises (BT-3535)
 ├── secret_vault_actor.bt # Actor declaring secretState/secretSelectors, for format_status/1 (BT-4567)
+├── secret_inbox_server.bt # Server listing #handleInfo: in secretSelectors, for plain messages (BT-6762)
 └── README.md           # This file
 ```
 

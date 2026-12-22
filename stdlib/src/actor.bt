@@ -526,7 +526,10 @@ Object subclass: Actor
   /// Override with a literal list of slot names. The compiler reads the list
   /// at compile time, and the actor's `format_status/1` shows each named
   /// slot's value as `"[redacted]"` in the state that `sys:get_status` and a
-  /// crash report show. Only the state is covered: list any accessor that
+  /// crash report show; `inspect` and the REPL and workspace views of the
+  /// actor do the same. This keeps a secret out of logs and views. It is not
+  /// an access control: code with Erlang access to the node can read the
+  /// actor's memory. Only the state is covered: list any accessor that
   /// takes or answers a secret slot (`token`, `token:`) in `secretSelectors`
   /// too, or its arguments and reply show in the sys log. A subclass's list
   /// adds to its superclass's. Defaults to `#()`.
@@ -548,11 +551,16 @@ Object subclass: Actor
   /// but its arguments, and the reply to it, show as `"[redacted]"`. A
   /// subclass's list adds to its superclass's. Defaults to `#()`.
   ///
+  /// A plain message (`aServer pid send: msg`) has no selector. List
+  /// `#handleInfo:` to redact every plain message the server receives: only a
+  /// message that is a bare symbol, the leading symbol of a tuple, or the class
+  /// name of a Value still shows.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// Actor secretSelectors              // => #()
   /// // In a subclass:
-  /// // class secretSelectors -> List(Symbol) => #(#create:boundTo:)
+  /// // class secretSelectors -> List(Symbol) => #(#create:boundTo:, #handleInfo:)
   /// ```
   class secretSelectors -> List(Symbol) => #()
 

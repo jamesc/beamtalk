@@ -44,13 +44,18 @@ sends still queued in its `messages` (the mailbox); and, in its
 and secret slots in any actor state still held there (defense in depth:
 every crash path uninstalls the state cell before re-raising).
 
-`sys:get_state/1`, `sys:replace_state/2`, `sys:log(Pid, get)`,
-`sys:log(Pid, print)` and `sys:trace/2` do not go through `format_status/1`
-(OTP gives them no hook), so they show raw values. Neither do the raw
-process dictionary and `Debug` terms `sys:get_status/1` returns next to the
-formatted status: with `sys:log` on, the debug term holds the raw log. Only
-the formatted part (the "State" and "Logged events" data) is redacted. These
-are debugging tools with full access to the process.
+Beamtalk's own views of a live actor (the Inspector, the REPL / MCP /
+workspace `inspect` op) redact the secret slots with redact_actor_state/1
+(BT-6762).
+
+The declarations protect logs and views; they are not an access control.
+Anyone with Erlang access to the node can read the actor's memory:
+`sys:get_state/1`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:trace/2`,
+`sys:log_to_file/2` and `erlang:process_info/2` show raw values (OTP gives
+them no hook), and so do the process dictionary and `Debug` terms that
+`sys:get_status/1` returns next to the formatted status: with `sys:log` on,
+the debug term holds the raw log. Only the formatted part (the "State" and
+"Logged events" data) is redacted.
 
 ## Message shapes
 
@@ -67,14 +72,31 @@ put on the wire:
 
 A `perform:` send naming a secret selector, at any depth of nested
 `perform:` forms, is treated as a send of that selector.
+
+## Plain messages (BT-6762)
+
+A plain message (one that reaches a `Server`'s `handleInfo:`) has no selector
+of its own. An actor marks all of them secret by listing `#handleInfo:` in
+`class secretSelectors`. Each one then shows as redact_plain/1 makes it: a
+message that is a bare atom is kept, a tuple keeps its first element if that
+is an atom (`{loaded, <<"[redacted]">>}`), a tagged Value keeps its class name
+in the same form, and anything else is `<<"[redacted]">>`.
+
+A crash report's last message has no envelope that tells a plain message from
+a call's request (`{loaded, [Secret]}` has the shape of `{Selector, Args}`),
+so with `#handleInfo:` listed anything without a known envelope is redacted
+as a plain message.
 """.
 
 -include("beamtalk.hrl").
 
--export([format_status/2, merge_secrets/3, redacted/0, secret_slots/1]).
+-export([format_status/2, merge_secrets/3, redact_actor_state/1, redacted/0, secret_slots/1]).
 -export([install_crash_report_filter/0, crash_report_filter/2]).
 
 -define(REDACTED, <<"[redacted]">>).
+
+%% BT-6762: listed in `class secretSelectors`, marks every plain message secret.
+-define(PLAIN_MESSAGE_SELECTOR, 'handleInfo:').
 
 %% BT-4666: the logger primary filter that redacts `proc_lib` crash reports.
 -define(CRASH_FILTER_ID, beamtalk_actor_secrets).
@@ -109,6 +131,23 @@ secret_slots(Module) ->
                 Other -> erlang:error({malformed_secret_metadata, Module, Other})
             end
     end.
+
+-doc """
+An actor's state map with its secret slots redacted, for Beamtalk's own views
+of a live actor (BT-6762). The class is the one the state map names; a state
+without one (a `native:` or foreign process) and a class with no secrets pass
+unchanged. Never raises: if the metadata cannot be read, every slot is
+redacted.
+""".
+-spec redact_actor_state(term()) -> term().
+redact_actor_state(#{?BT_CLASS_MOD_KEY := Module} = State) when is_atom(Module) ->
+    try
+        redact_state(State, secret_slots(Module))
+    catch
+        _:_ -> redact_state(State, beamtalk_tagged_map:user_field_keys(State))
+    end;
+redact_actor_state(State) ->
+    State.
 
 -doc """
 `'__beamtalk_secrets'/0` helper: append a class's own secret slots and
@@ -304,7 +343,24 @@ redact_msg({'$gen_cast', Cast}, Selectors) ->
 redact_msg({continue, {?BT_CONTINUE_TAG, Queue}}, Selectors) when is_list(Queue) ->
     {continue, {?BT_CONTINUE_TAG, [redact_request(Step, Selectors) || Step <- Queue]}};
 redact_msg(Msg, Selectors) ->
-    redact_request(Msg, Selectors).
+    case lists:member(?PLAIN_MESSAGE_SELECTOR, Selectors) of
+        true -> redact_plain(Msg);
+        false -> redact_request(Msg, Selectors)
+    end.
+
+%% BT-6762: a plain message to an actor that lists `#handleInfo:`. Keeps only
+%% what names the kind of message, never a part of its content.
+-spec redact_plain(term()) -> term().
+redact_plain(Msg) when is_atom(Msg) ->
+    Msg;
+redact_plain({beamtalk_string, _}) ->
+    ?REDACTED;
+redact_plain(Msg) when is_tuple(Msg), tuple_size(Msg) > 1, is_atom(element(1, Msg)) ->
+    {element(1, Msg), ?REDACTED};
+redact_plain(#{?BT_CLASS_TAG_KEY := Class}) when is_atom(Class) ->
+    {Class, ?REDACTED};
+redact_plain(_Msg) ->
+    ?REDACTED.
 
 -spec redact_request(term(), [atom()]) -> term().
 redact_request({?BT_WIRE_TAG, V, Kind, Sel, WireArgs, Ctx}, Ss) when is_atom(Sel) ->

@@ -48,7 +48,10 @@ handle_term(<<"inspect">>, Params, _Msg, _SessionPid) ->
                     %% guarded, so a failure there returns inspect_failed rather
                     %% than crashing the op handler.
                     try
-                        State = sys:get_state(Pid, 5000),
+                        %% BT-6762: never show a `class secretState` slot.
+                        State = beamtalk_runtime_api:redact_actor_state(
+                            sys:get_state(Pid, 5000)
+                        ),
                         case State of
                             M when is_map(M) ->
                                 case beamtalk_runtime_api:is_tagged(M) of

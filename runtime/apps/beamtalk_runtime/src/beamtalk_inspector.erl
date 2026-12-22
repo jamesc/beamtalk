@@ -193,7 +193,7 @@ actor_cursor_from_state(Pid, State, Parent, Path) ->
         kind => actor,
         pid => Pid,
         available => true,
-        subject => State,
+        subject => beamtalk_actor_redaction:redact_actor_state(State),
         page => 0,
         parent => Parent,
         path => Path,
@@ -337,7 +337,8 @@ remote_cursor(Pid, Parent, Path) ->
 actor_cursor(Pid, Parent, Path) ->
     {Available, Snapshot} =
         case beamtalk_process_navigation:guarded_state(Pid) of
-            {ok, State} -> {true, State};
+            %% BT-6762: a view never shows a `class secretState` slot.
+            {ok, State} -> {true, beamtalk_actor_redaction:redact_actor_state(State)};
             unavailable -> {false, nil}
         end,
     #{

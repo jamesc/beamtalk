@@ -424,3 +424,157 @@ secret_slots_fails_closed_for_unloadable_module_test() ->
 
 secret_slots_empty_without_metadata_test() ->
     ?assertEqual([], beamtalk_actor_redaction:secret_slots(lists)).
+
+%%% ----------------------------------------------------------------------
+%%% Plain messages, and Beamtalk's own views (BT-6762)
+%%% ----------------------------------------------------------------------
+
+plain_message_test_() ->
+    Str = {beamtalk_string, <<"tok">>},
+    Cases = [
+        %% kept: a bare atom, and the tag of a tuple or a Value
+        {tick, tick},
+        {{loaded, Str}, {loaded, ?R}},
+        {{'DOWN', make_ref(), process, self(), Str}, {'DOWN', ?R}},
+        {#{'$beamtalk_class' => 'Definition', body => Str}, {'Definition', ?R}},
+        %% has the shape of a request, but came without an envelope
+        {{loaded, [Str]}, {loaded, ?R}},
+        {{loaded, [Str], #{}}, {loaded, ?R}},
+        %% nothing kept
+        {{Str, x}, ?R},
+        {Str, ?R},
+        {<<"tok">>, ?R},
+        {[loaded, Str], ?R},
+        {{tok}, ?R},
+        {{}, ?R},
+        {#{key => Str}, ?R},
+        {42, ?R}
+    ],
+    [
+        ?_assertEqual(
+            {Want, [{in, Want}]},
+            with_secrets_override({[], ['handleInfo:']}, fun() ->
+                #{message := Msg, log := Log} = beamtalk_actor_redaction:format_status(
+                    ?MODULE, #{message => In, log => [{in, In}]}
+                ),
+                {Msg, Log}
+            end)
+        )
+     || {In, Want} <- Cases
+    ].
+
+plain_message_kept_unless_listed_test() ->
+    Status = #{message => {loaded, <<"x">>}, log => [{in, {loaded, <<"x">>}}]},
+    ?assertEqual(Status, beamtalk_actor_redaction:format_status(?MODULE, Status)).
+
+enveloped_requests_stay_readable_with_handle_info_listed_test() ->
+    Call = {'$gen_call', {self(), tag}, {count, [], #{}}},
+    Cast = {'$gen_cast', {cast, bump, [1], #{}}},
+    Log = [{in, Call}, {in, Cast}],
+    with_secrets_override({[], ['handleInfo:']}, fun() ->
+        ?assertEqual(
+            #{log => Log},
+            beamtalk_actor_redaction:format_status(?MODULE, #{log => Log})
+        )
+    end).
+
+redact_actor_state_test() ->
+    State = #{'__class_mod__' => ?MODULE, token => <<"tok">>, count => 1},
+    ?assertEqual(State#{token := ?R}, beamtalk_actor_redaction:redact_actor_state(State)).
+
+redact_actor_state_leaves_others_unchanged_test_() ->
+    [
+        ?_assertEqual(S, beamtalk_actor_redaction:redact_actor_state(S))
+     || S <- [#{token => 1}, #{'__class_mod__' => lists, token => 1}, {state, token}]
+    ].
+
+redact_actor_state_fails_closed_test() ->
+    State = #{'__class_mod__' => bt6762_no_such_module, token => <<"tok">>, count => 1},
+    ?assertEqual(
+        State#{token := ?R, count := ?R}, beamtalk_actor_redaction:redact_actor_state(State)
+    ).
+
+-define(PLANTED_PLAIN, "zqxv-plain-message-marker").
+
+assert_nothing_planted(Term) ->
+    Text = lists:flatten(io_lib:format("~p", [Term])),
+    [
+        ?assertEqual({Marker, nomatch}, {Marker, string:find(Text, Marker)})
+     || Marker <- [?PLANTED_PLAIN, ?UNLOCK_ARG_STR]
+    ],
+    Text.
+
+%% A SecretInboxServer with `sys:log` on that holds a planted value in its
+%% secret slot, and logged one as a secret argument and in plain messages.
+start_planted_inbox() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Pid = element(4, 'bt@secret_inbox_server':spawn()),
+    ok = sys:log(Pid, true),
+    {ok, ?UNLOCK_REPLY} = gen_server:call(Pid, {'unlock:', [?UNLOCK_ARG], #{}}),
+    Pid ! {beamtalk_string, <<?PLANTED_PLAIN>>},
+    Pid ! {{beamtalk_string, <<?PLANTED_PLAIN>>}, x},
+    Pid ! {loaded, {beamtalk_string, <<?PLANTED_PLAIN>>}},
+    {ok, 7} = gen_server:call(Pid, {count, [], #{}}),
+    Pid.
+
+running_actor_shows_no_planted_value_test() ->
+    Pid = start_planted_inbox(),
+    try
+        {status, Pid, {module, gen_server}, [_PDict, _SysState, _Parent, _Debug, Misc]} =
+            sys:get_status(Pid),
+        Text = assert_nothing_planted(Misc),
+        ?assertNotEqual(nomatch, string:find(Text, "loaded")),
+        ?assertNotEqual(nomatch, string:find(Text, "{ok,7}")),
+        Cursor = beamtalk_inspector:on(Pid),
+        _ = assert_nothing_planted(Cursor),
+        _ = assert_nothing_planted(beamtalk_inspector:refresh(Cursor)),
+        Fields = beamtalk_inspector:fieldsOf(Cursor),
+        ?assertEqual([7, ?R], [V || #{value := V} <- Fields]),
+        %% an actor inspecting itself seeds the cursor from the state in hand
+        {ok, Own} = gen_server:call(Pid, {inspect, [], #{}}),
+        _ = assert_nothing_planted(Own),
+        assert_nothing_planted(beamtalk_process_navigation:status(Pid))
+    after
+        gen_server:stop(Pid)
+    end.
+
+crashed_actor_logs_no_planted_value_test() ->
+    Capture = beamtalk_test_log:start_capture(debug),
+    Pid = start_planted_inbox(),
+    MRef = monitor(process, Pid),
+    try
+        %% The second message is still in the mailbox when the first crashes it.
+        true = erlang:suspend_process(Pid),
+        Pid ! {crash, {beamtalk_string, <<?PLANTED_PLAIN>>}},
+        Pid ! {queued, {beamtalk_string, <<?PLANTED_PLAIN>>}},
+        true = erlang:resume_process(Pid),
+        ?awaitMessage({'DOWN', MRef, process, Pid, _}),
+        #{last_message := Last, log := Log} = Terminate = await_terminate_report(Pid),
+        ?assertEqual({crash, ?R}, Last),
+        ?assert(lists:member({in, {loaded, ?R}}, Log)),
+        ProcLib = await_proc_lib_report(Pid),
+        ?assertEqual([{queued, ?R}], proplists:get_value(messages, ProcLib)),
+        assert_nothing_planted([Terminate, ProcLib, beamtalk_test_log:drain()])
+    after
+        beamtalk_test_log:stop_capture(Capture)
+    end.
+
+%% An actor that declares no secrets shows its log and its slots as they are.
+actor_without_secrets_shows_everything_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Pid = element(4, 'bt@arithmetic_actor':spawn()),
+    try
+        ok = sys:log(Pid, true),
+        Pid ! {loaded, <<?PLANTED_PLAIN>>},
+        %% White-box: the raw state is what the views must show unchanged
+        State = sys:get_state(Pid),
+        {ok, Raw} = sys:log(Pid, get),
+        ?assertMatch([{in, {loaded, <<?PLANTED_PLAIN>>}} | _], Raw),
+        {status, Pid, _, [_PDict, _SysState, _Parent, _Debug, Misc]} = sys:get_status(Pid),
+        ?assertEqual(
+            [Raw], [L || {data, Items} <- Misc, {"Logged events", L} <- Items]
+        ),
+        ?assertEqual(State, beamtalk_inspector:subjectOf(beamtalk_inspector:on(Pid)))
+    after
+        gen_server:stop(Pid)
+    end.
