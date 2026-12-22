@@ -1,0 +1,19 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: a Value that answers every message it does not define.
+
+Value subclass: Bt6727ValueProxy
+  field: label = "proxy"
+
+  known => "known"
+
+  doesNotUnderstand: _selector args: _arguments => "dnu"
+
+  /// An unknown self send reaches the override too.
+  selfUnknown => self notDefinedAnywhere
+
+  /// A super send of an unknown selector raises; the override is not consulted.
+  superUnknown =>
+    @expect dnu
+    super notDefinedAnywhere
