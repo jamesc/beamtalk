@@ -72,8 +72,7 @@ Object subclass: Value
   /// renderer (ADR 0094). Field values are rendered with their own
   /// `printString` (strings stay quoted, nested values show their structural
   /// form), in sorted field order. A class with no fields produces
-  /// `ClassName()`. Recursion is bounded by depth/width/length caps with a
-  /// cycle guard.
+  /// `ClassName()`. Recursion is bounded by depth/width/length caps.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `ValuePoint` is a placeholder class, not defined here -->

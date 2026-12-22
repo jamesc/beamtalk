@@ -32,7 +32,6 @@ Nested values expand recursively, bounded by:
 - **depth cap** (default `?DEFAULT_DEPTH_CAP`): guards pathological nesting
 - **width cap** (default `?DEFAULT_WIDTH_CAP`): max fields per level
 - **total-length cap** (default `?DEFAULT_LENGTH_CAP`): guards wide-and-shallow
-- **cycle guard**: emits `...` instead of looping
 
 When any bound is hit, the truncated position renders as `...`.
 
@@ -72,7 +71,7 @@ See also: ADR 0094 sections 3, 4, 6; Critical Risks #1, #4
 -define(ELISION, <<"...">>).
 
 %% Sentinel placed in a field list for a declared-`late` slot that has not
-%% been assigned (ADR 0124 §9/B8). Never a real field value — `render_value/5`
+%% been assigned (ADR 0124 §9/B8). Never a real field value — `render_value/4`
 %% special-cases this exact atom before it would otherwise fall through to
 %% `beamtalk_primitive:print_string/1`. Reserved-name style matches
 %% `beamtalk_tagged_map:class_key/0` and `internal_fields/0`.
@@ -108,8 +107,7 @@ structural(ClassName, Fields, Opts) ->
     Width = maps:get(width, Opts, ?DEFAULT_WIDTH_CAP),
     Length = maps:get(length, Opts, ?DEFAULT_LENGTH_CAP),
     beamtalk_value_print:with_scope(fun() ->
-        {Result, _SeenOut} = render_structural(ClassName, Fields, Depth, Width, Length, #{}),
-        Result
+        render_structural(ClassName, Fields, Depth, Width, Length)
     end).
 
 -doc """
@@ -136,112 +134,70 @@ structural_from_state(State) when is_map(State) ->
 %%% Internal rendering
 %%% ============================================================================
 
-%% All internal render functions return `{binary(), Seen}` so the cycle-guard
-%% set propagates across sibling fields (not just down the recursion).
-
 -spec render_structural(
     atom(),
     [{atom(), term()}],
     non_neg_integer(),
     non_neg_integer(),
-    non_neg_integer(),
-    map()
-) ->
-    {binary(), map()}.
-render_structural(ClassName, _Fields, 0, _Width, _Length, Seen) ->
+    non_neg_integer()
+) -> binary().
+render_structural(ClassName, _Fields, 0, _Width, _Length) ->
     %% Depth exhausted: emit elided form.
-    {beamtalk_value_print:elided(ClassName), Seen};
-render_structural(ClassName, Fields, Depth, Width, Length, Seen) ->
-    ClassBin = atom_to_binary(ClassName, utf8),
-    SortedFields = lists:sort(Fields),
+    beamtalk_value_print:elided(ClassName);
+render_structural(ClassName, Fields, Depth, Width, Length) ->
     %% Each nested level gets a fresh width budget (Width is the per-level cap).
-    {FieldIoList, Seen2} = render_fields(SortedFields, Depth - 1, Width, Width, Length, Seen, []),
-    Result = iolist_to_binary([ClassBin, <<"(">>, FieldIoList, <<")">>]),
-    {maybe_truncate(Result, Length), Seen2}.
+    Rendered = render_fields(lists:sort(Fields), Depth - 1, Width, Width, Length),
+    Result = iolist_to_binary([
+        atom_to_binary(ClassName, utf8), <<"(">>, lists:join(<<", ">>, Rendered), <<")">>
+    ]),
+    maybe_truncate(Result, Length).
 
 -spec render_fields(
     [{atom(), term()}],
     non_neg_integer(),
     non_neg_integer(),
     non_neg_integer(),
-    non_neg_integer(),
-    map(),
-    list()
-) ->
-    {iolist(), map()}.
-render_fields([], _Depth, _MaxWidth, _Remaining, _Length, Seen, Acc) ->
-    {lists:join(<<", ">>, lists:reverse(Acc)), Seen};
-render_fields(_Fields, _Depth, _MaxWidth, 0, _Length, Seen, Acc) ->
+    non_neg_integer()
+) -> [iodata()].
+render_fields([], _Depth, _MaxWidth, _Remaining, _Length) ->
+    [];
+render_fields(_Fields, _Depth, _MaxWidth, 0, _Length) ->
     %% Width exhausted: append elision marker.
-    {lists:join(<<", ">>, lists:reverse([?ELISION | Acc])), Seen};
-render_fields([{Name, Value} | Rest], Depth, MaxWidth, Remaining, Length, Seen, Acc) ->
-    NameBin = atom_to_binary(Name, utf8),
+    [?ELISION];
+render_fields([{Name, Value} | Rest], Depth, MaxWidth, Remaining, Length) ->
     %% Nested values get the full MaxWidth budget, not the parent's remaining count.
-    {ValueBin, Seen2} = render_value(Value, Depth, MaxWidth, Length, Seen),
-    FieldBin = iolist_to_binary([NameBin, <<": ">>, ValueBin]),
-    render_fields(Rest, Depth, MaxWidth, Remaining - 1, Length, Seen2, [FieldBin | Acc]).
+    Field = [atom_to_binary(Name, utf8), <<": ">>, render_value(Value, Depth, MaxWidth, Length)],
+    [Field | render_fields(Rest, Depth, MaxWidth, Remaining - 1, Length)].
 
--spec render_value(
-    term(),
-    non_neg_integer(),
-    non_neg_integer(),
-    non_neg_integer(),
-    map()
-) -> {binary(), map()}.
-render_value(Value, Depth, Width, Length, Seen) when is_map(Value) ->
+-spec render_value(term(), non_neg_integer(), non_neg_integer(), non_neg_integer()) -> binary().
+render_value(Value, Depth, Width, Length) when is_map(Value) ->
     %% Tagged map (Value instance): recurse structurally if it has user fields.
     case beamtalk_tagged_map:class_of(Value) of
         undefined ->
             %% Plain map — use printString.
-            {beamtalk_primitive:print_string(Value), Seen};
+            beamtalk_primitive:print_string(Value);
         ClassName when Depth =:= 0 ->
-            {beamtalk_value_print:elided(ClassName), Seen};
+            beamtalk_value_print:elided(ClassName);
         ClassName ->
             case beamtalk_value_print:override(ClassName) of
                 none ->
-                    render_nested(ClassName, Value, Depth, Width, Length, Seen);
+                    %% The depth cap is all the bound this needs: a Value is
+                    %% immutable, so it cannot contain itself (ADR 0042).
+                    Fields = fields_for_state(ClassName, Value),
+                    render_structural(ClassName, Fields, Depth, Width, Length);
                 _ ->
                     %% The class overrides `printString`, possibly to hide a
                     %% field, so its fields are never read here (BT-6787).
-                    {beamtalk_primitive:print_string(Value), Seen}
+                    beamtalk_primitive:print_string(Value)
             end
     end;
-render_value(?LATE_UNASSIGNED, _Depth, _Width, _Length, Seen) ->
+render_value(?LATE_UNASSIGNED, _Depth, _Width, _Length) ->
     %% Declared-`late`, unassigned field (ADR 0124 §9/B8) — never a real
     %% field value, only ever injected by `unassigned_late_fields/2`.
-    {<<"<unassigned>">>, Seen};
-render_value(#beamtalk_object{} = Value, _Depth, _Width, _Length, Seen) ->
-    %% Actor/object references: use printString (opaque — no field access).
-    {beamtalk_primitive:print_string(Value), Seen};
-render_value(Value, _Depth, _Width, _Length, Seen) ->
-    %% Primitives (integers, strings, booleans, symbols, etc.): use printString.
-    {beamtalk_primitive:print_string(Value), Seen}.
-
--doc "Expand a nested value that prints with the default structural form.".
--spec render_nested(
-    atom(),
-    map(),
-    pos_integer(),
-    non_neg_integer(),
-    non_neg_integer(),
-    map()
-) -> {binary(), map()}.
-render_nested(ClassName, Value, Depth, Width, Length, Seen) ->
-    %% Cycle guard: phash2 hashes by *value* (structural equality).
-    %% For immutable Values, structurally equal maps produce identical
-    %% output, so eliding a duplicate is correct. Hash collisions between
-    %% genuinely different maps are possible (~1 in 2^27) but benign —
-    %% the worst case is eliding a field that would have rendered differently.
-    %% True cycles cannot occur with immutable Values (ADR 0042).
-    Id = erlang:phash2(Value),
-    case maps:is_key(Id, Seen) of
-        true ->
-            {?ELISION, Seen};
-        false ->
-            NewSeen = Seen#{Id => true},
-            Fields = fields_for_state(ClassName, Value),
-            render_structural(ClassName, Fields, Depth, Width, Length, NewSeen)
-    end.
+    <<"<unassigned>">>;
+render_value(Value, _Depth, _Width, _Length) ->
+    %% Primitives, and actor/object references (opaque, no field access).
+    beamtalk_primitive:print_string(Value).
 
 -doc """
 Build the `{Name, Value}` field list for a tagged map's structural render:
@@ -249,7 +205,7 @@ its assigned user fields plus a `?LATE_UNASSIGNED`-valued entry for every
 declared `late` field the map has no key for (ADR 0124 §9/B8).
 
 Shared by `structural_from_state/1` (top-level entry point) and
-`render_nested/6`, so a `late` slot renders the same
+`render_value/4`, so a `late` slot renders the same
 way whether it is the object being printed or a field nested inside one —
 one source of truth rather than two independent field-collection sites.
 """.
@@ -283,7 +239,7 @@ unassigned_late_fields(ClassName, State) ->
 
 -spec maybe_truncate(binary(), non_neg_integer()) -> binary().
 maybe_truncate(Bin, MaxLength) when byte_size(Bin) > MaxLength ->
-    Prefix = binary:part(Bin, 0, MaxLength),
+    Prefix = beamtalk_text:utf8_prefix(Bin, MaxLength),
     <<Prefix/binary, ?ELISION/binary>>;
 maybe_truncate(Bin, _MaxLength) ->
     Bin.

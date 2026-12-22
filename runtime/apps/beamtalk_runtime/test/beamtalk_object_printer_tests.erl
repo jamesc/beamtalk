@@ -9,7 +9,7 @@
 EUnit tests for beamtalk_object_printer — the canonical structural renderer.
 
 Covers: flat value, nested value, empty-field value, depth-cap elision,
-width-cap elision, total-length-cap elision, and cycle-guard elision.
+width-cap elision, total-length-cap elision, and equal sibling values.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -153,24 +153,34 @@ length_cap_elision_test() ->
     ?assertEqual(<<"...">>, Suffix).
 
 %%% ============================================================================
-%%% Cycle-guard elision
+%%% Equal siblings
 %%% ============================================================================
 
-cycle_guard_self_referencing_map_test() ->
-    %% Simulate a "cycle" by having two tagged maps with the same phash2.
-    %% In practice, a Value referencing itself (impossible with immutable Values,
-    %% but the guard protects against it). We test by nesting the same map twice.
+equal_siblings_print_in_full_test() ->
     Shared = #{'$beamtalk_class' => 'BtTreeNode', value => 42},
-    %% Nesting the same map at two positions — phash2 is identical, so the second
-    %% occurrence triggers the cycle guard.
-    Fields = [{left, Shared}, {right, Shared}],
-    Result = beamtalk_object_printer:structural('Tree', Fields),
-    %% One of them will render fully, the other will be elided as "...".
-    %% Since fields are sorted (left, right), left renders first.
+    Pair = #{'$beamtalk_class' => 'BtTreePair', a => Shared, b => Shared},
     ?assertEqual(
-        <<"Tree(left: BtTreeNode(value: 42), right: ...)">>,
-        Result
+        <<
+            "Tree(left: BtTreeNode(value: 42), pair: BtTreePair(a: BtTreeNode(value: 42), "
+            "b: BtTreeNode(value: 42)), right: BtTreeNode(value: 42))"
+        >>,
+        beamtalk_object_printer:structural('Tree', [
+            {left, Shared}, {pair, Pair}, {right, Shared}
+        ])
     ).
+
+length_cap_never_splits_a_character_test() ->
+    %% The text is `Big(n: "éé…")`: each `é` is two bytes, so of two caps in a
+    %% row one falls inside a character.
+    Fields = [{n, {beamtalk_string, unicode:characters_to_binary(lists:duplicate(20, 16#E9))}}],
+    [
+        begin
+            Text = beamtalk_object_printer:structural('Big', Fields, #{length => Cap}),
+            ?assertEqual(Text, unicode:characters_to_binary(Text)),
+            ?assert(byte_size(Text) =< Cap + 3)
+        end
+     || Cap <- [20, 21]
+    ].
 
 %%% ============================================================================
 %%% Actor/object reference rendering

@@ -19,11 +19,15 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 
 %% Minimum time the structural fallback label gets once the budget is spent.
 -define(VALUE_LABEL_FLOOR_MS, 50).
+%% Process dictionary: the classes whose `printString` failed in the current
+%% `term_to_json_with_warnings/1`.
+-define(FAILED_PRINTS_KEY, '$beamtalk_repl_failed_prints').
 %% Largest magnitude an f64 holds exactly (2^53); see render_term/1.
 -define(MAX_SAFE_JSON_INT, 9007199254740992).
 
 -export([
     term_to_json/1,
+    term_to_json_with_warnings/1,
     value_type/1,
     element_to_json/1,
     format_error_message/1,
@@ -160,6 +164,37 @@ one result share a single render budget (`beamtalk_actor_print:with_budget/1`).
 -spec term_to_json(term()) -> term().
 term_to_json(Value) ->
     beamtalk_actor_print:with_budget(fun() -> render_term(Value) end).
+
+-doc """
+`term_to_json/1`, with a warning text for each class whose own `printString`
+failed for a value shown directly, or as an element of a list or tuple: that
+value shows as `ClassName(...)`, so the reply has to say why (BT-6809).
+""".
+-spec term_to_json_with_warnings(term()) -> {term(), [binary()]}.
+term_to_json_with_warnings(Value) ->
+    _ = erlang:put(?FAILED_PRINTS_KEY, []),
+    try
+        Json = term_to_json(Value),
+        {Json, [
+            <<"printString of ", (atom_to_binary(Class, utf8))/binary,
+                " failed: it raised, did not answer in time or did not answer a String">>
+         || Class <- lists:reverse(erlang:get(?FAILED_PRINTS_KEY))
+        ]}
+    after
+        erlang:erase(?FAILED_PRINTS_KEY)
+    end.
+
+-spec note_failed_print(atom()) -> ok.
+note_failed_print(ClassName) ->
+    case erlang:get(?FAILED_PRINTS_KEY) of
+        undefined ->
+            ok;
+        Classes ->
+            _ =
+                lists:member(ClassName, Classes) orelse
+                    erlang:put(?FAILED_PRINTS_KEY, [ClassName | Classes]),
+            ok
+    end.
 
 -spec render_term(term()) -> term().
 render_term(Value) when
@@ -425,9 +460,11 @@ allocates without bound or crashes can neither wedge the caller (the WebSocket
 handler, or a dist client's `render/2`) nor outlive it. Two bounded steps:
 
 1. the `printString` dispatch, drawing its timeout from the result budget;
-2. on timeout, a spent budget, a heap kill, an error or a non-text reply, the
-   structural `ClassName(field: v)` label. That render can itself reach user
-   code (a field holding a collection of values prints each element through
+2. on timeout, a spent budget, a heap kill, an error or a non-text reply, a
+   label. If the class overrides `printString`, possibly to hide a field, that
+   is `ClassName(...)`, which runs nothing, and the reply gets a warning
+   (`term_to_json_with_warnings/1`; BT-6809). Otherwise it is the structural
+   `ClassName(field: v)` form. That render can itself reach user code (a field holding a collection of values prints each element through
    its override), so it is bounded too, with a small floor so a spent budget
    still gets one attempt.
 
@@ -446,7 +483,7 @@ once it is spent the rest render with the structural label (as actors do).
 value_object_label_with_fallback(Value, ClassName) ->
     case beamtalk_actor_print:value_timeout_ms() of
         0 ->
-            value_object_label(Value);
+            failed_label(Value, ClassName);
         Timeout ->
             Dispatch = fun() ->
                 case
@@ -466,8 +503,18 @@ value_object_label_with_fallback(Value, ClassName) ->
                     beamtalk_actor_print:credit(erlang:monotonic_time(millisecond) - Start),
                     Text;
                 _ ->
-                    value_object_label(Value)
+                    failed_label(Value, ClassName)
             end
+    end.
+
+-spec failed_label(map(), atom()) -> binary().
+failed_label(Value, ClassName) ->
+    case beamtalk_value_print:override(ClassName) of
+        none ->
+            value_object_label(Value);
+        _ ->
+            ok = note_failed_print(ClassName),
+            beamtalk_value_print:elided(ClassName)
     end.
 
 -doc """
@@ -547,8 +594,8 @@ bounded_print_string(Term, Fallback) ->
     end.
 
 -doc """
-The label a value object falls back to: its structural `ClassName(field: v)`
-form, rendered in a bounded worker (see `value_object_label_with_fallback/2`),
+The label a value object without a `printString` of its own falls back to: its
+structural `ClassName(field: v)` form, rendered in a bounded worker (see `value_object_label_with_fallback/2`),
 or the bare class name if that fails too. Never raises, never blocks past
 the bound.
 """.
