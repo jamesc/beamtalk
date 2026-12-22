@@ -95,6 +95,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
 %% provoked portably from a test that may run as root.
 -export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
+%% The Windows clause, run on every platform (BT-6821).
+-export([link_target/2]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -889,9 +891,7 @@ UTF-8 is a `parse_error` whose `target` detail holds its bytes.
 -spec readLink(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 readLink(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'readLink:', ?PATH_HINT),
-    %% `read_link_all`, not `read_link`: the latter fails on a target that is
-    %% not valid in the file name encoding.
-    case file:read_link_all(Path) of
+    case link_target(os:type(), Path) of
         {ok, Target0} ->
             Target = beamtalk_native_text:from_native(Target0),
             case beamtalk_primitive:is_utf8(Target) of
@@ -911,10 +911,41 @@ readLink(Path0) ->
                 'readLink:',
                 path_detail(Path),
                 Reason,
-                [{einval, io_error, <<"Path is not a symbolic link">>} | entry_failures()],
+                [
+                    {einval, io_error, <<"Path is not a symbolic link">>},
+                    {enotsup, io_error, <<"The beamtalk-exec helper was not found">>}
+                    | entry_failures()
+                ],
                 undefined
             )
     end.
+
+-doc """
+The target stored in the link at `Path`, for the given `os:type/0`.
+
+On Windows `file:read_link_all/1` does not read the link: it opens what the
+link points at and answers that file's final path, so a broken link is
+`enoent` and a relative target comes back absolute (BT-6821). The
+`beamtalk-exec` helper reads it instead, and `\\` becomes `/`, as in every
+other path OTP answers there.
+""".
+-spec link_target({atom(), atom()}, binary()) -> {ok, file:filename_all()} | {error, term()}.
+link_target({win32, _}, Path) ->
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = symlink}} ->
+            case beamtalk_exec_port:read_link(Path) of
+                {ok, Target} -> {ok, binary:replace(Target, <<"\\">>, <<"/">>, [global])};
+                {error, _} = Error -> Error
+            end;
+        {ok, _} ->
+            {error, einval};
+        {error, _} = Error ->
+            Error
+    end;
+link_target(_, Path) ->
+    %% `read_link_all`, not `read_link`: the latter fails on a target that is
+    %% not valid in the file name encoding.
+    file:read_link_all(Path).
 
 -doc "Classification for operations that look at a directory entry itself.".
 -spec entry_failures() -> [{atom(), atom(), binary()}].

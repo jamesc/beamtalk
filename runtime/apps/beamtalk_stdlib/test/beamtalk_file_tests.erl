@@ -2555,3 +2555,50 @@ info_of_a_missing_path_is_file_not_found_test() ->
 info_of(Path) ->
     #{'okValue' := Info} = beamtalk_file:info(unicode:characters_to_binary(Path)),
     Info.
+
+%%% ============================================================================
+%%% readLink: on Windows (BT-6821)
+%%% ============================================================================
+
+%% `file:read_link_all/1` cannot read a link on Windows, so `link_target/2`
+%% asks the `beamtalk-exec` helper there. The clause does not depend on the
+%% system it runs on, so it is tested on every one that can create a link.
+%% Windows is left out: `file:make_symlink/2` stores an absolute target there;
+%% `stdlib/test/file_symlink_test.bt` makes its links with `mklink`.
+windows_link_target_is_the_stored_text_test() ->
+    with_link_dir(fun(Dir) ->
+        [
+            begin
+                Link = <<Dir/binary, "/link", (integer_to_binary(N))/binary>>,
+                ok = file:make_symlink(Target, Link),
+                ?assertEqual({ok, Expected}, beamtalk_file:link_target({win32, nt}, Link))
+            end
+         || {N, {Target, Expected}} <- lists:enumerate([
+                {<<"file.txt">>, <<"file.txt">>},
+                {<<"dir">>, <<"dir">>},
+                {<<"no_such_target">>, <<"no_such_target">>},
+                {<<"..\\up\\", ?NIHON>>, <<"../up/", ?NIHON>>}
+            ])
+        ]
+    end).
+
+windows_link_target_of_a_non_link_or_missing_path_test() ->
+    with_link_dir(fun(Dir) ->
+        File = <<Dir/binary, "/file.txt">>,
+        Missing = <<Dir/binary, "/missing">>,
+        ?assertEqual({error, einval}, beamtalk_file:link_target({win32, nt}, File)),
+        ?assertEqual({error, enoent}, beamtalk_file:link_target({win32, nt}, Missing))
+    end).
+
+with_link_dir(Fun) ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Dir = list_to_binary(bt_path("links")),
+            with_temp_dir(Dir, fun() ->
+                ok = file:make_dir(<<Dir/binary, "/dir">>),
+                ok = file:write_file(<<Dir/binary, "/file.txt">>, <<"data">>),
+                Fun(Dir)
+            end)
+    end.
