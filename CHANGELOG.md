@@ -106,6 +106,7 @@
   - A class whose restart limit is spent (*down*) raises the restart-limit error from every read or send that reaches it, including a send up the chain; defining it again revives it with a fresh budget (BT-6471, BT-6490).
   - Two renames in flight no longer move each other's records, and `update_class` of a class being renamed waits for the rename (BT-6486, BT-6492, BT-6501).
 - **A class object held across `renameTo:` follows the rename (BT-6479).** Reads and edits through the held object resolve to the class's current name instead of going stale; if the old name was taken by another class, that class wins; if nothing holds either name, reads answer empty and edits raise `class_not_found`. See the language reference. The known cost of a send retried after a kill is in `docs/known-limitations.md` ("A Class Killed Mid-Send").
+- **Fix: a peer that is slow to answer just after it connects no longer hides a `NodeShapeSkew`.** The connect-time check gave up after one timed-out read of the peer's shape manifest, so the skew was neither announced nor counted until the nodes reconnected or the class reloaded. The read is now tried again, up to three times, while the peer stays connected (BT-6792).
 
 ## 0.9.0 — 2026-12-17
 

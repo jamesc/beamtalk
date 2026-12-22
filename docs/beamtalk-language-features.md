@@ -8860,7 +8860,10 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. A skew is announced once per connection: again only if
+  version differs. A peer too slow to answer is asked again a few times
+  while it stays connected. Only handlers already subscribed get an event,
+  so subscribe before connecting; `aNode shapeSkew` answers the count at any
+  time. A skew is announced once per connection: again only if
   the class matches and then skews again, its versions change, or the peer
   reconnects. It **never refuses the connection** — doing so would make
   ADR 0125's rolling-upgrade procedure impossible — it only makes skew
