@@ -354,9 +354,13 @@ impl CoreErlangGenerator {
                                 docvec![
                                     line(),
                                     docvec![
-                                        "case call 'beamtalk_actor':'safe_spawn_linked'(",
-                                        leaf::atom(module_name.clone()),
-                                        ", Config) of",
+                                        "case ",
+                                        form::call(
+                                            "beamtalk_actor",
+                                            "safe_spawn_linked",
+                                            [leaf::atom(module_name.clone()), leaf::var("Config")],
+                                        ),
+                                        " of",
                                     ],
                                     nest(
                                         INDENT,

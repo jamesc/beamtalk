@@ -23,6 +23,9 @@ TestCase subclass: NativeActorSpawnFailureTest
   testCrashingInitRaisesInTrappingCaller =>
     self whileTrappingExits: [self assertFailedStartIsClean: #crash]
 
+  testIgnoringInitRaisesInTrappingCaller =>
+    self whileTrappingExits: [self assertFailedStartIsClean: #ignore]
+
   testSuccessfulStartStillLinks =>
     c := Bt4577NativeCounter spawnWith: #{#initial => 3}
     self assert: c getValue equals: 3
