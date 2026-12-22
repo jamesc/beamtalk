@@ -188,6 +188,12 @@ impl InternalAliasExpander {
                 left: Box::new(self.expand_inner(left, active, shadowed)),
                 right: Box::new(self.expand_inner(right, active, shadowed)),
             },
+            DeclaredType::SelfApplied(arguments) => DeclaredType::SelfApplied(
+                arguments
+                    .iter()
+                    .map(|a| self.expand_inner(a, active, shadowed))
+                    .collect(),
+            ),
             DeclaredType::Singleton(_)
             | DeclaredType::SelfType
             | DeclaredType::SelfClass

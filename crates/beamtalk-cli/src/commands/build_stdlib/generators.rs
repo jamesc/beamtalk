@@ -721,7 +721,7 @@ fn slot_kind_to_rust_expr(kind: beamtalk_core::ast::SlotKind) -> &'static str {
 /// `Simple`/`Singleton`/`Generic`/`Union` go through
 /// the compact constructors added for this purpose
 /// ([`DeclaredType::simple`], etc.); the remaining variants
-/// (`Difference`, `Intersection`, `SelfType`, `SelfClass`, `ClassOf`) are rare
+/// (`Difference`, `Intersection`, `SelfType`, `SelfClass`, `SelfApplied`, `ClassOf`) are rare
 /// in stdlib signatures but still emitted structurally rather than silently
 /// dropped, so a stdlib author who *does* write one of them gets a correct
 /// generated artifact rather than a degraded one.
@@ -769,6 +769,10 @@ pub(super) fn declared_type_to_rust_expr(dt: &DeclaredType) -> String {
         }
         DeclaredType::SelfType => "DeclaredType::SelfType".to_string(),
         DeclaredType::SelfClass => "DeclaredType::SelfClass".to_string(),
+        DeclaredType::SelfApplied(arguments) => {
+            let parts: Vec<String> = arguments.iter().map(declared_type_to_rust_expr).collect();
+            format!("DeclaredType::SelfApplied(vec![{}])", parts.join(", "))
+        }
         DeclaredType::ClassOf(name) => {
             format!("DeclaredType::ClassOf({})", rust_str_lit_into(name))
         }

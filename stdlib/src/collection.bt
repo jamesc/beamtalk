@@ -156,14 +156,17 @@ abstract typed Value subclass: Collection(E)
 
   /// Collect results of evaluating `block` on each element.
   ///
-  /// Returns a collection of the same type as the receiver (species pattern).
-  /// Builds the result in reverse using `addFirst:` then converts via `species withAll:`.
+  /// Returns a collection of the same type as the receiver (species pattern),
+  /// typed `Self(R)`: the receiver's class with the block's result type as
+  /// its element type, so a `List(Integer)` mapped to strings is a
+  /// `List(String)`. Builds the result in reverse using `addFirst:` then
+  /// converts via `species withAll:`.
   ///
   /// ## Examples
   /// ```beamtalk
   /// #(1, 2, 3) collect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
-  collect: block :: Block(E, R) -> Self =>
+  collect: block :: Block(E, R) -> Self(R) =>
     result := (self inject: #() into: [:acc :each | acc addFirst: (block value: each)]) reversed
     // species returns `Self class` (a metatype, ADR 0083), so `withAll:`
     // resolves class-side and returns the receiver's collection type.
@@ -188,7 +191,7 @@ abstract typed Value subclass: Collection(E)
   /// ```beamtalk
   /// #(1, 2, 3) parallelCollect: [:x | x * 2]  // => #(2, 4, 6)
   /// ```
-  parallelCollect: block :: Block(E, R) -> Self =>
+  parallelCollect: block :: Block(E, R) -> Self(R) =>
     self species withAll: (self parallelValues: block)
 
   /// Like `parallelCollect:`, but bounds concurrency to `maxConcurrency`
@@ -215,14 +218,12 @@ abstract typed Value subclass: Collection(E)
   /// #(1, 2, 3, 4, 5) parallelCollect: [:x | x * 2] maxConcurrency: 2
   ///   // => #(2, 4, 6, 8, 10)
   /// ```
-  parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Self =>
+  parallelCollect: block :: Block(E, R) maxConcurrency: maxConcurrency :: Integer -> Self(R) =>
     self species withAll: (self parallelValues: block maxConcurrency: maxConcurrency)
 
   /// The results of `block` on every element, evaluated concurrently, as a
   /// `List(R)` in element order. Shared by `parallelCollect:` here and by the
-  /// `List(R)` / `Array(R)` / `Interval` overrides, so the result typing lives in the
-  /// override's declared return type (as with `collect:`) and the spawning
-  /// logic lives once.
+  /// `Interval` and `Dictionary` overrides, so the spawning logic lives once.
   internal parallelValues: block :: Block(E, R) -> List(R) =>
     // Built the same way `collect:` builds its own result (`inject:into:`
     // seeded by a `#()` List literal, not `self collect:`) — `Self` doesn't

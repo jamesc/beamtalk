@@ -69,40 +69,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
-  /// Array `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
-  testArrayParallelCollectP1 =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: 42
-    call := [recv parallelCollect: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Array `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed Integer
-  /// 42.
-  testArrayParallelCollectMaxConcurrencyP1 =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: 42
-    x1 := self id: 10
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// Array `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed
-  /// String "bad".
-  testArrayParallelCollectMaxConcurrencyP2 =>
-    recv := self id: (Array withAll: #(1, 2))
-    x0 := self id: [:a0 | a0]
-    x1 := self id: "bad"
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
   /// Array `select:`, parameter `block` :: `Block(E, Boolean)`, passed Integer 42.
   testArraySelectP1 =>
     recv := self id: (Array withAll: #(1, 2))
@@ -2143,39 +2109,6 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     recv := self id: #(1, 2, 3)
     x0 := self id: 42
     call := [recv collect: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// List `parallelCollect:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
-  testListParallelCollectP1 =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: 42
-    call := [recv parallelCollect: x0]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// List `parallelCollect:maxConcurrency:`, parameter `block` :: `Block(E, R)`, passed Integer 42.
-  testListParallelCollectMaxConcurrencyP1 =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: 42
-    x1 := self id: 10
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
-    out := self kindOf: call
-    self assert: out equals: #type_error
-    msg := self messageOf: call
-    self assert: (msg startsWith: "Argument ") equals: true
-
-  /// List `parallelCollect:maxConcurrency:`, parameter `maxConcurrency` :: `Integer`, passed String
-  /// "bad".
-  testListParallelCollectMaxConcurrencyP2 =>
-    recv := self id: #(1, 2, 3)
-    x0 := self id: [:a0 | a0]
-    x1 := self id: "bad"
-    call := [recv parallelCollect: x0 maxConcurrency: x1]
     out := self kindOf: call
     self assert: out equals: #type_error
     msg := self messageOf: call
