@@ -1682,7 +1682,8 @@ is_module_less(Name) ->
 -doc """
 Whether a request to the class `Name`, whose module is `Module`, can run now: the module's
 code is loaded, or the class has none (BT-6804). `false` while the module's first `-on_load`
-runs, when a call into the module waits for that load.
+runs, when a call into the module waits for that load, and always for a module that does not
+exist.
 """.
 -spec is_code_loaded(class_name(), module()) -> boolean().
 is_code_loaded(Name, Module) ->
