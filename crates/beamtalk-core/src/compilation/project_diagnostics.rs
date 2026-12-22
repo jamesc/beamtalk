@@ -16,6 +16,7 @@
 
 use crate::ast::Module;
 use crate::compilation::diagnostics_policy::{FinalizeOptions, PreChecks, finalize_diagnostics};
+use crate::semantic_analysis::validators::check_testcase_assertion_comments;
 use crate::semantic_analysis::{AnalysedModule, AnalysisContext, analyse_full};
 use crate::source_analysis::Diagnostic;
 
@@ -113,18 +114,19 @@ pub fn analyse_with_context(module: &Module, ctx: &ProjectDiagnosticContext<'_>)
 pub fn finalize_with_context(
     module: &Module,
     source: &str,
-    diagnostics: Vec<Diagnostic>,
-    unresolved_ffi_checked: bool,
+    mut diagnostics: Vec<Diagnostic>,
+    analysis: &AnalysedModule,
     validate_lint_pass_expects: bool,
     ctx: &ProjectDiagnosticContext<'_>,
 ) -> Vec<Diagnostic> {
+    check_testcase_assertion_comments(module, source, &analysis.class_hierarchy, &mut diagnostics);
     finalize_diagnostics(
         module,
         diagnostics,
         FinalizeOptions {
             overrides: &ctx.diagnostics_overrides,
             validate_lint_pass_expects,
-            unresolved_ffi_checked,
+            unresolved_ffi_checked: analysis.unresolved_ffi_checked,
             source: Some(source),
             pre_checks: PreChecks {
                 file_stem: ctx.source_file_stem.as_deref(),
@@ -169,13 +171,7 @@ pub fn compute_project_diagnostics_with_analysis(
     // Take the diagnostics out so the rest of `AnalysisResult` can be handed
     // to codegen without cloning it.
     diagnostics.extend(std::mem::take(&mut analysis_result.diagnostics));
-    let diagnostics = finalize_with_context(
-        module,
-        source,
-        diagnostics,
-        analysis_result.unresolved_ffi_checked,
-        false,
-        ctx,
-    );
+    let diagnostics =
+        finalize_with_context(module, source, diagnostics, &analysis_result, false, ctx);
     (diagnostics, analysis_result)
 }

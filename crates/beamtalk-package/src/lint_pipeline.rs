@@ -381,7 +381,6 @@ pub fn analyse_file_with_types(
     // error fails `build` and a REPL load, so a lint gate that dropped it
     // would pass a file neither accepts — BT-4377).
     let mut analysis = analyse_with_context(module, &ctx);
-    let unresolved_ffi_checked = analysis.unresolved_ffi_checked;
     diags.extend(beamtalk_lint::run_lint_passes_with_hierarchy(
         module,
         &analysis.class_hierarchy,
@@ -399,7 +398,7 @@ pub fn analyse_file_with_types(
             .into_iter()
             .filter(|d| d.category.is_some() || d.severity == Severity::Error),
     );
-    let diags = finalize_with_context(module, source, diags, unresolved_ffi_checked, true, &ctx);
+    let diags = finalize_with_context(module, source, diags, &analysis, true, &ctx);
     (
         diags,
         analysis.result.class_hierarchy,
