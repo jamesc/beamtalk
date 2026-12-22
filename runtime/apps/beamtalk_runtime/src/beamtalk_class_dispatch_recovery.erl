@@ -57,15 +57,62 @@ handle_class_crash_recovery(ClassPid, Selector, Action) ->
                     beamtalk_error:raise(Error)
             end;
         not_found ->
-            %% Cannot identify the class — raise a clear error.
-            Error = beamtalk_error:new(
-                class_not_found,
-                unknown,
-                Selector,
-                <<"Class process is not running (pid not found in registry)">>
-            ),
-            beamtalk_error:raise(Error)
+            case beamtalk_class_registry:removed_class_name(ClassPid) of
+                {ok, Removed} ->
+                    send_to_name_holder(Removed, Selector, Action);
+                not_found ->
+                    %% Cannot identify the class — raise a clear error.
+                    Error = beamtalk_error:new(
+                        class_not_found,
+                        unknown,
+                        Selector,
+                        <<"Class process is not running (pid not found in registry)">>
+                    ),
+                    beamtalk_error:raise(Error)
+            end
     end.
+
+%% A send through a class object whose class was removed (BT-6776). A class
+%% object stands for its class name (BT-6468), so the send goes to the class
+%% that holds the name now; with none, `class_not_found` names the class.
+-spec send_to_name_holder(
+    atom(), beamtalk_class_dispatch:selector(), fun((pid()) -> term())
+) -> term().
+send_to_name_holder(HeldName, Selector, Action) ->
+    ClassName =
+        case beamtalk_class_registry:current_name(HeldName) of
+            {ok, Current} -> Current;
+            not_found -> HeldName
+        end,
+    case beamtalk_class_registry:ensure_class(ClassName) of
+        NewPid when is_pid(NewPid), NewPid =/= self() ->
+            try
+                Action(NewPid)
+            catch
+                exit:{noproc, _} -> raise_removed(ClassName, Selector)
+            end;
+        NewPid when is_pid(NewPid) ->
+            %% A call to our own process would exit `calling_self`.
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    dispatch_error,
+                    ClassName,
+                    Selector,
+                    <<
+                        "A class method sent through a class object held from before its "
+                        "class was redefined; use `self` instead"
+                    >>
+                )
+            );
+        undefined ->
+            raise_removed(ClassName, Selector)
+    end.
+
+-spec raise_removed(atom(), beamtalk_class_dispatch:selector()) -> no_return().
+raise_removed(ClassName, Selector) ->
+    beamtalk_error:raise(
+        beamtalk_error:new(class_not_found, ClassName, Selector, <<"The class was removed">>)
+    ).
 
 %%% ============================================================================
 %%% Internal Functions — Self-Instantiation

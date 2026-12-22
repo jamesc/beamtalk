@@ -6602,6 +6602,12 @@ answers `Class`, as for a root class); a reflection read may restart a class tha
 which answers `nil` once the class behind the object's process is removed (BT-6291),
 and the `isKindOf:` cache, which only checks that the pids it was computed from are alive.
 
+Those answers are for a read already under way when the class is removed. A message
+sent through a class object after its class has been removed (one held in a variable,
+or in a list from an earlier `allSubclasses`) raises `class_not_found` naming the
+class, or reaches the new class once the name is defined again; `liveName` answers
+`nil`.
+
 **A class object follows a rename** (BT-6479). A class object kept across `renameTo:`
 keeps working: `name` answers the new name and the edits act on the renamed class. The
 name is resolved in this order:
