@@ -135,8 +135,9 @@ abstract typed Value subclass: Number
   /// 10 min: 2       // => 2
   /// 1.5 min: 3.0    // => 1.5
   /// ```
-  /// Return type is `Number` because `other` may be any numeric type;
-  /// if `other` is the smaller value, the result carries its runtime type.
+  /// The result is one of the two operands, and the type checker types it so:
+  /// `Integer` for two Integers, `Integer | Float` for a mixed send, and
+  /// `Number` when either operand is only known to be a `Number`.
   min: other :: Number -> Number =>
     (self < other) ifTrue: [self] ifFalse: [other]
 
@@ -148,8 +149,9 @@ abstract typed Value subclass: Number
   /// 10 max: 2       // => 10
   /// 1.5 max: 3.0    // => 3.0
   /// ```
-  /// Return type is `Number` because `other` may be any numeric type;
-  /// if `other` is the larger value, the result carries its runtime type.
+  /// The result is one of the two operands, and the type checker types it so:
+  /// `Integer` for two Integers, `Integer | Float` for a mixed send, and
+  /// `Number` when either operand is only known to be a `Number`.
   max: other :: Number -> Number =>
     (self > other) ifTrue: [self] ifFalse: [other]
 

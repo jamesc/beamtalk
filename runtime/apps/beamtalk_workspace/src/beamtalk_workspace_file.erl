@@ -809,7 +809,7 @@ sweep_stale_staging_dirs(Dir) ->
         fun(Name) ->
             Candidate = filename:join(Dir, Name),
             case is_staging_dir_name(Name) andalso stale_dir(Candidate, Now) of
-                true -> file:del_dir_r(Candidate) =:= ok andalso {true, Candidate};
+                true -> beamtalk_file_tree:delete(Candidate) =:= ok andalso {true, Candidate};
                 false -> false
             end
         end,
