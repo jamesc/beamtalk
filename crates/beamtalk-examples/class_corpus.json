@@ -4002,19 +4002,19 @@
       {
         "selector": "delete:",
         "signature": "delete: path",
-        "doc": "Delete a file or empty directory (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile delete: \"target/old.txt\"\n```",
+        "doc": "Delete a file or empty directory (class method).\n\nA symbolic link is removed itself, whether it points at a file, a\ndirectory or nothing; its target is not touched. Do not write a link with\na trailing `/`: that names what it points at, and the answer is an error.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile delete: \"target/old.txt\"\n```",
         "class_side": true
       },
       {
         "selector": "deleteAll:",
         "signature": "deleteAll: path",
-        "doc": "Recursively delete a directory tree (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile deleteAll: \"target/old-workspace\"\n```",
+        "doc": "Recursively delete a directory tree (class method).\n\nSymbolic links are removed, not followed: the path itself, or a link\ninside the tree, goes, and what it points at stays. The exception is a\nlink written with a trailing `/`: it names the directory it points at, so\nthat directory's contents are deleted (and the answer is an error, with\nthe link and the emptied directory still there).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile deleteAll: \"target/old-workspace\"\n```",
         "class_side": true
       },
       {
         "selector": "rename:to:",
         "signature": "rename: from to: to",
-        "doc": "Rename or move a file or directory (class method).\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
+        "doc": "Rename or move a file or directory (class method).\n\nA symbolic link is moved itself; its target stays where it is.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile rename: \"old.txt\" to: \"new.txt\"\n```",
         "class_side": true
       },
       {
@@ -4071,7 +4071,7 @@
       {
         "selector": "read:",
         "signature": "read: count",
-        "doc": "Read up to `count` bytes from the current position.\n\nFor a `count` above zero, a shorter binary means end-of-file was reached\nand an empty binary means the handle was already at end-of-file.\n`read: 0` is a no-op that always answers an empty binary without moving\nthe position — don't drive a read loop off `isEmpty` unless the chunk\nsize is known to be positive.\n\n## Examples\n\n```beamtalk\n(handle read: 4) unwrap   // => the next 4 bytes\n```"
+        "doc": "Read up to `count` bytes from the current position.\n\nFor a `count` above zero, a shorter binary means end-of-file was reached\nand an empty binary means the handle was already at end-of-file.\n`read: 0` is a no-op that always answers an empty binary without moving\nthe position — don't drive a read loop off `isEmpty` unless the chunk\nsize is known to be positive.\n\nThe bytes are a `Binary`, which never equals a `String`: convert them with\n`asString` before comparing with text.\n\n## Examples\n\n```beamtalk\n(handle read: 4) unwrap   // => the next 4 bytes\n```"
       },
       {
         "selector": "readAll",
@@ -7471,7 +7471,7 @@
   {
     "name": "String",
     "superclass": "Binary",
-    "doc": "String — UTF-8 text operations.\n\nStrings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nBeamtalk strings map directly to Erlang binaries.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
+    "doc": "String — UTF-8 text operations.\n\nA String holds UTF-8 encoded text.\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nA String is the tagged tuple `{beamtalk_string, Bin}`, where `Bin` is its\nUTF-8 bytes. A bare Erlang binary is a `Binary`, so a String never equals a\nBinary, even with the same bytes: convert the Binary first with `asString`\nor `asStringUnchecked`. An Erlang call unwraps a String argument to its\nbytes, so `Erlang erlang term_to_binary:` answers the same for both.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
     "methods": [
       "<",
       ">",

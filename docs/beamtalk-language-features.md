@@ -7092,7 +7092,7 @@ Cart reload
 The reload reports an `instances_suspended` finding with `error` severity (the suspended pids are in its `pids`):
 
 ```text
-1 instance(s) of Cart suspended: migration failed — fix the hook and reload again, or stop them via Node current actors
+1 instance(s) of Cart suspended: Cart class >> migrateFromV1: raised Dictionary does not understand 'item' — fix the hook and reload again, or stop them via Node current actors
 ```
 
 The suspended instance's state is intact and inspectable — but not through
@@ -7123,10 +7123,22 @@ cart getTotal            // now answers on the new shape
 // => 7
 ```
 
-A synchronous caller blocked on the suspended actor simply times out with
-the usual structured timeout error until the author fixes the hook (or kills
-the instance) — the actor never silently continues on a wrong-shaped map,
-and nothing is lost in the meantime.
+A synchronous caller of the suspended actor waits out its timeout until the
+author fixes the hook (or kills the instance) — the actor never silently
+continues on a wrong-shaped map, and nothing is lost in the meantime. The
+error is a `#timeout` like any other, and its hint says why there is no answer:
+
+```text
+Cart <0.412.0> is suspended because its migration failed during a reload: Cart class >> migrateFromV1: raised Dictionary does not understand 'item'. Fix it and reload Cart, or end the actor with 'kill'
+```
+
+A registered actor is shown by its name. What the hook raised can quote field
+values, so for a class with `secretState` the hint and the finding name the hook
+only. Finding the reason adds at most 0.2 seconds to a call that has already timed
+out. If the actor is on a node that can't be asked, or that runs an older version,
+the caller gets the general timeout error. A cast (`!`) has no waiting caller, so
+it is not told: the message stays in the actor's mailbox until the actor is
+upgraded.
 
 #### Busy actors
 
@@ -7150,7 +7162,9 @@ can fail for them. If that matters, reload while the actor has no backlog.
 The migration methods of these instances run at the same time, while the other
 instances are suspended. A `migrateFromVN:` method must therefore not send a
 message to another instance that is being upgraded and wait for its answer. Two
-that wait for each other both fail, and both instances stay suspended.
+that wait for each other both fail, and both instances stay suspended. With more
+than 50 instances a one-way wait can fail too, because the instance asked may
+still be waiting for its turn. The error names this rule.
 
 See
 [ADR 0123](ADR/0123-versioned-state-migration.md) for the full design,
@@ -7380,7 +7394,7 @@ Node current actors unwrap size
 
 ### Text and bytes (`Console`)
 
-Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
@@ -9889,7 +9903,7 @@ File open: "data.csv" do: [:handle |
 | `File mkdir: path` | `Result(Nil, Error)` | Create a directory (parent must exist) |
 | `File mkdirAll: path` | `Result(Nil, Error)` | Create directory and all parents |
 | `File listDirectory: path` | `Result(List(String), Error)` | List entry names in a directory |
-| `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory |
+| `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory (a symbolic link is removed, not its target) |
 | `File deleteAll: path` | `Result(Nil, Error)` | Recursively delete a directory tree |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |

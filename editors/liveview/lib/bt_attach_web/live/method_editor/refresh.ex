@@ -162,9 +162,10 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   # via TWO signals combined:
   #
   #   * `:save_echo_pending` — a one-shot flag `compile_clean/3` arms on a
-  #     successful save. This function only READS it (never clears it —
-  #     see why below); unset ⇒ this push is definitely not our own save's
-  #     echo — clear unconditionally.
+  #     successful save whose own refresh is still to come (its values are
+  #     listed at `MethodEditor`'s `echo_to_come?/1`). This function only
+  #     READS it (never clears it — see why below); not `true` ⇒ this push is
+  #     definitely not our own save's echo — clear unconditionally.
   #   * for a `:method` tab, whether the re-read body actually changed.
   #     Even when the flag IS set, BT-2600's coalescing can fold a
   #     genuinely external change into the SAME debounced push as our own
@@ -190,7 +191,8 @@ defmodule BtAttachWeb.Live.MethodEditor.Refresh do
   # once, after every synchronous caller (this function included) has had
   # its look.
   defp resync_active_tab(socket, tabs) do
-    save_echo? = socket.assigns[:save_echo_pending]
+    # While a definition still compiles, the banner on screen is an earlier save's.
+    save_echo? = socket.assigns[:save_echo_pending] == true
 
     case Enum.find(tabs, &(&1.id == socket.assigns[:active_tab])) do
       %{dirty: false} = active ->
