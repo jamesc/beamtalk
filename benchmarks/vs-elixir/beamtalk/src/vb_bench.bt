@@ -366,6 +366,20 @@ sealed Object subclass: VbBench
       ]
     last
 
+  // 16e: as 16c, with the class in a variable, so the spawn is a dynamic send
+  // (16c's literal `VbCounter spawn` compiles to a direct call). Run it with
+  // several callers: a spawn that goes through the class process queues there.
+  class dynamicSpawnStop: n :: Integer -> Integer =>
+    last := 0
+    cls := Beamtalk classNamed: #VbCounter
+    n
+      timesRepeat: [
+        a := cls spawn
+        a stop
+        last := 1
+      ]
+    last
+
   // 16d: concurrent. 100 actors started back to back, then all DOWNs awaited;
   // one operation is the whole batch of 100.
   class asyncStartBatch: n :: Integer -> Integer =>
