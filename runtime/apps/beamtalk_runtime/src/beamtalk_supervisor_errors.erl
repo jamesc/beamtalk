@@ -45,11 +45,14 @@ message — becomes the hint of the start error, with the original error in
 `details` under `cause`. Any other reason is formatted into the hint, and is in
 `details` under `reason` (BT-6884), so a caller can tell a node at its process
 limit (`system_limit`) from a child that failed: `start_reason/1`.
+Either way `Exception>>reason` answers the original error.
 """.
 -spec start_failed_error(atom(), atom(), atom(), term()) -> #beamtalk_error{}.
 start_failed_error(Kind, ClassName, Selector, #beamtalk_error{} = Cause) ->
     Error0 = beamtalk_error:new(Kind, ClassName, Selector, cause_hint(Cause)),
-    beamtalk_error:with_details(Error0, #{cause => Cause});
+    beamtalk_error:with_start_cause(
+        beamtalk_error:with_details(Error0, #{cause => Cause}), Cause
+    );
 start_failed_error(Kind, ClassName, Selector, {initialize_failed, #beamtalk_error{} = Cause}) ->
     %% BT-4033: an actor child whose `initialize` failed (start_actor_child/3).
     start_failed_error(Kind, ClassName, Selector, Cause);
@@ -67,14 +70,12 @@ start_failed_error(Kind, ClassName, Selector, Reason) ->
 %% `failed_to_start_child` wrappers (Root -> MidSup -> Pool), if there is one.
 -spec nested_start_cause(term()) -> {ok, #beamtalk_error{}} | none.
 
-nested_start_cause(#beamtalk_error{} = Cause) ->
-    {ok, Cause};
-nested_start_cause({initialize_failed, #beamtalk_error{} = Cause}) ->
-    {ok, Cause};
-nested_start_cause({shutdown, {failed_to_start_child, _Id, Inner}}) ->
-    nested_start_cause(Inner);
-nested_start_cause(_) ->
-    none.
+nested_start_cause(Reason) ->
+    case innermost_reason(Reason) of
+        #beamtalk_error{} = Cause -> {ok, Cause};
+        {initialize_failed, #beamtalk_error{} = Cause} -> {ok, Cause};
+        _ -> none
+    end.
 
 -spec format_start_failed_error(atom(), atom(), atom(), term()) -> #beamtalk_error{}.
 
@@ -87,7 +88,9 @@ format_start_failed_error(Kind, ClassName, Selector, Reason) ->
     Error = beamtalk_error:new_fmt(
         Kind, ClassName, Selector, "supervisor ~ts failed: ~tp", [Verb, Reason]
     ),
-    beamtalk_error:with_details(Error, reason_details(Reason)).
+    beamtalk_error:with_start_cause(
+        beamtalk_error:with_details(Error, reason_details(Reason)), innermost_reason(Reason)
+    ).
 
 -doc "The `details` of an error for a process that did not start because of `Reason`.".
 -spec reason_details(term()) -> #{reason := term()}.
@@ -100,16 +103,23 @@ without the stack OTP pairs with a caught error: `{system_limit, Stack}` is
 `system_limit`.
 """.
 -spec start_reason(term()) -> term().
-start_reason({shutdown, {failed_to_start_child, _Id, Inner}}) ->
-    start_reason(Inner);
-start_reason({'EXIT', Reason}) ->
-    start_reason(Reason);
-start_reason({Reason, [Frame | _]}) when
-    tuple_size(Frame) =:= 4, is_atom(element(1, Frame)), is_atom(element(2, Frame))
-->
-    Reason;
 start_reason(Reason) ->
-    Reason.
+    case innermost_reason(Reason) of
+        {'EXIT', Caught} ->
+            start_reason(Caught);
+        {Error, [Frame | _]} when
+            tuple_size(Frame) =:= 4, is_atom(element(1, Frame)), is_atom(element(2, Frame))
+        ->
+            Error;
+        Innermost ->
+            Innermost
+    end.
+
+%% The reason at the bottom of any depth of nested `failed_to_start_child` wrappers.
+-spec innermost_reason(term()) -> term().
+
+innermost_reason({shutdown, {failed_to_start_child, _Id, Inner}}) -> innermost_reason(Inner);
+innermost_reason(Reason) -> Reason.
 
 %% The text to show for a start failure's cause: its hint, else its message,
 %% else its kind.

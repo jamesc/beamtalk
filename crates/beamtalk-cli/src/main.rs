@@ -70,7 +70,8 @@ enum Command {
         #[command(flatten)]
         optimize: commands::OptimizeFlag,
 
-        /// Package the project as a single-file executable escript (ADR 0099)
+        /// Package the project and its dependencies as a single-file executable
+        /// escript (ADR 0099)
         #[arg(long)]
         escript: bool,
 

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): an `initialize` that fails in a call
+// out to Erlang, which makes an exception of the `badarg`.
+
+Bt6835FailingStart subclass: Bt6835BadargStart
+
+  initialize => (Erlang erlang) abs: #notANumber

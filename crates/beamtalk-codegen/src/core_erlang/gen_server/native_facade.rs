@@ -292,13 +292,13 @@ impl CoreErlangGenerator {
         let module_name = self.module_name.clone();
 
         // Helper: build an instantiation_error with reason in details
-        let spawn_error_with_reason = |class: &str, reason_var: &str| -> Document<'static> {
+        let spawn_error_with_reason = |class: &str| -> Document<'static> {
             docvec![
                 BeamtalkErrorChain::new("instantiation_error", leaf::atom(class.to_string()))
                     .selector(leaf::atom("spawnWith:"))
                     .details(form::map_literal([(
                         leaf::atom("reason"),
-                        leaf::var(reason_var.to_string()),
+                        leaf::var("Reason"),
                     )]))
                     .build(
                         vec![
@@ -308,7 +308,7 @@ impl CoreErlangGenerator {
                         ],
                         line(),
                     ),
-                "call 'beamtalk_error':'raise'(SpawnErr2)",
+                super::spawn::raise_start_failure_doc(),
             ]
         };
 
@@ -386,7 +386,7 @@ impl CoreErlangGenerator {
                                                 INDENT,
                                                 docvec![
                                                     line(),
-                                                    spawn_error_with_reason(&class_name, "Reason"),
+                                                    spawn_error_with_reason(&class_name),
                                                 ]
                                             ),
                                         ]

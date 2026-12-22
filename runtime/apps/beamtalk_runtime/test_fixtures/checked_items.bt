@@ -1,0 +1,17 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: a collection whose `asList` creates an ETS table in the process
+// that runs it (see checked_constructor.bt).
+
+Collection subclass: CheckedItems
+
+  class withAll: _items => CheckedItems new
+
+  size -> Integer => 0
+
+  do: _block :: Block -> Nil => nil
+
+  asList -> List =>
+    (Erlang ets) new: #checked_items options: #(#set)
+    #()
