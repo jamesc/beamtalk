@@ -510,6 +510,8 @@ assert_command_recognized(<<"resolve_completion_type">>) ->
     ?assertEqual({ok, 'Integer'}, beamtalk_compiler:resolve_completion_type(<<"42">>));
 assert_command_recognized(<<"find_all_sends_in_source">>) ->
     ?assertMatch({ok, _}, beamtalk_compiler:find_all_sends_in_source(<<"x printNl">>));
+assert_command_recognized(<<"find_names_in_source">>) ->
+    ?assertMatch({ok, _}, beamtalk_compiler:find_names_in_source(<<"m => x printNl">>, 5000));
 assert_command_recognized(<<"find_field_readers_in_source">>) ->
     ?assertMatch(
         {ok, _}, beamtalk_compiler:find_field_readers_in_source(<<"^ self.value">>, value)

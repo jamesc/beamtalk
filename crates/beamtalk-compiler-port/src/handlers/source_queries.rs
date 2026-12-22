@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Single-compiled-method source queries: `find_all_sends_in_source`,
+//! `find_names_in_source`,
 //! `find_announce_sites_in_source`, `find_field_readers_in_source`,
 //! `find_field_writers_in_source`, and `find_ffi_sites_in_source`.
 
+use beamtalk_core::method_source_walker::NameKind;
 use beamtalk_etf::{
     atom, binary_from_str as binary, int_term, map_get, term_to_string, term_to_usize,
 };
@@ -67,6 +69,46 @@ pub(crate) fn handle_find_all_sends_in_source(request: &Map) -> Term {
     Term::from(Map::from([
         (atom("status"), atom("ok")),
         (atom("sends"), Term::from(List::from(send_terms))),
+    ]))
+}
+
+/// Handle a `find_names_in_source` request.
+///
+/// Backs the links in the LiveView IDE's code view (ADR 0169 Decision 7): every
+/// place in the source of a single method that names a class or a sent selector.
+///
+/// Request fields:
+/// - `source` (binary): the method source text as returned by `CompiledMethod source`
+///
+/// Response: `#{status => ok, names => [#{from => <int>, to => <int>,
+/// kind => class | selector, name => <binary>}, ...]}`, in source order and
+/// without overlap. `from` and `to` are 0-based byte offsets (`to` exclusive);
+/// each part of a keyword send carries the whole selector.
+pub(crate) fn handle_find_names_in_source(request: &Map) -> Term {
+    let Some(source) = map_get(request, "source").and_then(term_to_string) else {
+        return error_response(&["Missing or invalid 'source' field".to_string()]);
+    };
+
+    let offset = |offset: u32| int_term(i32::try_from(offset).unwrap_or(i32::MAX));
+    let names: Vec<Term> = beamtalk_core::method_source_walker::find_names_in_source(&source)
+        .iter()
+        .map(|hit| {
+            let kind = match hit.kind {
+                NameKind::Class => atom("class"),
+                NameKind::Selector => atom("selector"),
+            };
+            Term::from(Map::from([
+                (atom("from"), offset(hit.span.start())),
+                (atom("to"), offset(hit.span.end())),
+                (atom("kind"), kind),
+                (atom("name"), binary(&hit.name)),
+            ]))
+        })
+        .collect();
+
+    Term::from(Map::from([
+        (atom("status"), atom("ok")),
+        (atom("names"), Term::from(List::from(names))),
     ]))
 }
 

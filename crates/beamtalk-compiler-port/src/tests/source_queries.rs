@@ -1,8 +1,9 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-//! Unit tests for the five source-navigation query handlers
-//! (`find_all_sends_in_source`, `find_announce_sites_in_source`,
+//! Unit tests for the six source-navigation query handlers
+//! (`find_all_sends_in_source`, `find_names_in_source`,
+//! `find_announce_sites_in_source`,
 //! `find_field_readers_in_source`, `find_field_writers_in_source`,
 //! `find_ffi_sites_in_source`).
 //!
@@ -122,6 +123,40 @@ fn find_all_sends_self_recv_is_self_atom() {
 fn find_all_sends_missing_source_is_error() {
     let request = Map::from([]);
     assert_error(&handle_find_all_sends_in_source(&request));
+}
+
+// ─── handle_find_names_in_source ────────────────────────────────────────────
+
+#[test]
+fn find_names_gives_byte_ranges_kinds_and_whole_selectors() {
+    let request = Map::from([(atom("source"), binary("m => \"é\" at: 1 put: Set"))]);
+    let response = handle_find_names_in_source(&request);
+    let m = assert_ok(&response);
+    let int = |value: i32| Term::from(FixInteger::from(value));
+    let name = |from: i32, to: i32, kind: &str, name: &str| {
+        Term::from(Map::from([
+            (atom("from"), int(from)),
+            (atom("to"), int(to)),
+            (atom("kind"), atom(kind)),
+            (atom("name"), binary(name)),
+        ]))
+    };
+    let Some(Term::List(names)) = map_get(m, "names") else {
+        panic!("Expected 'names' list in: {response:?}");
+    };
+    assert_eq!(
+        names.elements,
+        [
+            name(10, 13, "selector", "at:put:"),
+            name(16, 20, "selector", "at:put:"),
+            name(21, 24, "class", "Set"),
+        ]
+    );
+}
+
+#[test]
+fn find_names_missing_source_is_error() {
+    assert_error(&handle_find_names_in_source(&Map::from([])));
 }
 
 // ─── handle_find_announce_sites_in_source ────────────────────────────────────

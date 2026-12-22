@@ -37,6 +37,7 @@ All functions delegate to `beamtalk_compiler_server' (port backend).
     class_meta_from_core_erlang/1,
     resolve_completion_type/1,
     find_all_sends_in_source/1,
+    find_names_in_source/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -290,6 +291,19 @@ Backs `SelectorAudit unimplementedSelectors' — the classic typo-finder
     {ok, [map()]} | {error, [map()]}.
 find_all_sends_in_source(Source) ->
     beamtalk_compiler_server:find_all_sends_in_source(Source).
+
+-doc """
+Find every place in a method's source that names a class or a sent selector,
+waiting at most `TimeoutMs` for the compiler.
+
+Returns `{ok, [Name]}' in source order, each a map `#{from, to, kind, name}'
+(byte offsets, `class | selector', the name), or `{error, Diagnostics}'. Backs
+the links in the LiveView IDE's code view (ADR 0169 Decision 7).
+""".
+-spec find_names_in_source(binary(), pos_integer()) ->
+    {ok, [map()]} | {error, [map()]}.
+find_names_in_source(Source, TimeoutMs) ->
+    beamtalk_compiler_server:find_names_in_source(Source, TimeoutMs).
 
 -doc """
 Find every `announce:' emission in a single method's source.

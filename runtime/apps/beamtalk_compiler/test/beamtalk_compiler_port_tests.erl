@@ -452,6 +452,26 @@ find_all_sends_in_source_invalid_source_test() ->
     ?assert(binary:match(maps:get(message, Diag), <<"source must be a binary">>) =/= nomatch).
 
 %%% ---------------------------------------------------------------
+%%% find_names_in_source/2 — live port
+%%% ---------------------------------------------------------------
+
+find_names_in_source_test() ->
+    with_port(fun(Port) ->
+        ?assertEqual(
+            {ok, [
+                #{from => 5, to => 8, kind => class, name => <<"Set">>},
+                #{from => 9, to => 12, kind => selector, name => <<"new">>}
+            ]},
+            beamtalk_compiler_port:find_names_in_source(Port, <<"m => Set new">>)
+        )
+    end).
+
+find_names_in_source_invalid_source_test() ->
+    {error, [Diag]} =
+        beamtalk_compiler_port:find_names_in_source(fake_port, not_a_binary),
+    ?assert(binary:match(maps:get(message, Diag), <<"source must be a binary">>) =/= nomatch).
+
+%%% ---------------------------------------------------------------
 %%% find_field_readers/writers_in_source/3 — live port
 %%% ---------------------------------------------------------------
 
@@ -1018,6 +1038,14 @@ find_all_sends_in_source_port_exit_test() ->
         )
     end).
 
+find_names_in_source_port_exit_test() ->
+    with_exit_port(fun(Port) ->
+        ?assertMatch(
+            {error, [#{message := <<"Compiler port exited unexpectedly">>}]},
+            beamtalk_compiler_port:find_names_in_source(Port, span_fixture())
+        )
+    end).
+
 find_announce_sites_in_source_port_exit_test() ->
     with_exit_port(fun(Port) ->
         ?assertMatch(
@@ -1137,6 +1165,14 @@ find_all_sends_in_source_port_garbage_test() ->
         ?assertMatch(
             {error, [#{message := <<"Compiler port response is malformed">>}]},
             beamtalk_compiler_port:find_all_sends_in_source(Port, span_fixture())
+        )
+    end).
+
+find_names_in_source_port_garbage_test() ->
+    with_garbage_port(fun(Port) ->
+        ?assertMatch(
+            {error, [#{message := <<"Compiler port response is malformed">>}]},
+            beamtalk_compiler_port:find_names_in_source(Port, span_fixture())
         )
     end).
 

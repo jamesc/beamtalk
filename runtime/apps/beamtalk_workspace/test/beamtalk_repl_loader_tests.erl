@@ -1087,6 +1087,31 @@ t_disk_differs_reflects_live_disk(_Proj) ->
     Value1 = browse_method_value('DiskDiff'),
     ?assertEqual(true, maps:get(<<"disk_differs">>, Value1)).
 
+%% `browse-method-source`'s `links`: the classes that exist and the sent
+%% selectors, at the compiler's byte ranges. A type parameter is no class.
+t_links_name_what_a_reader_can_follow() ->
+    Path = write_bt_under(
+        live_project_dir(),
+        "src",
+        "LinksProbe.bt",
+        <<"Value subclass: LinksProbe(E)\n\n  value -> E => LinksProbe new\n">>
+    ),
+    State0 = beamtalk_repl_state:new(),
+    {ok, _, _State1} = beamtalk_repl_loader:handle_load(
+        Path, State0, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    #{<<"source">> := Source, <<"links">> := Links} = browse_method_value('LinksProbe'),
+    ?assertEqual(
+        [
+            {<<"LinksProbe">>, <<"class">>, <<"LinksProbe">>},
+            {<<"new">>, <<"selector">>, <<"new">>}
+        ],
+        [
+            {binary:part(Source, From, To - From), Kind, Name}
+         || #{<<"from">> := From, <<"to">> := To, <<"kind">> := Kind, <<"name">> := Name} <- Links
+        ]
+    ).
+
 %% browse-method-source for the instance `value' selector, term form (the same
 %% path the System Browser drives). `Msg' is unused by this op.
 browse_method_value(Class) ->
@@ -2132,6 +2157,9 @@ loader_integration_test_() ->
             end},
             {"install_method preserves leading comments, idempotently (bug 1)", fun() ->
                 t_install_method_preserves_comments(Proj)
+            end},
+            {"links name the classes and selectors in the source", fun() ->
+                t_links_name_what_a_reader_can_follow()
             end},
             {"disk_differs re-reads the on-disk file live (BT-2567)", fun() ->
                 t_disk_differs_reflects_live_disk(Proj)

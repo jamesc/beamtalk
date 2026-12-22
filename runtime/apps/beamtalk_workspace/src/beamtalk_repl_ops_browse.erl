@@ -61,6 +61,8 @@ Image/disk divergence is surfaced, never merged (Principle #5):
 * `disk_differs` (ops 3/4) — the finer *both-but-changed* signal: `true` when the
   live (patched) source differs from the static/disk source (an unflushed `>>`
   patch, ADR 0082). `null` when there is no static source to compare.
+* `links` (op 3) — the names in the source a reader can follow, as byte ranges
+  from the compiler (ADR 0169 Decision 7); `[]` when it does not answer.
 * `source_status` (op 2/3) — the xref tag verbatim: `indexed` | `synthetic` |
   `unindexed_runtime_fun`. How the browser knows a selector has no openable
   source.
@@ -70,6 +72,10 @@ See `docs/ADR/0096-system-browser-data-source.md`.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
+
+%% How long a method's page waits for its links: the compiler answers in
+%% milliseconds unless it is busy with a compile, and then the code matters more.
+-define(LINKS_TIMEOUT_MS, 1000).
 
 -export([handle/4, handle_term/4, describe_ops/0]).
 
@@ -477,6 +483,7 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 <<"side">> => side_to_binary(ClassSide),
                 <<"selector">> => atom_to_binary(Selector, utf8),
                 <<"source">> => Source,
+                <<"links">> => source_links(Source),
                 %% True when this is a `self delegate` method (ADR 0056)
                 %% on a native-backed class — the real implementation lives in a
                 %% `handle_call` clause of the backing module, reachable via
@@ -506,6 +513,39 @@ browse_method_source(ClassName, ClassSide, Selector) ->
                 <<"package">> => beamtalk_repl_ops_browse_origin:package_of(ModName, SourceOrigin),
                 <<"disk_differs">> => disk_differs(SourceFile, ClassName, Source)
             }}
+    end.
+
+%% The parts of `Source` a reader can follow (ADR 0169 Decision 7): the names of
+%% classes that exist here and the selectors it sends, as 0-based byte ranges
+%% (`to` exclusive), in source order. The positions come from the compiler; a
+%% type name that is no class (an alias, a type parameter) is not a link.
+%% `[]` when there is no source, or no compiler that answers in time.
+-spec source_links(binary() | null) -> [map()].
+source_links(Source) when is_binary(Source) ->
+    case beamtalk_compiler:find_names_in_source(Source, ?LINKS_TIMEOUT_MS) of
+        {ok, Names} ->
+            [
+                #{
+                    <<"from">> => From,
+                    <<"to">> => To,
+                    <<"kind">> => atom_to_binary(Kind, utf8),
+                    <<"name">> => Name
+                }
+             || #{from := From, to := To, kind := Kind, name := Name} <- Names,
+                Kind =:= selector orelse is_class_name(Name)
+            ];
+        {error, _} ->
+            []
+    end;
+source_links(null) ->
+    [].
+
+-spec is_class_name(binary()) -> boolean().
+is_class_name(Name) ->
+    try
+        beamtalk_runtime_api:whereis_class(binary_to_existing_atom(Name, utf8)) =/= undefined
+    catch
+        error:badarg -> false
     end.
 
 %% The method's editable source, `///` doc-comment, and signature — all read

@@ -43,5 +43,5 @@ pub(crate) use project_aliases::handle_project_alias_declarations;
 pub(crate) use source_queries::{
     handle_find_all_sends_in_source, handle_find_announce_sites_in_source,
     handle_find_ffi_sites_in_source, handle_find_field_readers_in_source,
-    handle_find_field_writers_in_source,
+    handle_find_field_writers_in_source, handle_find_names_in_source,
 };

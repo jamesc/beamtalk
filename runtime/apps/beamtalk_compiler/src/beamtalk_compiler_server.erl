@@ -52,6 +52,7 @@ to avoid temp files on disk.
     resolve_completion_type/1,
     resolve_completion_type/2,
     find_all_sends_in_source/1,
+    find_names_in_source/2,
     find_field_readers_in_source/2,
     find_field_writers_in_source/2,
     find_ffi_sites_in_source/4,
@@ -95,6 +96,7 @@ to avoid temp files on disk.
 %% forward to, as `{Function, Arity}` (arity counts the leading port argument).
 -define(PORT_FORWARDS, [
     {find_all_sends_in_source, 2},
+    {find_names_in_source, 2},
     {find_field_readers_in_source, 3},
     {find_field_writers_in_source, 3},
     {find_ffi_sites_in_source, 5},
@@ -499,6 +501,18 @@ find_all_sends_in_source(Source) ->
     safe_call(
         {port_call, find_all_sends_in_source, [Source]}, ?CALL_TIMEOUT_MS, ?DIAG_DOWN, ?DIAG_TIMEOUT
     ).
+
+-doc """
+Find every place in a method's source that names a class or a sent selector
+(`beamtalk_compiler_port:find_names_in_source/2`).
+
+`TimeoutMs` is the caller's: a page that shows code must not wait behind a long
+compile for its links.
+""".
+-spec find_names_in_source(binary(), pos_integer()) ->
+    {ok, [map()]} | {error, [map()]}.
+find_names_in_source(Source, TimeoutMs) ->
+    safe_call({port_call, find_names_in_source, [Source]}, TimeoutMs, ?DIAG_DOWN, ?DIAG_TIMEOUT).
 
 -doc """
 Find every `announce:' emission in a single method's source.

@@ -1066,7 +1066,7 @@
     "actor-stats": "Perf op: a `{value, Map}` of tracing counters, a flat scalar map with no nested row shape.",
     "browse-categories": "`{value, CategoryView}`: nests the same selector rows `browse-protocols` pins.",
     "browse-class-definition": "`{value, Map}` of scalars and one text field; no nested rows.",
-    "browse-method-source": "`{value, Map}` of scalars and one text field; no nested rows.",
+    "browse-method-source": "`{value, Map}` of scalars, one text field and `links`, a flat list of `{from, to, kind, name}` ranges into it.",
     "browse-native-modules": "`{value, [NativeModuleRow]}`, the same row convention as `browse-type-aliases`.",
     "browse-native-source": "`{value, Map}` of scalars and one text field; no nested rows.",
     "cancel-tests": "`{value, #{stopped}}`: one integer; no nested shape.",

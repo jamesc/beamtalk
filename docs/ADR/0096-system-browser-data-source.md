@@ -229,6 +229,9 @@ Fetches one method's source, image-accurate. This is the spike's `S[...]` lookup
   live (patched) source differs from the static/disk source — a live `>>` patch
   not yet flushed (ADR 0082). The browser shows a "live patch (unflushed)" badge.
   `null` when no static source exists to compare (file-less class).
+- **`links`** (added by ADR 0169 Decision 7): the class names and sent selectors
+  in `source`, as `#{from, to, kind, name}` byte ranges from the compiler. `[]`
+  when there is no source or no compiler that answers in time.
 - **Sourceless methods** (`source_status = unindexed_runtime_fun`): `source` is
   `null` and `source_status` says why; the browser shows "no source (runtime
   method)" rather than an empty pane.
