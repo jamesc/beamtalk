@@ -31,6 +31,7 @@ BEAMTALK_API = re.compile(
 # rest. All of them run on Linux on every pull request and in the nightly everywhere.
 NOT_RUN = {
     "stdlib/test/binary_string_equality_test.bt": "String against Binary; a file only supplies the bytes",
+    "stdlib/test/native_actor_spawn_failure_test.bt": "a failing init in the caller; no subprocess behaviour",
     "stdlib/test/json_test_suite_test.bt": "JSON conformance; files only supply the input",
     "stdlib/test/printable_protocol_test.bt": "protocol conformance of the class, no port is opened",
     "stdlib/test/string_print_string_escape_test.bt": "string escapes; a file only supplies the corpus",

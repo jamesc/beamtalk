@@ -870,7 +870,8 @@ jobs:
   # here, not a call of platform-checks.yml, because `ci-ok` can only wait for
   # jobs of this workflow and that file's checks are opt-in. It builds for itself
   # (the `build` job's artifacts are Linux ones) on the images nightly.yml uses,
-  # and restores platform-check's Rust cache without saving one.
+  # and restores platform-check's Rust cache without saving one. If the wait for
+  # a macOS runner gets much worse, take macOS out of `ci-ok` (informational).
   test-os-dependent:
     name: test-os-dependent (${{ matrix.os }})
     needs: changes

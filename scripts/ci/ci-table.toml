@@ -358,7 +358,8 @@ patterns = [
 # console, paths, the exec helper) and its tests. It says when `just test-os-dependent` runs
 # and, through the test files and fixtures it matches, what that runs (scripts/ci/os_tests.py,
 # listed below so that a change to the job runs it). ci.yml is not listed: most changes to
-# it are to other jobs.
+# it are to other jobs. Nor are the stdlib's `.bt` classes for these: their methods hand
+# over to the Erlang listed here, so a change of behaviour on an operating system is there.
 [gate.os_dependent]
 scope = "ci"
 patterns = [
@@ -388,23 +389,12 @@ patterns = [
   "runtime/apps/*/test/beamtalk_*git*",
   "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_file*",
   "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_staging*",
-  "stdlib/src/console.bt",
-  "stdlib/src/file.bt",
-  "stdlib/src/file_handle.bt",
-  "stdlib/src/file_info.bt",
-  "stdlib/src/os.bt",
-  "stdlib/src/port.bt",
-  "stdlib/src/reactive_subprocess.bt",
-  "stdlib/src/subprocess.bt",
-  "stdlib/src/system.bt",
   "stdlib/test/console_test.bt",
   "stdlib/test/file_*",
   "stdlib/test/*subprocess*",
-  "stdlib/test/native_actor_spawn_failure_test.bt",
   "stdlib/test/ostest.bt",
   "stdlib/test/system_test.bt",
   "stdlib/test/stream_test.bt",
-  "stdlib/test/fixtures/bt4577native_*",
   "stdlib/test/fixtures/file_*",
   "stdlib/test/fixtures/stream_*",
   "stdlib/test/fixtures/stub_delegate.bt",
