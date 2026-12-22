@@ -797,8 +797,8 @@ impl ClassHierarchy {
     ///   recognised. `new` is excluded because its direct path is the `new/0`
     ///   delegate, whose `self` is `undefined`.
     ///
-    /// Value construction has no explicit constructor to classify (`Value`
-    /// seals `new` and `new:`): its synthesized `new`/`new:` are the verdict of
+    /// A `Value` class without its own explicit constructor (`Random` has one)
+    /// is not classified here: its synthesized `new`/`new:` are the verdict of
     /// [`Self::direct_constructors`].
     ///
     /// The class must also be concrete, compile as a non-actor, have a fully

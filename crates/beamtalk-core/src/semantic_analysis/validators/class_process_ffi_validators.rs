@@ -135,7 +135,6 @@ const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
 /// that takes a fun (`lists:sort/2`) does not belong here.
 const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
     // Backing functions of the stdlib's own constructors.
-    ("beamtalk_announcements", "newAnnouncer"),
     // Named counters belong to the runtime, not to their creator (BT-6707).
     ("beamtalk_atomic_counter", "new"),
     // `List new:`: checks its argument, and sends `asList` to a collection.

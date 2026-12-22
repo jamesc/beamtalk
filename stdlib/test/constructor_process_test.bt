@@ -4,7 +4,8 @@
 // ADR 0167 §4: a class-side constructor runs in the caller only when the
 // compiler can prove that it creates nothing tied to the process running it.
 //
-// Fixtures: fixtures/proven_constructor_probe.bt, fixtures/unproven_constructor_probe.bt.
+// Fixtures: fixtures/proven_constructor_probe.bt, fixtures/unproven_constructor_probe.bt,
+// fixtures/long_forward_constructor_probe.bt.
 
 TestCase subclass: ConstructorProcessTest
 
@@ -28,6 +29,15 @@ TestCase subclass: ConstructorProcessTest
         self assert: cls startLink class equals: Reference
         self assert: (ProvenConstructorProbe startLink: #(1, 2)) equals: #(2, 1)
         self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
+      ]
+
+  testForwardToALongSelectorDoesNotNeedTheClassProcess =>
+    self
+      withoutClassProcess: #LongForwardConstructorProbe
+      do: [
+        cls := LongForwardConstructorProbe
+        self assert: (LongForwardConstructorProbe new: #(1, 2)) equals: #(2, 1)
+        self assert: (cls new: #(1, 2)) equals: #(2, 1)
       ]
 
   testCounterCreationDoesNotNeedTheClassProcess =>
