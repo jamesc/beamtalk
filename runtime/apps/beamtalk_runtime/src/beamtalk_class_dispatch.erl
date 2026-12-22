@@ -26,7 +26,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 
 %% White-box test of the session context a class-method call carries (BT-5842).
 -ifdef(TEST).
--export([local_session_context/0, class_method_call/4]).
+-export([local_session_context/0, class_method_call/4, started_class_name/3]).
 -endif.
 
 -export([
@@ -536,7 +536,7 @@ A class is registered by name before its `init/1` runs, so a send can reach one 
 first start has not returned (BT-6781). Its chain walk would find nothing, since readers
 by name do not see that class yet (`beamtalk_class_metadata:is_acknowledged/1`), and the
 send would answer `does_not_understand` for a method the class has. So on a memo miss the
-caller first waits for the start (`started_class_name/1`); a hit costs nothing more.
+caller first waits for the start (`started_class_name/3`); a hit costs nothing more.
 """.
 -spec class_method_owner(pid(), selector()) -> verdict().
 class_method_owner(ClassPid, Selector) ->
@@ -549,7 +549,7 @@ class_method_owner(ClassPid, Selector) ->
 
 -spec compute_class_method_owner(pid(), selector()) -> {cache | nocache, verdict()}.
 compute_class_method_owner(ClassPid, Selector) ->
-    case started_class_name(ClassPid) of
+    case started_class_name(ClassPid, Selector, class_method_call_timeout(Selector)) of
         {ok, ClassName} -> compute_class_method_owner_of(ClassName, Selector);
         not_found -> {nocache, decline}
     end.
@@ -559,20 +559,37 @@ compute_class_method_owner(ClassPid, Selector) ->
 %% call is the whole wait. The caller waits, not the class process on its behalf: a
 %% method run in the class process while the module's `-on_load` is still running would
 %% wait for that `-on_load`, which waits for the class process. `not_found` when the class
-%% died, did not answer, or is the calling process.
--spec started_class_name(pid()) -> {ok, class_name()} | not_found.
-started_class_name(ClassPid) ->
+%% died or is the calling process.
+%%
+%% The wait cannot be part of a cycle: a start waits only for the xref server, which sends
+%% to no class, and an `-on_load` that sends to another class does so with its own class's
+%% start already returned. It is bounded all the same, as any class send is, and a start
+%% that has still not returned then raises that the class is loading.
+-spec started_class_name(pid(), selector(), timeout()) -> {ok, class_name()} | not_found.
+started_class_name(ClassPid, Selector, Timeout) ->
     case acknowledged_class_name(ClassPid) of
         {ok, _} = Found ->
             Found;
         not_found ->
-            try beamtalk_object_class_read:await_name(ClassPid) of
+            try beamtalk_object_class_read:await_name(ClassPid, Timeout) of
                 {ok, _} -> acknowledged_class_name(ClassPid);
                 none -> not_found
             catch
+                exit:{timeout, _} -> raise_class_loading(ClassPid, Selector, Timeout);
                 exit:_ -> not_found
             end
     end.
+
+-spec raise_class_loading(pid(), selector(), timeout()) -> no_return().
+raise_class_loading(ClassPid, Selector, Timeout) ->
+    ClassName = beamtalk_class_registry:registered_class_name(ClassPid),
+    Error = beamtalk_error:new(
+        timeout, ClassName, Selector, <<"Send the message again once the class has loaded">>
+    ),
+    Message = beamtalk_error:chars_to_binary(
+        io_lib:format("~ts is still loading after ~tp ms", [ClassName, Timeout])
+    ),
+    beamtalk_error:raise(beamtalk_error:with_message(Error, Message)).
 
 -spec acknowledged_class_name(pid()) -> {ok, class_name()} | not_found.
 acknowledged_class_name(ClassPid) ->

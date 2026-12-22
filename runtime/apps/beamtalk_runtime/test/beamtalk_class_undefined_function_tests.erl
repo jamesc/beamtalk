@@ -97,6 +97,8 @@ undefined_class_function_test_() ->
             fun removed_override_reaches_ancestor/0},
         {"a method the registry lists early goes to an inherited doesNotUnderstand:args:",
             fun early_registry_reaches_does_not_understand_override/0},
+        {"an undef raised inside the inherited method surfaces as undef",
+            fun undef_in_inherited_body_surfaces/0},
         {"a selector no class defines raises does_not_understand",
             fun removed_selector_is_not_understood/0},
         {"the walk starts at the module's class, not a subclass receiver",
@@ -160,6 +162,27 @@ early_registry_reaches_does_not_understand_override() ->
     ChildPid = start_class(ChildName, BaseName, ChildModule, [foo, bar]),
     beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
         ?assertEqual({dnu, foo, []}, ChildModule:class_foo(class_self(ChildName)))
+    end).
+
+%% The method the send goes on to calls a function that does not exist: that is its own
+%% error, not a missing class method.
+undef_in_inherited_body_surfaces() ->
+    BaseName = beamtalk_test_unique:atom("BT6781UndefBase"),
+    BaseModule = beamtalk_test_unique:atom("bt6781_undef_base"),
+    ChildName = beamtalk_test_unique:atom("BT6781UndefChild"),
+    ChildModule = beamtalk_test_unique:atom("bt6781_undef_child"),
+    Source = io_lib:format(
+        "-module(~p).\n"
+        "-export([class_foo/1]).\n"
+        "class_foo(_ClassSelf) -> bt6781_no_such_module:run().\n",
+        [BaseModule]
+    ),
+    beamtalk_test_module:load(lists:flatten(Source)),
+    load_class_module(ChildModule, ChildName),
+    BasePid = start_class(BaseName, none, BaseModule, [foo]),
+    ChildPid = start_class(ChildName, BaseName, ChildModule, [foo, bar]),
+    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+        ?assertError(undef, ChildModule:class_foo(class_self(ChildName)))
     end).
 
 removed_selector_is_not_understood() ->

@@ -35,6 +35,7 @@ Extracted from `beamtalk_object_class` for single-responsibility.
     resolve_class_object/1,
     backing_module/1,
     registry_name/1,
+    registered_class_name/1,
     ensure_pg_started/0,
     ensure_class_warnings_table/0,
     record_class_collision_warning/3,
@@ -668,6 +669,23 @@ backing_module(ClassName) ->
         ClassPid -> beamtalk_object_class:module_name_safe(ClassPid)
     catch
         _:_ -> undefined
+    end.
+
+-doc """
+The class name in the name `ClassPid` is registered under (the inverse of
+`registry_name/1`), `unknown` when it holds none. For a class that is still inside its
+`init/1`, which `class_name_for_pid/1` does not know yet and which answers no call.
+""".
+-spec registered_class_name(pid()) -> class_name() | unknown.
+registered_class_name(ClassPid) ->
+    case erlang:process_info(ClassPid, registered_name) of
+        {registered_name, Registered} ->
+            case atom_to_binary(Registered, utf8) of
+                <<"beamtalk_class_", Name/binary>> -> binary_to_atom(Name, utf8);
+                _ -> unknown
+            end;
+        _ ->
+            unknown
     end.
 
 -doc "Compute the Erlang registry name for a class.".

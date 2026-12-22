@@ -37,6 +37,11 @@ load_window_test_() ->
         {"a class loaded by on_load, sent to while its load is held", fun send_during_on_load/0},
         {"a class method sent before the row, to a class loaded by on_load, does not stall the load",
             fun no_stall/0},
+        {"a class that stays in its first start is reported as loading", fun still_loading/0},
+        {"two loads that send to each other's class while both are in their first start",
+            fun loads_send_to_each_other/0},
+        {"a class sending to itself inside its own start does not wait for itself",
+            fun send_inside_own_start/0},
         {"a reload that adds an override: the inherited method answers until the code is current",
             fun reload_adds_override/0}
     ]}.
@@ -139,6 +144,63 @@ no_stall() ->
     beamtalk_test_class:stop(Name),
     beamtalk_test_module:unload(Module).
 
+%% The wait is bounded, and running out of it does not say "does not understand". Before the
+%% row is published only the registered name tells which class it is.
+still_loading() ->
+    Name = beamtalk_test_unique:atom("BT6781Slow"),
+    hold_at(publish_class, 5, Name),
+    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
+    Class = held(),
+    ?assertBtError(
+        timeout, Name, foo, beamtalk_class_dispatch:started_class_name(Class, foo, 10)
+    ),
+    Class ! release,
+    ?assertEqual({ok, Class}, answer(Definer)),
+    ?assertEqual({ok, Name}, beamtalk_class_dispatch:started_class_name(Class, foo, 10)),
+    beamtalk_test_class:stop(Name).
+
+%% Each loader registers its own class and then sends to the other's. `B` is held in its
+%% first start when `A`'s loader sends to it, and once `B` is released its loader sends to
+%% `A`, whose loader is still waiting for that answer or has just had it.
+loads_send_to_each_other() ->
+    A = beamtalk_test_unique:atom("BT6781MutualA"),
+    B = beamtalk_test_unique:atom("BT6781MutualB"),
+    hold_at(register_xref, 2, [A, B]),
+    Load = fun(Name, Other) ->
+        run(fun() ->
+            Info = info(none, #{foo => fun(_Self) -> Name end}),
+            {ok, _} = beamtalk_class_builder:start_or_update(Name, Info),
+            class_send(Other, foo)
+        end)
+    end,
+    LoadA = Load(A, B),
+    ClassA = held(),
+    LoadB = Load(B, A),
+    ClassB = held(),
+    ClassA ! release,
+    settled(LoadA),
+    ClassB ! release,
+    ?assertEqual({value, B}, answer(LoadA)),
+    ?assertEqual({value, A}, answer(LoadB)),
+    beamtalk_test_class:stop(A),
+    beamtalk_test_class:stop(B).
+
+send_inside_own_start() ->
+    Name = beamtalk_test_unique:atom("BT6781Own"),
+    Test = self(),
+    ok = meck:expect(beamtalk_class_publish, register_xref, fun(Class, Xref) ->
+        Class =:= Name andalso
+            (Test ! {own, catch_kind(fun() -> class_send(Name, foo) end)}),
+        meck:passthrough([Class, Xref])
+    end),
+    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
+    ?assertMatch({ok, _}, answer(Definer)),
+    receive
+        {own, Kind} -> ?assertEqual(dispatch_error, Kind)
+    after 0 -> erlang:error(no_send)
+    end,
+    beamtalk_test_class:stop(Name).
+
 %% `Sub` inherits `foo`; its reload defines one. The new row is published from the new
 %% module's `-on_load`, while `Sub`'s old code is still current. A send in that moment
 %% answers the inherited method, as before the reload, not `does_not_understand`.
@@ -167,27 +229,33 @@ reload_adds_override() ->
 %%% Helpers
 %%% ============================================================================
 
-%% Stop the class process of `Name` where it calls `beamtalk_class_publish:Fun`, once,
-%% until it is told `release`.
-hold_at(Fun, Arity, Name) ->
+%% The kind of the structured error `Fun` raises, in the process that calls this.
+catch_kind(Fun) ->
+    try
+        {answered, Fun()}
+    catch
+        error:Wrapped -> (maps:get(error, Wrapped))#beamtalk_error.kind
+    end.
+
+%% Stop the class process of each of `Names` where it calls `beamtalk_class_publish:Fun`,
+%% once, until it is told `release`.
+hold_at(Fun, Arity, Name) when is_atom(Name) ->
+    hold_at(Fun, Arity, [Name]);
+hold_at(Fun, Arity, Names) ->
     Test = self(),
-    Once = counters:new(1, []),
+    Once = atomics:new(length(Names), []),
     Hold = fun(Args) ->
-        case named(hd(Args), Name) orelse (Arity > 1 andalso named(lists:nth(2, Args), Name)) of
-            true ->
-                case counters:get(Once, 1) of
-                    0 ->
-                        counters:add(Once, 1, 1),
-                        Test ! {held, self()},
-                        receive
-                            release -> ok
-                        end;
-                    _ ->
-                        ok
-                end;
-            false ->
-                ok
-        end,
+        [
+            begin
+                Test ! {held, self()},
+                receive
+                    release -> ok
+                end
+            end
+         || {I, Name} <- lists:enumerate(Names),
+            lists:any(fun(Arg) -> named(Arg, Name) end, Args),
+            atomics:compare_exchange(Once, I, 0, 1) =:= ok
+        ],
         meck:passthrough(Args)
     end,
     ok = meck:expect(
