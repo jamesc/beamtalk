@@ -36,7 +36,8 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
     install path, emitting a fresh `#instance`/`#class` ChangeEntry (per ADR
     0082, revert is "itself a patch, not log mutation", so the original
     entry's audit history is preserved);
-  - an *add* (`'new-class'`, or a brand-new method) — removes what was added;
+  - an *add* (`'new-class'`, or a brand-new method) — removes what was added and
+    retires its pending entries, so a later flush does not write it;
   - a `'remove-class'` removal — recompiles and reinstalls the whole class
     from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113).
 
@@ -356,9 +357,11 @@ revert_side(Entry) ->
 
 %% Perform an *add* revert by removing what was added. A `new-class` entry removes
 %% the class; a method entry removes that method on its side.
-%% The original add entry stays in the audit log; the removal
-%% itself does not emit a ChangeEntry (it is the inverse of the add, not a new
-%% patch — symmetrical with how a modify-revert's re-install is the only entry).
+%% The removal does not emit a ChangeEntry (it is the inverse of the add, not a
+%% new patch — symmetrical with how a modify-revert's re-install is the only
+%% entry), so the add's own entries are retired: they stay in the audit log but
+%% are no longer pending, and a later flush does not write what was undone.
+%% `remove_class/1` retires a never-flushed new class's entries itself.
 -spec revert_removal(binary(), atom(), beamtalk_workspace_changelog:entry()) -> term().
 revert_removal(ClassNameBin, SelectorAtom, Entry) ->
     case beamtalk_workspace_changelog:entry_kind(Entry) of
@@ -368,7 +371,7 @@ revert_removal(ClassNameBin, SelectorAtom, Entry) ->
             %% `revert_side/1` resolves instance/class (and raises a loud
             %% structured error for any other, sideless kind) via
             %% `entry_side/1` — see its doc.
-            remove_reverted_method(ClassNameBin, SelectorAtom, revert_side(Entry))
+            remove_reverted_method(ClassNameBin, SelectorAtom, revert_side(Entry), Entry)
     end.
 
 -spec remove_reverted_class(binary()) -> term().
@@ -544,49 +547,56 @@ check_no_external_drift(SourceFile, PrevBody, ClassNameBin) ->
                 )}
     end.
 
-%% The class is already reinstalled and live by the time this runs — a
-%% ChangeLog write failure here must never surface as a raw crash (or, worse,
-%% leave the original entry silently stuck active/pending forever, which is
-%% the exact phantom-entry bug this whole revert path exists to avoid).
-%% Mirrors `beamtalk_workspace_flush:complete_flush/5`'s handling of the same
-%% `mark_flushed/1` call: catch a `gen_server` exit (unreachable/timeout) as
-%% well as an explicit `{error, _}`, and raise a structured error either way.
 -spec retire_reverted_remove_class_entry(binary(), beamtalk_workspace_changelog:entry()) ->
     term().
 retire_reverted_remove_class_entry(ClassNameBin, Entry) ->
-    MarkResult =
+    retire_reverted_entries(
+        ClassNameBin,
+        fun beamtalk_workspace_changelog:mark_flushed/1,
+        [beamtalk_workspace_changelog:entry_seq(Entry)],
+        <<
+            " was reinstalled, but its old removal entry could not be "
+            "retired (ChangeLog unreachable); it may still show as "
+            "pending until a future flush or manual cleanup"
+        >>
+    ).
+
+%% Retire the ChangeLog entries `Seqs` of a revert that is already live, with
+%% `Retire`, and answer the class object. A ChangeLog write failure here must
+%% never surface as a raw crash (or, worse, leave the entries silently pending
+%% although their effect has been undone). Mirrors
+%% `beamtalk_workspace_flush:complete_flush/5`'s handling of `mark_flushed/1`:
+%% catch a `gen_server` exit (unreachable/timeout) as well as an explicit
+%% `{error, _}`, and raise a structured error either way. `Failure` completes
+%% the message `revert: <class>...`.
+-spec retire_reverted_entries(
+    binary(),
+    fun(([non_neg_integer()]) -> ok | {error, term()}),
+    [non_neg_integer()],
+    binary()
+) -> term().
+retire_reverted_entries(ClassNameBin, Retire, Seqs, Failure) ->
+    Result =
         try
-            beamtalk_workspace_changelog:mark_flushed([
-                beamtalk_workspace_changelog:entry_seq(Entry)
-            ])
+            Retire(Seqs)
         catch
             exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
         end,
-    case MarkResult of
+    case Result of
         ok ->
             class_object_for(ClassNameBin);
         {error, Reason} ->
             ?LOG_ERROR(
-                "revert: reinstalled class but failed to retire its remove-class entry",
+                "revert: change undone but its ChangeLog entries could not be retired",
                 #{
                     class => ClassNameBin,
-                    seq => beamtalk_workspace_changelog:entry_seq(Entry),
+                    seqs => Seqs,
                     reason => Reason,
                     domain => [beamtalk, runtime]
                 }
             ),
             beamtalk_error:raise(
-                revert_state_error(
-                    iolist_to_binary([
-                        <<"revert: ">>,
-                        ClassNameBin,
-                        <<
-                            " was reinstalled, but its old removal entry could not be "
-                            "retired (ChangeLog unreachable); it may still show as "
-                            "pending until a future flush or manual cleanup"
-                        >>
-                    ])
-                )
+                revert_state_error(iolist_to_binary([<<"revert: ">>, ClassNameBin, Failure]))
             )
     end.
 
@@ -610,57 +620,73 @@ revert_rename_entry(ClassNameBin, Entry) ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, undefined))
     end.
 
-%% The class is already reinstalled/reverted live by the time this runs — a
-%% ChangeLog write failure here must never surface as a raw crash (or, worse,
-%% leave the original entry silently stuck active/pending forever). Mirrors
-%% `retire_reverted_remove_class_entry/2`'s identical handling exactly, just
-%% generalized to name either rename kind rather than assuming "remove-class".
 -spec retire_reverted_rename_entry(binary(), beamtalk_workspace_changelog:entry()) -> term().
 retire_reverted_rename_entry(RevertedClassBin, Entry) ->
-    MarkResult =
-        try
-            beamtalk_workspace_changelog:mark_flushed([
-                beamtalk_workspace_changelog:entry_seq(Entry)
-            ])
-        catch
-            exit:ExitReason -> {error, {changelog_unreachable, ExitReason}}
-        end,
-    case MarkResult of
-        ok ->
-            class_object_for(RevertedClassBin);
-        {error, Reason} ->
-            ?LOG_ERROR(
-                "revert: reverted rename but failed to retire its rename entry",
-                #{
-                    class => RevertedClassBin,
-                    seq => beamtalk_workspace_changelog:entry_seq(Entry),
-                    reason => Reason,
-                    domain => [beamtalk, runtime]
-                }
-            ),
-            beamtalk_error:raise(
-                revert_state_error(
-                    iolist_to_binary([
-                        <<"revert: ">>,
-                        RevertedClassBin,
-                        <<
-                            " was reverted, but its old rename entry could not be "
-                            "retired (ChangeLog unreachable); it may still show as "
-                            "pending until a future flush or manual cleanup"
-                        >>
-                    ])
-                )
-            )
-    end.
+    retire_reverted_entries(
+        RevertedClassBin,
+        fun beamtalk_workspace_changelog:mark_flushed/1,
+        [beamtalk_workspace_changelog:entry_seq(Entry)],
+        <<
+            " was reverted, but its old rename entry could not be "
+            "retired (ChangeLog unreachable); it may still show as "
+            "pending until a future flush or manual cleanup"
+        >>
+    ).
 
--spec remove_reverted_method(binary(), atom(), instance | class) -> term().
-remove_reverted_method(ClassNameBin, SelectorAtom, Side) ->
+%% Undo the add of a method: remove it, then retire its pending entries.
+%%
+%% The entries are collected before the removal: a patch of the same method that
+%% another caller installs after it is live, so its entry must stay pending.
+%%
+%% A method that is already gone from the class (an earlier undo whose retire
+%% step failed, or a reload of the class from disk) only has its entries left to
+%% retire, so undoing again finishes the job.
+-spec remove_reverted_method(
+    binary(), atom(), instance | class, beamtalk_workspace_changelog:entry()
+) -> term().
+remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
+    Seqs = pending_target_seqs(Entry),
     case beamtalk_repl_eval:remove_method(ClassNameBin, SelectorAtom, Side) of
         {ok, _ClassName} ->
-            class_object_for(ClassNameBin);
+            retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
+        {error, {method_span_unresolved, selector_not_found, _Message}} ->
+            retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, SelectorAtom))
     end.
+
+-spec retire_undone_add(binary(), atom(), [non_neg_integer()]) -> term().
+retire_undone_add(ClassNameBin, SelectorAtom, Seqs) ->
+    retire_reverted_entries(
+        ClassNameBin,
+        fun beamtalk_workspace_changelog:retire_entries/1,
+        Seqs,
+        iolist_to_binary([
+            revert_target_suffix(SelectorAtom),
+            <<
+                " was removed, but its ChangeLog entries could not be "
+                "retired (ChangeLog unreachable), so a flush would write it to "
+                "disk; revert the entry again to retry"
+            >>
+        ])
+    ).
+
+%% The seqs of every active entry for the `(class, selector, side)` target of
+%% `Entry`, not only its own: a method that was added and then patched again has
+%% one entry per patch, and since none of them is on disk, undoing the newest
+%% removes the method. An older one left active would no longer be shadowed, and
+%% a flush would write it. A rename to this selector is left alone, as in
+%% `beamtalk_workspace_changelog:retire_new_class_or_append/2`: it also records
+%% rewrites at other sites.
+-spec pending_target_seqs(beamtalk_workspace_changelog:entry()) -> [non_neg_integer()].
+pending_target_seqs(Entry) ->
+    Target = beamtalk_workspace_changelog:shadow_key(Entry),
+    [
+        beamtalk_workspace_changelog:entry_seq(E)
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:shadow_key(E) =:= Target,
+        beamtalk_workspace_kinds:rename(beamtalk_workspace_changelog:entry_kind(E)) =:= none
+    ].
 
 %% Wrap a removal failure as a structured revert error. An already-structured
 %% `#beamtalk_error{}` (e.g. from `remove_class/1`) passes through; a raw reason
