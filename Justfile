@@ -970,6 +970,11 @@ bench-dispatch MODE="count" *ARGS="":
 arg-check-bench *ARGS: build-stdlib
     @escript scripts/arg-check-bench.escript {{ARGS}}
 
+# Cold-boot benchmark (benchmarks/boot, ADR 0167 gate): RUNS fresh nodes; BOOT_BENCH_LOAD=dir1:dir2 also times a package load
+[unix]
+bench-boot RUNS="9":
+    @benchmarks/boot/run.sh {{RUNS}}
+
 # Benchee port of the concurrent actor rows 16a-16d (BT-4935), same node setup as
 # bench-vs-elixir. Knobs: BENCHEE_PARALLEL, BENCHEE_TIME, BENCHEE_ROWS, BENCHEE_SAVE,
 # BENCHEE_LOAD, BENCHEE_OVERHEAD=1; ERL_FLAGS="+S 1:1" picks the scheduler count.

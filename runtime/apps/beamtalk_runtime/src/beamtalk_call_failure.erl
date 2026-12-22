@@ -24,15 +24,15 @@ on who the callee is. Each caller maps `other` to its own error:
 - An actor send (`beamtalk_actor:sync_call/5`) has only the actor to talk to,
   so any `exit:{_, _}` from the call means the actor is unavailable and
   becomes `actor_dead`.
-- A supervisor call (`beamtalk_supervisor:with_live_supervisor/3`) runs child
-  code under the supervisor, so a `{shutdown, _}` may come from that code and
-  is re-raised unchanged.
+- A supervisor call (`beamtalk_supervisor:with_live_supervisor/3`) maps such
+  an exit to `stale_handle` only when the failed call names the supervisor
+  itself; one from a call to another process is re-raised unchanged.
 """.
 
 -include("beamtalk.hrl").
 
 -export([classify/2, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
--export([remote_call_timeout/0, without_arguments/1]).
+-export([remote_call_timeout/0, without_arguments/1, callee_reason/1]).
 
 %% Stands in for the request in a failed call's exit reason.
 -define(REQUEST_REMOVED, '...').
@@ -90,6 +90,7 @@ without_arguments({Why, {gen_server, call, [Dest, _Request | Timeout]}}) ->
 without_arguments(Reason) ->
     Reason.
 
+-doc "The callee's own exit reason, cleaned as `without_arguments/1` cleans it.".
 -spec callee_reason(term()) -> term().
 callee_reason({Why, Stacktrace}) when length(Stacktrace) > 0 ->
     {callee_reason(Why), beamtalk_exception_handler:capture_stacktrace(Stacktrace)};
