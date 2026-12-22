@@ -258,6 +258,27 @@ large or cyclic graphs are elided. Values are immutable trees post-ADR 0042, so
 cycles are rare among `Value`s; the guard primarily protects against
 actor/collection references.
 
+**Overrides (added by BT-6787).** A nested value whose class overrides
+`printString` renders through the override, not through its fields, at any depth
+and in any container. A class may override it to hide a field, so the renderer
+never falls back to the fields. An override is bounded:
+
+- It runs in a killable worker process (the one the REPL uses for a result), so
+  one that never returns cannot hang the outer text. All failed overrides of one
+  print share a budget of about one second.
+- One that raises, answers a non-String, runs out of time or memory, or prints
+  the value itself again (its holder, say) renders as `ClassName(...)`. The text
+  around it is unaffected.
+- A stdlib override that reaches no user code (`DateTime`, `Duration`) runs in
+  the caller, at no extra cost.
+
+The REPL's own answer is an exception, unchanged from before: when the override
+of the answered value fails, or that of an element of an answered list or tuple,
+the REPL shows the value's fields (`Tok(secret: "s3cret")`).
+
+Who overrides `printString` is resolved at every print, by the same lookup as a
+send, so a hot reload that adds or removes an override shows in the next print.
+
 ### 5. Relationship to `asString` and the `Printable` protocol
 
 `asString` is a separate conversion method (not a display protocol) that returns

@@ -51,10 +51,10 @@ as_string({beamtalk_future, _} = Future) ->
     %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
     beamtalk_primitive:print_string(Future);
 as_string(X) ->
-    Elements = tuple_to_list(X),
-    ElementStrs = [beamtalk_primitive:print_string(E) || E <- Elements],
-    Joined = lists:join(<<", ">>, ElementStrs),
-    iolist_to_binary([<<"{">>, Joined, <<"}">>]).
+    beamtalk_value_print:with_scope(fun() ->
+        Parts = [beamtalk_primitive:print_string(E) || E <- tuple_to_list(X)],
+        iolist_to_binary([<<"{">>, lists:join(<<", ">>, Parts), <<"}">>])
+    end).
 
 -doc "Iterate over each element of the tuple.".
 -spec do(tuple(), fun((term()) -> term())) -> 'nil'.
