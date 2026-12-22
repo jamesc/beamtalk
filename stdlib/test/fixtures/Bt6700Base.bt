@@ -8,4 +8,4 @@ Value subclass: Bt6700Base
 
   displayString -> String => "Bt6700"
 
-  hash -> Integer => 6700
+  isNil -> Boolean => true
