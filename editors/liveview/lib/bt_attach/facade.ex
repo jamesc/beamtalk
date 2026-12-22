@@ -611,17 +611,17 @@ defmodule BtAttach.Facade do
   # BT-2556: parse-only diagnostics for the CodeMirror editors. `code` is the
   # full editor buffer; the client runs the compiler's side-effect-free
   # `diagnostics` path and returns `{:ok, [diagnostic]}` (each a map with
-  # `from`/`to`/`severity`/`message`). Unlike `:complete`/`:hover` there is no
-  # session/receiver context — diagnostics analyse the buffer in isolation — so
-  # only `code` is required. Capability `:read` (no user code), so the Observer
+  # `from`/`to`/`severity`/`message`). Like `:complete`/`:hover` it runs in
+  # the session's context, so `session_pid` is required alongside `code`
+  # (BT-6877). Capability `:read` (no user code), so the Observer
   # role sees diagnostics too. A non-binary `code` is `:invalid_params` with no
   # dist call, matching `:complete`/`:hover`.
   # `mode` (BT-2569) selects the parse grammar: `"expression"` (default — a
   # top-level script) or `"method"` (a bare method body, the System Browser
   # method editor). Absent → `"expression"`, so the Workspace/REPL editors are
   # unaffected. A non-binary `code` is `:invalid_params` with no dist call.
-  defp invoke(:diagnostics, %{code: code} = params, _ctx) do
-    if is_binary(code) do
+  defp invoke(:diagnostics, %{session_pid: pid, code: code} = params, _ctx) do
+    if is_pid(pid) and is_binary(code) do
       # Normalise `mode` to a known binary at the facade boundary — the shared
       # capability gate for every caller, not just the LiveView. Anything but
       # "method" degrades to the safe default, so a caller that bypasses the
@@ -634,8 +634,11 @@ defmodule BtAttach.Facade do
       # forwarded; anything else (absent, nil, a non-binary) is a scratch
       # buffer and takes the path-less call, so today's behaviour is kept.
       case Map.get(params, :source_path) do
-        path when is_binary(path) and path != "" -> client().diagnostics(code, mode, path)
-        _ -> client().diagnostics(code, mode)
+        path when is_binary(path) and path != "" ->
+          client().diagnostics(pid, code, mode, path)
+
+        _ ->
+          client().diagnostics(pid, code, mode)
       end
     else
       {:error, :invalid_params}

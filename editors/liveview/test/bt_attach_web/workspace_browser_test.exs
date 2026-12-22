@@ -156,6 +156,35 @@ defmodule BtAttachWeb.WorkspaceBrowserTest do
     |> refute_has(".cm-lintRange-error")
   end
 
+  test "a bound name loses its squiggle without typing in the editor again (BT-6877)",
+       %{conn: conn} do
+    conn
+    |> visit("/")
+    |> assert_has("#workspace-editor-overlay .cm-content")
+    |> set_source("bt6877greeting size")
+    |> assert_has("#workspace-editor-overlay .cm-lintRange-error")
+    # Bind the name from another editor (the REPL tab), so the Workspace buffer
+    # stays as typed: the bindings push alone must make it re-lint.
+    |> click("button[phx-value-tab='repl']")
+    |> assert_has("#repl-input .cm-content")
+    |> set_cm_source("#repl-input", "bt6877greeting := \"Hello\"")
+    |> press("#repl-input .cm-content", "Enter")
+    |> assert_has("#bindings-panel .bname", text: "bt6877greeting")
+    |> click("button[phx-value-tab='workspace']")
+    # Wait for the pane to be visible again first: `refute_has` also passes on a
+    # squiggle that is merely hidden.
+    |> assert_has("#workspace-editor-overlay .cm-content", text: "bt6877greeting size")
+    |> refute_has("#workspace-editor-overlay .cm-lintRange-error")
+    # The REPL composer checks against the same names, and still flags an
+    # unknown one. The unknown name goes first, so the `refute_has` waits for a
+    # squiggle that exists to go away.
+    |> click("button[phx-value-tab='repl']")
+    |> set_cm_source("#repl-input", "bt6877nosuch size")
+    |> assert_has("#repl-input .cm-lintRange-error")
+    |> set_cm_source("#repl-input", "bt6877greeting size")
+    |> refute_has("#repl-input .cm-lintRange-error")
+  end
+
   test "the method editor lints a bare method body, not a top-level script (BT-2569)",
        %{conn: conn} do
     conn

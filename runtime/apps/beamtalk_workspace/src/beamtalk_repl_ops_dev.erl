@@ -59,8 +59,8 @@ handle_term(<<"complete">>, Params, Msg, SessionPid) ->
     handle_complete(Params, Msg, SessionPid);
 handle_term(<<"hover">>, Params, Msg, SessionPid) ->
     handle_hover(Params, Msg, SessionPid);
-handle_term(<<"diagnostics">>, Params, _Msg, _SessionPid) ->
-    handle_diagnostics(Params);
+handle_term(<<"diagnostics">>, Params, Msg, SessionPid) ->
+    handle_diagnostics(Params, Msg, SessionPid);
 handle_term(<<"reload-findings">>, _Params, _Msg, _SessionPid) ->
     handle_reload_findings();
 handle_term(<<"erlang-complete">>, Params, _Msg, _SessionPid) ->
@@ -153,13 +153,8 @@ handle_complete(Params, Msg, SessionPid) ->
                 %% so instance-method completions work for bound actor variables.
                 %% Session is decoded into Msg by the protocol layer and stripped
                 %% from Params — use get_session(Msg), NOT maps:get(<<"session">>, Params).
-                BindingPid = beamtalk_session_table:resolve_pid(
-                    beamtalk_repl_protocol:get_session(Msg), SessionPid
-                ),
-                SessionBindings = get_session_bindings(BindingPid),
-                WorkspaceBindings = get_workspace_bindings(),
-                %% Session bindings take priority over workspace bindings (`bind:as:` entries)
-                Bindings = maps:merge(WorkspaceBindings, SessionBindings),
+                BindingPid = binding_pid(Msg, SessionPid),
+                Bindings = eval_bindings(BindingPid),
                 %% This session's live type alias names (cross-turn carried-over
                 %% + current-turn `type Name = ...` declarations), offered alongside
                 %% class/protocol names in type-annotation position.
@@ -197,18 +192,14 @@ handle_hover(Params, Msg, SessionPid) ->
             %% receiver that is a bound variable classifies. Hover is
             %% answered on a side WebSocket session with no user bindings, so we
             %% resolve the caller's main session via the protocol-decoded id.
-            BindingPid = beamtalk_session_table:resolve_pid(
-                beamtalk_repl_protocol:get_session(Msg), SessionPid
-            ),
-            SessionBindings = get_session_bindings(BindingPid),
-            WorkspaceBindings = get_workspace_bindings(),
-            Bindings = maps:merge(WorkspaceBindings, SessionBindings),
+            Bindings = eval_bindings(binding_pid(Msg, SessionPid)),
             {docs,
                 beamtalk_repl_ops_dev_complete:hover_docs(Before, Code, Suffix, Bindings, SelfCtx)}
     end.
 
--spec handle_diagnostics(map()) -> beamtalk_repl_ops:op_result().
-handle_diagnostics(Params) ->
+-spec handle_diagnostics(map(), beamtalk_repl_protocol:protocol_msg(), pid()) ->
+    beamtalk_repl_ops:op_result().
+handle_diagnostics(Params, Msg, SessionPid) ->
     %% Parse-only diagnostics for the cockpit CodeMirror editors. `code`
     %% is the FULL editor buffer (not a line prefix). We run the compiler's
     %% side-effect-free `diagnostics/2` path — parse + semantic check via the
@@ -237,7 +228,38 @@ handle_diagnostics(Params) ->
     %% (its `beamtalk.toml` `[diagnostics]` table, cross-file type aliases, FFI
     %% registry) — the scope `load-project` compiles the same file with. Scratch
     %% buffers and REPL input send no path and keep the port-process scope.
-    {diagnostics, diagnostics_for(Code, Mode, binary_param(<<"source_path">>, Params))}.
+    SourcePath = binary_param(<<"source_path">>, Params),
+    Options =
+        case {Mode, SourcePath} of
+            %% A buffer an eval would compile (BT-6877): check it against the
+            %% names that eval would have.
+            {<<"expression">>, <<>>} -> session_options(binding_pid(Msg, SessionPid));
+            {_, <<>>} -> #{};
+            _ -> #{source_path => SourcePath}
+        end,
+    {diagnostics, diagnostics_for(Code, Mode, Options)}.
+
+%% The session whose names a request is about: the one the message names (a
+%% client's side connection), else the connection's own.
+-spec binding_pid(beamtalk_repl_protocol:protocol_msg(), pid()) -> pid().
+binding_pid(Msg, SessionPid) ->
+    beamtalk_session_table:resolve_pid(beamtalk_repl_protocol:get_session(Msg), SessionPid).
+
+%% The bindings an eval in this session sees. Session locals shadow workspace
+%% `bind:as:` entries.
+-spec eval_bindings(pid()) -> map().
+eval_bindings(SessionPid) ->
+    maps:merge(get_workspace_bindings(), get_session_bindings(SessionPid)).
+
+%% The compiler options that give a diagnostics check the session context an
+%% eval passes to the compiler: binding names (never values) and the type
+%% aliases declared in earlier turns.
+-spec session_options(pid()) -> map().
+session_options(SessionPid) ->
+    #{
+        known_vars => beamtalk_repl_compiler:known_vars(eval_bindings(SessionPid)),
+        known_type_aliases => get_session_alias_sources(SessionPid)
+    }.
 
 -spec handle_reload_findings() -> beamtalk_repl_ops:op_result().
 handle_reload_findings() ->
@@ -1034,29 +1056,22 @@ generates code, installs a module, mutates the image, or appends to the
 ChangeLog. Each diagnostic is a map with `message`, `severity`, and byte-offset
 `start`/`end` keys.
 
-`SourcePath` (BT-4583) is the file a file-backed editor buffer edits. A
-non-empty path is forwarded as the compiler's `source_path` option, so a file
-under a `beamtalk.toml` is checked with that project's scope (its
-`[diagnostics]` table, cross-file type aliases, FFI registry) — the scope
-`load-project` gives the same file. `<<>>` (a scratch buffer, REPL input) sends
-no path and keeps the port-process scope. `"method"` mode ignores it.
+`Options` are the compiler's: `source_path` (BT-4583) for a file-backed editor
+buffer, so a file under a `beamtalk.toml` is checked with that project's scope
+(its `[diagnostics]` table, cross-file type aliases, FFI registry) — the scope
+`load-project` gives the same file; or, for a scratch buffer or REPL input, the
+session's `known_vars` and `known_type_aliases` (BT-6877). `"method"` mode
+ignores them.
 
 An empty buffer short-circuits to `[]` (nothing to diagnose). A compiler-port
 failure (`{error, _}` — port down / timed out) also degrades to `[]`: diagnostics
 are advisory and fire on every keystroke, so a transient port hiccup must not
 surface an error to the editor.
 """.
--spec diagnostics_for(term(), term(), binary()) -> [map()].
-diagnostics_for(<<>>, _Mode, _SourcePath) ->
+-spec diagnostics_for(term(), term(), map()) -> [map()].
+diagnostics_for(<<>>, _Mode, _Options) ->
     [];
-diagnostics_for(Code, Mode, SourcePath) when
-    is_binary(Code), is_binary(Mode), is_binary(SourcePath)
-->
-    Options =
-        case SourcePath of
-            <<>> -> #{};
-            _ -> #{source_path => SourcePath}
-        end,
+diagnostics_for(Code, Mode, Options) when is_binary(Code), is_binary(Mode) ->
     case beamtalk_compiler:diagnostics(Code, Mode, Options) of
         {ok, Diagnostics} when is_list(Diagnostics) -> Diagnostics;
         {error, _Reason} -> []
@@ -1136,6 +1151,19 @@ get_session_alias_names(SessionPid) ->
     try
         {ok, AliasTable} = beamtalk_repl_shell:get_alias_table(SessionPid),
         maps:keys(AliasTable)
+    catch
+        _:_ -> []
+    end.
+
+-doc """
+The type alias declarations of this session's earlier turns, as source lines.
+Returns [] if the session is unavailable.
+""".
+-spec get_session_alias_sources(pid()) -> [binary()].
+get_session_alias_sources(SessionPid) ->
+    try
+        {ok, AliasTable} = beamtalk_repl_shell:get_alias_table(SessionPid),
+        beamtalk_repl_state:alias_sources(AliasTable)
     catch
         _:_ -> []
     end.

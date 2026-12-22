@@ -1067,6 +1067,12 @@ this table drifts from the fixture. To refresh it after editing the op table:
 | `unsubscribe-logs` | — | — | `always` | `read` | `beamtalk_ws_handler` |
 <!-- op-table:end -->
 
+`diagnostics` with no `source_path` and `mode` `expression` (the default) checks
+`code` as the session would evaluate it: names bound in the session or with
+`Workspace bind:as:` are not reported as undefined, and the session's `type`
+aliases resolve. The session is the message's `session`, else the connection's
+own.
+
 ### Example Payloads
 
 `runtime/apps/beamtalk_workspace/test/fixtures/repl_op_payloads.json` holds one
