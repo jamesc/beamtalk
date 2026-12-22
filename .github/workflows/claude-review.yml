@@ -37,40 +37,60 @@ jobs:
           fetch-depth: 0
           persist-credentials: false  # the agent can run file-reading shell commands; keep the token out of .git/config
 
+      # The script finds the last completed review by the marker "Post PR review" leaves
+      # in the review body. Without a list (API failure) every review is of the full PR.
+      - name: List earlier reviews
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          reviews="${RUNNER_TEMP}/claude-reviews.jsonl"
+          if ! gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews?per_page=100" \
+               --jq '.[] | {user: .user.login, body: .body}' > "${reviews}"; then
+            echo "::warning::Could not list the earlier reviews; the incremental diff is the full PR"
+            : > "${reviews}"
+          fi
+
+      # The reviewer has no other way to see the description, and the prompt's rule on
+      # workarounds depends on it. Read now, because a re-run's event holds the old text;
+      # the event file is the fallback (not an environment variable: Linux limits one to
+      # 128 KiB). PR text: only ever data in a file, never shell.
+      - name: Fetch PR description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          file="${GITHUB_WORKSPACE}/.claude-review-description.md"
+          rm -f "${file}"
+          if ! gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+               --jq '"# \(.title)\n\n\(.body // "")"' > "${file}"; then
+            echo "::warning::Could not read the PR description; using the event's copy"
+            jq -r '.pull_request | "# \(.title)\n\n\(.body // "")"' \
+              "${GITHUB_EVENT_PATH}" > "${file}"
+          fi
+
+      # Pre-computes the two de-noised diffs the reviewer reads instead of running its own
+      # `git diff` over the whole range, and a note on what changed since the last review.
+      # -U20 gives generous context so the agent rarely needs to open full files.
+      # Runs main's copy of the script, isolated (-I) from the checkout: this job holds an
+      # OAuth secret and an OIDC token, so nothing in it may execute code from the PR. No
+      # fallback to the PR's copy. A change to the script takes effect once it is merged.
+      # Tested in scripts/ci/test_claude_review_ranges.py (`just test-ci-ok`).
       - name: Compute diff ranges
         id: ranges
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          before="${{ github.event.before }}"
-          # opened/reopened/ready_for_review have no usable `before`; a force-push
-          # can leave `before` pointing at a vanished commit. Fall back to full range.
-          if [ -z "$before" ] \
-             || [ "$before" = "0000000000000000000000000000000000000000" ] \
-             || ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
-            incr="${base}...${head}"
-          else
-            incr="${before}...${head}"
-          fi
-          echo "full=${base}...${head}" >> "$GITHUB_OUTPUT"
-          echo "incr=${incr}" >> "$GITHUB_OUTPUT"
-
-          # Pre-compute de-noised diffs the reviewer reads instead of running its own
-          # `git diff` over the whole range. Excluding lockfiles, generated Core Erlang,
-          # the generated beamtalk_stdlib.app.src, and test fixtures keeps token cost down
-          # with no loss of review-relevant signal (these match the prompt's DO-NOT-FLAG
-          # list). The other *.app.src files are hand-maintained config and are kept.
-          # -U20 gives generous context so the agent rarely needs to open full files.
-          excludes=(.
-            ':(exclude,glob)**/*.lock'
-            ':(exclude,glob)**/*.core'
-            ':(exclude,glob)**/beamtalk_stdlib.app.src'
-            ':(exclude,glob)**/fixtures/**'
-            ':(exclude,glob)**/test_fixtures/**')
-          git diff -U20 "${base}...${head}" -- "${excludes[@]}" \
-            > "${GITHUB_WORKSPACE}/.claude-review-full.diff" || true
-          git diff -U20 "${incr}" -- "${excludes[@]}" \
-            > "${GITHUB_WORKSPACE}/.claude-review-incr.diff" || true
+          script="${RUNNER_TEMP}/claude_review_ranges.py"
+          git show refs/remotes/origin/main:scripts/ci/claude_review_ranges.py > "${script}"
+          python3 -I "${script}" \
+            --base-ref "${BASE_REF}" --base-sha "${BASE_SHA}" --head "${HEAD_SHA}" \
+            --reviews "${RUNNER_TEMP}/claude-reviews.jsonl" \
+            --out "${GITHUB_WORKSPACE}" \
+            --note "${RUNNER_TEMP}/claude-review-note.txt" \
+            --github-output "${GITHUB_OUTPUT}"
 
       - name: Select model
         id: model
@@ -81,24 +101,24 @@ jobs:
           # (see complex_re below) get Opus; anything else touching code OR docs
           # (incl. ADRs under docs/, whose review is valuable) stays on Sonnet. Unknown
           # extensions default to Sonnet — never silently downgrade a substantive change.
-          # Sonnet 5 uses a new tokenizer (~30% more tokens for the same text than
+          # Sonnet 5.x uses a new tokenizer (~30% more tokens for the same text than
           # Sonnet 4.6) — the pre-computed diffs and -U20 context above are what keep
           # that in check, so don't widen them without re-checking review cost.
-          model='claude-sonnet-5-5'
+          model='claude-sonnet-5-6'
           files="$(git diff --name-only "${FULL_RANGE}")"
           # A file is "config" if it matches this pattern. If grep finds any changed file
           # that does NOT match (and is non-empty), the PR touches code/docs → Sonnet.
           # If every changed file is config → Haiku. Empty file list also stays Sonnet.
           config_re='\.(toml|ya?ml|json|lock|cfg|ini|conf|config)$|(^|/)\.(gitignore|gitattributes|editorconfig|dockerignore)$|^$'
           if [ -n "${files}" ] && ! printf '%s\n' "${files}" | grep -qvE "${config_re}"; then
-            model='claude-haiku-4-5'
+            model='claude-haiku-5-5'
           fi
           # Complex, high-risk code paths (codegen incl. ThreadedIr state-threading,
           # semantic analysis, the Erlang runtime) get Opus. A missed bug there is costly,
           # and these are the PRs where the extra review depth pays for itself.
           complex_re='^(crates/beamtalk-codegen/|crates/beamtalk-core/src/semantic_analysis/|runtime/apps/beamtalk_runtime/src/)'
           if printf '%s\n' "${files}" | grep -qE "${complex_re}"; then
-            model='claude-opus-5-5'
+            model='claude-opus-5-6'
           fi
           echo "Selected model: ${model}"
           echo "model=${model}" >> "$GITHUB_OUTPUT"
@@ -107,7 +127,8 @@ jobs:
       # without touching the workflow. The action's `prompt` input is a plain string and
       # ${{ }} does not interpolate inside an external file, so the diff ranges are injected
       # here via __INCR_RANGE__ / __FULL_RANGE__ placeholders (ranges are git SHAs — no shell
-      # metacharacters), and the result is handed to the action through a step output.
+      # metacharacters) and the script's note replaces the __PUSH_NOTE__ line (fixed text and
+      # SHAs, no PR text), and the result is handed to the action through a step output.
       - name: Load review prompt
         id: load_prompt
         env:
@@ -117,6 +138,7 @@ jobs:
           prompt_file="${RUNNER_TEMP}/claude-review-prompt.txt"
           sed -e "s|__INCR_RANGE__|${INCR_RANGE}|g" \
               -e "s|__FULL_RANGE__|${FULL_RANGE}|g" \
+              -e "/^__PUSH_NOTE__\$/{" -e "r ${RUNNER_TEMP}/claude-review-note.txt" -e "d" -e "}" \
               .github/claude-review-prompt.md > "${prompt_file}"
           {
             echo 'prompt<<__BTPROMPTEOF__'
@@ -147,7 +169,8 @@ jobs:
           # mcp__github_inline_comment tool posts one separate review per comment and
           # never worked in this automation-mode setup; batched reviews are an open
           # feature request — anthropics/claude-code-action#1049.)
-          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
+          # --effort is explicit because Claude Code runs a model it doesn't know yet at high.
+          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --effort medium --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
           prompt: ${{ steps.load_prompt.outputs.prompt }}
 
       # No verdict after the first attempt usually means the agent step died early
@@ -156,7 +179,7 @@ jobs:
       # window has a chance to clear (PR-level concurrency above already serialises
       # runs per-PR, so this is the only additional backoff needed).
       - name: Wait before retry
-        if: always() && hashFiles('.claude-verdict') == ''
+        if: always() && steps.load_prompt.outcome == 'success' && hashFiles('.claude-verdict') == ''
         run: sleep 30
 
       # Single retry of the exact same review step, only when the first attempt left
@@ -164,12 +187,12 @@ jobs:
       # soft (neutral) instead of blocking — see "Gate on verdict".
       - name: Retry Claude review (no verdict from first attempt)
         id: review_retry
-        if: always() && hashFiles('.claude-verdict') == ''
+        if: always() && steps.load_prompt.outcome == 'success' && hashFiles('.claude-verdict') == ''
         continue-on-error: true
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
+          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --effort medium --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
           prompt: ${{ steps.load_prompt.outputs.prompt }}
 
       # Post the agent's line-anchored findings as ONE batched PR review (inline
@@ -290,6 +313,12 @@ jobs:
               }
             }
 
+            // The last line names the reviewed head, for the next run's incremental diff
+            // (scripts/ci/claude_review_ranges.py). Only a completed review counts, but the
+            // line is always there, so that a finding's text can't end the body as a marker.
+            const reviewedHead = verdict === null ? 'incomplete' : context.payload.pull_request.head.sha;
+            const headMarker = `\n\n<!-- claude-review-head: ${reviewedHead} -->`;
+
             // GitHub can still reject an anchor the index considered valid (e.g. a
             // multi-line span crossing hunks) — fall back body-only so nothing is
             // lost. An APPROVE additionally falls back to COMMENT for repos where
@@ -311,7 +340,7 @@ jobs:
                   owner, repo, pull_number,
                   commit_id: context.payload.pull_request.head.sha,
                   event: ev,
-                  body: b,
+                  body: b + headMarker,
                   comments: cs,
                 });
                 core.info(`Posted ${ev} review with ${cs.length} inline comment(s) (${unanchored.length} unanchored)`);

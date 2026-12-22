@@ -345,6 +345,13 @@ Options:
   nominal-mismatch escape hatch and makes every selector on
   a protocol-typed receiver look unresolved.
 
+  known_vars => [binary()] (BT-6877) — names the buffer may read as already
+  bound (a REPL session's and workspace's bindings, as `compile_expression'
+  gets them). Method bodies do not see them.
+
+  known_type_aliases => [binary()] (BT-6877) — the caller's alias declarations;
+  replaces the ambient alias cache for this request.
+
   source_path => binary() (BT-4325) — the file the buffer edits. When it
   sits under a `beamtalk.toml', the port checks the buffer with that
   file's project scope (its `[diagnostics]' table, cross-file and
@@ -1228,8 +1235,9 @@ do_handle_call({diagnostics, Source, Mode, Options}, _From, State) ->
         Source,
         Mode,
         Classes,
-        Aliases,
+        maps:get(known_type_aliases, Options, Aliases),
         Protocols,
+        maps:get(known_vars, Options, []),
         maps:get(source_path, Options, undefined)
     ),
     {reply, Result, State};
@@ -1579,16 +1587,18 @@ do_compile_method(Port, ClassSource, MethodSource, Options) ->
 %% trigger), same opt-in and same `"method"'-mode exclusion.
 %% `Protocols' is the ambient protocol-registry cache, same opt-in
 %% and same `"method"'-mode exclusion as `Classes'/`Aliases'.
+%% `KnownVars' (BT-6877) are names the buffer may read as already bound.
 %% `SourcePath' (BT-4325), when a binary, scopes the check to that file's
 %% project — see `diagnostics/3'.
-do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, SourcePath) ->
+do_diagnostics(Port, Source, Mode, Classes, Aliases, Protocols, KnownVars, SourcePath) ->
     Request0 = #{
         command => diagnostics,
         source => Source,
         mode => Mode,
         class_hierarchy => Classes,
         known_type_aliases => Aliases,
-        protocol_registry => Protocols
+        protocol_registry => Protocols,
+        known_vars => KnownVars
     },
     Request =
         case SourcePath of

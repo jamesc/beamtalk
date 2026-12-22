@@ -30,6 +30,7 @@ for manipulating state during REPL sessions.
     get_alias_table/1,
     put_alias/3,
     known_type_alias_sources/1,
+    alias_sources/1,
     alias_declaration/2
 ]).
 -ifdef(TEST).
@@ -276,6 +277,11 @@ profiling shows this path is actually hot.
 """.
 -spec known_type_alias_sources(state()) -> [binary()].
 known_type_alias_sources(#state{alias_table = AliasTable}) ->
+    alias_sources(AliasTable).
+
+-doc "`known_type_alias_sources/1` for an alias table on its own.".
+-spec alias_sources(#{binary() => alias_entry()}) -> [binary()].
+alias_sources(AliasTable) ->
     [alias_declaration(Name, Entry) || {Name, Entry} <- maps:to_list(AliasTable)].
 
 -doc """

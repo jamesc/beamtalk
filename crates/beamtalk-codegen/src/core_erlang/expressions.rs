@@ -54,18 +54,37 @@ impl CoreErlangGenerator {
             Literal::String(s) => leaf::tagged_string_lit(s),
             Literal::Symbol(s) => leaf::atom(s.to_string()),
             Literal::Character(c) => leaf::int_lit(i64::from(*c as u32)),
-            Literal::List(elements) => {
-                let mut parts: Vec<Document<'static>> = vec![Document::Str("[")];
-                for (i, elem) in elements.iter().enumerate() {
-                    if i > 0 {
-                        parts.push(Document::Str(", "));
-                    }
-                    parts.push(Self::literal_doc(elem));
-                }
-                parts.push(Document::Str("]"));
-                Document::Vec(parts)
-            }
+            Literal::List(elements) => Self::list_literal_doc(elements, Self::literal_doc),
         }
+    }
+
+    /// [`Self::literal_doc`] for a literal in **expression** position: a large
+    /// string, alone or in a list, is written as one string (BT-6786). A
+    /// pattern or guard takes `literal_doc`, which holds no call.
+    pub(super) fn expression_literal_doc(lit: &Literal) -> Document<'static> {
+        match lit {
+            Literal::String(s) => leaf::tagged_string_expr(s),
+            Literal::List(elements) => {
+                Self::list_literal_doc(elements, Self::expression_literal_doc)
+            }
+            _ => Self::literal_doc(lit),
+        }
+    }
+
+    /// `[e1, e2, …]`, each element written by `element_doc`.
+    fn list_literal_doc(
+        elements: &[Literal],
+        element_doc: fn(&Literal) -> Document<'static>,
+    ) -> Document<'static> {
+        let mut parts: Vec<Document<'static>> = vec![Document::Str("[")];
+        for (i, elem) in elements.iter().enumerate() {
+            if i > 0 {
+                parts.push(Document::Str(", "));
+            }
+            parts.push(element_doc(elem));
+        }
+        parts.push(Document::Str("]"));
+        Document::Vec(parts)
     }
 
     /// The atom a reserved pseudo-variable (`true`, `false`, `nil`) is, or
@@ -120,11 +139,9 @@ impl CoreErlangGenerator {
             match segment {
                 StringSegment::Literal(s) => {
                     if !s.is_empty() {
-                        // ADR 0089: `leaf::binary_segments` emits the *unwrapped*
-                        // inner segments (no surrounding `#{...}#`) so they can be
-                        // spliced between interpolation segments — `leaf::binary_lit`
-                        // would add the wrapper and corrupt the construction.
-                        binary_parts.push(leaf::binary_segments(s));
+                        let (binding, part) = self.interpolation_literal_parts(s);
+                        let_bindings.extend(binding);
+                        binary_parts.push(part);
                     }
                 }
                 StringSegment::Interpolation(expr) => {
@@ -148,6 +165,31 @@ impl CoreErlangGenerator {
         doc = docvec![doc, binary_doc];
 
         Ok(doc)
+    }
+
+    /// The binary part of an interpolation's literal segment, and the `let`
+    /// it needs. A small one is spliced in as its own segments; a large one is
+    /// bound as one binary and spliced as that (BT-6786).
+    fn interpolation_literal_parts(
+        &mut self,
+        text: &str,
+    ) -> (Option<Document<'static>>, Document<'static>) {
+        if text.len() < leaf::LARGE_TEXT_BYTES {
+            // ADR 0089: `leaf::binary_segments` emits the *unwrapped* inner
+            // segments (no surrounding `#{...}#`) so they can be spliced
+            // between interpolation segments — `leaf::binary_lit` would add
+            // the wrapper and corrupt the construction.
+            return (None, leaf::binary_segments(text));
+        }
+        let var = self.fresh_temp_var("interpText");
+        let binding = docvec![
+            "let ",
+            leaf::var(var.clone()),
+            " = ",
+            leaf::embedded_text(text),
+            " in "
+        ];
+        (Some(binding), leaf::binary_var_segment(var))
     }
 
     /// One interpolation segment's `let`-chain prefix (value →
@@ -259,7 +301,9 @@ impl CoreErlangGenerator {
             match seg {
                 StringSegment::Literal(s) => {
                     if !s.is_empty() {
-                        binary_parts.push(leaf::binary_segments(s));
+                        let (binding, part) = self.interpolation_literal_parts(s);
+                        inline_prefixes.extend(binding);
+                        binary_parts.push(part);
                     }
                 }
                 StringSegment::Interpolation(expr) => {

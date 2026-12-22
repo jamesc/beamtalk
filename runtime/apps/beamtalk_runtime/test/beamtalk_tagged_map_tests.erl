@@ -172,9 +172,31 @@ is_local_temp_key_test() ->
 %%% format_for_display/1 tests
 %%% ============================================================================
 
-format_for_display_tagged_test() ->
-    Map = #{'$beamtalk_class' => 'Counter', value => 0},
-    ?assertEqual(<<"Counter(value: 0)">>, beamtalk_tagged_map:format_for_display(Map)).
+%% What a value shows depends on its class (BT-6812), so the test owns the class: one with no
+%% superclass declares no secret field.
+format_for_display_tagged_test_() ->
+    Class = 'TaggedMapDisplayCounter',
+    {setup,
+        fun() ->
+            _ = beamtalk_test_boot:registry(),
+            beamtalk_test_class:start(Class, #{
+                name => Class, module => ?MODULE, superclass => none, instance_methods => #{}
+            })
+        end,
+        fun(_) -> beamtalk_test_class:stop(Class) end, fun() ->
+            Map = #{'$beamtalk_class' => Class, value => 0},
+            ?assertEqual(
+                <<"TaggedMapDisplayCounter(value: 0)">>,
+                beamtalk_tagged_map:format_for_display(Map)
+            )
+        end}.
+
+format_for_display_tagged_unregistered_class_test() ->
+    Map = #{'$beamtalk_class' => 'TaggedMapNoSuchClass', value => 0},
+    ?assertEqual(
+        <<"TaggedMapNoSuchClass(value: \"[redacted]\")">>,
+        beamtalk_tagged_map:format_for_display(Map)
+    ).
 
 format_for_display_plain_map_test() ->
     Map = #{a => 1},

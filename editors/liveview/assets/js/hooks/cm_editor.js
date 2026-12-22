@@ -51,7 +51,7 @@ import { beamtalkHighlighting } from "./bt_highlight"
 import { inlineResultsField, addInlineResult } from "./inline_results"
 import { backendCompletion, completionQuery } from "./cm_autocomplete"
 import { backendHover, hoverQuery } from "./cm_hover"
-import { backendLint, lintQuery } from "./cm_lint"
+import { backendLint, lintQuery, refreshLint } from "./cm_lint"
 import { gotoDefinition, gotoQuery } from "./cm_goto"
 
 export const CmEditor = {
@@ -145,6 +145,7 @@ export const CmEditor = {
     if (!readOnly && this.el.dataset.lintMode !== "erlang") {
       const lintMode = this.el.dataset.lintMode || null
       extensions.push(backendLint(lintQuery(this.pushEvent.bind(this), lintMode, this.tabId)))
+      this.handleEvent("lint_refresh", () => this.view && refreshLint(this.view))
     }
     // Ctrl/Cmd-click go-to-definition (BT-2666): modifier-click a class name or a
     // selector send to open its definition / implementor(s). Skipped for native

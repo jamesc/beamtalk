@@ -98,6 +98,31 @@ routing_test_() ->
             ?assertMatch([{value, _}], lists:usort([answer(S) || S <- Senders])),
             ?assertMatch([_], beamtalk_constructor_owner:owners(Class))
         end},
+        {"without the supervisor of the owners, a constructor raises a structured error", fun(
+            Class
+        ) ->
+            ok = supervisor:terminate_child(
+                beamtalk_runtime_sup, beamtalk_constructor_owner_sup
+            ),
+            try
+                ?assertError(
+                    #{
+                        error := #beamtalk_error{
+                            kind = class_unavailable,
+                            class = Class,
+                            selector = 'new:',
+                            details = #{reason := {constructor_owner_not_started, noproc}}
+                        }
+                    },
+                    new(Class, fun self/0)
+                )
+            after
+                {ok, _} = supervisor:restart_child(
+                    beamtalk_runtime_sup, beamtalk_constructor_owner_sup
+                )
+            end,
+            ?assert(is_pid(new(Class, fun self/0)))
+        end},
         {"a class that needs none never gets one", fun(Class) ->
             ok = define(Class, #{}),
             ?assertMatch(#{}, send(Class, new, [])),

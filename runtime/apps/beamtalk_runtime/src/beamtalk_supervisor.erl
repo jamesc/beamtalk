@@ -178,9 +178,8 @@ An ordinary `X supervise` send never reaches this body: the runtime routes
 it straight to `class_start/4` in the caller (`beamtalk_class_dispatch`), so
 the start does not run in the class gen_server. This shim serves the
 remaining paths: a `self supervise` (or `super supervise`) inside one of the
-class's own class methods, which runs in that class's process like the rest
-of the method body, so configuration started from there must not send to the
-same class.
+class's own class methods, which runs where that method runs: in the process
+that sent it, or in the class's constructor owner for `startLink`.
 """.
 -spec startLink(beamtalk_object()) ->
     {ok, {beamtalk_supervisor, atom(), module(), pid()}} | {error, #beamtalk_error{}}.
@@ -310,7 +309,7 @@ supervise(ClassName, Module) ->
             %% unlink but before `run_initialize/1` claims the gate, the next
             %% `supervise` waits on it and reclaims the orphan at the deadline
             %% instead of answering an uninitialised singleton.
-            start_unlinked(fun() ->
+            beamtalk_actor_start:start_unlinked(fun() ->
                 case Module:start_link() of
                     {ok, Pid} = Ok ->
                         beamtalk_supervisor_init_gate:arm_init_gate(Pid),
@@ -592,7 +591,7 @@ spawn_named_instance(ClassName, Module, Args, Name, Selector) ->
 -spec start_top_level(atom(), module(), fun(() -> term())) ->
     {ok, tuple()} | {error, term()}.
 start_top_level(ClassName, Module, StartFun) ->
-    case start_unlinked(StartFun) of
+    case beamtalk_actor_start:start_unlinked(StartFun) of
         {ok, Pid} ->
             ?LOG_INFO("Supervisor instance started", #{
                 supervisor => ClassName, module => Module, pid => Pid, domain => [beamtalk, runtime]
@@ -602,54 +601,6 @@ start_top_level(ClassName, Module, StartFun) ->
             {error, ignore};
         {error, _} = Error ->
             Error
-    end.
-
--doc """
-Run a supervisor `start_link` with exits trapped, then unlink the new
-supervisor from the caller (ADR 0135 §1: top-level supervisors are unlinked,
-like `Actor spawn`).
-
-A failing `init/1` acks the caller with `{error, Reason}` and then exits
-with `Reason` through the link; while trapping, that signal becomes an
-`'EXIT'` message (`proc_lib` flushes it) instead of killing the caller
-(BT-3965). After a successful start the link is removed, and an `'EXIT'`
-from a supervisor that died in between is flushed. The previous
-`trap_exit` flag is restored.
-""".
--spec start_unlinked(fun(() -> term())) -> {ok, pid()} | ignore | {error, term()}.
-start_unlinked(StartFun) ->
-    {links, LinkedBefore} = erlang:process_info(self(), links),
-    Trapping = process_flag(trap_exit, true),
-    try StartFun() of
-        {ok, Pid} = Ok when is_pid(Pid) ->
-            unlink(Pid),
-            receive
-                {'EXIT', Pid, _} -> ok
-            after 0 -> ok
-            end,
-            Ok;
-        Other ->
-            Other
-    after
-        process_flag(trap_exit, Trapping),
-        _ = Trapping orelse propagate_trapped_exits(LinkedBefore)
-    end.
-
-%% The caller did not trap exits, so an exit signal that reached it through a
-%% link it already had while `start_unlinked/1` was trapping would have killed
-%% it. Honour that now instead of leaving the signal as an ignored message.
-%% Only links that existed before the start are considered: the supervisor
-%% being started (and anything `proc_lib` links during the start) are not.
--spec propagate_trapped_exits([pid() | port()]) -> true.
-propagate_trapped_exits(LinkedBefore) ->
-    receive
-        {'EXIT', From, Reason} when Reason =/= normal ->
-            case lists:member(From, LinkedBefore) of
-                true -> exit(Reason);
-                false -> propagate_trapped_exits(LinkedBefore)
-            end
-    after 0 ->
-        true
     end.
 
 -doc """

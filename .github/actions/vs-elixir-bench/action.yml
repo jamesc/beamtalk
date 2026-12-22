@@ -15,6 +15,9 @@ inputs:
   rounds:
     description: Rounds per row (BENCH_ROUNDS)
     required: true
+  layouts:
+    description: Code layouts to time the build under (BENCH_LAYOUTS)
+    required: true
 runs:
   using: composite
   steps:
@@ -44,9 +47,10 @@ runs:
       env:
         BENCH_ROWS: ${{ inputs.rows }}
         BENCH_ROUNDS: ${{ inputs.rounds }}
+        BENCH_LAYOUTS: ${{ inputs.layouts }}
       run: |
         mkdir -p bench-out
-        benchmarks/vs-elixir/run.sh bench "$BENCH_ROUNDS" "$BENCH_ROWS" | tee bench-out/report.md
+        benchmarks/vs-elixir/run.sh --layouts "$BENCH_LAYOUTS" bench "$BENCH_ROUNDS" "$BENCH_ROWS" | tee bench-out/report.md
         python3 scripts/ci/vs_elixir_nightly.py parse bench-out/report.md \
           --out bench-out/results.json --expect ${BENCH_ROWS//,/ } \
           --meta "sha=$(git rev-parse --short HEAD)" "date=$(date -u +%Y-%m-%d)" "ref=$GITHUB_REF_NAME"
