@@ -41,7 +41,12 @@ This is the counterpart of `beamtalk_default_method`, which watches for a class
     {interval_do, 'Integer', instance, 'runToBy:step:do:'},
     {interval_do, 'Number', instance, 'runToBy:step:do:'},
     {interval_do, 'Interval', instance, 'do:'},
-    {interval_do, 'Interval', class, 'new:'}
+    {interval_do, 'Interval', class, 'new:'},
+    %% The native walk of an Interval that already exists
+    %% (`beamtalk_collection:to_list/1`): only what iterates it.
+    {interval_walk, 'Integer', instance, 'runToBy:step:do:'},
+    {interval_walk, 'Number', instance, 'runToBy:step:do:'},
+    {interval_walk, 'Interval', instance, 'do:'}
 ]).
 
 -doc "Whether a method the lowering `Family` stands in for has been replaced on this node.".

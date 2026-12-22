@@ -188,14 +188,20 @@ impl CoreErlangGenerator {
             counter,
             element: None,
         };
-        let state_version = self.state_version();
+        let entry_version = self.state_version();
         let integer_loop = self.generate_counted_stateful_loop(&frame, body, &plan)?;
-        debug_assert_eq!(self.state_version(), state_version);
+        let after_integer_loop = self.state_version();
 
         let value = self.interval_send_doc(receiver, bounds, &vars)?;
         let warnings = self.codegen_warnings.len();
         let list_loop =
             self.with_listed_intervals(|this| this.listed_interval_loop(value, body, &plan))?;
+        let errors = threaded_ir::verify_alternative_loops(
+            entry_version,
+            &[after_integer_loop, self.state_version()],
+            body.span,
+        );
+        self.report_threaded_ir_verify_errors(&errors, "interval loop alternatives", body.span);
         // The second lowering of the body reports what the first one did; only a
         // finding of its own (a verifier error in the listed loop) is new.
         for warning in self.codegen_warnings.split_off(warnings) {

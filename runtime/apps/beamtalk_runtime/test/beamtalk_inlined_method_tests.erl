@@ -11,13 +11,13 @@ modules and compiled call sites, is `beamtalk_interval_do_hot_load_tests`.
 
 -include_lib("eunit/include/eunit.hrl").
 
--define(FLAG, beamtalk_inlined_method:flag_key(interval_do)).
+-define(FLAGS, [beamtalk_inlined_method:flag_key(F) || F <- [interval_do, interval_walk]]).
 -define(BASELINE(Class), {beamtalk_inlined_method, baseline, Class}).
 
 %% The test starts from a node that has published none of the watched classes,
 %% and leaves the node's own baselines and flag as they were.
 setup() ->
-    Keys = [?FLAG | [?BASELINE(C) || C <- ['Integer', 'Number', 'Interval']]],
+    Keys = ?FLAGS ++ [?BASELINE(C) || C <- ['Integer', 'Number', 'Interval']],
     Saved = [{K, persistent_term:get(K)} || K <- Keys, persistent_term:get(K, absent) =/= absent],
     lists:foreach(fun persistent_term:erase/1, Keys),
     {Keys, Saved}.
@@ -56,6 +56,13 @@ note_publish_test_() ->
             publish_all(),
             publish('Integer', #{'to:' => <<"other">>, 'to:by:' => <<"by">>}, #{}),
             ?assert(replaced())
+        end},
+        {"only what iterates an Interval ends its native walk", fun() ->
+            publish_all(),
+            publish('Integer', #{'to:' => <<"other">>, 'to:by:' => <<"by">>}, #{}),
+            ?assertNot(beamtalk_inlined_method:is_replaced(interval_walk)),
+            publish('Interval', #{'do:' => <<"other">>}, #{}),
+            ?assert(beamtalk_inlined_method:is_replaced(interval_walk))
         end},
         {"a removed method", fun() ->
             publish_all(),

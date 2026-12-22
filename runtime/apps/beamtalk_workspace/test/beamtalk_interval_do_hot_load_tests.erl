@@ -53,8 +53,10 @@ teardown(_) ->
     clear_flag().
 
 clear_flag() ->
-    _ = persistent_term:erase(beamtalk_inlined_method:flag_key(interval_do)),
-    ok.
+    lists:foreach(
+        fun(Family) -> persistent_term:erase(beamtalk_inlined_method:flag_key(Family)) end,
+        [interval_do, interval_walk]
+    ).
 
 hot_load_test_() ->
     {foreach, fun setup/0, fun teardown/1, [

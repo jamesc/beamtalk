@@ -1126,6 +1126,25 @@ mod interval_do {
         }
     }
 
+    /// The integer loop and the list loop are arms of one `case`: neither may
+    /// move the enclosing state version.
+    #[test]
+    fn alternative_loops_must_not_move_the_state_version() {
+        use crate::core_erlang::threaded_ir::{VerifyError, verify_alternative_loops};
+        let at = beamtalk_core::source_analysis::Span::new(0, 1);
+        assert_eq!(verify_alternative_loops(2, &[2, 2], at), Vec::new());
+        for after in [[3, 2], [2, 3]] {
+            assert_eq!(
+                verify_alternative_loops(2, &after, at),
+                [VerifyError::AlternativeLoopMovedState {
+                    entry: 2,
+                    observed: 3,
+                    at
+                }]
+            );
+        }
+    }
+
     #[test]
     fn guard_key_matches_shared_fixture() {
         // The Erlang side asserts the same cases in

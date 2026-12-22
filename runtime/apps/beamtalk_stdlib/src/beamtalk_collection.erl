@@ -584,7 +584,7 @@ to_list(#{?BT_CLASS_TAG_KEY := 'Interval', from := From, to := To, step := Step}
     %% posts every element through the mailbox after a dispatched compare and
     %% add per step (~230 ns an element). It stands in for `Interval>>do:`, so
     %% once that is replaced the generic path runs the new one (BT-6689).
-    case beamtalk_inlined_method:is_replaced(interval_do) of
+    case beamtalk_inlined_method:is_replaced(interval_walk) of
         false -> beamtalk_interval:from(From, To, Step);
         true -> to_list_by_do(Self)
     end;
