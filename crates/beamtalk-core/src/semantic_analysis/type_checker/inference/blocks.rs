@@ -1781,6 +1781,7 @@ impl TypeChecker {
             ann,
             TypeAnnotation::SelfType { .. }
                 | TypeAnnotation::SelfClass { .. }
+                | TypeAnnotation::SelfApplied { .. }
                 | TypeAnnotation::ClassOf { .. }
         ) {
             return;

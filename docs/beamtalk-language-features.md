@@ -2621,7 +2621,7 @@ A `-> Self class` method must answer the receiver's own class or a subclass of i
 
 ### Current Semantics
 
-- Type mismatch diagnostics are warnings, never compile-stopping errors.
+- Type mismatch diagnostics are warnings, never compile-stopping errors. The exceptions are a `-> Self class` method that answers a class outside its own hierarchy (see above), and a destructuring pattern that is certain to fail (the wrong number of elements, or a literal of the wrong kind).
 - Invalid annotation forms (e.g., `Self` in parameter position) are errors.
 - `typed` classes require parameter/return annotations on non-primitive methods.
 - Data annotations (`field: x :: Integer = 0` on Value, `state: x :: Integer = 0` on Actor) are checked for defaults and assignments. When a type annotation is present, the default value is optional (`field: x :: Integer` / `state: x :: Integer`) — the type annotation is the contract, and `nil` is used internally.
@@ -7201,7 +7201,7 @@ error: `String >> shout` adds a method to String, which is not defined in this f
 
 There is no deprecation period. What stays: a `>>` in the file that defines the class (above), a live `Foo >> sel => ...` / `Foo class >> sel => ...` at the REPL, IDE / MCP `save_method` and `Class compile:source:`, and the `Foo >> #sel` reflection operator, which answers a `CompiledMethod` and is not a definition.
 
-Lookup is therefore closed: the receiver's compiled method, then each ancestor's compiled method (on the class side, the class methods; ADR 0084 runtime class-method funs count as the class's own methods), then `doesNotUnderstand:args:`. There is no extension step on either side, so loading a package cannot change which method answers a send to an existing class.
+Lookup is therefore closed: the receiver's compiled method, then each ancestor's compiled method (on the class side, the class methods; ADR 0084 runtime class-method funs count as the class's own methods), then `doesNotUnderstand:args:`. There is no extension step on either side, so loading a package cannot change which method answers a send to an existing class. The `doesNotUnderstand:args:` step is the same for a `Value`, an `Actor` and a supervisor handle, for a direct send and for `perform:`, and an inherited override counts. A `super` send of a selector no superclass defines raises `does_not_understand` without consulting the override.
 
 Migration:
 

@@ -51,6 +51,10 @@ pub struct BuilderCascade<'a> {
     /// whose parameter count fits their selector (the receiver plus one per
     /// argument).
     pub instance_method_blocks: Vec<&'a Block>,
+    /// The block literals of its `classMethods:` maps and
+    /// `addClassMethod:body:` setters that fit their selector, as
+    /// `instance_method_blocks` do.
+    pub class_method_blocks: Vec<&'a Block>,
 }
 
 impl<'a> BuilderCascade<'a> {
@@ -76,6 +80,7 @@ impl<'a> BuilderCascade<'a> {
             class_name: None,
             has_class_methods: false,
             instance_method_blocks: Vec::new(),
+            class_method_blocks: Vec::new(),
         };
         let mut last_is_register = false;
 
@@ -98,17 +103,36 @@ impl<'a> BuilderCascade<'a> {
                         _ => None,
                     };
                 }
-                "classMethods:" | "addClassMethod:body:" => cascade.has_class_methods = true,
+                "classMethods:" => {
+                    cascade.has_class_methods = true;
+                    if let [Expression::MapLiteral { pairs, .. }] = args {
+                        cascade.class_method_blocks.extend(
+                            pairs
+                                .iter()
+                                .filter_map(|pair| method_block(&pair.key, &pair.value)),
+                        );
+                    }
+                }
+                "addClassMethod:body:" => {
+                    cascade.has_class_methods = true;
+                    if let [key, value] = args {
+                        cascade.class_method_blocks.extend(method_block(key, value));
+                    }
+                }
                 "methods:" => {
                     if let [Expression::MapLiteral { pairs, .. }] = args {
                         for pair in pairs {
-                            cascade.add_instance_method(&pair.key, &pair.value);
+                            cascade
+                                .instance_method_blocks
+                                .extend(method_block(&pair.key, &pair.value));
                         }
                     }
                 }
                 "addMethod:body:" => {
                     if let [key, value] = args {
-                        cascade.add_instance_method(key, value);
+                        cascade
+                            .instance_method_blocks
+                            .extend(method_block(key, value));
                     }
                 }
                 _ => {}
@@ -117,15 +141,20 @@ impl<'a> BuilderCascade<'a> {
 
         last_is_register.then_some(cascade)
     }
+}
 
-    fn add_instance_method(&mut self, key: &Expression, value: &'a Expression) {
-        if let Expression::Literal(Literal::Symbol(sym), _) = key
-            && let Some(selector) = MessageSelector::from_symbol(sym)
-            && let Expression::Block(block) = value
-            && block.parameters.len() == selector.arity() + 1
-        {
-            self.instance_method_blocks.push(block);
-        }
+/// `value` when it is a block literal codegen and the runtime take as the method
+/// for `key`: a literal selector symbol and the receiver plus one parameter per
+/// argument. Anything else is an ordinary expression of the enclosing method.
+fn method_block<'a>(key: &Expression, value: &'a Expression) -> Option<&'a Block> {
+    if let Expression::Literal(Literal::Symbol(sym), _) = key
+        && let Some(selector) = MessageSelector::from_symbol(sym)
+        && let Expression::Block(block) = value
+        && block.parameters.len() == selector.arity() + 1
+    {
+        Some(block)
+    } else {
+        None
     }
 }
 

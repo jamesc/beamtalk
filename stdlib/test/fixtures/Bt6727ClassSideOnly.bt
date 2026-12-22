@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: a class-side override says nothing about the instances.
+
+Value subclass: Bt6727ClassSideOnly
+
+  class doesNotUnderstand: _selector args: _arguments => "class dnu"

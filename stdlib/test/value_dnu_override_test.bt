@@ -1,0 +1,104 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: a `doesNotUnderstand:args:` override on a class whose instances are
+// values is called wherever the send would otherwise raise
+// `does_not_understand`: direct, untyped, `perform:` and self sends, for an own
+// or an inherited override. Classes made with `ClassBuilder` are covered by
+// value_dnu_builder_test.bt, and hot reload of the override by
+// tests/repl-protocol/cases/value_dnu_reload.btscript.
+
+TestCase subclass: ValueDnuOverrideTest
+
+  untyped: x => x
+
+  typedSend: p :: Bt6727ValueProxy => p foo
+
+  testDirectSend => self assert: Bt6727ValueProxy new foo equals: "dnu"
+
+  testDirectSendWithArguments =>
+    self assert: (Bt6727ValueProxy new foo: 1 bar: 2) equals: "dnu"
+
+  testTypedParameterSend =>
+    self assert: (self typedSend: Bt6727ValueProxy new) equals: "dnu"
+
+  testTypedClass => self assert: Bt6727TypedValueProxy new foo equals: "dnu"
+
+  testUntypedSend =>
+    p := self untyped: Bt6727ValueProxy new
+    self assert: p foo equals: "dnu"
+    self assert: (p foo: 1 bar: 2) equals: "dnu"
+
+  testPerform =>
+    self assert: (Bt6727ValueProxy new perform: #foo) equals: "dnu"
+    self assert: ((self untyped: Bt6727ValueProxy new) perform: #foo) equals: "dnu"
+
+  testPerformWithArguments =>
+    p := self untyped: Bt6727ValueProxy new
+    self assert: (p perform: #foo: withArguments: #(1)) equals: "dnu"
+    self assert: (p perform: #foo: withArguments: #(1) timeout: 1000) equals: "dnu"
+
+  testActorCounterpart =>
+    p := Bt6727ActorProxy spawn
+    self assert: p foo equals: "dnu"
+    self assert: (p perform: #foo) equals: "dnu"
+    self assert: p selfPerform equals: "dnu"
+    p stop
+
+  testInheritedOverride =>
+    p := self untyped: Bt6727ValueProxySub new
+    @expect dnu
+    self assert: Bt6727ValueProxySub new foo equals: "dnu"
+    self assert: p foo equals: "dnu"
+    self assert: (p perform: #foo) equals: "dnu"
+    self assert: p own equals: "own"
+    self assert: p known equals: "known"
+
+  testSelfSend => self assert: Bt6727ValueProxy new selfUnknown equals: "dnu"
+
+  // As on the class side (BT-5270): `super` skips the receiver's own class, so
+  // an override that sends `super` of the unknown selector cannot loop.
+  testSuperSendRaises =>
+    self should: [Bt6727ValueProxy new superUnknown] raise: #does_not_understand
+
+  testDefinedAndInheritedMethodsStillAnswer =>
+    p := self untyped: Bt6727ValueProxy new
+    self assert: p known equals: "known"
+    self assert: p label equals: "proxy"
+    self assert: p isNil equals: false
+    self assert: p class equals: Bt6727ValueProxy
+    // As for an Actor, `respondsTo:` reports the methods, not the override.
+    self assert: (p respondsTo: #foo) equals: false
+
+  testOverrideSeesSelectorArgumentsAndSelf =>
+    p := self untyped: (Bt6727EchoProxy tag: #red)
+    self assert: (p foo: 1 bar: 2) equals: #(#red, #foo:bar:, #(1, 2))
+    self assert: p foo equals: #(#red, #foo, #())
+
+  testOverrideCanRefuse =>
+    p := self untyped: Bt6727EchoProxy new
+    e := [p refused] on: RuntimeError do: [:ex | ex]
+    self assert: e message equals: "Bt6727EchoProxy does not understand 'refused'"
+
+  testErrorRaisedInOverrideSurfaces =>
+    p := self untyped: Bt6727EchoProxy new
+    e := [p boom] on: Error do: [:ex | ex]
+    self assert: e message equals: "boom"
+
+  testSupervisorHandle =>
+    sup := (Bt6727SupervisorProxy supervise) unwrap
+    [
+      self assert: sup foo equals: "dnu"
+      self assert: (sup perform: #foo) equals: "dnu"
+    ] ensure: [sup stop]
+
+  testClassSideOverrideIsSeparate =>
+    self assert: Bt6727ClassSideOnly foo equals: "class dnu"
+    self should: [(self untyped: Bt6727ClassSideOnly new) foo] raise: #does_not_understand
+    self should: [(self untyped: Bt6727ValueProxy) foo] raise: #does_not_understand
+
+  testNoOverrideStillRaises =>
+    self should: [(self untyped: 42) foo] raise: #does_not_understand
+    self should: [(self untyped: 42) perform: #foo] raise: #does_not_understand
+    self should: [(self untyped: nil) foo] raise: #does_not_understand
+    self should: [(self untyped: "s") foo] raise: #does_not_understand

@@ -134,3 +134,31 @@ fn catch_all_dnu_class_does_not_ask_the_verdict() {
         "a catch-all DNU class never delegates to its superclass, so it has no inherited route. Got:\n{arm}"
     );
 }
+
+/// BT-6727: the end of the chain asks the runtime for the receiver's
+/// `doesNotUnderstand:args:` override; it does not raise on its own.
+#[test]
+fn hierarchy_root_asks_for_the_dnu_override() {
+    let code = codegen("abstract nil subclass: Bt6727Root\n  probe => 1\n");
+    let arm = default_arm(&code);
+    assert!(
+        arm.contains("call 'beamtalk_dispatch':'value_not_understood'(Selector, Args, Self)"),
+        "Got:\n{arm}"
+    );
+}
+
+/// BT-6727: a user override is not compiled into the class's own default arm,
+/// so callers and subclasses see it come and go with a reload.
+#[test]
+fn user_dnu_override_leaves_the_default_arm_alone() {
+    let code = codegen(concat!(
+        "Value subclass: Bt6727Proxy\n",
+        "  doesNotUnderstand: _sel args: _args => \"dnu\"\n",
+    ));
+    let arm = default_arm(&code);
+    assert!(
+        arm.contains("'inherited_target'('Bt6727Proxy', Selector)")
+            && !arm.contains("'doesNotUnderstand:args:'(Self, Selector, Args)"),
+        "Got:\n{arm}"
+    );
+}
