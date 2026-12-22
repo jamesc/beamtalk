@@ -520,7 +520,7 @@ impl CoreErlangGenerator {
                 method_source_docs.push(docvec![
                     leaf::atom(method.selector.name()),
                     " => ",
-                    leaf::binary_lit(&source_str),
+                    leaf::embedded_text(&source_str),
                 ]);
             }
             let method_source_doc = Document::Vec(method_source_docs);
@@ -535,7 +535,7 @@ impl CoreErlangGenerator {
                 method_sig_docs.push(docvec![
                     leaf::atom(method.selector.name()),
                     " => ",
-                    leaf::binary_lit(&sig_str),
+                    leaf::embedded_text(&sig_str),
                 ]);
             }
             let method_sigs_doc = Document::Vec(method_sig_docs);
@@ -550,7 +550,7 @@ impl CoreErlangGenerator {
                 class_method_sig_docs.push(docvec![
                     leaf::atom(method.selector.name()),
                     " => ",
-                    leaf::binary_lit(&sig_str),
+                    leaf::embedded_text(&sig_str),
                 ]);
             }
             let class_method_sigs_doc = Document::Vec(class_method_sig_docs);
@@ -567,14 +567,14 @@ impl CoreErlangGenerator {
                 class_method_source_docs.push(docvec![
                     leaf::atom(method.selector.name()),
                     " => ",
-                    leaf::binary_lit(&source_str),
+                    leaf::embedded_text(&source_str),
                 ]);
             }
             let class_method_source_doc = Document::Vec(class_method_source_docs);
 
             // Class-level doc comment
             let class_doc_value: Document<'static> = if let Some(ref doc) = class.doc_comment {
-                leaf::binary_lit(doc)
+                leaf::embedded_text(doc)
             } else {
                 Document::Str("'none'")
             };
@@ -589,7 +589,7 @@ impl CoreErlangGenerator {
                     method_docs_parts.push(docvec![
                         leaf::atom(method.selector.name()),
                         " => ",
-                        leaf::binary_lit(doc),
+                        leaf::embedded_text(doc),
                     ]);
                 }
             }
