@@ -144,35 +144,40 @@ impl ClassHierarchy {
         })
     }
 
-    /// Check if a class explicitly overrides `doesNotUnderstand:args:` on the instance side.
+    /// Whether a `doesNotUnderstand:args:` override answers unknown instance
+    /// messages sent to `class_name`: its own, or one it inherits (BT-6775).
     ///
-    /// Returns true only if the class itself (not an ancestor) defines the method.
-    /// Classes with instance-side DNU override accept any instance message.
+    /// `ProtoObject`'s definition is the root default, which raises, so it is
+    /// not an override. The walk stops at an unknown superclass;
+    /// [`Self::has_cross_file_parent`] covers that case.
     #[must_use]
     pub fn has_instance_dnu_override(&self, class_name: &str) -> bool {
-        self.has_dnu_override_in(class_name, |info| &info.methods)
+        self.ancestors(class_name)
+            .any(|info| Self::defines_dnu_override(info, &info.methods))
     }
 
-    /// Check if a class explicitly overrides `doesNotUnderstand:args:` on the class side.
-    ///
-    /// Returns true only if the class itself (not an ancestor) defines the method.
-    /// Classes with class-side DNU override accept any class message (e.g., `Erlang`).
+    /// The class-side counterpart of [`Self::has_instance_dnu_override`]
+    /// (e.g. `Erlang`).
     #[must_use]
     pub fn has_class_dnu_override(&self, class_name: &str) -> bool {
-        self.has_dnu_override_in(class_name, |info| &info.class_methods)
+        self.ancestors(class_name)
+            .any(|info| Self::defines_dnu_override(info, &info.class_methods))
     }
 
-    fn has_dnu_override_in(
-        &self,
-        class_name: &str,
-        get_methods: impl Fn(&ClassInfo) -> &Vec<MethodInfo>,
-    ) -> bool {
-        self.classes.get(class_name).is_some_and(|info| {
-            get_methods(info).iter().any(|m| {
-                m.selector.as_str() == "doesNotUnderstand:args:"
-                    && m.defined_in.as_str() == class_name
+    /// Whether `class_name` itself, not an ancestor, overrides
+    /// `doesNotUnderstand:args:` on the instance side.
+    #[must_use]
+    pub fn defines_instance_dnu_override(&self, class_name: &str) -> bool {
+        self.classes
+            .get(class_name)
+            .is_some_and(|info| Self::defines_dnu_override(info, &info.methods))
+    }
+
+    fn defines_dnu_override(info: &ClassInfo, methods: &[MethodInfo]) -> bool {
+        info.name.as_str() != "ProtoObject"
+            && methods.iter().any(|m| {
+                m.selector.as_str() == "doesNotUnderstand:args:" && m.defined_in == info.name
             })
-        })
     }
 
     /// The classes a sealed-method lookup from `start_class` checks: its

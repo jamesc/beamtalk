@@ -63,8 +63,10 @@ impl TypeChecker {
         // warnings only for sealed classes — not all classes with instance DNU,
         // which would hide valid diagnostics on normal classes. This carve-out
         // is specific to this call site (see `receiver_knowledge` doc comment
-        // for why it is not folded into the shared classifier).
-        let is_sealed_with_instance_dnu = hierarchy.has_instance_dnu_override(class_name)
+        // for why it is not folded into the shared classifier). It asks for the
+        // class's own override: an inherited one (BT-6775) answers instance
+        // messages, and says nothing about the class side.
+        let is_sealed_with_instance_dnu = hierarchy.defines_instance_dnu_override(class_name)
             && hierarchy
                 .get_class(class_name)
                 .is_some_and(|info| info.is_sealed);

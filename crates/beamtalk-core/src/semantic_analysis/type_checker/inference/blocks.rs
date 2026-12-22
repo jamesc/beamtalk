@@ -1361,7 +1361,7 @@ impl TypeChecker {
     /// — so the caller must not re-infer any argument on top of this.
     ///
     /// `pub(super)` so `type_checker::tests` can unit-test the
-    /// class-side/instance-side DNU-override branch directly — a `Union`
+    /// class-side/instance-side lookup branch directly — a `Union`
     /// receiver combined with `is_class_side_send: true` isn't reachable
     /// through today's other type-checker features (a class-side send's
     /// receiver is always a `ClassReference` or `self`, both of which are
@@ -1416,19 +1416,9 @@ impl TypeChecker {
             if !hierarchy.has_class(resolve_name) {
                 continue;
             }
-            // Branch the DNU-override check on class-side vs
-            // instance-side, mirroring the `find_class_method`/`find_method`
-            // branch immediately below — a class-side-only or
-            // instance-side-only override must only skip the matching send
-            // kind, not both.
-            let has_dnu_override = if is_class_side_send {
-                hierarchy.has_class_dnu_override(resolve_name)
-            } else {
-                hierarchy.has_instance_dnu_override(resolve_name)
-            };
-            if has_dnu_override {
-                continue;
-            }
+            // A `doesNotUnderstand:args:` override, own or inherited, does not
+            // matter here: it answers only what no method does, so a method
+            // found below is the one that runs.
             let method_lookup = if is_class_side_send {
                 hierarchy.find_class_method(resolve_name, selector_name)
             } else {

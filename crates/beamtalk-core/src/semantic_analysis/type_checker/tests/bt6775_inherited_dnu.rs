@@ -1,0 +1,97 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! An inherited `doesNotUnderstand:args:` override is seen: a send to a
+//! subclass of an override gets no "does not understand" hint (BT-6775).
+
+use super::common::*;
+
+const ROOTS: [&str; 3] = ["Value", "Object", "Actor"];
+
+/// `Base < root`, `Mid < Base`, `Leaf < Mid`, with `method` on `Base`.
+fn chain(root: &str, method: &str, sends: &str) -> Vec<String> {
+    let source = format!(
+        "{root} subclass: Base\n{method}\n\nBase subclass: Mid\n\nMid subclass: Leaf\n\n{sends}\n"
+    );
+    diags_parse_ok(&source)
+        .into_iter()
+        .map(|d| d.message.to_string())
+        .collect()
+}
+
+fn assert_no_dnu(messages: &[String], context: &str) {
+    assert!(
+        !messages.iter().any(|m| m.contains("does not understand")),
+        "{context}: {messages:?}"
+    );
+}
+
+fn dnu_count(messages: &[String]) -> usize {
+    messages
+        .iter()
+        .filter(|m| m.contains("does not understand"))
+        .count()
+}
+
+#[test]
+fn instance_override_is_inherited() {
+    let method = "  doesNotUnderstand: selector args: arguments => 1";
+    for root in ROOTS {
+        for class in ["Base", "Mid", "Leaf"] {
+            let new = if root == "Actor" { "spawn" } else { "new" };
+            let messages = chain(root, method, &format!("{class} {new} zork"));
+            assert_no_dnu(&messages, &format!("{root} / {class}"));
+        }
+    }
+}
+
+#[test]
+fn class_side_override_is_inherited() {
+    let method = "  class doesNotUnderstand: selector args: arguments => 1";
+    for root in ROOTS {
+        for class in ["Base", "Mid", "Leaf"] {
+            let messages = chain(root, method, &format!("{class} zork"));
+            assert_no_dnu(&messages, &format!("{root} / {class} class"));
+        }
+    }
+}
+
+#[test]
+fn no_override_keeps_the_hint() {
+    for root in ROOTS {
+        let new = if root == "Actor" { "spawn" } else { "new" };
+        for class in ["Base", "Mid", "Leaf"] {
+            let instance = chain(root, "  other => 1", &format!("{class} {new} zork"));
+            assert_eq!(dnu_count(&instance), 1, "{root} / {class}: {instance:?}");
+            let class_side = chain(root, "  other => 1", &format!("{class} zork"));
+            assert_eq!(dnu_count(&class_side), 1, "{root} / {class}: {class_side:?}");
+        }
+    }
+}
+
+#[test]
+fn an_override_covers_only_its_own_side() {
+    let instance_only = chain(
+        "Value",
+        "  doesNotUnderstand: selector args: arguments => 1",
+        "Leaf zork",
+    );
+    assert_eq!(dnu_count(&instance_only), 1, "{instance_only:?}");
+    let class_only = chain(
+        "Value",
+        "  class doesNotUnderstand: selector args: arguments => 1",
+        "Leaf new zork",
+    );
+    assert_eq!(dnu_count(&class_only), 1, "{class_only:?}");
+}
+
+#[test]
+fn a_method_inherited_through_an_override_keeps_its_block_parameter_types() {
+    let messages = chain(
+        "Value",
+        "  doesNotUnderstand: selector args: arguments => 1\n\n  \
+         visit: block :: Block(Integer, Object) => block value: 1",
+        "Leaf new visit: [:n | n zork]",
+    );
+    assert_eq!(dnu_count(&messages), 1, "{messages:?}");
+}

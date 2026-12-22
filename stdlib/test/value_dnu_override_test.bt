@@ -47,7 +47,6 @@ TestCase subclass: ValueDnuOverrideTest
 
   testInheritedOverride =>
     p := self untyped: Bt6727ValueProxySub new
-    @expect dnu
     self assert: Bt6727ValueProxySub new foo equals: "dnu"
     self assert: p foo equals: "dnu"
     self assert: (p perform: #foo) equals: "dnu"
