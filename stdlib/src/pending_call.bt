@@ -29,7 +29,7 @@
 ///       Result error: e -> self finish: "failed: {e message}";
 ///       _ -> msg =:= {#tooSlow, call} ifTrue: [
 ///         call cancel
-///         self finish: "gave up: {call timeoutError message}"
+///         self finish: "gave up: {call timeoutError hint}"
 ///       ]
 ///     ]
 ///     nil
@@ -42,7 +42,7 @@
 ///
 /// - **No timeout of its own.** The call waits until it is answered or cancelled, or
 ///   the receiver dies. Use a `Timer`, as above. A receiver that a failed migration
-///   has suspended never answers; `timeoutError` then says why.
+///   has suspended never answers; the `hint` of `timeoutError` then says why.
 /// - **Failures arrive as answers**, also when the receiver was already dead.
 ///   `send:to:` raises only for a mistake in the call itself.
 /// - **Pass data, not blocks.** A block is code of the sender's class. After two
@@ -124,7 +124,7 @@ sealed typed Object subclass: PendingCall native: beamtalk_pending_call
 
   /// The `timeout` error an ordinary send to this receiver would raise now, for the
   /// message of a call that took too long. If a failed migration has suspended the
-  /// receiver, the error says so.
+  /// receiver, its `hint` says so.
   ///
   /// Asks the receiver's node for 200 ms at most. Does not cancel the call.
   ///

@@ -4945,7 +4945,7 @@ typed Server subclass: Asker
       Result error: e -> self finish: "failed: {e message}";
       _ -> msg =:= {#tooSlow, call} ifTrue: [
         call cancel
-        self finish: "gave up: {call timeoutError message}"
+        self finish: "gave up: {call timeoutError hint}"
       ]
     ]
     nil
@@ -4958,7 +4958,7 @@ typed Server subclass: Asker
 
 - **`send:to:` and `send:to:withArguments:`** take the selector, the actor and a `List`. The receiver is any actor: compiled or `native:`, named, on another node, or behind `withTimeout:`. They raise only for a mistake in the call itself: something that is not an actor (`type_error`), the sender itself (`invalid_pending_call`), an argument that can't go to another node (`not_serialisable`), or a selector that is answered in the caller, such as `stop` or `pid` (`unsupported_operation`).
 - **`answerIn: msg`** answers `nil` when `msg` is about something else, so one `handleInfo:` can hold many calls. Otherwise it answers `Result ok:` with the value, or `Result error:` with the exception the ordinary send would have raised, also when the receiver was already dead.
-- **No timeout of its own.** Use a `Timer`, as above. `cancel` guarantees that no answer reaches `handleInfo:` afterwards; the receiver is not told and may still do the work. `timeoutError` is the error an ordinary send would raise now, and says so if a failed migration has suspended the receiver.
+- **No timeout of its own.** Use a `Timer`, as above. `cancel` guarantees that no answer reaches `handleInfo:` afterwards; the receiver is not told and may still do the work. `timeoutError` is the error an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the receiver.
 - **Reloads:** the call goes on across any number of reloads and a state migration of the sender's class, and the newest code gets the answer. Pass data, not blocks: a block is code of the sender's class.
 - **Only the process that made a call can use it.** `answerIn:` and `cancel` raise `invalid_pending_call` in another process, and a call can't be sent to another node.
 - **Only a `Server` gets the answer.** The lint `pending-call-unanswered` warns about a `PendingCall send:` in a class that is no `Server`, or that has no `handleInfo:`.

@@ -212,6 +212,8 @@ raise_down(#{receiver := Receiver, selector := Selector, name := Name}, Reason) 
 had already arrived. An answer that is in the mailbox is removed, and one that is sent
 later is dropped.
 """.
+%% `gen_server:request_id()` is opaque, but only its monitor tells whether the call waits.
+-dialyzer({no_opaque, cancel/1}).
 -spec cancel(t()) -> boolean().
 cancel(#{?BT_CLASS_TAG_KEY := 'PendingCall', request := Request} = Self) ->
     check_owner(Self, cancel),
