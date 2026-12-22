@@ -193,7 +193,7 @@ actor_cursor_from_state(Pid, State, Parent, Path) ->
         kind => actor,
         pid => Pid,
         available => true,
-        subject => beamtalk_actor_redaction:redact_actor_state(State),
+        subject => beamtalk_actor_redaction:redact_process_state(Pid, State),
         page => 0,
         parent => Parent,
         path => Path,
@@ -338,7 +338,7 @@ actor_cursor(Pid, Parent, Path) ->
     {Available, Snapshot} =
         case beamtalk_process_navigation:guarded_state(Pid) of
             %% BT-6762: a view never shows a `class secretState` slot.
-            {ok, State} -> {true, beamtalk_actor_redaction:redact_actor_state(State)};
+            {ok, State} -> {true, beamtalk_actor_redaction:redact_process_state(Pid, State)};
             unavailable -> {false, nil}
         end,
     #{
@@ -867,8 +867,8 @@ foreign_state_fields(Pid) ->
             %% `String` leaf, not a drillable Integer `#collection`.
             %% BT-6768: a supervisor's state holds its children's start arguments.
             State = coerce_foreign_value(
-                beamtalk_actor_redaction:redact_actor_state(
-                    beamtalk_actor_redaction:redact_supervisor_state(State0)
+                beamtalk_actor_redaction:redact_process_state(
+                    Pid, beamtalk_actor_redaction:redact_supervisor_state(State0)
                 ),
                 foreign
             ),

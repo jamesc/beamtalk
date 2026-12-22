@@ -63,7 +63,7 @@ The `notify` actor must implement:
 %% Public API
 -export([start_link/1]).
 -ifdef(TEST).
--export([start/1]).
+-export([start/1, start_subprocess/2]).
 -endif.
 %% Class-side constructors (ADR 0101): called via FFI from the compiled
 %% `bt@stdlib@reactive_subprocess` native facade's class methods.
@@ -207,7 +207,9 @@ start_subprocess(Config, Selector) ->
             );
         {error, #beamtalk_error{} = Err} ->
             beamtalk_result:from_tagged_tuple({error, Err});
-        {error, Reason} ->
+        {error, Reason0} ->
+            %% A stack frame of the failed start can hold the environment (BT-6798).
+            Reason = beamtalk_actor_redaction:redact_start_failure(?MODULE, Reason0),
             Err0 = beamtalk_error:new(runtime_error, 'ReactiveSubprocess', Selector),
             Err1 = beamtalk_error:with_message(
                 Err0,

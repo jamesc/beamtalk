@@ -720,7 +720,9 @@ strip_unknown_segment(General, Type) ->
 %% ?BS_FAIL_VALUE_BYTES bytes — renders as its Beamtalk `printString`, whose
 %% primitive printing runs no user code. Anything else (a list, tuple or map,
 %% including a Value Object or a future, a pid, a fun) renders with the
-%% Erlang term format limited to depth 20 (`~0tP`). So the formatter runs no
+%% Erlang term format limited to depth 20 (`~0tP`), where a value whose class
+%% overrides `printString` shows as `ClassName(...)`, not its fields: the
+%% override may hide them (BT-6798). So the formatter runs no
 %% user `printString` and never awaits a future. Its cost is bounded by the
 %% byte cap and the depth limit, not by the size of the value, with one
 %% exception: an integer is printed in full before the message is cut, so a
@@ -766,7 +768,57 @@ bs_fail_scalar(_) ->
 
 -spec bs_fail_term(term()) -> binary().
 bs_fail_term(Value) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~0tP", [Value, ?BS_FAIL_VALUE_DEPTH])).
+    case bs_fail_own_print(Value) of
+        {true, ClassName} ->
+            beamtalk_value_print:elided(ClassName);
+        false ->
+            Shown = bs_fail_hide(Value, ?BS_FAIL_VALUE_DEPTH),
+            beamtalk_error:chars_to_binary(io_lib:format("~0tP", [Shown, ?BS_FAIL_VALUE_DEPTH]))
+    end.
+
+%% `Term` with each value whose class overrides `printString` replaced by
+%% `{ClassName, '...'}`. `Depth` counts as `~P` does, one level per nesting and
+%% per list element, and nothing is kept past it, so the cost has the same bound
+%% as the message.
+-spec bs_fail_hide(term(), integer()) -> term().
+bs_fail_hide(Term, Depth) when
+    Depth < 0, (is_list(Term) orelse is_map(Term) orelse is_tuple(Term))
+->
+    '...';
+bs_fail_hide([Head | Tail], Depth) ->
+    [bs_fail_hide(Head, Depth - 1) | bs_fail_hide(Tail, Depth - 1)];
+bs_fail_hide(Tuple, Depth) when is_tuple(Tuple) ->
+    list_to_tuple([bs_fail_hide(Element, Depth - 1) || Element <- tuple_to_list(Tuple)]);
+bs_fail_hide(Map, Depth) when is_map(Map) ->
+    case bs_fail_own_print(Map) of
+        {true, ClassName} -> {ClassName, '...'};
+        false -> bs_fail_hide_entries(maps:next(maps:iterator(Map)), Depth, ?BS_FAIL_VALUE_DEPTH)
+    end;
+bs_fail_hide(Term, _Depth) ->
+    Term.
+
+%% The first `Left` entries only: `?BS_FAIL_VALUE_DEPTH` of them fill the message.
+-spec bs_fail_hide_entries(
+    none | {term(), term(), maps:iterator()}, integer(), non_neg_integer()
+) -> map().
+bs_fail_hide_entries({Key, Value, Next}, Depth, Left) when Left > 0 ->
+    Rest = bs_fail_hide_entries(maps:next(Next), Depth, Left - 1),
+    Rest#{bs_fail_hide(Key, Depth - 1) => bs_fail_hide(Value, Depth - 1)};
+bs_fail_hide_entries(_Done, _Depth, _Left) ->
+    #{}.
+
+%% Whether `Term` is a value whose (user) class overrides `printString`. Yes if
+%% that cannot be found out.
+-spec bs_fail_own_print(term()) -> {true, atom()} | false.
+bs_fail_own_print(#{?BT_CLASS_TAG_KEY := ClassName}) when is_atom(ClassName) ->
+    try beamtalk_value_print:override(ClassName) of
+        user -> {true, ClassName};
+        _ -> false
+    catch
+        _:_ -> {true, ClassName}
+    end;
+bs_fail_own_print(_Term) ->
+    false.
 
 -spec bs_fail_truncate(unicode:chardata()) -> unicode:chardata().
 bs_fail_truncate(Printed) ->

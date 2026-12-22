@@ -187,8 +187,28 @@ handle_term_inspect_redacts_secret_slots_test() ->
         gen_server:stop(ActorPid)
     end.
 
+%% BT-6798: the same for a `native:` actor, whose state names no class: the
+%% backing module (this one) declares the slot.
+handle_term_inspect_redacts_a_native_actors_secret_slots_test() ->
+    {ok, ActorPid} = gen_server:start_link(?MODULE, native, []),
+    PidBin = list_to_binary(pid_to_list(ActorPid)),
+    Msg = beamtalk_test_repl:make_msg(<<"inspect">>, <<"i-native">>, undefined),
+    try
+        ?assertEqual(
+            {inspect, #{token => <<"[redacted]">>, count => 7}},
+            beamtalk_repl_ops_actors:handle_term(
+                <<"inspect">>, #{<<"actor">> => PidBin}, Msg, self()
+            )
+        )
+    after
+        gen_server:stop(ActorPid)
+    end.
+
 '__beamtalk_secrets'() -> {[token], []}.
 
+init(native) ->
+    erlang:put('$beamtalk_actor', 'Bt6798Native'),
+    {ok, #{token => <<"tok-s3cret">>, count => 7}};
 init([]) ->
     erlang:put('$beamtalk_actor', 'Bt6762Secret'),
     {ok, #{

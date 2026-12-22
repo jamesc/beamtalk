@@ -925,3 +925,24 @@ supervisor_reports_hide_the_environment(Open, Key) ->
     Leaks = [M || #{msg := M} <- Events, string:find(Text(M), "zqxv-planted-env") =/= nomatch],
     ?assertEqual([], [L || {report, #{label := L}} <- Leaks]),
     ?assertEqual([], Leaks).
+
+%% BT-6798: the error of a start that fails in `init/1` does not show the
+%% environment. `open...` always passes `notify`; without it the start fails with
+%% the config in its stack frame.
+failed_start_error_hides_the_environment_test_() ->
+    [
+        {atom_to_list(Key), fun() ->
+            {ok, _} = application:ensure_all_started(beamtalk_runtime),
+            Config = #{
+                executable => <<"/bin/true">>, Key => #{<<"TOKEN">> => <<"zqxv-env-marker">>}
+            },
+            Result = beamtalk_test_log:quietly(fun() ->
+                beamtalk_reactive_subprocess:start_subprocess(Config, 'open:args:notify:')
+            end),
+            Text = lists:flatten(io_lib:format("~p", [Result])),
+            ?assertNotEqual(nomatch, string:find(Text, "Failed to start reactive subprocess")),
+            ?assertNotEqual(nomatch, string:find(Text, "[redacted]")),
+            ?assertEqual(nomatch, string:find(Text, "zqxv-env-marker"))
+        end}
+     || Key <- [env, clean_env]
+    ].

@@ -49,8 +49,9 @@ filter redacts the values of the child class's secret slots there; see
 "Start arguments" below.
 
 Beamtalk's own views of a live actor (the Inspector, the REPL / MCP /
-workspace `inspect` op) redact the secret slots with redact_actor_state/1
-(BT-6762).
+workspace `inspect` op) redact the secret slots with redact_process_state/2
+(BT-6762), a `native:` actor's by the slots its backing module exports
+(BT-6798).
 
 The declarations protect logs and views; they are not an access control.
 Anyone with Erlang access to the node can read the actor's memory:
@@ -109,15 +110,18 @@ slots are the secret keys of the start arguments.
 
 Arguments a supervisor passes on that are not keyed by slot name, and the
 arguments of a child that is itself a supervisor, are not covered: a
-supervisor class declares no secret state. Nor is a `startChild:` request still
-queued in the mailbox of a dynamic supervisor that crashes: its `proc_lib`
-report names no child class.
+supervisor class declares no secret state.
+
+A `startChild:` request still queued in the mailbox of a dynamic supervisor that
+crashes names no class. Its `proc_lib` report does: the pool's process
+dictionary, which the report lists, holds the child class (BT-6798).
 """.
 
 -include("beamtalk.hrl").
+-include("beamtalk_supervisor_internal.hrl").
 
 -export([format_status/2, merge_secrets/3, redact_actor_state/1, redacted/0, secret_slots/1]).
--export([redact_start_failure/2, redact_supervisor_state/1]).
+-export([redact_process_state/2, redact_start_failure/2, redact_supervisor_state/1]).
 -export([install_crash_report_filter/0, crash_report_filter/2]).
 
 -define(REDACTED, <<"[redacted]">>).
@@ -175,6 +179,32 @@ redact_actor_state(#{?BT_CLASS_MOD_KEY := Module} = State) when is_atom(Module) 
     end;
 redact_actor_state(State) ->
     State.
+
+-doc """
+The state of the local process `Pid`, as `sys:get_state/1` answers it, with its
+secret slots redacted, for Beamtalk's own views of it (BT-6798). A state that
+names its class is redacted as in redact_actor_state/1. Any other state is
+redacted by the slots that the process's callback module exports in
+`'__beamtalk_secrets'/0` (a `native:` actor's backing module), in every map in
+it, so that a `gen_statem`'s `{StateName, Data}` is covered. A module that
+exports none leaves the state unchanged. Never raises: if the module or its
+metadata cannot be read, the whole state is replaced.
+""".
+-spec redact_process_state(pid(), term()) -> term().
+redact_process_state(_Pid, #{?BT_CLASS_MOD_KEY := Module} = State) when is_atom(Module) ->
+    redact_actor_state(State);
+redact_process_state(Pid, State) ->
+    try
+        {Module, _Function, _Arity} = proc_lib:translate_initial_call(Pid),
+        Redacted = redact_slots(State, exported_slots(Module)),
+        %% A process that has ended no longer names its module.
+        case is_process_alive(Pid) of
+            true -> Redacted;
+            false -> ?REDACTED
+        end
+    catch
+        _:_ -> ?REDACTED
+    end.
 
 -doc """
 `'__beamtalk_secrets'/0` helper: append a class's own secret slots and
@@ -453,14 +483,18 @@ redact_supervisor_crash(Report) ->
     end.
 
 %% A crashed supervisor's `proc_lib` report: a queued `start_child` request and
-%% the reason can hold start arguments.
+%% the reason can hold start arguments. A pool's queued request names no class;
+%% its dictionary holds the child class.
 -spec redact_supervisor_info(list()) -> list().
 redact_supervisor_info(Info) ->
     try
-        Slots = mentioned_slots([
-            Value
-         || {Key, Value} <- Info, Key =:= messages orelse Key =:= error_info
-        ]),
+        Slots = lists:usort(
+            pool_child_slots(Info) ++
+                mentioned_slots([
+                    Value
+                 || {Key, Value} <- Info, Key =:= messages orelse Key =:= error_info
+                ])
+        ),
         [
             case Item of
                 {Key, Value} when Key =:= messages; Key =:= error_info ->
@@ -480,6 +514,17 @@ redact_supervisor_info(Info) ->
                 end
              || Item <- Info
             ]
+    end.
+
+%% The secret slots of a crashed pool's child class, from the entry that
+%% `beamtalk_supervisor:dynamic_init/3` keeps in its process dictionary.
+-spec pool_child_slots(list()) -> [atom()].
+pool_child_slots(Info) ->
+    {dictionary, Dict} = lists:keyfind(dictionary, 1, Info),
+    case lists:keyfind(?CHILD_CLASS_KEY, 1, Dict) of
+        {_, {_Class, Module}} -> module_slots(Module);
+        {_, {_Class, Module, _Kind}} -> module_slots(Module);
+        false -> []
     end.
 
 %% The secret slots of every class whose module is named by an MFA or a stack

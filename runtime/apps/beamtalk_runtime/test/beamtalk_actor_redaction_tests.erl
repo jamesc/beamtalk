@@ -19,6 +19,7 @@ capture crash reports.
 
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include("beamtalk_supervisor_internal.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, format_status/1]).
@@ -71,9 +72,17 @@ init({supervise, Strategy, Start, MaxChildren}) ->
     Capacity = beamtalk_supervisor_capacity:init_child_capacity(MaxChildren),
     Wrapped = beamtalk_supervisor_capacity:wrap_capped_child_spec(Spec, MaxChildren, Capacity),
     {ok, {#{strategy => Strategy, intensity => 1, period => 60}, [Wrapped]}};
+init({pool, Class, Module, Start}) ->
+    %% As `beamtalk_supervisor:dynamic_init/3` records the child class.
+    put(?CHILD_CLASS_KEY, {Class, Module, actor}),
+    init({supervise, simple_one_for_one, Start, infinity});
 init(#{token := _, mode := fail} = Args) ->
     %% The start arguments are in the failing stack frame.
     fail_without_clause(Args);
+init({marked, State}) ->
+    %% As a backing module that registers itself as an actor.
+    put('$beamtalk_actor', 'SecretNativeActor'),
+    {ok, State};
 init(State) ->
     {ok, State}.
 
@@ -979,3 +988,127 @@ supervisor_proc_lib_report_uses_one_slot_set_test() ->
         )
     ),
     ?assertEqual({exit, {crash, #{token => ?R}}, []}, proplists:get_value(error_info, Out)).
+
+%%% ----------------------------------------------------------------------
+%%% BT-6798: a native actor's state, a crashed pool's queued starts
+%%% ----------------------------------------------------------------------
+
+%% The Inspector's view of a `native:` actor, whose state names no class.
+native_actor_state_is_redacted_test() ->
+    State = #{token => ?START_ARG, count => 7},
+    {ok, Pid} = gen_server:start(?MODULE, {marked, State}, []),
+    try
+        Cursor = beamtalk_inspector:on(Pid),
+        ?assertEqual(#{token => ?R, count => 7}, beamtalk_inspector:subjectOf(Cursor)),
+        assert_no_start_arg(beamtalk_inspector:refresh(Cursor)),
+        assert_no_start_arg(beamtalk_inspector:printString(Cursor, 3))
+    after
+        gen_server:stop(Pid)
+    end.
+
+%% A backing module that does not mark its process gets the view of a foreign one.
+unmarked_native_actor_state_is_redacted_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Args = #{token => ?START_ARG, count => 7},
+    {ok, Pid} = beamtalk_actor:safe_spawn('bt@secret_native_actor', Args),
+    try
+        Fields = beamtalk_inspector:fieldsOf(beamtalk_inspector:on(Pid)),
+        ?assertEqual([#{token => ?R, count => 7}], [V || #{name := state, value := V} <- Fields])
+    after
+        gen_server:stop(Pid)
+    end.
+
+redact_process_state_test_() ->
+    Secret = #{token => ?START_ARG, count => 1},
+    Hidden = #{token => ?R, count => 1},
+    {setup, fun start/0, fun gen_server:stop/1, fun(Pid) ->
+        [
+            {"gen_statem state",
+                ?_assertEqual(
+                    {open, Hidden},
+                    beamtalk_actor_redaction:redact_process_state(Pid, {open, Secret})
+                )},
+            {"no secrets exported",
+                ?_assertEqual(
+                    Secret,
+                    beamtalk_actor_redaction:redact_process_state(whereis(kernel_sup), Secret)
+                )}
+        ]
+    end}.
+
+%% A process that ended after its state was read names no module any more.
+redact_process_state_of_an_ended_process_fails_closed_test() ->
+    Pid = start(),
+    ok = gen_server:stop(Pid),
+    ?assertEqual(
+        ?R, beamtalk_actor_redaction:redact_process_state(Pid, #{token => ?START_ARG})
+    ).
+
+%% A pool that crashes with `startChild:` requests still in its mailbox.
+crash_pool_with_queued_start(ChildModule, Args) ->
+    logged(fun() ->
+        process_flag(trap_exit, true),
+        Start = {beamtalk_supervisor, start_dynamic_child, [ChildModule, #{}]},
+        {ok, Sup} = supervisor:start_link(?MODULE, {pool, 'Child', ChildModule, Start}),
+        true = erlang:suspend_process(Sup),
+        exit(Sup, abnormal_parent_exit),
+        _ = gen_server:send_request(Sup, {start_child, [Args]}),
+        _ = gen_server:send_request(Sup, {start_child, [Args, bt6798_child]}),
+        MRef = monitor(process, Sup),
+        true = erlang:resume_process(Sup),
+        ?awaitMessage({'DOWN', MRef, process, Sup, _})
+    end).
+
+queued_messages(Events) ->
+    [Queued] = [
+        proplists:get_value(messages, Info)
+     || #{msg := {report, #{label := {proc_lib, crash}, report := [Info | _]}}} <- Events
+    ],
+    Queued.
+
+crashed_pool_hides_queued_start_args_test_() ->
+    [
+        {Kind, fun() ->
+            Events = crash_pool_with_queued_start(Module, Args),
+            [Slot] = [S || {S, ?START_ARG} <- maps:to_list(Args)],
+            ?assertMatch(
+                [
+                    {'$gen_call', _, {start_child, [#{Slot := ?R}]}},
+                    {'$gen_call', _, {start_child, [#{Slot := ?R}, bt6798_child]}}
+                ],
+                queued_messages(Events)
+            ),
+            assert_no_start_arg(Events)
+        end}
+     || {Kind, Module, Args} <- secret_children()
+    ].
+
+crashed_pool_without_secrets_shows_queued_start_args_test() ->
+    Args = #{value => ?START_ARG},
+    ?assertMatch(
+        [
+            {'$gen_call', _, {start_child, [Args]}},
+            {'$gen_call', _, {start_child, [Args, bt6798_child]}}
+        ],
+        queued_messages(crash_pool_with_queued_start('bt@arithmetic_actor', Args))
+    ).
+
+%% What a crash log shows of a value: its fields, whatever its `printString`
+%% answers. A slot declared secret hides the value it holds.
+crash_log_hides_a_value_only_in_a_secret_slot_test() ->
+    Value = fun(Text) -> #{?BT_CLASS_TAG_KEY => 'BtTok', secret => Text} end,
+    Events = logged(fun() ->
+        {ok, Pid} = gen_server:start(
+            ?MODULE, #{token => Value(<<"in-secret-slot">>), count => Value(<<"in-open-slot">>)}, []
+        ),
+        MRef = monitor(process, Pid),
+        gen_server:cast(Pid, {cast, 'login:', [Value(<<"in-secret-send">>)], #{}}),
+        ?awaitMessage({'DOWN', MRef, process, Pid, _})
+    end),
+    [Report] = [R || #{msg := {report, #{label := {gen_server, terminate}} = R}} <- Events],
+    ?assertEqual(
+        #{token => ?R, count => Value(<<"in-open-slot">>)}, maps:get(state, Report)
+    ),
+    Text = lists:flatten(io_lib:format("~p", [Events])),
+    ?assertEqual(nomatch, string:find(Text, "in-secret-slot")),
+    ?assertEqual(nomatch, string:find(Text, "in-secret-send")).
