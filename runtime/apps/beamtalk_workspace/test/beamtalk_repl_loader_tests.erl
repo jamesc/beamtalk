@@ -8,6 +8,10 @@
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
+%% Called from a class compiled by
+%% `t_load_over_running_old_code_names_the_ended/0`.
+-export([await/1]).
+
 %%====================================================================
 %% Helpers
 %%====================================================================
@@ -1287,6 +1291,89 @@ t_two_protocol_reloads(Proj) ->
     [Version] = [V || V <- [<<"v1">>, <<"v2">>], binary:match(UserGreet, V) =/= nomatch],
     ?assertNotEqual(nomatch, binary:match(unicode:characters_to_binary(Tracked), Version)).
 
+%% BT-6765: an actor waits inside its own method, so it runs the code of the
+%% class it started with, and a second load needs that code's place. An actor that
+%% finishes while the load waits for it survives. One that does not is ended by the
+%% load, which succeeds and names it in the reply's warnings.
+t_load_over_running_old_code_names_the_ended() ->
+    Name = "OldCodeWaiter",
+    Source = fun(Answer) ->
+        iolist_to_binary([
+            "Actor subclass: ",
+            Name,
+            "\n\n  wait: test => (Erlang beamtalk_repl_loader_tests await: test) + 0\n"
+            "\n  answer => ",
+            Answer,
+            "\n"
+        ])
+    end,
+    Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", Source("1")),
+    Reload = fun(Answer) ->
+        ok = file:write_file(Path, Source(Answer)),
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_reload:reload_class_file(Path)
+        end)
+    end,
+    ?assertMatch({{ok, _}, []}, Reload("1")),
+    ClassPid = beamtalk_class_registry:whereis_class('OldCodeWaiter'),
+    Actor = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    ActorPid = Actor#beamtalk_object.pid,
+    {ok, compiled, Binary, Classes, Module} =
+        beamtalk_repl_loader_reload:compile_reload_source_by_path(
+            binary_to_list(Source("1")), Path, 'OldCodeWaiter'
+        ),
+    Test = self(),
+    %% The actor waits in what is then the older version. The load is a bare one:
+    %% a reload would wait for the busy actor to upgrade it.
+    WaitInOldCode = fun() ->
+        {_, Mon} = spawn_monitor(fun() ->
+            exit({answered, beamtalk_message_dispatch:send(Actor, 'wait:', [Test], infinity)})
+        end),
+        receive
+            {waiting, ActorPid} -> ok
+        end,
+        {module, Module} = code:load_binary(Module, Path, Binary),
+        ?assert(erlang:check_process_code(ActorPid, Module)),
+        Mon
+    end,
+    Finishing = WaitInOldCode(),
+    %% Within the load's wait of half a second. Nothing tells a test that the load
+    %% has started to wait, so a timer lets the actor go.
+    _ = erlang:send_after(100, ActorPid, {release, 42}),
+    ?assertEqual(
+        {{module, Module}, []},
+        beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+            beamtalk_repl_loader_support:load_binary_scoped(Module, Path, Binary, Classes)
+        end)
+    ),
+    receive
+        {'DOWN', Finishing, process, _, Reason} -> ?assertEqual({answered, 42}, Reason)
+    end,
+    Stuck = WaitInOldCode(),
+    {{ok, _}, [Warning]} = Reload("3"),
+    ?assertNot(is_process_alive(ActorPid)),
+    ?assertEqual(
+        iolist_to_binary([
+            "Loading OldCodeWaiter ended 1 process(es) that still ran its code from before "
+            "the previous load: OldCodeWaiter ",
+            pid_to_list(ActorPid),
+            " in beamtalk_repl_loader_tests:await/1, called from OldCodeWaiter>>dispatch"
+        ]),
+        Warning
+    ),
+    receive
+        {'DOWN', Stuck, process, _, _} -> ok
+    end,
+    Replacement = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    ?assertEqual(3, beamtalk_message_dispatch:send(Replacement, answer, [])),
+    beamtalk_test_proc:stop(Replacement#beamtalk_object.pid).
+
+await(Test) ->
+    Test ! {waiting, self()},
+    receive
+        {release, Answer} -> Answer
+    end.
+
 %% A load that keeps finding old code (another load of its module racing it,
 %% past every retry) fails with an error naming the class, the module and any
 %% process still running the old code, not a bare `not_purged`; the user sees
@@ -2086,6 +2173,8 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_rewrite_vs_save_method() end}},
             {"two protocol reloads leave users matching the protocol (BT-5724)",
                 {timeout, 180, fun() -> t_two_protocol_reloads(Proj) end}},
+            {"a load over old code in use names the processes it ended (BT-6765)",
+                {timeout, 30, fun() -> t_load_over_running_old_code_names_the_ended() end}},
             {"a load that keeps finding old code names the class (BT-5724)",
                 {timeout, 30, fun() -> t_not_purged_names_holders() end}},
             %% BT-5743: the paths BT-5724 left outside the single writer.

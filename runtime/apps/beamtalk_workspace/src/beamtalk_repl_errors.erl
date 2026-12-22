@@ -295,7 +295,7 @@ ensure_structured_error({undefined_variable, Name}) ->
         iolist_to_binary([<<"Undefined variable: ">>, format_name(Name)])
     );
 ensure_structured_error({file_not_found, Path}) ->
-    make(file_not_found, 'File', iolist_to_binary([<<"File not found: ">>, format_name(Path)]));
+    make(file_not_found, 'File', iolist_to_binary([<<"File not found: ">>, format_path(Path)]));
 ensure_structured_error({read_error, Reason}) ->
     make(io_error, 'File', iolist_to_binary([<<"Failed to read file: ">>, format_name(Reason)]));
 ensure_structured_error({load_error, #beamtalk_error{} = Error}) ->
@@ -376,7 +376,7 @@ ensure_structured_error({class_not_found, Expected, Path, Defined}) when is_list
             <<"Class ">>,
             format_name(Expected),
             <<" not found in ">>,
-            format_name(Path),
+            format_path(Path),
             <<" (">>,
             DefinedText,
             <<")">>
@@ -459,6 +459,14 @@ is_known_error_reason(_) ->
 -doc "Format a name for error messages.".
 -spec format_name(term()) -> binary().
 format_name(Name) -> beamtalk_text:to_binary(Name).
+
+-doc """
+`format_name/1` for a file path: a path held as a native string may carry
+characters above U+00FF, which `list_to_binary/1` refuses.
+""".
+-spec format_path(term()) -> binary().
+format_path(Path) when is_list(Path) -> beamtalk_native_text:from_native(Path);
+format_path(Path) -> format_name(Path).
 
 -doc """
 Normalise a compiler diagnostic term to a plain map with guaranteed keys.

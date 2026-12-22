@@ -237,14 +237,14 @@ write_port_file_to_home(WorkspaceId, Port, Nonce) ->
                                     %% The nonce is never logged: it proves this
                                     %% node's identity to clients (BT-5188).
                                     ?LOG_DEBUG(
-                                        "Wrote port file: ~s (port ~p)",
+                                        "Wrote port file: ~ts (port ~p)",
                                         [PortFilePath, Port],
                                         #{domain => [beamtalk, runtime]}
                                     ),
                                     ok;
                                 {error, RenReason} ->
                                     ?LOG_WARNING(
-                                        "Failed to rename port tmp file ~s -> ~s: ~p; "
+                                        "Failed to rename port tmp file ~ts -> ~ts: ~p; "
                                         "falling back to direct write",
                                         [TmpPath, PortFilePath, RenReason],
                                         #{domain => [beamtalk, runtime]}
@@ -256,14 +256,14 @@ write_port_file_to_home(WorkspaceId, Port, Nonce) ->
                                     case file:write_file(PortFilePath, Content) of
                                         ok ->
                                             ?LOG_DEBUG(
-                                                "Wrote port file (fallback): ~s (port ~p)",
+                                                "Wrote port file (fallback): ~ts (port ~p)",
                                                 [PortFilePath, Port],
                                                 #{domain => [beamtalk, runtime]}
                                             ),
                                             ok;
                                         {error, FbReason} ->
                                             ?LOG_WARNING(
-                                                "Fallback write of port file ~s failed: ~p",
+                                                "Fallback write of port file ~ts failed: ~p",
                                                 [PortFilePath, FbReason],
                                                 #{domain => [beamtalk, runtime]}
                                             ),
@@ -273,7 +273,7 @@ write_port_file_to_home(WorkspaceId, Port, Nonce) ->
                         {error, {write, Reason}} ->
                             %% `write_temp/2` already removed any partial temp file.
                             ?LOG_WARNING(
-                                "Failed to write port file ~s: ~p",
+                                "Failed to write port file ~ts: ~p",
                                 [PortFilePath, Reason],
                                 #{domain => [beamtalk, runtime]}
                             ),
@@ -281,7 +281,7 @@ write_port_file_to_home(WorkspaceId, Port, Nonce) ->
                     end;
                 {error, Reason} ->
                     ?LOG_WARNING(
-                        "Failed to create directory for port file ~s: ~p",
+                        "Failed to create directory for port file ~ts: ~p",
                         [PortFilePath, Reason],
                         #{domain => [beamtalk, runtime]}
                     ),

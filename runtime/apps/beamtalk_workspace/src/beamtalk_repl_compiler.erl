@@ -931,7 +931,7 @@ apply_source_path(Options, Path) when is_list(Path) ->
             lists:member($\\, Path) orelse
             filename:extension(Path) =:= ".bt",
     case IsFilePath of
-        true -> Options#{source_path => list_to_binary(Path)};
+        true -> Options#{source_path => beamtalk_native_text:from_native(Path)};
         false -> Options
     end;
 apply_source_path(Options, _) ->

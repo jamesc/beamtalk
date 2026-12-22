@@ -959,7 +959,7 @@ run_test_op_file(FilePath) ->
         error:#{error := #beamtalk_error{} = Err} ->
             {error, Err};
         _Class:Reason ->
-            ?LOG_ERROR("test file op failed for ~s: ~p", [FilePath, Reason], #{
+            ?LOG_ERROR("test file op failed for ~ts: ~p", [FilePath, Reason], #{
                 domain => [beamtalk, runtime]
             }),
             {error,
@@ -1359,7 +1359,7 @@ literal string `"unknown"` in that case; we normalise to JSON null.
 list_classes_source_file(ModName) ->
     case beamtalk_repl_modules:resolve_source_path(ModName) of
         "unknown" -> null;
-        Path -> list_to_binary(Path)
+        Path -> beamtalk_native_text:from_native(Path)
     end.
 
 -doc """

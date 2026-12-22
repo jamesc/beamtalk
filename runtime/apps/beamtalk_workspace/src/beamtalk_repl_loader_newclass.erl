@@ -89,7 +89,7 @@ whatever the writing process's dictionary holds.
 new_class(Source, TargetPath, Author) when is_binary(Source) ->
     new_class(binary_to_list(Source), TargetPath, Author);
 new_class(Source, TargetPath, Author) when is_binary(TargetPath) ->
-    new_class(Source, binary_to_list(TargetPath), Author);
+    new_class(Source, beamtalk_native_text:to_native(TargetPath), Author);
 new_class(Source, TargetPath, Author) when is_list(Source), is_list(TargetPath) ->
     %% (a) TargetPath must not already exist on disk; (b) must be in-project.
     %% These checks run before compiling so a bad path fails fast and cheaply.
@@ -148,7 +148,7 @@ see that function's doc.
 revert_remove_class(Source, TargetPath) when is_binary(Source) ->
     revert_remove_class(binary_to_list(Source), TargetPath);
 revert_remove_class(Source, TargetPath) when is_binary(TargetPath) ->
-    revert_remove_class(Source, binary_to_list(TargetPath));
+    revert_remove_class(Source, beamtalk_native_text:to_native(TargetPath));
 revert_remove_class(Source, TargetPath) when is_list(Source), is_list(TargetPath) ->
     new_class_compile(Source, TargetPath, TargetPath, no_log);
 revert_remove_class(_Source, _TargetPath) ->
@@ -287,7 +287,7 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
                             ?ENTRIES:emit_new_class_entry(
                                 DeclaredName,
                                 list_to_binary(Source),
-                                list_to_binary(AbsPath),
+                                beamtalk_native_text:from_native(AbsPath),
                                 Author
                             )
                         end,
@@ -345,7 +345,7 @@ validate_target_path(TargetPath) ->
         {error, enoent} ->
             case
                 beamtalk_repl_loader_changelog_entries:classify_source_file(
-                    list_to_binary(TargetPath)
+                    beamtalk_native_text:from_native(TargetPath)
                 )
             of
                 {flushable, AbsPath} ->
@@ -356,7 +356,7 @@ validate_target_path(TargetPath) ->
                             target_outside_project,
                             iolist_to_binary([
                                 <<"newClass:at: target is outside the project source tree: ">>,
-                                list_to_binary(TargetPath),
+                                beamtalk_native_text:from_native(TargetPath),
                                 <<"; new classes must be created inside the current project">>
                             ]),
                             TargetPath
@@ -371,7 +371,7 @@ validate_target_path(TargetPath) ->
                     target_exists,
                     iolist_to_binary([
                         <<"newClass:at: target already exists on disk: ">>,
-                        list_to_binary(TargetPath),
+                        beamtalk_native_text:from_native(TargetPath),
                         <<"; use compile:source: against the existing class, or choose a new path">>
                     ]),
                     TargetPath
@@ -446,7 +446,7 @@ validate_new_class(DeclaredName, TargetPath, Loaded) ->
                         <<" does not match basename '">>,
                         Expected,
                         <<"' of ">>,
-                        list_to_binary(TargetPath),
+                        beamtalk_native_text:from_native(TargetPath),
                         <<"; either rename the class to match the basename, or use a path with basename ">>,
                         DeclaredName,
                         <<".bt or ">>,
@@ -500,7 +500,7 @@ new_class_error(Kind, Message, TargetPath) ->
         _ ->
             beamtalk_error:with_details(Err2, #{
                 target => beamtalk_primitive:string_from_binary(
-                    unicode:characters_to_binary(TargetPath)
+                    beamtalk_native_text:from_native(TargetPath)
                 )
             })
     end.
