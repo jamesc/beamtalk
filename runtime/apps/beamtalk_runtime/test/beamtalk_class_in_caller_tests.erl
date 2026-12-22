@@ -34,8 +34,8 @@ process. An error has the same value on both paths.
     'run:' => #{arity => 1}
 }).
 
-%% The generated process-bound list every compiled class carries (ADR 0142 §1
-%% rule 3); its contents are Rust's, only `run:` matters here.
+%% The process-bound list a compiled class carries (ADR 0142 §1 rule 3), here as a build
+%% before ADR 0167 §3 wrote it: only `run:` matters, which such a class keeps process-bound.
 -define(META, #{process_bound_class_selectors => ['run:', runAll, new, spawn]}).
 
 setup() ->
@@ -202,10 +202,12 @@ runtime_fun_test_() ->
                 #{
                     whereAmI => fun(_Self) -> self() end,
                     'echo:' => fun(Self, X) -> {Self, X} end,
-                    'run:' => fun(_Self, _X) -> self() end
+                    'run:' => fun(_Self, _X) -> self() end,
+                    'spawnAs:' => fun(_Self, _X) -> self() end
                 },
                 fun(Pid) ->
                     ?assertEqual(self(), send(Pid, whereAmI, [])),
+                    ?assertEqual(self(), send(Pid, 'run:', [x])),
                     ?assertMatch(
                         {owner, 'Bt5161Builder', _, 'Bt5161Builder', 'Bt5161Builder', _, _},
                         memo(Pid, whereAmI)
@@ -217,8 +219,8 @@ runtime_fun_test_() ->
                     ),
                     %% A process-bound selector's fun still runs in the class
                     %% process.
-                    ?assertEqual(Pid, send(Pid, 'run:', [x])),
-                    ?assertEqual(decline, memo(Pid, 'run:'))
+                    ?assertEqual(Pid, send(Pid, 'spawnAs:', [x])),
+                    ?assertEqual(decline, memo(Pid, 'spawnAs:'))
                 end
             )
         end},

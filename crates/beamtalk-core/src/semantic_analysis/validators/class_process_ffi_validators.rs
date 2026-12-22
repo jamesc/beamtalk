@@ -515,7 +515,7 @@ mod tests {
 
     #[test]
     fn process_bound_selectors_are_not_inspected() {
-        let src = "Object subclass: Bound\n  class spawn => Erlang erlang self\n";
+        let src = "Object subclass: Bound\n  class startLink => Erlang erlang self\n";
         assert!(in_caller(src).is_empty());
     }
 

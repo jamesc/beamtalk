@@ -26,7 +26,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 
 %% White-box test of the session context a class-method call carries (BT-5842).
 -ifdef(TEST).
--export([local_session_context/0, class_method_call/4, started_class_name/3]).
+-export([local_session_context/0, class_method_call/4]).
 -endif.
 
 -export([
@@ -54,8 +54,8 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_method_body/2
 ]).
 
-%% BT-5047: what `beamtalk_class_dispatch_self` and `_recovery` (split out of this
-%% module) call back into. Exported for the split only; each is an existing
+%% BT-5047: what `beamtalk_class_dispatch_self`, `_recovery` and `_caller` (split out of
+%% this module) call back into. Exported for the split only; each is an existing
 %% private helper of this module, internal to the dispatch family and not a
 %% supported API for other runtime modules. (`find_class_method_from_class/2` is
 %% already exported above.)
@@ -66,7 +66,15 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     find_class_side_method_from_class/2,
     find_class_super_method/2,
     handle_class_self_call/2,
-    try_class_chain_fallthrough/3
+    try_class_chain_fallthrough/3,
+    await_removal/1,
+    class_method_call_timeout/1,
+    class_send_with_recovery/3,
+    instantiation_call_timeout/1,
+    local_class_alive/1,
+    raise_class_gone/2,
+    raise_class_loading/3,
+    started_class_name/3
 ]).
 
 %% BT-5047: used by the specs of the modules split out of this one.
@@ -104,11 +112,14 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     {owner, class_name(), atom(), module(), class_name(), module(), atom(), atom()}.
 %% `decline`: a class method defines the selector but it is process-bound (ADR
 %% 0142 §1 rule 3), or the class is unknown or unready: take the class process.
+%% `{test_run, ClassName}`: a run selector `TestCase` defines, answered by
+%% `beamtalk_class_dispatch_caller:run_tests/5` and never by its body.
 %% `{class_chain, ClassName}`: no class in the chain defines it (the `Class`
 %% protocol, `Foo superclass`, `Foo name`, or a selector nothing understands), so
 %% the answer is the `Class` chain in the caller, and the class process need not
 %% be asked (BT-4073).
--type verdict() :: memo_owner() | {class_chain, class_name()} | decline.
+-type verdict() ::
+    memo_owner() | {test_run, class_name()} | {class_chain, class_name()} | decline.
 -export_type([owner/0]).
 %% What the class-side chain walk (`find_class_side_method/3`) finds first: a
 %% class method in a class's table (compiled or ADR 0084 runtime fun).
@@ -148,8 +159,9 @@ class killed before it took the message by no signal the caller sees, so the met
 class killed mid-run may run again on the restarted class. The same holds for a method whose
 own exit is `normal`, `shutdown` or `killed` (the class process does not catch it, so it ends the
 process with that reason): the caller cannot tell it from an external one. A method that ended
-in any other error is never retried, and neither is an instantiation
-(`new`, `spawn`, ...: `instantiation_call/4`), which keeps its own route.
+in any other error is never retried, and neither is an instantiation: `new` and `new:`
+(`instantiation_call/4`) and `spawn` and `spawnWith:`
+(`beamtalk_class_dispatch_caller:spawn_actor/4`) keep their own routes.
 """.
 -spec class_send(pid() | atom(), atom(), list()) -> term().
 class_send(ClassPid, Selector, Args) ->
@@ -164,9 +176,11 @@ test execution); `default` keeps it. The bound is per attempt: a send that meets
 retried (`class_send/3`) can wait up to twice `Timeout` plus the restart. It also bounds the
 wait for a class that is still in its first start (BT-6781), which comes before the call and
 so can add one more `Timeout`; running out of it raises that the class is loading. A send
-that runs in the caller has no other wait to bound. The instantiation selectors (`new`,
-`new:`, `spawn`, `spawnWith:`) honour an explicit `Timeout` and have their own default
-(`instantiation_call/4`); supervisor starts (`supervise`, ...) keep their own route.
+that runs in the caller has no other wait to bound, except a `TestCase` run, bounded like
+a class method (`beamtalk_class_dispatch_caller:run_tests/5`). The instantiation selectors
+(`new`, `new:`, `spawn`, `spawnWith:`) honour an explicit `Timeout` and have their own
+default (`instantiation_call_timeout/1`); supervisor starts (`supervise`, ...) keep their
+own route.
 """.
 -spec class_send(pid() | atom(), atom(), list(), call_timeout()) -> term().
 class_send(undefined, Selector, _Args, _Timeout) ->
@@ -294,22 +308,19 @@ class_send_plain(ClassPid, 'new:', [Arg], Timeout) ->
                 end)
             end)
     end;
+%% ADR 0167 §3: the actor is started by the caller, as a static `Counter spawn` is.
 class_send_plain(ClassPid, spawn, [], Timeout) ->
-    class_send_with_recovery(ClassPid, spawn, fun(P) ->
-        unwrap_class_call(instantiation_call(P, {spawn, []}, spawn, Timeout))
-    end);
+    beamtalk_class_dispatch_caller:spawn_actor(ClassPid, spawn, [], Timeout);
 class_send_plain(ClassPid, 'spawnWith:', [Map], Timeout) ->
-    class_send_with_recovery(ClassPid, 'spawnWith:', fun(P) ->
-        unwrap_class_call(instantiation_call(P, {spawn, [Map]}, 'spawnWith:', Timeout))
-    end);
+    beamtalk_class_dispatch_caller:spawn_actor(ClassPid, 'spawnWith:', [Map], Timeout);
 %% ADR 0032 Phase 2: 8 of the originally planned 12 hardcoded selector
 %% clauses were removed here (methods, superclass, class_name, module_name,
 %% printString, class, subclasses, allSubclasses); they now dispatch through the
 %% Class/Behaviour chain via the catch-all below.
 %%
 %% The remaining 4 instantiation selectors (new, new:, spawn, spawnWith:) retain
-%% explicit clauses because they must route to the gen_server's {new, _} / {spawn, _}
-%% handlers, not to class_method_call. Moving them to the Behaviour/Class chain
+%% explicit clauses because `new`/`new:` must route to the gen_server's {new, _} handler
+%% and `spawn`/`spawnWith:` to the start in the caller, not to class_method_call. Moving them to the Behaviour/Class chain
 %% is future work (ADR 0032 Phase 4+). Real class-method bodies for all four
 %% live on actor.bt (`class sealed new`/`new:`/`spawn`/`spawnWith:`), but this
 %% routing deliberately does not use them — those bodies are the documented,
@@ -707,14 +718,22 @@ union_or_unknown(Lists) -> {ok, lists:usort(lists:append(Lists))}.
 -spec derive_class_method_owner(class_name(), selector(), [selector()] | all) ->
     verdict().
 derive_class_method_owner(ClassName, Selector, ProcessBound) ->
-    %% One walk answers all three verdicts (BT-6237): who defines the selector,
+    %% One walk answers every verdict (BT-6237): who defines the selector,
     %% then whether that definer's method may run in the caller.
     case find_class_side_method_from_class(Selector, ClassName) of
-        {method, DefiningClass, DefiningModule} ->
-            case ProcessBound =:= all orelse lists:member(Selector, ProcessBound) of
-                true -> decline;
-                false -> owner_of(ClassName, DefiningClass, DefiningModule, Selector)
+        {method, 'TestCase' = DefiningClass, DefiningModule} ->
+            case is_test_execution_selector(Selector) of
+                %% Before the list is asked: a class an older build compiled still
+                %% names the run selectors in its own.
+                true ->
+                    {test_run, ClassName};
+                false ->
+                    method_verdict(
+                        ClassName, Selector, ProcessBound, DefiningClass, DefiningModule
+                    )
             end;
+        {method, DefiningClass, DefiningModule} ->
+            method_verdict(ClassName, Selector, ProcessBound, DefiningClass, DefiningModule);
         not_found ->
             %% No class in the chain defines it: only the `Class` chain answers
             %% (the BT-4073 skip). A class with no metadata row yet is still
@@ -723,6 +742,14 @@ derive_class_method_owner(ClassName, Selector, ProcessBound) ->
                 {ok, _Module, _Selectors} -> {class_chain, ClassName};
                 not_found -> decline
             end
+    end.
+
+-spec method_verdict(class_name(), selector(), [selector()] | all, class_name(), module()) ->
+    verdict().
+method_verdict(ClassName, Selector, ProcessBound, DefiningClass, DefiningModule) ->
+    case ProcessBound =:= all orelse lists:member(Selector, ProcessBound) of
+        true -> decline;
+        false -> owner_of(ClassName, DefiningClass, DefiningModule, Selector)
     end.
 
 -spec owner_of(class_name(), class_name(), module(), selector()) -> verdict().
@@ -1208,7 +1235,8 @@ when the memo's verdict is `{class_chain, ClassName}` (no local or inherited
 class method and no runtime-installed class-method fun for the selector, found
 by the one walk `derive_class_method_owner/3` makes and caches), the
 `Class`/`Behaviour` method runs in the caller straight away, exactly as it
-would after the gen_server replied `{error, not_found}`.
+would after the gen_server replied `{error, not_found}`. A `{test_run, _}` verdict runs the
+tests for the caller, without the class process either (ADR 0167 §3).
 
 A class with no metadata row yet (still registering), a pid with no registered
 class, or a dead class process has no such verdict and takes the gen_server
@@ -1219,6 +1247,10 @@ are unchanged.
     term().
 class_send_dispatch(ClassPid, Selector, Args, _Timeout, {class_chain, ClassName}) ->
     class_chain_send(ClassPid, ClassName, Selector, Args);
+class_send_dispatch(ClassPid, Selector, Args, Timeout, {test_run, ClassName}) ->
+    class_reply(
+        beamtalk_class_dispatch_caller:run_tests(ClassPid, ClassName, Selector, Args, Timeout)
+    );
 class_send_dispatch(ClassPid, Selector, Args, Timeout, _Verdict) ->
     class_method_call(ClassPid, Selector, Args, Timeout).
 
@@ -1438,9 +1470,9 @@ class_process_call(ClassPid, Tag, Selector, Args, Timeout) ->
     gen_server:call(ClassPid, {Tag, Selector, Args, local_session_context()}, Timeout).
 
 -doc """
-BT-5021: the `gen_server:call` behind `new`, `new:`, `spawn` and `spawnWith:`.
+BT-5021: the `gen_server:call` behind `new` and `new:`.
 
-The class process runs the instantiation, and an actor's `initialize` may
+The class process runs the instantiation, and a constructor may start an actor, whose `initialize` may
 take up to `?BT_INITIALIZE_TIMEOUT`. The caller's timer starts before the
 class process's, so under the default 5000 ms call timeout a slow
 `initialize` reached the caller as a raw `gen_server:call` exit before the
@@ -2330,10 +2362,13 @@ fnv1a_64(<<Byte, Rest/binary>>, Hash) ->
 Check if a class method selector is a test execution command.
 These selectors need special handling to avoid gen_server deadlock.
 
-`runAll`, `run:` and `run:replay:` are `TestCase`'s: dispatch answers `test_spawn` for them
-and `beamtalk_test_case:execute_tests/5` runs the tests. `runAll:` and
-`run:method:` are `TestRunner`'s class methods (`TestCase` defines neither);
-they stay process-bound and get the long test timeout.
+`runAll`, `run:` and `run:replay:` are `TestCase`'s: a send runs the tests from the
+caller (`beamtalk_class_dispatch_caller:run_tests/5`), a metaclass send answers
+`test_spawn` in the class process, and `beamtalk_test_case:execute_tests/5` runs them
+either way. `runAll:` and `run:method:` are `TestRunner`'s class methods (`TestCase`
+defines neither), which run in the caller like any other; a class an older build
+compiled still sends its own methods of these names to its class process, with the long
+test timeout.
 """.
 -spec is_test_execution_selector(selector()) -> boolean().
 is_test_execution_selector(runAll) -> true;

@@ -136,7 +136,9 @@ that the Behaviour/Class libraries can rely on.
     classLiveName/1,
     %% ADR 0079: exposed for cross-module hierarchy checks
     walk_hierarchy/3,
-    publish_class_removed/2
+    publish_class_removed/2,
+    %% ADR 0167 §3: stops an actor a send started while its class was being removed.
+    kill_and_wait/1
 ]).
 
 -ifdef(TEST).
@@ -2791,6 +2793,7 @@ stop_lazily_recovered_class(ClassName) ->
             ok
     end.
 
+-doc "Kill the actor `Pid` of a class that is being removed and wait until it is dead.".
 -spec kill_and_wait(pid()) -> ok.
 kill_and_wait(Pid) ->
     Ref = erlang:monitor(process, Pid),

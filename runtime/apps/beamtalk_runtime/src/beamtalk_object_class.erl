@@ -1311,9 +1311,7 @@ announce_loaded(ClassName) ->
     beamtalk_protocol_registry:invalidate_conforms_cache(),
     ok.
 
-handle_call({Kind, _Args} = Request, From, #class_state{module_loaded = false} = State) when
-    Kind =:= new; Kind =:= spawn
-->
+handle_call({new, _Args} = Request, From, #class_state{module_loaded = false} = State) ->
     when_module_loaded(Request, From, State);
 handle_call(
     {Kind, _Selector, _Args, _SessionCtx} = Request,
@@ -1323,12 +1321,6 @@ handle_call(
     Kind =:= class_method_call; Kind =:= metaclass_method_call
 ->
     when_module_loaded(Request, From, State);
-handle_call(
-    {spawn, Args},
-    _From,
-    #class_state{name = ClassName, module = Module, is_abstract = IsAbstract} = State
-) ->
-    {reply, beamtalk_class_instantiation:handle_spawn(Args, ClassName, Module, IsAbstract), State};
 handle_call({new, Args}, _From, #class_state{name = ClassName, is_abstract = true} = State) ->
     Selector =
         case Args of

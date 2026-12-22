@@ -41,7 +41,8 @@ before the split.
     safe_spawn_named/5,
     safe_start_native/4,
     start_link_and_await/3,
-    start_monitor_and_await/3
+    start_monitor_and_await/3,
+    start_unlinked/1
 ]).
 
 -doc """
@@ -874,6 +875,26 @@ start_link_and_await(StartFun, InitArgs, Link) ->
         ignore ->
             erlang:process_flag(trap_exit, OldTrap),
             {error, ignore}
+    end.
+
+-doc """
+Run `Start`, which starts an actor linked to this process and answers its object, and drop
+the link before exits stop being trapped, so neither the actor's exit nor its kill reaches
+the caller. Any other answer of `Start`, and an exception, passes through.
+""".
+-spec start_unlinked(fun(() -> {ok, #beamtalk_object{} | Other} | {error, term()})) ->
+    {ok, #beamtalk_object{} | Other} | {error, term()}.
+start_unlinked(Start) ->
+    OldTrap = erlang:process_flag(trap_exit, true),
+    try
+        Result = Start(),
+        case Result of
+            {ok, #beamtalk_object{pid = Pid}} -> ok = maybe_unlink_started(unlinked, Pid);
+            _ -> ok
+        end,
+        Result
+    after
+        erlang:process_flag(trap_exit, OldTrap)
     end.
 
 %% Unlink a just-started actor (BT-3992) while the caller still traps exits,
