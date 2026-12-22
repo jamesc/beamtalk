@@ -378,7 +378,9 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
                 iolist_to_binary(
                     %% `~p` for the key: initialiser keys are user data and
                     %% need not be atoms.
-                    io_lib:format("Unknown field `~p` for class `~s`", [Bad, Class])
+                    io_lib:format("Unknown field `~p` for class `~s`", [
+                        beamtalk_value_redaction:redact(Bad), Class
+                    ])
                 )
             ),
             Error2 = beamtalk_error:with_hint(

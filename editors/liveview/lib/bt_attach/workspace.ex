@@ -1305,15 +1305,35 @@ defmodule BtAttach.Workspace do
   spawned actor renders as the browser's `#Actor<…>` display while the live,
   messageable remote pid remains in the term `eval/2` returned.
 
-  Falls back to a local `inspect/1` only if the workspace formatter is
+  Falls back to `render_locally/1` only if the workspace formatter is
   unreachable, so the pane degrades gracefully rather than crashing.
   """
   def render_term(value) do
     case rpc(:beamtalk_repl_ops, :render, [:value, value]) do
-      {:badrpc, _reason} -> inspect(value)
+      {:badrpc, _reason} -> render_locally(value)
       json -> format_value(json)
     end
   end
+
+  @doc """
+  Render `term` without the workspace: `inspect/1`, unless a Beamtalk value is
+  anywhere in it. Only the workspace knows which fields of a value are secret
+  (`class secretFields`, BT-6812), so without it none is shown.
+  """
+  def render_locally(term) do
+    if holds_value?(term),
+      do: "(not shown: the workspace did not answer)",
+      else: inspect(term)
+  end
+
+  defp holds_value?(%{:"$beamtalk_class" => _}), do: true
+
+  defp holds_value?(map) when is_map(map),
+    do: map |> Map.to_list() |> Enum.any?(&holds_value?/1)
+
+  defp holds_value?([head | tail]), do: holds_value?(head) or holds_value?(tail)
+  defp holds_value?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> holds_value?()
+  defp holds_value?(_leaf), do: false
 
   @doc """
   Batched `render_term/1` (BT-5081): render every term in `terms` with ONE
@@ -1341,14 +1361,14 @@ defmodule BtAttach.Workspace do
 
   # BT-5129: the per-term fallback used to cost up to one full RPC timeout per
   # binding. Bound the whole fallback by one `@rpc_timeout` budget: once spent
-  # (an unreachable workspace), the rest degrade to `inspect/1` locally.
+  # (an unreachable workspace), the rest degrade to `render_locally/1`.
   defp render_terms_fallback(terms) do
     deadline = System.monotonic_time(:millisecond) + @rpc_timeout
 
     Enum.map(terms, fn term ->
       if System.monotonic_time(:millisecond) < deadline,
         do: render_term(term),
-        else: inspect(term)
+        else: render_locally(term)
     end)
   end
 

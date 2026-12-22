@@ -45,7 +45,7 @@ to_binary(Name) when is_binary(Name) ->
 to_binary(Name) when is_list(Name) ->
     list_to_binary(Name);
 to_binary(Name) ->
-    list_to_binary(io_lib:format("~p", [Name])).
+    list_to_binary(io_lib:format("~p", [beamtalk_value_redaction:redact(Name)])).
 
 -doc """
 Resolve a name (bare binary, charlist, or tagged `String`) to an atom that

@@ -89,7 +89,7 @@ pub fn declared_secrets(module: &Module, class: &ClassDefinition) -> ActorSecret
     }
 }
 
-fn find_class_method<'a>(
+pub(super) fn find_class_method<'a>(
     module: &'a Module,
     class: &'a ClassDefinition,
     selector: &str,
@@ -111,7 +111,8 @@ fn find_class_method<'a>(
         })
 }
 
-fn read_list(method: Option<&MethodDefinition>) -> SecretList {
+/// Reads a method whose body is a literal list of symbols.
+pub(super) fn read_list(method: Option<&MethodDefinition>) -> SecretList {
     let Some(method) = method else {
         return SecretList::Undeclared;
     };

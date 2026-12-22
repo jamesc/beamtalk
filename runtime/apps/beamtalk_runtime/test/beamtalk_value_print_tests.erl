@@ -36,21 +36,22 @@ start_class(Name, Print) ->
 value_print_test_() ->
     {setup,
         fun() ->
-            beamtalk_test_boot:registry(),
-            [
-                start_class('BtVpText', fun(_) -> {beamtalk_string, <<"text">>} end),
-                start_class('BtVpNotText', fun(_) -> 42 end),
-                start_class('BtVpRaises', fun(_) -> error(boom) end),
-                start_class('BtVpLoops', fun(_) -> spin() end),
-                start_class('BtVpAllocates', fun(_) -> grow([]) end),
-                start_class('BtVpDictionary', fun(_) ->
-                    _ = erlang:put(bt_vp_leak, true),
-                    {beamtalk_string, <<"wrote">>}
-                end),
-                start_class('BtVpWraps', fun(#{item := Item}) ->
-                    {beamtalk_string, <<"<", (beamtalk_primitive:print_string(Item))/binary, ">">>}
-                end)
-            ]
+            beamtalk_test_class:start_known(['BtVpHolder'], ?MODULE) ++
+                [
+                    start_class('BtVpText', fun(_) -> {beamtalk_string, <<"text">>} end),
+                    start_class('BtVpNotText', fun(_) -> 42 end),
+                    start_class('BtVpRaises', fun(_) -> error(boom) end),
+                    start_class('BtVpLoops', fun(_) -> spin() end),
+                    start_class('BtVpAllocates', fun(_) -> grow([]) end),
+                    start_class('BtVpDictionary', fun(_) ->
+                        _ = erlang:put(bt_vp_leak, true),
+                        {beamtalk_string, <<"wrote">>}
+                    end),
+                    start_class('BtVpWraps', fun(#{item := Item}) ->
+                        {beamtalk_string,
+                            <<"<", (beamtalk_primitive:print_string(Item))/binary, ">">>}
+                    end)
+                ]
         end,
         fun(Pids) -> [beamtalk_test_class:stop(Pid) || Pid <- Pids] end, [
             {"an override's text is used in a field and in a collection",

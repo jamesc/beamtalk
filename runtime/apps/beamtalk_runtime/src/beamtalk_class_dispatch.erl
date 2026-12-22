@@ -218,13 +218,11 @@ foreign_class_pid_error(ClassPid, Selector) ->
     beamtalk_error:with_details(
         beamtalk_error:with_hint(
             beamtalk_error:new(class_not_found, unknown, Selector),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "the class process ~p is on node ~p, not this one; a class reference "
-                    "from another node resolves by name on this node (send to the class "
-                    "object, not its pid)",
-                    [ClassPid, node(ClassPid)]
-                )
+            beamtalk_error:format_text(
+                "the class process ~p is on node ~p, not this one; a class reference "
+                "from another node resolves by name on this node (send to the class "
+                "object, not its pid)",
+                [ClassPid, node(ClassPid)]
             )
         ),
         #{node => node(ClassPid)}
@@ -617,9 +615,7 @@ raise_class_loading(ClassPid, Selector, Timeout) ->
     Error = beamtalk_error:new(
         timeout, ClassName, Selector, <<"Send the message again once the class has loaded">>
     ),
-    Message = beamtalk_error:chars_to_binary(
-        io_lib:format("~ts is still loading after ~tp ms", [ClassName, Timeout])
-    ),
+    Message = beamtalk_error:format_text("~ts is still loading after ~tp ms", [ClassName, Timeout]),
     beamtalk_error:raise(beamtalk_error:with_message(Error, Message)).
 
 -spec acknowledged_class_name(pid()) -> {ok, class_name()} | not_found.
@@ -1520,9 +1516,7 @@ raise_class_busy(ClassPid, Selector, Timeout) ->
         Selector,
         <<"The class method may legitimately take longer: send it with a longer timeout">>
     ),
-    Message = beamtalk_error:chars_to_binary(
-        io_lib:format("Class process did not answer within ~tp ms", [Timeout])
-    ),
+    Message = beamtalk_error:format_text("Class process did not answer within ~tp ms", [Timeout]),
     Error1 = beamtalk_error:with_message(Error, Message),
     beamtalk_exception_handler:reraise(Error1).
 
