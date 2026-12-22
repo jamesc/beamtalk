@@ -220,9 +220,9 @@ runtime_fun_test_() ->
                         {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder', Pid}, 3},
                         send(Pid, 'echo:', [3])
                     ),
-                    %% A process-bound selector's fun still runs in the class
-                    %% process.
-                    ?assertEqual(Pid, send(Pid, 'startLink:', [x])),
+                    %% A constructor's fun runs in the class's constructor owner.
+                    Owner = send(Pid, 'startLink:', [x]),
+                    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup('Bt5161Builder')),
                     ?assertEqual(decline, memo(Pid, 'startLink:'))
                 end
             )
