@@ -27,7 +27,8 @@ TestCase subclass: FileSymlinkTest
     nil
 
   // Make a link named `name` pointing at `target` (relative to the link's
-  // directory, or the absolute path of a file). Windows needs a privilege to create links, so skip there.
+  // directory, or the absolute path of a file). Windows needs a privilege to
+  // create links, so skip there.
   //
   // `mklink` on Windows: OTP's `make_symlink` stores a relative target there as
   // an absolute path from the current directory, so the link points elsewhere.
