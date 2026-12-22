@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6750: the third level, with a field of its own and so a constructor `b:`.
+Bt6750Sub subclass: Bt6750Leaf
+  field: b = 7
+
+  who -> String => "leaf"

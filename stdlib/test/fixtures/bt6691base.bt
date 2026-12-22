@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: the root of a three-level Value chain (Bt6691Base > Bt6691Mid >
+// Bt6691Leaf). See indirect_value_constructor_test.bt.
+Value subclass: Bt6691Base
+  field: a = 1
+  field: b = Bt6691Defaults base
+  field: shared = #base
