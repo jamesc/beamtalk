@@ -61,7 +61,11 @@ Windows.
 
 -ifdef(TEST).
 -export([
-    case_insensitive_fs/1, parts_inside/4, root_folds/2, windows_move_args/2, is_otp_swap_name/1,
+    case_insensitive_fs/1,
+    parts_inside/4,
+    root_folds/2,
+    windows_move_args/2,
+    is_otp_swap_name/1,
     link_step/3
 ]).
 -endif.
