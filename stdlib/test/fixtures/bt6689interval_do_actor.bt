@@ -1,0 +1,65 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6689: `(a to: b) do: [...]` in an actor, where the counted loop threads
+// the actor's state.
+
+Actor subclass: Bt6689IntervalDoActor
+  state: total = 0
+  state: calls = 0
+
+  bump: i => self.total := self.total + i
+
+  bound: n =>
+    self.calls := self.calls + 1
+    n
+
+  total => self.total
+
+  calls => self.calls
+
+  addFields: n =>
+    (1 to: n) do: [:i | self.total := self.total + i]
+    self.total
+
+  addByStep: n =>
+    (n to: 1 by: -2) do: [:i | self.total := self.total + i]
+    self.total
+
+  addFieldAndLocal: n =>
+    seen := #()
+    (1 to: n) do: [:i |
+      self.total := self.total + i
+      seen := seen add: self.total
+    ]
+    seen
+
+  addBySelfSend: n =>
+    (1 to: n) do: [:i | self bump: i]
+    self.total
+
+  // The bounds are self-sends that write state.
+  boundsWriteState: n =>
+    sum := 0
+    ((self bound: 1) to: (self bound: n)) do: [:i | sum := sum + (i * self.calls)]
+    sum
+
+  // `^` leaves the method; the writes before it stay.
+  returnAt: n =>
+    (1 to: 10) do: [:i |
+      self.total := self.total + i
+      i =:= n ifTrue: [^#found]
+    ]
+    #missed
+
+  raiseAt: n =>
+    (1 to: 10) do: [:i |
+      self.total := self.total + i
+      i =:= n ifTrue: [self error: "stop"]
+    ]
+
+  nested: n =>
+    (1 to: n) do: [:i |
+      (i to: n) do: [:j | self.total := self.total + (i * j)]
+    ]
+    self.total

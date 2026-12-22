@@ -68,9 +68,34 @@ pub(super) struct CountedLoopFrame {
     /// unique suffix also keeps it distinct from underscore-prefixed user
     /// identifiers (which `to_core_var` passes through verbatim).
     pub counter: String,
+    /// What one iteration's block argument is, when it is not the counter
+    /// itself: the variable to bind at the top of the continue arm, and its
+    /// value. The listed loop of `(a to: b) do:` counts down the elements still
+    /// to visit and passes the first one (`interval_do.rs`); every other
+    /// counted loop passes its counter and leaves this `None`.
+    pub element: Option<(String, Document<'static>)>,
 }
 
 impl CountedLoopFrame {
+    /// The variable the body's block parameter names.
+    fn param_var(&self) -> &str {
+        self.element
+            .as_ref()
+            .map_or(self.counter.as_str(), |(var, _)| var.as_str())
+    }
+
+    /// The loop's continue arm: `<'true'> when 'true' -> `, then the
+    /// [`Self::element`] binding when there is one.
+    fn continue_arm(&self) -> Document<'static> {
+        let arm = Document::Str("<'true'> when 'true' -> ");
+        match &self.element {
+            None => arm,
+            Some((var, value)) => {
+                docvec![arm, form::let_prefix(leaf::var(var.clone()), value.clone())]
+            }
+        }
+    }
+
     /// ADR 0111 Addendum 15: builds this frame's `ThreadedStmt::ConditionalLoop::counter`.
     fn loop_counter(&self) -> LoopCounter {
         LoopCounter::new(
@@ -171,6 +196,7 @@ impl CoreErlangGenerator {
             initial_counter: leaf::int_lit(1),
             body_param: None,
             counter,
+            element: None,
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
@@ -230,6 +256,7 @@ impl CoreErlangGenerator {
             initial_counter: leaf::var(start_var),
             body_param,
             counter,
+            element: None,
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
@@ -412,6 +439,7 @@ impl CoreErlangGenerator {
             initial_counter: leaf::var(start_var),
             body_param,
             counter,
+            element: None,
         };
 
         self.generate_counted_stateful_loop(&frame, body, &plan)
@@ -455,7 +483,7 @@ impl CoreErlangGenerator {
 
         // Bind the block counter param if any (e.g. to:do: [:i | ...] → bind "i" → counter)
         if let Some(ref bt_name) = frame.body_param {
-            self.bind_var(bt_name, &frame.counter);
+            self.bind_var(bt_name, frame.param_var());
         }
 
         // Unpack threaded locals at the top of each iteration (ADR
@@ -529,7 +557,7 @@ impl CoreErlangGenerator {
             condition,
             condition_families: Vec::new(),
             condition_value,
-            continue_arm: Document::Str("<'true'> when 'true' -> "),
+            continue_arm: frame.continue_arm(),
             body: body_stmts,
             produces,
             outer_args: Some(outer_args),
@@ -588,7 +616,7 @@ impl CoreErlangGenerator {
             counter_param: frame
                 .body_param
                 .as_deref()
-                .map(|bt_name| (bt_name, frame.counter.as_str())),
+                .map(|bt_name| (bt_name, frame.param_var())),
         };
         let outcome = self.with_direct_params_loop_scope(
             &scope,
@@ -636,7 +664,7 @@ impl CoreErlangGenerator {
             condition: vec![condition_stmt],
             condition_families: Vec::new(),
             condition_value,
-            continue_arm: Document::Str("<'true'> when 'true' -> "),
+            continue_arm: frame.continue_arm(),
             body: body_stmts,
             produces,
             outer_args: Some(initial_direct_args.into_iter().map(leaf::var).collect()),
@@ -989,5 +1017,147 @@ mod bt2363_nested_counted_loops {
             code.contains("maps':'get'('__local__last'"),
             "parenthesized nested mutation of 'last' must be threaded. Got:\n{code}"
         );
+    }
+}
+
+/// BT-6689: `(a to: b) do:` with a writing block is the counted loop `a to: b
+/// do:` compiles to.
+#[cfg(test)]
+mod interval_do {
+    use crate::core_erlang::tests::codegen;
+
+    /// A `Ctr` actor whose `run:` holds `stmt` between `sum := 0` and a read.
+    fn actor(stmt: &str) -> String {
+        codegen(&format!(
+            "Actor subclass: Ctr\n  state: n = 0\n\n  run: n =>\n    sum := 0\n    {stmt}\n    self.n := sum\n"
+        ))
+    }
+
+    const FLAG: &str = "call 'persistent_term':'get'({'beamtalk_inlined_method', 'replaced', 'interval_do'}, 'false')";
+
+    #[test]
+    fn literal_interval_is_a_counted_loop() {
+        for src in [
+            "(1 to: n) do: [:i | sum := sum + i]",
+            "((1 to: n)) do: [:i | sum := sum + i]",
+            "(1 to: n by: 2) do: [:i | sum := sum + i]",
+            "(10 to: n by: -1) do: [:i | sum := sum + i]",
+            "(n to: 9 by: n) do: [:i | sum := sum + i]",
+        ] {
+            let code = actor(src);
+            assert!(
+                code.contains("letrec"),
+                "{src}: loop expected. Got:\n{code}"
+            );
+            assert!(
+                !code.contains("'foldl'"),
+                "{src}: not a fold over a list. Got:\n{code}"
+            );
+            assert!(
+                code.contains(FLAG),
+                "{src}: replaced-method guard. Got:\n{code}"
+            );
+            assert_eq!(code.matches(FLAG).count(), 1, "{src}. Got:\n{code}");
+        }
+    }
+
+    #[test]
+    fn literal_step_decides_the_comparison() {
+        let up = actor("(1 to: n by: 2) do: [:i | sum := sum + i]");
+        assert!(up.contains("'erlang':'=<'(_loopidx"), "Got:\n{up}");
+        assert!(!up.contains("'erlang':'>='(_loopidx"), "Got:\n{up}");
+        let down = actor("(9 to: n by: -2) do: [:i | sum := sum + i]");
+        assert!(down.contains("'erlang':'>='(_loopidx"), "Got:\n{down}");
+        assert!(!down.contains("'erlang':'=<'(_loopidx"), "Got:\n{down}");
+        let either = actor("(1 to: 9 by: n) do: [:i | sum := sum + i]");
+        assert!(
+            either.contains("'erlang':'=<'(_loopidx") && either.contains("'erlang':'>='(_loopidx"),
+            "Got:\n{either}"
+        );
+    }
+
+    /// The counted loop's element is the integer counter itself, never read out
+    /// of a list: the BEAM compiler then proves the arithmetic on it.
+    #[test]
+    fn counted_loop_binds_the_counter_as_the_element() {
+        let code = actor("(1 to: n) do: [:i | sum := sum + i]");
+        let (_, loops) = code.split_once(FLAG).expect("guard");
+        let (counted, listed) = loops.split_once("'erlang':'tl'").expect("listed loop");
+        let (counted, _) = counted.split_once("'to:'").expect("fallback send");
+        assert!(!counted.contains("'erlang':'hd'"), "Got:\n{counted}");
+        assert!(counted.contains("'erlang':'+'(_loopidx"), "Got:\n{counted}");
+        assert!(!listed.contains(FLAG), "Got:\n{listed}");
+    }
+
+    /// A listed loop nests listed loops, so *n* nested intervals emit the
+    /// innermost body *n* + 1 times, and the guard once per interval.
+    #[test]
+    fn nested_interval_loops_do_not_multiply_the_body() {
+        let mut stmt = "sum := sum + 4711".to_string();
+        for n in 1..=6 {
+            stmt = format!("(1 to: n) do: [:i{n} | {stmt}]");
+            let code = actor(&stmt);
+            assert_eq!(code.matches("4711").count(), n + 1, "{n}. Got:\n{code}");
+            assert_eq!(code.matches(FLAG).count(), n, "{n}. Got:\n{code}");
+        }
+    }
+
+    /// The fallback send reads the bounds the preamble bound: each is evaluated once.
+    #[test]
+    fn bounds_are_evaluated_once() {
+        let code = actor("(n foo to: n bar by: n baz) do: [:i | sum := sum + i]");
+        for sel in ["'foo', []", "'bar', []", "'baz', []"] {
+            assert_eq!(code.matches(sel).count(), 1, "{sel}. Got:\n{code}");
+        }
+    }
+
+    /// Every other `do:` keeps today's fold: a class-side or FFI `to:`, a
+    /// receiver that only holds an Interval, and a pure block.
+    #[test]
+    fn other_receivers_stay_folds() {
+        for src in [
+            "(Span to: n) do: [:i | sum := sum + i]",
+            "((Erlang lists) to: n) do: [:i | sum := sum + i]",
+            "iv := 1 to: n. iv do: [:i | sum := sum + i]",
+            "(1 to: n) asList do: [:i | sum := sum + i]",
+        ] {
+            let code = actor(src);
+            assert!(!code.contains(FLAG), "{src}. Got:\n{code}");
+        }
+    }
+
+    #[test]
+    fn guard_key_matches_shared_fixture() {
+        // The Erlang side asserts the same cases in
+        // `beamtalk_inlined_method_tests:flag_key_matches_shared_fixture_test/0`.
+        let path = crate::core_erlang::tests::repo_root().join(
+            "runtime/apps/beamtalk_runtime/test/fixtures/inlined_method_flag_key_conformance.json",
+        );
+        let raw = std::fs::read_to_string(&path).expect("read fixture");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&raw).expect("array");
+        let families: Vec<&str> = cases
+            .iter()
+            .map(|c| c["family"].as_str().expect("family"))
+            .collect();
+        assert_eq!(families, [super::super::interval_do::INTERVAL_DO_FAMILY]);
+        for case in &cases {
+            let key: Vec<String> = case["key"]
+                .as_array()
+                .expect("key")
+                .iter()
+                .map(|k| format!("'{}'", k.as_str().expect("atom")))
+                .collect();
+            let doc = crate::core_erlang::CoreErlangGenerator::inlined_method_replaced_doc(
+                case["family"].as_str().expect("family"),
+            )
+            .to_pretty_string();
+            assert_eq!(
+                doc,
+                format!(
+                    "call 'persistent_term':'get'({{{}}}, 'false')",
+                    key.join(", ")
+                )
+            );
+        }
     }
 }

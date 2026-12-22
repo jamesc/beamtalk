@@ -44,6 +44,11 @@ const LOOPS: &[(&str, &str)] = &[
         "inject_into",
         "    #(1, 2) inject: 0 into: [:a :i | BODY. a].\n    self.n\n",
     ),
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    (
+        "interval_do",
+        "    (1 to: 3) do: [:i | BODY].\n    self.n\n",
+    ),
 ];
 
 /// What encloses the write statement `STMT` inside the loop body.
@@ -81,7 +86,7 @@ const WRITES: &[(&str, &str)] = &[
 ];
 
 /// One family per loop of [`LOOPS`] (`per_family_tests!`, BT-3888).
-const LOOP_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4, 4..5];
+const LOOP_FAMILIES: &[std::ops::Range<usize>] = &[0..1, 1..2, 2..3, 3..4, 4..5, 5..6];
 
 /// The field rebind proof over one family of [`LOOPS`] x every
 /// container x every write: the whole proof is the per-loop tests below.
@@ -144,4 +149,5 @@ beamtalk_core::per_family_tests! {
     field_rebind_is_verified_in_every_to_do_container => 2,
     field_rebind_is_verified_in_every_do_container => 3,
     field_rebind_is_verified_in_every_inject_into_container => 4,
+    field_rebind_is_verified_in_every_interval_do_container => 5,
 }

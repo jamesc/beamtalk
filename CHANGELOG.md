@@ -58,6 +58,7 @@
 
 ### Runtime
 
+- **`(a to: b) do: [...]` with a block that writes compiles to a counted loop (BT-6689).** So does `(a to: b by: s) do:`. No `Interval` is built and no list is made; the answers, errors and hot-loaded replacements of `Interval>>do:` or `Integer>>to:` are unchanged. Summing 1 to 100 this way takes 269 ns instead of 2006 ns, about the same as `1 to: 100 do:`.
 - **Fix: renaming a class carries its subclasses and its `uses:` list (#6808), and hierarchy walks and class-object reads follow a rename of an ancestor (#6802, #6786, #6782).** Before, `B classSubclasses` answered `[]` after `A renameTo: #B`, and a subclass instance stopped understanding inherited messages.
 - **Fix: an interrupted request answers `interrupted` over WebSocket (BT-6414, #6679).** On a connection that opted in to same-connection interrupts, the interrupt's verdict was dropped and the request answered a crash error instead; it now answers `interrupted`. A verdict that arrives after the job already replied is ignored and the reply stands.
 - **Fix: removing a class no longer races a restart or a crash.** `removeFromSystem` tolerates a class that dies between unwatch and stop (BT-6420, #6684); a lazy class recovery no longer revives a class removed while it restarted (BT-6427, #6688, #6689); `update_class/2` recovers a crashed class instead of exiting (BT-6419, #6683).

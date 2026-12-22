@@ -338,6 +338,10 @@ pub struct CoreErlangGenerator {
     /// change, so `generate_super_send` reports it
     /// (`VerifyError::StateEffectEscapesExpression`).
     pub(in crate::core_erlang) in_super_send_producer: bool,
+    /// BT-6689: set while the listed loop of an `(a to: b) do:` lowers its
+    /// body, so an interval `do:` nested in it is a listed loop too
+    /// (`with_listed_intervals`).
+    pub(in crate::core_erlang) listed_intervals: bool,
     /// Source file path to embed as `beamtalk_source` module attribute.
     /// Set from `CodegenOptions::source_path` before generation begins.
     pub(in crate::core_erlang) source_path: Option<String>,
@@ -688,6 +692,7 @@ impl CoreErlangGenerator {
             rebind_frames: std::collections::HashMap::new(),
             in_private_scratch: false,
             in_super_send_producer: false,
+            listed_intervals: false,
             source_path: None,
             codegen_warnings: Vec::new(),
             semantic_facts: beamtalk_core::semantic_analysis::SemanticFacts::default(),
