@@ -13,8 +13,10 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include("beamtalk_repl_loader.hrl").
 
-%% How often a load is retried while the module's old code is still there (a
-%% process runs it, or a racing load left it), `?NOT_PURGED_RETRY_MS` apart.
+%% How often a load checks whether the processes that run the module's old code
+%% have left it (`SOFT_PURGE_RETRIES`, for all its attempts together), and how
+%% often it tries again after a racing load left old code (`NOT_PURGED_RETRIES`),
+%% `?NOT_PURGED_RETRY_MS` apart.
 -define(SOFT_PURGE_RETRIES, 25).
 -define(NOT_PURGED_RETRIES, 25).
 -define(NOT_PURGED_RETRY_MS, 20).

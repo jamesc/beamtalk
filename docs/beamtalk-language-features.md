@@ -7139,6 +7139,11 @@ takes them in order, and the request cannot jump the queue. They run the **new**
 methods on the **old** state, so a method that reads a field added by the reload
 can fail for them. If that matters, reload while the actor has no backlog.
 
+The migration methods of these instances run at the same time, while the other
+instances are suspended. A `migrateFromVN:` method must therefore not send a
+message to another instance that is being upgraded and wait for its answer. Two
+that wait for each other both fail, and both instances stay suspended.
+
 See
 [ADR 0123](ADR/0123-versioned-state-migration.md) for the full design,
 including the runtime-only versioned envelope (`pack/1`/`unpack/1`) that the

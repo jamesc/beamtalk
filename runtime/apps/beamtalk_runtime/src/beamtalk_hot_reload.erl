@@ -179,6 +179,10 @@ as `timeout`. At most `max_concurrent` (default 50) migrations run at the same
 time; an actor waiting for its turn is suspended already. The bound ends with the
 deadline: what is left then runs as soon as it can.
 
+So migration hooks of one reload overlap, and every other actor being upgraded is
+suspended or migrating while a hook runs. A hook must not wait for one of them:
+two that wait for each other both time out, and both actors stay suspended.
+
 **An actor reported as `timeout` is still upgraded** once it is free: its worker
 keeps waiting, and the suspend request is in the actor's mailbox. An Erlang
 process takes its mailbox in order, so messages that arrived before the request
