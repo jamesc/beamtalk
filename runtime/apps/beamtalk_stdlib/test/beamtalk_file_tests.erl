@@ -2620,3 +2620,304 @@ with_link_dir(Fun) ->
                 Fun(Dir)
             end)
     end.
+
+%%% ============================================================================
+%%% writeNew:, setMode: and syncDirectory: (BT-6824)
+%%% ============================================================================
+
+with_root(Name, Fun) ->
+    Root = beamtalk_test_fs:tmp_dir(Name),
+    try
+        Fun(unicode:characters_to_binary(Root))
+    after
+        beamtalk_test_fs:rm_rf(Root)
+    end.
+
+is_windows() ->
+    element(1, os:type()) =:= win32.
+
+ok_or_kind(#{'isOk' := true}) -> ok;
+ok_or_kind(#{'errReason' := #{error := #beamtalk_error{kind = Kind}}}) -> Kind.
+
+error_of(#{'isOk' := false, 'errReason' := #{error := Error}}) -> Error.
+
+mode_of(Path) ->
+    {ok, #file_info{mode = Mode}} = file:read_file_info(Path),
+    Mode band 8#7777.
+
+%% 50 processes, released together, each trying to create `Path`.
+race(Create) ->
+    Self = self(),
+    Pids = [
+        spawn_link(fun() ->
+            receive
+                go -> ok
+            end,
+            Text = integer_to_binary(N),
+            Self ! {self(), Text, ok_or_kind(Create(Text))}
+        end)
+     || N <- lists:seq(1, 50)
+    ],
+    [Pid ! go || Pid <- Pids],
+    [
+        receive
+            {Pid, Text, Outcome} -> {Outcome, Text}
+        end
+     || Pid <- Pids
+    ].
+
+assert_one_winner(Path, Outcomes) ->
+    ?assertMatch([_], [Text || {ok, Text} <- Outcomes]),
+    [Winner] = [Text || {ok, Text} <- Outcomes],
+    ?assertEqual(49, length([x || {already_exists, _} <- Outcomes])),
+    ?assertEqual({ok, Winner}, file:read_file(Path)).
+
+write_new_has_one_winner_among_50_processes_test() ->
+    with_root("bt6824_race", fun(Root) ->
+        Path = <<Root/binary, "/claim">>,
+        assert_one_winner(Path, race(fun(Text) -> beamtalk_file:writeNew(Path, Text) end))
+    end).
+
+write_new_with_a_mode_has_one_winner_among_50_processes_test() ->
+    is_windows() orelse
+        with_root("bt6824_race_mode", fun(Root) ->
+            Path = <<Root/binary, "/claim">>,
+            assert_one_winner(
+                Path, race(fun(Text) -> beamtalk_file:writeNew(Path, Text, 8#600) end)
+            ),
+            ?assertEqual(8#600, mode_of(Path)),
+            ?assertEqual({ok, ["claim"]}, file:list_dir(Root))
+        end).
+
+%% Poll for the file while it is created over and over: whenever it is there, it
+%% has the mode and all of its contents. `chmod` after creating it fails this.
+write_new_never_shows_another_mode_or_partial_contents_test() ->
+    is_windows() orelse
+        with_root("bt6824_visible", fun(Root) ->
+            Path = <<Root/binary, "/secret">>,
+            Size = 50000,
+            Contents = binary:copy(<<"x">>, Size),
+            Self = self(),
+            Watcher = spawn_link(fun() -> watch(Path, Self, #{}) end),
+            [
+                begin
+                    ok = ok_or_kind(beamtalk_file:writeNewBinary(Path, Contents, 8#600)),
+                    ok = file:delete(Path)
+                end
+             || _ <- lists:seq(1, 100)
+            ],
+            Watcher ! stop,
+            Seen =
+                receive
+                    {Watcher, S} -> S
+                end,
+            ?assertEqual([], maps:keys(Seen) -- [{8#600, Size}])
+        end).
+
+watch(Path, Parent, Seen) ->
+    receive
+        stop -> Parent ! {self(), Seen}
+    after 0 ->
+        case file:read_file_info(Path, [raw]) of
+            {ok, #file_info{mode = Mode, size = Size}} ->
+                watch(Path, Parent, Seen#{{Mode band 8#7777, Size} => true});
+            {error, enoent} ->
+                watch(Path, Parent, Seen)
+        end
+    end.
+
+%% Each way to create a file, as `fun(Path) -> Result`.
+creators() ->
+    [
+        fun(P) -> beamtalk_file:writeNew(P, <<"new">>) end,
+        fun(P) -> beamtalk_file:writeNewBinary(P, <<"new">>) end
+        | case is_windows() of
+            true ->
+                [];
+            false ->
+                [
+                    fun(P) -> beamtalk_file:writeNew(P, <<"new">>, 8#600) end,
+                    fun(P) -> beamtalk_file:writeNewBinary(P, <<"new">>, 8#600) end
+                ]
+        end
+    ].
+
+write_new_failures_are_structured_test() ->
+    with_root("bt6824_fail", fun(Root) ->
+        File = <<Root/binary, "/file">>,
+        Dir = <<Root/binary, "/dir">>,
+        ok = file:write_file(File, <<"old">>),
+        ok = file:make_dir(Dir),
+        [
+            begin
+                ?assertEqual(already_exists, ok_or_kind(Create(File))),
+                ?assertEqual(already_exists, ok_or_kind(Create(Dir))),
+                ?assertEqual(
+                    directory_not_found, ok_or_kind(Create(<<Root/binary, "/no/file">>))
+                ),
+                ?assertEqual(io_error, ok_or_kind(Create(<<Root/binary, "/a", 0, "b">>)))
+            end
+         || Create <- creators()
+        ],
+        ?assertEqual({ok, <<"old">>}, file:read_file(File)),
+        {ok, Names} = file:list_dir(Root),
+        ?assertEqual(["dir", "file"], lists:sort(Names))
+    end).
+
+write_new_below_a_file_or_on_a_dangling_link_test() ->
+    is_windows() orelse
+        with_root("bt6824_link", fun(Root) ->
+            File = <<Root/binary, "/file">>,
+            Link = <<Root/binary, "/link">>,
+            ok = file:write_file(File, <<"old">>),
+            ok = file:make_symlink(<<"nowhere">>, Link),
+            [
+                begin
+                    ?assertEqual(not_a_directory, ok_or_kind(Create(<<File/binary, "/x">>))),
+                    ?assertEqual(already_exists, ok_or_kind(Create(Link))),
+                    ?assertEqual(io_error, ok_or_kind(Create(<<Root/binary, "/slash/">>))),
+                    ?assertEqual(already_exists, ok_or_kind(Create(<<Root/binary, "/">>)))
+                end
+             || Create <- creators()
+            ],
+            ?assertEqual({error, enoent}, file:read_file(<<Root/binary, "/nowhere">>))
+        end).
+
+write_new_and_set_mode_permission_denied_test() ->
+    (is_windows() orelse running_as_root()) orelse
+        with_root("bt6824_denied", fun(Root) ->
+            Locked = <<Root/binary, "/locked">>,
+            ok = file:make_dir(Locked),
+            ok = file:change_mode(Locked, 8#500),
+            [
+                ?assertEqual(permission_denied, ok_or_kind(Create(<<Locked/binary, "/x">>)))
+             || Create <- creators()
+            ],
+            ?assertEqual(permission_denied, ok_or_kind(beamtalk_file:setMode(<<"/">>, 8#755))),
+            ok = file:change_mode(Locked, 8#000),
+            ?assertEqual(permission_denied, ok_or_kind(beamtalk_file:syncDirectory(Locked))),
+            ok = file:change_mode(Locked, 8#700)
+        end).
+
+%% The umask takes no bits away from an explicit mode, and one that locks the
+%% owner out, or that a write would clear, works too.
+write_new_applies_every_permission_bit_test() ->
+    is_windows() orelse
+        with_root("bt6824_bits", fun(Root) ->
+            [
+                begin
+                    Path = <<Root/binary, "/", (integer_to_binary(Mode, 8))/binary>>,
+                    ?assertEqual(ok, ok_or_kind(beamtalk_file:writeNew(Path, <<"x">>, Mode))),
+                    ?assertEqual(Mode, mode_of(Path))
+                end
+             || Mode <- [8#000, 8#400, 8#600, 8#666, 8#777, 8#4755]
+            ]
+        end).
+
+%% In a setgid directory, a new file gets the group of the directory.
+write_new_with_a_mode_keeps_the_group_of_a_setgid_directory_test() ->
+    (is_windows() orelse not running_as_root()) orelse
+        with_root("bt6824_setgid", fun(Root) ->
+            ok = file:change_group(Root, 12345),
+            ok = file:change_mode(Root, 8#2755),
+            Path = <<Root/binary, "/f">>,
+            ?assertEqual(ok, ok_or_kind(beamtalk_file:writeNew(Path, <<"x">>, 8#640))),
+            {ok, #file_info{gid = Gid}} = file:read_file_info(Path),
+            ?assertEqual(12345, Gid),
+            ?assertEqual(8#640, mode_of(Path))
+        end).
+
+set_mode_round_trips_through_info_test() ->
+    is_windows() orelse
+        with_root("bt6824_mode", fun(Root) ->
+            File = <<Root/binary, "/f">>,
+            Link = <<Root/binary, "/l">>,
+            ok = file:write_file(File, <<"x">>),
+            ok = file:make_symlink(<<"f">>, Link),
+            ?assertEqual(ok, ok_or_kind(beamtalk_file:setMode(File, 8#640))),
+            ?assertMatch(#{mode := 8#640, isExecutable := false}, info_of(File)),
+            %% A link is followed; its own mode is not reported.
+            ?assertEqual(ok, ok_or_kind(beamtalk_file:setMode(Link, 8#750))),
+            ?assertMatch(#{mode := 8#750, isExecutable := true}, info_of(File)),
+            ?assertMatch(#{mode := nil}, info_of(Link)),
+            ?assertEqual(
+                file_not_found, ok_or_kind(beamtalk_file:setMode(<<Root/binary, "/no">>, 8#600))
+            )
+        end).
+
+a_mode_that_cannot_be_set_is_refused_test() ->
+    with_root("bt6824_refused", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        New = <<Root/binary, "/new">>,
+        ok = file:write_file(File, <<"x">>),
+        Before = mode_of(File),
+        Linux = {unix, linux},
+        Windows = {win32, nt},
+        [
+            begin
+                Set = beamtalk_file:set_mode(Os, 'setMode:mode:', File, Mode),
+                ?assertMatch(
+                    #beamtalk_error{
+                        kind = Kind, selector = 'setMode:mode:', details = #{mode := Mode}
+                    },
+                    error_of(Set)
+                ),
+                Create = beamtalk_file:create_with_mode(
+                    Os, 'writeNew:contents:mode:', New, <<"x">>, Mode
+                ),
+                ?assertEqual(Kind, ok_or_kind(Create))
+            end
+         || {Os, Mode, Kind} <- [
+                {Linux, -1, argument_error},
+                {Linux, 8#10000, argument_error},
+                {Linux, 8#1777, unsupported},
+                {Windows, 8#600, unsupported},
+                {Windows, 8#644, unsupported}
+            ]
+        ],
+        ?assertEqual(Before, mode_of(File)),
+        ?assertEqual({ok, ["f"]}, file:list_dir(Root))
+    end).
+
+%% No such file system is at hand in a test, so its answers are passed in.
+a_file_system_without_modes_or_links_is_unsupported_test() ->
+    Create = fun(Reason) ->
+        ok_or_kind(
+            beamtalk_file:staging_error('writeNew:contents:mode:', <<"p">>, 8#600, Reason)
+        )
+    end,
+    [
+        ?assertEqual(unsupported, Create({Step, Reason}))
+     || Step <- [chmod, link], Reason <- [eperm, enotsup, eopnotsupp, enosys]
+    ],
+    ?assertEqual(unsupported, Create({mode_not_applied, 8#755})),
+    ?assertEqual(unsupported, Create(group_not_kept)),
+    ?assertEqual(already_exists, Create({link, eexist})),
+    ?assertEqual(io_error, Create({chmod, eio})),
+    ?assertEqual(io_error, Create(enospc)),
+    Set = fun(Reason) ->
+        ok_or_kind(beamtalk_file:set_mode_error('setMode:mode:', <<"p">>, Reason))
+    end,
+    ?assertEqual(unsupported, Set(enotsup)),
+    ?assertEqual(permission_denied, Set(eperm)).
+
+sync_directory_test() ->
+    with_root("bt6824_sync", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        ok = file:write_file(File, <<"x">>),
+        ?assertMatch(
+            #beamtalk_error{kind = unsupported, selector = 'syncDirectory:'},
+            error_of(beamtalk_file:sync_directory({win32, nt}, Root))
+        ),
+        case is_windows() of
+            true ->
+                ?assertEqual(unsupported, ok_or_kind(beamtalk_file:syncDirectory(Root)));
+            false ->
+                ?assertEqual(ok, ok_or_kind(beamtalk_file:syncDirectory(Root))),
+                ?assertEqual(not_a_directory, ok_or_kind(beamtalk_file:syncDirectory(File))),
+                ?assertEqual(
+                    directory_not_found,
+                    ok_or_kind(beamtalk_file:syncDirectory(<<Root/binary, "/no">>))
+                )
+        end
+    end).

@@ -534,7 +534,7 @@ impl CoreErlangGenerator {
         selector: &MessageSelector,
         arguments: &[Expression],
     ) -> Result<Document<'static>> {
-        let selector_atom = selector.name().to_string();
+        let selector_atom = crate::core_erlang::selector_mangler::safe_atom_name(&selector.name());
         if matches!(selector, MessageSelector::Binary(_)) {
             return Err(CodeGenError::Internal(format!(
                 "unexpected binary selector in generate_message_send: {selector_atom}"

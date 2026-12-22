@@ -1,0 +1,75 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6774: `x hash` is inlined and `x perform: #hash` dispatches. No class can
+// define `hash`, and the two answer the same for every kind of receiver.
+//
+// Fixtures: stdlib/test/fixtures/value_point.bt, stdlib/test/fixtures/counter.bt
+
+TestCase subclass: HashParityTest
+
+  testLiterals =>
+    self check: 42
+    self check: 3.5
+    self check: "abc"
+    self check: #abc
+    self check: $a
+    self check: true
+    self check: false
+    self check: nil
+
+  testCollectionsAndBlocks =>
+    self check: #(1, 2)
+    self check: #[1, 2]
+    self check: #{#a => 1}
+    self check: {1, 2}
+    self check: (Set new add: 1)
+    self check: (1 to: 3)
+    self check: [:x | x]
+    self check: (Result ok: 1)
+
+  testInstances =>
+    self check: (ValuePoint x: 3 y: 4)
+    c := Counter spawn
+    self check: c
+    c stop
+
+  testClassObjects =>
+    self check: ValuePoint
+    self check: Counter
+    self check: Integer
+    self check: ValuePoint class
+    self check: Object class
+
+  testRuntimeValues =>
+    self check: self
+    self check: (Erlang erlang) self
+    self check: (Erlang erlang) make_ref
+    self check: DateTime now
+    self check: (Duration seconds: 3)
+
+  testNamedReference =>
+    c := (Counter spawnAs: #bt6774Named) unwrap
+    self check: c
+    self check: (Counter named: #bt6774Named) unwrap
+    self assert: (c perform: #perform: withArguments: #(#hash)) equals: c hash
+    self assert: (c perform: #hash withArguments: #() timeout: 1000) equals: c hash
+    c stop
+    // `x hash` asks the reference, not the actor, so it answers after the stop.
+    self check: c
+
+  testSupervisor =>
+    sup := (Bt6570SuperSupervisor supervise) unwrap
+    self check: sup
+    sup stop
+
+  testTimeoutProxy =>
+    c := Counter spawn
+    proxy := c withTimeout: 5000
+    self check: proxy
+    proxy stop
+    c stop
+
+  check: x =>
+    self assert: (x perform: #hash) equals: x hash
+    self assert: (x perform: #hash withArguments: #()) equals: x hash

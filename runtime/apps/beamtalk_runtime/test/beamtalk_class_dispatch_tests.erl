@@ -145,6 +145,123 @@ class_method_fun_name_boundary_exactly_fits_unhashed_test() ->
     Expected = list_to_atom("class_" ++ lists:duplicate(249, $a)),
     ?assertEqual(Expected, beamtalk_class_dispatch:class_method_fun_name(Selector)).
 
+%% A selector of 250 to 255 bytes has two names, the one in the source and its hash, and a
+%% build before BT-6797 used the hash in sends of a class literal and for generated keyword
+%% constructors. Whichever name the class registered (`Registered`) and the send carries
+%% (`Sent`), the send finds the method, and the nearest class's method wins whatever form
+%% its ancestor's has.
+long_selector_two_names_test_() ->
+    {setup, fun setup_minimal/0, fun teardown_pids/1, [
+        {
+            lists:flatten(
+                io_lib:format("~p bytes, ~p over ~p, sent as ~p", [Size, Kid, Base, Sent])
+            ),
+            fun() -> assert_nearest_wins(Size, Base, Kid, Sent) end
+        }
+     || Size <- [250, 255],
+        Base <- [source, hashed],
+        Kid <- [source, hashed],
+        Sent <- [source, hashed]
+    ]}.
+
+assert_nearest_wins(Size, BaseForm, KidForm, SentForm) ->
+    Own = lists:duplicate(Size, $o),
+    Over = lists:duplicate(Size, $v),
+    BaseName = beamtalk_test_unique:atom("BT6797Base"),
+    KidName = beamtalk_test_unique:atom("BT6797Kid"),
+    Load = fun(Name, Result, Texts) ->
+        Funs = [beamtalk_class_dispatch:class_method_fun_name(list_to_atom(T)) || T <- Texts],
+        beamtalk_test_module:load([
+            io_lib:format("-module(~p).\n", [Name]),
+            [io_lib:format("-export([~p/1]).\n", [F]) || F <- Funs],
+            [io_lib:format("~p(_) -> ~p.\n", [F, Result]) || F <- Funs]
+        ])
+    end,
+    BaseModule = Load(beamtalk_test_unique:atom("bt6797_base"), base, [Own, Over]),
+    KidModule = Load(beamtalk_test_unique:atom("bt6797_kid"), kid, [Over]),
+    Start = fun(Name, Super, Module, Selectors) ->
+        {ok, Pid} = beamtalk_object_class:start_link(Name, #{
+            superclass => Super, module => Module, class_methods => maps:from_keys(Selectors, <<>>)
+        }),
+        Pid
+    end,
+    BasePid = Start(BaseName, none, BaseModule, [
+        selector_as(BaseForm, Own), selector_as(BaseForm, Over)
+    ]),
+    KidPid = Start(KidName, BaseName, KidModule, [selector_as(KidForm, Over)]),
+    beamtalk_test_class:with_class([KidPid, BasePid], fun() ->
+        try
+            Send = fun(Pid, Text) ->
+                beamtalk_object_class:class_send(Pid, selector_as(SentForm, Text), [])
+            end,
+            ?assertEqual(base, Send(BasePid, Own)),
+            ?assertEqual(base, Send(BasePid, Over)),
+            ?assertEqual(base, Send(KidPid, Own)),
+            ?assertEqual(kid, Send(KidPid, Over)),
+            Call = fun(Pid, Text) ->
+                gen_server:call(
+                    Pid,
+                    {class_method_call, selector_as(SentForm, Text), [],
+                        beamtalk_class_dispatch:local_session_context()}
+                )
+            end,
+            ?assertEqual({ok, base}, Call(KidPid, Own)),
+            ?assertEqual({ok, kid}, Call(KidPid, Over)),
+            ?assert(
+                beamtalk_class_dispatch:class_understands_class_selector(
+                    KidName, selector_as(SentForm, Over)
+                )
+            ),
+            Missing = selector_as(SentForm, lists:duplicate(Size, $m)),
+            ?assertBtError(
+                does_not_understand, KidName, Missing, Send(KidPid, lists:duplicate(Size, $m))
+            )
+        after
+            beamtalk_test_module:unload(BaseModule),
+            beamtalk_test_module:unload(KidModule)
+        end
+    end).
+
+%% The same for a runtime fun (ADR 0084), from the class itself and from a subclass.
+long_selector_runtime_fun_test_() ->
+    {setup, fun setup_minimal/0, fun teardown_pids/1, [
+        {lists:flatten(io_lib:format("registered as ~p, sent as ~p", [Registered, Sent])), fun() ->
+            assert_runtime_fun_found(Registered, Sent)
+        end}
+     || Registered <- [source, hashed], Sent <- [source, hashed]
+    ]}.
+
+assert_runtime_fun_found(RegisteredForm, SentForm) ->
+    Text = lists:duplicate(250, $r),
+    BaseName = beamtalk_test_unique:atom("BT6797FunBase"),
+    KidName = beamtalk_test_unique:atom("BT6797FunKid"),
+    {ok, BasePid} = beamtalk_object_class:start_link(BaseName, #{
+        superclass => none,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{
+            selector_as(RegisteredForm, Text) => #{block => fun(_) -> from_fun end, arity => 1}
+        }
+    }),
+    {ok, KidPid} = beamtalk_object_class:start_link(KidName, #{
+        superclass => BaseName,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{}
+    }),
+    beamtalk_test_class:with_class([KidPid, BasePid], fun() ->
+        Sent = selector_as(SentForm, Text),
+        [
+            ?assertEqual(from_fun, beamtalk_object_class:class_send(Pid, Sent, []))
+         || Pid <- [BasePid, KidPid]
+        ]
+    end).
+
+selector_as(source, Text) ->
+    list_to_atom(Text);
+selector_as(hashed, Text) ->
+    "class_" ++ Hashed =
+        atom_to_list(beamtalk_class_dispatch:class_method_fun_name(list_to_atom(Text))),
+    list_to_atom(Hashed).
+
 %% Conformance: `class_method_fun_name/1` must hash a long selector
 %% identically to the Rust codegen's `safe_class_method_fn_name`
 %% (`crates/beamtalk-codegen/src/core_erlang/selector_mangler.rs`) — same

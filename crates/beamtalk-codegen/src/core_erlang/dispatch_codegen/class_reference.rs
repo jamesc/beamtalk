@@ -347,14 +347,10 @@ impl CoreErlangGenerator {
         // selectors it defines: a subclass may define its own `class a:`.
         let is_keyword_constructor = self.class_slot_constructor_selector() == Some(&selector_atom);
         if is_keyword_constructor || self.class_method_selectors().contains(&selector_atom) {
-            // The class registers a long generated constructor under its hashed
-            // selector (BT-1408), so the guard and the lookup ask for that one.
-            // A class method the user wrote is registered as written.
-            let runtime_selector = if is_keyword_constructor {
-                crate::core_erlang::selector_mangler::safe_class_method_selector(&selector_atom)
-            } else {
-                selector_atom.clone()
-            };
+            // The atom the class registers the method under, so the guard and the
+            // lookup ask for that one.
+            let runtime_selector =
+                crate::core_erlang::selector_mangler::safe_atom_name(&selector_atom);
             // Bind every argument once, before the guarded `case`: the doc is
             // spliced into both arms, and an inline block argument containing
             // further class-side self-sends would otherwise double per nesting

@@ -20,6 +20,7 @@ type FileMode = #read | #write | #append | #readWrite
 /// File readBinary: "image.png"
 /// File writeBinary: "output.bin" contents: data
 /// File appendBinary: "log.bin" contents: data
+/// File writeNew: "app.lock" contents: "taken"
 /// (File lines: "data.csv") do: [:line | Transcript show: line]
 /// File open: "data.csv" do: [:handle | handle lines take: 10]
 /// File open: "events.log" mode: #append do: [:h | h writeLine: "e". h sync]
@@ -93,6 +94,99 @@ sealed typed Object subclass: File native: beamtalk_file
   /// File appendBinary: "log.bin" contents: data
   /// ```
   class appendBinary: path :: String contents: binary :: Binary -> Result(Nil, Error) =>
+    self delegate
+
+  // === Creating a file that must not exist ===
+
+  /// Create a file holding text, only if nothing is at the path yet (class
+  /// method).
+  ///
+  /// The test and the creation are one step, so when many processes create the
+  /// same file at once exactly one gets `Result ok: nil`; use it for a lock or
+  /// a claim. The others get `Result error:` with kind `already_exists`, as for
+  /// anything else at the path: a directory, or a symbolic link, even a broken
+  /// one. The parent directory must exist (`directory_not_found`); unlike
+  /// `writeAll:contents:`, this does not create it.
+  ///
+  /// Another process can see the file before all of its contents are written.
+  /// If writing fails part way, the file is deleted again.
+  ///
+  /// The same on Linux, macOS and Windows. On Linux and macOS the file has the
+  /// default permissions (the umask); see `writeNew:contents:mode:`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-write-new-" ++ Uuid v4 asString
+  /// (File writeNew: path contents: "one") isOk             // => true
+  /// (File writeNew: path contents: "two") error kind       // => #already_exists
+  /// (File readAll: path) unwrap                            // => "one"
+  /// (File delete: path) isOk                               // => true
+  /// ```
+  class writeNew: path :: String contents: text :: String -> Result(Nil, Error) => self delegate
+
+  /// Create a file with the given permissions, only if nothing is at the path
+  /// yet (class method).
+  ///
+  /// `mode` is as for `setMode:mode:`; the umask does not apply to it. The file
+  /// never exists with other permissions, so nobody whom `mode` keeps out can
+  /// open it, not even for a moment: use `8r600` for a secret. It also appears
+  /// complete, unlike with `writeNew:contents:`. Otherwise the two answer
+  /// alike.
+  ///
+  /// To do this the file is first written in a private directory
+  /// (`.bt-new.<random>`) beside `path`, given its permissions, and then linked
+  /// to `path` in one step. If the system stops or the calling process is
+  /// killed in between, that directory is left behind.
+  ///
+  /// Linux and macOS: a file system without permissions or without hard links
+  /// (FAT, some network shares) answers `Result error:` with kind
+  /// `unsupported`, and nothing is created. So does a `mode` that lets the group
+  /// in, in a setgid directory whose group you are not in. An access control list that the
+  /// directory hands down still applies on top of `mode`.
+  ///
+  /// Windows: always `unsupported`; it has no permission mode.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-secret-" ++ Uuid v4 asString
+  /// (File writeNew: path contents: "s3cret" mode: 8r600) isOk   // => true
+  /// (File info: path) unwrap mode =:= 8r600                     // => true
+  /// (File delete: path) isOk                                    // => true
+  /// ```
+  class writeNew: path :: String
+      contents: text :: String
+      mode: mode :: Integer -> Result(Nil, Error) =>
+    self delegate
+
+  /// Create a file holding bytes, only if nothing is at the path yet (class
+  /// method). As `writeNew:contents:`, for a Binary.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-bytes-" ++ Uuid v4 asString
+  /// data := Binary fromBytes: #(0, 255)
+  /// (File writeNewBinary: path contents: data) isOk          // => true
+  /// (File writeNewBinary: path contents: data) error kind    // => #already_exists
+  /// (File delete: path) isOk                                 // => true
+  /// ```
+  class writeNewBinary: path :: String contents: binary :: Binary -> Result(Nil, Error) =>
+    self delegate
+
+  /// Create a file holding bytes with the given permissions, only if nothing is
+  /// at the path yet (class method). As `writeNew:contents:mode:`, for a Binary;
+  /// always `unsupported` on Windows.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-key-" ++ Uuid v4 asString
+  /// key := Binary fromBytes: #(0, 255)
+  /// (File writeNewBinary: path contents: key mode: 8r600) isOk   // => true
+  /// (File info: path) unwrap mode =:= 8r600                      // => true
+  /// (File delete: path) isOk                                     // => true
+  /// ```
+  class writeNewBinary: path :: String
+      contents: binary :: Binary
+      mode: mode :: Integer -> Result(Nil, Error) =>
     self delegate
 
   // === Streaming and handles ===
@@ -274,7 +368,8 @@ sealed typed Object subclass: File native: beamtalk_file
   /// existing path where there are no symbolic links. A target that is not
   /// valid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.
   ///
-  /// On Windows the separator in the answer is `/`, and the link is read by the
+  /// On Windows the separator in the answer is `/`, a leading `\\?\` in front of
+  /// a drive or a network share is left out, and the link is read by the
   /// `beamtalk-exec` helper that every Beamtalk install has. A `beamtalk
   /// release` or an escript does not contain it: there, put it on `PATH` or
   /// name it in `BEAMTALK_EXEC_PORT_BIN`, or the answer is an `io_error` with
@@ -302,12 +397,13 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```
   class entryType: path :: String -> Result(Symbol, Error) => self delegate
 
-  /// Return the type, size and executable bit of the entry at a path, without
-  /// following a symbolic link (class method).
+  /// Return the type, size, executable bit and permissions of the entry at a
+  /// path, without following a symbolic link (class method).
   ///
   /// Returns `Result ok:` with a `FileInfo`, or `Result error: err` if the path
   /// is missing or cannot be examined. A link answers for the link itself
-  /// (`#symlink`, not executable), not for its target.
+  /// (`#symlink`, not executable, `mode` nil), not for its target. On Windows
+  /// `mode` is always nil.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -315,6 +411,36 @@ sealed typed Object subclass: File native: beamtalk_file
   /// (File info: "no/such/path") isError     // => true
   /// ```
   class info: path :: String -> Result(FileInfo, Error) => self delegate
+
+  /// Set the permissions of a file or directory (class method).
+  ///
+  /// `mode` is an Integer of permission bits, written in octal: `8r600` is read
+  /// and write for the owner only, `8r755` adds read and execute for everyone.
+  /// `File info:` answers the current one. A symbolic link is followed.
+  ///
+  /// Returns `Result ok: nil` when every bit was set. Returns `Result error:`
+  /// with kind `file_not_found`, `permission_denied` (the file is not yours, or
+  /// the file system lets nobody change it),
+  /// `argument_error` (not from 0 to `8r7777`), or `unsupported` when the
+  /// system cannot apply the mode, and then the `#actualMode` detail, if
+  /// present, is what the file has now.
+  ///
+  /// Linux and macOS: the sticky bit (`8r1000`) is `unsupported`, since Erlang
+  /// cannot set it; setting any mode on a directory that has it clears it.
+  /// A file system without permissions (FAT) is `unsupported` too.
+  ///
+  /// Windows: always `unsupported`, and the file is not changed. Windows uses
+  /// access control lists, not a mode.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-script-" ++ Uuid v4 asString
+  /// (File writeAll: path contents: "#!/bin/sh") isOk   // => true
+  /// (File setMode: path mode: 8r755) isOk              // => true
+  /// (File info: path) unwrap isExecutable              // => true
+  /// (File delete: path) isOk                           // => true
+  /// ```
+  class setMode: path :: String mode: mode :: Integer -> Result(Nil, Error) => self delegate
 
   // === Directory operations ===
 
@@ -395,6 +521,38 @@ sealed typed Object subclass: File native: beamtalk_file
   /// File rename: "old.txt" to: "new.txt"
   /// ```
   class rename: from :: String to: to :: String -> Result(Nil, Error) => self delegate
+
+  /// Force the entries of a directory to disk (class method).
+  ///
+  /// A rename, a new file or a deletion is seen by every process at once, but a
+  /// power cut can still undo it until the directory itself is on disk. After
+  /// `Result ok: nil` it stays. This covers the names in the directory, not
+  /// what is in the files and not the directories below it.
+  ///
+  /// To replace a file so that after a power cut it holds either the old or the
+  /// new contents: write a new file beside it, `sync` its handle, rename it,
+  /// then sync the directory, as below.
+  ///
+  /// - Linux: `fsync` on the directory. A file system that cannot do it answers
+  ///   an `io_error`.
+  /// - macOS: `F_FULLFSYNC`, which also empties the drive's own cache, so it can
+  ///   be slow. A file system that cannot do it answers an `io_error`.
+  /// - Windows: always `Result error:` with kind `unsupported`; a directory
+  ///   cannot be synced there, and a rename is only as safe as the file system
+  ///   makes it.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// dir := File tempDirectory ++ "/bt-sync-" ++ Uuid v4 asString
+  /// (File open: dir ++ "/state.new" mode: #write do: [:h |
+  ///   (h writeLine: "v2") unwrap.
+  ///   h sync unwrap
+  /// ]) isOk                                                        // => true
+  /// (File rename: dir ++ "/state.new" to: dir ++ "/state") isOk    // => true
+  /// (File syncDirectory: dir) isOk                                 // => true
+  /// (File deleteAll: dir) isOk                                     // => true
+  /// ```
+  class syncDirectory: path :: String -> Result(Nil, Error) => self delegate
 
   // === Paths and diagnostics ===
 
