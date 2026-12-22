@@ -5,6 +5,7 @@
 //! was typed `Nil`.
 
 use super::common::*;
+use crate::semantic_analysis::type_checker::InferredType;
 
 /// Wraps `body` as the body of a method declared `-> ret`.
 fn method(ret: &str, body: &str) -> String {
@@ -66,4 +67,17 @@ fn mixed_min_max_and_bad_argument_rejected() {
             &format!("{ret}: {body}"),
         );
     }
+}
+
+#[test]
+fn an_undeclared_method_that_answers_by_return_is_not_never() {
+    let source = "typed Object subclass: Repro\n  \
+                  class found => [^42] repeat\n  \
+                  class failed: b :: Boolean =>\n    b ifTrue: [^\"x\"]\n    self error: \"no\"\n  \
+                  class forever => [1 + 1] repeat\n";
+    let (types, _) = return_types_and_diags(source);
+    let of = |selector: &str| types.get(&("Repro".into(), selector.into(), true)).cloned();
+    assert_eq!(of("found"), Some(InferredType::known("Integer")));
+    assert_eq!(of("failed:"), Some(InferredType::known("String")));
+    assert_eq!(of("forever"), Some(InferredType::Never));
 }

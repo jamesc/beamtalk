@@ -448,6 +448,25 @@ impl TypeChecker {
         };
         let body_type =
             self.resolve_self_delegate_return_type(method, body_type, class_name, hierarchy);
+        // BT-6660: a tail that never answers (`[... ^x] repeat`, `self
+        // error:`) says nothing about a method that leaves by `^`. With no
+        // declared type, the method answers what its `^`s answer: `Never`
+        // only when there are none.
+        let body_type = if method.return_type.is_none()
+            && matches!(body_type, InferredType::Never)
+            && !collected_returns.is_empty()
+        {
+            let returned = collected_returns
+                .iter()
+                .map(|returned| match &returned.kind {
+                    CollectedReturnKind::Value(ty)
+                    | CollectedReturnKind::ResultErrorVariant(ty) => ty.clone(),
+                })
+                .collect::<Vec<_>>();
+            Self::join_branch_arms(&returned)
+        } else {
+            body_type
+        };
         let diagnostics_before_tail = self.diagnostics.len();
         self.check_return_type(method, &body_type, class_name, hierarchy, ReturnSite::Tail);
         let tail_reported = self.diagnostics.len() > diagnostics_before_tail;
