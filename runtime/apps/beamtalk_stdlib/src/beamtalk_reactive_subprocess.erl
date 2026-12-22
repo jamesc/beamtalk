@@ -32,9 +32,17 @@ no deferred-reply slots.
   port_closed    => boolean(),
   stdin_dropped  => binary(),             % only once the exec port dropped a write
   stdin_waiters  => queue:queue(From),     % writeLine: callers awaiting stdin_queued
-  stdin_unwritten => queue:queue(From)     % queued, awaiting stdin_written/failed
+  stdin_unwritten => queue:queue(From),    % queued, awaiting stdin_written/failed
+  opener_watch   => {reference(), reference()} % until the opener takes the answer
 }
 ```
+
+== The opener ==
+
+`open…` runs in the caller, and this server is linked to its supervisor, not to
+that caller. So the server monitors the caller until the caller has taken the
+answer to `open…`, and stops, ending the program, if the caller dies first
+(BT-6788). After that the subprocess does not depend on its opener.
 
 == SubprocessDelegate Protocol ==
 
@@ -186,7 +194,8 @@ process cannot be started (e.g. binary not found, permission denied).
 The supervisor starts one child at a time, so `init/1` does not wait for the
 helper: the server confirms the spawn in `handle_continue/2` and tells this
 process, which waits outside the supervisor (BT-6770). A helper that does not
-answer then holds up only its own `open`.
+answer then holds up only its own `open`. This process tells the server when it
+has taken the answer (`await_confirmed/2`).
 """.
 -spec start_subprocess(map(), atom()) -> beamtalk_result:t().
 start_subprocess(Config, Selector) ->
@@ -221,7 +230,8 @@ start_subprocess(Config, Selector) ->
     end.
 
 %% The server's answer, or its exit reason if it dies without one. It answers
-%% within `confirm_spawn/4`'s own time limit, so this needs none.
+%% within `confirm_spawn/4`'s own time limit, so this needs none. `claimed`
+%% ends the server's watch on this process.
 -spec await_confirmed(pid(), reference()) -> {ok, pid()} | {error, term()}.
 await_confirmed(Pid, Ref) ->
     MRef = erlang:monitor(process, Pid),
@@ -229,8 +239,11 @@ await_confirmed(Pid, Ref) ->
         {Ref, Answer} ->
             erlang:demonitor(MRef, [flush]),
             case Answer of
-                ok -> {ok, Pid};
-                {error, _} -> Answer
+                ok ->
+                    Pid ! {Ref, claimed},
+                    {ok, Pid};
+                {error, _} ->
+                    Answer
             end;
         {'DOWN', MRef, process, Pid, Reason} ->
             {error, Reason}
@@ -302,10 +315,12 @@ init(Config) ->
     %% whether the environment is clean, which is what `confirm_spawn/4` reads.
     Clean = maps:map(fun(clean_env, _Env) -> #{} end, maps:with([clean_env], Options)),
     case Config of
-        #{opener := Opener} ->
-            {ok, State, {continue, {confirm_spawn, Clean, Executable, Opener}}};
+        #{opener := {OpenerPid, Ref} = Opener} ->
+            Watch = {Ref, erlang:monitor(process, OpenerPid)},
+            {ok, State#{opener_watch => Watch},
+                {continue, {confirm_spawn, Clean, Executable, Opener}}};
         _ ->
-            case confirm_spawn(Clean, Executable, State) of
+            case confirm_spawn(Clean, Executable, State, none) of
                 ok -> {ok, State};
                 {error, Err} -> {stop, Err}
             end
@@ -314,22 +329,33 @@ init(Config) ->
 -doc """
 Confirm the spawn and tell the opener. Runs before any other message is
 handled. A refused spawn stops the server with `{shutdown, Error}`, which is no
-crash; `terminate/2` closes the port.
+crash, as does an opener that dies during the wait; `terminate/2` ends the
+program and closes the port.
 """.
 -spec handle_continue(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
 handle_continue(
-    {confirm_spawn, Clean, Executable, {Pid, Ref}}, State
+    {confirm_spawn, Clean, Executable, {Pid, Ref}}, #{opener_watch := {Ref, MRef}} = State
 ) ->
-    Answer = confirm_spawn(Clean, Executable, State),
-    Pid ! {Ref, Answer},
-    case Answer of
-        ok -> {noreply, State};
-        {error, Err} -> {stop, {shutdown, Err}, State}
+    case confirm_spawn(Clean, Executable, State, MRef) of
+        ok ->
+            Pid ! {Ref, ok},
+            {noreply, State};
+        {error, opener_down} ->
+            {stop, {shutdown, opener_down}, State};
+        {error, Err} = Refused ->
+            Pid ! {Ref, Refused},
+            {stop, {shutdown, Err}, State}
     end.
 
--spec confirm_spawn(map(), term(), map()) -> ok | {error, #beamtalk_error{}}.
-confirm_spawn(Clean, Executable, #{port := Port, child_id := ChildId}) ->
-    case beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Clean) of
+%% `OpenerMRef` is the monitor on the waiting opener, or `none`.
+-spec confirm_spawn(map(), term(), map(), reference() | none) ->
+    ok | {error, #beamtalk_error{} | opener_down}.
+confirm_spawn(Clean, Executable, #{port := Port, child_id := ChildId}, OpenerMRef) ->
+    case
+        beamtalk_subprocess_port:confirm_spawn_unless_down(
+            'ReactiveSubprocess', Port, ChildId, Clean, OpenerMRef
+        )
+    of
         ok ->
             ?LOG_INFO("ReactiveSubprocess spawned", #{
                 executable => Executable, child_id => ChildId
@@ -374,7 +400,12 @@ Handle port data and port exit. A port event is no session's message, so the
 notifications it causes go out without the session author an earlier
 `writeLine:` carried in (BT-5842).
 """.
--spec handle_info(term(), map()) -> {noreply, map()}.
+-spec handle_info(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
+handle_info({Ref, claimed}, #{opener_watch := {Ref, MRef}} = State) ->
+    erlang:demonitor(MRef, [flush]),
+    {noreply, maps:remove(opener_watch, State)};
+handle_info({'DOWN', MRef, process, _, _}, #{opener_watch := {_, MRef}} = State) ->
+    {stop, {shutdown, opener_down}, State};
 handle_info(Msg, State) ->
     ok = beamtalk_actor:clear_propagated_author(),
     handle_port_info(Msg, State).
