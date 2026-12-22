@@ -641,3 +641,44 @@ fn test_three_class_short_circuit_nesting() {
         &["in case _Reg2 of"],
     );
 }
+
+/// BT-6764: no kind of module writes a source, a doc comment or a signature one
+/// binary segment per byte. Scanned that way, a 50 KB class needed over 500 MB.
+#[test]
+fn embedded_text_is_one_string_literal_in_every_kind_of_module() {
+    // The marker is in a class doc, and in the doc, parameter and body of each method.
+    let methods = "  /// Marker in a doc.\n  go: aMarker => aMarker\n\n  /// Marker in a doc.\n  class make: aMarker => aMarker\n";
+    for (label, src) in [
+        (
+            "actor",
+            format!("/// Marker of a class.\nActor subclass: Sample\n\n{methods}"),
+        ),
+        (
+            "value",
+            format!(
+                "/// Marker of a class.\nValue subclass: Sample\n  field: size :: Integer = 0\n\n{methods}"
+            ),
+        ),
+        (
+            "native actor",
+            format!(
+                "/// Marker of a class.\nActor subclass: Sample native: sample_native\n\n{methods}"
+            ),
+        ),
+        (
+            "protocol",
+            "/// Marker of a protocol.\nProtocol define: Sample\n  size -> Integer\n\n  /// Marker in a doc.\n  go: aMarker => aMarker\n".to_string(),
+        ),
+    ] {
+        let (module, diagnostics) = parse_normalised(&src);
+        assert!(diagnostics.is_empty(), "[{label}] {diagnostics:?}");
+        let code = generate_module(&module, CodegenOptions::new("sample").with_source(&src))
+            .expect("codegen should succeed");
+        assert!(
+            code.matches("Marker").count() >= 3,
+            "[{label}] the embedded text is readable. Got:\n{code}"
+        );
+        let per_byte = beamtalk_cerl_doc::binary::binary_byte_segments("Marker");
+        assert_lacks(label, &code, &[&per_byte]);
+    }
+}

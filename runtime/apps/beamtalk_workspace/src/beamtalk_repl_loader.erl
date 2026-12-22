@@ -65,8 +65,8 @@ handle_load(Path, State, PrebuiltIndexes) ->
                 {ok, SourceBin} ->
                     Source = binary_to_list(SourceBin),
                     StdlibMode = beamtalk_repl_loader_support:is_stdlib_path(Path),
-                    beamtalk_repl_loader_support:run_edit(
-                        [],
+                    beamtalk_repl_loader_support:run_edit_of(
+                        unicode:characters_to_binary(Path),
                         fun() ->
                             FullIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
                                 PrebuiltIndexes
@@ -91,8 +91,8 @@ the single writer, compile included, as `handle_load/3`.
     {ok, [map()], beamtalk_repl_state:state()} | {error, term(), beamtalk_repl_state:state()}.
 handle_load_source(SourceBin, Label, State) ->
     Source = binary_to_list(SourceBin),
-    beamtalk_repl_loader_support:run_edit(
-        [],
+    beamtalk_repl_loader_support:run_edit_of(
+        unicode:characters_to_binary(Label),
         fun() ->
             PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
                 beamtalk_repl_compiler:build_class_indexes()

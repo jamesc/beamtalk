@@ -1663,9 +1663,7 @@ ensure_binary(Other) -> iolist_to_binary(io_lib:format("~p", [Other])).
 -spec maybe_pretty_core(binary()) -> binary().
 maybe_pretty_core(CoreErlang) when is_binary(CoreErlang) ->
     try
-        CoreStr = binary_to_list(CoreErlang),
-        {ok, Tokens, _} = core_scan:string(CoreStr),
-        {ok, CoreModule} = core_parse:parse(Tokens),
+        {ok, CoreModule} = beamtalk_core_text:parse(CoreErlang),
         Formatted = core_pp:format(CoreModule),
         %% Halve indentation from 4-space to 2-space and return binary.
         halve_indent(iolist_to_binary(Formatted))
