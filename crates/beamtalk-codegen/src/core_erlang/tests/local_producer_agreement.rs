@@ -66,6 +66,9 @@ pub(super) const CONSTRUCTS: &[&str] = &[
     "#(1, 2) detect: [:x | t := t + 1. x > 1]",
     "[s < 2] whileFalse: [s := s + 1. t := t + 1]",
     "1 to: 5 by: 2 do: [:i | t := t + i]",
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    "(1 to: 2) do: [:i | t := t + i]",
+    "(2 to: 1 by: -1) do: [:i | t := t + i]",
     // BT-3912 (closes BT-3897): `groupBy:` is a fold producer.
     "#(1, 2) groupBy: [:x | t := t + x. x > 1]",
 ];
@@ -387,6 +390,8 @@ pub(super) const FRAMES: &[&str] = &[
     "#(1, 2) do: [:k | [1 to: 2 do: [:i | {s}]] on: Error do: [:e | nil]]",
     "#(1, 2) do: [:k | [nil] on: Error do: [:e | 1 to: 2 do: [:i | {s}]]]",
     "#(1, 2) inject: 0 into: [:a :k | [2 timesRepeat: [{s}]] ensure: [nil]. a + k]",
+    // BT-6689: a `do:` over an Interval written in place is a counted loop.
+    "(1 to: 2) do: [:k | {s}]",
 ];
 
 /// The statements placed in a frame body, the loop-body counterpart of
@@ -595,7 +600,7 @@ fn core_body_producers_in(
 /// in a letrec loop; an arm in a fold; the keyed iterations and satisfy
 /// tests, alone and nested; a closure in a fold; a loop or fold under an arm
 /// or closure of each fold and loop; a loop under a protected body or
-/// handler.
+/// handler; a counted interval `do:`.
 const FRAME_FAMILIES: &[std::ops::Range<usize>] = &[
     0..2,
     2..4,
@@ -615,6 +620,7 @@ const FRAME_FAMILIES: &[std::ops::Range<usize>] = &[
     29..30,
     30..32,
     32..34,
+    34..35,
 ];
 
 /// The producer half of ADR 0131 §6 for loop-body sites, both ways: a site
@@ -671,6 +677,7 @@ beamtalk_core::per_family_tests! {
     every_loop_body_site_in_an_inject_under_an_arm_of_a_do_is_lowered_by_the_producer => 15,
     every_loop_body_site_in_a_loop_under_a_protected_body_of_a_do_is_lowered_by_the_producer => 16,
     every_loop_body_site_in_a_loop_under_a_handler_of_a_do_or_a_protected_body_of_an_inject_is_lowered_by_the_producer => 17,
+    every_loop_body_site_in_an_interval_do_is_lowered_by_the_producer => 18,
 }
 
 /// Why [`loop_body_agreement`] failed for one program.

@@ -777,6 +777,35 @@ pub(in crate::core_erlang) enum VerifyError {
         entry_state: String,
         at: Span,
     },
+    /// BT-6689: one of the two lowerings of an interval `do:`'s body moved the
+    /// enclosing scope's state version from `entry` to `observed`. The
+    /// lowerings are the arms of one `case`, so both must start from, and leave
+    /// in scope, the version the `case` was entered with; otherwise one arm
+    /// reads a name only the other binds. Checked by
+    /// [`verify_alternative_loops`].
+    AlternativeLoopMovedState {
+        entry: usize,
+        observed: usize,
+        at: Span,
+    },
+}
+
+/// BT-6689, [`VerifyError::AlternativeLoopMovedState`]: the scope's state
+/// version `after` each alternative lowering of one loop must still be `entry`.
+pub(in crate::core_erlang) fn verify_alternative_loops(
+    entry: usize,
+    after: &[usize],
+    at: Span,
+) -> Vec<VerifyError> {
+    after
+        .iter()
+        .filter(|observed| **observed != entry)
+        .map(|&observed| VerifyError::AlternativeLoopMovedState {
+            entry,
+            observed,
+            at,
+        })
+        .collect()
 }
 
 /// BT-4178, [`VerifyError::TupleAccStateReadNotEntryState`] over one fold
