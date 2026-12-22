@@ -541,12 +541,24 @@ pool_child_slots(Info) ->
         false -> []
     end.
 
-%% As `module_slots/1`, but an unloaded module is loaded first, and one that can't
-%% be is an error instead of "no secrets".
+%% As `module_slots/1` for a class's module, but that module and a native actor's
+%% backing module are loaded first. One that can't be is an error, not "no secrets".
 -spec loaded_module_slots(module()) -> [atom()].
 loaded_module_slots(Module) ->
     {module, Module} = code:ensure_loaded(Module),
+    case backing_module(Module) of
+        none -> ok;
+        Backing -> {module, Backing} = code:ensure_loaded(Backing)
+    end,
     module_slots(Module).
+
+%% The module that a loaded class's metadata names as its native backing module.
+-spec backing_module(module()) -> module() | none.
+backing_module(Module) ->
+    case erlang:function_exported(Module, '__beamtalk_meta', 0) of
+        true -> beamtalk_class_registry:meta_backing_module(Module:'__beamtalk_meta'());
+        false -> none
+    end.
 
 %% The secret slots of every class whose module is named by an MFA or a stack
 %% frame anywhere in `Term`.
@@ -589,13 +601,9 @@ module_slots(Module) when is_atom(Module) ->
         true ->
             exported_slots(Module);
         false ->
-            case erlang:function_exported(Module, '__beamtalk_meta', 0) of
-                true ->
-                    exported_slots(
-                        beamtalk_class_registry:meta_backing_module(Module:'__beamtalk_meta'())
-                    );
-                false ->
-                    []
+            case backing_module(Module) of
+                none -> [];
+                Backing -> exported_slots(Backing)
             end
     end;
 module_slots(_Arg) ->

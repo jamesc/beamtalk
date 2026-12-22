@@ -1084,28 +1084,53 @@ crashed_pool_hides_queued_start_args_test_() ->
      || {Kind, Module, Args} <- secret_children()
     ].
 
-%% The child class is loaded to read its secrets; one that can't be hides everything.
+%% The child class, and a native one's backing module, are loaded to read the
+%% secrets; if one can't be, everything is hidden.
 crashed_pool_of_an_unloaded_child_class_hides_queued_start_args_test_() ->
-    Args = #{value => ?START_ARG},
+    Vault = 'bt@secret_vault_actor',
     [
-        {"loadable", fun() ->
-            Module = 'bt@secret_vault_actor',
-            {module, Module} = code:ensure_loaded(Module),
-            [Slot | _] = beamtalk_actor_redaction:secret_slots(Module),
-            _ = code:purge(Module),
-            true = code:delete(Module),
-            Events = crash_pool_with_queued_start(Module, #{Slot => ?START_ARG}),
-            ?assertMatch(
-                [{'$gen_call', _, {start_child, [#{Slot := ?R}]}} | _], queued_messages(Events)
-            ),
-            assert_no_start_arg(Events)
-        end},
-        {"missing", fun() ->
-            Events = crash_pool_with_queued_start(bt_no_such_module, Args),
-            ?assertEqual(?R, queued_messages(Events)),
-            assert_no_start_arg(Events)
+        {Title, fun() ->
+            [Slot | _] = beamtalk_actor_redaction:secret_slots(Vault),
+            ok = load_native_class(bt6798_native, Backing),
+            _ = code:purge(Vault),
+            true = code:delete(Vault),
+            try
+                Events = crash_pool_with_queued_start(Module, #{Slot => ?START_ARG}),
+                assert_no_start_arg(Events),
+                case Hidden of
+                    slot ->
+                        ?assertMatch(
+                            [{'$gen_call', _, {start_child, [#{Slot := ?R}]}} | _],
+                            queued_messages(Events)
+                        );
+                    all ->
+                        ?assertEqual(?R, queued_messages(Events))
+                end
+            after
+                _ = code:purge(bt6798_native),
+                true = code:delete(bt6798_native)
+            end
         end}
+     || {Title, Module, Backing, Hidden} <- [
+            {"class", Vault, none, slot},
+            {"missing class", bt_no_such_module, none, all},
+            {"backing module", bt6798_native, Vault, slot},
+            {"missing backing module", bt6798_native, bt_no_such_module, all}
+        ]
     ].
+
+%% Loads a class module whose metadata names `Backing`, without loading that.
+load_native_class(Module, Backing) ->
+    Forms = [
+        {attribute, 1, module, Module},
+        {attribute, 1, export, [{'__beamtalk_meta', 0}]},
+        {function, 1, '__beamtalk_meta', 0, [
+            {clause, 1, [], [], [erl_parse:abstract(#{backing_module => Backing})]}
+        ]}
+    ],
+    {ok, Module, Binary} = compile:forms(Forms),
+    {module, Module} = code:load_binary(Module, atom_to_list(Module), Binary),
+    ok.
 
 crashed_pool_without_secrets_shows_queued_start_args_test() ->
     Args = #{value => ?START_ARG},
