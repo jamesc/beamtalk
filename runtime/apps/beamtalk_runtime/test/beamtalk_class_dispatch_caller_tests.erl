@@ -184,9 +184,7 @@ removed_during_start() ->
         {Sender, Actor} = held_start(Class),
         nil = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Class),
         Sender ! go,
-        ?assertMatch(
-            {raised, #beamtalk_error{kind = class_not_found, class = Class}}, answer(Sender)
-        ),
+        ?assertBtError(class_not_found, Class, spawn, answer(Sender)),
         ?assertNot(is_process_alive(Actor))
     end).
 
@@ -220,7 +218,7 @@ spawn_during_removal() ->
         ok = beamtalk_test_class:stop_graceful(Class),
         ok = beamtalk_class_removal:row_dropped(Class),
         ok = beamtalk_class_removal:unmark(Class),
-        ?assertMatch({raised, #beamtalk_error{kind = class_not_found}}, answer(Gone))
+        ?assertBtError(class_not_found, Class, spawn, answer(Gone))
     end).
 
 module_replaced() ->
@@ -419,22 +417,18 @@ class_send(Name, Selector, Args) ->
         beamtalk_class_registry:whereis_class(Name), Selector, Args
     ).
 
-%% `{value, Result}` or `{raised, Error}` of a send made while the class process is suspended.
+%% The result of a send made while the class process is suspended.
 suspended(Name, Selector, Args) ->
-    case suspended_in(Name, Selector, Args) of
-        {value, _Sender, Value} -> {value, Value};
-        Raised -> Raised
-    end.
+    {value, _Sender, Value} = suspended_in(Name, Selector, Args),
+    {value, Value}.
 
 suspended_in(Name, Selector, Args) ->
     ClassPid = beamtalk_class_registry:whereis_class(Name),
     ok = sys:suspend(ClassPid),
     try
         Sender = send(Name, Selector, Args),
-        case answer(Sender) of
-            {value, Value} -> {value, Sender, Value};
-            Raised -> Raised
-        end
+        {value, Value} = answer(Sender),
+        {value, Sender, Value}
     after
         ok = sys:resume(ClassPid)
     end.
@@ -451,14 +445,16 @@ send_to(ClassPid, Selector, Args) ->
             try
                 {value, beamtalk_class_dispatch:class_send(ClassPid, Selector, Args)}
             catch
-                error:#{error := Error} -> {raised, Error}
+                error:Wrapped -> {raised, Wrapped}
             end,
         Test ! {answer, self(), Answer}
     end).
 
+%% What the send answered, or raise what it raised.
 answer(Sender) ->
     receive
-        {answer, Sender, Answer} -> Answer
+        {answer, Sender, {value, _} = Answer} -> Answer;
+        {answer, Sender, {raised, Wrapped}} -> erlang:error(Wrapped)
     after 4000 ->
         Stack = process_info(Sender, current_stacktrace),
         exit(Sender, kill),
