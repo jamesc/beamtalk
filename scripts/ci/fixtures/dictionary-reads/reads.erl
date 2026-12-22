@@ -31,4 +31,7 @@ one_key(Pid) ->
     _ = process_info(Pid, ?ONE_KEY),
     erlang:process_info(Pid, {dictionary, '$initial_call'}).
 
-crash_report(Info) -> lists:keyfind(dictionary, 1, Info).
+crash_report(Info) ->
+    {lists:keyfind(dictionary, 1, Info), proplists:get_value(dictionary, Info)}.
+
+other_module(Pid) -> my_inspector:process_info(Pid).

@@ -10,10 +10,10 @@
 %% `process_info/2` call.
 %%
 %% Flags, in runtime/apps/*/src and include:
-%%   - the atom `dictionary` as a call argument or a list element (this also
-%%     covers `erpc:call(N, erlang, process_info, [Pid, dictionary])` and an
-%%     item list in a macro); `{dictionary, Key}` and a search of an existing
-%%     list (`lists:keyfind(dictionary, 1, CrashInfo)`) are not flagged;
+%%   - the atom `dictionary` as an argument of `process_info`, or as an element
+%%     of any list (`process_info(Pid, [memory, dictionary])`, an item list in a
+%%     macro, `erpc:call(N, erlang, process_info, [Pid, dictionary])`);
+%%     `{dictionary, Key}` is not flagged;
 %%   - `process_info/1`, which returns the dictionary with everything else.
 %% Parses with epp_dodger/erl_syntax, so comments and strings are never flagged.
 %%
@@ -66,13 +66,11 @@ find(Tree, File) ->
         case erl_syntax:type(Tree) of
             application ->
                 Args = erl_syntax:application_arguments(Tree),
-                [Tree || length(Args) =:= 1, is_process_info(erl_syntax:application_operator(Tree))] ++
-                    [
-                        A
-                     || not is_lists_call(erl_syntax:application_operator(Tree)),
-                        A <- Args,
-                        is_dictionary(A)
-                    ];
+                case is_process_info(erl_syntax:application_operator(Tree)) of
+                    true when length(Args) =:= 1 -> [Tree];
+                    true -> [A || A <- Args, is_dictionary(A)];
+                    false -> []
+                end;
             list ->
                 [E || E <- erl_syntax:list_prefix(Tree), is_dictionary(E)];
             _ ->
@@ -84,14 +82,12 @@ find(Tree, File) ->
 is_dictionary(Tree) ->
     erl_syntax:type(Tree) =:= atom andalso erl_syntax:atom_value(Tree) =:= dictionary.
 
-is_lists_call(Op) ->
-    erl_syntax:type(Op) =:= module_qualifier andalso
-        erl_syntax:is_atom(erl_syntax:module_qualifier_argument(Op), lists).
-
 is_process_info(Op) ->
     case erl_syntax:type(Op) of
         atom -> erl_syntax:atom_value(Op) =:= process_info;
-        module_qualifier -> is_process_info(erl_syntax:module_qualifier_body(Op));
+        module_qualifier ->
+            erl_syntax:is_atom(erl_syntax:module_qualifier_argument(Op), erlang) andalso
+                is_process_info(erl_syntax:module_qualifier_body(Op));
         _ -> false
     end.
 

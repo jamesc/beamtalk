@@ -443,8 +443,8 @@ registered_name_for_pid(Pid) when is_pid(Pid) ->
 %% resolvable via `named:` / `allRegistered`. (Process navigation still
 %% classifies via the marker-only `is_beamtalk_actor/1`.)
 %%
-%% Local-pid only: `erlang:process_info/2` raises `badarg` for a pid on
-%% another node. `pid_class_candidates_remote_safe/1` below is the node-aware
+%% Local-pid only: `beamtalk_actor_scan:info/1` raises `function_clause` for a
+%% pid on another node. `pid_class_candidates_remote_safe/1` below is the node-aware
 %% wrapper for a caller (like `named_lookup/4`'s `global` scope) whose pid
 %% may not be local.
 -spec pid_class_name(pid()) -> atom() | nil.
@@ -492,7 +492,7 @@ native_class_candidates(_) ->
 -doc """
 Node-aware wrapper over `pid_class_candidates/1` (ADR 0126 §4, BT-3603):
 `global:whereis_name/1` can resolve to a pid on any connected node, and
-`erlang:process_info/2` raises `badarg` for a remote pid, so a remote pid is
+`beamtalk_actor_scan:info/1` reads a local pid only, so a remote pid is
 read via `erpc:call/5`. An unreachable node or dead remote process resolves
 to `[]`, the same as a non-Beamtalk process.
 """.

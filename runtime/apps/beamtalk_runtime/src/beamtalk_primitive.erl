@@ -110,8 +110,8 @@ of being silently term-ordered (BT-3924).
 
 Limitation (single-node assumption): the pid case delegates to
 `beamtalk_actor_registry:is_beamtalk_actor/1`, which reads the pid's
-dictionary marker and so returns `false` for a **remote** actor pid (another node)
-just as it does for a dead one. Tagged value-type maps and
+dictionary marker: `false` for a dead pid, and `badarg` for a **remote** actor pid
+(another node). Tagged value-type maps and
 `#beamtalk_object{}` refs are node-agnostic and unaffected.
 """.
 -spec is_object(term()) -> boolean().
