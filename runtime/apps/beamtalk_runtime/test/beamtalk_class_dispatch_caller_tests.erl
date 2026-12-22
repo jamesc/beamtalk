@@ -6,7 +6,7 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-`spawn`, `spawnWith:` and the test run selectors run in the caller (ADR 0167 §3).
+The spawn family and the test run selectors run in the caller (ADR 0167 §3).
 
 The class process of each class sent to is suspended (`sys:suspend/1`), so a send that asks
 it anything gets no answer. The rest covers what the class process used to guarantee: a
@@ -39,6 +39,12 @@ suspended_class_process_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"spawn", fun() -> spawns('Counter', spawn, [], 0) end},
         {"spawnWith:", fun() -> spawns('Counter', 'spawnWith:', [#{value => 10}], 10) end},
+        {"spawnAs:", fun() -> spawns_named('spawnAs:', [], [], 0) end},
+        {"spawnWith:as:", fun() -> spawns_named('spawnWith:as:', [#{value => 10}], [], 10) end},
+        {"spawnAs:scope:", fun() -> spawns_named('spawnAs:scope:', [], [local], 0) end},
+        {"spawnWith:as:scope:", fun() ->
+            spawns_named('spawnWith:as:scope:', [#{value => 10}], [local], 10)
+        end},
         {"runAll", fun() ->
             assert_summary(<<"2 tests, 1 passed, 1 failed">>, runAll, [])
         end},
@@ -58,11 +64,20 @@ suspended_class_process_test_() ->
             ?assertMatch({value, Pid, {all, Pid}}, suspended_in('TestRunner', runAll, [])),
             ?assertMatch({value, Pid, {all, 2, Pid}}, suspended_in('TestRunner', 'runAll:', [2]))
         end},
-        {"a class whose published list still names the selectors", fun older_build/0}
+        {"a class whose published list still names the selectors", fun older_build/0},
+        {"spawnAs: of a class whose published list still names it", fun older_build_named/0}
     ]}.
 
 spawns(ClassName, Selector, Args, Value) ->
     {value, #beamtalk_object{class = ClassName, pid = Pid}} = suspended(ClassName, Selector, Args),
+    ?assertEqual({ok, Value}, gen_server:call(Pid, {getValue, []})),
+    beamtalk_test_proc:kill_and_wait(Pid).
+
+spawns_named(Selector, Before, After, Value) ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    {value, Result} = suspended('Counter', Selector, Before ++ [Name] ++ After),
+    #{okValue := #beamtalk_object{class = 'Counter', pid = Pid}} = Result,
+    ?assertEqual(Pid, whereis(Name)),
     ?assertEqual({ok, Value}, gen_server:call(Pid, {getValue, []})),
     beamtalk_test_proc:kill_and_wait(Pid).
 
@@ -87,6 +102,18 @@ older_build() ->
         ok = beamtalk_test_class_row:put_facts('BifFallbackTestCase', #{
             process_bound_selectors => Current
         })
+    end.
+
+older_build_named() ->
+    {ok, Current} = beamtalk_class_metadata:lookup_process_bound_selectors('Counter'),
+    ok = beamtalk_test_class_row:put_facts('Counter', #{
+        process_bound_selectors => Current ++ ['spawnAs:', 'spawnWith:as:', supervise]
+    }),
+    try
+        spawns_named('spawnAs:', [], [], 0),
+        spawns_named('spawnWith:as:', [#{value => 10}], [], 10)
+    after
+        ok = beamtalk_test_class_row:put_facts('Counter', #{process_bound_selectors => Current})
     end.
 
 %%% ============================================================================
@@ -238,7 +265,12 @@ race_test_() ->
         {"a spawn sent while the class is being removed", fun spawn_during_removal/0},
         {"a module replaced before its spawn is entered", fun module_replaced/0},
         {"a spawn through the object of a removed class", fun removed_class_object/0},
-        {"a class process that is down is restarted, and one actor starts", fun class_down/0}
+        {"a class process that is down is restarted, and one actor starts", fun class_down/0},
+        {"a named actor started while its class was removed is stopped", fun named_removed/0},
+        {"a named start that fails answers a Result, and the sender lives", fun named_fails/0},
+        {"a named actor outlives its sender", fun named_outlives_sender/0},
+        {"a process linked to the sender that crashes during a named start ends the sender",
+            fun named_start_while_peer_crashes/0}
     ]}.
 
 removed_during_start() ->
@@ -341,6 +373,88 @@ class_down() ->
     ?assertNotEqual(ClassPid, beamtalk_class_registry:whereis_class('Counter')),
     beamtalk_test_proc:kill_and_wait(Pid).
 
+named_removed() ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    with_held_named(fun(Class) ->
+        Sender = send(Class, 'spawnAs:', [Name]),
+        Actor = held(Sender),
+        nil = beamtalk_behaviour_intrinsics:classRemoveFromSystemByName(Class),
+        Sender ! go,
+        ?assertBtError(class_not_found, Class, 'spawnAs:', answer(Sender)),
+        ?assertNot(is_process_alive(Actor))
+    end).
+
+named_fails() ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    #{okValue := #beamtalk_object{pid = Pid}} = class_send('Counter', 'spawnAs:', [Name]),
+    ?assertMatch(
+        #{
+            isOk := false,
+            errReason := #{
+                error := #beamtalk_error{
+                    kind = name_registered, class = 'Counter', selector = 'spawnAs:'
+                }
+            }
+        },
+        class_send('Counter', 'spawnAs:', [Name])
+    ),
+    ?assertEqual({trap_exit, false}, process_info(self(), trap_exit)),
+    beamtalk_test_proc:kill_and_wait(Pid).
+
+named_outlives_sender() ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    {Sender, Ref} = spawn_monitor(fun() ->
+        #{isOk := true} = class_send('Counter', 'spawnAs:', [Name]),
+        exit(died)
+    end),
+    receive
+        {'DOWN', Ref, process, Sender, Reason} -> ?assertEqual(died, Reason)
+    after 4000 -> erlang:error(no_answer)
+    end,
+    ?assertEqual({ok, 0}, gen_server:call(Name, {getValue, []})),
+    beamtalk_test_proc:kill_and_wait(whereis(Name)).
+
+named_start_while_peer_crashes() ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    Test = self(),
+    with_held_named(fun(Class) ->
+        {Sender, Ref} = spawn_monitor(fun() ->
+            put(bt6706_test, Test),
+            Peer = spawn_link(fun() ->
+                receive
+                    stop -> exit(boom)
+                end
+            end),
+            Test ! {peer, self(), Peer},
+            _ = class_send(Class, 'spawnAs:', [Name]),
+            exit(went_on)
+        end),
+        Peer =
+            receive
+                {peer, Sender, P} -> P
+            after 4000 -> erlang:error(no_peer)
+            end,
+        Actor = held(Sender),
+        Peer ! stop,
+        ok = beamtalk_test_wait:dead(Peer),
+        Sender ! go,
+        receive
+            {'DOWN', Ref, process, Sender, Exit} -> ?assertEqual(boom, Exit)
+        after 4000 -> erlang:error(no_answer)
+        end,
+        beamtalk_test_proc:kill_and_wait(Actor)
+    end).
+
+%% A `native:` class whose start is held as `held_spawn/2` holds one.
+with_held_named(Fun) ->
+    ok = meck:new(beamtalk_test_native_counter, [passthrough]),
+    ok = meck:expect(beamtalk_test_native_counter, start_link, fun(_Config) ->
+        #beamtalk_object{pid = Actor} = held_spawn(held, held),
+        true = link(Actor),
+        {ok, Actor}
+    end),
+    with_native("{error, not_named}", Fun).
+
 %% A class whose `spawn` starts its actor and then waits for `go`, outside its own module
 %% so that a removal can unload that.
 with_held_class(Fun) ->
@@ -389,6 +503,7 @@ held(Sender) ->
 bounds_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
         {"an explicit timeout bounds a spawn", fun spawn_timeout/0},
+        {"a named spawn that times out stops its actor", fun named_spawn_timeout/0},
         {"a spawn with an explicit timeout answers and raises as one without", fun() ->
             Pid = beamtalk_class_registry:whereis_class('Counter'),
             #beamtalk_object{pid = Actor} = beamtalk_class_dispatch:class_send(
@@ -413,6 +528,33 @@ spawn_timeout() ->
             spawn,
             beamtalk_class_dispatch:class_send(ClassPid, spawn, [], 50)
         )
+    end).
+
+named_spawn_timeout() ->
+    Name = beamtalk_test_unique:atom("caller_spawn"),
+    Test = self(),
+    with_actor_class('Bt6706Slow', test_init_ack_actor, fun() ->
+        ClassPid = beamtalk_class_registry:whereis_class('Bt6706Slow'),
+        {Sender, Ref} = spawn_monitor(fun() ->
+            Args = [#{mode => slow_initialize, delay => 4000}, Name],
+            ?assertBtError(
+                timeout,
+                'Bt6706Slow',
+                'spawnWith:as:',
+                beamtalk_class_dispatch:class_send(ClassPid, 'spawnWith:as:', Args, 300)
+            ),
+            Test ! timed_out
+        end),
+        ok = beamtalk_test_wait:until(fun() -> is_pid(whereis(Name)) end),
+        Actor = monitor(process, Name),
+        ?awaitMessage(timed_out),
+        %% Killed with the helper it is linked to, long before its `initialize` is over.
+        receive
+            {'DOWN', Actor, process, _, Reason} -> ?assertEqual(killed, Reason)
+        after 2000 -> erlang:error(still_running)
+        end,
+        ?assertEqual(undefined, whereis(Name)),
+        ?awaitMessage({'DOWN', Ref, process, Sender, normal})
     end).
 
 run_timeout() ->

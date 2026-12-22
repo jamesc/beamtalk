@@ -87,8 +87,8 @@ test_run_selectors() ->
             clauses(is_test_execution_selector, 1)
     ]).
 
-%% Selectors with a clause of their own that runs them in the caller.
-started_in_caller() -> [spawn, 'spawnWith:'].
+%% Selectors with a route of their own that runs them in the caller.
+started_in_caller() -> [spawn, 'spawnWith:', 'spawnAs:', 'spawnWith:as:', supervise].
 
 assert_pinned(Label, Erlang) ->
     Generated = generated(),
@@ -116,15 +116,17 @@ process_bound_selectors_test_() ->
         {"handle_metaclass_self_call/2's clauses are in the generated list", fun() ->
             assert_pinned(handle_metaclass_self_call, head_atoms(handle_metaclass_self_call, 2, 1))
         end},
-        {"class_send/4's Supervisor routing selectors are in the generated list", fun() ->
-            assert_pinned(class_send, guard_atoms(class_send, 4, 'Selector'))
+        {"class_send/4's Supervisor routing selectors start in the caller", fun() ->
+            Routed = guard_atoms(class_send, 4, 'Selector'),
+            ?assertEqual(lists:sort(started_in_caller()), Routed)
         end},
-        {"spawn, spawnWith: and the test run selectors are not in the generated list", fun() ->
-            Runs = test_run_selectors(),
-            ?assertNotEqual([], Runs),
-            InCaller = started_in_caller() ++ Runs,
-            ?assertEqual(InCaller, InCaller -- generated())
-        end},
+        {"the spawn family, supervise and the test run selectors are not in the generated list",
+            fun() ->
+                Runs = test_run_selectors(),
+                ?assertNotEqual([], Runs),
+                InCaller = started_in_caller() ++ Runs,
+                ?assertEqual(InCaller, InCaller -- generated())
+            end},
         {"the generated list holds the selectors ADR 0153 §5 names", fun() ->
             %% A pin, not a copy the runtime reads: the routing below takes
             %% the list from the generated metadata only.
@@ -132,10 +134,7 @@ process_bound_selectors_test_() ->
                 new,
                 'new:',
                 startLink,
-                'startLink:',
-                supervise,
-                'spawnAs:',
-                'spawnWith:as:'
+                'startLink:'
             ],
             ?assertEqual([], Named -- generated())
         end},
