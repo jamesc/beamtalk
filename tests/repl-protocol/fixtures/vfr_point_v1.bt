@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: as first loaded.
+Value subclass: VfrPoint
+  field: x = 0
+  field: y = 0
+
+  sum => self.x + self.y

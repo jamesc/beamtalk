@@ -391,6 +391,10 @@ pub struct CoreErlangGenerator {
     /// (`late_assigned`). Set by `MethodFrame::enter`; empty outside a method.
     pub(in crate::core_erlang) definitely_assigned_reads:
         std::collections::HashSet<beamtalk_core::source_analysis::Span>,
+    /// BT-6773: the fields the current `Value` method's head matched, and the
+    /// variables it bound them to; a `self.x` read is that variable. Empty
+    /// outside a `Value` instance method.
+    pub(in crate::core_erlang) method_slots: Vec<super::value_type_codegen::slot_reads::SlotVar>,
     /// ADR 0065: Whether the current class is a Server subclass.
     /// When true, `generate_handle_info` dispatches to `handleInfo:` with
     /// crash-on-error semantics (ADR 0134) instead of the default ignore-all stub.
@@ -720,6 +724,7 @@ impl CoreErlangGenerator {
             current_method_selector: None,
             current_method_is_abstract: false,
             definitely_assigned_reads: std::collections::HashSet::new(),
+            method_slots: Vec::new(),
             is_server_subclass: false,
             direct_call_eligible: DirectCallTable::default(),
             supervisor_classes: std::collections::HashSet::new(),

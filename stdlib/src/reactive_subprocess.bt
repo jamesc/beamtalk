@@ -42,6 +42,9 @@
 ///   notify: delegate
 /// ```
 ///
+/// If the process calling `open…` dies before `open…` has answered it, the
+/// program is ended, as by `close`: nothing else holds the subprocess.
+///
 /// @see Subprocess (for pull-mode synchronous I/O)
 typed Actor subclass: ReactiveSubprocess native: beamtalk_reactive_subprocess
 
