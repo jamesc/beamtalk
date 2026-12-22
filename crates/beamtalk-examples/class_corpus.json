@@ -5860,7 +5860,7 @@
       {
         "selector": "run:",
         "signature": "run: cmd",
-        "doc": "Execute a shell command and return its trimmed stdout as a String.\n\nRuns the command through the shell with a default 30-second timeout.\nRaises a `#timeout` error if the command does not exit within the limit,\nor an `#output_too_large` error if stdout exceeds 10 MB.\n\n## Examples\n```beamtalk\nOS run: \"echo hello\"   // => \"hello\"\n```",
+        "doc": "Execute a shell command and return its trimmed stdout as a String.\n\nThe whole string is one shell command line (`/bin/sh -c` on Unix,\n`cmd.exe /c` on Windows), so `;`, `&&`, pipes and variables work there as\nthey do in that shell. The exit status is not reported: a failing command\nanswers what it wrote to stdout.\n\nRuns with a default 30-second timeout.\nRaises a `#timeout` error if the command does not exit within the limit,\nor an `#output_too_large` error if stdout exceeds 10 MB. On Unix both\nerrors also kill the command and the processes it started.\n\n## Examples\n```beamtalk\nOS run: \"echo hello\"   // => \"hello\"\n```",
         "class_side": true
       },
       {
