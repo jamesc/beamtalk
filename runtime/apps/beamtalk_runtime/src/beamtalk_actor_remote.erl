@@ -84,8 +84,9 @@ path already does before ever reaching a spawn primitive.
 
 An anonymous spawn (`NameOrUndefined =:= undefined`) delegates to
 `safe_spawn/2`, which (outside a supervisor context, never the case for an
-`erpc` worker) uses `gen_server:start/3` — already unlinked, so no
-unlink-after-start dance is needed there. A named spawn delegates to the
+`erpc` worker) answers an unlinked actor, so no unlink-after-start dance is
+needed there; a `native:` class's backing module is started the way its local
+`spawn` starts it (BT-6753). A named spawn delegates to the
 public `'spawnAs'/3` wrapper (reserved-name check + `safe_spawn_named/5`,
 BT-3579's Phase 0.5 correction to this ADR — `safe_spawn_named/5` itself is
 not `-export`ed) and **unlinks immediately** after a successful start: the

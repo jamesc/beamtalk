@@ -85,6 +85,17 @@ remote_spawn_test_() ->
                 {"an undef inside a peer that has /3 is not retried (BT-5863)", fun() ->
                     new_peer_undef_is_not_retried(PeerNode)
                 end},
+                {"spawnOn: of a native: actor starts its backing module (BT-6753)", fun() ->
+                    native_spawn_lands_on_target(PeerNode, undefined)
+                end},
+                {"spawnAs:on: of a native: actor starts its backing module (BT-6753)", fun() ->
+                    native_spawn_lands_on_target(
+                        PeerNode, beamtalk_test_unique:atom("bt6753_named")
+                    )
+                end},
+                {"a native: actor's failing init answers as a local spawn's (BT-6753)", fun() ->
+                    native_failing_init_answers_an_error(PeerNode)
+                end},
                 {"allRegisteredOn: lists the target node's registered actors, node-qualified",
                     fun() -> all_registered_on_lists_target_node(PeerNode) end}
             ]
@@ -183,6 +194,61 @@ anonymous_spawn_lands_on_target(PeerNode) ->
     after
         rpc:call(PeerNode, gen_server, stop, [Pid])
     end.
+
+%%====================================================================
+%% `native:` actors (BT-6753)
+%%====================================================================
+
+%% `beamtalk_test_native_counter_facade` has no `init/1`, like the facade the
+%% compiler emits; its backing gen_server is `beamtalk_test_native_counter`.
+register_native_class(Node) ->
+    ok = rpc:call(Node, beamtalk_test_class_row, insert, [
+        'Bt6753Native', beamtalk_test_native_counter_facade, undefined, none, false
+    ]).
+
+%% Both `spawnOn:`/`spawnAs:on:` (no args) and their `spawnWith:` forms.
+native_spawn_lands_on_target(PeerNode, Name) ->
+    register_native_class(PeerNode),
+    {ok, Pid} = beamtalk_actor_remote:remote_spawn(PeerNode, 'Bt6753Native', Name, 'spawnOn:'),
+    native_actor_answers(PeerNode, Pid, 0),
+    {ok, WithPid} = beamtalk_actor_remote:remote_spawn_with(
+        PeerNode, 'Bt6753Native', suffixed(Name), #{initial => 3}, 'spawnWith:on:'
+    ),
+    native_actor_answers(PeerNode, WithPid, 3).
+
+suffixed(undefined) -> undefined;
+suffixed(Name) -> beamtalk_test_unique:atom(atom_to_list(Name)).
+
+%% The actor outlived the erpc worker that started it, unlinked from it.
+native_actor_answers(PeerNode, Pid, Expected) ->
+    ?assertEqual(PeerNode, node(Pid)),
+    try
+        ?assertEqual({ok, Expected}, gen_server:call(Pid, {getValue, []})),
+        ?assertEqual({links, []}, rpc:call(PeerNode, erlang, process_info, [Pid, links]))
+    after
+        rpc:call(PeerNode, gen_server, stop, [Pid])
+    end.
+
+native_failing_init_answers_an_error(PeerNode) ->
+    register_native_class(PeerNode),
+    [
+        begin
+            {error, Error} = beamtalk_actor_remote:remote_spawn_with(
+                PeerNode, 'Bt6753Native', Name, #{initFailure => Failure}, 'spawnWith:on:'
+            ),
+            ?assertMatch(
+                #beamtalk_error{class = 'Bt6753Native', selector = 'spawnWith:on:'}, Error
+            ),
+            ?assertEqual(Kind, Error#beamtalk_error.kind)
+        end
+     || Name <- [undefined, beamtalk_test_unique:atom("bt6753_failing")],
+        {Failure, Kind} <- [
+            %% The backing `init/1`'s own structured error comes through.
+            {stop, type_error},
+            {crash, instantiation_error},
+            {ignore, instantiation_error}
+        ]
+    ].
 
 %%====================================================================
 %% Named remote spawn (spawnAs:on:) + named:on: round-trip
