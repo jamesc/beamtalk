@@ -206,8 +206,9 @@ decode/encode helpers and the pending-action helpers.
 %% put/erase per sync call, nothing otherwise.
 -define(CALL_FROM_KEY, '$bt_call_from').
 
-%% BT-6793: the `answered` flag of a call that deferred, kept from
-%% uninstall_call_from/0 to the error arm's error_reply/3.
+%% BT-6793: the `answered` flag of a call that deferred, for the error arm's
+%% error_reply/3. After a success arm it stays until the next callback's
+%% clear_pending_actions/0.
 -define(DEFERRED_ANSWERED_KEY, '$bt_deferred_answered').
 
 %% BT-3992: `?BT_INIT_ACK_KEY` (beamtalk_sentinel_tags.hrl, generated) is the
@@ -2194,11 +2195,18 @@ takeDeferredCall(_Self) ->
             beamtalk_exception_handler:reraise(invalid_defer_error(no_call));
         {deferred, From, Answered} ->
             reply_to_handle(From, Answered);
+        %% Left by this module's previous version, reloaded mid-dispatch.
+        {deferred, From} ->
+            defer_call(From);
         From ->
-            Answered = atomics:new(1, []),
-            put(?CALL_FROM_KEY, {deferred, From, Answered}),
-            reply_to_handle(From, Answered)
+            defer_call(From)
     end.
+
+-spec defer_call(term()) -> reply_to().
+defer_call(From) ->
+    Answered = atomics:new(1, []),
+    put(?CALL_FROM_KEY, {deferred, From, Answered}),
+    reply_to_handle(From, Answered).
 
 -spec reply_to_handle(term(), atomics:atomics_ref()) -> reply_to().
 reply_to_handle(From, Answered) ->

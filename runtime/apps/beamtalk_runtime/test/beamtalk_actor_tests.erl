@@ -4640,7 +4640,11 @@ bt6793_answer_after_caller_timeout_is_silent_test() ->
 %% the module wrote, as a reload during a dispatch leaves it.
 bt6793_uninstall_call_from_reads_the_previous_cell_shape_test() ->
     bt4090_clean(),
-    put('$bt_call_from', {deferred, {self(), make_ref()}}),
+    From = {self(), make_ref()},
+    put('$bt_call_from', {deferred, From}),
+    ?assertMatch(#{from := From}, beamtalk_actor:takeDeferredCall(self_placeholder)),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    put('$bt_call_from', {deferred, From}),
     ?assert(beamtalk_actor:uninstall_call_from()).
 
 bt4090_reply_to_dead_caller_is_silent_test() ->
