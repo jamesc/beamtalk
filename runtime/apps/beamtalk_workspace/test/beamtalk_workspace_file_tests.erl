@@ -101,15 +101,16 @@ path_inside_broken_link_test_() ->
         RootBin = unicode:characters_to_binary(Root),
         [
             {Name, ?_assertEqual(Expected, Inside(Name))}
-         || {Name, Expected} <- [
-                {"out é", false},
-                {"out_dir", false},
-                {"out_dir/a.bt", false},
-                {"chain", false},
-                {"in", true},
-                {"in_dir/a.bt", true},
-                {"src/not_there_yet.bt", true}
-            ] ++ junction_cases(Root, Outside)
+         || {Name, Expected} <-
+                [
+                    {"out é", false},
+                    {"out_dir", false},
+                    {"out_dir/a.bt", false},
+                    {"chain", false},
+                    {"in", true},
+                    {"in_dir/a.bt", true},
+                    {"src/not_there_yet.bt", true}
+                ] ++ junction_cases(Root, Outside)
         ] ++
             [
                 {"a tool's path through it is refused",
