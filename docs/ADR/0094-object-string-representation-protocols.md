@@ -272,6 +272,10 @@ never falls back to the fields. An override is bounded:
 - A stdlib override that reaches no user code (`DateTime`, `Duration`) runs in
   the caller, at no extra cost.
 
+The REPL's own answer is an exception, unchanged from before: when the override
+of the answered value fails, or that of an element of an answered list or tuple,
+the REPL shows the value's fields (`Tok(secret: "s3cret")`).
+
 Who overrides `printString` is resolved at every print, by the same lookup as a
 send, so a hot reload that adds or removes an override shows in the next print.
 

@@ -39,7 +39,8 @@ so it sees the worker's `self()` and process dictionary. A stdlib override
 Either way one override gets at most half of what is left, so the text around
 an override that never returns still has time to finish, and many of them cost
 one budget in total. `beamtalk_actor_print:with_value_guard/2` replaces the
-budget for callers whose output must not depend on load.
+budget for callers whose output must not depend on load. The guard is
+then the bound of each override, not halved or shared.
 """.
 
 -include("beamtalk.hrl").

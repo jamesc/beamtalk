@@ -43,6 +43,9 @@ value_print_test_() ->
                 start_class('BtVpDictionary', fun(_) ->
                     _ = erlang:put(bt_vp_leak, true),
                     {beamtalk_string, <<"wrote">>}
+                end),
+                start_class('BtVpWraps', fun(#{item := Item}) ->
+                    {beamtalk_string, <<"<", (beamtalk_primitive:print_string(Item))/binary, ">">>}
                 end)
             ]
         end,
@@ -97,6 +100,22 @@ value_print_test_() ->
             {"no worker reply is left in the caller's mailbox", fun() ->
                 _ = beamtalk_primitive:print_string([value('BtVpLoops'), value('BtVpText')]),
                 ?assertEqual({messages, []}, erlang:process_info(self(), messages))
+            end},
+            {"a displayed Array or Set takes no part of its elements' bound", fun() ->
+                %% Five overrides inside each other is the cap, so the innermost
+                %% shows only if the container is not counted as one more.
+                Five = lists:foldl(
+                    fun(_, Item) -> #{?BT_CLASS_TAG_KEY => 'BtVpWraps', item => Item} end,
+                    1,
+                    lists:seq(1, 5)
+                ),
+                ?assertEqual(
+                    <<"#(#[<<<<<1>>>>>], Set(<<<<<1>>>>>))">>,
+                    beamtalk_primitive:display_string([
+                        beamtalk_array:from_list([Five]),
+                        #{?BT_CLASS_TAG_KEY => 'Set', elements => [Five]}
+                    ])
+                )
             end},
             {"a plain Dictionary is displayed by value, not as a raw term",
                 ?_assertEqual(

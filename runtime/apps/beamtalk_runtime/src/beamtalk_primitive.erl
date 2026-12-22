@@ -735,9 +735,15 @@ display_string_1(X) ->
 %% bounded and cannot raise into the text around it (BT-6787).
 -spec display_element(term()) -> binary().
 display_element(E) ->
-    case beamtalk_tagged_map:is_tagged(E) of
-        true -> beamtalk_value_print:render_display(E);
-        false -> display_string(E)
+    case beamtalk_tagged_map:class_of(E) of
+        undefined ->
+            display_string(E);
+        Class when Class =:= 'Array'; Class =:= 'Set' ->
+            %% Printed here, with each element bounded by itself. A bound on the
+            %% whole container would cut a large one short.
+            print_string(E);
+        _ ->
+            beamtalk_value_print:render_display(E)
     end.
 
 -doc """
