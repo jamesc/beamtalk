@@ -203,11 +203,14 @@ runtime_fun_test_() ->
                     whereAmI => fun(_Self) -> self() end,
                     'echo:' => fun(Self, X) -> {Self, X} end,
                     'run:' => fun(_Self, _X) -> self() end,
-                    'spawnAs:' => fun(_Self, _X) -> self() end
+                    'spawnAs:' => fun(_Self, _X) -> self() end,
+                    'startLink:' => fun(_Self, _X) -> self() end
                 },
                 fun(Pid) ->
                     ?assertEqual(self(), send(Pid, whereAmI, [])),
                     ?assertEqual(self(), send(Pid, 'run:', [x])),
+                    %% Only `Actor`'s own `spawnAs:` has a route of its own.
+                    ?assertEqual(self(), send(Pid, 'spawnAs:', [x])),
                     ?assertMatch(
                         {owner, 'Bt5161Builder', _, 'Bt5161Builder', 'Bt5161Builder', _, _},
                         memo(Pid, whereAmI)
@@ -217,10 +220,10 @@ runtime_fun_test_() ->
                         {{?BT_CLASS_OBJECT_TAG, 'Bt5161Builder', Pid}, 3},
                         send(Pid, 'echo:', [3])
                     ),
-                    %% A process-bound selector's fun still runs in the class
-                    %% process.
-                    ?assertEqual(Pid, send(Pid, 'spawnAs:', [x])),
-                    ?assertEqual(decline, memo(Pid, 'spawnAs:'))
+                    %% A constructor's fun runs in the class's constructor owner.
+                    Owner = send(Pid, 'startLink:', [x]),
+                    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup('Bt5161Builder')),
+                    ?assertEqual(decline, memo(Pid, 'startLink:'))
                 end
             )
         end},

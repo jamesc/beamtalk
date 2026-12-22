@@ -764,7 +764,7 @@ impl<'a> ReplAssembler<'a> {
             parts.push(docvec!["    let Result = ", var(rhs_var), " in\n",]);
             parts.push(docvec![
                 "    {[{",
-                leaf::binary_lit(source_text),
+                leaf::expression_binary_lit(source_text),
                 ", Result}], ",
                 var(final_state),
                 "}\n",
@@ -781,19 +781,23 @@ impl<'a> ReplAssembler<'a> {
                 "let _LoopResult = call 'erlang':'element'(1, Result) in \
                  let _LoopState = call 'erlang':'element'(2, Result) in \
                  {[{",
-                leaf::binary_lit(source_text),
+                leaf::expression_binary_lit(source_text),
                 ", _LoopResult}], _LoopState}",
             ]
         } else if final_state != "State" {
             docvec![
                 "{[{",
-                leaf::binary_lit(source_text),
+                leaf::expression_binary_lit(source_text),
                 ", Result}], ",
                 leaf::var(final_state),
                 "}"
             ]
         } else {
-            docvec!["{[{", leaf::binary_lit(source_text), ", Result}], State}"]
+            docvec![
+                "{[{",
+                leaf::expression_binary_lit(source_text),
+                ", Result}], State}"
+            ]
         };
 
         Ok(self.eval_module(docvec![
@@ -942,7 +946,7 @@ impl<'a> ReplAssembler<'a> {
         for (src, val_doc) in step_pairs.into_iter().rev() {
             result = docvec![
                 "[{",
-                leaf::binary_lit(&src),
+                leaf::expression_binary_lit(&src),
                 ", ",
                 val_doc,
                 "} | ",

@@ -22,6 +22,7 @@
 // round-trip happens.
 
 import { linter } from "@codemirror/lint"
+import { StateEffect } from "@codemirror/state"
 
 // How long the editor must be idle before diagnostics are re-fetched. ~150ms
 // mirrors the LSP's didChange debounce: long enough to coalesce a fast typist's
@@ -34,6 +35,19 @@ const LINT_DELAY_MS = 150
 // hints, BT-979) surface as "info"; anything unrecognised falls back to "error"
 // so a new backend severity is never silently dropped.
 const SEVERITY = { error: "error", warning: "warning", lint: "info", hint: "hint" }
+
+// CodeMirror re-lints only when the document changes, but what the compiler
+// reports also depends on the session: a name bound by an evaluation stops being
+// undefined (BT-6877). The server pushes `lint_refresh` when the bindings are
+// re-read, and `refreshLint` asks for a new round-trip on the same text.
+const lintStale = StateEffect.define()
+
+export function refreshLint(view) {
+  view.dispatch({ effects: lintStale.of(null) })
+}
+
+const needsRefresh = (update) =>
+  update.transactions.some((tr) => tr.effects.some((effect) => effect.is(lintStale)))
 
 // Build the lint extension. `requestDiagnostics(code)` must return a
 // Promise<Array<{from, to, severity, message}>> — the backend diagnostics for
@@ -78,7 +92,7 @@ export function backendLint(requestDiagnostics) {
         }
       })
     },
-    { delay: LINT_DELAY_MS },
+    { delay: LINT_DELAY_MS, needsRefresh },
   )
 }
 

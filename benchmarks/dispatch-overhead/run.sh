@@ -9,12 +9,20 @@
 #   benchmarks/dispatch-overhead/run.sh cost                 isolated cost of each leaf mechanism
 #   benchmarks/dispatch-overhead/run.sh report [ROUNDS]      time x count x isolated cost: share of each row per mechanism
 #
+# `--layouts N` (anywhere in the arguments) runs the mode under N code layouts,
+# one output each (default 1; see ../layouts.sh). The timing modes are the ones
+# layout moves.
+#
 # BEAMTALK selects the compiler (default: `beamtalk` on PATH, else dist/bin/beamtalk);
 # its sysroot supplies the runtime and stdlib, as in benchmarks/vs-elixir/run.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
+# shellcheck source=../layouts.sh
+source "$here/../layouts.sh"
+parse_layouts "$@"
+set -- ${ARGS[@]+"${ARGS[@]}"}
 mode="${1:-count}"
 shift || true
 
@@ -52,4 +60,4 @@ args="${args%,}]"
 
 export VD_BENCH_BT_EBIN="$bt_ebin"
 export BEAMTALK_NO_FILE_LOG=1
-exec erl -noshell -pa "${libs[@]}" "$bt_ebin" "$out" -eval "vd_bench:$mode($args), halt()."
+exec_erl_layouts "$out/layouts" -pa "${libs[@]}" "$bt_ebin" "$out" -eval "vd_bench:$mode($args), halt()."
