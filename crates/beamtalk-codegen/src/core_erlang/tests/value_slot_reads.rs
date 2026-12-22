@@ -53,6 +53,24 @@ fn only_an_immutable_value_reads_fields_in_the_head() {
     }
 }
 
+/// The compiler rejects a field write in a `Value` method, but the corpora
+/// generate one below that check. A head match would then hold the old value: a
+/// loop on the field would never end.
+#[test]
+fn a_method_that_writes_a_field_reads_every_field_in_place() {
+    let code = codegen_named(
+        "Value subclass: V\n  field: n = 0\n  field: m = 0\n  \
+         run => [self.n < 3] whileTrue: [self.n := self.n + 1]\n  readM => self.m\n",
+        "bt@v",
+    );
+    assert_lacks("no head match", &code, &["'complete'(Self, ['n'"]);
+    assert_has(
+        "the other methods keep theirs",
+        &code,
+        &["'complete'(Self, ['m'])"],
+    );
+}
+
 /// `required_fields` lists the fields that have no default and do not admit
 /// `nil`, an alias resolved.
 #[test]

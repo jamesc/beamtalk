@@ -18,6 +18,7 @@
 //!   leave a call on one side of every read, which forces a stack frame and
 //!   stops `erlc` from merging repeated reads of one field.
 
+use super::super::expr_shape::is_field_assignment;
 use super::super::{CodeGenContext, CoreErlangGenerator};
 use beamtalk_cerl_doc::docvec;
 use beamtalk_cerl_doc::form::{self, Layout};
@@ -71,7 +72,9 @@ impl CoreErlangGenerator {
     /// read, each with a fresh variable for the head to bind.
     ///
     /// Empty unless the class's instances are immutable: `TestCase` methods
-    /// may assign `self.x`, so there a read must see the latest `Self{N}`.
+    /// may assign `self.x`, so there a read must see the latest `Self{N}`. The
+    /// same holds for a `Value` method that assigns a field; the compiler
+    /// rejects one, but codegen can be called without that check.
     pub(super) fn method_slot_vars(
         &mut self,
         class: &ClassDefinition,
@@ -87,8 +90,10 @@ impl CoreErlangGenerator {
             return Vec::new();
         }
         let mut fields: Vec<String> = Vec::new();
+        let mut writes_field = false;
         for stmt in &method.body {
             walk_expression(&stmt.expression, &mut |expr| {
+                writes_field |= is_field_assignment(expr);
                 if let Expression::FieldAccess {
                     receiver, field, ..
                 } = expr
@@ -98,6 +103,9 @@ impl CoreErlangGenerator {
                     fields.push(field.name.to_string());
                 }
             });
+        }
+        if writes_field {
+            return Vec::new();
         }
         fields
             .into_iter()
