@@ -24,7 +24,11 @@ TestCase subclass: ClassMethodInCallerTest
   // ADR 0142 §1 rule 3: a process-bound selector keeps the class process,
   // even on a stateless class.
   testProcessBoundSelectorRunsInTheClassProcess =>
-    self deny: (InCallerProbe run: [Erlang erlang self]) == Erlang erlang self
+    self deny: (InCallerProbe startLink: [Erlang erlang self]) == Erlang erlang self
+
+  // ADR 0167 §3: the test run selectors are not process-bound any more.
+  testRunSelectorRunsInCaller =>
+    self assert: (InCallerProbe run: [Erlang erlang self]) equals: Erlang erlang self
 
   testInheritedStatelessClassMethodRunsInCaller =>
     self assert: (self pidThrough: InCallerProbeSub) equals: Erlang erlang self

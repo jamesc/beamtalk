@@ -64,6 +64,29 @@ Object subclass: Value
   /// ```
   class sealed new: initArgs :: Object -> Self => @intrinsic basicNewWith
 
+  /// Fields whose values are hidden wherever an instance is shown.
+  ///
+  /// Override with a literal list of field names. The compiler reads the list,
+  /// and a name that is not a field is a compile error. The field's value shows
+  /// as `"[redacted]"` in the default `printString`, in error messages, crash
+  /// reports and other log events, and in the Inspector, REPL and workspace
+  /// views, also when the instance is inside an actor's state, a message or a
+  /// collection. Reading the field, `==`, `hash`, `withX:` and JSON are not
+  /// changed, so this keeps a secret out of logs and views; it is not an access
+  /// control. A class that overrides `printString` decides its own text.
+  ///
+  /// A subclass's list adds to its superclass's: the fields of both are hidden.
+  /// The method itself answers only the list of the nearest class that defines
+  /// it, without the superclass's names. Defaults to `#()`.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// Value secretFields                 // => #()
+  /// // In a subclass:
+  /// // class secretFields -> List(Symbol) => #(#key)
+  /// ```
+  class secretFields -> List(Symbol) => #()
+
   // === Printing ===
 
   /// Return a developer-readable string representation showing fields.
@@ -72,7 +95,8 @@ Object subclass: Value
   /// renderer (ADR 0094). Field values are rendered with their own
   /// `printString` (strings stay quoted, nested values show their structural
   /// form), in sorted field order. A class with no fields produces
-  /// `ClassName()`. Recursion is bounded by depth/width/length caps.
+  /// `ClassName()`. Recursion is bounded by depth/width/length caps. A field in
+  /// `secretFields` shows as `"[redacted]"`.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `ValuePoint` is a placeholder class, not defined here -->

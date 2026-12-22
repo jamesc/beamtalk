@@ -85,3 +85,20 @@ fn meta_lists_the_required_fields_of_a_value() {
     let code = codegen_named("Value subclass: V\n  field: a = 1\n", "bt@v");
     assert_lacks("omitted when empty", &code, &["required_fields"]);
 }
+
+/// BT-6812: `secret_fields` lists the class's own `class secretFields`, whether
+/// inline or standalone, and a class without one compiles as before.
+#[test]
+fn meta_lists_the_secret_fields_of_a_value() {
+    for src in [
+        "Value subclass: V\n  field: a = 1\n  field: b = 2\n  \
+         class secretFields -> List(Symbol) => #(#b)\n",
+        "Value subclass: V\n  field: a = 1\n  field: b = 2\n\
+         V class >> secretFields => #(#b)\n",
+    ] {
+        let code = codegen_named(src, "bt@v");
+        assert_has("own names", &code, &["'secret_fields' => ['b']"]);
+    }
+    let code = codegen_named("Value subclass: V\n  field: a = 1\n", "bt@v");
+    assert_lacks("omitted when empty", &code, &["secret_fields"]);
+}

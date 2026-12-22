@@ -14,6 +14,7 @@ telemetry handler callbacks, and telemetry_poller VM stats.
 
 -include_lib("eunit/include/eunit.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
+-include("beamtalk.hrl").
 
 %% Tests that poll with `beamtalk_test_wait:until/1` (directly or via
 %% `take_store_direct/0`) run under this explicit EUnit timeout via `?_timed/1`:
@@ -1459,6 +1460,30 @@ min_max_duration_test_() ->
                 %% Tuple should be converted to string representation
                 ReasonBin = maps:get(<<"reason">>, Trace),
                 ?assert(is_binary(ReasonBin)),
+                file:delete(TmpFile)
+            end)},
+        {"a secret field of a value in metadata is redacted (BT-6812)",
+            ?_test(begin
+                beamtalk_trace_store:clear(),
+                beamtalk_trace_store:enable(),
+                %% The class is not known here, so all its fields are hidden.
+                Value = #{?BT_CLASS_TAG_KEY => 'Bt6812Gone', key => <<"tok-s3cret">>},
+                beamtalk_trace_store:record_trace_event(
+                    self(),
+                    'EventStore',
+                    stop,
+                    lifecycle,
+                    0,
+                    error,
+                    #{reason => {odd, Value}, context => [#{held => Value}]},
+                    stop
+                ),
+                TmpFile = tmp_export_path("secret_meta"),
+                Result = beamtalk_trace_store:export_traces(#{path => TmpFile}),
+                ?assertMatch({ok, #{count := 1}}, Result),
+                {ok, Bin} = file:read_file(TmpFile),
+                ?assertEqual(nomatch, binary:match(Bin, <<"tok-s3cret">>)),
+                ?assertNotEqual(nomatch, binary:match(Bin, <<"[redacted]">>)),
                 file:delete(TmpFile)
             end)},
         {"export succeeds with mixed metadata types",

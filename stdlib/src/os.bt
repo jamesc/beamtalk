@@ -16,9 +16,17 @@ sealed typed Object subclass: OS
   /// Execute a shell command and return its trimmed stdout as a String.
   ///
   /// The whole string is one shell command line (`/bin/sh -c` on Unix,
-  /// `cmd.exe /c` on Windows), so `;`, `&&`, pipes and variables work there as
+  /// `cmd.exe /d /s /c` on Windows), so `;`, `&&`, pipes and variables work there as
   /// they do in that shell. The exit status is not reported: a failing command
   /// answers what it wrote to stdout.
+  ///
+  /// The shell gets the string exactly as written, so quote it by that shell's
+  /// rules. On Windows a path with a space needs double quotes, as in
+  /// `type "my file.txt"`; single quotes mean nothing there.
+  ///
+  /// Never build the string from text you do not control: a `;`, `&`, `|`, `$`
+  /// or `%` in it is shell syntax. Pass such text as an argument of
+  /// `Subprocess open:args:`, which starts the program without a shell.
   ///
   /// Runs with a default 30-second timeout.
   /// Raises a `#timeout` error if the command does not exit within the limit,

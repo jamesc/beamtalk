@@ -33,7 +33,7 @@ would be dead code).
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 %% Class methods
--export(['v4'/0, 'v7'/0, fromString/1, isValid/1]).
+-export(['v4'/0, 'v7'/0, v7After/1, fromBinary/1, fromString/1, isValid/1]).
 
 %% Instance methods
 -export(['asString'/1, 'asBinary'/1, version/1, 'printString'/1]).
@@ -49,6 +49,10 @@ would be dead code).
     "^([0-9a-fA-F]{8})-([0-9a-fA-F]{4})-([0-9a-fA-F]{4})-"
     "([0-9a-fA-F]{4})-([0-9a-fA-F]{12})\\z"
 >>).
+
+%% The 74 bits of `rand_a` and `rand_b`, and the 48-bit millisecond time.
+-define(V7_COUNTER_LIMIT, (1 bsl 74)).
+-define(V7_MAX_MS, ((1 bsl 48) - 1)).
 
 %%% ============================================================================
 %%% Class Methods — Constructors
@@ -82,6 +86,52 @@ same millisecond sort in an unspecified (effectively random) relative order.
     UnixTsMs = erlang:system_time(millisecond),
     <<RandA:12, RandB:62, _:54>> = crypto:strong_rand_bytes(16),
     make_uuid(<<UnixTsMs:48, 7:4, RandA:12, 2:2, RandB:62>>).
+
+-doc """
+A version 7 Uuid that sorts after `Previous` ("Monotonic Random", RFC 9562
+§6.2). `rand_a` and `rand_b` together form a 74-bit counter. A later
+millisecond starts it at a random value in its lower half; otherwise the time
+of `Previous` is kept and the counter goes up by a random step, moving to the
+next millisecond when it runs out.
+""".
+-spec v7After(t()) -> t().
+v7After(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<Ms:48, 7:4, High:12, 2:2, Low:62>>}) ->
+    case erlang:system_time(millisecond) of
+        Now when Now > Ms ->
+            make_v7(Now, random_counter());
+        _ ->
+            <<Random:32>> = crypto:strong_rand_bytes(4),
+            case ((High bsl 62) bor Low) + Random + 1 of
+                Count when Count < ?V7_COUNTER_LIMIT ->
+                    make_v7(Ms, Count);
+                _ when Ms < ?V7_MAX_MS ->
+                    make_v7(Ms + 1, random_counter());
+                _ ->
+                    raise_v7_after(<<"No version 7 Uuid sorts after `previous`">>)
+            end
+    end;
+v7After(#{?BT_CLASS_TAG_KEY := 'Uuid'}) ->
+    raise_v7_after(<<"`previous` must be a version 7 Uuid (RFC 9562)">>);
+v7After(Other) ->
+    beamtalk_error:raise_arg_type('Uuid class', 'v7After:', 1, previous, 'Uuid', Other).
+
+-doc "A Uuid from its 16 raw bytes; `Result error:` for any other size.".
+-spec fromBinary(binary() | beamtalk_string:t()) -> beamtalk_result:t().
+fromBinary(Arg) ->
+    case beamtalk_text:unwrap_or_raise(Arg, 'Uuid class', 'fromBinary:', <<"Expected a Binary">>) of
+        <<_:16/binary>> = Bytes ->
+            beamtalk_result:from_tagged_tuple({ok, make_uuid(Bytes)});
+        Bytes ->
+            Error = beamtalk_error:new(
+                invalid_argument,
+                'Uuid',
+                'fromBinary:',
+                iolist_to_binary(
+                    io_lib:format("A Uuid is 16 bytes, got ~b", [byte_size(Bytes)])
+                )
+            ),
+            beamtalk_result:from_tagged_tuple({error, Error})
+    end.
 
 -doc """
 Parse the canonical `8-4-4-4-12` hyphenated hex string form.
@@ -168,6 +218,21 @@ version(#{?BT_CLASS_TAG_KEY := 'Uuid', bytes := <<_:48, Version:4, _:76>>}) ->
 %%% ============================================================================
 %%% Internal Functions
 %%% ============================================================================
+
+-spec make_v7(non_neg_integer(), non_neg_integer()) -> t().
+make_v7(Ms, Count) ->
+    <<High:12, Low:62>> = <<Count:74>>,
+    make_uuid(<<Ms:48, 7:4, High:12, 2:2, Low:62>>).
+
+%% A counter with its top bit clear, which leaves room to count.
+-spec random_counter() -> non_neg_integer().
+random_counter() ->
+    <<_:7, Count:73>> = crypto:strong_rand_bytes(10),
+    Count.
+
+-spec raise_v7_after(binary()) -> no_return().
+raise_v7_after(Hint) ->
+    beamtalk_error:raise(beamtalk_error:new(invalid_argument, 'Uuid', 'v7After:', Hint)).
 
 -spec make_uuid(<<_:128>>) -> t().
 make_uuid(Bytes) ->

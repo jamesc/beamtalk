@@ -100,6 +100,11 @@ const PERMANENT_EXCEPTIONS: &[(&str, &str)] = &[
         "time: RetryPolicy withMaximumInterval: is a generated setter typed from an Integer field; define it explicitly to accept Duration",
         "as withInitialInterval:",
     ),
+    (
+        "time: Uuid class v7After: parameter for v7After: does not accept Duration",
+        "`after:` here means sort order, not a delay: the argument is the Uuid the \
+         new one must sort after",
+    ),
 ];
 
 fn stdlib_modules() -> Vec<(String, Module)> {

@@ -1774,7 +1774,7 @@ do_export_traces(Opts) ->
                     _ when is_atom(V) -> atom_to_binary(V, utf8);
                     _ when is_integer(V) -> V;
                     _ when is_binary(V) -> V;
-                    _ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [V]))
+                    _ -> beamtalk_error:term_text(V)
                 end,
             Acc#{BinKey => BinVal}
         end,
@@ -1882,7 +1882,7 @@ sanitize_metadata(Meta) ->
                 case K of
                     _ when is_atom(K) -> atom_to_binary(K, utf8);
                     _ when is_binary(K) -> K;
-                    _ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [K]))
+                    _ -> beamtalk_error:term_text(K)
                 end,
             Acc#{BinKey => sanitize_value(V)}
         end,
@@ -1925,9 +1925,11 @@ sanitize_value(undefined) ->
 sanitize_value(V) when is_atom(V) -> atom_to_binary(V, utf8);
 sanitize_value(V) when is_pid(V) -> list_to_binary(pid_to_list(V));
 sanitize_value(V) when is_list(V) -> [sanitize_value(E) || E <- V];
-sanitize_value(V) when is_map(V) -> sanitize_metadata(V);
+sanitize_value(V) when is_map(V) ->
+    %% BT-6812: never a secret field of a value.
+    sanitize_metadata(beamtalk_value_redaction:redact_fields(V));
 sanitize_value(V) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [V])).
+    beamtalk_error:term_text(V).
 
 -doc """
 Get aggregate stats, optionally filtered by Pid.
@@ -2250,7 +2252,7 @@ to_bt_keys(Map) when is_map(Map) ->
                 case K of
                     _ when is_atom(K) -> atom_to_binary(K, utf8);
                     _ when is_binary(K) -> K;
-                    _ -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [K]))
+                    _ -> beamtalk_error:term_text(K)
                 end,
             Acc#{beamtalk_primitive:string_from_binary(RawKey) => to_bt_value(V)}
         end,

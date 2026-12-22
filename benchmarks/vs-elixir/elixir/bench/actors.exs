@@ -1,13 +1,13 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
 #
-# Benchee port of rows 16a-16d (BT-4935). Run through benchee.sh, which sets up
+# Benchee port of rows 16a-16e (BT-4935). Run through benchee.sh, which sets up
 # the same node as run.sh. Calls the same Beamtalk class methods and Elixir
 # equivalent functions the harness compares with, with N = 1 (one operation
 # per call).
 #
 # Env: BENCHEE_PARALLEL (default 1), BENCHEE_TIME (s, default 5),
-#      BENCHEE_WARMUP (s, default 2), BENCHEE_ROWS (default 16a,16b,16c,16d),
+#      BENCHEE_WARMUP (s, default 2), BENCHEE_ROWS (default 16a,16b,16c,16d,16e),
 #      BENCHEE_SAVE (name to save under), BENCHEE_LOAD (saved name to compare),
 #      BENCHEE_N (operations per call, default 1; the harness uses 2000, 100 for 16d),
 #      BENCHEE_OVERHEAD=1 (empty scenario and no-op Beamtalk call only).
@@ -18,7 +18,7 @@ env = fn k, d -> System.get_env(k) || d end
 parallel = String.to_integer(env.("BENCHEE_PARALLEL", "1"))
 time = String.to_integer(env.("BENCHEE_TIME", "5"))
 warmup = String.to_integer(env.("BENCHEE_WARMUP", "2"))
-rows = String.split(env.("BENCHEE_ROWS", "16a,16b,16c,16d"), ",")
+rows = String.split(env.("BENCHEE_ROWS", "16a,16b,16c,16d,16e"), ",")
 
 bt = :bt@vs_elixir_bench@vb_bench
 bt_self =
@@ -33,7 +33,8 @@ jobs = %{
   "16a" => {"16a async start+run+stop", :"class_asyncStartRun:", :gen_async_run, 1},
   "16b" => {"16b as 16a, init args", :"class_asyncStartRunWith:", :gen_async_run, 1},
   "16c" => {"16c Actor spawn + stop", :"class_spawnStop:", :gen_start_stop, 1},
-  "16d" => {"16d 100 in flight (1 op = 100 starts)", :"class_asyncStartBatch:", :gen_async_run_batch, 1}
+  "16d" => {"16d 100 in flight (1 op = 100 starts)", :"class_asyncStartBatch:", :gen_async_run_batch, 1},
+  "16e" => {"16e Actor spawn + stop, class in a variable", :"class_dynamicSpawnStop:", :gen_start_stop, 1}
 }
 
 common = [

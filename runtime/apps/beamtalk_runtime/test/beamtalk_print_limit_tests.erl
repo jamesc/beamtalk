@@ -32,8 +32,10 @@ set(Elements) ->
 start_class(Name, Methods) ->
     beamtalk_test_class:start(Name, #{
         name => Name,
-        module => Name,
+        %% Loaded, so that its fields show (BT-6812).
+        module => ?MODULE,
         superclass => 'Value',
+        fields => [item],
         instance_methods => Methods,
         class_methods => #{}
     }).

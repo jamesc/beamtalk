@@ -242,10 +242,10 @@ resolve_scope(Other, Selector) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', Selector),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "scope must be #local or #global, got ~tp", [Other]
-                )
+            beamtalk_error:format_text(
+                "scope must be #local or #global, got ~tp", [
+                    Other
+                ]
             )
         )}.
 
@@ -376,10 +376,10 @@ registerAs(Self, _Name) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', 'registerAs:'),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "registerAs: expects an Actor receiver, got ~tp", [Self]
-                )
+            beamtalk_error:format_text(
+                "registerAs: expects an Actor receiver, got ~tp", [
+                    Self
+                ]
             )
         )}.
 
@@ -487,10 +487,10 @@ unregister(Self) ->
     beamtalk_error:raise(
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', unregister),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "unregister expects an Actor receiver, got ~tp", [Self]
-                )
+            beamtalk_error:format_text(
+                "unregister expects an Actor receiver, got ~tp", [
+                    Self
+                ]
             )
         )
     ).
@@ -599,10 +599,8 @@ named(_Self, Name) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', 'named:'),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "named: expects a Symbol, got ~tp", [Name]
-                )
+            beamtalk_error:format_text(
+                "named: expects a Symbol, got ~tp", [Name]
             )
         )}.
 
@@ -635,10 +633,10 @@ doNamedScope(_Self, Name, _ScopeSym) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', 'named:scope:'),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "named:scope: expects a Symbol name, got ~tp", [Name]
-                )
+            beamtalk_error:format_text(
+                "named:scope: expects a Symbol name, got ~tp", [
+                    Name
+                ]
             )
         )}.
 
@@ -881,9 +879,9 @@ doSpawnAsOn(Self, Name, _NodeArg) ->
             {error,
                 beamtalk_error:with_hint(
                     beamtalk_error:new(type_error, ClassName, 'spawnAs:on:'),
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("spawnAs:on: expects a Symbol name, got ~tp", [Name])
-                    )
+                    beamtalk_error:format_text("spawnAs:on: expects a Symbol name, got ~tp", [
+                        Name
+                    ])
                 )};
         {error, #beamtalk_error{} = Err} ->
             {error, beamtalk_error:with_selector(Err, 'spawnAs:on:')}
@@ -960,9 +958,9 @@ doSpawnWithAsOn(Self, _InitArgs, Name, _NodeArg) ->
             {error,
                 beamtalk_error:with_hint(
                     beamtalk_error:new(type_error, ClassName, 'spawnWith:as:on:'),
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("spawnWith:as:on: expects a Symbol name, got ~tp", [Name])
-                    )
+                    beamtalk_error:format_text("spawnWith:as:on: expects a Symbol name, got ~tp", [
+                        Name
+                    ])
                 )};
         {error, #beamtalk_error{} = Err} ->
             {error, beamtalk_error:with_selector(Err, 'spawnWith:as:on:')}
@@ -1026,9 +1024,9 @@ doNamedOn(_Self, Name, _NodeArg) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor', 'named:on:'),
-            beamtalk_error:chars_to_binary(
-                io_lib:format("named:on: expects a Symbol, got ~tp", [Name])
-            )
+            beamtalk_error:format_text("named:on: expects a Symbol, got ~tp", [
+                Name
+            ])
         )}.
 
 -doc """
@@ -1078,10 +1076,8 @@ class_self_to_name_and_module(Other) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, 'Actor'),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "Expected a class receiver, got ~tp", [Other]
-                )
+            beamtalk_error:format_text(
+                "Expected a class receiver, got ~tp", [Other]
             )
         )}.
 
@@ -1111,13 +1107,11 @@ proxy_pid(#beamtalk_object{class = ClassName, pid = Other}, Selector) ->
     {error,
         beamtalk_error:with_hint(
             beamtalk_error:new(type_error, ClassName, Selector),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "proxy_pid/2 expects pid(), {registered, atom()}, "
-                    "{registered, atom(), node()}, or {global, atom()} in "
-                    "#beamtalk_object.pid, got ~tp",
-                    [Other]
-                )
+            beamtalk_error:format_text(
+                "proxy_pid/2 expects pid(), {registered, atom()}, "
+                "{registered, atom(), node()}, or {global, atom()} in "
+                "#beamtalk_object.pid, got ~tp",
+                [Other]
             )
         )}.
 
@@ -1190,7 +1184,7 @@ generic_spawn_error(ClassName, Selector, Reason) ->
             beamtalk_error:new(instantiation_error, ClassName),
             Selector
         ),
-        beamtalk_error:chars_to_binary(io_lib:format("spawn failed: ~tp", [Reason]))
+        beamtalk_error:format_text("spawn failed: ~tp", [Reason])
     ).
 
 -doc """
@@ -1207,7 +1201,7 @@ generic_remote_error(ClassName, Selector, Reason) ->
             beamtalk_error:new(runtime_error, ClassName),
             Selector
         ),
-        beamtalk_error:chars_to_binary(io_lib:format("remote operation failed: ~tp", [Reason]))
+        beamtalk_error:format_text("remote operation failed: ~tp", [Reason])
     ).
 
 -doc """

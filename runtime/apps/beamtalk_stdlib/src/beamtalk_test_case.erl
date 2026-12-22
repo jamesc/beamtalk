@@ -338,7 +338,11 @@ replay_token_target(Token, ClassName, TestMethodName) ->
 -doc "The message for a replay token `beamtalk_property:decode_token/1` rejected.".
 -spec bad_token_text(term()) -> binary().
 bad_token_text(Reason) ->
-    iolist_to_binary(io_lib:format("Invalid property replay token: ~tp", [Reason])).
+    iolist_to_binary(
+        io_lib:format("Invalid property replay token: ~tp", [
+            beamtalk_value_redaction:redact(Reason)
+        ])
+    ).
 
 -spec format_run({[timed_result()], float()}) -> binary().
 format_run({Timed, Duration}) ->
