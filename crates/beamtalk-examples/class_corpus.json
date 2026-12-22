@@ -5973,7 +5973,7 @@
       {
         "selector": "hash",
         "signature": "hash",
-        "doc": "Return a hash value for the receiver.\n\n## Examples\n```beamtalk\n42 hash\n```"
+        "doc": "Return a hash value for the receiver: Erlang's `phash2` of its value.\n\nSealed: a class cannot define its own. `Set`, `Dictionary` and\n`List>>unique` compare values inside the VM and would never ask for it.\nFor a key of your own, use another name, such as `cacheKey`.\n\n## Examples\n```beamtalk\n42 hash\n```"
       },
       {
         "selector": "equals:",

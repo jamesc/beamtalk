@@ -29,8 +29,10 @@ sealed_methods_test_() ->
         {"builder: instance method", fun builder_refuses_an_instance_override/0},
         {"builder: class method", fun builder_refuses_a_class_side_override/0},
         {"builder: Value new", fun builder_refuses_new_on_a_value/0},
+        {"builder: hash", fun builder_refuses_hash/0},
         {"builder: allowed definitions", fun builder_accepts_what_is_not_sealed/0},
         {"compiled class is not refused", fun a_compiled_class_still_loads/0},
+        {"compiled class with its own hash", fun a_compiled_class_with_hash_still_loads/0},
         {"reload names the subclass", fun a_reload_that_seals_warns/0},
         {"reload stays quiet", fun a_reload_that_seals_nothing_new_is_quiet/0}
     ]}.
@@ -78,8 +80,11 @@ assert_refused(Selector, Owner, State) ->
     }} =
         beamtalk_class_builder:register(State),
     ?assertMatch(#{class := ?SUB, selector := Selector, sealed_in := Owner}, Details),
-    ?assertNotEqual(nomatch, binary:match(Hint, atom_to_binary(Owner))),
-    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
+    %% The `hash` hint says why, not which class seals it.
+    Selector =:= hash orelse
+        ?assertNotEqual(nomatch, binary:match(Hint, atom_to_binary(Owner))),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)),
+    Hint.
 
 builder_refuses_an_instance_override() ->
     with_chain(fun() ->
@@ -95,6 +100,15 @@ builder_refuses_a_class_side_override() ->
 builder_refuses_new_on_a_value() ->
     assert_refused(new, 'Value', builder('Value', #{}, #{new => fun(_ClassSelf) -> 2 end})).
 
+%% `Object>>hash` is sealed; `class hash` overrides nothing and is refused too.
+builder_refuses_hash() ->
+    Method = fun(_Self) -> 1 end,
+    with_chain(fun() ->
+        Hint = assert_refused(hash, 'Object', builder(?MID, #{hash => Method}, #{})),
+        Hint = assert_refused(hash, 'Object', builder(?MID, #{}, #{hash => Method})),
+        ?assertNotEqual(nomatch, binary:match(Hint, <<"cacheKey">>))
+    end).
+
 builder_accepts_what_is_not_sealed() ->
     with_chain(fun() ->
         %% `make` is sealed on the class side only, `foo` on the instance side only.
@@ -109,6 +123,15 @@ builder_accepts_what_is_not_sealed() ->
 a_compiled_class_still_loads() ->
     with_chain(fun() ->
         State = builder(?BASE, #{foo => #{arity => 0}}, #{}),
+        {ok, Pid} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
+        beamtalk_test_proc:stop(Pid)
+    end).
+
+%% A module built before `hash` was refused defines one on both sides.
+a_compiled_class_with_hash_still_loads() ->
+    with_chain(fun() ->
+        Method = #{arity => 0},
+        State = builder(?BASE, #{hash => Method}, #{hash => Method}),
         {ok, Pid} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
         beamtalk_test_proc:stop(Pid)
     end).

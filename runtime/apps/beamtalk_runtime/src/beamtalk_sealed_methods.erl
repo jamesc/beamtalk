@@ -12,7 +12,8 @@ The compiler reports an override in every class it compiles
 (`ClassHierarchy::check_sealed_rules`, Rust). Two cases never reach it:
 
 * A class built by a `ClassBuilder` has no source to compile:
-  `check_builder/4` refuses it.
+  `check_builder/4` refuses it. It also refuses a class-side `hash`, which no
+  ancestor seals but no class may define (BT-6774).
 * A class that is already loaded, whose ancestor is reloaded with a method that
   has become sealed. The reload must not fail and the running override keeps
   answering, so `warn_newly_sealed/4` only names the classes to change.
@@ -33,7 +34,7 @@ the ancestor sealed the method, and a node must still be able to load it.
 
 -doc """
 `ok` unless one of the builder's instance or class-side selectors is sealed in an
-ancestor. An ancestor that is not loaded is no error.
+ancestor, or is `hash`. An ancestor that is not loaded is no error.
 """.
 -spec check_builder(class_name(), class_name(), [selector()], [selector()]) ->
     ok | {error, #beamtalk_error{}}.
@@ -44,7 +45,9 @@ check_builder(ClassName, SuperclassName, InstanceSelectors, ClassSelectors) ->
         Selector <- lists:sort(Selectors),
         {ok, Owner} <- [sealed_owner(SuperclassName, Side, Selector)]
     ],
-    case Overrides of
+    %% `Object>>hash` is sealed, but `class hash` overrides nothing.
+    ClassHash = [{class, hash, 'Object'} || lists:member(hash, ClassSelectors)],
+    case Overrides ++ ClassHash of
         [] -> ok;
         [{Side, Selector, Owner} | _] -> {error, override_error(ClassName, Side, Selector, Owner)}
     end.
@@ -59,17 +62,28 @@ override_error(ClassName, Side, Selector, Owner) ->
         end,
     Error = beamtalk_error:with_hint(
         beamtalk_error:new(instantiation_error, 'ClassBuilder', Setter),
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "class ~ts cannot override sealed method `~ts` from class `~ts`: "
-                "use a different method name",
-                [ClassName, Selector, Owner]
-            )
-        )
+        beamtalk_error:chars_to_binary(override_hint(ClassName, Selector, Owner))
     ),
     beamtalk_error:with_details(Error, #{
         class => ClassName, selector => Selector, sealed_in => Owner
     }).
+
+%% `hash` says why, as the compiler's error does (BT-6774).
+-spec override_hint(class_name(), selector(), class_name()) -> io_lib:chars().
+override_hint(ClassName, hash, _Owner) ->
+    io_lib:format(
+        "class ~ts cannot define `hash`: `x hash` is compiled to Erlang's own "
+        "`phash2`, and `Dictionary`, `Set` and `List>>unique` compare values "
+        "inside the VM, so this method would never be used. Give it a name of "
+        "its own, such as `cacheKey`, or store the data in one normal form",
+        [ClassName]
+    );
+override_hint(ClassName, Selector, Owner) ->
+    io_lib:format(
+        "class ~ts cannot override sealed method `~ts` from class `~ts`: "
+        "use a different method name",
+        [ClassName, Selector, Owner]
+    ).
 
 %% The nearest class from `Start` up that declares `Selector` sealed. Reads the
 %% published method records only: no call into a class process.

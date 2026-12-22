@@ -1343,6 +1343,18 @@ This is a deliberate limit, not a gap to be closed. The keyed containers decide 
 
 Both containers use `=:=` for identity, so they agree with each other and with `List>>includes:` — `Set new add: 1 |> add: 1.0` holds two elements, matching a `Dictionary` keyed on `1` and `1.0`. What they cannot do is consult a user-defined `equals:`.
 
+##### `hash` cannot be defined
+
+For the same reason, **declaring `hash` is a compile error**, on either side of a class, in a `>>` method or extension, in a protocol, and in a `ClassBuilder` (which refuses it at `register`). `x hash` is compiled to Erlang's `phash2` of the value, and `Set`, `Dictionary` and `List>>unique` never ask an object for one. `Object>>hash` is `sealed`, and `x perform: #hash` answers the same as `x hash`. A class that wants a key of its own gives the method another name, such as `cacheKey`, or stores its data in one normal form. A class compiled before this rule still loads.
+
+<!-- btskip: does not run as written: `hash` cannot be defined -->
+```beamtalk
+Value subclass: Money
+  field: cents :: Integer = 0
+  hash -> Integer => self.cents
+  // error: `hash` cannot be defined
+```
+
 ##### What honours `equals:`
 
 | | Compares with |
@@ -1614,7 +1626,7 @@ variable first, or given to a builder outside such a cascade, is an ordinary
 closure, and its `super` belongs to the method that wrote it.
 
 **Inherited methods.** A built class inherits its superclass's methods, following
-a reload of the superclass. A `printString`, `displayString` or `hash` a
+a reload of the superclass. A `printString` or `displayString` a
 superclass writes wins over `Object`'s, as in a file-defined subclass.
 
 **Incremental piece API.** A class can be assembled one piece at a time before
@@ -3196,7 +3208,8 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 
 `printString` and `displayString` inherited from `Object`/`Value` are
 exempt (they're cosmetic defaults every class is expected to replace); every
-other inherited selector — including `equals:`/`hash` — needs `overriding:`.
+other inherited selector — including `equals:` — needs `overriding:`. A trait
+cannot provide `hash`, which [no class may define](#hash-cannot-be-defined).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
