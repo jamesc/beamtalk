@@ -99,14 +99,17 @@ fn an_override_of_objects_sealed_method_is_reported_once() {
 
 #[test]
 fn a_class_sealed_in_another_file_cannot_be_subclassed() {
-    // One error, not one more for each method.
-    assert_eq!(
-        messages(
-            "Closed subclass: Sub\n  foo => 2\n",
-            &["sealed Object subclass: Closed\n  foo => 1\n"]
-        ),
-        vec!["Cannot subclass sealed class `Closed`".to_string()]
-    );
+    // One error, not one more for each method. `yourself` is sealed in `Object`,
+    // so the check that sees only this file reports it.
+    for method in ["foo", "yourself"] {
+        assert_eq!(
+            messages(
+                &format!("Closed subclass: Sub\n  {method} => 2\n"),
+                &["sealed Object subclass: Closed\n  foo => 1\n"]
+            ),
+            vec!["Cannot subclass sealed class `Closed`".to_string()]
+        );
+    }
 }
 
 #[test]
