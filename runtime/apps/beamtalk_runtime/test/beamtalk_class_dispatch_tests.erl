@@ -222,6 +222,39 @@ assert_nearest_wins(Size, BaseForm, KidForm, SentForm) ->
         end
     end).
 
+%% The same for a runtime fun (ADR 0084), from the class itself and from a subclass.
+long_selector_runtime_fun_test_() ->
+    {setup, fun setup_minimal/0, fun teardown_pids/1, [
+        {lists:flatten(io_lib:format("registered as ~p, sent as ~p", [Registered, Sent])), fun() ->
+            assert_runtime_fun_found(Registered, Sent)
+        end}
+     || Registered <- [source, hashed], Sent <- [source, hashed]
+    ]}.
+
+assert_runtime_fun_found(RegisteredForm, SentForm) ->
+    Text = lists:duplicate(250, $r),
+    BaseName = beamtalk_test_unique:atom("BT6797FunBase"),
+    KidName = beamtalk_test_unique:atom("BT6797FunKid"),
+    {ok, BasePid} = beamtalk_object_class:start_link(BaseName, #{
+        superclass => none,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{
+            selector_as(RegisteredForm, Text) => #{block => fun(_) -> from_fun end, arity => 1}
+        }
+    }),
+    {ok, KidPid} = beamtalk_object_class:start_link(KidName, #{
+        superclass => BaseName,
+        module => beamtalk_class_dispatch_test_helper,
+        class_methods => #{}
+    }),
+    beamtalk_test_class:with_class([KidPid, BasePid], fun() ->
+        Sent = selector_as(SentForm, Text),
+        [
+            ?assertEqual(from_fun, beamtalk_object_class:class_send(Pid, Sent, []))
+         || Pid <- [BasePid, KidPid]
+        ]
+    end).
+
 selector_as(source, Text) ->
     list_to_atom(Text);
 selector_as(hashed, Text) ->

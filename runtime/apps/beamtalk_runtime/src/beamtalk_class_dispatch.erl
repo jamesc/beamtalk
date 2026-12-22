@@ -1039,6 +1039,8 @@ in the cycle warning.
 -spec find_class_side_method(selector(), class_name() | none, class_name()) ->
     class_side_found().
 find_class_side_method(Selector, StartName, ClassName) ->
+    %% Asked once for the walk, not at every class that lacks the selector.
+    HasTwoNames = has_two_names(Selector),
     StepFun = fun(AncestorName, _Depth) ->
         case acknowledged_methods(AncestorName) of
             {ok, AncestorModule, Selectors} ->
@@ -1046,7 +1048,10 @@ find_class_side_method(Selector, StartName, ClassName) ->
                 %% reaches it raises the restart-limit error, whether or not it holds the
                 %% selector. A class whose process is only restarting is not down.
                 ok = beamtalk_class_registry:raise_if_down(AncestorName),
-                case registered_selector(Selector, Selectors) =/= error of
+                IsHere =
+                    lists:member(Selector, Selectors) orelse
+                        (HasTwoNames andalso find_twin(Selector, Selectors) =/= error),
+                case IsHere of
                     true -> {found, {method, AncestorName, AncestorModule}};
                     false -> {next, superclass_from_ets(AncestorName)}
                 end;
@@ -2016,6 +2021,8 @@ class_method_fun_body(DefiningClass, Selector) ->
 -spec class_method_twin_fun_body(class_name(), selector()) -> {runtime_fun, fun()} | compiled.
 class_method_twin_fun_body(DefiningClass, Selector) ->
     maybe
+        %% First, so a compiled method of a class with runtime funs reads no row here.
+        true ?= has_two_names(Selector),
         {ok, _Module, Selectors} ?= beamtalk_class_metadata:lookup_methods(DefiningClass),
         {ok, Twin} ?= registered_twin(Selector, Selectors),
         {ok, #{block := Fun}} ?=
@@ -2273,8 +2280,11 @@ has_local_class_method(ClassName, Selector) ->
             true;
         error ->
             case beamtalk_class_metadata:lookup_methods(ClassName) of
-                {ok, _Module, Selectors} -> registered_selector(Selector, Selectors) =/= error;
-                not_found -> false
+                {ok, _Module, Selectors} ->
+                    lists:member(Selector, Selectors) orelse
+                        registered_twin(Selector, Selectors) =/= error;
+                not_found ->
+                    false
             end
     end.
 
@@ -2319,17 +2329,6 @@ class_method_fun_name(Selector) ->
     end.
 
 -doc """
-The entry of `Selectors`, a class's registered class-side selectors, that a send
-of `Selector` names: `Selector` itself, or its twin (`registered_twin/2`).
-""".
--spec registered_selector(selector(), [selector()]) -> {ok, selector()} | error.
-registered_selector(Selector, Selectors) ->
-    case lists:member(Selector, Selectors) of
-        true -> {ok, Selector};
-        false -> registered_twin(Selector, Selectors)
-    end.
-
--doc """
 The other name of the class method `Selector` in `Selectors` (a list, or the keys of
 a map), if it is there.
 
@@ -2364,7 +2363,8 @@ find_twin(Selector, Selectors) ->
     end.
 
 %% Whether `Selector` is a hashed selector, or long enough for its function name to be
-%% hashed (`class_` is 6 bytes of the 255 an atom can have).
+%% hashed (`class_` is 6 bytes of the 255 an atom can have). A selector that only looks
+%% like a hash passes too: `find_twin/2` compares the function names.
 -spec has_two_names(selector()) -> boolean().
 has_two_names(Selector) ->
     case atom_to_binary(Selector, utf8) of
