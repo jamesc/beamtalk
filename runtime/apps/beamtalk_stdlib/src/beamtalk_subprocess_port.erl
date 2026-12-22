@@ -181,7 +181,9 @@ confirm_spawn(Class, Port, ChildId, #{clean_env := _}, Timeout) ->
                     spawn_refused(
                         Class,
                         <<"beamtalk-exec is out of date: it cannot start a clean environment">>
-                    )
+                    );
+                _Other ->
+                    spawn_refused(Class, <<"beamtalk-exec gave an unexpected answer">>)
             end;
         {Port, {exit_status, _Status}} ->
             spawn_refused(Class, <<"beamtalk-exec exited before starting the process">>)

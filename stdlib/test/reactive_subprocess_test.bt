@@ -214,17 +214,18 @@ TestCase subclass: ReactiveSubprocessTest
   testCleanEnvIsTheWholeEnvironment =>
     self.isUnix ifTrue: [
       System setEnv: "BT_PARENT_MARKER" value: "planted"
-      delegate := StubDelegate spawn
-      proc := (ReactiveSubprocess
-        open: "/usr/bin/env"
-        args: #()
-        cleanEnv: #{"BT_ONLY" => "1"}
-        dir: self envDir
-        notify: delegate
-      ) unwrap
-      self waitForExit: delegate from: proc
-      self assert: delegate stdoutLines equals: #("BT_ONLY=1")
-      System unsetEnv: "BT_PARENT_MARKER"
-      self assert: delegate stop equals: #ok
-      self assert: proc stop equals: #ok
+      [
+        delegate := StubDelegate spawn
+        proc := (ReactiveSubprocess
+          open: "/usr/bin/env"
+          args: #()
+          cleanEnv: #{"BT_ONLY" => "1"}
+          dir: self envDir
+          notify: delegate
+        ) unwrap
+        self waitForExit: delegate from: proc
+        self assert: delegate stdoutLines equals: #("BT_ONLY=1")
+        self assert: delegate stop equals: #ok
+        self assert: proc stop equals: #ok
+      ] ensure: [System unsetEnv: "BT_PARENT_MARKER"]
     ]

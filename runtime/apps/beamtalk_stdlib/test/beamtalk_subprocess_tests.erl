@@ -700,6 +700,14 @@ confirm_spawn_accepted_test() ->
         ok, beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}})
     ).
 
+confirm_spawn_unexpected_answer_test() ->
+    Port = make_ref(),
+    self() ! {Port, {data, term_to_binary({stdout, 0, <<>>})}},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = runtime_error}},
+        beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}})
+    ).
+
 confirm_spawn_unanswered_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = runtime_error}},

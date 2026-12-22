@@ -137,7 +137,10 @@ openClean(Command, Args, Env, Dir) ->
                 }}
             );
         {error, #beamtalk_error{} = Err} ->
-            beamtalk_result:from_tagged_tuple({error, Err});
+            %% Config checks are shared with `spawnWith:`; name what the caller sent.
+            beamtalk_result:from_tagged_tuple(
+                {error, Err#beamtalk_error{selector = 'open:args:cleanEnv:dir:'}}
+            );
         {error, Reason} ->
             Err0 = beamtalk_error:new(runtime_error, 'Subprocess', 'open:args:cleanEnv:dir:'),
             Err = beamtalk_error:with_details(Err0, #{reason => Reason}),

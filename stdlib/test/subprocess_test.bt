@@ -194,27 +194,33 @@ TestCase subclass: SubprocessTest
   testCleanEnvIsTheWholeEnvironment =>
     self.isUnix ifTrue: [
       System setEnv: "BT_PARENT_MARKER" value: "planted"
-      agent := (Subprocess
-        open: "/usr/bin/env"
-        args: #()
-        cleanEnv: #{"BT_ONLY" => "1"}
-        dir: self envDir
-      ) unwrap
-      self assert: (self linesOf: agent) equals: #("BT_ONLY=1")
-      System unsetEnv: "BT_PARENT_MARKER"
-      self assert: agent stop equals: #ok
+      [
+        agent := (Subprocess
+          open: "/usr/bin/env"
+          args: #()
+          cleanEnv: #{"BT_ONLY" => "1"}
+          dir: self envDir
+        ) unwrap
+        self assert: (self linesOf: agent) equals: #("BT_ONLY=1")
+        self assert: agent stop equals: #ok
+      ] ensure: [System unsetEnv: "BT_PARENT_MARKER"]
     ]
 
   testEnvStillInherits =>
     self.isUnix ifTrue: [
       System setEnv: "BT_PARENT_MARKER" value: "planted"
-      agent := (Subprocess open: "/usr/bin/env" args: #() env: #{"BT_ONLY" => "1"} dir: self envDir
-      ) unwrap
-      lines := self linesOf: agent
-      self assert: (lines includes: "BT_PARENT_MARKER=planted")
-      self assert: (lines includes: "BT_ONLY=1")
-      System unsetEnv: "BT_PARENT_MARKER"
-      self assert: agent stop equals: #ok
+      [
+        agent := (Subprocess
+          open: "/usr/bin/env"
+          args: #()
+          env: #{"BT_ONLY" => "1"}
+          dir: self envDir
+        ) unwrap
+        lines := self linesOf: agent
+        self assert: (lines includes: "BT_PARENT_MARKER=planted")
+        self assert: (lines includes: "BT_ONLY=1")
+        self assert: agent stop equals: #ok
+      ] ensure: [System unsetEnv: "BT_PARENT_MARKER"]
     ]
 
   testCleanEnvErrorDoesNotShowValues =>
@@ -224,4 +230,5 @@ TestCase subclass: SubprocessTest
       cleanEnv: #{"BT_TOKEN" => "s3cret", "BT_BAD" => 42}
       dir: self envDir
     self assert: result isError
+    self assert: result error selector equals: #open:args:cleanEnv:dir:
     self deny: (result error printString includesSubstring: "s3cret")
