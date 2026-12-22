@@ -15,6 +15,10 @@
 //!
 //! - `#{command => spawn, child_id => N, executable => Bin, args => [Bin],
 //!       env => #{Bin => Bin}, dir => Bin}`
+//! - `#{command => spawn_clean, ...}` — as `spawn`, but `env` is the child's
+//!   whole environment: nothing is inherited from the port (BT-6730). It is a
+//!   command of its own so that an older binary, which ignores unknown fields,
+//!   refuses it rather than starting the child with everything.
 //! - `#{command => kill, child_id => N}`
 //! - `#{command => write_stdin, child_id => N, data => Bin}`
 //! - `#{command => close_stdin, child_id => N}`
@@ -23,6 +27,8 @@
 //!
 //! - `{stdout, ChildId, Data}`
 //! - `{stderr, ChildId, Data}`
+//! - `{spawn_accepted, ChildId}` — a `spawn_clean` was understood; sent before
+//!   any other event it causes, whether or not the child then starts.
 //! - `{stdin_queued, ChildId}` — a `write_stdin` for `ChildId` was accepted
 //!   into its stdin queue. Every well-formed `write_stdin` (one naming a
 //!   `child_id`) gets exactly one answer, this or an `error`, in command
@@ -185,6 +191,13 @@ fn stderr_event(child_id: u32, data: &[u8]) -> Term {
 
 fn exit_event(child_id: u32, code: i32) -> Term {
     tuple3(atom("exit"), child_id_term(child_id), int_term(code))
+}
+
+fn spawn_accepted_event(child_id: u32) -> Term {
+    Term::from(eetf::Tuple::from(vec![
+        atom("spawn_accepted"),
+        child_id_term(child_id),
+    ]))
 }
 
 fn stdin_queued_event(child_id: u32) -> Term {
@@ -460,13 +473,15 @@ struct SpawnRequest {
     executable: String,
     args: Vec<String>,
     env: HashMap<String, String>,
+    /// Start the child with only `env` (`spawn_clean`).
+    clean_env: bool,
     /// `None` inherits the port's working directory.
     dir: Option<String>,
 }
 
 /// Decode a `spawn` request. A field that is present but malformed is an
 /// error, never a silent default (BT-5195).
-fn parse_spawn(request: &Map) -> Result<SpawnRequest, String> {
+fn parse_spawn(request: &Map, clean_env: bool) -> Result<SpawnRequest, String> {
     let child_id = map_get(request, "child_id")
         .and_then(term_to_child_id)
         .ok_or("missing or invalid child_id")?;
@@ -491,12 +506,13 @@ fn parse_spawn(request: &Map) -> Result<SpawnRequest, String> {
         executable,
         args,
         env,
+        clean_env,
         dir,
     })
 }
 
-fn handle_spawn(request: &Map, port: &Port) -> Result<(), String> {
-    let request = parse_spawn(request)?;
+fn handle_spawn(request: &Map, port: &Port, clean_env: bool) -> Result<(), String> {
+    let request = parse_spawn(request, clean_env)?;
     claim_child_id(request.child_id, port)?;
     spawn_child(&request, port)
 }
@@ -530,6 +546,9 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), String> {
     let child_id = request.child_id;
     let mut cmd = Command::new(&request.executable);
     cmd.args(&request.args);
+    if request.clean_env {
+        cmd.env_clear();
+    }
     cmd.envs(&request.env);
     if let Some(d) = &request.dir {
         cmd.current_dir(d);
@@ -1198,7 +1217,15 @@ fn handle_command(term: &Term, port: &Port) -> Result<(), String> {
     };
 
     match command {
-        "spawn" => handle_spawn(map, port),
+        "spawn" => handle_spawn(map, port, false),
+        "spawn_clean" => {
+            // First, so the BEAM can tell this binary from one too old to
+            // know the command.
+            if let Some(child_id) = command_child_id(term) {
+                send_event(&port.writer, &spawn_accepted_event(child_id));
+            }
+            handle_spawn(map, port, true)
+        }
         "kill" => handle_kill(map, port),
         "write_stdin" => handle_write_stdin(map, port),
         "close_stdin" => handle_close_stdin(map, port),
@@ -1232,7 +1259,8 @@ fn command_name(term: &Term) -> &str {
 /// child had died.
 fn failed_spawn_child_id(term: &Term, children: &ChildMap) -> Option<u32> {
     let Term::Map(map) = term else { return None };
-    if !matches!(map_get(map, "command"), Some(Term::Atom(a)) if a.name == "spawn") {
+    if !matches!(map_get(map, "command"), Some(Term::Atom(a)) if a.name == "spawn" || a.name == "spawn_clean")
+    {
         return None;
     }
     let child_id = command_child_id(term)?;
@@ -1772,7 +1800,7 @@ mod tests {
             (atom("child_id"), int_term(1)),
             (atom("executable"), binary_term(b"x")),
         ]);
-        let parsed = parse_spawn(&req).expect("parse");
+        let parsed = parse_spawn(&req, false).expect("parse");
         assert!(parsed.args.is_empty() && parsed.env.is_empty() && parsed.dir.is_none());
     }
 

@@ -177,6 +177,13 @@ assert_reason(crash, Reason) ->
 assert_reason(ignore, Reason) ->
     ?assertEqual(ignore, Reason).
 
+%% BT-6753: the anonymous start a remote `spawnOn:` makes.
+anonymous_unlinked_start_test() ->
+    {ok, Pid} = beamtalk_actor:safe_spawn(?FACADE, #{initial => 6}),
+    ?assertEqual({links, []}, process_info(Pid, links)),
+    ?assertEqual({ok, 6}, get_value(Pid)),
+    beamtalk_test_proc:kill_and_wait(Pid).
+
 non_map_config_is_type_error_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = type_error}},

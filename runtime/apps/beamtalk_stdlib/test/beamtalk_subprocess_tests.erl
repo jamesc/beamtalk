@@ -676,3 +676,54 @@ info_drops_session_author_test() ->
     after
         ok = beamtalk_actor:clear_propagated_author()
     end.
+
+%%% ============================================================================
+%%% BT-6730: the answer to a clean-environment spawn
+%%% ============================================================================
+
+%% A binary too old to know `spawn_clean` refuses it: that is an error, and the
+%% caller never carries on as if the child had started.
+confirm_spawn_refused_by_an_old_binary_test() ->
+    Port = make_ref(),
+    Refusal = {error, 0, spawn_clean, <<"unknown command: spawn_clean">>},
+    self() ! {Port, {data, term_to_binary(Refusal)}},
+    {error, #beamtalk_error{kind = runtime_error, message = Message}} =
+        beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}}),
+    ?assertNotEqual(
+        nomatch, binary:match(beamtalk_text:unwrap_or_raise(Message, t, t, t), <<"out of date">>)
+    ).
+
+confirm_spawn_accepted_test() ->
+    Port = make_ref(),
+    self() ! {Port, {data, term_to_binary({spawn_accepted, 0})}},
+    ?assertEqual(
+        ok, beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}})
+    ).
+
+confirm_spawn_unexpected_answer_test() ->
+    Port = make_ref(),
+    self() ! {Port, {data, term_to_binary({stdout, 0, <<>>})}},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = runtime_error}},
+        beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, 0, #{clean_env => #{}})
+    ).
+
+confirm_spawn_unanswered_test() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = runtime_error}},
+        beamtalk_subprocess_port:confirm_spawn(
+            'Subprocess', make_ref(), 0, #{clean_env => #{}}, 0
+        )
+    ).
+
+clean_env_with_env_is_refused_test() ->
+    Config = #{executable => <<"env">>, env => #{}, cleanEnv => #{}},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = type_error}}, beamtalk_subprocess:start(Config)
+    ).
+
+reactive_spawn_with_clean_env_is_refused_test() ->
+    ?assertMatch(
+        {error, #beamtalk_error{kind = type_error}},
+        beamtalk_reactive_subprocess:start(#{executable => <<"env">>, cleanEnv => #{}})
+    ).
