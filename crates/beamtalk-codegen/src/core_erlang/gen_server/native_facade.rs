@@ -305,12 +305,12 @@ impl CoreErlangGenerator {
                         vec![
                             ErrorBinding::plain("SpawnErr0"),
                             ErrorBinding::plain("SpawnErr1"),
-                            ErrorBinding::plain("SpawnHinted"),
                             ErrorBinding::plain("SpawnErr2"),
+                            ErrorBinding::plain("SpawnErr3"),
                         ],
                         line(),
                     ),
-                super::spawn::raise_start_failure_doc(),
+                super::spawn::raise_start_failure_doc("SpawnErr3"),
             ]
         };
 
@@ -412,7 +412,9 @@ impl CoreErlangGenerator {
                                                                 INDENT,
                                                                 docvec![
                                                                     line(),
-                                                                    spawn_error_with_reason(&class_name),
+                                                                    spawn_error_with_reason(
+                                                                        &class_name
+                                                                    ),
                                                                 ]
                                                             ),
                                                         ]
