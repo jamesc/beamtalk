@@ -23,10 +23,16 @@ beamtalk_error records.
 | `readBinary:`                | Read entire file as raw binary         |
 | `writeBinary:contents:`      | Write binary data to file              |
 | `appendBinary:contents:`     | Append binary data to file             |
+| `writeNew:contents:`         | Create a file, never replace one       |
+| `writeNew:contents:mode:`    | The same, with given permissions       |
+| `writeNewBinary:contents:`   | `writeNew:contents:` for bytes         |
+| `writeNewBinary:contents:mode:` | `writeNew:contents:mode:` for bytes |
 | `isSymlink:`                 | Is the path a symbolic link            |
 | `readLink:`                  | Target of a symbolic link              |
 | `entryType:`                 | Type of an entry, links not followed   |
-| `info:`                      | Type, size, executable-file flag       |
+| `info:`                      | Type, size, executable flag, mode      |
+| `setMode:mode:`              | Set the permission bits                |
+| `syncDirectory:`             | Force a directory's entries to disk    |
 | `lines:`                     | Lazy Stream of lines (constant memory) |
 | `open:do:`                   | Block-scoped read handle, auto-closed  |
 | `open:mode:`                 | Open a FileHandle the caller closes    |
@@ -62,6 +68,12 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
     readBinary/1,
     writeBinary/2,
     appendBinary/2,
+    writeNew/2,
+    writeNew/3,
+    writeNewBinary/2,
+    writeNewBinary/3,
+    setMode/2,
+    syncDirectory/1,
     lines/1,
     open/3,
     isDirectory/1,
@@ -95,6 +107,10 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 %% Expose the posix-failure classifier for EUnit (BT-3970): `eacces` cannot be
 %% provoked portably from a test that may run as root.
 -export([file_error/5, 'open:do:'/2, 'open:mode:'/2]).
+%% The Windows answers, on any platform.
+-export([create_with_mode/5, set_mode/4, sync_directory/2]).
+%% The answers of a file system without modes or hard links.
+-export([staging_error/4, set_mode_error/3]).
 -endif.
 
 %% Entry points for (Erlang beamtalk_file) dispatch
@@ -102,10 +118,19 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 
 -include_lib("kernel/include/logger.hrl").
 -include_lib("kernel/include/file.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
 -define(PATH_HINT, <<"Path must be a String">>).
 -define(S_IXUSR, 8#100).
+-define(S_ISVTX, 8#1000).
+-define(S_ISGID, 8#2000).
+%% What a mode grants a file's group: rwx, and setgid.
+-define(GROUP_BITS, 8#2070).
+%% Every bit `chmod` sets: rwx for owner, group and others, setuid, setgid, sticky.
+-define(PERMISSION_BITS, 8#7777).
+%% How a file system says that it has no such operation.
+-define(UNSUPPORTED_REASONS, [enotsup, eopnotsupp, enosys]).
 
 %%% ============================================================================
 %%% Public API (called directly by codegen)
@@ -279,6 +304,418 @@ write_with_mode(Selector, Path, Contents, Modes) ->
             file_error_result(
                 Selector, path_detail(Path), Reason, [], <<"Could not create directory">>
             )
+    end.
+
+%%% ============================================================================
+%%% Creating a file that must not exist
+%%% ============================================================================
+
+-doc """
+Create a file holding `Contents`, only if nothing is at the path.
+
+The existence test and the creation are one system call (`exclusive`), so of
+any number of concurrent callers exactly one creates the file. Anything already
+at the path, a dangling symbolic link included, is `already_exists`. Unlike
+`writeAll/2`, missing parent directories are not created.
+""".
+-spec writeNew(
+    beamtalk_string:t() | binary(), Contents :: beamtalk_string:t() | binary()
+) -> beamtalk_result:t().
+writeNew(Path, Contents) ->
+    Selector = 'writeNew:contents:',
+    create_new(Selector, new_path(Selector, Path), text_contents(Selector, Contents)).
+
+-doc """
+`writeNew/2` for a file that has permission bits `Mode` from the moment it is
+visible at the path. See `create_with_mode/5`.
+""".
+-spec writeNew(
+    beamtalk_string:t() | binary(),
+    Contents :: beamtalk_string:t() | binary(),
+    Mode :: integer()
+) -> beamtalk_result:t().
+writeNew(Path, Contents, Mode) ->
+    Selector = 'writeNew:contents:mode:',
+    create_with_mode(
+        os:type(),
+        Selector,
+        new_path(Selector, Path),
+        text_contents(Selector, Contents),
+        mode_argument(Selector, Mode)
+    ).
+
+-doc "`writeNew/2` for a Binary or String of bytes.".
+-spec writeNewBinary(
+    beamtalk_string:t() | binary(), Contents :: beamtalk_binary:binary_or_string()
+) -> beamtalk_result:t().
+writeNewBinary(Path, Contents) ->
+    Selector = 'writeNewBinary:contents:',
+    create_new(Selector, new_path(Selector, Path), binary_contents(Selector, Contents)).
+
+-doc "`writeNew/3` for a Binary or String of bytes.".
+-spec writeNewBinary(
+    beamtalk_string:t() | binary(),
+    Contents :: beamtalk_binary:binary_or_string(),
+    Mode :: integer()
+) -> beamtalk_result:t().
+writeNewBinary(Path, Contents, Mode) ->
+    Selector = 'writeNewBinary:contents:mode:',
+    create_with_mode(
+        os:type(),
+        Selector,
+        new_path(Selector, Path),
+        binary_contents(Selector, Contents),
+        mode_argument(Selector, Mode)
+    ).
+
+-spec new_path(atom(), term()) -> binary().
+new_path(Selector, Path) ->
+    beamtalk_text:unwrap_or_raise(Path, 'File', Selector, ?PATH_HINT).
+
+-spec text_contents(atom(), term()) -> binary().
+text_contents(Selector, Contents) ->
+    beamtalk_text:unwrap_or_raise(Contents, 'File', Selector, <<"Contents must be a String">>).
+
+-spec create_new(atom(), binary(), binary()) -> beamtalk_result:t().
+create_new(Selector, Path, Contents) ->
+    case write_exclusive(Path, Contents) of
+        ok ->
+            beamtalk_result:from_tagged_tuple({ok, nil});
+        {error, Reason} ->
+            new_file_error(Selector, Path, Reason)
+    end.
+
+-doc """
+Create `Path` in one step and write `Contents`. A file this call created but
+could not fill is deleted again, so that a retry is not told it exists.
+""".
+-spec write_exclusive(binary(), binary()) -> ok | {error, term()}.
+write_exclusive(Path, Contents) ->
+    case file:open(Path, [write, exclusive, raw, binary]) of
+        {ok, Fd} ->
+            Written = file:write(Fd, Contents),
+            Closed = file:close(Fd),
+            case {Written, Closed} of
+                {ok, ok} ->
+                    ok;
+                {ok, {error, _} = Error} ->
+                    _ = file:delete(Path),
+                    Error;
+                {{error, _} = Error, _} ->
+                    _ = file:delete(Path),
+                    Error
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+-doc """
+Create `Path` with permission bits `Mode` and `Contents`, all at once.
+
+`file:open/2` takes no mode: it creates with 0666 less the umask. Setting the
+mode on the file just created is not enough, because a process that opened it
+in between keeps reading through its descriptor, whatever the mode is later.
+So the file is built where nobody else can open it, in a fresh directory of
+mode 0700 beside `Path`, and then given its name with `link/2`. That is atomic
+and fails with `eexist` when anything is at the path, so it is exclusive too,
+and the file appears complete. (`rename/2` would replace an existing file.)
+
+A process that entered the directory before it became 0700 gains nothing:
+opening a file in it is checked against the mode at that moment.
+
+A file system without hard links or without modes answers `unsupported`; there
+is no fall-back to an order that leaks. The mode is set after the contents,
+since a write clears the setuid and setgid bits.
+""".
+-spec create_with_mode({atom(), atom()}, atom(), binary(), binary(), non_neg_integer()) ->
+    beamtalk_result:t().
+create_with_mode(Os, Selector, Path, Contents, Mode) ->
+    NamesDirectory = Path =/= <<>> andalso binary:last(Path) =:= $/,
+    case check_mode(Os, Selector, Path, Mode) of
+        ok when NamesDirectory ->
+            %% What `file:open/2` answers for it.
+            new_file_error(Selector, Path, eisdir);
+        ok ->
+            Random = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
+            Dir = filename:join(filename:dirname(Path), <<".bt-new.", Random/binary>>),
+            case file:make_dir(Dir) of
+                ok ->
+                    Staged = filename:join(Dir, <<"new">>),
+                    try
+                        link_with_mode(Selector, Path, Contents, Mode, Dir, Staged)
+                    after
+                        _ = file:delete(Staged),
+                        _ = file:del_dir(Dir)
+                    end;
+                {error, Reason} ->
+                    new_file_error(Selector, Path, Reason)
+            end;
+        {error, Error} ->
+            beamtalk_result:from_tagged_tuple({error, Error})
+    end.
+
+-spec link_with_mode(atom(), binary(), binary(), non_neg_integer(), binary(), binary()) ->
+    beamtalk_result:t().
+link_with_mode(Selector, Path, Contents, Mode, Dir, Staged) ->
+    maybe
+        ok ?= make_private(Dir, Mode),
+        ok ?= write_exclusive(Staged, Contents),
+        ok ?= apply_mode(Staged, Mode),
+        ok ?= link_new(Staged, Path),
+        beamtalk_result:from_tagged_tuple({ok, nil})
+    else
+        {error, Reason} -> staging_error(Selector, Path, Mode, Reason)
+    end.
+
+-doc """
+The error for a step of `link_with_mode/6`. Its files are the caller's own, so
+an `eperm` there is the file system's: it has no modes or no hard links.
+""".
+-spec staging_error(atom(), binary(), non_neg_integer(), term()) -> beamtalk_result:t().
+staging_error(Selector, Path, Mode, {mode_not_applied, Actual}) ->
+    mode_not_applied_error(Selector, Path, Mode, Actual);
+staging_error(Selector, Path, Mode, group_not_kept) ->
+    {error, Error} = mode_refused(
+        unsupported,
+        Selector,
+        Path,
+        Mode,
+        <<"You are not in the directory's group, so the file cannot be given to it">>
+    ),
+    beamtalk_result:from_tagged_tuple({error, Error});
+staging_error(Selector, Path, _Mode, {Step, Reason}) when Step =:= chmod; Step =:= link ->
+    case Reason =:= eperm orelse lists:member(Reason, ?UNSUPPORTED_REASONS) of
+        true ->
+            Hint = <<"A mode needs a file system with permissions and hard links">>,
+            file_error_result(
+                Selector, path_detail(Path), Reason, [{Reason, unsupported, Hint}], undefined
+            );
+        false ->
+            new_file_error(Selector, Path, Reason)
+    end;
+staging_error(Selector, Path, _Mode, Reason) ->
+    new_file_error(Selector, Path, Reason).
+
+-doc """
+Make the staging directory 0700, for a file that will get `Mode`.
+
+Keeps an inherited setgid bit: on Linux it is what gives the new file the group
+of the directory it ends up in. Linux clears the bit when the caller is not in
+that group, and the file would get the caller's group instead. That matters
+only if `Mode` gives the group anything; then it is refused.
+""".
+-spec make_private(binary(), non_neg_integer()) -> ok | {error, term()}.
+make_private(Dir, Mode) ->
+    case file:read_file_info(Dir) of
+        {ok, #file_info{mode = Inherited}} ->
+            case apply_mode(Dir, 8#700 bor (Inherited band ?S_ISGID)) of
+                {error, {mode_not_applied, 8#700}} when Mode band ?GROUP_BITS =:= 0 -> ok;
+                {error, {mode_not_applied, 8#700}} -> {error, group_not_kept};
+                Result -> Result
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+-spec link_new(binary(), binary()) -> ok | {error, {link, term()}}.
+link_new(Staged, Path) ->
+    case file:make_link(Staged, Path) of
+        ok -> ok;
+        {error, Reason} -> {error, {link, Reason}}
+    end.
+
+-doc "The error for a file that could not be created.".
+-spec new_file_error(atom(), binary(), term()) -> beamtalk_result:t().
+new_file_error(Selector, Path, Reason) ->
+    Exists = <<"Something is already at this path">>,
+    %% POSIX answers `eexist` for anything at the path. Windows refuses a
+    %% directory with another reason, so look at what is there. This only
+    %% names the failure; it decides nothing.
+    Taken =
+        case Reason =:= eacces orelse Reason =:= eisdir of
+            true ->
+                case file:read_link_info(Path) of
+                    {ok, _} -> [{Reason, already_exists, Exists}];
+                    {error, _} -> []
+                end;
+            false ->
+                []
+        end,
+    file_error_result(
+        Selector,
+        path_detail(Path),
+        Reason,
+        Taken ++
+            [
+                {eexist, already_exists, Exists},
+                {enoent, directory_not_found, <<"Parent directory does not exist">>},
+                {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
+                {eacces, permission_denied, <<"Check directory permissions">>}
+            ],
+        undefined
+    ).
+
+%%% ============================================================================
+%%% Permissions
+%%% ============================================================================
+
+-doc """
+Set the permission bits of the entry at a path, following a symbolic link.
+
+Never drops a bit silently: the mode is read back, and one the file system did
+not take is `unsupported`. See `check_mode/4` for what is refused up front.
+""".
+-spec setMode(beamtalk_string:t() | binary(), Mode :: integer()) -> beamtalk_result:t().
+setMode(Path0, Mode) ->
+    Selector = 'setMode:mode:',
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', Selector, ?PATH_HINT),
+    set_mode(os:type(), Selector, Path, mode_argument(Selector, Mode)).
+
+-spec set_mode({atom(), atom()}, atom(), binary(), integer()) -> beamtalk_result:t().
+set_mode(Os, Selector, Path, Mode) ->
+    maybe
+        ok ?= check_mode(Os, Selector, Path, Mode),
+        ok ?= apply_mode(Path, Mode),
+        beamtalk_result:from_tagged_tuple({ok, nil})
+    else
+        {error, {mode_not_applied, Actual}} ->
+            mode_not_applied_error(Selector, Path, Mode, Actual);
+        {error, #beamtalk_error{}} = Refused ->
+            beamtalk_result:from_tagged_tuple(Refused);
+        {error, {chmod, Reason}} ->
+            set_mode_error(Selector, Path, Reason);
+        {error, ReadBackReason} ->
+            set_mode_error(Selector, Path, ReadBackReason)
+    end.
+
+-spec set_mode_error(atom(), binary(), term()) -> beamtalk_result:t().
+set_mode_error(Selector, Path, Reason) ->
+    Unsupported = <<"This file system has no permissions to set">>,
+    file_error_result(
+        Selector,
+        path_detail(Path),
+        Reason,
+        [
+            {eperm, permission_denied,
+                <<"Only the owner may change the mode, and some file systems let nobody">>}
+            | [{R, unsupported, Unsupported} || R <- ?UNSUPPORTED_REASONS]
+        ] ++ entry_failures(),
+        undefined
+    ).
+
+-spec mode_argument(atom(), term()) -> integer().
+mode_argument(_Selector, Mode) when is_integer(Mode) ->
+    Mode;
+mode_argument(Selector, _Mode) ->
+    beamtalk_error:raise_type_error('File', Selector, <<"Mode must be an Integer, like 8r600">>).
+
+-doc """
+Refuse a mode that is out of range or that cannot be set.
+
+Windows has access control lists, not permission bits: `file:change_mode/2`
+would set the read-only attribute from the owner's write bit and drop the
+rest. The sticky bit is refused everywhere, because `file:change_mode/2` masks
+it out.
+""".
+-spec check_mode({atom(), atom()}, atom(), binary(), integer()) ->
+    ok | {error, beamtalk_error:error()}.
+check_mode(_Os, Selector, Path, Mode) when Mode < 0; Mode > ?PERMISSION_BITS ->
+    mode_refused(argument_error, Selector, Path, Mode, <<"Mode must be from 0 to 8r7777">>);
+check_mode({win32, _}, Selector, Path, Mode) ->
+    mode_refused(
+        unsupported, Selector, Path, Mode, <<"Windows has no permission mode; use its ACLs">>
+    );
+check_mode(_Os, Selector, Path, Mode) when Mode band ?S_ISVTX =/= 0 ->
+    mode_refused(unsupported, Selector, Path, Mode, <<"The sticky bit (8r1000) cannot be set">>);
+check_mode(_Os, _Selector, _Path, _Mode) ->
+    ok.
+
+-spec mode_refused(atom(), atom(), binary(), integer(), binary()) ->
+    {error, beamtalk_error:error()}.
+mode_refused(Kind, Selector, Path, Mode, Hint) ->
+    Error = beamtalk_error:new(Kind, 'File', Selector, Hint),
+    {error, beamtalk_error:with_details(Error, (path_detail(Path))#{mode => Mode})}.
+
+-doc """
+Set the mode and read it back. A system may drop bits and still answer `ok`: a
+FAT mount has no modes, and setgid is cleared for a group the caller is not in.
+""".
+-spec apply_mode(binary(), non_neg_integer()) ->
+    ok | {error, {mode_not_applied, non_neg_integer()} | {chmod, term()} | term()}.
+apply_mode(Path, Mode) ->
+    case file:change_mode(Path, Mode) of
+        ok ->
+            case file:read_file_info(Path) of
+                {ok, #file_info{mode = Actual}} when Actual band ?PERMISSION_BITS =:= Mode -> ok;
+                {ok, #file_info{mode = Actual}} ->
+                    {error, {mode_not_applied, Actual band ?PERMISSION_BITS}};
+                {error, _} = Error ->
+                    Error
+            end;
+        {error, Reason} ->
+            {error, {chmod, Reason}}
+    end.
+
+-spec mode_not_applied_error(atom(), binary(), non_neg_integer(), non_neg_integer()) ->
+    beamtalk_result:t().
+mode_not_applied_error(Selector, Path, Mode, Actual) ->
+    Error = beamtalk_error:new(
+        unsupported,
+        'File',
+        Selector,
+        <<"The system did not apply every bit of the mode; see the #actualMode detail">>
+    ),
+    beamtalk_result:from_tagged_tuple(
+        {error,
+            beamtalk_error:with_details(
+                Error, (path_detail(Path))#{mode => Mode, actualMode => Actual}
+            )}
+    ).
+
+%%% ============================================================================
+%%% Durability
+%%% ============================================================================
+
+-doc """
+Force the entries of a directory to disk, so that a file created in it, renamed
+into it or deleted from it stays so after a power cut.
+
+The contents of the files are not included: `FileHandle sync` does those. On
+macOS `file:sync/1` is `F_FULLFSYNC`, which also empties the drive's own cache.
+Windows has no such call for a directory and answers `unsupported`.
+""".
+-spec syncDirectory(beamtalk_string:t() | binary()) -> beamtalk_result:t().
+syncDirectory(Path0) ->
+    Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'syncDirectory:', ?PATH_HINT),
+    sync_directory(os:type(), Path).
+
+-spec sync_directory({atom(), atom()}, binary()) -> beamtalk_result:t().
+sync_directory({win32, _}, Path) ->
+    Error = beamtalk_error:new(
+        unsupported, 'File', 'syncDirectory:', <<"Windows cannot sync a directory">>
+    ),
+    beamtalk_result:from_tagged_tuple(
+        {error, beamtalk_error:with_details(Error, path_detail(Path))}
+    );
+sync_directory(_Os, Path) ->
+    case open_and_sync(Path) of
+        ok ->
+            beamtalk_result:from_tagged_tuple({ok, nil});
+        {error, Reason} ->
+            file_error_result(
+                'syncDirectory:', path_detail(Path), Reason, directory_failures(), undefined
+            )
+    end.
+
+-spec open_and_sync(binary()) -> ok | {error, term()}.
+open_and_sync(Path) ->
+    case file:open(Path, [read, raw, directory]) of
+        {ok, Fd} ->
+            Synced = file:sync(Fd),
+            _ = file:close(Fd),
+            Synced;
+        {error, _} = Error ->
+            Error
     end.
 
 %%% ============================================================================
@@ -856,12 +1293,14 @@ entry_type(symlink) -> symlink;
 entry_type(_) -> other.
 
 -doc """
-The type, size and owner-execute bit of the entry at a path, without
-following a symbolic link.
+The type, size, owner-execute bit and permission bits of the entry at a path,
+without following a symbolic link.
 
 Returns a Result ok map holding a `FileInfo`. A symbolic link answers for the
 link itself: `size` is that of the link, and it is never executable (the
-permission bits of a link mean nothing).
+permission bits of a link mean nothing). For the same reason `mode` is nil for
+a link. It is nil on Windows too, where Erlang makes one up from the read-only
+attribute.
 """.
 -spec info(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 info(Path0) ->
@@ -873,12 +1312,18 @@ info(Path0) ->
                     ?BT_CLASS_TAG_KEY => 'FileInfo',
                     type => entry_type(Type),
                     size => Size,
-                    isExecutable => Type =:= regular andalso Mode band ?S_IXUSR =/= 0
+                    isExecutable => Type =:= regular andalso Mode band ?S_IXUSR =/= 0,
+                    mode => permission_bits(os:type(), Type, Mode)
                 }}
             );
         {error, Reason} ->
             file_error_result('info:', path_detail(Path), Reason, entry_failures(), undefined)
     end.
+
+-spec permission_bits({atom(), atom()}, atom(), non_neg_integer()) -> non_neg_integer() | nil.
+permission_bits({win32, _}, _Type, _Mode) -> nil;
+permission_bits(_Os, symlink, _Mode) -> nil;
+permission_bits(_Os, _Type, Mode) -> Mode band ?PERMISSION_BITS.
 
 -doc """
 The target of a symbolic link, as stored in the link (not resolved).
@@ -922,6 +1367,15 @@ entry_failures() ->
     [
         {enoent, file_not_found, <<"Check that the path exists">>},
         {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
+        {eacces, permission_denied, <<"Check directory permissions">>}
+    ].
+
+-doc "Classification for operations on an existing directory.".
+-spec directory_failures() -> [{atom(), atom(), binary()}].
+directory_failures() ->
+    [
+        {enoent, directory_not_found, <<"Check that the directory exists">>},
+        {enotdir, not_a_directory, <<"Path is not a directory">>},
         {eacces, permission_denied, <<"Check directory permissions">>}
     ].
 
@@ -1014,11 +1468,7 @@ listDirectory(Path0) ->
                         'listDirectory:',
                         path_detail(Path),
                         Reason,
-                        [
-                            {enoent, directory_not_found, <<"Check that the directory exists">>},
-                            {enotdir, not_a_directory, <<"Path is not a directory">>},
-                            {eacces, permission_denied, <<"Check directory permissions">>}
-                        ],
+                        directory_failures(),
                         undefined
                     )
             end
@@ -1336,6 +1786,12 @@ is_drive_root(_) ->
 %%%   (Erlang beamtalk_file) readBinary: path      → readBinary/1
 %%%   (Erlang beamtalk_file) writeBinary: p contents: b → writeBinary/2
 %%%   (Erlang beamtalk_file) appendBinary: p contents: b → appendBinary/2
+%%%   (Erlang beamtalk_file) writeNew: p contents: t → writeNew/2
+%%%   (Erlang beamtalk_file) writeNew: p contents: t mode: m → writeNew/3
+%%%   (Erlang beamtalk_file) writeNewBinary: p contents: b → writeNewBinary/2
+%%%   (Erlang beamtalk_file) writeNewBinary: p contents: b mode: m → writeNewBinary/3
+%%%   (Erlang beamtalk_file) setMode: path mode: m → setMode/2
+%%%   (Erlang beamtalk_file) syncDirectory: path   → syncDirectory/1
 %%%   (Erlang beamtalk_file) lines: path           → lines/1
 %%%   (Erlang beamtalk_file) open: path do: block  → open/2
 %%%   (Erlang beamtalk_file) open: path mode: m    → open/2

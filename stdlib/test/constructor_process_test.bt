@@ -1,0 +1,58 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: a class-side constructor runs in the caller only when the
+// compiler can prove that it creates nothing tied to the process running it.
+//
+// Fixtures: fixtures/proven_constructor_probe.bt, fixtures/unproven_constructor_probe.bt,
+// fixtures/long_forward_constructor_probe.bt.
+
+TestCase subclass: ConstructorProcessTest
+
+  // Suspends class processes that other tests may need, `AtomicCounter`'s for one.
+  class serial -> Boolean => true
+
+  // Evaluates `block` while the class process of `className` answers nothing.
+  withoutClassProcess: className :: Symbol do: block :: Block =>
+    pid := (Erlang beamtalk_class_registry) whereis_class: className
+    (Erlang sys) suspend: pid
+    [block value] ensure: [(Erlang sys) resume: pid]
+
+  testProvenConstructorsDoNotNeedTheClassProcess =>
+    self
+      withoutClassProcess: #ProvenConstructorProbe
+      do: [
+        cls := ProvenConstructorProbe
+        self assert: (ProvenConstructorProbe new: #(1, 2)) equals: #(2, 1)
+        self assert: (cls new: #(1, 2)) equals: #(2, 1)
+        self assert: ProvenConstructorProbe startLink class equals: Reference
+        self assert: cls startLink class equals: Reference
+        self assert: (ProvenConstructorProbe startLink: #(1, 2)) equals: #(2, 1)
+        self assert: (cls perform: #startLink: withArguments: #(#(1, 2))) equals: #(2, 1)
+      ]
+
+  testForwardToALongSelectorDoesNotNeedTheClassProcess =>
+    self
+      withoutClassProcess: #LongForwardConstructorProbe
+      do: [
+        cls := LongForwardConstructorProbe
+        self assert: (LongForwardConstructorProbe new: #(1, 2)) equals: #(2, 1)
+        self assert: (cls new: #(1, 2)) equals: #(2, 1)
+      ]
+
+  testCounterCreationDoesNotNeedTheClassProcess =>
+    self
+      withoutClassProcess: #AtomicCounter
+      do: [
+        counter := AtomicCounter new: #constructorProcessTest
+        self assert: counter increment equals: 1
+        counter delete
+      ]
+
+  testUnprovenConstructorsRunInTheClassProcess =>
+    classPid := (Erlang beamtalk_class_registry) whereis_class: #UnprovenConstructorProbe
+    cls := UnprovenConstructorProbe
+    self assert: (UnprovenConstructorProbe new: #()) equals: classPid
+    self assert: (cls new: #()) equals: classPid
+    self assert: (UnprovenConstructorProbe startLink: #()) equals: classPid
+    self assert: (cls startLink: #()) equals: classPid

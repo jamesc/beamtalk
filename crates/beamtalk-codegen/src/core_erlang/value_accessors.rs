@@ -585,13 +585,13 @@ impl CoreErlangGenerator {
                 })
                 .collect();
             // The map *key* must be the same atom the runtime dispatch and
-            // `__beamtalk_meta/0` entry use (`safe_class_method_selector` — hashed
-            // once "class_" + selector would exceed Erlang's 255-char atom limit),
+            // `__beamtalk_meta/0` entry use (`safe_atom_name` — hashed once the
+            // selector exceeds Erlang's 255-byte atom limit),
             // so a many-field Value class's keyword constructor doesn't blow the
             // atom limit here even though it already gets hashed for dispatch.
             // The signature/doc *text* keeps the full readable selector — it is a
             // binary literal, not an atom, so it carries no length limit.
-            let safe_kw_sel = super::selector_mangler::safe_class_method_selector(&kw_sel);
+            let safe_kw_sel = super::selector_mangler::safe_atom_name(&kw_sel);
             entries.class.push((
                 safe_kw_sel,
                 format!("{} -> {class_name}", sig_parts.join(" ")),

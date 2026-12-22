@@ -975,16 +975,16 @@ explicit_class_new1_test_() ->
             ]
         ] ++
             [
-                %% `AtomicCounter new:` is `self delegate`, which says nothing
-                %% about what the backing module creates: it keeps the class
-                %% process (`explicit_class_constructor_builds_in_caller`).
-                {"AtomicCounter new: keeps its class process", fun() ->
+                %% `AtomicCounter new:` is `self delegate` to a function on the
+                %% compiler's safe table: a counter belongs to the runtime, not
+                %% to the process that creates it (ADR 0167 section 4).
+                {"AtomicCounter new: runs in the caller", fun() ->
                     {module, _} = code:ensure_loaded('bt@stdlib@atomic_counter'),
                     {ok, Bound} =
                         beamtalk_class_metadata:lookup_process_bound_selectors('AtomicCounter'),
-                    ?assert(lists:member('new:', Bound)),
+                    ?assertNot(lists:member('new:', Bound)),
                     Pid = beamtalk_class_registry:whereis_class('AtomicCounter'),
-                    ?assertEqual(decline, beamtalk_class_dispatch:in_caller_owner(Pid, 'new:'))
+                    ?assertNotEqual(decline, beamtalk_class_dispatch:in_caller_owner(Pid, 'new:'))
                 end},
                 %% The in-caller path raises what the forwarded method raises,
                 %% exactly as the class process's `{new, [Arg]}` handler did.
