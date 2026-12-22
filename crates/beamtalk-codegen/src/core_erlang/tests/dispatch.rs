@@ -5370,3 +5370,20 @@ fn a_nested_builders_added_class_method_super_is_not_the_computed_name_builders(
                addClassMethod: #b body: [:s | super b]; register] }; register";
     try_codegen(src).expect("the inner `super` is the nested class method's");
 }
+
+#[test]
+fn a_super_in_a_nested_builders_computed_key_class_method_is_the_computed_name_builders() {
+    for setter in [
+        "classMethods: #{ aKey => [:s | super b] }",
+        "addClassMethod: #'at:put' body: [:s | super b]",
+    ] {
+        let src = format!(
+            "Object classBuilder name: aName; superclass: Object; methods: #{{ #a => [:inst | \
+             Object classBuilder name: #Inner; superclass: Object; {setter}; register] }}; register"
+        );
+        match try_codegen(&src) {
+            Err(CodeGenError::UnsupportedFeature { .. }) => {}
+            other => panic!("{setter}: expected UnsupportedFeature, got: {other:?}"),
+        }
+    }
+}

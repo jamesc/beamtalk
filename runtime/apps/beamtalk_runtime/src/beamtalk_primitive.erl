@@ -1509,7 +1509,9 @@ module_less_inherited_send(Self, Class, Start, Selector, Args) ->
         true ->
             module_less_chain_send(Self, Class, Start, Selector, Args);
         false when Selector =:= 'displayString', Args =:= [] ->
-            case beamtalk_dispatch:overrides_object(Class, 'printString') of
+            %% `self printString`: the receiver's class, which a `super` send
+            %% may hold a subclass of `Class`.
+            case beamtalk_dispatch:overrides_object(class_of(Self), 'printString') of
                 true -> send_map(Self, 'printString', []);
                 false -> module_less_object_send(Self, Class, Start, Selector, Args)
             end;
