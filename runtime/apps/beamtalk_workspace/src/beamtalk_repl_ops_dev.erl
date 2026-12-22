@@ -814,7 +814,7 @@ compile_class_source(ClassBin, ClassAtom, ClassPid) ->
             undefined ->
                 file:read_file(SourcePath);
             SrcStr when is_list(SrcStr) ->
-                {ok, list_to_binary(SrcStr)}
+                {ok, beamtalk_repl_loader_support:encode_source(SrcStr)}
         end,
     case SourceResult of
         {error, no_source} ->

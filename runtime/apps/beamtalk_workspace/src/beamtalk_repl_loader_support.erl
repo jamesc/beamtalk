@@ -36,6 +36,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     track_protocol_source/3,
     track_module_protocols/2,
     with_ambient_protocol_sources/1,
+    ambient_protocol_sources/0,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -46,6 +47,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     install_protocol/3,
     load_failure/3,
     store_class_source/2,
+    decode_source/1,
+    source_text/1,
+    encode_source/1,
     class_keys/1,
     module_class_keys/1,
     edit_module_classes/2,
@@ -456,6 +460,35 @@ store_class_source(Name, Source) ->
         fun beamtalk_error:raise/1
     ).
 
+-doc """
+The text of a source file or a Beamtalk String as the loaders and
+`beamtalk_workspace_meta` hold it: a list of code points. `{error, _}` for bytes that
+are not UTF-8.
+
+Every tracked source has this one form, whether it came from a file or from an edit.
+Taking a file's bytes for characters garbled every character above U+007F in a class
+as soon as one of its methods was edited (BT-6888).
+""".
+-spec decode_source(binary()) -> {ok, string()} | {error, binary()}.
+decode_source(Binary) ->
+    case unicode:characters_to_list(Binary) of
+        Source when is_list(Source) -> {ok, Source};
+        _ -> {error, <<"it is not valid UTF-8">>}
+    end.
+
+-doc "`decode_source/1`, with bytes that are not UTF-8 taken as Latin-1.".
+-spec source_text(binary()) -> string().
+source_text(Binary) ->
+    case decode_source(Binary) of
+        {ok, Source} -> Source;
+        {error, _} -> binary_to_list(Binary)
+    end.
+
+-doc "The UTF-8 bytes of a source held as `decode_source/1` answers it.".
+-spec encode_source(string()) -> binary().
+encode_source(Source) ->
+    <<_/binary>> = unicode:characters_to_binary(Source).
+
 -doc "The class keys for a loader's `[#{name := _}]` class list.".
 -spec class_keys([map()]) -> [binary()].
 class_keys(Classes) ->
@@ -753,6 +786,14 @@ class_name_atoms(Classes) ->
 safe_atom_result({ok, Atom}) -> {true, Atom};
 safe_atom_result({error, badarg}) -> false.
 
+-doc "`beamtalk_workspace_meta:all_protocol_sources/0` as a compile's `protocol_sources`.".
+-spec ambient_protocol_sources() -> #{binary() => binary()}.
+ambient_protocol_sources() ->
+    maps:map(
+        fun(_Name, Source) -> encode_source(Source) end,
+        beamtalk_workspace_meta:all_protocol_sources()
+    ).
+
 -doc """
 Merge the ambient `protocol_sources` context (ADR 0127 §10a / BT-3593) into
 `Indexes` — every protocol source `beamtalk_workspace_meta` has tracked so
@@ -773,7 +814,7 @@ cannot substitute for this.
 with_ambient_protocol_sources(Indexes) ->
     maps:merge(
         #{
-            protocol_sources => beamtalk_workspace_meta:all_protocol_sources(),
+            protocol_sources => ambient_protocol_sources(),
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
             protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
@@ -809,7 +850,7 @@ track_module_protocols(Module, SourcePath) ->
     ],
     case Protocols =/= [] andalso file:read_file(SourcePath) of
         {ok, Source} ->
-            track_protocol_source(#{protocols => Protocols}, binary_to_list(Source), SourcePath);
+            track_protocol_source(#{protocols => Protocols}, source_text(Source), SourcePath);
         false ->
             ok;
         {error, Reason} ->

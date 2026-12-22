@@ -211,7 +211,7 @@ store_bootstrap_class_source(_ModuleName, undefined) ->
 store_bootstrap_class_source(ModuleName, SourcePath) ->
     case file:read_file(SourcePath) of
         {ok, Binary} ->
-            Source = binary_to_list(Binary),
+            Source = beamtalk_repl_loader_support:source_text(Binary),
             ClassNames = beamtalk_module_activation:extract_class_names(ModuleName),
             lists:foreach(
                 fun(ClassName) ->

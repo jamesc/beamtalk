@@ -251,8 +251,12 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
 do_sync_project_clean(
     AbsPath, IncludeTests, Force, SessionPid, PackageName, LoadWait, LoadedDependencies
 ) ->
-    #{reloaded := ReloadedDeps, errors := DepErrors, warnings := DepWarnings} =
-        LoadedDependencies,
+    #{
+        reloaded := ReloadedDeps,
+        recompile := RecompileAll,
+        errors := DepErrors,
+        warnings := DepWarnings
+    } = LoadedDependencies,
     %% Load the workspace project's own .app metadata so that
     %% beamtalk_package:all/0 and Workspace dependencies can discover it.
     ProjectEbin = filename:join([AbsPath, "_build", "dev", "ebin"]),
@@ -347,9 +351,9 @@ do_sync_project_clean(
     %% A changed dependency can change what the compiler makes of a file that did
     %% not (the methods of a protocol it uses, a superclass's fields).
     Recompiled =
-        case ReloadedDeps of
-            [] -> [];
-            [_ | _] -> UnchangedBt
+        case RecompileAll of
+            false -> [];
+            true -> UnchangedBt
         end,
     LiveSources = unsaved_sources(Recompiled),
     DeletedBtCount = handle_deleted_files(DeletedBt),
@@ -389,7 +393,7 @@ do_sync_project_clean(
     %% a full native rebuild unconditionally so the runner always loads native
     %% modules fresh, exactly as the `beamtalk test` CLI does from a clean build.
     NativeToCompile =
-        case IncludeTests orelse HeaderChanged orelse ReloadedDeps =/= [] of
+        case IncludeTests orelse HeaderChanged orelse RecompileAll of
             true -> AllErlFiles;
             false -> ChangedErl
         end,
@@ -438,11 +442,14 @@ do_sync_project_clean(
     ToRetry = [P || P <- Recompiled, sets:is_element(P, BtErrorPaths)],
     ToLoadWithTests = [
         P
-     || ReloadedDeps =/= [],
+     || RecompileAll,
         P <- maps:keys(ProjectMtimes),
         not is_map_key(P, BaselineMtimes)
     ],
     ok = load_again_next_time(ToRetry ++ ToLoadWithTests),
+    %% Native files have no unsaved edits: saving one writes it.
+    ok = never_loaded(sets:to_list(ErlErrorPaths)),
+    ok = beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
     Errors = lists:reverse(NativeErrors, BtErrors),
     %% BT-3662: `beamtalk build` is the only writer of the `.app` class list, so
     %% classes loaded here (or defined in the REPL) would stay invisible to
@@ -726,29 +733,35 @@ load_live_source(Source, Path, Batch) ->
         {{error, _} = Error, _Warnings} -> Error
     end.
 
-%% The live source of each file whose classes were edited in the workspace and not
-%% flushed. Compiling the file from disk would lose the edits.
+%% The live source of each file with a class or protocol that was edited in the
+%% workspace and not flushed. Compiling the file from disk would lose the edits.
 -spec unsaved_sources([string()]) -> #{string() => string()}.
+unsaved_sources([]) ->
+    #{};
 unsaved_sources(Paths) ->
-    maps:from_list(
-        lists:filtermap(
-            fun(Path) ->
-                Live = [
-                    Source
-                 || {Class, _} <- beamtalk_workspace_project_files:extract_bt_class_infos(Path),
-                    Source <- [beamtalk_workspace_meta:get_class_source(Class)],
-                    is_list(Source)
-                ],
-                case {Live, file:read_file(Path)} of
-                    {[Source | _], {ok, OnDisk}} ->
-                        Source =/= binary_to_list(OnDisk) andalso {true, {Path, Source}};
-                    _ ->
-                        false
-                end
-            end,
-            Paths
-        )
-    ).
+    ProtocolPaths = beamtalk_workspace_meta:all_protocol_source_paths(),
+    ProtocolsOf = maps:groups_from_list(
+        fun({_, Path}) -> filename:absname(Path) end,
+        fun({Name, _}) -> Name end,
+        maps:to_list(ProtocolPaths)
+    ),
+    maps:from_list([
+        {Path, Source}
+     || Path <- Paths,
+        {ok, Binary} <- [file:read_file(Path)],
+        OnDisk <- [beamtalk_repl_loader_support:source_text(Binary)],
+        Source <- lists:sublist([S || S <- tracked_sources(Path, ProtocolsOf), S =/= OnDisk], 1)
+    ]).
+
+%% The sources the workspace holds for the classes and protocols of the file at `Path`.
+-spec tracked_sources(string(), #{string() => [binary()]}) -> [string()].
+tracked_sources(Path, ProtocolsOf) ->
+    Classes = [C || {C, _} <- beamtalk_workspace_project_files:extract_bt_class_infos(Path)],
+    Protocols = maps:get(filename:absname(Path), ProtocolsOf, []),
+    Tracked =
+        [beamtalk_workspace_meta:get_class_source(C) || C <- Classes] ++
+            [beamtalk_workspace_meta:get_protocol_source(P) || P <- Protocols],
+    [Source || Source <- Tracked, is_list(Source)].
 
 %% A fresh `project_batch' compile option for one `load_project' (BT-4378):
 %% the compiler port verifies a project's scope on the first compile tagged
@@ -971,9 +984,12 @@ snapshot_file_mtimes(Files) ->
 -spec load_again_next_time([string()]) -> ok.
 load_again_next_time(Paths) ->
     Unsaved = unsaved_sources(Paths),
+    never_loaded([P || P <- Paths, not is_map_key(P, Unsaved)]).
+
+-spec never_loaded([string()]) -> ok.
+never_loaded(Paths) ->
     lists:foreach(
-        fun(Path) -> beamtalk_workspace_meta:set_file_mtime(Path, ?NEVER_LOADED) end,
-        [P || P <- Paths, not is_map_key(P, Unsaved)]
+        fun(Path) -> beamtalk_workspace_meta:set_file_mtime(Path, ?NEVER_LOADED) end, Paths
     ).
 
 -doc "Record file mtimes from a pre-load snapshot.".

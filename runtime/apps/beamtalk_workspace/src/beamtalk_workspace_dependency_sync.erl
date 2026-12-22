@@ -45,7 +45,8 @@ refused, not loaded.
     ensure_table/0,
     record_activated/2,
     build_if_changed/1,
-    load_changed/3
+    load_changed/3,
+    project_compiled/1
 ]).
 
 -define(TABLE, beamtalk_workspace_dependency_code).
@@ -73,7 +74,12 @@ refused, not loaded.
 }).
 
 -type loaded() :: #{
-    reloaded := [binary()], errors := [{atom(), term()}], warnings := [binary()]
+    reloaded := [binary()],
+    %% Whether the project's files are still to be compiled against dependency code
+    %% that this sync, or an earlier one that was stopped, has loaded.
+    recompile := boolean(),
+    errors := [{atom(), term()}],
+    warnings := [binary()]
 }.
 -type dependency() :: #{name := binary(), native_modules := [binary()]}.
 
@@ -243,7 +249,7 @@ load_changed(ProjectPath, Dependencies, LoadWait) ->
         false ->
             %% Nothing of this project is loaded yet, so there is nothing to replace.
             Errors = beamtalk_workspace_bootstrap:activate_dependency_modules(ProjectPath),
-            {ok, #{reloaded => [], errors => Errors, warnings => []}};
+            {ok, #{reloaded => [], recompile => false, errors => Errors, warnings => []}};
         true ->
             case changed_packages(BuildDir) of
                 [] ->
@@ -265,13 +271,18 @@ load_changed_code(BuildDir, Dependencies, LoadWait) ->
     New =/= [] andalso load_previous_natives(BuildDir),
     case install_all(New, LoadWait, []) of
         ok ->
-            lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, New),
             Gone = [
                 Row
              || #code{file = File} = Row <- rows(BuildDir), not filelib:is_regular(File)
             ],
+            Pending = project_pending(BuildDir),
+            %% Before the table says that this code is loaded: this process can be
+            %% stopped at any point, and the project's files must be compiled then too.
+            true = ets:insert(?TABLE, {project_pending, {project_pending, BuildDir}}),
+            lists:foreach(fun({Code, _Previous}) -> loaded(Code) end, New),
             {Removed, Warnings} = remove_all(Gone),
             Changed = lists:usort([D || {#code{dependency = D}, _} <- New] ++ owners(Removed)),
+            Changed =:= [] andalso not Pending andalso project_loaded(BuildDir),
             ok = refresh_metadata(BuildDir, Changed),
             Errors = [
                 {Module, Reason}
@@ -281,12 +292,30 @@ load_changed_code(BuildDir, Dependencies, LoadWait) ->
                 %% In build order; one that is no longer a dependency comes last.
                 reloaded => [N || #{name := N} <- Dependencies, lists:member(N, Changed)] ++
                     (Changed -- [N || #{name := N} <- Dependencies]),
+                recompile => project_pending(BuildDir),
                 errors => Errors,
                 warnings => Warnings
             }};
         {error, _} = Error ->
             Error
     end.
+
+-spec project_pending(file:filename()) -> boolean().
+project_pending(BuildDir) ->
+    ets:member(?TABLE, {project_pending, BuildDir}).
+
+-doc """
+Say that all files of the project at `ProjectPath` were compiled again, after a
+`load_changed/3` that answered `recompile => true`.
+""".
+-spec project_compiled(file:filename()) -> ok.
+project_compiled(ProjectPath) ->
+    project_loaded(build_dir(ProjectPath)).
+
+-spec project_loaded(file:filename()) -> ok.
+project_loaded(BuildDir) ->
+    true = ets:delete(?TABLE, {project_pending, BuildDir}),
+    ok.
 
 %% Once nothing can be undone any more: `Code` is what the node runs.
 -spec loaded(#code{}) -> ok.

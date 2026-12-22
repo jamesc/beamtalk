@@ -2410,7 +2410,7 @@ fn counter_actor(class: &str, version: u32) -> String {
 /// BT-6888: a sync builds and loads a changed path dependency before the project,
 /// with the one it depends on: classes, protocols and `native/` modules. An actor of
 /// the dependency keeps its state over two changes, unsaved edits of a project class
-/// stay, and a class the dependency no longer has goes.
+/// and protocol stay, and a class the dependency no longer has goes.
 #[test]
 #[ignore = "slow test - run with `just test-repl-protocol`"]
 #[serial(e2e)]
@@ -2466,7 +2466,19 @@ fn e2e_sync_reloads_changed_dependency() {
             ),
             (
                 "src/app_edited.bt",
-                "Value subclass: AppEdited\n  answer -> Integer => 1\n".to_string(),
+                "Value subclass: AppEdited\n  answer -> String => \"1\"\n  word -> String => \"café\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/app_greets.bt",
+                "Protocol define: AppGreets\n  appName -> String\n\n  \
+                 appGreeting -> String => \"disk\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/app_greeter.bt",
+                "Value subclass: AppGreeter\n  uses: AppGreets\n\n  appName -> String => \"app\"\n"
+                    .to_string(),
             ),
         ],
     );
@@ -2481,27 +2493,39 @@ fn e2e_sync_reloads_changed_dependency() {
             "AppMain new nativeVersion",
             "AppMain new baseGreeting",
             "AppEdited new answer",
+            "AppEdited new word",
+            "AppGreeter new appGreeting",
         ]
         .map(|send| client.eval(send).expect(send))
     };
     client.eval("c := LibCounter spawn").expect("spawn");
-    assert_eq!(state(&mut client), ["1", "1", "1", "\"one\"", "1"]);
+    let (arrow, word, live) = ("\"→\"", "\"café\"", "\"live →\"");
+    assert_eq!(
+        state(&mut client),
+        ["1", "1", "1", "\"one\"", "\"1\"", word, "\"disk\""]
+    );
     assert_eq!(client.eval("BaseGone here").unwrap(), "1");
     let summary = sync(&mut client, &app).expect("sync without a change");
-    assert_eq!(summary, "Reloaded 0 of 2 files (2 unchanged)");
+    assert_eq!(summary, "Reloaded 0 of 4 files (4 unchanged)");
 
     client
-        .eval("AppEdited >> answer => 42")
+        .eval("AppEdited >> answer => \"→\"")
         .expect("edit a project class in the workspace");
+    client
+        .eval("AppGreets >> appGreeting => \"live →\"")
+        .expect("edit a project protocol in the workspace");
     write_base(2, "two");
     fs::remove_file(&gone).expect("remove class");
     write_lib(counter_actor("LibCounter", 2));
     let summary = sync(&mut client, &app).expect("sync the first change");
     assert_eq!(
         summary,
-        "Reloaded 2 of 2 files; dependencies reloaded: e2e_base, e2e_lib"
+        "Reloaded 4 of 4 files; dependencies reloaded: e2e_base, e2e_lib"
     );
-    assert_eq!(state(&mut client), ["2", "2", "2", "\"two\"", "42"]);
+    assert_eq!(
+        state(&mut client),
+        ["2", "2", "2", "\"two\"", arrow, word, live]
+    );
     client
         .eval("BaseGone here")
         .expect_err("the class is gone with its file");
@@ -2512,11 +2536,17 @@ fn e2e_sync_reloads_changed_dependency() {
     write_lib("Actor subclass: LibCounter\n  version -> Integer => ((\n".to_string());
     let error = sync(&mut client, &app).expect_err("sync a broken dependency");
     assert!(error.contains("dependency 'e2e_lib'"), "{error}");
-    assert_eq!(state(&mut client), ["3", "2", "2", "\"two\"", "42"]);
+    assert_eq!(
+        state(&mut client),
+        ["3", "2", "2", "\"two\"", arrow, word, live]
+    );
 
     write_lib(counter_actor("LibCounter", 3));
     sync(&mut client, &app).expect("sync the mended dependency");
-    assert_eq!(state(&mut client), ["4", "3", "3", "\"three\"", "42"]);
+    assert_eq!(
+        state(&mut client),
+        ["4", "3", "3", "\"three\"", arrow, word, live]
+    );
 }
 
 /// BT-6888: a sync fetches a git dependency whose pin changed. When that fails, the

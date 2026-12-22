@@ -837,7 +837,7 @@ Reloaded 3 of 3 files; dependencies reloaded: json, http
 
 - Actors keep their state, as when a class of the project is reloaded: `migrateFromV…:` runs, and processes get time to leave the old code.
 - Classes and `native/` modules that a dependency no longer has are removed. A class that cannot be (it is supervised, say) stays, with a warning.
-- The project's own files are compiled again, since they can contain code of the dependency (the methods of a protocol they use). Edits you have not flushed stay.
+- The project's own files are compiled again, since they can contain code of the dependency (the methods of a protocol they use). Edits of a class or protocol that you have not flushed stay.
 - It is all or nothing. If a dependency cannot be fetched, built or loaded, nothing is loaded, of the project neither; the old code goes on and the error names the dependency. Every sync reports it until it is fixed.
 - A project that did not change is synced without a build and without the network.
 - The workspace does not have every variable of your terminal, for example `SSH_AUTH_SOCK`. If a fetch needs one, run `beamtalk deps build` in the terminal, then sync.

@@ -41,7 +41,9 @@ dependency_sync_test_() ->
             with(fun a_build_overtaken_by_changes_is_not_loaded/1),
             with(fun a_missing_command_is_reported/1),
             with(fun a_changed_package_in_use_is_refused/1),
-            with(fun two_syncs_do_not_interleave/1)
+            with(fun two_syncs_do_not_interleave/1),
+            with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
+            with(fun a_native_file_that_failed_is_compiled_again/1)
         ]}}.
 
 with(Test) ->
@@ -89,6 +91,7 @@ table_owner() ->
 
 cleanup({Dir, Owner}) ->
     meck:unload(),
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
     ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     [beamtalk_workspace_module_removal:remove_class(M, ModToClass) || M <- [?CHILD, ?BASE]],
     [beamtalk_test_module:unload(M) || M <- [?CHILD, ?BASE, ?NATIVE, ?PACKAGE]],
@@ -370,3 +373,75 @@ in_sync() ->
     receive
         {in_sync, Pid} -> Pid
     end.
+
+%%====================================================================
+%% The project after its dependencies
+%%====================================================================
+
+%% The dependency's code is loaded and the project's is not when a sync dies there
+%% (an interrupt, a closed connection), so the next sync still has it to do.
+a_stopped_sync_leaves_the_project_to_be_compiled(Dir) ->
+    ok = with_workspace(Dir),
+    File = filename:join([Dir, "src", "bt6888_app.bt"]),
+    ok = file:write_file(File, "Object subclass: Bt6888App\n"),
+    Test = self(),
+    meck:new(beamtalk_repl_loader_reload, [passthrough]),
+    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, _, _) ->
+        Test ! {compiled, Path},
+        {ok, []}
+    end),
+    {ok, _} = sync(Dir),
+    ?assertEqual([File], compiled()),
+    {ok, _} = sync(Dir),
+    ?assertEqual([], compiled()),
+
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(_, _, _) ->
+        exit(self(), kill)
+    end),
+    {Pid, Ref} = spawn_monitor(fun() -> sync(Dir) end),
+    receive
+        {'DOWN', Ref, process, Pid, Reason} -> ?assertEqual(killed, Reason)
+    end,
+    ?assertEqual({2, 1, 1}, versions()),
+
+    meck:expect(beamtalk_repl_loader_reload, reload_class_file, fun(Path, _, _) ->
+        Test ! {compiled, Path},
+        {ok, []}
+    end),
+    {ok, _} = sync(Dir),
+    ?assertEqual([File], compiled()),
+    {ok, _} = sync(Dir),
+    ?assertEqual([], compiled()).
+
+compiled() ->
+    receive
+        {compiled, Path} -> [Path | compiled()]
+    after 0 -> []
+    end.
+
+a_native_file_that_failed_is_compiled_again(Dir) ->
+    ok = with_workspace(Dir),
+    %% The first sync writes the class header, for which it compiles every native file.
+    {ok, _} = sync(Dir),
+    File = filename:join([Dir, "native", "bt6888_app_native.erl"]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, "-module(bt6888_app_native).\nbroken(\n"),
+    %% As after a sync that compiled the file.
+    ok = beamtalk_workspace_meta:set_file_mtime(
+        File, beamtalk_workspace_project_files:get_file_mtime(File)
+    ),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)).
+
+with_workspace(Dir) ->
+    ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),
+    {ok, _} = beamtalk_workspace_meta:start_link(#{
+        workspace_id => <<"bt6888">>,
+        project_path => beamtalk_native_text:from_native(Dir),
+        created_at => erlang:system_time(second),
+        mode => run
+    }),
+    ok.
