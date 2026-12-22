@@ -1105,7 +1105,37 @@ impl TypeChecker {
             span,
             hierarchy,
         );
-        self.check_class_side_send(class_name, selector_name, span, hierarchy, arg_types)
+        // `super` runs with the live receiver: the method is looked up on the
+        // superclass (`class_name`), but `Self` is still the sending class.
+        let self_class =
+            Self::super_sender(ctx.receiver, env).map_or_else(|| class_name.clone(), |me| me.0);
+        self.check_class_side_send(
+            class_name,
+            &self_class,
+            selector_name,
+            span,
+            hierarchy,
+            arg_types,
+        )
+    }
+
+    /// For a `super` send, the class and type arguments of the `self` that
+    /// sends it — what `Self` denotes in the answer of the inherited method.
+    fn super_sender(
+        receiver: &Expression,
+        env: &TypeEnv,
+    ) -> Option<(EcoString, Vec<InferredType>)> {
+        if !receiver.is_super() {
+            return None;
+        }
+        match env.get_local("self") {
+            Some(InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            }) => Some((class_name, type_args)),
+            _ => None,
+        }
     }
 
     /// ADR 0083: a send to a receiver whose inferred type is the metatype
@@ -1340,6 +1370,7 @@ impl TypeChecker {
                     resolve_class: arg_ty,
                     via_object: false,
                 },
+                None,
                 hook,
                 ret_ty,
                 &[InferredType::known(class_name.clone())],
@@ -1353,6 +1384,7 @@ impl TypeChecker {
                 resolve_class: &resolve_class,
                 via_object,
             },
+            Self::super_sender(receiver, env).as_ref(),
             arg_types,
         )
     }
@@ -1481,6 +1513,7 @@ impl TypeChecker {
         &self,
         ctx: &SendCtx<'_>,
         recv: &KnownRecv<'_>,
+        super_sender: Option<&(EcoString, Vec<InferredType>)>,
         arg_types: &[InferredType],
     ) -> ControlFlow<InferredType, bool> {
         let SendCtx {
@@ -1499,9 +1532,14 @@ impl TypeChecker {
         let mut known_method_unannotated_return = false;
         if let Some(method) = hierarchy.find_method(resolve_class, selector_name) {
             if let Some(ref ret_ty) = method.return_type {
-                return ControlFlow::Break(
-                    self.declared_return_type(ctx, recv, method, ret_ty, arg_types),
-                );
+                return ControlFlow::Break(self.declared_return_type(
+                    ctx,
+                    recv,
+                    super_sender,
+                    method,
+                    ret_ty,
+                    arg_types,
+                ));
             }
 
             // `ret_ty` is None — the method exists but declares
@@ -1567,10 +1605,15 @@ impl TypeChecker {
     /// The result type of a `Known` receiver's send when the method found
     /// declares a return type: `Self`, `Self class`, `X class`, `Never`,
     /// generic substitution or the plain resolved type.
+    ///
+    /// `super_sender` is set for a `super` send. The method is found, and its
+    /// generic types resolved, on the superclass (`recv`), but it runs on the
+    /// sender's `self`, which is what `Self` denotes.
     fn declared_return_type(
         &self,
         ctx: &SendCtx<'_>,
         recv: &KnownRecv<'_>,
+        super_sender: Option<&(EcoString, Vec<InferredType>)>,
         method: &MethodInfo,
         ret_ty: &DeclaredType,
         arg_types: &[InferredType],
@@ -1587,6 +1630,11 @@ impl TypeChecker {
             resolve_class,
             via_object,
         } = *recv;
+        let sender_ty = super_sender.map(|(sender, sender_args)| InferredType::Known {
+            class_name: sender.clone(),
+            type_args: sender_args.clone(),
+            provenance: crate::semantic_analysis::type_checker::TypeProvenance::Inferred(ctx.span),
+        });
         // ADR 0104 Phase 3: `withTimeout:` return-type
         // transparency. The generated-builtins table records the
         // static return type `TimeoutProxy`, but the proxy is
@@ -1610,7 +1658,7 @@ impl TypeChecker {
             && matches!(ret_ty, DeclaredType::Simple(n) if n == "TimeoutProxy")
             && hierarchy.is_actor_subclass(resolve_class)
         {
-            return receiver_ty.clone();
+            return sender_ty.unwrap_or_else(|| receiver_ty.clone());
         }
 
         // `Self` resolves to the static receiver class (with type args).
@@ -1639,20 +1687,26 @@ impl TypeChecker {
         } else {
             InferredType::meta(resolve_class.clone())
         };
-        self.resolve_declared_return(
-            method,
-            ret_ty,
-            &ReturnSite {
-                self_ty,
-                nested_self: receiver_ty,
-                self_class,
-                subst_class: resolve_class,
-                type_args,
-                class_subst: None,
-            },
-            arg_types,
-            hierarchy,
-        )
+        let mut site = ReturnSite {
+            self_ty,
+            nested_self: receiver_ty,
+            self_class,
+            subst_class: resolve_class,
+            type_args,
+            class_subst: None,
+        };
+        if let (Some(sender_ty), Some((sender, sender_args))) = (&sender_ty, super_sender) {
+            site.self_ty = sender_ty.clone();
+            site.nested_self = sender_ty;
+            site.self_class = InferredType::meta(sender.clone());
+            // `Self(T1, …)` rebuilds the receiver's own type arguments, so it
+            // is positioned against the sender's parameters.
+            if matches!(ret_ty, DeclaredType::SelfApplied(_)) {
+                site.subst_class = sender;
+                site.type_args = sender_args;
+            }
+        }
+        self.resolve_declared_return(method, ret_ty, &site, arg_types, hierarchy)
     }
 
     /// The one resolution of a method's declared return type to an

@@ -10016,7 +10016,7 @@
       {
         "selector": "printString",
         "signature": "printString",
-        "doc": "Return a developer-readable string representation showing fields.\n\nProduces `ClassName(field: value, ...)` via the canonical structural\nrenderer (ADR 0094). Field values are rendered with their own\n`printString` (strings stay quoted, nested values show their structural\nform), in sorted field order. A class with no fields produces\n`ClassName()`. Recursion is bounded by depth/width/length caps with a\ncycle guard.\n\n## Examples\n```beamtalk\nValuePoint x: 3 y: 4        printString   // => \"ValuePoint(x: 3, y: 4)\"\nValuePoint new              printString   // => \"ValuePoint(x: 0, y: 0)\"\n```"
+        "doc": "Return a developer-readable string representation showing fields.\n\nProduces `ClassName(field: value, ...)` via the canonical structural\nrenderer (ADR 0094). Field values are rendered with their own\n`printString` (strings stay quoted, nested values show their structural\nform), in sorted field order. A class with no fields produces\n`ClassName()`. Recursion is bounded by depth/width/length caps.\n\n## Examples\n```beamtalk\nValuePoint x: 3 y: 4        printString   // => \"ValuePoint(x: 3, y: 4)\"\nValuePoint new              printString   // => \"ValuePoint(x: 0, y: 0)\"\n```"
       },
       {
         "selector": "new",

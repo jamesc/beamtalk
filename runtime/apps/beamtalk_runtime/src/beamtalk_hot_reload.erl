@@ -114,12 +114,10 @@ code_change(_OldVsn, State, #{module := Module} = Extra) when is_map(State), is_
     }),
     MigratedState = maybe_migrate_class_key(State),
     SkipStrayWarning = maps:get(skip_stray_warning, Extra, false),
-    case migrate_state(MigratedState, Module, SkipStrayWarning) of
-        {ok, NewState} ->
-            {ok, NewState};
-        {error, Reason} ->
-            {error, Reason}
-    end;
+    beamtalk_migration_status:track(
+        beamtalk_tagged_map:class_of(MigratedState, unknown),
+        fun() -> migrate_state(MigratedState, Module, SkipStrayWarning) end
+    );
 code_change(_OldVsn, State, _Extra) when is_map(State) ->
     ?LOG_DEBUG("code_change: class key migration check", #{domain => [beamtalk, runtime]}),
     {ok, maybe_migrate_class_key(State)};
