@@ -44,7 +44,26 @@ Server subclass: DeferredReplyServer
     self tellWatcher
     self error: "failed after answering"
 
+  // Keeps the handle outside state, where the rollback of a raise leaves it,
+  // and raises without answering.
+  keepThenFail: callerPid =>
+    (Erlang erlang) put: #kept with: self deferReply
+    (Erlang erlang) suspend_process: callerPid
+    (Erlang erlang) put: #answered with: true
+    self tellWatcher
+    self error: "failed before answering"
+
+  replyKept: value => ((Erlang erlang) get: #kept) reply: value
+
   resume: callerPid => (Erlang erlang) resume_process: callerPid
+
+  // Parks its caller, then answers it with what the handle itself shows: two
+  // takes are equal.
+  describeHandle =>
+    first := self deferReply
+    second := self deferReply
+    first reply: #(first printString, first =:= second)
+    #ignored
 
   waitingCount => self.waiting size
 

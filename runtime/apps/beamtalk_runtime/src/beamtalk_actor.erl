@@ -1032,7 +1032,6 @@ clear_pending_actions() ->
             ok
     end,
     _ = erase(?CALL_FROM_KEY),
-    _ = erase(?DEFERRED_ANSWERED_KEY),
     ok.
 
 -doc """
@@ -2203,7 +2202,7 @@ reply_to_handle(From, Answered) ->
 
 %% `true` for the first claim of a flag, `false` after that. A flag that cannot
 %% be read here (none, or a handle carried to another node) does not stop the
-%% reply.
+%% reply, so only answers given on the flag's own node are counted.
 -spec claim_answer(term()) -> boolean().
 claim_answer(undefined) ->
     true;

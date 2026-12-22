@@ -4592,6 +4592,50 @@ bt6793_error_reply_spends_an_unanswered_handle_test() ->
     ok = beamtalk_actor:replyToDeferred(Handle, 1),
     ?assertNoMessage({Tag, _}, 0).
 
+%% Processes that answer at the same moment send one reply between them: the
+%% flag is taken before the send. Each answers `ok`.
+bt6793_concurrent_answers_send_one_reply_test() ->
+    bt4090_clean(),
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    Writers = [
+        spawn_monitor(fun() ->
+            receive
+                go -> exit({answered, beamtalk_actor:replyToDeferred(Handle, N)})
+            end
+        end)
+     || N <- lists:seq(1, 50)
+    ],
+    _ = [Pid ! go || {Pid, _} <- Writers],
+    [?awaitMessage({'DOWN', Ref, _, _, {answered, ok}}, 1000) || {_, Ref} <- Writers],
+    ?awaitMessage({Tag, {ok, _}}, 1000),
+    ?assertNoMessage({Tag, _}, 0).
+
+%% A caller whose call timed out receives neither a later answer nor a second
+%% one.
+bt6793_answer_after_caller_timeout_is_silent_test() ->
+    Test = self(),
+    Server = spawn(fun() ->
+        receive
+            {'$gen_call', From, defer} ->
+                ok = beamtalk_actor:install_call_from(From),
+                Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+                true = beamtalk_actor:uninstall_call_from(),
+                receive
+                    answer -> ok
+                end,
+                First = beamtalk_actor:replyToDeferred(Handle, 1),
+                Second = beamtalk_actor:replyToDeferred(Handle, 2),
+                Test ! {answered, First, Second}
+        end
+    end),
+    ?assertExit({timeout, _}, gen_server:call(Server, defer, 10)),
+    Server ! answer,
+    ?awaitMessage({answered, ok, ok}, 1000),
+    ?assertEqual({messages, []}, process_info(self(), messages)).
+
 bt4090_reply_to_dead_caller_is_silent_test() ->
     Dead = spawn(fun() -> ok end),
     Ref = monitor(process, Dead),

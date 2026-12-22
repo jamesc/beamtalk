@@ -198,6 +198,24 @@ TestCase subclass: ServerDeferredReplyTest
     caller stop
     server stop
 
+  testReplyAfterARaiseThatAnsweredTheErrorIsNotSent =>
+    server := DeferredReplyServer spawn
+    caller := ReplyCallerServer spawn
+    caller askKeepThenFail: server!
+    self assert: server awaitParked equals: #parked
+    self assert: (server replyKept: 2) equals: #ok
+    server resume: caller pid
+    self assert: (caller result includesSubstring: "failed before answering")
+    self assert: caller strays equals: 0
+    caller stop
+    server stop
+
+  testHandlePrintsAndCompares =>
+    server := DeferredReplyServer spawn
+    shown := server describeHandle
+    self assert: (shown at: 1) equals: "ReplyTo"
+    self assert: (shown at: 2)
+
   // === Stop interaction ===
   testStopWithParkedCallerRaisesActorDead =>
     results := Ets new: #deferredStop type: #set

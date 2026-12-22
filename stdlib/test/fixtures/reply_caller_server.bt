@@ -14,6 +14,9 @@ Server subclass: ReplyCallerServer
   askAnswerThenFail: server =>
     self.result := [server answerThenFail: (Erlang erlang) self] on: Error do: [:e | e message]
 
+  askKeepThenFail: server =>
+    self.result := [server keepThenFail: (Erlang erlang) self] on: Error do: [:e | e message]
+
   handleInfo: _msg => self.strays := self.strays + 1
 
   result => self.result
