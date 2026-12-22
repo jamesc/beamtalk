@@ -632,7 +632,7 @@ hard_link_error(Os, Selector, Path, Target, Reason) ->
         Path,
         Target,
         Reason,
-        Specific ++
+        windows_parent_failures(Os, Path, Reason) ++ Specific ++
             [
                 {eperm, permission_denied, <<
                     "The system refused the link: you may not link to that file, "
@@ -723,8 +723,23 @@ symlink_error(Os, Selector, Path, Target, Reason) ->
         Path,
         Target,
         Reason,
-        [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
+        windows_parent_failures(Os, Path, Reason) ++
+            [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
     ).
+
+-doc """
+Windows answers the vague `einval` for a new name whose parent is a file; look
+at the parent, so that the error names it, as `enoent` does elsewhere there.
+""".
+-spec windows_parent_failures({atom(), atom()}, binary(), term()) ->
+    [{atom(), atom(), binary()}].
+windows_parent_failures({win32, _}, Path, einval) ->
+    case filelib:is_dir(filename:dirname(Path)) of
+        true -> [];
+        false -> [{einval, directory_not_found, <<"The parent is not a directory">>}]
+    end;
+windows_parent_failures(_Os, _Path, _Reason) ->
+    [].
 
 -doc "The error for a link that could not be created at `Path`.".
 -spec link_error(atom(), binary(), binary(), term(), [{atom(), atom(), binary()}]) ->
