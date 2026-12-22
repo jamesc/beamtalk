@@ -1219,14 +1219,18 @@ Returns the current working directory as a String (absolute path).
 """.
 -spec 'cwd'() -> beamtalk_string:t().
 'cwd'() ->
-    Dir = cwd_bytes('cwd'),
+    directory_string(
+        cwd_bytes('cwd'), 'cwd', <<"Current working directory is not valid UTF-8">>
+    ).
+
+-doc "`Dir` as a String, raising `parse_error` when its bytes are not UTF-8.".
+-spec directory_string(binary(), atom(), binary()) -> beamtalk_string:t().
+directory_string(Dir, Selector, Hint) ->
     case beamtalk_primitive:is_utf8(Dir) of
         true ->
             beamtalk_primitive:string_from_binary(Dir);
         false ->
-            Error0 = beamtalk_error:new(
-                parse_error, 'File', 'cwd', <<"Current working directory is not valid UTF-8">>
-            ),
+            Error0 = beamtalk_error:new(parse_error, 'File', Selector, Hint),
             beamtalk_error:raise(beamtalk_error:with_details(Error0, #{path => Dir}))
     end.
 
@@ -1261,8 +1265,10 @@ consistent contract across platforms.
             [First | _] -> First;
             [] -> default_temp_dir(os:type())
         end,
-    beamtalk_primitive:string_from_binary(
-        beamtalk_native_text:from_native(strip_trailing_separator(Dir))
+    directory_string(
+        beamtalk_native_text:from_native(strip_trailing_separator(Dir)),
+        'tempDirectory',
+        <<"Temporary directory path is not valid UTF-8">>
     ).
 
 default_temp_dir({win32, _}) -> "C:\\Windows\\Temp";

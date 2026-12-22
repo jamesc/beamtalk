@@ -243,7 +243,9 @@ absolute_utf8(ModuleName, Path) ->
                     Bin = beamtalk_native_text:from_native(Resolved),
                     case beamtalk_primitive:is_utf8(Bin) of
                         true -> Bin;
-                        false -> Utf8
+                        %% Not the relative `Utf8`: a caller could open it
+                        %% against the cwd (BT-4966).
+                        false -> nil
                     end
             end
     end.

@@ -18,6 +18,9 @@ from_native_utf8_encodes_the_characters_test() ->
 from_native_latin1_encodes_a_character_no_byte_can_hold_test() ->
     ?assertEqual(<<16#E6, 16#97, 16#A5>>, beamtalk_native_text:from_native([16#65E5], latin1)).
 
+from_native_utf8_replaces_a_surrogate_test() ->
+    ?assertEqual(<<"a", 16#FFFD/utf8>>, beamtalk_native_text:from_native([$a, 16#D800], utf8)).
+
 from_native_keeps_a_raw_name_test() ->
     ?assertEqual(<<"bad", 255>>, beamtalk_native_text:from_native(<<"bad", 255>>, utf8)).
 

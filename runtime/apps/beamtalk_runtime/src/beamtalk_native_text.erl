@@ -49,7 +49,8 @@ A binary is a raw name already. A charlist holds characters in `utf8` mode, and
 one character per byte in `latin1` mode (a node started under `LANG=C`). A
 charlist with a character above U+00FF cannot be a `latin1` name (it came from
 elsewhere, such as the compile info of a module built on another machine), so
-it is encoded as UTF-8.
+it is encoded as UTF-8. A code point no UTF-8 text can hold (a surrogate)
+becomes U+FFFD, so the answer is always a binary.
 """.
 -spec from_native(file:filename_all(), latin1 | utf8) -> binary().
 from_native(Name, _Encoding) when is_binary(Name) -> Name;
@@ -60,4 +61,13 @@ from_native(Name, latin1) ->
         error:badarg -> unicode:characters_to_binary(Name)
     end;
 from_native(Name, utf8) ->
-    unicode:characters_to_binary(Name).
+    case unicode:characters_to_binary(Name) of
+        Bin when is_binary(Bin) ->
+            Bin;
+        _ ->
+            unicode:characters_to_binary([replace_non_scalar(C) || C <- Name])
+    end.
+
+-spec replace_non_scalar(char()) -> char().
+replace_non_scalar(C) when C >= 16#D800, C =< 16#DFFF -> 16#FFFD;
+replace_non_scalar(C) -> C.
