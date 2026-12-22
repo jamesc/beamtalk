@@ -1,0 +1,29 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6751: loops whose receiver and argument are self-sends that write state.
+
+Actor subclass: Bt6751Looper
+  state: made :: Integer = 0
+  state: turns :: Integer = 0
+
+  condition -> Block(Boolean) =>
+    self.made := self.made + 1
+    [
+      self.turns := self.turns + 1
+      self.turns <= 3
+    ]
+
+  body -> Block =>
+    self.made := self.made + 10
+    [self.turns]
+
+  // The receiver is a self-send, the argument a literal block.
+  runReceiver =>
+    self condition whileTrue: [self.turns]
+    #(self.made, self.turns)
+
+  // Both are self-sends.
+  runBoth =>
+    self condition whileTrue: self body
+    #(self.made, self.turns)

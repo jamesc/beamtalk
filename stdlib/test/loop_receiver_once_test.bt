@@ -89,3 +89,7 @@ TestCase subclass: LoopReceiverOnceTest
     self assert: e kind equals: #stateful_block_dispatch
     self assert: (e message includesSubstring: "'whileTrue:' loop")
     self deny: (e message includesSubstring: "fold")
+
+  testSelfSendsInAnActor =>
+    self assert: Bt6751Looper spawn runReceiver equals: #(1, 4)
+    self assert: Bt6751Looper spawn runBoth equals: #(11, 4)
