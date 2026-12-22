@@ -138,7 +138,9 @@ functions that call OTP APIs from the caller's process context.
 %% Why a supervised `{global, Name}` start answered `ignore` (BT-5729).
 -type global_child_ignored() :: {name_held, node()} | registration_timeout.
 
--type supervisor_unavailable() :: dead | {unreachable, nodedown | noconnection | timeout}.
+%% `{exited, Why}`: it exited, with `Why`, while the call was under way.
+-type supervisor_unavailable() ::
+    dead | {exited, term()} | {unreachable, nodedown | noconnection | timeout}.
 %% One `supervisor:which_children/1` entry.
 -type which_child() :: {
     term(), pid() | restarting | undefined, worker | supervisor, [module()] | dynamic
@@ -1906,9 +1908,38 @@ stop(Self) ->
         ?LOG_INFO("Supervisor stopping", #{
             supervisor => ClassName, pid => Pid, domain => [beamtalk, runtime]
         }),
-        gen_server:stop(Pid),
-        {ok, nil}
+        stop_supervisor(Self, stop, fun() -> gen_server:stop(Pid) end)
     end).
+
+%% Run `Stop`, the stop of `Self`'s supervisor. `proc_lib:stop/3` (and
+%% `beamtalk_stop:stop/3`) exit with the bare reason of a process that exited
+%% with another one than asked for, such as `killed` while its children were
+%% still stopping (BT-6778). `noproc`, `timeout` and an unreachable node keep
+%% their exit, for the caller to map.
+-spec stop_supervisor(tuple(), atom(), fun(() -> ok)) ->
+    {ok, nil} | {error, #beamtalk_error{}}.
+stop_supervisor(Self, Selector, Stop) ->
+    try Stop() of
+        ok -> {ok, nil}
+    catch
+        exit:Reason:Stack ->
+            case Reason =/= calling_self andalso classify_call_failure(exit, Reason) =:= other of
+                true ->
+                    beamtalk_supervisor_errors:supervisor_unavailable_error(
+                        Self, Selector, {exited, stop_exit_reason(Reason)}
+                    );
+                false ->
+                    erlang:raise(exit, Reason, Stack)
+            end
+    end.
+
+%% The supervisor's own exit reason, from a failed stop: bare, or wrapped by
+%% `sys:terminate/3` when it exited before answering that.
+-spec stop_exit_reason(term()) -> term().
+stop_exit_reason({Why, {sys, terminate, _}}) ->
+    stop_exit_reason(Why);
+stop_exit_reason(Why) ->
+    beamtalk_call_failure:callee_reason(Why).
 
 -doc """
 Stop the supervisor and all its children, waiting up to `Ms` milliseconds.
@@ -1939,12 +1970,12 @@ stopWithin(Self, Ms) ->
                 ?LOG_INFO("Supervisor stopping", #{
                     supervisor => ClassName, pid => Pid, domain => [beamtalk, runtime]
                 }),
-                %% Only the bare `timeout` exit is converted; `noproc` still
-                %% reaches `with_live_supervisor/3` (`stale_handle`) and
-                %% anything else propagates, as in `stop/1`.
+                %% Only the bare `timeout` exit is converted here; the others
+                %% are mapped as in `stop/1`.
                 try
-                    beamtalk_stop:stop(Pid, normal, Timeout),
-                    {ok, nil}
+                    stop_supervisor(Self, 'stopWithin:', fun() ->
+                        beamtalk_stop:stop(Pid, normal, Timeout)
+                    end)
                 catch
                     exit:timeout ->
                         ?LOG_WARNING(
@@ -2577,12 +2608,17 @@ here, so they all report the same two kinds (BT-3984):
 
 * `stale_handle`: the supervisor process is not running. `supervisor:*`
   calls exit with `{noproc, MFA}`; `gen_server:stop/1` with bare `noproc`.
+  A supervisor that exits while the call is under way (killed, stopped, out
+  of restarts) is one too (BT-6778): the call exits with `{Why, MFA}`, and
+  `Why` is in the error's `details` as `reason` (`noproc` for one already
+  gone).
 * `node_down`: a remote supervisor's node is down, disconnected or
   did not answer in time (`{{nodedown, Node}, MFA}`, `noconnection`,
   `{timeout, MFA}`, an `erpc` `noconnection`/`timeout`). The supervisor may
   still be running, so this is not reported as a stale handle.
 
-The classification is `classify_call_failure/2`; any other exception
+The classification is `classify_call_failure/2` and, for a supervisor that
+exited mid-call, `exit_during_call/3`; any other exception
 propagates unchanged, as does a failure whose OTP call names another process
 (`call_target/1`), or an unreachable-node shape under a local supervisor:
 those came from some other call `Fun` made.
@@ -2605,7 +2641,14 @@ with_live_supervisor(Self, Selector, Fun) ->
         Class:Reason:Stack ->
             case classify_call_failure(Class, Reason) of
                 other ->
-                    erlang:raise(Class, Reason, Stack);
+                    case exit_during_call(Class, Reason, element(4, Self)) of
+                        {ok, Why} ->
+                            beamtalk_supervisor_errors:supervisor_unavailable_error(
+                                Self, Selector, {exited, Why}
+                            );
+                        none ->
+                            erlang:raise(Class, Reason, Stack)
+                    end;
                 {unreachable, _} when node(element(4, Self)) =:= node() ->
                     %% A local supervisor's node cannot be unreachable: the
                     %% timeout/nodedown came from some other call Fun made
@@ -2623,6 +2666,18 @@ with_live_supervisor(Self, Selector, Fun) ->
                     end
             end
     end.
+
+%% Why the supervisor `Pid` exited, if the exception is a `gen_server:call` to
+%% it failing because it did (BT-6778). `calling_self` is not an exit: the
+%% call was made from the supervisor itself. Any other call target is not ours.
+-spec exit_during_call(error | exit | throw, term(), pid()) -> {ok, term()} | none.
+exit_during_call(exit, {Why, {gen_server, call, [Pid | _]}} = Reason, Pid) when
+    Why =/= calling_self
+->
+    {CleanWhy, _} = beamtalk_call_failure:without_arguments(Reason),
+    {ok, CleanWhy};
+exit_during_call(_Class, _Reason, _Pid) ->
+    none.
 
 %% The process an OTP call failure names (`{Reason, {M, F, [Target | _]}}`,
 %% as `gen_server:call` and `proc_lib:stop` exit), or `none` for a bare reason.
