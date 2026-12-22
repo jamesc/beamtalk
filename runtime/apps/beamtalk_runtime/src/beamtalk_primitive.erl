@@ -921,6 +921,10 @@ send(#beamtalk_object{} = Actor, Selector, Args) ->
     %% a failed call is a structured error without the arguments. A bare
     %% `gen_server:call` here exited with the whole request in its reason.
     beamtalk_message_dispatch:send(Actor, Selector, Args);
+send({beamtalk_supervisor, _, _, _} = Sup, Selector, Args) ->
+    %% BT-6887: a handle's class is not its term shape (`class_of/1`), so it
+    %% must be matched before the generic tuple clause.
+    beamtalk_message_dispatch:send(Sup, Selector, Args);
 send(X, Selector, Args) when is_tuple(X) ->
     dispatch_via_module(X, Selector, Args);
 send(#{?BT_CLASS_TAG_KEY := Class} = X, Selector, Args) when
@@ -1074,6 +1078,11 @@ responds_to({?BT_METACLASS_OBJECT_TAG, _Name, _Pid}, Selector) ->
     beamtalk_dispatch:responds_to(Selector, 'Metaclass');
 responds_to(#beamtalk_object{class = ClassName}, Selector) ->
     beamtalk_dispatch:responds_to(Selector, ClassName);
+responds_to({beamtalk_supervisor, ClassName, _, _}, Selector) ->
+    %% BT-6887: as in send/3, a handle is answered by its class, not its shape.
+    beamtalk_dispatch:responds_to(Selector, ClassName);
+responds_to({beamtalk_future, Pid}, Selector) when is_pid(Pid) ->
+    beamtalk_dispatch:responds_to(Selector, 'Future');
 responds_to(X, Selector) when is_tuple(X) ->
     %% Handle tuples that might be beamtalk_objects not matching the record pattern
     case tuple_size(X) >= 4 andalso element(1, X) =:= beamtalk_object of
@@ -1133,42 +1142,42 @@ responds_to_map(X, Selector) ->
 -doc """
 `respondsTo:` from a compiled class module's `dispatch/3` arm (BT-6665).
 
-A class or metaclass object runs the arms of `Class`, `Metaclass` and their
-superclasses, so it is answered as a direct send is (`responds_to/2`), which
-also sees the class's own class-side methods. Any other receiver, and a
+A receiver that does not run its own class's module (`reflects_by_send/1`) is
+answered as a direct send is (`responds_to/2`). Any other receiver, and a
 `Selector` that is not a Symbol, asks `Module`'s `has_method/1`.
 """.
 -spec reflected_responds_to(term(), module(), term()) -> boolean().
-reflected_responds_to({?BT_CLASS_OBJECT_TAG, _, _} = Self, _Module, Selector) when
-    is_atom(Selector)
-->
-    responds_to(Self, Selector);
-reflected_responds_to({?BT_METACLASS_OBJECT_TAG, _, _} = Self, _Module, Selector) when
-    is_atom(Selector)
-->
-    responds_to(Self, Selector);
-reflected_responds_to(_Self, Module, Selector) ->
-    Module:has_method(Selector).
+reflected_responds_to(Self, Module, Selector) ->
+    case is_atom(Selector) andalso reflects_by_send(Self) of
+        true -> responds_to(Self, Selector);
+        false -> Module:has_method(Selector)
+    end.
 
 -doc """
 `perform:` and `perform:withArguments:` from a compiled class module's
 `dispatch/3` arm, reached by a `perform:` that names a `perform:` (BT-6665).
 
-A class or metaclass object is sent `Selector` as a direct send is, so its
-class-side methods answer; `Module`'s `dispatch/3` would only know the `Class`
-protocol. Any other receiver re-dispatches through `Module`.
+A receiver that does not run its own class's module (`reflects_by_send/1`) is
+sent `Selector` as a direct send is; `Module`'s `dispatch/3` would only know the
+protocol of the class that defines the arm. Any other receiver re-dispatches
+through `Module`.
 """.
 -spec reflected_perform(term(), module(), term(), term()) -> term().
-reflected_perform({?BT_CLASS_OBJECT_TAG, _, _} = Self, _Module, Selector, Args) when
-    is_atom(Selector), is_list(Args)
-->
-    beamtalk_message_dispatch:send(Self, Selector, Args);
-reflected_perform({?BT_METACLASS_OBJECT_TAG, _, _} = Self, _Module, Selector, Args) when
-    is_atom(Selector), is_list(Args)
-->
-    beamtalk_message_dispatch:send(Self, Selector, Args);
 reflected_perform(Self, Module, Selector, Args) ->
-    Module:dispatch(Selector, Args, Self).
+    case is_atom(Selector) andalso is_list(Args) andalso reflects_by_send(Self) of
+        true -> beamtalk_message_dispatch:send(Self, Selector, Args);
+        false -> Module:dispatch(Selector, Args, Self)
+    end.
+
+%% A receiver dispatched by a hierarchy walk or by its class process: the arms it
+%% reaches belong to an inherited class (`Object`, `Class`, `Metaclass`), whose
+%% module does not know the receiver's own methods.
+-spec reflects_by_send(term()) -> boolean().
+reflects_by_send({?BT_CLASS_OBJECT_TAG, _, _}) -> true;
+reflects_by_send({?BT_METACLASS_OBJECT_TAG, _, _}) -> true;
+reflects_by_send({beamtalk_supervisor, _, _, _}) -> true;
+reflects_by_send({beamtalk_future, Pid}) -> is_pid(Pid);
+reflects_by_send(_) -> false.
 
 -doc "Dispatch a value using its mapped stdlib module.".
 -spec dispatch_via_module(term(), atom(), list()) -> term().
@@ -1301,6 +1310,10 @@ module_for_value(nil) ->
     'bt@stdlib@undefined_object';
 module_for_value(X) when is_atom(X) -> 'bt@stdlib@symbol';
 module_for_value(X) when is_function(X) -> 'bt@stdlib@block';
+module_for_value({beamtalk_future, Pid}) when is_pid(Pid) ->
+    %% BT-6887: a future handle (FFI-only, BT-5909) is a `Future`, not a
+    %% 2-tuple.
+    beamtalk_future_class_bt;
 module_for_value(X) when is_tuple(X) -> 'bt@stdlib@tuple';
 module_for_value(X) when is_float(X) -> 'bt@stdlib@float';
 module_for_value(X) when is_list(X) -> 'bt@stdlib@list';
