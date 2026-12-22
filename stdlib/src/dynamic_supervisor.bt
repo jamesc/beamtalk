@@ -244,6 +244,10 @@ abstract Object subclass: DynamicSupervisor(C)
   /// `Result error: #beamtalk_error{kind = child_start_failed}`, or
   /// `#beamtalk_error{kind = max_children}` when the pool is at its
   /// `maxChildren` limit.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   startChild -> Result(C, Error) =>
     (Erlang beamtalk_supervisor) startChild: self
 
@@ -259,6 +263,10 @@ abstract Object subclass: DynamicSupervisor(C)
   /// `Result error: #beamtalk_error{kind = child_start_failed}`, or
   /// `#beamtalk_error{kind = max_children}` when the pool is at its
   /// `maxChildren` limit.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   ///
   /// ## Automatic restart replays this call's args (BT-3365)
   ///
@@ -309,6 +317,10 @@ abstract Object subclass: DynamicSupervisor(C)
   /// limit), or `#beamtalk_error{kind = child_start_failed}` for other start
   /// failures.
   ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: the child class is a placeholder, not defined in the example -->
   /// ```beamtalk
@@ -328,6 +340,10 @@ abstract Object subclass: DynamicSupervisor(C)
   /// on `not_found` — terminating an already-gone child returns
   /// `Result ok: nil`. Genuine failures surface as
   /// `Result error: #beamtalk_error{kind = terminate_failed}`.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   terminateChild: child :: C -> Result(Nil, Error) =>
     (Erlang beamtalk_supervisor) terminateChild: self child: child
 
@@ -338,7 +354,10 @@ abstract Object subclass: DynamicSupervisor(C)
   /// (O(n) in the number of children): use it for bulk operations (drain,
   /// broadcast, collecting connection pids), and `startChild:name:` with
   /// `ChildClass named:` to find a single child. Works on any pool instance.
-  /// Raises with kind `#stale_handle` when the pool is no longer running.
+  ///
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits during the call (`details` has the `reason`), and `#node_down` when
+  /// its node cannot be reached.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `pool` is a placeholder receiver, not bound in the example -->
@@ -361,6 +380,10 @@ abstract Object subclass: DynamicSupervisor(C)
   /// BT-1997 / ADR 0080 Phase 1: `countChildren/1` returns a Result-shaped
   /// value; call `unwrap` at the FFI boundary to preserve the pre-migration
   /// user-facing signature.
+  ///
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits during the call (`details` has the `reason`), and `#node_down` when
+  /// its node cannot be reached.
   count -> Integer => ((Erlang beamtalk_supervisor) countChildren: self) unwrap
 
   /// Is this supervisor running?
@@ -374,8 +397,9 @@ abstract Object subclass: DynamicSupervisor(C)
 
   /// Stop this supervisor and all its children.
   ///
-  /// Raises with kind `#stale_handle` when the supervisor is not running and
-  /// `#node_down` when its node cannot be reached. Sealed (BT-3984).
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits otherwise than asked while stopping, and `#node_down` when its
+  /// node cannot be reached. Sealed (BT-3984).
   ///
   /// BT-1997 / ADR 0080 Phase 1: `stop/1` returns a Result-shaped value;
   /// call `unwrap` at the FFI boundary to preserve the pre-migration
@@ -389,8 +413,9 @@ abstract Object subclass: DynamicSupervisor(C)
   /// overruns the wait, answers `Result error:` with kind `#timeout` — but
   /// the pool keeps shutting down in the background: the terminate request
   /// was already delivered, so polling `isAlive` still observes the death.
-  /// A stopped pool gives `Result error:` with kind `#stale_handle`, an
-  /// unreachable node `#node_down`, and a negative (or non-Integer,
+  /// A stopped pool, or one that exits otherwise than asked while stopping,
+  /// gives `Result error:` with kind `#stale_handle`, an unreachable node
+  /// `#node_down`, and a negative (or non-Integer,
   /// non-`#infinity`) `ms` `#type_error`. Sealed, like `stop` (BT-3984);
   /// `stop` stays unbounded.
   ///

@@ -280,6 +280,10 @@ abstract Object subclass: Supervisor
   /// **Changed in BT-3966:** this used to return the child ids as Symbols.
   /// For the ids use `whichChildren collect: [:c | c id]`.
   ///
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits during the call (`details` has the `reason`), and `#node_down` when
+  /// its node cannot be reached.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: `app` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
@@ -294,8 +298,11 @@ abstract Object subclass: Supervisor
   ///
   /// Includes children that OTP is restarting (`#restarting`) and ones that
   /// were terminated but whose spec is still held (`#stopped`), both with
-  /// `child` nil. Raises with kind `#stale_handle` when the supervisor is no
-  /// longer running.
+  /// `child` nil.
+  ///
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits during the call (`details` has the `reason`), and `#node_down` when
+  /// its node cannot be reached.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `app` is a placeholder receiver, not bound in the example -->
@@ -314,6 +321,10 @@ abstract Object subclass: Supervisor
   /// is restarting or stopped; `Result error:` with kind `#child_not_found`
   /// for an unknown id, `#type_error` for an id that is not a Symbol or an
   /// Integer, `#stale_handle` when the supervisor is not running.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   ///
   /// ## Examples
   /// <!-- btskip: illustrative: `server` is a placeholder receiver, not bound in the example -->
@@ -339,6 +350,10 @@ abstract Object subclass: Supervisor
   /// supervisor waits for that child to stop while the child waits for the
   /// supervisor's reply, so the call hangs until the child's shutdown
   /// timeout kills it.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -368,6 +383,10 @@ abstract Object subclass: Supervisor
   /// in that window of a spec registering the same name drops the reason, and
   /// the answer is then `nil`.
   ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: `server` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk
@@ -383,6 +402,10 @@ abstract Object subclass: Supervisor
   ///
   /// A running or restarting child gives `#child_running` (terminate it
   /// first); an unknown id `#child_not_found`.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -403,6 +426,10 @@ abstract Object subclass: Supervisor
   /// variant spans `Object | nil` — a class with no running child returns
   /// `Result ok: nil`, not an error. Genuine failures (e.g. supervisor
   /// process dead) surface as `Result error: #beamtalk_error{kind = stale_handle}`.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   which: aClass :: Class -> Result(Object, Error) =>
     (Erlang beamtalk_supervisor) whichChild: self class: aClass
 
@@ -417,6 +444,10 @@ abstract Object subclass: Supervisor
   /// on `not_found` — terminating an already-gone child returns `Result ok: nil`.
   /// Genuine failures surface as
   /// `Result error: #beamtalk_error{kind = terminate_failed}`.
+  ///
+  /// Answers `Result error:` with kind `#stale_handle` when the supervisor is
+  /// not running or exits during the call (`details` has the `reason`), and
+  /// `#node_down` when its node cannot be reached.
   terminate: aClass :: Class -> Result(Nil, Error) =>
     (Erlang beamtalk_supervisor) terminateChild: self class: aClass
 
@@ -425,6 +456,10 @@ abstract Object subclass: Supervisor
   /// BT-1997 / ADR 0080 Phase 1: `countChildren/1` returns a Result-shaped
   /// value; call `unwrap` at the FFI boundary to preserve the pre-migration
   /// user-facing signature.
+  ///
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits during the call (`details` has the `reason`), and `#node_down` when
+  /// its node cannot be reached.
   count -> Integer => ((Erlang beamtalk_supervisor) countChildren: self) unwrap
 
   /// Is this supervisor running?
@@ -438,8 +473,9 @@ abstract Object subclass: Supervisor
 
   /// Stop this supervisor and all its children.
   ///
-  /// Raises with kind `#stale_handle` when the supervisor is not running and
-  /// `#node_down` when its node cannot be reached. Sealed (BT-3984).
+  /// Raises with kind `#stale_handle` when the supervisor is not running or
+  /// exits otherwise than asked while stopping, and `#node_down` when its
+  /// node cannot be reached. Sealed (BT-3984).
   ///
   /// BT-1997 / ADR 0080 Phase 1: `stop/1` returns a Result-shaped value;
   /// call `unwrap` at the FFI boundary to preserve the pre-migration
@@ -454,8 +490,9 @@ abstract Object subclass: Supervisor
   /// shutdown overruns the wait, answers `Result error:` with kind
   /// `#timeout` — but the supervisor keeps shutting down in the background:
   /// the terminate request was already delivered, so polling `isAlive`
-  /// still observes the death. A stopped supervisor gives `Result error:`
-  /// with kind `#stale_handle`, an unreachable node `#node_down`, and a
+  /// still observes the death. A stopped supervisor, or one that exits
+  /// otherwise than asked while stopping, gives `Result error:` with kind
+  /// `#stale_handle`, an unreachable node `#node_down`, and a
   /// negative (or non-Integer, non-`#infinity`) `ms` `#type_error`.
   /// Sealed, like `stop` (BT-3984); `stop` stays unbounded.
   ///
