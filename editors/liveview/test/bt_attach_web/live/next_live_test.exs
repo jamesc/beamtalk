@@ -62,6 +62,21 @@ defmodule BtAttachWeb.NextLiveTest do
     view
   end
 
+  # End the session, and wait until the page has heard of it: a killed process is
+  # reported to whoever watches it some time after `Process.exit/2` returns.
+  defp lose_session(view) do
+    Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
+    wait_for_loss(view, 100)
+  end
+
+  defp wait_for_loss(view, tries) do
+    cond do
+      has_element?(view, ".banner") -> :ok
+      tries == 0 -> flunk("the page never said the session went away")
+      true -> Process.sleep(10) && wait_for_loss(view, tries - 1)
+    end
+  end
+
   # What the code blocks on the page say, without markup.
   defp code(view, selector \\ ".open .bt-code .ln") do
     view
@@ -118,15 +133,14 @@ defmodule BtAttachWeb.NextLiveTest do
     test "when the session dies the page says so and stops offering to run code", %{conn: conn} do
       view = open(conn, "/next")
       assert has_element?(view, "#print-form")
-      Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
-      Process.sleep(50)
+      lose_session(view)
       assert has_element?(view, ".banner", "went away")
       refute has_element?(view, "#print-form")
     end
 
     test "news of a dead session's objects does not take the page down", %{conn: conn} do
       view = open(conn, "/next/objects")
-      Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
+      lose_session(view)
       assert has_element?(view, ".banner", "went away")
 
       send(view.pid, :next_object)
