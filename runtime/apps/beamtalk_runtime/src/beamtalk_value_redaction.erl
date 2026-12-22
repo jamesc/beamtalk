@@ -37,6 +37,13 @@ declaration existed, or hand-written) declares none.
 The lookup reads ETS and code that is already loaded. It never loads a module,
 sends no message and runs no user code, so a process that is crashing can do it.
 
+## The original error of a failed start
+
+The error of a failed start holds the original error for `Exception>>reason`
+(`?BT_START_CAUSE_KEY`). It is left out wherever the error is written: its text is
+already in the hint, and written twice it would double with each start that fails
+because of another one.
+
 ## Bound
 
 `redact/1` visits at most `?MAX_NODES` terms, which bounds depth and size alike.
@@ -267,6 +274,8 @@ scan(Map, {Left, Policies}) when is_map(Map) ->
         _ ->
             throw(not_clean)
     end;
+scan(#beamtalk_error{details = #{?BT_START_CAUSE_KEY := _}}, _Walk) ->
+    throw(not_clean);
 scan(Tuple, {Left, Policies}) when is_tuple(Tuple) ->
     scan_elements(Tuple, 1, {Left - 1, Policies});
 scan(_Leaf, {Left, Policies}) ->
@@ -304,6 +313,8 @@ walk(Map, {Left, Policies}) when is_map(Map) ->
         maps:to_list(hide(Map, Hidden))
     ),
     {lists:foldl(fun put_pair/2, #{}, Pairs), Walk1};
+walk(#beamtalk_error{details = #{?BT_START_CAUSE_KEY := _} = Details} = Error, Walk) ->
+    walk(Error#beamtalk_error{details = maps:remove(?BT_START_CAUSE_KEY, Details)}, Walk);
 walk(Tuple, {Left, Policies}) when is_tuple(Tuple) ->
     {Elements, Walk1} = lists:mapfoldl(fun walk/2, {Left - 1, Policies}, tuple_to_list(Tuple)),
     {list_to_tuple(Elements), Walk1};

@@ -178,17 +178,15 @@ pub fn term_to_string_list(term: &Term) -> Option<Vec<String>> {
 /// The term is not a list, or an element is not a UTF-8 binary.
 pub fn term_to_string_list_checked(term: &Term, field_name: &str) -> Result<Vec<String>, String> {
     let Term::List(list) = term else {
-        return Err(format!(
-            "{field_name} must be a list of strings, got: {term:?}"
-        ));
+        // Never the term: an argument may be a secret.
+        return Err(format!("{field_name} must be a list of strings"));
     };
     list.elements
         .iter()
         .enumerate()
         .map(|(i, element)| {
-            term_to_string(element).ok_or_else(|| {
-                format!("{field_name} element {i} is not a UTF-8 string: {element:?}")
-            })
+            term_to_string(element)
+                .ok_or_else(|| format!("{field_name} element {i} is not a UTF-8 string"))
         })
         .collect()
 }
@@ -220,8 +218,7 @@ pub fn term_to_string_map_checked(
     };
     let mut result = HashMap::new();
     for (k, v) in &m.map {
-        let key =
-            term_to_string(k).ok_or_else(|| format!("{field_name} key is not a string: {k:?}"))?;
+        let key = term_to_string(k).ok_or_else(|| format!("{field_name} key is not a string"))?;
         // Never the value: an environment variable may be a secret.
         let val = term_to_string(v)
             .ok_or_else(|| format!("{field_name} value for '{key}' is not a string"))?;

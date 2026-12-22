@@ -39,15 +39,12 @@ that forwards to the canonical selector.
 ## Known, deliberate differences
 
 * **`Subprocess` and `ReactiveSubprocess` error types.** `Subprocess open:...`
-  is declared `Result(Subprocess, Exception)` and built with `Result tryDo:`,
-  so the error payload is whatever exception the block raised.
-  `ReactiveSubprocess open:...` is declared `Result(ReactiveSubprocess, Error)`
-  and is built in Erlang (`beamtalk_reactive_subprocess:start_subprocess`), so
-  its payload is a structured `Error`. Widening the reactive one to `Exception`
-  would take `Error`-only methods away from callers; narrowing the plain one to
-  `Error` would be untrue whenever `tryDo:` catches a non-`Error` exception.
-  Either changes what callers can call or match on, so both stay as they are
-  and no consistency rule covers them.
+  is declared `Result(Subprocess, Exception)` and `ReactiveSubprocess open:...`
+  `Result(ReactiveSubprocess, Error)`. Both are built in Erlang and answer a
+  structured `Error` (BT-6882). Widening the reactive one to `Exception` would
+  take `Error`-only methods away from callers. Narrowing the plain one to
+  `Error` would change a declared type that callers may have written out, so
+  both stay as they are and no consistency rule covers them.
 * **`File openHandles`** answers an `Array` of 3-element `Array`s, and its
   declared type says so. No sibling `File` query returns a `List`.
 * **`dir :: String` parameters** (`Subprocess`, `ReactiveSubprocess`) stay

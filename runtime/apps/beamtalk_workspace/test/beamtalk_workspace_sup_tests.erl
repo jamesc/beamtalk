@@ -594,6 +594,21 @@ workspace_mode_child_ids_test() ->
         child_ids(test_config())
     ).
 
+%% ADR 0167 §4: only a development workspace compiles with the check of constructors that run in
+%% the caller. A release with a compiler does not, nor does run mode.
+constructor_check_only_in_workspace_mode_test() ->
+    with_capabilities_restored(fun() ->
+        beamtalk_test_boot:with_app_env(beamtalk_compiler, constructor_check, false, fun() ->
+            Checks = fun(Config) ->
+                _ = child_ids(Config#{include_compiler => true}),
+                application:get_env(beamtalk_compiler, constructor_check, false)
+            end,
+            ?assert(Checks(test_config())),
+            ?assertNot(Checks(release_mode_config())),
+            ?assertNot(Checks(run_mode_config()))
+        end)
+    end).
+
 release_mode_child_ids_test() ->
     %% Release without a console: the base set only. Never the idle monitor
     %% (it calls init:stop/0), never the live-development stores.

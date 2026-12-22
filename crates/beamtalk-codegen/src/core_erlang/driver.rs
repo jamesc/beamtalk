@@ -394,6 +394,7 @@ fn configured_generator(
     generator.current_literal_comments = module.literal_comments.clone();
     generator.source_text = options.source_text.take();
     generator.set_stdlib_mode(options.stdlib_mode);
+    generator.constructor_check = options.constructor_check;
     generator
         .protocol_sources
         .clone_from(options.package.protocol_sources());

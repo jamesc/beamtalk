@@ -236,6 +236,10 @@ pub fn write_core_erlang_with_bindings(
         .with_bindings(bindings.clone())
         .with_source_opt(source_text)
         .with_stdlib_mode(options.stdlib_mode)
+        // ADR 0167 §4: development and test builds only. The one stdlib build is
+        // what releases ship, so its constructors are covered by the sweep
+        // (`beamtalk_constructor_sweep`) and not checked at run time.
+        .with_constructor_check(!options.optimize_beam && !options.stdlib_mode)
         .with_class_module_index(hierarchy.class_module_index.clone())
         .with_class_superclass_index(hierarchy.class_superclass_index.clone())
         .with_source_path_opt(source_path)
@@ -665,6 +669,40 @@ mod tests {
         assert!(core_file.exists());
         let content = fs::read_to_string(core_file).unwrap();
         assert!(content.contains("module 'test'"));
+    }
+
+    /// ADR 0167 §4: the check of constructors that run in the caller is in a
+    /// development build only. An optimised build (`beamtalk release`, an
+    /// escript, `--optimize`) and the stdlib, which every release ships, must
+    /// not name it.
+    #[test]
+    fn test_only_a_development_build_checks_constructors() {
+        let temp = TempDir::new().unwrap();
+        let temp_path = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let source_file = temp_path.join("tag.bt");
+        fs::write(
+            &source_file,
+            "Object subclass: Tag\n\n  class new -> Tag => (Erlang erlang) make_ref\n",
+        )
+        .unwrap();
+
+        let checks = |options: beamtalk_core::CompilerOptions| {
+            let core_file = temp_path.join("tag.core");
+            compile_source(&source_file, "bt@tag", &core_file, &options).unwrap();
+            fs::read_to_string(core_file)
+                .unwrap()
+                .contains("beamtalk_constructor_check")
+        };
+        let default = beamtalk_core::CompilerOptions::default;
+        assert!(checks(default()));
+        assert!(!checks(beamtalk_core::CompilerOptions {
+            optimize_beam: true,
+            ..default()
+        }));
+        assert!(!checks(beamtalk_core::CompilerOptions {
+            stdlib_mode: true,
+            ..default()
+        }));
     }
 
     #[test]

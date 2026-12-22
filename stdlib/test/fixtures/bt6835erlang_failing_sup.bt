@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): a static supervisor whose child
+// fails in `initialize` with an Erlang error.
+
+Supervisor subclass: Bt6835ErlangFailingSup
+
+  childSpecs => #(Bt6835ErlangErrorStart)

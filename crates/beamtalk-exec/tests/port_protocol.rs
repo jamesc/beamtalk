@@ -633,3 +633,117 @@ fn a_clean_child_inherits_nothing_on_windows() {
     assert!(out.contains("BT_ONLY=1"), "{out}");
     assert!(!out.contains("BT_PARENT_MARKER"), "{out}");
 }
+
+// ── BT-6882: start ──────────────────────────────────────────────
+
+/// A `start` command: `spawn`, answered with `started` or `start_failed`.
+fn start(child_id: i32, executable: &str, args: &[&str], extra: Vec<(Term, Term)>) -> Term {
+    let Term::Map(mut map) = spawn(child_id, executable, strs(args)) else {
+        unreachable!("spawn is a map")
+    };
+    map.map.insert(atom("command"), atom("start"));
+    map.map.extend(extra);
+    Term::from(map)
+}
+
+/// Send `command` and return the `Why` and `Reason` of its `start_failed`.
+fn start_failure(port: &mut PortProcess, command: &Term) -> (Term, String) {
+    port.send(command);
+    let event = port.wait_for("start_failed", |e| is_event(e, "start_failed", 1));
+    let Term::Tuple(tuple) = &event else {
+        unreachable!("an event is a tuple")
+    };
+    (
+        tuple.elements[2].clone(),
+        term_to_string(&tuple.elements[3]).expect("reason is a binary"),
+    )
+}
+
+/// A failed `start` is answered once, with no `error` or `exit`: the answer of
+/// the next command is the next event.
+#[test]
+fn a_start_that_fails_is_answered_with_start_failed_alone() {
+    let mut port = PortProcess::start();
+    let (why, _) = start_failure(
+        &mut port,
+        &start(1, "bt6882-no-such-program", &[], Vec::new()),
+    );
+    assert_eq!(why, atom("not_found"));
+    port.send(&command("kill", 1, Vec::new()));
+    port.wait_for("error for the kill", |e| is_event(e, "error", 1));
+    assert_eq!(port.seen.len(), 2, "{:?}", port.seen);
+}
+
+#[test]
+fn a_start_says_started_before_anything_else() {
+    let mut port = PortProcess::start();
+    let (exe, args) = echo("hello");
+    let Term::Map(mut map) = spawn(1, exe, args) else {
+        unreachable!("spawn is a map")
+    };
+    map.map.insert(atom("command"), atom("start"));
+    port.send(&Term::from(map));
+    assert_eq!(port.wait_for_exit(1), int_term(0));
+    assert!(is_event(&port.seen[0], "started", 1), "{:?}", port.seen);
+}
+
+#[test]
+fn a_start_in_a_missing_directory_names_the_directory_as_the_problem() {
+    let mut port = PortProcess::start();
+    let (exe, _) = echo("hello");
+    let missing = vec![(
+        atom("dir"),
+        beamtalk_etf::binary(b"bt6882-no-such-directory"),
+    )];
+    let (why, _) = start_failure(&mut port, &start(1, exe, &[], missing));
+    assert_eq!(why, atom("bad_directory"));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_start_of_a_file_that_is_not_executable_says_so() {
+    let mut port = PortProcess::start();
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let (why, _) = start_failure(&mut port, &start(1, manifest, &[], Vec::new()));
+    assert_eq!(why, atom("not_executable"));
+}
+
+/// A refused command never repeats an argument or an environment value.
+#[test]
+fn a_refused_start_does_not_repeat_arguments() {
+    let mut port = PortProcess::start();
+    let Term::Map(mut map) = start(1, "env", &[], Vec::new()) else {
+        unreachable!("start is a map")
+    };
+    map.map.insert(
+        atom("args"),
+        Term::from(eetf::List::from(vec![beamtalk_etf::binary(
+            b"planted-\xff",
+        )])),
+    );
+    let (why, reason) = start_failure(&mut port, &Term::from(map));
+    assert_eq!(why, atom("failed"));
+    assert_eq!(reason, "args element 0 is not a UTF-8 string");
+}
+
+/// The `ENOENT` of a missing `#!` interpreter is not the program's: by path,
+/// and by a name found in the `PATH` given.
+#[test]
+#[cfg(unix)]
+fn a_start_of_a_script_without_its_interpreter_says_so() {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let by_path = format!("{fixtures}/missing-interpreter");
+    let env = Term::from(eetf::Map::from(std::collections::HashMap::from([(
+        beamtalk_etf::binary(b"PATH"),
+        beamtalk_etf::binary(fixtures.as_bytes()),
+    )])));
+    for command in [
+        start(1, &by_path, &[], Vec::new()),
+        start(1, "missing-interpreter", &[], vec![(atom("env"), env)]),
+    ] {
+        let mut port = PortProcess::start();
+        let (why, reason) = start_failure(&mut port, &command);
+        assert_eq!(why, atom("failed"));
+        assert!(reason.contains("interpreter"), "{reason}");
+    }
+}

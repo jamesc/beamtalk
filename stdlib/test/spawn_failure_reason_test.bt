@@ -1,0 +1,180 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6835: when an actor's `initialize` raises, the error that the caller of a
+// spawn gets answers the original error to `reason`, for every way to spawn: the
+// exception object if a Beamtalk error was raised, otherwise the Erlang term.
+//
+// Fixtures: stdlib/test/fixtures/bt6835*.bt
+//           stdlib/test/fixtures/secret_api_token.bt
+//           stdlib/test/fixtures/bt4577native_counter.bt
+//           stdlib/test/fixtures/bt3994failing_init_sup.bt
+
+TestCase subclass: SpawnFailureReasonTest
+
+  // === Forms that raise ===
+  testStaticSpawn =>
+    self assertCustom: (self raisedBy: [Bt6835CustomErrorStart spawn])
+    self assertPlain: (self raisedBy: [Bt6835PlainErrorStart spawn])
+    self assertErlang: (self raisedBy: [Bt6835ErlangErrorStart spawn])
+
+  testStaticSpawnWith =>
+    self assertCustom: (self raisedBy: [Bt6835CustomErrorStart spawnWith: #{#port => 1}])
+    self assertPlain: (self raisedBy: [Bt6835PlainErrorStart spawnWith: #{#port => 1}])
+    self assertErlang: (self raisedBy: [Bt6835ErlangErrorStart spawnWith: #{#port => 1}])
+
+  testStaticSpawnMonitored =>
+    self assertCustom: (self raisedBy: [Bt6835CustomErrorStart spawnMonitored])
+    self assertPlain: (self raisedBy: [Bt6835PlainErrorStart spawnMonitored])
+    self assertErlang: (self raisedBy: [Bt6835ErlangErrorStart spawnMonitored])
+
+  testDynamicSpawn => self assertRaising: [:cls | cls spawn]
+
+  testDynamicSpawnWith =>
+    self assertRaising: [:cls | cls spawnWith: #{#port => 1}]
+
+  testDynamicSpawnMonitored => self assertRaising: [:cls | cls spawnMonitored]
+
+  testDynamicSpawnMonitoredWith =>
+    self assertRaising: [:cls | cls spawnMonitoredWith: #{#port => 1}]
+
+  testSelfSpawnInAClassMethod => self assertRaising: [:cls | cls spawnMe]
+
+  testSelfSpawnWithInAClassMethod =>
+    self assertRaising: [:cls | cls spawnMeWith: #{#port => 1}]
+
+  testSelfSpawnMonitoredInAClassMethod =>
+    self assertRaising: [:cls | cls spawnMeMonitored]
+
+  // === Forms that answer a Result ===
+  testSpawnAs => self assertAnswering: [:cls | cls spawnAs: #bt6835_name]
+
+  testSpawnWithAs =>
+    self assertAnswering: [:cls | cls spawnWith: #{#port => 1} as: #bt6835_name]
+
+  testSelfSpawnAsInAClassMethod =>
+    self assertAnswering: [:cls | cls spawnMeAs: #bt6835_name]
+
+  testSelfSpawnWithAsInAClassMethod =>
+    self assertAnswering: [:cls | cls spawnMeWith: #{#port => 1} as: #bt6835_name]
+
+  testSpawnAsScope =>
+    self assertAnswering: [:cls | cls spawnAs: #bt6835_name scope: #local]
+    self assertAnswering: [:cls | cls spawnAs: #bt6835_name scope: #global]
+
+  testSpawnWithAsScope =>
+    self assertAnswering: [:cls | cls spawnWith: #{#port => 1} as: #bt6835_name scope: #local]
+    self assertAnswering: [:cls | cls spawnWith: #{#port => 1} as: #bt6835_name scope: #global]
+
+  // `spawnOn:` and its variants need a distributed node: beamtalk_dist_remote_spawn_tests.erl.
+
+  // === The original error ===
+  testReasonKeepsTheStackTraceOfTheRaise =>
+    e := self raisedBy: [Bt6835CustomErrorStart spawn]
+    self assert: (e reason stackTrace first printString
+      includesSubstring: "Bt6835CustomErrorStart>>open"
+    )
+
+  testReasonOfAnErrorFromACallToErlangIsTheException =>
+    // The call out to Erlang already made an exception of the `badarg`.
+    e := self raisedBy: [Bt6835BadargStart spawn]
+    self assert: (e reason isKindOf: TypeError)
+    self assert: e reason reason equals: #badarg
+
+  testReasonOfANestedFailedSpawnLeadsToTheFirstError =>
+    e := self raisedBy: [Bt6835NestedStart spawn]
+    self assert: e class equals: InstantiationError
+    self assertCustom: e reason
+
+  testReasonIsNotInDetails =>
+    e := self raisedBy: [Bt6835CustomErrorStart spawn]
+    self assert: e details equals: #{}
+
+  // === Text ===
+  testTextDoesNotRepeatTheOriginalErrorOfANestedSpawn =>
+    // The inner error's own text is in its hint; its `reason` adds nothing.
+    e := self raisedBy: [Bt6835NestedStart spawn]
+    self assert: (e hint includesSubstring: "cannot listen")
+    self deny: (e hint includesSubstring: "start_cause")
+
+  testSecretStaysHiddenInTheText =>
+    e := self raisedBy: [Bt6835SecretErrorStart spawn]
+    self assert: e reason reason key equals: "zqxv-key-marker"
+    self deny: (e hint includesSubstring: "zqxv-key-marker")
+    self deny: (e message includesSubstring: "zqxv-key-marker")
+    self deny: (e printString includesSubstring: "zqxv-key-marker")
+    self deny: (e reason printString includesSubstring: "zqxv-key-marker")
+    // How a logger writes the whole error.
+    written := (Erlang beamtalk_error) term_text: e
+    self deny: (written includesSubstring: "zqxv-key-marker")
+    self assert: (written includesSubstring: "cannot log in")
+
+  // === Native actors ===
+  testNativeActor =>
+    crashed := self raisedBy: [Bt4577NativeCounter spawnWith: #{#initFailure => #crash}]
+    self assert: crashed reason equals: #init_failure_requested
+    stopped := self raisedBy: [Bt4577NativeCounter spawnWith: #{#initFailure => #stop}]
+    self assert: (stopped reason isKindOf: TypeError)
+    ignored := self raisedBy: [Bt4577NativeCounter spawnWith: #{#initFailure => #ignore}]
+    self assert: ignored reason equals: #ignore
+
+  // === Supervisors ===
+  testSupervisorChild =>
+    self assertCustomCause: (Bt6835FailingSup supervise) error
+    self assertCustomCause: (Bt6835FailingSup spawnAs: #bt6835_sup) error
+    self assertCustomCause: (self raisedBy: [Bt6835FailingSup spawn])
+
+  testSupervisorChildWithAnErlangError =>
+    e := (Bt6835ErlangFailingSup supervise) error
+    self assert: e kind equals: #supervisor_start_failed
+    self assert: e reason equals: #badarith
+
+  testPoolChild =>
+    pool := Bt6835FailingPool spawn
+    self assertCustomCause: (pool startChild) error
+    self assertCustomCause: (pool startChild: #{#port => 1}) error
+    self assertCustomCause: (pool startChild: #{#port => 1} name: #bt6835_child) error
+    pool stop
+
+  testSupervisorInitialize =>
+    e :: Dynamic := Bt3994FailingInitSup supervise error
+    self assert: e reason message equals: "bt3994 initialize failed"
+
+  // === Helpers ===
+  raisedBy: block =>
+    [
+      block value
+      nil
+    ] on: Error do: [:e | e]
+
+  assertRaising: spawn =>
+    self assertCustom: (self raisedBy: [spawn value: Bt6835CustomErrorStart])
+    self assertPlain: (self raisedBy: [spawn value: Bt6835PlainErrorStart])
+    self assertErlang: (self raisedBy: [spawn value: Bt6835ErlangErrorStart])
+
+  assertAnswering: spawn =>
+    self assertCustom: (spawn value: Bt6835CustomErrorStart) error
+    self assertPlain: (spawn value: Bt6835PlainErrorStart) error
+    self assertErlang: (spawn value: Bt6835ErlangErrorStart) error
+
+  assertCustom: e =>
+    self assert: e class equals: InstantiationError
+    self assert: (e hint includesSubstring: "cannot listen")
+    self assertCustomCause: e
+
+  assertCustomCause: e =>
+    self assert: e reason class equals: Bt6835StartError
+    self assert: e reason message equals: "cannot listen"
+    self assert: e reason reason equals: #eaddrinuse
+
+  assertPlain: e =>
+    self assert: e class equals: InstantiationError
+    self assert: (e hint includesSubstring: "no such port")
+    self assert: (e reason isKindOf: Error)
+    self assert: e reason message equals: "no such port"
+    self assert: e reason reason equals: nil
+
+  assertErlang: e =>
+    self assert: e class equals: InstantiationError
+    self assert: (e hint includesSubstring: "badarith")
+    self assert: e reason equals: #badarith

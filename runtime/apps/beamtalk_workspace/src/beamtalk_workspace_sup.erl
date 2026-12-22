@@ -199,6 +199,9 @@ init(Config) ->
         false ->
             ok;
         true ->
+            %% ADR 0167 §4: only a class compiled in a development workspace gets the check of
+            %% constructors that run in the caller, like the development builds it starts from.
+            ok = application:set_env(beamtalk_compiler, constructor_check, Mode =:= workspace),
             case application:ensure_all_started(beamtalk_compiler) of
                 {ok, _} ->
                     ok;

@@ -4,6 +4,8 @@
 // BT-6665: `x class`, `x perform: #class` and the nested `perform:` forms answer
 // the same class object for one value of every runtime-dispatched kind, and the
 // reflective selectors answer a class object the same way however they are sent.
+// BT-6887: `respondsTo:` agrees with what the send does, direct or through
+// `perform:`, for every kind.
 
 TestCase subclass: PerformClassConformanceTest
 
@@ -14,6 +16,81 @@ TestCase subclass: PerformClassConformanceTest
     self assert: (x perform: #class withArguments: #()) equals: x class
     self assert: (x perform: #perform: withArguments: #(#class)) equals: x class
     self assert: (x perform: #perform:withArguments: withArguments: #(#class, #())) equals: x class
+
+  // `respondsTo:` answers the same however it is sent, and a send of `known`
+  // works while a send of `unknown` is not understood.
+  checkResponds: x known: known unknown: unknown =>
+    self assert: (x respondsTo: known) equals: true
+    self assert: (x perform: #respondsTo: withArguments: #(known)) equals: true
+    self assert: (x respondsTo: unknown) equals: false
+    self assert: (x perform: #respondsTo: withArguments: #(unknown)) equals: false
+    x perform: known
+    self should: [x perform: unknown] raise: #does_not_understand
+
+  // A handle that is a tuple at run time is a kind of its class, not of `Tuple`.
+  checkKind: x expected: expected =>
+    self assert: (x isKindOf: expected) equals: true
+    self assert: (x perform: #isKindOf: withArguments: #(expected)) equals: true
+    self assert: (x isKindOf: Tuple) equals: false
+    self assert: (x perform: #isKindOf: withArguments: #(Tuple)) equals: false
+
+  testValuesRespondTo =>
+    self checkResponds: 3 known: #abs unknown: #size
+    self checkResponds: 2.5 known: #abs unknown: #size
+    self checkResponds: "x" known: #size unknown: #abs
+    self checkResponds: #sym known: #asString unknown: #abs
+    self checkResponds: (Erlang erlang list_to_binary: #(255)) known: #size unknown: #abs
+    self checkResponds: (Erlang erlang list_to_bitstring: #(<<1:3>>)) known: #bitSize unknown: #size
+    self checkResponds: nil known: #isNil unknown: #size
+    self checkResponds: true known: #not unknown: #size
+    self checkResponds: false known: #not unknown: #size
+    self checkResponds: #(1, 2) known: #size unknown: #abs
+    self checkResponds: {1, 2} known: #size unknown: #abs
+    self checkResponds: #{#a => 1} known: #size unknown: #abs
+    self checkResponds: (Set new) known: #size unknown: #abs
+    self checkResponds: [1] known: #value unknown: #size
+
+  testProcessTermsRespondTo =>
+    self checkResponds: (Erlang erlang self) known: #isAlive unknown: #size
+    self checkResponds: (Erlang erlang make_ref) known: #printString unknown: #size
+
+  // A future is a 2-tuple at run time, but it is not a `Tuple`.
+  testFutureRespondsTo =>
+    f := (Erlang beamtalk_future) new
+    self checkResponds: f known: #printString unknown: #size
+    self checkKind: f expected: Future
+
+  testObjectsRespondTo =>
+    self checkResponds: (Bt6023RootAssignValue new) known: #printString unknown: #size
+    a := Bt6023RootAssignActor spawn
+    [self checkResponds: a known: #printString unknown: #size] ensure: [a stop]
+
+  // A supervisor handle is a 4-tuple at run time, but it is not a `Tuple`.
+  testSupervisorRespondsTo =>
+    sup := (Bt6570SuperSupervisor supervise) unwrap
+    [
+      self checkResponds: sup known: #count unknown: #size
+      self assert: (sup respondsTo: #stop) equals: true
+      self assert: (sup perform: #respondsTo: withArguments: #(#stop)) equals: true
+      self checkKind: sup expected: Bt6570SuperSupervisor
+    ] ensure: [sup stop]
+
+  testDynamicSupervisorRespondsTo =>
+    sup := (TypePatternDynamicSupervisorFixture supervise) unwrap
+    [
+      self checkResponds: sup known: #count unknown: #size
+      self assert: (sup respondsTo: #stop) equals: true
+      self assert: (sup respondsTo: #startChild) equals: true
+    ] ensure: [sup stop]
+
+  testRuntimeRecordsRespondTo =>
+    ex := [Error signal: "x"] on: Error do: [:e | e]
+    self checkResponds: ex known: #message unknown: #size
+    frame := [1 / 0] on: Exception do: [:e | e stackTrace first]
+    self checkResponds: frame known: #printString unknown: #size
+    self checkResponds: (Counter >> #getValue) known: #selector unknown: #size
+    self checkResponds: Integer known: #name unknown: #size
+    self checkResponds: Integer class known: #name unknown: #size
 
   testNumbersAndText =>
     self check: 3 expected: Integer
