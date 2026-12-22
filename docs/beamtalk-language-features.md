@@ -6603,11 +6603,18 @@ edit raises a structured `class_not_found` naming it, never `noproc`, and the
 class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `subclasses`, `allSubclasses`, `methods`, `allMethods`, `localMethods`,
 `includesSelector:`, `instVarNames`, `doc`, `sourceFile`, ...) answer for the class that
-holds the name, `[]` / `false` / `nil` when none does (`Counter class superclass`
-answers `Class`, as for a root class); a reflection read may restart a class that crashed.
-`shapeVersion` needs the class itself and raises `class_not_found` when none holds the name. No read or edit goes through the pid the object holds. The exceptions are `liveName`,
-which answers `nil` once the class behind the object's process is removed (BT-6291),
-and the `isKindOf:` cache, which only checks that the pids it was computed from are alive.
+holds the name. A read already under way when the class is removed answers `[]` / `false` /
+`nil` (`Counter class superclass` answers `Class`, as for a root class); a message sent after
+the removal is covered below. A reflection read may restart a class that crashed.
+`shapeVersion` needs the class itself and raises `class_not_found` when none holds the name.
+While a class holds the name, no read or edit goes through the pid the object holds. The
+exceptions are `liveName`, which answers `nil` once the class behind the object's process is
+removed (BT-6291), and the `isKindOf:` cache, which only checks that the pids it was computed
+from are alive.
+
+A message sent through a class object after its class has been removed (one held in a
+variable, or in a list from an earlier `allSubclasses`) raises `class_not_found` naming the
+class, or reaches the new class once the name is defined again; `liveName` answers `nil`.
 
 **A class object follows a rename** (BT-6479). A class object kept across `renameTo:`
 keeps working: `name` answers the new name and the edits act on the renamed class. The
@@ -6617,8 +6624,8 @@ name is resolved in this order:
    the old name after the rename wins here, since a class object stands for its name;
 2. otherwise the rename record leads from the held name to the class's current name (a
    chain of renames is followed);
-3. otherwise no class is there: a read answers `[]` / `false` / `nil` and an edit raises
-   `class_not_found`. A class removed after the rename is gone.
+3. otherwise no class is there: a read already under way answers `[]` / `false` / `nil`, and
+   a later message or an edit raises `class_not_found`. A class removed after the rename is gone.
    A class object whose class was renamed and then killed while it had no module (a
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
