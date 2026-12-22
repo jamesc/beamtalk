@@ -346,6 +346,10 @@ sealed typed Object subclass: File native: beamtalk_file
 
   /// Delete a file or empty directory (class method).
   ///
+  /// A symbolic link is removed itself, whether it points at a file, a
+  /// directory or nothing; its target is not touched. Do not write a link with
+  /// a trailing `/`: that names what it points at, and the answer is an error.
+  ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
@@ -356,6 +360,12 @@ sealed typed Object subclass: File native: beamtalk_file
 
   /// Recursively delete a directory tree (class method).
   ///
+  /// Symbolic links are removed, not followed: the path itself, or a link
+  /// inside the tree, goes, and what it points at stays. The exception is a
+  /// link written with a trailing `/`: it names the directory it points at, so
+  /// that directory's contents are deleted (and the answer is an error, with
+  /// the link and the emptied directory still there).
+  ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
   /// ## Examples
@@ -365,6 +375,8 @@ sealed typed Object subclass: File native: beamtalk_file
   class deleteAll: path :: String -> Result(Nil, Error) => self delegate
 
   /// Rename or move a file or directory (class method).
+  ///
+  /// A symbolic link is moved itself; its target stays where it is.
   ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
   ///
