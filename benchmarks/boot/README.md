@@ -8,11 +8,57 @@ just bench-boot 5          # 5 runs
 BOOT_BENCH_LOAD=examples/conduit/_build/dev/ebin:examples/conduit/_build/deps/catalina/ebin just bench-boot
 ```
 
-Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtalk_runtime)`, which registers every stdlib class), `classes`, `processes`, `init_sum_ms` (time inside the per-class `beamtalk_object_class:init/1`, `-1` once that process is gone), `load_ms` and `loaded_modules` (loading the `bt@*.beam` modules in `BOOT_BENCH_LOAD`, each running its `on_load` registration). The last line gives the medians.
+Each run prints `start_ms` (wall time of `application:ensure_all_started(beamtalk_runtime)`, which registers every stdlib class), `classes`, `processes`, `init_sum_ms` (time inside the per-class `beamtalk_object_class:init/1`, `-1` once that process is gone), `load_ms` and `loaded_modules` (activating the `bt@*.beam` modules in `BOOT_BENCH_LOAD` with `beamtalk_module_activation:activate_modules/2`, as a release and an escript do). The last line gives the medians.
 
 `BEAMTALK` selects the build, as for `bench-vs-elixir`.
 
-## Baseline
+## Where the time goes
+
+Profiled on a 4-vCPU Intel Xeon at 2.3 GHz (cloud container, noisy), OTP 28.5, debug build. This machine is about three times slower than the Apple Silicon one below: compare numbers only within one table.
+
+Before and after BT-6701's two fixes, fresh nodes, the two builds alternating, 11 runs each. `load_ms` is Conduit and its five dependencies (132 class modules):
+
+| Measure | Before, best / median | After, best / median |
+|---|--:|--:|
+| `start_ms` | 520 / 563 ms | 299 / 390 ms |
+| `load_ms` | 1,344 / 1,605 ms | 595 / 639 ms |
+
+- **Every class was registered twice.** Loading the module ran its `on_load` registration, and activation then called `register_class/0` again, which was a full reload of the class.
+- **Every first registration swept the whole cross-reference index** for older rows that a new class cannot have. The next call waited for that scan, so the cost per class grew with the number of classes loaded. This is why a package class cost more than a stdlib class.
+
+What is left, from a call trace (`erlang:trace/3` with return times; one run; tracing adds roughly a third to a half, so read the shares):
+
+| Phase | Runtime start, 137 class and protocol modules | Conduit, 132 modules |
+|---|--:|--:|
+| Whole phase | 589 ms | 781 ms |
+| Find and read the `.beam` files | 57 ms | 60 ms |
+| `erlang:prepare_loading/2` | 120 ms | 162 ms |
+| `erlang:finish_loading/1` | 127 ms | 134 ms |
+| `erlang:finish_after_on_load/2` | 78 ms | 94 ms |
+| Class registration (`beamtalk_class_builder:register/1`) | 121 ms | 210 ms |
+| &nbsp;&nbsp;of which the cross-reference index | 34 ms | 139 ms |
+| &nbsp;&nbsp;of which the metadata row | 31 ms | 25 ms |
+| &nbsp;&nbsp;of which the acknowledgement | 21 ms | 17 ms |
+| &nbsp;&nbsp;of which `persistent_term` writes (inside the rows above) | up to 17 ms | up to 10 ms |
+| Ordering the modules | under 1 ms | not split out |
+| Everything else (code server round trips, waiting, other processes, tracing) | about 86 ms | about 121 ms |
+
+The runtime start column's code-loading rows cover all 186 modules loaded, 137 of them class and protocol modules. Loading code costs more than registering classes. It runs one module at a time, because `code:atomic_load/1` refuses a module that has an `on_load`.
+
+The cross-reference index costs Conduit more because its `senders` and `references` tables are `bag`s keyed by selector and class name. An insert compares the row with every row under the same key, and `Integer` alone has 1,403. Replaying the rows of the stdlib and Conduit into fresh tables (best of 5) takes 67 ms with `bag`, and 15 ms with `duplicate_bag` when each class's rows are made unique first.
+
+### What a batch could save
+
+Conduit's 132 class modules, recompiled from their `.core` files, 9 alternating runs, best / median:
+
+| Design | Load | Register | Total |
+|---|--:|--:|--:|
+| `on_load` registers each class (today) | | | 559 / 842 ms |
+| `on_load` does nothing, one load per module, then register each class | 313 / 439 ms | 133 / 241 ms | 455 / 671 ms |
+| No `on_load`, one load per module, then register each class | 225 / 321 ms | 137 / 197 ms | 363 / 584 ms |
+| No `on_load`, one `code:atomic_load/1`, then register each class | 97 / 116 ms | 124 / 187 ms | 244 / 329 ms |
+
+## Baseline before the fixes
 
 Main at `ad7388a88`, `dist/` build, OTP 28, Apple Silicon, 5 runs each:
 
@@ -20,6 +66,6 @@ Main at `ad7388a88`, `dist/` build, OTP 28, Apple Silicon, 5 runs each:
 |---|--:|
 | `start_ms` (136 stdlib classes, 217 processes) | 190 ms |
 | `init_sum_ms` (136 class-process inits) | 24 ms |
-| `load_ms`, Conduit and its five dependencies (132 class modules) | 279 ms |
+| `load_ms`, Conduit and its five dependencies (132 class modules), loading each module only | 279 ms |
 
-The class-process inits are about 13% of boot: most of the start time is elsewhere (module loading and `on_load`), profiled under BT-6701.
+The class-process inits are about 13% of boot: most of the start time is elsewhere, as the profile above shows. `load_ms` here loaded each module without activating it, so it is not comparable with later runs: it missed the second registration.

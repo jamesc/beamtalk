@@ -272,11 +272,11 @@ defmodule BtAttachWeb.Live.Dock.GitChanges do
   def present_side_param(side) when is_binary(side) and side != "", do: side
   def present_side_param(_), do: nil
 
-  # Revert one pending method patch (BT-2293). On success the prior body is
-  # re-installed (a fresh durable entry) and the Changes pane refreshes; a
-  # non-revertable entry (new-class, class-side, no prior body) renders the
-  # structured error the workspace returns. `side` (ADR 0112, BT-3187)
-  # disambiguates a same-selector instance-side entry from a class-side one.
+  # Revert one pending change (BT-2293). On success the Changes pane refreshes;
+  # an entry that cannot be reverted (no recoverable prior source, no active
+  # entry) renders the structured error the workspace returns. `side` (ADR
+  # 0112, BT-3187) disambiguates a same-selector instance-side entry from a
+  # class-side one.
   @doc false
   def revert_change(socket, class, selector, side) do
     case Facade.dispatch(
