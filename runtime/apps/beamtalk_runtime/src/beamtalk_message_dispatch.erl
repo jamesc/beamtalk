@@ -69,8 +69,11 @@ call 'beamtalk_message_dispatch':'send_number_comparison'(
 See: ADR 0006 (Unified Method Dispatch), ADR 0043 (Sync-by-Default Actor Messaging)
 """.
 -export([send/3, send/4, cast/3, send_number_coercion/4, send_number_comparison/4]).
-%% Exported for the receiver-classification tests (BT-5939).
+%% Exported for `beamtalk_pending_call` (ADR 0168) and the receiver-classification
+%% tests (BT-5939).
 -export([classify_receiver/1]).
+%% Exported for `beamtalk_pending_call` (ADR 0168).
+-export([from_reference/3]).
 
 %% A receiver whose dynamic send is answered by its class's compiled
 %% `dispatch/3` in the caller: a raw-term primitive or a `String`. The fast

@@ -8,6 +8,7 @@ The scripts in `scripts/ci/` that fail a build when a repository rule is broken,
 | `lint-test-hygiene.escript` (`lint-test-hygiene`) | Erlang | Erlang test hygiene over parsed forms: start-if-not-running blocks, `sys:replace_state` and runtime-table `ets` writes (a count ratchet), un-noted `timer:sleep` and `receive after` waits (the one sleep rule), `White-box:` reasons, and the runtime-owned table list | `test-hygiene-allowlist.txt`, `runtime-owned-ets-tables.txt` |
 | `lint-eunit-timeouts.escript` (`lint-eunit-timeouts`) | Erlang | A raised EUnit timeout is listed with its reason | `eunit-timeout-allowlist.txt` |
 | `lint-old-style-catch.escript` (`lint-old-style-catch`) | Erlang | No old-style `catch Expr` in runtime sources, tests, perf or benchmarks | none |
+| `lint-dictionary-reads.escript` (`lint-dictionary-reads`) | Erlang | Runtime sources never read a process's whole dictionary (`process_info(Pid, dictionary)`), which copies a busy actor's state | none |
 | `lint-binary-literal-encoding.escript` (`lint-binary-literal-encoding`) | Erlang | No non-ASCII inside an Erlang binary literal without `/utf8` | none |
 | `lint-duplicate-erlang-modules.sh` (`lint-duplicate-erlang-modules`) | bash | Every Erlang module name under `runtime/apps/*/{src,test}` is unique | none |
 | `lint-nlr-tuple-matches.sh` (`lint-nlr-tuple-matches`) | bash | The non-local-return tuple shape has one definition | none |

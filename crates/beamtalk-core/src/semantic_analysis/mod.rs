@@ -1895,6 +1895,14 @@ fn run_native_and_match_validators(
         &mut result.diagnostics,
     );
 
+    // Warn on a `PendingCall send:to:` in an actor whose `handleInfo:` never
+    // sees the answer (ADR 0168 § 5).
+    validators::check_pending_call_receiver(
+        module,
+        &result.class_hierarchy,
+        &mut result.diagnostics,
+    );
+
     // Warn on a `match:` arm whose body is a bare block literal (BT-4028):
     // the arm answers the Block without running it. Skipped when every arm
     // is a block literal (an intentional block-valued match).

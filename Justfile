@@ -1010,6 +1010,7 @@ lint-repo: \
     lint-binary-literal-encoding \
     lint-compiler-made-names \
     lint-coverage-skips \
+    lint-dictionary-reads \
     lint-duplicate-erlang-modules \
     lint-duplicate-tests \
     lint-eunit-timeouts \
@@ -1367,6 +1368,12 @@ test-lint-eunit-timeouts:
 # (deprecated in OTP 29); use `try ... catch ... end`. Unix-only; Linux CI covers it.
 lint-old-style-catch:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-old-style-catch escript scripts/ci/lint-old-style-catch.escript
+
+# Guard (BT-6848): no runtime code reads another process's whole dictionary, which copies
+# a busy actor's state. Runs its self-test first. Unix-only; Linux CI covers it.
+lint-dictionary-reads:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-dictionary-reads escript scripts/ci/lint-dictionary-reads.escript --self-test
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-dictionary-reads escript scripts/ci/lint-dictionary-reads.escript
 
 # Ratchet lint: flag workaround/limitation comments lacking a BT-NNNN tracking
 # reference (BT-2347). Ships with an allowlist snapshot of pre-existing offenders
