@@ -724,32 +724,32 @@ const MAX_PRIV_ENTRIES: u64 = 100_000;
 const MAX_PRIV_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// What is left of the [`MAX_PRIV_ENTRIES`]/[`MAX_PRIV_BYTES`] allowance
-/// while a release's `priv/` trees are staged.
-pub(super) struct PrivBudget {
+/// while `priv/` trees are staged, or checked for an escript.
+pub struct PrivBudget {
     entries: u64,
     bytes: u64,
 }
 
 impl PrivBudget {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_limits(MAX_PRIV_ENTRIES, MAX_PRIV_BYTES)
     }
 
-    fn with_limits(entries: u64, bytes: u64) -> Self {
+    pub fn with_limits(entries: u64, bytes: u64) -> Self {
         Self { entries, bytes }
     }
 
-    fn take(&mut self, path: &std::path::Path, bytes: u64) -> Result<()> {
+    pub fn take(&mut self, path: &std::path::Path, bytes: u64) -> Result<()> {
         if self.entries == 0 {
             miette::bail!(
-                "priv/ staging stopped at '{}': more than {MAX_PRIV_ENTRIES} files and \
+                "reading priv/ stopped at '{}': more than {MAX_PRIV_ENTRIES} files and \
                  directories in total (a directory symlink to somewhere large?)",
                 path.display()
             );
         }
         if bytes > self.bytes {
             miette::bail!(
-                "priv/ staging stopped at '{}': more than {MAX_PRIV_BYTES} bytes in total \
+                "reading priv/ stopped at '{}': more than {MAX_PRIV_BYTES} bytes in total \
                  (a symlink to somewhere large?)",
                 path.display()
             );

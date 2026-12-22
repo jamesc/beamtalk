@@ -45,7 +45,7 @@ use beamtalk_package::manifest::{self, ParsedManifest, ReleaseConfig};
 use crate::beam_compiler::escape_erlang_string;
 
 use super::beam_environment::BeamEnvironment;
-use super::release::assembly::{ebin_files, priv_dirs, resolve_priv_dir};
+use super::release::assembly::{PrivBudget, ebin_files, priv_dirs, resolve_priv_dir};
 use super::release::closure::{
     AppClosure, StagedApp, compute_app_closure, is_runtime_app, stage_native_apps,
 };
@@ -253,12 +253,13 @@ fn escript_closure(
 fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions) -> Result<()> {
     let mut libraries = String::new();
     let mut others = String::new();
+    let mut budget = PrivBudget::new();
     for app in apps {
         let mut files = Vec::new();
         let mut seen = HashSet::new();
         for (dir, kind) in priv_dirs(app) {
             let (_, package) = resolve_priv_dir(&dir, kind)?;
-            collect_files(&dir, &package, &mut files, &mut seen)?;
+            collect_files(&dir, &package, &mut budget, &mut files, &mut seen)?;
         }
         files.sort();
         let (native, rest): (Vec<_>, Vec<_>) =
@@ -294,7 +295,12 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
 /// `x.dylib`).
 fn is_native_library(file: &Utf8Path) -> bool {
     let name = file.file_name().unwrap_or_default().to_ascii_lowercase();
-    name.contains(".so.")
+    let versioned = name.rsplit_once(".so.").is_some_and(|(_, version)| {
+        version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    });
+    versioned
         || matches!(
             Utf8Path::new(&name).extension(),
             Some("so" | "dll" | "dylib")
@@ -321,10 +327,12 @@ fn list_files(out: &mut String, app: &str, files: &[Utf8PathBuf]) {
 /// `priv/`. A link to a directory outside the package is an error, as there: it
 /// can lead to any part of the disk, and may hide a native library. `seen`
 /// holds the canonical directories already walked, so a link back to one ends
-/// there.
+/// there. `budget` limits the walk, as the project's own `priv/` may be a link
+/// to anywhere.
 fn collect_files(
     dir: &Utf8Path,
     package: &Path,
+    budget: &mut PrivBudget,
     files: &mut Vec<Utf8PathBuf>,
     seen: &mut HashSet<PathBuf>,
 ) -> Result<()> {
@@ -349,9 +357,10 @@ fn collect_files(
         .wrap_err_with(context)?;
     for entry in entries {
         let path = entry.into_diagnostic()?.into_path();
+        budget.take(path.as_std_path(), 0)?;
         // `is_dir` follows links; a dangling one is listed as a file.
         if path.is_dir() {
-            collect_files(&path, package, files, seen)?;
+            collect_files(&path, package, budget, files, seen)?;
         } else {
             files.push(path);
         }
@@ -917,7 +926,13 @@ mod tests {
     #[test]
     fn test_priv_native_library_is_an_error_naming_package_and_files() {
         let options = beamtalk_core::CompilerOptions::default();
-        for library in ["nif.so", "sub/libz.so.1", "nif.dll", "nif.dylib"] {
+        for library in [
+            "nif.so",
+            "sub/libz.so.1",
+            "libz.so.1.2.13",
+            "nif.dll",
+            "nif.dylib",
+        ] {
             let err = priv_error(&["data.txt", library], &options).expect("an error");
             assert!(err.contains("  pkg:\n"), "got: {err}");
             assert!(err.contains(library), "got: {err}");
@@ -972,13 +987,39 @@ mod tests {
     }
 
     #[test]
+    fn test_collect_files_stops_at_the_entry_limit() {
+        let dir = ScratchDir::new("priv-limit");
+        let private = dir.path.join("priv");
+        std::fs::create_dir_all(&private).expect("mkdir priv");
+        for file in ["a", "b", "c"] {
+            std::fs::write(private.join(file), b"").expect("write priv file");
+        }
+        let package = std::fs::canonicalize(&dir.path).expect("canonical package");
+        let walk = |entries| {
+            let mut files = Vec::new();
+            let mut budget = PrivBudget::with_limits(entries, 0);
+            collect_files(
+                &private,
+                &package,
+                &mut budget,
+                &mut files,
+                &mut HashSet::new(),
+            )
+            .map(|()| files.len())
+        };
+        assert_eq!(walk(3).expect("within the limit"), 3);
+        let err = walk(2).unwrap_err().to_string();
+        assert!(err.contains("reading priv/ stopped at"), "got: {err}");
+    }
+
+    #[test]
     fn test_priv_other_files_fail_only_with_warnings_as_errors() {
         let options = beamtalk_core::CompilerOptions::default();
         let strict = beamtalk_core::CompilerOptions {
             warnings_as_errors: true,
             ..options.clone()
         };
-        let files = ["cacerts.pem", "sub/nif.c"];
+        let files = ["cacerts.pem", "sub/nif.c", "page.so.html"];
         assert_eq!(priv_error(&files, &options), None);
         let err = priv_error(&files, &strict).expect("an error");
         for file in files {
