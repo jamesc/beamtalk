@@ -281,12 +281,30 @@ Actor subclass: ResourceActor
 | Aspect | `initialize` | `terminate:` |
 |--------|--------------|--------------|
 | Called on | `spawn` / `spawnWith:` | `stop`, `stopWith:`, supervisor shutdown (`rest_for_one`/`one_for_all` cascade, direct `terminate:`), linked exit |
-| Error effect | Spawn fails with `InstantiationError` | Shutdown proceeds anyway |
+| Error effect | Spawn fails with `InstantiationError`; its `reason` is the original error | Shutdown proceeds anyway |
 | Called on `kill`? | N/A | No — `kill` bypasses `terminate:` |
 | Side effect | — | Overriding `terminate:` causes the actor to trap exits (`process_flag(trap_exit, true)`); actors without an override keep untrapped link semantics |
 | Actor state | Accessible via `self.field` | Accessible via `self.field` |
 
 Both hooks are optional — actors without them work normally.
+
+**When `initialize` raises** — the caller of the spawn gets an `InstantiationError`. Its `hint` shows the original error as text, and its `reason` answers the error itself: the exception object if a Beamtalk error was raised, with its class, `message` and `reason`, otherwise the Erlang term (`#badarith`). So a caller can tell "port in use" from "permission denied" without reading text:
+
+```beamtalk
+Actor subclass: PortListener
+  state: port = 80
+
+  initialize => Error signal: "cannot listen" reason: #eaddrinuse
+```
+
+```beamtalk
+e := [PortListener spawn] on: InstantiationError do: [:ex | ex]
+e reason message   // => "cannot listen"
+e reason reason    // => #eaddrinuse
+(PortListener spawnAs: #web) error reason reason   // => #eaddrinuse
+```
+
+It is the same for `spawnWith:`, `spawnMonitored`, `spawnAs:` and its variants, a spawn on another node (`spawnOn:`), and the forms that answer a `Result`. If a supervisor does not start because a child's `initialize` raised, the `reason` of the supervisor's own error (`#supervisor_start_failed`, or `#child_start_failed` from a pool) is the child's original error. `spawnMonitoredAsync` has no error to raise: the failure arrives in the `#DOWN` message.
 
 **Stopping with a reason** — `stop` stops an actor with reason `#normal`. `stopWith: reason` (and `stopWith: reason timeout: ms`) stops it with any reason you choose; `terminate:` receives exactly that reason, and so does every `onExit:` block. This lets an actor route its cleanup on *why* it stopped, OTP-style:
 

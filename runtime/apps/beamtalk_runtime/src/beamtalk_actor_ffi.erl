@@ -1155,14 +1155,13 @@ proxy_ref_for_scope(global, Name) -> {global, Name}.
 
 -spec generic_spawn_error(atom(), atom(), term()) -> #beamtalk_error{}.
 generic_spawn_error(ClassName, Selector, Reason) ->
-    Error = beamtalk_error:with_hint(
-        beamtalk_error:with_selector(
-            beamtalk_error:new(instantiation_error, ClassName),
-            Selector
-        ),
-        beamtalk_error:format_text("spawn failed: ~tp", [Reason])
+    Error = beamtalk_error:new_fmt(
+        instantiation_error, ClassName, Selector, "spawn failed: ~tp", [Reason]
     ),
-    beamtalk_error:with_details(Error, beamtalk_supervisor_errors:reason_details(Reason)).
+    beamtalk_error:with_start_cause(
+        beamtalk_error:with_details(Error, beamtalk_supervisor_errors:reason_details(Reason)),
+        Reason
+    ).
 
 -doc """
 Catch-all for an unusual `erpc`/remote-side failure on a non-spawn remote op

@@ -10,7 +10,7 @@
 
 use super::super::CoreErlangGenerator;
 use beamtalk_cerl_doc::docvec;
-use beamtalk_cerl_doc::{Document, INDENT, leaf, line, nest};
+use beamtalk_cerl_doc::{Document, INDENT, form, leaf, line, nest};
 use beamtalk_core::ast::Module;
 
 /// Which family of per-actor-module spawn entry points to generate or call.
@@ -141,6 +141,21 @@ impl SpawnVariant {
     }
 }
 
+/// Raises `SpawnErr2`, the error of a start that failed with `Reason`, with the
+/// original error recorded on it for `Exception>>reason`. Shared with the
+/// `native:` facade.
+pub(super) fn raise_start_failure_doc() -> Document<'static> {
+    form::call(
+        "beamtalk_error",
+        "raise",
+        [form::call(
+            "beamtalk_error",
+            "with_start_cause",
+            [leaf::var("SpawnErr2"), leaf::var("Reason")],
+        )],
+    )
+}
+
 impl CoreErlangGenerator {
     /// The `#beamtalk_object{}` a successful spawn of this class answers for
     /// the started `Pid`.
@@ -197,7 +212,7 @@ impl CoreErlangGenerator {
                                         ],
                                         line()
                                     ),
-                                    "call 'beamtalk_error':'raise'(SpawnErr2)",
+                                    raise_start_failure_doc(),
                                 ]
                             ),
                         ]
