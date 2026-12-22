@@ -296,7 +296,11 @@ init(Config) ->
         exit_code => nil,
         port_closed => false
     },
-    {ok, State, {continue, {confirm_spawn, Options, Executable, maps:get(opener, Config, none)}}}.
+    %% A crash report prints this term, so it holds no variable's value: only
+    %% whether the environment is clean, which is what `confirm_spawn/4` reads.
+    Clean = maps:map(fun(clean_env, _Env) -> #{} end, maps:with([clean_env], Options)),
+    Opener = maps:get(opener, Config, none),
+    {ok, State, {continue, {confirm_spawn, Clean, Executable, Opener}}}.
 
 -doc """
 Confirm the spawn and tell the opener. Runs before any other message is
@@ -305,9 +309,9 @@ crash; `terminate/2` closes the port.
 """.
 -spec handle_continue(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
 handle_continue(
-    {confirm_spawn, Options, Executable, Opener}, #{port := Port, child_id := ChildId} = State
+    {confirm_spawn, Clean, Executable, Opener}, #{port := Port, child_id := ChildId} = State
 ) ->
-    Answer = beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Options),
+    Answer = beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Clean),
     case Opener of
         {Pid, Ref} -> Pid ! {Ref, Answer};
         none -> ok

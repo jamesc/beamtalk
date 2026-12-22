@@ -808,6 +808,25 @@ refused_spawn_is_an_error_result() ->
     beamtalk_test_wait:until(fun() -> children() -- Before =:= [] end),
     Collector ! stop.
 
+%% `init/1` hands the wait on in a term that a crash report would print.
+clean_environment_values_are_not_kept_test() ->
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    Env = #{<<"TOKEN">> => <<"zqxv-planted-value">>},
+    {ok, State, Continue} = beamtalk_reactive_subprocess:init(#{
+        executable => Exe, args => Args, clean_env => Env, notify => Notify
+    }),
+    try
+        {noreply, State} = beamtalk_reactive_subprocess:handle_continue(
+            element(2, Continue), State
+        ),
+        Text = lists:flatten(io_lib:format("~p", [{State, Continue}])),
+        ?assertEqual(nomatch, string:find(Text, "zqxv-planted-value"))
+    after
+        beamtalk_reactive_subprocess:terminate(normal, State),
+        Collector ! stop
+    end.
+
 open_clean(Notify) ->
     {Exe, Args} = sleep_cmd(),
     beamtalk_reactive_subprocess:openClean(Exe, Args, #{}, <<"/">>, Notify).
