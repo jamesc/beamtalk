@@ -132,6 +132,47 @@ precheck_flags_stale_caller_without_installing_test_() ->
         end}}.
 
 %%====================================================================
+%% BT-6772: `-> Self(R)` and a type over a class that is not loaded
+%%====================================================================
+
+%% The dependent does not type check against either new type. The advisory
+%% before the save and the re-check after it must both say so.
+new_type_source() ->
+    "Object subclass: PrecheckBox(E)\n"
+    "  size -> Integer => 42".
+
+new_type_dashboard_source() ->
+    "Object subclass: PrecheckBoxDashboard\n"
+    "  refresh: c :: PrecheckBox(String) -> Integer => (c size) + 1".
+
+patch_to_a_type_without_an_atom_is_rechecked_test_() ->
+    {timeout, 30,
+        {foreach, fun precheck_setup/0, fun precheck_teardown/1, [
+            ?_test(patch_is_rechecked_with_type(<<"Self(R)">>)),
+            ?_test(patch_is_rechecked_with_type(<<"List(PrecheckNeverLoadedClass)">>))
+        ]}}.
+
+patch_is_rechecked_with_type(Type) ->
+    {ok, <<"PrecheckBox">>, _, _, _} = beamtalk_repl_eval:do_eval(new_type_source(), state0()),
+    {ok, <<"PrecheckBoxDashboard">>, _, _, _} = beamtalk_repl_eval:do_eval(
+        new_type_dashboard_source(), state0()
+    ),
+    ?assertEqual(error, beamtalk_text:to_existing_atom(Type)),
+    Method = <<"size -> ", Type/binary, " => nil">>,
+    {ok, #{findings := Before}} = beamtalk_repl_loader_methods:precheck_method(
+        <<"PrecheckBox">>, <<"size">>, Method, false
+    ),
+    ?assertMatch([#{owner := <<"PrecheckBoxDashboard">>}], Before),
+    {ok, _, _, _, _} = beamtalk_repl_eval:do_eval(
+        binary_to_list(<<"PrecheckBox >> ", Method/binary>>), state0()
+    ),
+    #{findings := After} = beamtalk_recheck:trigger(
+        <<"PrecheckBox">>, <<"size">>, instance, signature_change
+    ),
+    ?assertMatch([#{owner := <<"PrecheckBoxDashboard">>}], After),
+    ?assertEqual(error, beamtalk_text:to_existing_atom(Type)).
+
+%%====================================================================
 %% Pre-save advisory flags a would-be-stale caller — class side (only the
 %% instance side above was exercised until now: `IsClassMethod = true`
 %% threads a different meta key (`class_method_info`, `method_info_key/1`)

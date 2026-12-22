@@ -1100,6 +1100,10 @@ impl ClassHierarchy {
         if !(stdlib_mode && class.is_abstract) {
             for method in &class.methods {
                 let selector = method.selector.name();
+                // `hash` has its own error, `check_hash_methods` (BT-6774).
+                if selector == "hash" {
+                    continue;
+                }
                 if let Some((owner, _)) =
                     self.find_sealed_method_in_ancestors(superclass.name.as_str(), &selector)
                 {

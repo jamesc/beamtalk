@@ -1039,6 +1039,8 @@ in the cycle warning.
 -spec find_class_side_method(selector(), class_name() | none, class_name()) ->
     class_side_found().
 find_class_side_method(Selector, StartName, ClassName) ->
+    %% Asked once for the walk, not at every class that lacks the selector.
+    HasTwoNames = has_two_names(Selector),
     StepFun = fun(AncestorName, _Depth) ->
         case acknowledged_methods(AncestorName) of
             {ok, AncestorModule, Selectors} ->
@@ -1046,7 +1048,10 @@ find_class_side_method(Selector, StartName, ClassName) ->
                 %% reaches it raises the restart-limit error, whether or not it holds the
                 %% selector. A class whose process is only restarting is not down.
                 ok = beamtalk_class_registry:raise_if_down(AncestorName),
-                case lists:member(Selector, Selectors) of
+                IsHere =
+                    lists:member(Selector, Selectors) orelse
+                        (HasTwoNames andalso find_twin(Selector, Selectors) =/= error),
+                case IsHere of
                     true -> {found, {method, AncestorName, AncestorModule}};
                     false -> {next, superclass_from_ets(AncestorName)}
                 end;
@@ -1490,20 +1495,13 @@ raise_class_timeout(ClassPid, Selector, Timeout) ->
         false -> raise_class_busy(ClassPid, Selector, Timeout)
     end.
 
-%% Whether the class is in its first start, or its module's code is not loaded yet
-%% (BT-6804): the class process then puts a request that runs that code off.
+%% Whether the class is in its first start, or has put requests off until its module is
+%% loaded (BT-6804).
 -spec is_loading(pid()) -> boolean().
 is_loading(ClassPid) ->
     case acknowledged_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, Module} ->
-                    not beamtalk_class_metadata:is_code_loaded(ClassName, Module);
-                not_found ->
-                    false
-            end;
-        not_found ->
-            is_starting(ClassPid)
+        {ok, _} -> beamtalk_object_class:is_waiting_for_code(ClassPid);
+        not_found -> is_starting(ClassPid)
     end.
 
 -spec raise_class_busy(pid(), selector(), timeout()) -> no_return().
@@ -1760,7 +1758,10 @@ Returns {reply, Result} or test_spawn or {error, not_found}.
     #{selector() => term()}
 ) -> {reply, term()} | test_spawn | {error, not_found}.
 handle_class_method_call(Selector, Args, ClassName, Module, LocalClassMethods) ->
-    case maps:is_key(Selector, LocalClassMethods) of
+    case
+        maps:is_key(Selector, LocalClassMethods) orelse
+            registered_twin(Selector, LocalClassMethods) =/= error
+    of
         true ->
             %% Local class method found — invoke directly: the receiving class
             %% is its own defining class, in `Module`.
@@ -2013,7 +2014,22 @@ class_method_body(DefiningClass, Selector) ->
 class_method_fun_body(DefiningClass, Selector) ->
     case beamtalk_class_metadata:lookup_class_method_fun(DefiningClass, Selector) of
         {ok, #{block := Fun}} -> {runtime_fun, Fun};
-        error -> compiled
+        error -> class_method_twin_fun_body(DefiningClass, Selector)
+    end.
+
+%% The fun registered under the selector's other name (`registered_twin/2`).
+-spec class_method_twin_fun_body(class_name(), selector()) -> {runtime_fun, fun()} | compiled.
+class_method_twin_fun_body(DefiningClass, Selector) ->
+    maybe
+        %% First, so a compiled method of a class with runtime funs reads no row here.
+        true ?= has_two_names(Selector),
+        {ok, _Module, Selectors} ?= beamtalk_class_metadata:lookup_methods(DefiningClass),
+        {ok, Twin} ?= registered_twin(Selector, Selectors),
+        {ok, #{block := Fun}} ?=
+            beamtalk_class_metadata:lookup_class_method_fun(DefiningClass, Twin),
+        {runtime_fun, Fun}
+    else
+        _ -> compiled
     end.
 
 %% The one clause the two bodies treat differently. A fun has no module export
@@ -2264,8 +2280,11 @@ has_local_class_method(ClassName, Selector) ->
             true;
         error ->
             case beamtalk_class_metadata:lookup_methods(ClassName) of
-                {ok, _Module, Selectors} -> lists:member(Selector, Selectors);
-                not_found -> false
+                {ok, _Module, Selectors} ->
+                    lists:member(Selector, Selectors) orelse
+                        registered_twin(Selector, Selectors) =/= error;
+                not_found ->
+                    false
             end
     end.
 
@@ -2307,6 +2326,50 @@ class_method_fun_name(Selector) ->
             FunName;
         FunName ->
             FunName
+    end.
+
+-doc """
+The other name of the class method `Selector` in `Selectors` (a list, or the keys of
+a map), if it is there.
+
+A selector whose function name does not fit in an atom has two names: the one in
+the source, and its hash (`kw_<16-hex>`). Both give one `class_method_fun_name/1`.
+The compiler uses the source name in sends and in `__beamtalk_meta/0` whenever it
+fits in an atom. Before BT-6797 it used the hash in sends of a class literal and for
+generated keyword constructors, from 250 bytes on. A module compiled then still
+finds, and is found by, one compiled since.
+
+Any other selector has one name, and is answered by the length and prefix test alone.
+""".
+-spec registered_twin(selector(), [selector()] | #{selector() => term()}) ->
+    {ok, selector()} | error.
+registered_twin(Selector, Selectors) ->
+    case has_two_names(Selector) of
+        true when is_map(Selectors) -> find_twin(Selector, maps:keys(Selectors));
+        true -> find_twin(Selector, Selectors);
+        false -> error
+    end.
+
+-spec find_twin(selector(), [selector()]) -> {ok, selector()} | error.
+find_twin(Selector, Selectors) ->
+    FunName = class_method_fun_name(Selector),
+    IsTwin = fun(Other) ->
+        Other =/= Selector andalso has_two_names(Other) andalso
+            class_method_fun_name(Other) =:= FunName
+    end,
+    case lists:search(IsTwin, Selectors) of
+        {value, Twin} -> {ok, Twin};
+        false -> error
+    end.
+
+%% Whether `Selector` is a hashed selector, or long enough for its function name to be
+%% hashed (`class_` is 6 bytes of the 255 an atom can have). A selector that only looks
+%% like a hash passes too: `find_twin/2` compares the function names.
+-spec has_two_names(selector()) -> boolean().
+has_two_names(Selector) ->
+    case atom_to_binary(Selector, utf8) of
+        <<"kw_", _:16/binary>> -> true;
+        SelectorBin -> byte_size(SelectorBin) > 255 - byte_size(<<"class_">>)
     end.
 
 -spec derive_class_method_fun_name(selector()) -> atom().

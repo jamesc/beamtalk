@@ -76,6 +76,7 @@ and are enumerated through the owner of their metadata row
 %% gen_server callbacks
 -export([
     init/1,
+    is_waiting_for_code/1,
     handle_call/3,
     handle_continue/2,
     handle_cast/2,
@@ -89,17 +90,14 @@ and are enumerated through the owner of their metadata row
 
 -type class_name() :: atom().
 -type selector() :: atom().
-%% ADR 0068: Runtime representation of types in method_info metadata.
-%% Atoms for concrete types, tagged tuples for type parameters and generic types.
--type meta_type_repr() ::
-    atom()
-    | {type_param, Name :: atom(), Index :: integer()}
-    | {generic, Base :: atom(), Params :: [meta_type_repr()]}.
 -type method_info() :: #{
     arity => non_neg_integer(),
     block => fun(),
     is_sealed => boolean()
 }.
+
+%% Process dictionary key of the class process: see `is_waiting_for_code/1`.
+-define(WAITING_FOR_CODE_KEY, '$beamtalk_class_waiting_for_code').
 
 -record(class_state, {
     name :: class_name(),
@@ -126,11 +124,9 @@ and are enumerated through the owner of their metadata row
     %% Class-side method display signatures for :help command
     class_method_signatures = #{} :: #{selector() => binary()},
     %% ADR 0045: Machine-readable return-type map for chain resolution.
-    %% ADR 0068: Values may be atoms (concrete types) or tagged tuples:
-    %%   {type_param, Name :: atom(), Index :: integer()}
-    %%   {generic, Base :: atom(), Params :: [meta_type_repr()]}
-    method_return_types = #{} :: #{selector() => meta_type_repr()},
-    class_method_return_types = #{} :: #{selector() => meta_type_repr()},
+    %% ADR 0068: Values are atoms (concrete types) or tagged tuples.
+    method_return_types = #{} :: #{selector() => beamtalk_meta_type:repr()},
+    class_method_return_types = #{} :: #{selector() => beamtalk_meta_type:repr()},
     %% ADR 0033: Runtime-embedded documentation
     doc = none :: binary() | none,
     method_docs = #{} :: #{selector() => binary()},
@@ -1414,6 +1410,7 @@ when_module_loaded(Request, From, #class_state{name = ClassName, module = Module
             handle_call(Request, From, State#class_state{module_loaded = true});
         false ->
             Class = self(),
+            _ = put(?WAITING_FOR_CODE_KEY, true),
             %% Not linked or supervised on purpose: it ends when the code server ends the load.
             _ = spawn(fun() ->
                 %% A load that fails is answered by the request itself, as it always was.
@@ -1422,6 +1419,16 @@ when_module_loaded(Request, From, #class_state{name = ClassName, module = Module
             end),
             {noreply, State}
     end.
+
+-doc """
+Whether the class at `ClassPid` has put requests off until its module is loaded. Asks
+without a call, so also while the class process is busy (BT-6804). The code server cannot
+tell a load that is running from a module that does not exist.
+""".
+-spec is_waiting_for_code(pid()) -> boolean().
+is_waiting_for_code(ClassPid) ->
+    erlang:process_info(ClassPid, {dictionary, ?WAITING_FOR_CODE_KEY}) =:=
+        {{dictionary, ?WAITING_FOR_CODE_KEY}, true}.
 
 %% ADR 0114: see rename/2's doc.
 -spec call_rename_class(class_name(), #class_state{}) -> {reply, term(), #class_state{}}.
@@ -1755,6 +1762,7 @@ handle_cast(_Msg, State) ->
 
 %% BT-6804: a request `when_module_loaded/3` put off.
 handle_info({module_load_done, Module, Request, From}, #class_state{module = Current} = State0) ->
+    _ = erase(?WAITING_FOR_CODE_KEY),
     %% An update may have given the class another module since: check that one as well.
     State =
         case Module of

@@ -58,6 +58,7 @@ load_window_test_() ->
         {"new during a reload does not stall the load", fun new_during_reload/0},
         {"new to a class whose superclass is loading", fun new_with_superclass_loading/0},
         {"the caller's timeout bounds the wait for a loading class", fun caller_timeout/0},
+        {"a slow class whose module does not exist is not called loading", fun missing_module/0},
         {"a reload that adds an override: the inherited method answers until the code is current",
             fun reload_adds_override/0}
     ]}.
@@ -284,9 +285,7 @@ new_during_on_load() ->
     Sender = send(Name, new),
     settled(Sender),
     ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
-    ?assertBtError(
-        timeout, Name, new, beamtalk_object_class:class_send(Class, new, [], 10)
-    ),
+    ?assertMatch({match, _}, re:run(timeout_message(Class, new), "is still loading")),
     OnLoad ! release,
     ?assertEqual({value, ok}, answer(Loader)),
     ?assertEqual({value, {new, Module}}, answer(Sender)),
@@ -403,6 +402,20 @@ caller_timeout() ->
     ?assertEqual({ok, Class}, answer(Definer)),
     beamtalk_test_class:stop(Name).
 
+%% The class names a module there is no code for. It runs the method, which takes long.
+missing_module() ->
+    Name = beamtalk_test_unique:atom("BT6804Missing"),
+    Module = beamtalk_test_unique:atom("bt6804_missing"),
+    Test = self(),
+    Info = info(none, #{'new:' => fun(_Self, _Arg) -> hold(Test) end}),
+    {ok, Class} = answer(define(Name, Info#{module => Module})),
+    Sender = run(fun() -> beamtalk_object_class:class_send(Class, 'new:', [1]) end),
+    ?assertEqual(Class, held()),
+    ?assertMatch({match, _}, re:run(timeout_message(Class, new), "did not answer")),
+    Class ! release,
+    ?assertEqual({value, ok}, answer(Sender)),
+    beamtalk_test_class:stop(Name).
+
 %% `Sub` inherits `foo`; its reload defines one. The new row is published from the new
 %% module's `-on_load`, while `Sub`'s old code is still current. A send in that moment
 %% answers the inherited method, as before the reload, not `does_not_understand`.
@@ -464,6 +477,17 @@ hold(Test) ->
     receive
         release -> ok
     after 4500 -> ok
+    end.
+
+%% The message of the timeout error a send with a short timeout raises.
+timeout_message(Class, Selector) ->
+    try beamtalk_object_class:class_send(Class, Selector, [], 10) of
+        Answer -> erlang:error({answered, Answer})
+    catch
+        error:Wrapped ->
+            #beamtalk_error{kind = timeout, message = Message} = maps:get(error, Wrapped),
+            {beamtalk_string, Text} = Message,
+            Text
     end.
 
 %% The kind of the structured error `Fun` raises, in the process that calls this.

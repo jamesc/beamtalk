@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6774: the class the live ways of adding `hash` are tried on.
+
+Object subclass: Bt6774Plain
+
+  class answer -> Integer => 1

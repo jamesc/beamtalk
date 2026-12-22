@@ -1311,11 +1311,8 @@ pub mod test_support {
     type EcoStr = ecow::EcoString;
 
     /// Patterns that should never appear in valid Core Erlang output — Rust
-    /// Debug/Display leaks.
-    ///
-    /// Shared by `core_erlang_validity_tests.rs`'s proptest suite and the
-    /// `compile_pipeline` fuzz target so the two never drift.
-    pub const CORE_ERLANG_FORMAT_ARTIFACT_PATTERNS: &[&str] = &[
+    /// Debug/Display leaks. Checked by [`core_erlang_format_artifacts`].
+    const CORE_ERLANG_FORMAT_ARTIFACT_PATTERNS: &[&str] = &[
         "{:?}",
         "Document::",
         "BinaryOp(",
@@ -1326,29 +1323,55 @@ pub mod test_support {
         "TokenKind::",
     ];
 
+    /// The code of a Core Erlang text: `output` with the contents of quoted
+    /// atom/string literals and `%` comments removed, plus whether every
+    /// literal was closed. Both hold user text (method source, doc comments),
+    /// which must not count as generated code (BT-6816).
+    fn core_erlang_code_only(output: &str) -> (String, bool) {
+        let mut code = String::with_capacity(output.len());
+        let mut chars = output.chars();
+        let mut quote = None;
+
+        while let Some(ch) = chars.next() {
+            match quote {
+                Some(open) if ch == open => {
+                    quote = None;
+                    code.push(ch);
+                }
+                // Skip the escaped character, which may be the quote itself.
+                Some(_) if ch == '\\' => {
+                    chars.next();
+                }
+                Some(_) => {}
+                None if ch == '%' => {
+                    if chars.by_ref().any(|c| c == '\n') {
+                        code.push('\n');
+                    }
+                }
+                None => {
+                    if ch == '\'' || ch == '"' {
+                        quote = Some(ch);
+                    }
+                    code.push(ch);
+                }
+            }
+        }
+        (code, quote.is_none())
+    }
+
     /// Checks that parentheses, brackets, and braces are balanced in Core
-    /// Erlang output, skipping the contents of single- and double-quoted
-    /// atom/string literals (which may themselves contain unbalanced
-    /// delimiter characters).
+    /// Erlang output, ignoring quoted literals and comments (which may
+    /// themselves contain unbalanced delimiter characters), and that every
+    /// literal is closed.
     ///
     /// Shared by `core_erlang_validity_tests.rs`'s proptest suite and the
     /// `compile_pipeline` fuzz target so the two never drift.
     #[must_use]
     pub fn core_erlang_has_balanced_delimiters(s: &str) -> bool {
+        let (code, literals_closed) = core_erlang_code_only(s);
         let mut stack = Vec::new();
-        let mut chars = s.chars().peekable();
-        let mut in_single_quote = false;
-        let mut in_double_quote = false;
-
-        while let Some(ch) = chars.next() {
+        for ch in code.chars() {
             match ch {
-                '\'' if !in_double_quote => in_single_quote = !in_single_quote,
-                '"' if !in_single_quote => in_double_quote = !in_double_quote,
-                '\\' if in_single_quote || in_double_quote => {
-                    // Skip escaped character
-                    chars.next();
-                }
-                _ if in_single_quote || in_double_quote => {}
                 '(' => stack.push(')'),
                 '[' => stack.push(']'),
                 '{' => stack.push('}'),
@@ -1358,13 +1381,28 @@ pub mod test_support {
                 _ => {}
             }
         }
-        stack.is_empty() && !in_single_quote && !in_double_quote
+        stack.is_empty() && literals_closed
+    }
+
+    /// The [`CORE_ERLANG_FORMAT_ARTIFACT_PATTERNS`] found in the code of
+    /// `output`, outside quoted literals and comments.
+    ///
+    /// Shared by `core_erlang_validity_tests.rs`'s proptest suite and the
+    /// `compile_pipeline` fuzz target so the two never drift.
+    #[must_use]
+    pub fn core_erlang_format_artifacts(output: &str) -> Vec<&'static str> {
+        let (code, _) = core_erlang_code_only(output);
+        CORE_ERLANG_FORMAT_ARTIFACT_PATTERNS
+            .iter()
+            .copied()
+            .filter(|pattern| code.contains(pattern))
+            .collect()
     }
 
     /// Checks the structural-validity properties `generate_module`'s output
     /// must satisfy whenever it returns `Ok`: starts with `module`, ends
-    /// with `end`, has balanced delimiters, and contains no Rust format
-    /// artifacts. Returns a list of human-readable violation descriptions —
+    /// with `end`, has balanced delimiters, and has no Rust format artifacts
+    /// in its code. Returns a list of human-readable violation descriptions —
     /// empty means the output is structurally valid.
     ///
     /// Shared by `core_erlang_validity_tests.rs`'s proptest suite and the
@@ -1389,10 +1427,8 @@ pub mod test_support {
         if !core_erlang_has_balanced_delimiters(output) {
             issues.push("has unbalanced delimiters".to_string());
         }
-        for pattern in CORE_ERLANG_FORMAT_ARTIFACT_PATTERNS {
-            if output.contains(pattern) {
-                issues.push(format!("contains format artifact {pattern:?}"));
-            }
+        for pattern in core_erlang_format_artifacts(output) {
+            issues.push(format!("contains format artifact {pattern:?}"));
         }
 
         issues
@@ -1513,6 +1549,35 @@ pub mod test_support {
                 config.rng_seed,
                 proptest::test_runner::RngSeed::Fixed(7)
             ));
+        }
+
+        /// BT-6816: user text in a literal or comment is not a codegen leak.
+        #[test]
+        fn structural_issues_ignore_literals_and_comments() {
+            let output = concat!(
+                "module 'm' ['f'/0] attributes []\n",
+                "% Expression:: ( in a comment\n",
+                "'f'/0 = fun () -> {'Literal::', \"// `Pattern::Type` arm (\\\" {:?}\", 37}\n",
+                "end",
+            );
+            assert_eq!(core_erlang_structural_issues(output), Vec::<String>::new());
+        }
+
+        #[test]
+        fn structural_issues_report_artifact_in_code() {
+            // The `%` and the escaped quote sit inside literals, so the leak
+            // after them is still code.
+            let output = "module 'm' ['%\\''/0] \"%\" Pattern::Wildcard end";
+            assert_eq!(
+                core_erlang_structural_issues(output),
+                vec![r#"contains format artifact "Pattern::""#.to_string()]
+            );
+        }
+
+        #[test]
+        fn delimiters_ignore_comments_and_reject_open_literal() {
+            assert!(core_erlang_has_balanced_delimiters("{1} % ) \"'\n"));
+            assert!(!core_erlang_has_balanced_delimiters("{'open}"));
         }
 
         #[test]

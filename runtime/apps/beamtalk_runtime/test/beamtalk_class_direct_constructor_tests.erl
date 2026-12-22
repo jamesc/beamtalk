@@ -975,8 +975,8 @@ explicit_class_new1_test_() ->
             ]
         ] ++
             [
-                %% `AtomicCounter new:` is `self delegate` creating a named ETS
-                %% table owned by whichever process runs it: it keeps the class
+                %% `AtomicCounter new:` is `self delegate`, which says nothing
+                %% about what the backing module creates: it keeps the class
                 %% process (`explicit_class_constructor_builds_in_caller`).
                 {"AtomicCounter new: keeps its class process", fun() ->
                     {module, _} = code:ensure_loaded('bt@stdlib@atomic_counter'),

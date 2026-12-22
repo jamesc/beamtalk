@@ -25,16 +25,20 @@ Started as the first child of `beamtalk_runtime_sup`, before any child that
 creates a table. It holds no state of its own and does no work beyond owning
 tables, so it has nothing to crash on. If it is killed from outside anyway,
 two things are lost: every table it currently holds (inherited from a crashed
-owner and not yet reclaimed) is destroyed, and the boot tables owned by the
-app master (class registry, metadata, protocol tables) lose their
-heir permanently, because `adopt_owned_tables/0` runs once at app start and
+owner and not yet reclaimed, or created by `ensure_heir_owned_table/2`) is
+destroyed, and the boot tables owned by the app master (class registry,
+metadata, protocol tables) lose their heir permanently, because `adopt_owned_tables/0` runs once at app start and
 `maybe_set_heir/1` is a no-op for any caller that does not own the table. The
 tables of live restartable owners (trace store, announcements bus) are in the
 same position until those owners next restart, so the crash that triggers that
 restart loses their data. Recovery is a runtime restart.
 
-The shared helpers — `heir_option/0`, `maybe_set_heir/1`, `ensure_table/2` and
-`ensure_shared_table/2` — are the one place the runtime decides a table's heir.
+A table that must never belong to whichever process first needs it is created by
+this process itself (`ensure_heir_owned_table/2`), at any time after boot.
+
+The shared helpers — `heir_option/0`, `maybe_set_heir/1`, `ensure_table/2`,
+`ensure_shared_table/2` and `ensure_heir_owned_table/2` — are the one place the
+runtime decides a table's owner and heir.
 """.
 
 -include_lib("kernel/include/logger.hrl").
@@ -47,7 +51,8 @@ The shared helpers — `heir_option/0`, `maybe_set_heir/1`, `ensure_table/2` and
     adopt_owned_tables/0,
     reclaim/1,
     ensure_table/2,
-    ensure_shared_table/2
+    ensure_shared_table/2,
+    ensure_heir_owned_table/2
 ]).
 %% gen_server callbacks
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
@@ -270,6 +275,29 @@ ensure_shared_table(Name, Opts) ->
             maybe_set_heir(Name)
     end.
 
+-doc """
+Create a named table owned by the heir process itself, unless it exists.
+
+For a table made on first use by a process that must not own it, not even until
+its own death (`beamtalk_atomic_counter`, ADR 0167 §4). It works at any time
+after boot, so also for code hot loaded into a running node. `Opts` must make
+the table `named_table`, and `public` if anyone else writes it. Answers
+`{error, no_heir}` when the heir is not running, and `{error, badarg}` when
+`ets:new/2` refuses `Opts`.
+""".
+-spec ensure_heir_owned_table(atom(), [term()]) -> ok | {error, no_heir | badarg}.
+ensure_heir_owned_table(Name, Opts) ->
+    case ets:whereis(Name) of
+        undefined ->
+            beamtalk_call_failure:tolerate_gone(
+                fun() -> gen_server:call(?MODULE, {create_table, Name, Opts}) end,
+                {error, no_heir},
+                #{stopping => true}
+            );
+        _Tid ->
+            ok
+    end.
+
 %%% ============================================================================
 %%% gen_server callbacks
 %%% ============================================================================
@@ -294,6 +322,20 @@ handle_call({reclaim, Table}, {CallerPid, _Tag}, State) ->
                 end;
             false ->
                 {error, not_owner}
+        end,
+    {reply, Reply, State};
+handle_call({create_table, Name, Opts}, _From, State) ->
+    %% A bad request must never crash this process: its tables would go with it.
+    Reply =
+        try ets:new(Name, Opts) of
+            _ -> ok
+        catch
+            error:badarg ->
+                %% Another process created it first, or the options are bad.
+                case ets:whereis(Name) of
+                    undefined -> {error, badarg};
+                    _Tid -> ok
+                end
         end,
     {reply, Reply, State};
 handle_call(_Request, _From, State) ->

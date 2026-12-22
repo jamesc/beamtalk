@@ -171,8 +171,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% `beamtalk_shape_diff:shape()`-shaped normalisation shared by the live
     %% (`beamtalk_workspace_shape_store`) and build-time
     %% (`beamtalk_release_shapes`) flatteners — see `normalize_field_shape/2`.
-    normalize_field_shape/2,
-    field_type_to_binary/1
+    normalize_field_shape/2
 ]).
 
 -define(TABLE, beamtalk_class_metadata).
@@ -1402,31 +1401,24 @@ dynamic/ClassBuilder-built level) defaults to `eager`. This is the shared
 leaf both `beamtalk_workspace_shape_store:normalize_shape/2` (live) and
 `beamtalk_release_shapes` (build-time, ADR 0125 §2.2/§3.4, BT-3574)
 delegate to, rather than each keeping its own copy of this zip (AGENTS.md's
-no-duplicate-implementations rule) — see `field_type_to_binary/1`/
-`field_kind_to_binary/1`, this function's two per-value normalisers.
+no-duplicate-implementations rule) — see `beamtalk_meta_type:to_binary/1`
+(untyped is `<<"Dynamic">>`) and `field_kind_to_binary/1`, this function's two
+per-value normalisers.
 """.
--spec normalize_field_shape(#{atom() => atom()}, #{atom() => atom()}) -> field_shape().
+-spec normalize_field_shape(#{atom() => beamtalk_meta_type:repr()}, #{atom() => atom()}) ->
+    field_shape().
 normalize_field_shape(FieldTypes, FieldKinds) ->
     maps:fold(
-        fun(FieldAtom, TypeAtom, Acc) ->
+        fun(FieldAtom, Type, Acc) ->
             KindAtom = maps:get(FieldAtom, FieldKinds, eager),
             Acc#{
                 atom_to_binary(FieldAtom, utf8) =>
-                    {field_type_to_binary(TypeAtom), field_kind_to_binary(KindAtom)}
+                    {beamtalk_meta_type:to_binary(Type), field_kind_to_binary(KindAtom)}
             }
         end,
         #{},
         FieldTypes
     ).
-
--doc """
-The `none` -> `<<"Dynamic">>` sentinel normalisation every `field_types`
-read in this codebase's shape flatteners uses. Exported for the same reason
-`normalize_field_shape/2` is — see its doc.
-""".
--spec field_type_to_binary(atom()) -> binary().
-field_type_to_binary(none) -> <<"Dynamic">>;
-field_type_to_binary(Atom) when is_atom(Atom) -> atom_to_binary(Atom, utf8).
 
 -doc """
 `field_kinds`' `'eager'`/`'late'` atom -> binary normalisation
@@ -1682,7 +1674,8 @@ is_module_less(Name) ->
 -doc """
 Whether a request to the class `Name`, whose module is `Module`, can run now: the module's
 code is loaded, or the class has none (BT-6804). `false` while the module's first `-on_load`
-runs, when a call into the module waits for that load.
+runs, when a call into the module waits for that load, and always for a module that does not
+exist.
 """.
 -spec is_code_loaded(class_name(), module()) -> boolean().
 is_code_loaded(Name, Module) ->
