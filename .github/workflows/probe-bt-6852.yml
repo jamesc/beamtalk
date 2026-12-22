@@ -1,0 +1,36 @@
+# Temporary macOS probe; never merged.
+name: Probe macOS stdlib
+on:
+  push:
+    branches: [probe/bt-6852-macos]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+        with:
+          erlang-cache: 'true'
+          erlang-cache-infix: -nightly-arm64-erlang
+          rust-cache-key-prefix: profile-erlang
+      - run: just build-stdlib
+      - name: What chmod of / and of /etc/hosts answer
+        run: |
+          id
+          erl -noshell -eval 'io:format("~p ~p~n", [file:change_mode("/", 8#755), file:change_mode("/etc/hosts", 8#644)]), halt().'
+      - name: stdlib EUnit
+        working-directory: runtime
+        env:
+          BEAMTALK_NO_FILE_LOG: '1'
+        run: rebar3 eunit --cover=false --app=beamtalk_stdlib
+      - name: stdlib tests
+        if: ${{ !cancelled() }}
+        run: just test-stdlib
+      - name: BUnit
+        if: ${{ !cancelled() }}
+        run: just test-bunit
