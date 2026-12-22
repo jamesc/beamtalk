@@ -25,8 +25,6 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   alias BtAttachWeb.Live.TestRunner
   alias BtAttachWeb.Live.WorkspaceSession
 
-  defp ws_client, do: Application.get_env(:bt_attach, :workspace_client, Workspace)
-
   @doc false
   def attach(%{assigns: %{token: token}} = socket) do
     socket =
@@ -449,11 +447,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
     else
       other ->
         Logger.error("subscribe failed: #{inspect(other)}")
-        # Drop whichever subscription may have succeeded, then release the
-        # session through the registry (which closes it) so we don't leave a
-        # dangling subscriber or an orphaned session behind.
-        ws_client().unsubscribe_all(self())
-        WorkspaceSession.force_close(socket.assigns[:token], pid)
+        WorkspaceSession.abandon(socket.assigns[:token], pid)
 
         assign(socket,
           connected: false,

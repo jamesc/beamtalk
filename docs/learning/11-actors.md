@@ -186,6 +186,27 @@ Lifecycle methods:
 | `isAlive`  | Check if actor process is running         |
 | `stop`     | Graceful shutdown (idempotent)            |
 
+### When an actor crashes
+
+An actor you `spawn` has no supervisor, and isn't linked to the code that
+created it. If it crashes, the crash is logged and the actor stays gone:
+nothing restarts it, and its creator carries on.
+
+```beamtalk
+c := Counter spawn
+c increment          // => _
+c kill               // => _
+c isAlive            // => false
+c getValue           // => ERROR: actor_dead
+```
+
+- **To have it restarted**, make it a child of a supervisor: list the class in a
+  supervisor's `childSpecs` and start the tree with `supervise` (see
+  [OTP Supervisors](17-otp-supervisors.md)).
+- **To be told when it stops**, use `c monitor`, or `Counter spawnMonitored`.
+  The `DOWN` message reaches the `handleInfo:` of the actor or server that
+  created the monitor.
+
 ## Deadlock prevention
 
 A **deadlock** occurs when two actors call each other synchronously at the

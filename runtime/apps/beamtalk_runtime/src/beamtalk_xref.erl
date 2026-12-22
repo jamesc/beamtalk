@@ -121,6 +121,9 @@ See also: docs/ADR/0087-maintained-xref-index-for-system-navigation.md
 -define(GEN_EPOCH_TABLE, xref_gen_epoch).
 -define(STATE_VARS_TABLE, beamtalk_xref_state_vars).
 
+%% The generation of a class with no published one (`next_gen/1`): it has no rows yet.
+-define(FIRST_GEN, 1).
+
 %% The generation every rebuilt class is published under. A purge-then-register
 %% also restarts a class at gen 1 (`next_gen/1`), so the first write after the
 %% rebuild takes it to 2 and the sweep reclaims these rows like any other.
@@ -1622,7 +1625,13 @@ handle_call({register_class, Class, MethodXref}, _From, State) ->
     NewGen = next_gen(Class),
     insert_method_xref_rows(Class, MethodXref, NewGen),
     publish_gen(Class, NewGen),
-    schedule_sweep(Class, NewGen),
+    %% A first registration has no older rows to reclaim, and the sweep scans all
+    %% three tables while the next call waits: loading N classes would cost N scans
+    %% of a growing index (BT-6701).
+    case NewGen of
+        ?FIRST_GEN -> ok;
+        _ -> schedule_sweep(Class, NewGen)
+    end,
     {reply, ok, State};
 handle_call({register_state_vars, Class, StateVarXref}, _From, State) ->
     %% Insert the new rows *before* removing any
@@ -1751,7 +1760,7 @@ which `current_gen` points at a half-built generation.
 -spec next_gen(class_name()) -> gen().
 next_gen(Class) ->
     case ets:lookup(?CLASS_GEN_TABLE, Class) of
-        [] -> 1;
+        [] -> ?FIRST_GEN;
         [{_, Current}] -> Current + 1
     end.
 

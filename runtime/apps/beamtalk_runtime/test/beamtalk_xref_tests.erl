@@ -204,6 +204,48 @@ register_and_read_test_() ->
         end)
     ]}.
 
+%% BT-6701: a first registration has no older rows, so it must not queue the sweep, which
+%% scans the whole index and holds up the next call; loading N classes was quadratic.
+%% A re-registration leaves the previous generation's rows, so it still sweeps them.
+sweep_only_after_a_reregistration_test_() ->
+    {foreach, fun setup/0, fun cleanup/1, [
+        ?_test(begin
+            ?assertEqual(0, sweeps_during(fun register_counter/0)),
+            ?assertEqual(1, sweeps_during(fun register_counter/0)),
+            ?assertEqual([2], [maps:get(gen, S) || S <- beamtalk_xref:senders_of('+')]),
+            %% One row per method: the first generation's rows are gone.
+            ?assertEqual(
+                length(counter_xref()), length(ets:tab2list(beamtalk_xref_methods))
+            ),
+            ok = beamtalk_xref:purge_class('Counter'),
+            ?assertEqual(0, sweeps_during(fun register_counter/0))
+        end)
+    ]}.
+
+register_counter() ->
+    ok = beamtalk_xref:register_class('Counter', counter_xref()).
+
+%% How many sweeps `beamtalk_xref` received from `Fun`, all handled on return.
+sweeps_during(Fun) ->
+    Xref = whereis(beamtalk_xref),
+    1 = erlang:trace(Xref, true, ['receive', {tracer, self()}]),
+    try
+        Fun(),
+        ok = beamtalk_test_wait:sync(beamtalk_xref)
+    after
+        erlang:trace(Xref, false, ['receive'])
+    end,
+    Ref = erlang:trace_delivered(Xref),
+    ?awaitMessage({trace_delivered, Xref, Ref}, 1000),
+    count_sweeps(Xref, 0).
+
+count_sweeps(Xref, N) ->
+    receive
+        {trace, Xref, 'receive', {'$gen_cast', {sweep, _, _}}} -> count_sweeps(Xref, N + 1);
+        {trace, Xref, 'receive', _} -> count_sweeps(Xref, N)
+    after 0 -> N
+    end.
+
 %%====================================================================
 %% ADR 0115 Phase 2: recv_type propagation
 %%====================================================================

@@ -430,3 +430,11 @@ a_logged_event_hides_the_value_test_() ->
 an_event_without_secrets_passes_unchanged_test() ->
     Event = #{level => info, msg => {"~p", [#{a => 1}]}, meta => #{pid => self(), time => 1}},
     ?assertEqual(ignore, beamtalk_actor_redaction:crash_report_filter(Event, [])).
+
+%% BT-6835: the original error of a failed start is for `Exception>>reason` only. No
+%% printed form repeats it, so its size does not double with each nested start.
+start_cause_is_not_printed_test() ->
+    Error = beamtalk_error:new(instantiation_error, 'Counter', spawn, <<"spawn failed">>),
+    WithCause = beamtalk_error:with_start_cause(Error, {error, {bad_key, key()}, []}),
+    ?assertEqual(Error, beamtalk_value_redaction:redact(WithCause)),
+    ?assertEqual(beamtalk_error:term_text([Error]), beamtalk_error:term_text([WithCause])).

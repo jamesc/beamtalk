@@ -156,7 +156,9 @@ Object subclass: Exception
   /// into a `kind` never drops it, so a missing file is `#file_not_found` and
   /// its reason is `#enoent`. Failures that start in Beamtalk (`Error signal:`,
   /// `self error:`, argument validation) record no term and return nil;
-  /// `signal:reason:` records the given term. `Result unwrap` on a plain
+  /// `signal:reason:` records the given term. When a spawn or a supervisor
+  /// start fails because `initialize` raised, the reason is the original error:
+  /// the exception object, or the Erlang term. `Result unwrap` on a plain
   /// error value answers that value. FFI results pass through the usual
   /// boundary coercions first (an Erlang charlist reason arrives as a String,
   /// a bare `error` return as nil). Declared `Object | Nil` because an FFI

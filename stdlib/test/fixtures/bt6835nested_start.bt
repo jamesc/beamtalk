@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): starts Bt6835CustomErrorStart in
+// its own `initialize`.
+
+Actor subclass: Bt6835NestedStart
+
+  initialize => Bt6835CustomErrorStart spawn

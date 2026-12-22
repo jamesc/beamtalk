@@ -253,7 +253,7 @@ decode/encode helpers and the pending-action helpers.
 %% literal (AGENTS.md "No duplicate implementations").
 
 %% Public API
--export([start_link/2, start_link/3, start_link_supervised/3]).
+-export([start_link/2, start_link/3]).
 -export([safe_spawn/2]).
 %% BT-4033: the awaited linked start of an anonymous supervised actor child.
 -export([safe_spawn_linked/2]).
@@ -433,15 +433,6 @@ Name can be {local, Name}, {global, GlobalName}, or {via, Module, ViaName}.
 -spec start_link(term(), module(), term()) -> {ok, pid()} | {error, term()}.
 start_link(Name, Module, Args) ->
     gen_server:start_link(Name, Module, Args, []).
-
--doc """
-Start an actor under the workspace actor supervisor.
-This is used by beamtalk_actor_sup with simple_one_for_one strategy.
-Module:Function should spawn the actor and return {ok, Pid}.
-""".
--spec start_link_supervised(module(), atom(), list()) -> {ok, pid()} | {error, term()}.
-start_link_supervised(Module, Function, Args) ->
-    erlang:apply(Module, Function, Args).
 
 -doc """
 BT-3992: called by an actor's `init/1` on its initial state (generated

@@ -202,33 +202,43 @@ defmodule BtAttachWeb.Live.WorkspaceSession do
   def subscribe_error({:error, reason}), do: FacadeError.render(reason)
   def subscribe_error(other), do: FacadeError.render(other)
 
-  # Close a session immediately (not via the grace timer): used when binding
-  # fails, so a half-started session can't linger. A registered token is
+  @doc """
+  Binding failed part-way: drop whichever subscription did succeed and close the
+  session, so that neither a dangling subscriber nor an orphaned session stays.
+  """
+  @spec abandon(term(), term()) :: :ok
+  def abandon(token, pid) do
+    ws_client().unsubscribe_all(self())
+    close(token, pid)
+  end
+
+  # Close a session immediately (not via the grace timer). A registered token is
   # discarded (the registry closes + forgets it now); an unregistered (nil-token)
   # session is closed directly.
-  @spec force_close(term(), term()) :: :ok
-  def force_close(token, _pid) when is_binary(token) do
+  @spec close(term(), term()) :: :ok
+  defp close(token, _pid) when is_binary(token) do
     SessionRegistry.discard(token)
     :ok
   end
 
-  def force_close(_token, pid) when is_pid(pid) do
+  defp close(_token, pid) when is_pid(pid) do
     Workspace.close_session(pid)
     :ok
   end
 
-  def force_close(_token, _pid), do: :ok
+  defp close(_token, _pid), do: :ok
 
   @doc """
   The page is going away: stop its push streams (and `watched`, the object it
   follows) and leave the session with the registry, which keeps it for a
-  reconnect within the grace window.
+  reconnect within the grace window. A session without a token cannot be resumed,
+  so it is closed.
   """
-  @spec leave(String.t() | nil, term()) :: :ok
-  def leave(token, watched) do
+  @spec leave(String.t() | nil, pid(), term()) :: :ok
+  def leave(token, pid, watched) do
     ws_client().unsubscribe_all(self())
     if watched, do: ws_client().unsubscribe_object_changes(watched, self())
-    if token, do: BtAttach.SessionRegistry.release(token)
+    if token, do: SessionRegistry.release(token), else: close(nil, pid)
     :ok
   end
 end

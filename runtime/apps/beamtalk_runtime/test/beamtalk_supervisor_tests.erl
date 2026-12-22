@@ -1329,7 +1329,7 @@ start_failed_error_has_the_reason_in_details_test_() ->
         )
     end,
     [
-        ?_assertEqual(#{reason => Expected}, (Failed(Reason))#beamtalk_error.details)
+        ?_assertEqual(#{reason => Expected}, answered_details(Failed(Reason)))
      || {Reason, Expected} <- [
             {system_limit, system_limit},
             {{system_limit, Stack}, system_limit},
@@ -1339,6 +1339,10 @@ start_failed_error_has_the_reason_in_details_test_() ->
             {{bad_config, [a, b]}, {bad_config, [a, b]}}
         ]
     ].
+
+%% The `details` a caller reads.
+answered_details(Error) ->
+    beamtalk_exception_handler:dispatch('details', [], beamtalk_exception_handler:wrap(Error)).
 
 static_init_two_argument_form_rejects_pre_adr_0135_module_test() ->
     %% A module without dispatch/4 (compiled before ADR 0135) fails with a
@@ -3164,7 +3168,7 @@ startChild_arity1_error_returns_child_start_failed_test() ->
         {error, BtError} = Result,
         ?assertEqual('BT1980DynErrSup', BtError#beamtalk_error.class),
         ?assertEqual(startChild, BtError#beamtalk_error.selector),
-        ?assertEqual(#{reason => undef}, BtError#beamtalk_error.details)
+        ?assertEqual(#{reason => undef}, answered_details(BtError))
     after
         ChildClassPid ! stop,
         gen_server:stop(SupPid)
