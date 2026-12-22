@@ -419,7 +419,7 @@ fn test_generate_spawn_function() {
         &code,
         &[
             "call 'beamtalk_error':'with_hint'(SpawnErr1, Reason)",
-            "call 'beamtalk_error':'raise'(SpawnErr2)",
+            "call 'beamtalk_error':'raise'(call 'beamtalk_error':'with_start_cause'(SpawnErr2, Reason))",
         ],
     );
 

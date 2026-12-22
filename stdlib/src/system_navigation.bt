@@ -884,7 +884,7 @@ sealed typed Object subclass: SystemNavigation
   /// ## Examples
   /// ```beamtalk
   /// SystemNavigation ffiSitesFor: "beamtalk_actor_ffi:doSpawn"
-  ///   // => #(#{#class => Actor class, #line => 13, #selector => #spawn})
+  ///   // => #(#{#class => Actor class, #line => 16, #selector => #spawn})
   /// SystemNavigation ffiSitesFor: "beamtalk_actor_ffi:doSpawn/1"   // arity-qualified
   /// SystemNavigation ffiSitesFor: "lists:noSuchFunctionXyzzy"  // => #()
   /// ```

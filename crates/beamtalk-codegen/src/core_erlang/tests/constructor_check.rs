@@ -82,3 +82,19 @@ fn a_generated_new_is_checked_only_when_a_default_runs_code() {
         Vec::<String>::new()
     );
 }
+
+/// What an inherited default leaves is reported by the superclass's `new`, not
+/// a second time by the subclass's.
+#[test]
+fn a_generated_new_calls_its_superclass_outside_the_check() {
+    let source = "Base subclass: Tag\n  field: b = (Erlang erlang) make_ref\n\nValue subclass: Base\n  field: a = (Erlang erlang) make_ref\n";
+    let code = generate(source, true);
+    super::assert_compiles_through_erlc("test", &code);
+    let parent = code
+        .find("let ParentState =")
+        .unwrap_or_else(|| panic!("no superclass call: {code}"));
+    let after = &code[parent..];
+    let snapshot = after.find("'snapshot'()").expect("snapshot after it");
+    let check = after.find("'check'('Tag', 'new'").expect("check of Tag");
+    assert!(snapshot < check, "{code}");
+}
