@@ -21,8 +21,11 @@ if [ -n "${BEAMTALK_NEXTEST_ARCHIVE:-}" ]; then
 else
     targets=(--lib --bins --tests --examples)
 fi
-list() { cargo nextest list "${targets[@]}" --message-format json -E "$filter" "$@"; }
+# Windows runs this under Git Bash: MSYS must not rewrite the filterset's `/regex/`
+# arguments into Windows paths, and `python3` there can be the Store alias stub.
+list() { MSYS2_ARG_CONV_EXCL='*' cargo nextest list "${targets[@]}" --message-format json -E "$filter" "$@"; }
+if [[ "${OSTYPE:-}" == msys* ]]; then py=python; else py=python3; fi
 list > "$tmp/full.json"
 shards=()
 for i in $(seq 1 $3); do list --partition "$2:$i/$3" > "$tmp/shard-$i.json"; shards+=("$tmp/shard-$i.json"); done
-python3 -I "$root/scripts/ci/bt-ci" nextest-partition "$tmp/full.json" "${shards[@]}"
+"$py" -I -X utf8 "$root/scripts/ci/bt-ci" nextest-partition "$tmp/full.json" "${shards[@]}"

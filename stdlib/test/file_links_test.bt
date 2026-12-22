@@ -15,13 +15,7 @@ TestCase subclass: FileLinksTest
 
   tearDown => self removeTree
 
-  // Links to a directory go first: on Windows `File deleteAll:` fails on a
-  // directory that contains one.
   internal removeTree -> Nil =>
-    #("to_dir") do: [:name |
-      path := "target/bt-test-tmp/flk/" ++ name
-      (File isSymlink: path) ifTrue: [(File delete: path) unwrap]
-    ]
     (File isDirectory: "target/bt-test-tmp/flk")
       ifTrue: [(File deleteAll: "target/bt-test-tmp/flk") unwrap]
     nil

@@ -127,6 +127,7 @@ mod bt6554_on_do_handler_param;
 mod bt6660_typing_gaps;
 mod bt6775_inherited_dnu;
 mod bt6789_super_self_return;
+mod bt6847_number_results;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;

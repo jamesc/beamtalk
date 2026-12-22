@@ -667,7 +667,7 @@ prune_if_stale(Dir, Name, Cutoff) ->
             {ok, #file_info{type = directory, mtime = DirMtime}} ->
                 newest_mtime(Dir, DirMtime) < Cutoff andalso
                     owner_conclusively_dead(Dir, Name) andalso
-                    file:del_dir_r(Dir) =:= ok;
+                    beamtalk_file_tree:delete(Dir) =:= ok;
             _ ->
                 false
         end

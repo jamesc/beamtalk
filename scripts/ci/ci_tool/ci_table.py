@@ -193,11 +193,14 @@ def check_other_workflows(table: Table, root: Path) -> list[str]:
             continue
         count = other["shards"] if "shards" in other else shard_count(table, other["shards_of"])
         if "matrix" in (job.get("strategy") or {}) and "include" in job["strategy"]["matrix"]:
-            mac = [e for e in job["strategy"]["matrix"]["include"] if str(e["os"]).startswith("macos")]
-            found = sorted(e["shard"] for e in mac)
-            counts = {e["shards"] for e in mac}
-            if found != list(range(1, count + 1)) or counts != {count}:
-                problems.append(f"{other['file']}: macOS shards {found} of {sorted(counts)}, the table says {count}")
+            by_os: dict[str, list[Any]] = {}
+            for entry in job["strategy"]["matrix"]["include"]:
+                by_os.setdefault(str(entry["os"]), []).append(entry)
+            for os_name, entries in sorted(by_os.items()):
+                found = sorted(e.get("shard", 0) for e in entries)
+                counts = {e.get("shards", 0) for e in entries}
+                if found != list(range(1, count + 1)) or counts != {count}:
+                    problems.append(f"{other['file']}: {os_name} shards {found} of {sorted(counts)}, the table says {count}")
         else:
             found = _matrix_shards(job)
             if found != list(range(1, count + 1)):

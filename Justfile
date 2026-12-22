@@ -1010,6 +1010,7 @@ lint-repo: \
     lint-binary-literal-encoding \
     lint-compiler-made-names \
     lint-coverage-skips \
+    lint-dictionary-reads \
     lint-duplicate-erlang-modules \
     lint-duplicate-tests \
     lint-eunit-timeouts \
@@ -1117,7 +1118,7 @@ test-cache-keys:
 # run one module (e.g. `test-just-recipes`) are narrower views of the same tests.
 # test_dependabot_auto (BT-5254): dependabot-auto.yml runs no PR code with its write token
 # and only approves and auto-merges patch/minor dependabot PRs.
-# test_ci_platforms (BT-5771): ci-platforms.yml's macOS platform-check shards are
+# test_ci_platforms (BT-5771): ci-platforms.yml's macOS and Windows platform-check shards are
 # nextest partitions 1..N that together run every test exactly once.
 # `bt-ci ci-table check` (BT-6086): scripts/ci/ci-table.toml, the one table of jobs, shard
 # counts, `needs`, gates and recipes, agrees with ci.yml, corpus.yml, platform-checks.yml,
@@ -1367,6 +1368,12 @@ test-lint-eunit-timeouts:
 # (deprecated in OTP 29); use `try ... catch ... end`. Unix-only; Linux CI covers it.
 lint-old-style-catch:
     @{{py}} -I scripts/ci/just_recipes.py unix-only lint-old-style-catch escript scripts/ci/lint-old-style-catch.escript
+
+# Guard (BT-6848): no runtime code reads another process's whole dictionary, which copies
+# a busy actor's state. Runs its self-test first. Unix-only; Linux CI covers it.
+lint-dictionary-reads:
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-dictionary-reads escript scripts/ci/lint-dictionary-reads.escript --self-test
+    @{{py}} -I scripts/ci/just_recipes.py unix-only lint-dictionary-reads escript scripts/ci/lint-dictionary-reads.escript
 
 # Ratchet lint: flag workaround/limitation comments lacking a BT-NNNN tracking
 # reference (BT-2347). Ships with an allowlist snapshot of pre-existing offenders
@@ -1738,8 +1745,8 @@ platform_filterset := "not (" + corpus_tests + ") & not (" + platform_skip_filte
 test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
 
 # The lint set ci-platforms.yml's platform-check runs on macOS and Windows after
-# `just build` (BT-5771 moved it here from the workflow so the unsharded Windows
-# leg and the macOS lint shard run one list).
+# `just build` (BT-5771 moved it here from the workflow; the last shard of each
+# OS runs it).
 # On Windows, fmt-check skips Erlang/JS checks (platform-agnostic, Linux covers them).
 # lint-workaround-comments (BT-2347 ratchet) is a no-op on Windows and enforces
 # the same allowlist gate here that `just ci` enforces locally (BT-2841).
@@ -1759,8 +1766,8 @@ test-rust-platform: (_test-rust "" platform_filterset platform_skip_cargo_args)
 # unwritable-prefix cases run, through Git Bash as the documented install does (BT-5549).
 platform-lint: clippy fmt-check lint-workaround-comments lint-binary-literal-encoding lint-removed-facade-names lint-nlr-tuple-matches test-grammar test-lint-stamp test-install-script
 
-# One shard of `test-rust-platform` (BT-5771): the macOS platform-check leg runs
-# the subset across jobs so it stays inside its step limit. PARTITION is a nextest
+# One shard of `test-rust-platform` (BT-5771): the macOS and Windows platform-check
+# legs run the subset across jobs so each stays inside its step limit. PARTITION is a nextest
 # `--partition` spec such as `count:1/2`; nextest's partitions of one filterset
 # are disjoint and together cover it, and `check-rust-platform-partition` proves
 # that for this filterset. The doctests, which nextest cannot partition, run in
@@ -1805,13 +1812,14 @@ test-doctests SHARD="":
 # mode (`count` or `slice`); the shards are `MODE:i/N`. Needs nextest; lists (and
 # so builds) the test binaries but runs no test.
 check-rust-partition FILTERSET MODE N:
-    @{{py}} -I scripts/ci/just_recipes.py unix-only --message "check-rust-partition: Unix-only (the Linux and macOS legs run it)" check-rust-partition bash scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
+    @{{py}} -I scripts/ci/just_recipes.py git-bash check-rust-partition scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
 
 # Run-only form of `check-rust-partition`: lists the nextest archive's tests (no build).
 run-check-rust-partition FILTERSET MODE N:
     @{{py}} -I scripts/ci/just_recipes.py unix-only --message "run-check-rust-partition: Unix-only" run-check-rust-partition env 'BEAMTALK_NEXTEST_ARCHIVE={{ rust_archive }}' bash scripts/ci/check-rust-partition.sh '{{ FILTERSET }}' '{{ MODE }}' '{{ N }}'
 
-# The macOS legs' proof: the N `count:i/N` shards of `test-rust-platform` cover it.
+# The macOS and Windows legs' proof: the N `count:i/N` shards of `test-rust-platform`
+# cover it (run on each OS, whose test lists differ).
 check-rust-platform-partition N: (check-rust-partition platform_filterset "count" N)
 
 # The Linux proof: the `slice:i/N` shards of `test-rust` (N = `linux_rust_shards`)

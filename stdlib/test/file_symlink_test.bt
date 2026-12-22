@@ -15,13 +15,7 @@ TestCase subclass: FileSymlinkTest
 
   tearDown => self removeTree
 
-  // Links to a directory go first: on Windows `File deleteAll:` fails on a
-  // directory that contains one (OTP's `del_dir_r` cannot remove it).
   internal removeTree -> Nil =>
-    #("to_dir", "del_dir", "del_empty") do: [:name |
-      path := "target/bt-test-tmp/fsl/" ++ name
-      (File isSymlink: path) ifTrue: [(File delete: path) unwrap]
-    ]
     (File isDirectory: "target/bt-test-tmp/fsl")
       ifTrue: [(File deleteAll: "target/bt-test-tmp/fsl") unwrap]
     nil
@@ -36,9 +30,8 @@ TestCase subclass: FileSymlinkTest
     path := "target/bt-test-tmp/fsl/" ++ name
     System osFamily =:= "win32"
       ifTrue: [
-        kind := (File isDirectory: "target/bt-test-tmp/fsl/" ++ target)
-          ifTrue: ["/D "]
-          ifFalse: [""]
+        // Windows drops `name/..` from the text, so `path` need not exist.
+        kind := (File isDirectory: "{path}/../{target}") ifTrue: ["/D "] ifFalse: [""]
         names := """{path}"" ""{target}""" replaceAll: "/" with: "\\"
         // UTF-8, since `OS run:` answers nothing else. The success message
         // goes to stdout and is dropped; an error is kept.
@@ -154,6 +147,43 @@ TestCase subclass: FileSymlinkTest
     self assert: (File delete: path) isOk
     self deny: (File isSymlink: path)
     self deny: (File exists: "target/bt-test-tmp/fsl/no_such_target")
+
+  testDeleteAllRemovesLinksNotTheirTargets =>
+    // BT-6834: on Windows a link to a directory made the whole call fail
+    (File writeAll: "target/bt-test-tmp/fsl/dir/keep.txt" contents: "kept") unwrap
+    (File mkdirAll: "target/bt-test-tmp/fsl/tree/sub") unwrap
+    self link: "tree/to_dir" to: "../dir"
+    self link: "tree/sub/to_file" to: "../../file.txt"
+    self link: "tree/sub/broken" to: "no_such_target"
+    self link: "tree/sub/up" to: "../../tree"
+    self assert: (File deleteAll: "target/bt-test-tmp/fsl/tree") isOk
+    self deny: (File exists: "target/bt-test-tmp/fsl/tree")
+    self assert: (File readAll: "target/bt-test-tmp/fsl/dir/keep.txt") unwrap equals: "kept"
+    self assert: (File readAll: "target/bt-test-tmp/fsl/file.txt") unwrap equals: "data"
+
+  testDeleteAllOfALinkToADirectory =>
+    (File writeAll: "target/bt-test-tmp/fsl/dir/keep.txt" contents: "kept") unwrap
+    self link: "all_dir" to: "dir"
+    self assert: (File deleteAll: "target/bt-test-tmp/fsl/all_dir") isOk
+    self deny: (File isSymlink: "target/bt-test-tmp/fsl/all_dir")
+    self assert: (File readAll: "target/bt-test-tmp/fsl/dir/keep.txt") unwrap equals: "kept"
+
+  testDeleteAllRefusesALinkWithATrailingSlash =>
+    // BT-6813: this emptied the directory and then answered an error
+    (File writeAll: "target/bt-test-tmp/fsl/dir/keep.txt" contents: "kept") unwrap
+    self link: "slash" to: "dir"
+    #("/", "//", "/.", "/./") do: [:end |
+      result := File deleteAll: "target/bt-test-tmp/fsl/slash" ++ end
+      self assert: result error kind equals: #io_error
+      self assert: result error reason equals: #follows_link
+    ]
+    self assert: (File isSymlink: "target/bt-test-tmp/fsl/slash")
+    self assert: (File readAll: "target/bt-test-tmp/fsl/dir/keep.txt") unwrap equals: "kept"
+
+  testDeleteAllOfADirectoryWithATrailingSlash =>
+    (File writeAll: "target/bt-test-tmp/fsl/dir/a.txt" contents: "a") unwrap
+    self assert: (File deleteAll: "target/bt-test-tmp/fsl/dir/") isOk
+    self deny: (File exists: "target/bt-test-tmp/fsl/dir")
 
   testDeletePlainDirectory =>
     self assert: (File delete: "target/bt-test-tmp/fsl/dir") isOk

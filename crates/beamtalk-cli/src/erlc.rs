@@ -196,8 +196,12 @@ impl ErlcInvocation {
             cmd.arg("-pa").arg(path.as_str());
         }
 
+        let cwd = std::env::current_dir()
+            .ok()
+            .and_then(|dir| Utf8PathBuf::from_path_buf(dir).ok());
         for file in &self.source_files {
-            cmd.arg(file.as_str());
+            let respelled = cwd.as_deref().and_then(|cwd| sibling_spelling(file, cwd));
+            cmd.arg(respelled.as_deref().unwrap_or(file).as_str());
         }
 
         cmd
@@ -252,6 +256,19 @@ impl ErlcInvocation {
     }
 }
 
+/// The `../` spelling of an absolute `source` that `erlc`, run from `cwd`, cannot
+/// find, or `None` when it can.
+///
+/// The compiler shortens a source path by dropping `cwd` from its front, without
+/// checking that a separator follows (`compile:shorten_filename/1`): from `/x/app`
+/// it reads `/x/app_dep/f.erl` as `_dep/f.erl` (BT-6828).
+fn sibling_spelling(source: &Utf8Path, cwd: &Utf8Path) -> Option<Utf8PathBuf> {
+    let (parent, name) = (cwd.parent()?, cwd.file_name()?);
+    let from_parent = source.strip_prefix(parent).ok()?;
+    let sibling = from_parent.components().next()?.as_str();
+    (sibling != name && sibling.starts_with(name)).then(|| Utf8Path::new("..").join(from_parent))
+}
+
 /// The error for an `erlc` that could not be started: names `erlc` and the
 /// `PATH` searched when it was not found (BT-6617).
 fn spawn_error(context: &str, e: &std::io::Error) -> miette::Report {
@@ -277,6 +294,27 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_a_source_whose_path_continues_the_directory_name_is_respelled() {
+        let spelling = |source: &str| sibling_spelling(source.into(), "/x/app".into());
+        assert_eq!(
+            spelling("/x/app_dep/native/f.erl"),
+            Some(Utf8Path::new("..").join("app_dep/native/f.erl"))
+        );
+        for found in [
+            "/x/app/native/f.erl",
+            "/x/app/app_dep/f.erl",
+            "/x/dep/native/f.erl",
+            "/y/app_dep/native/f.erl",
+            "/x/ap/f.erl",
+            "native/f.erl",
+            "../app_dep/native/f.erl",
+        ] {
+            assert_eq!(spelling(found), None, "{found}");
+        }
+        assert_eq!(sibling_spelling("/x/f.erl".into(), "/".into()), None);
+    }
 
     #[test]
     fn test_basic_invocation() {
