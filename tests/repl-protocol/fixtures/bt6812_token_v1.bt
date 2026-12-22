@@ -1,0 +1,7 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6812: v1 of a value class without a secret field.
+Value subclass: Bt6812Token
+  field: owner = "ann"
+  field: key = "s3cret"

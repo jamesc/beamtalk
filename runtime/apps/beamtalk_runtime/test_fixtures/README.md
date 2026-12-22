@@ -29,6 +29,8 @@ runtime/apps/beamtalk_runtime/test_fixtures/
 ├── secret_inbox_server.bt # Server listing #handleInfo: in secretSelectors, for plain messages (BT-6762)
 ├── secret_worker.bt    # Actor with a secret start argument, for supervisor reports (BT-6768)
 ├── secret_native_actor.bt # `native:` actor whose backing module declares a secret start argument (BT-6768)
+├── secret_api_key.bt   # Value declaring secretFields, for logs, views and error texts (BT-6812)
+├── secret_key_holder.bt # Actor without secrets that holds and fails on a SecretApiKey (BT-6812)
 └── README.md           # This file
 ```
 

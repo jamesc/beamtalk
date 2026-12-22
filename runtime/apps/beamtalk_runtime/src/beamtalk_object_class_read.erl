@@ -536,12 +536,10 @@ row_missing(ClassPid, Tag, Name) when node(ClassPid) =/= node(), Name =/= none -
         beamtalk_error:with_details(
             beamtalk_error:with_hint(
                 beamtalk_error:new(class_not_found, Name, Selector),
-                beamtalk_error:chars_to_binary(
-                    io_lib:format(
-                        "the class process ~p is on node ~p and this node has no class ~p to "
-                        "answer for it",
-                        [ClassPid, node(ClassPid), Name]
-                    )
+                beamtalk_error:format_text(
+                    "the class process ~p is on node ~p and this node has no class ~p to "
+                    "answer for it",
+                    [ClassPid, node(ClassPid), Name]
                 )
             ),
             #{node => node(ClassPid)}

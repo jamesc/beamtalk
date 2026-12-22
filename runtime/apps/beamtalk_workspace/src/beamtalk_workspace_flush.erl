@@ -590,7 +590,7 @@ classify_kinds([Other | _], _EKs, _AKs, _Unknowns) ->
         filter_error(
             iolist_to_binary([
                 <<"flushKinds: expects Symbol elements, got: ">>,
-                io_lib:format("~p", [Other])
+                io_lib:format("~p", [beamtalk_value_redaction:redact(Other)])
             ])
         )}.
 

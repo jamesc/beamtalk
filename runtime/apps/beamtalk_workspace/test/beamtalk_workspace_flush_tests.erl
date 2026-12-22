@@ -4103,3 +4103,12 @@ has_staging_file(File) ->
     filelib:is_regular(File ++ ".tmp") orelse
         filelib:wildcard(filename:basename(File) ++ ".bt-staging.*.tmp", filename:dirname(File)) =/=
             [].
+
+%% A rejected element is quoted without the fields of a value whose class is not
+%% known here (BT-6812).
+flush_kinds_error_hides_the_fields_of_a_value_test() ->
+    Value = #{?BT_CLASS_TAG_KEY => 'Bt6812FlushKind', key => <<"zqxv-flush-marker">>},
+    {error, Error} = beamtalk_workspace_flush:flush_kinds([Value], false),
+    Text = beamtalk_error:format(Error),
+    ?assertMatch({_, _}, binary:match(Text, <<"Bt6812FlushKind">>)),
+    ?assertEqual(nomatch, binary:match(Text, <<"zqxv-flush-marker">>)).

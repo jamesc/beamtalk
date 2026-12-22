@@ -34,7 +34,10 @@ by `gen_server`'s crash report (keys `state`, `message`, `reason`, `log`).
   states, continuations, and the reply to a secret call. A reply whose
   incoming call is no longer in the log (the log is a bounded ring) is also
   redacted, since it may have answered a secret call.
-- `reason` is left as is.
+- `reason` is left as is, apart from the next point.
+- the secret fields of a `Value` (`class secretFields`), wherever it is in any of
+  these, a class without secrets of its own included
+  (`beamtalk_value_redaction`, BT-6812).
 
 A crashing actor also gets a `proc_lib` crash report, which does not go
 through `format_status/1`. The logger primary filter crash_report_filter/2
@@ -126,7 +129,7 @@ dictionary, which the report lists, holds the child class (BT-6798).
 ]).
 -export([install_crash_report_filter/0, crash_report_filter/2]).
 
--define(REDACTED, <<"[redacted]">>).
+-define(REDACTED, ?BT_REDACTED).
 
 %% BT-6762: listed in `class secretSelectors`, marks every plain message secret.
 -define(PLAIN_MESSAGE_SELECTOR, 'handleInfo:').
@@ -236,6 +239,13 @@ message and log are all replaced.
 """.
 -spec format_status(module(), map()) -> map().
 format_status(Module, Status) ->
+    maps:map(
+        fun(_Key, Value) -> beamtalk_value_redaction:redact(Value) end,
+        redact_declared(Module, Status)
+    ).
+
+-spec redact_declared(module(), map()) -> map().
+redact_declared(Module, Status) ->
     try Module:'__beamtalk_secrets'() of
         {[], []} ->
             Status;
@@ -305,8 +315,11 @@ in format_status/2; so do secret-selector entries in the pending
 `continueWith:` queue in the dictionary, and secret slots in the actor-state
 cell if one is still installed, or in a map in `error_info`. The actor is
 found by the report's `initial_call`, `{Module, init, _}`, and its compiled
-`'__beamtalk_secrets'/0`; no user code runs. Any other event, a non-actor
-process, or an actor with no secrets passes unchanged.
+`'__beamtalk_secrets'/0`; no user code runs.
+
+In every event, also one that is not a crash report, the secret fields of the
+values in it are redacted (`beamtalk_value_redaction:redact_event/1`, BT-6812).
+An event with nothing to redact passes unchanged.
 
 A supervisor's reports (`label => {supervisor, _}`, and the `gen_server`
 report of a supervisor that crashes) have the children's start arguments
@@ -318,9 +331,20 @@ replaced (fail closed), and in a supervisor's report the arguments and the
 reason.
 """.
 -spec crash_report_filter(logger:log_event(), term()) -> logger:filter_return().
-crash_report_filter(
-    #{msg := {report, #{label := {proc_lib, crash}, report := [Info | Linked]} = Report}} = Event,
-    _Extra
+crash_report_filter(Event, _Extra) ->
+    Actors =
+        case redact_actor_report(Event) of
+            ignore -> Event;
+            Redacted -> Redacted
+        end,
+    case beamtalk_value_redaction:redact_event(Actors) of
+        Event -> ignore;
+        Shown -> Shown
+    end.
+
+-spec redact_actor_report(logger:log_event()) -> logger:log_event() | ignore.
+redact_actor_report(
+    #{msg := {report, #{label := {proc_lib, crash}, report := [Info | Linked]} = Report}} = Event
 ) when is_list(Info) ->
     case actor_module(Info) of
         supervisor ->
@@ -334,8 +358,8 @@ crash_report_filter(
             RedactedInfo = redact_crash_info(Module, Info),
             Event#{msg := {report, Report#{report := [RedactedInfo | Linked]}}}
     end;
-crash_report_filter(
-    #{msg := {report, #{label := {supervisor, _}, report := Items} = Report}} = Event, _Extra
+redact_actor_report(
+    #{msg := {report, #{label := {supervisor, _}, report := Items} = Report}} = Event
 ) when is_list(Items) ->
     case redact_supervisor_report(Items) of
         Items -> ignore;
@@ -344,15 +368,14 @@ crash_report_filter(
 %% OTP's `supervisor` keeps its state, child specs included, in a `#state{}`
 %% record and has no `format_status/1`. Any other server with a `#state{}` that
 %% names no such class passes unchanged, after one walk of its state.
-crash_report_filter(
-    #{msg := {report, #{label := {gen_server, terminate}, state := State} = Report}} = Event,
-    _Extra
+redact_actor_report(
+    #{msg := {report, #{label := {gen_server, terminate}, state := State} = Report}} = Event
 ) when element(1, State) =:= state ->
     case redact_supervisor_crash(Report) of
         Report -> ignore;
         Redacted -> Event#{msg := {report, Redacted}}
     end;
-crash_report_filter(_Event, _Extra) ->
+redact_actor_report(_Event) ->
     ignore.
 
 %% The compiled actor module behind a crash report, from its

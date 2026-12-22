@@ -1142,9 +1142,10 @@ crashed_pool_without_secrets_shows_queued_start_args_test() ->
         queued_messages(crash_pool_with_queued_start('bt@arithmetic_actor', Args))
     ).
 
-%% What a crash log shows of a value: its fields, whatever its `printString`
-%% answers. A slot declared secret hides the value it holds.
-crash_log_hides_a_value_only_in_a_secret_slot_test() ->
+%% A slot declared secret hides the value it holds; in another slot, the value's
+%% own secret fields are hidden. Here all of them: its class is not known, so its
+%% declaration cannot be read (BT-6812).
+crash_log_hides_a_value_in_a_secret_slot_and_its_secret_fields_test() ->
     Value = fun(Text) -> #{?BT_CLASS_TAG_KEY => 'BtTok', secret => Text} end,
     Events = logged(fun() ->
         {ok, Pid} = gen_server:start(
@@ -1156,8 +1157,9 @@ crash_log_hides_a_value_only_in_a_secret_slot_test() ->
     end),
     [Report] = [R || #{msg := {report, #{label := {gen_server, terminate}} = R}} <- Events],
     ?assertEqual(
-        #{token => ?R, count => Value(<<"in-open-slot">>)}, maps:get(state, Report)
+        #{token => ?R, count => Value(?R)}, maps:get(state, Report)
     ),
     Text = lists:flatten(io_lib:format("~p", [Events])),
     ?assertEqual(nomatch, string:find(Text, "in-secret-slot")),
+    ?assertEqual(nomatch, string:find(Text, "in-open-slot")),
     ?assertEqual(nomatch, string:find(Text, "in-secret-send")).
