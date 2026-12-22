@@ -1008,12 +1008,14 @@ impl CoreErlangGenerator {
     ///
     /// `Union` and `Singleton` convert structurally
     /// (`MetaTypeRepr::Union` / `MetaTypeRepr::Singleton`), rather than
-    /// degrading to a flat atom of the rendered string. `Difference`, `Intersection`,
-    /// `SelfType`, `SelfClass`, `SelfApplied` and `ClassOf` are rare in method signatures
-    /// and still fall back to a flat `Atom` of the rendered string (old
+    /// degrading to a flat atom of the rendered string. `SelfApplied` is a
+    /// `Generic` with base `Self` (no class can have that name), so a long
+    /// argument type cannot pass the 255-character atom limit. `Difference`,
+    /// `Intersection`, `SelfType`, `SelfClass` and `ClassOf` are rare in
+    /// method signatures and still fall back to a flat `Atom` of the rendered string (old
     /// readers of a new artifact degrade gracefully; the format is internal
     /// — see this module's `MetaTypeRepr` doc). The self-type renderings
-    /// (`'Self'`, `'Self class'`, `'Self(R)'`, `'<Name> class'`) are recognised by
+    /// (`'Self'`, `'Self class'`, `'<Name> class'`) are recognised by
     /// `DeclaredType::parse` on the reader side, so they round-trip
     /// structurally despite the flat encoding (compiler-port's
     /// `self_type_return_survives_etf_meta`).
@@ -1045,14 +1047,10 @@ impl CoreErlangGenerator {
                 }
             }
             DeclaredType::Generic { base, parameters } => {
-                let params: Vec<MetaTypeRepr> = parameters
-                    .iter()
-                    .map(|p| Self::declared_type_to_meta_repr(p, class_type_params))
-                    .collect();
-                MetaTypeRepr::Generic {
-                    base: base.to_string(),
-                    parameters: params,
-                }
+                Self::generic_meta_repr(base, parameters, class_type_params)
+            }
+            DeclaredType::SelfApplied(arguments) => {
+                Self::generic_meta_repr("Self", arguments, class_type_params)
             }
             DeclaredType::Union(members) => MetaTypeRepr::Union(
                 members
@@ -1064,9 +1062,24 @@ impl CoreErlangGenerator {
             // A map shape (ADR 0147) is a flat `Dictionary` in metadata —
             // see `DeclaredType::erase_shapes`.
             DeclaredType::Shape { .. } => MetaTypeRepr::Atom("Dictionary".to_string()),
-            // Difference, Intersection, SelfType, SelfClass, SelfApplied,
+            // Difference, Intersection, SelfType, SelfClass,
             // ClassOf → fall back to flat atom string (see doc above).
             _ => MetaTypeRepr::Atom(dt.erase_shapes().to_string()),
+        }
+    }
+
+    /// `{'generic', Base, Params}`, each parameter converted like any type.
+    fn generic_meta_repr(
+        base: &str,
+        parameters: &[DeclaredType],
+        class_type_params: &[TypeParamDecl],
+    ) -> MetaTypeRepr {
+        MetaTypeRepr::Generic {
+            base: base.to_string(),
+            parameters: parameters
+                .iter()
+                .map(|p| Self::declared_type_to_meta_repr(p, class_type_params))
+                .collect(),
         }
     }
 

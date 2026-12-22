@@ -380,5 +380,13 @@ meta_type_to_binary_test_() ->
             beamtalk_workspace_signature_store:meta_type_to_binary(
                 {generic, 'Result', ['Integer', 'String']}
             )
+        ),
+        %% The term codegen emits for `Self(Integer | Nil, #north)` and the text
+        %% `DeclaredType` displays for it (asserted by class_meta/tests.rs).
+        ?_assertEqual(
+            <<"Self(Integer | Nil, #north)">>,
+            beamtalk_workspace_signature_store:meta_type_to_binary(
+                {generic, 'Self', [{union, ['Integer', 'Nil']}, {singleton, 'north'}]}
+            )
         )
     ].
