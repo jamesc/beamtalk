@@ -638,6 +638,7 @@ impl LanguageService {
 - `NameRegistry` (`beamtalk_actor_registry`): Named registration over OTP's local registry and `global` (ADR 0079, ADR 0126 §4): `register_name/2`, `spawnAs/2,3`, `spawnAsGlobal/2,3`, the reserved-name policy, pid → class / name lookups, and the `global` partition-heal conflict resolver. Not the `beamtalk_actor_registry` *process* (a node-wide actor tracker, `beamtalk_repl_actors`, deleted by ADR 0150), which only shares its name
 - `RemoteSpawner` (`beamtalk_actor_remote`): Remote spawn and lookup (ADR 0126 §3): the `erpc` origin entry points and their `*_target` functions that run on the peer node
 - `ActorFfi` (`beamtalk_actor_ffi`): The `(Erlang beamtalk_actor_ffi)` shims behind `stdlib/src/actor.bt` (`doSpawn*`, `registerAs:`, `named:`, `spawnOn:` and friends). The deferred-reply shims (`takeDeferredCall`, `ReplyTo`) stay in `beamtalk_actor`, next to the call-from machinery they read
+- `PendingCall` (`beamtalk_pending_call`): A send whose answer the sender picks up in `handleInfo:` (ADR 0168). It builds the request and reads the reply with the same functions as a sync send (`beamtalk_actor_send:call_request/4`, `read_reply/4`)
 - `beamtalk_actor` keeps one-line delegates for the functions peers or persisted MFAs address by module name (the `erpc` targets, `spawnAs`/`spawnAsGlobal`, the `global` resolve function) so mixed-version clusters keep working; see BT-4701
 
 **Key Patterns:**

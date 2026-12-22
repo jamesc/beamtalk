@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for pending_call_reload.btscript (ADR 0168 § 4): the receiver, which answers
+// only when `release:` says so.
+
+Actor subclass: PendingReloadWorker
+  state: parked = nil
+
+  park =>
+    self.parked := self deferReply
+    nil
+
+  release: value => self.parked reply: value

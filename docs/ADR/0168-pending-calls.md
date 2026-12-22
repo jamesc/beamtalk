@@ -1,7 +1,7 @@
 # ADR 0168: Pending Calls: a Send Whose Answer Arrives as a Message
 
 ## Status
-Accepted (2026-12-22)
+Implemented (2026-12-22), BT-6742. Accepted 2026-12-22.
 
 The owner accepted it with three decisions on the points this ADR raised:
 
