@@ -232,6 +232,21 @@ fn self_applied_through_super_resolves_against_the_current_class() {
     assert!(ty == "Sub(Integer)" || ty == "Base(Integer)", "got {ty}");
 }
 
+/// BT-6789: `Self(R)` over `super` is positioned against the sender's own
+/// parameters. A sender that fixes the parameter has nowhere to put `R`, so
+/// the answer is the declaring class, as for any inherited send.
+#[test]
+fn self_applied_through_super_maps_renamed_and_fixed_parameters() {
+    let source = "Object subclass: Base(E)\n  \
+                    remap: b :: Block(E, R) -> Self(R) => self\n\
+                  Base(T) subclass: Sub(T)\n  \
+                    viaSuper => super remap: [:e | \"x\"]\n\
+                  Base(Integer) subclass: Fixed\n  \
+                    viaSuper => super remap: [:e | \"x\"]\n";
+    assert_eq!(returns(source, "Sub", "viaSuper").0, "Sub(String)");
+    assert_eq!(returns(source, "Fixed", "viaSuper").0, "Base(String)");
+}
+
 #[test]
 fn stdlib_collection_classes_map_self_applied() {
     // Where `Collection(E)`'s `E` lands in each stdlib collection.

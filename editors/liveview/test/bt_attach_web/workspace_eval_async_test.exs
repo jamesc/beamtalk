@@ -311,4 +311,119 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
     assert html =~ "Test run stopped."
     refute :sys.get_state(view.pid).socket.assigns.tests_running
   end
+
+  # BT-6777: saving a class definition compiles it off the LiveView, so the class's
+  # own `ClassLoaded` push, and the refresh it schedules, can be handled before the
+  # compile's result. Whichever comes first, the "Compiled" banner stays for the
+  # save's own refresh and goes at the next one.
+  describe "the Compiled banner of a definition save and the refreshes around it" do
+    test "the save's own refresh runs before the result: the next refresh clears the banner", %{
+      conn: conn
+    } do
+      {view, eval_task} = save_definition(conn)
+
+      push_class_loaded(view, :Counter)
+      refute await_source_refresh(view) =~ "Compiled Counter"
+      assert finish_compile(view, eval_task) =~ "Compiled Counter"
+
+      refute refresh_now(view) =~ "Compiled Counter"
+    end
+
+    test "the push comes before the result and its refresh after it", %{conn: conn} do
+      {view, eval_task} = save_definition(conn)
+
+      # The refresh waits 60 ms, so it normally runs after the result. If it runs
+      # first, the outcome is the same.
+      push_class_loaded(view, :Counter)
+      finish_compile(view, eval_task)
+      assert await_source_refresh(view) =~ "Compiled Counter"
+
+      refute refresh_now(view) =~ "Compiled Counter"
+    end
+
+    test "the push comes after the result", %{conn: conn} do
+      {view, eval_task} = save_definition(conn)
+
+      assert finish_compile(view, eval_task) =~ "Compiled Counter"
+      push_class_loaded(view, :Counter)
+      assert await_source_refresh(view) =~ "Compiled Counter"
+
+      refute refresh_now(view) =~ "Compiled Counter"
+    end
+
+    test "another class's refresh during the compile is not taken for the save's own", %{
+      conn: conn
+    } do
+      {view, eval_task} = save_definition(conn)
+
+      push_class_loaded(view, :Ledger)
+      await_source_refresh(view)
+      assert finish_compile(view, eval_task) =~ "Compiled Counter"
+      push_class_loaded(view, :Counter)
+      assert await_source_refresh(view) =~ "Compiled Counter"
+
+      refute refresh_now(view) =~ "Compiled Counter"
+    end
+
+    test "a failed compile leaves nothing behind for the next save", %{conn: conn} do
+      {view, eval_task} = save_definition(conn)
+      push_class_loaded(view, :Counter)
+      await_source_refresh(view)
+      send(eval_task, {:finish, {:error, :compile_failed, "", []}})
+      refute render_async(view, 5_000) =~ "Compiled Counter"
+
+      eval_task = submit_definition(view)
+      assert finish_compile(view, eval_task) =~ "Compiled Counter"
+      push_class_loaded(view, :Counter)
+      assert await_source_refresh(view) =~ "Compiled Counter"
+    end
+  end
+
+  # Open Counter's definition tab and save it. The compile runs until the test
+  # finishes `eval_task`.
+  defp save_definition(conn) do
+    view = mount_cockpit(conn)
+    render_click(view, "browser_open_definition", %{"class" => "Counter"})
+    {view, submit_definition(view)}
+  end
+
+  defp submit_definition(view) do
+    render_hook(view, "save_method", %{
+      "tab" => "def:Counter",
+      "class" => "Counter",
+      "selector" => "",
+      "source" => "Actor subclass: Counter\n  state: value = 1"
+    })
+
+    assert_receive {:eval_started, eval_task}, 1_000
+    eval_task
+  end
+
+  defp finish_compile(view, eval_task) do
+    send(eval_task, {:finish, {:ok, :Counter, "", []}})
+    render_async(view, 5_000)
+  end
+
+  # The push the workspace sends when `class` was loaded. The view schedules a refresh.
+  defp push_class_loaded(view, class) do
+    :erlang.trace(view.pid, true, [:receive, {:tracer, self()}])
+
+    send(
+      view.pid,
+      {:beamtalk_announcement, make_ref(), :ClassLoaded, :handler, %{className: class}}
+    )
+  end
+
+  # The page after the scheduled refresh: `render/1` queues behind it.
+  defp await_source_refresh(view) do
+    pid = view.pid
+    assert_receive {:trace, ^pid, :receive, :do_source_refresh}, 5_000
+    :erlang.trace(pid, false, [:receive])
+    render(view)
+  end
+
+  defp refresh_now(view) do
+    send(view.pid, :do_source_refresh)
+    render(view)
+  end
 end

@@ -4071,7 +4071,7 @@
       {
         "selector": "read:",
         "signature": "read: count",
-        "doc": "Read up to `count` bytes from the current position.\n\nFor a `count` above zero, a shorter binary means end-of-file was reached\nand an empty binary means the handle was already at end-of-file.\n`read: 0` is a no-op that always answers an empty binary without moving\nthe position — don't drive a read loop off `isEmpty` unless the chunk\nsize is known to be positive.\n\n## Examples\n\n```beamtalk\n(handle read: 4) unwrap   // => the next 4 bytes\n```"
+        "doc": "Read up to `count` bytes from the current position.\n\nFor a `count` above zero, a shorter binary means end-of-file was reached\nand an empty binary means the handle was already at end-of-file.\n`read: 0` is a no-op that always answers an empty binary without moving\nthe position — don't drive a read loop off `isEmpty` unless the chunk\nsize is known to be positive.\n\nThe bytes are a `Binary`, which never equals a `String`: convert them with\n`asString` before comparing with text.\n\n## Examples\n\n```beamtalk\n(handle read: 4) unwrap   // => the next 4 bytes\n```"
       },
       {
         "selector": "readAll",
@@ -7471,7 +7471,7 @@
   {
     "name": "String",
     "superclass": "Binary",
-    "doc": "String — UTF-8 text operations.\n\nStrings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nBeamtalk strings map directly to Erlang binaries.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
+    "doc": "String — UTF-8 text operations.\n\nA String holds UTF-8 encoded text.\nLength, indexing, slicing and enumeration are grapheme-aware;\n`startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.\n\n## BEAM Mapping\nA String is the tagged tuple `{beamtalk_string, Bin}`, where `Bin` is its\nUTF-8 bytes. A bare Erlang binary is a `Binary`, so a String never equals a\nBinary, even with the same bytes: convert the Binary first with `asString`\nor `asStringUnchecked`. An Erlang call unwraps a String argument to its\nbytes, so `Erlang erlang term_to_binary:` answers the same for both.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by\ngrapheme).\n\n## Examples\n```beamtalk\n\"hello\" class         // => String\n\"hello\" length        // => 5\n\"hello\" ++ \" world\"   // => \"hello world\"\n```",
     "methods": [
       "<",
       ">",
@@ -10016,7 +10016,7 @@
       {
         "selector": "printString",
         "signature": "printString",
-        "doc": "Return a developer-readable string representation showing fields.\n\nProduces `ClassName(field: value, ...)` via the canonical structural\nrenderer (ADR 0094). Field values are rendered with their own\n`printString` (strings stay quoted, nested values show their structural\nform), in sorted field order. A class with no fields produces\n`ClassName()`. Recursion is bounded by depth/width/length caps with a\ncycle guard.\n\n## Examples\n```beamtalk\nValuePoint x: 3 y: 4        printString   // => \"ValuePoint(x: 3, y: 4)\"\nValuePoint new              printString   // => \"ValuePoint(x: 0, y: 0)\"\n```"
+        "doc": "Return a developer-readable string representation showing fields.\n\nProduces `ClassName(field: value, ...)` via the canonical structural\nrenderer (ADR 0094). Field values are rendered with their own\n`printString` (strings stay quoted, nested values show their structural\nform), in sorted field order. A class with no fields produces\n`ClassName()`. Recursion is bounded by depth/width/length caps.\n\n## Examples\n```beamtalk\nValuePoint x: 3 y: 4        printString   // => \"ValuePoint(x: 3, y: 4)\"\nValuePoint new              printString   // => \"ValuePoint(x: 0, y: 0)\"\n```"
       },
       {
         "selector": "new",

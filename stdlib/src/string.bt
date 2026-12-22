@@ -3,12 +3,16 @@
 
 /// String — UTF-8 text operations.
 ///
-/// Strings in Beamtalk are UTF-8 encoded binaries (Erlang binaries).
+/// A String holds UTF-8 encoded text.
 /// Length, indexing, slicing and enumeration are grapheme-aware;
 /// `startsWith:`, `endsWith:` and `includesSubstring:` compare bytes.
 ///
 /// ## BEAM Mapping
-/// Beamtalk strings map directly to Erlang binaries.
+/// A String is the tagged tuple `{beamtalk_string, Bin}`, where `Bin` is its
+/// UTF-8 bytes. A bare Erlang binary is a `Binary`, so a String never equals a
+/// Binary, even with the same bytes: convert the Binary first with `asString`
+/// or `asStringUnchecked`. An Erlang call unwraps a String argument to its
+/// bytes, so `Erlang erlang term_to_binary:` answers the same for both.
 ///
 /// `uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on
 /// top of String's own primitive `<`/`>`/`<=`/`>=` (lexicographic, by

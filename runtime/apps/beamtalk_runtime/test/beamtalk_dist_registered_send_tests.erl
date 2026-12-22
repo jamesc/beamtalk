@@ -94,10 +94,39 @@ registered_send_test_() ->
                     lifecycle_selectors_keep_their_answers(PeerNode)
                 end},
                 {"a remote named send to an actor already in the call chain is a deadlock", fun() ->
-                    call_chain_cycle_is_still_detected(PeerNode)
+                        call_chain_cycle_is_still_detected(PeerNode)
+                    end},
+                {"a timeout on a remote actor whose migration failed says so", fun() ->
+                    failed_migration_on_the_peer_is_explained(PeerNode)
                 end}
             ]
         end}}.
+
+%% ADR 0123 section 3: the peer is asked why, for a pid and for a named ref.
+failed_migration_on_the_peer_is_explained(PeerNode) ->
+    {Name, Pid} = start_named_counter(PeerNode, 0),
+    try
+        %% No class of this module is loaded on the peer, so the migration fails.
+        {ok, 0, [{Pid, {left_suspended, _}}]} = rpc:call(
+            PeerNode, beamtalk_hot_reload, trigger_code_change, [
+                test_counter, [Pid], #{module => test_counter}
+            ]
+        ),
+        lists:foreach(
+            fun(Ref) ->
+                ?assertBtErrorDetails(
+                    timeout,
+                    'Counter',
+                    getValue,
+                    #{cause := migration_failed},
+                    beamtalk_actor:sync_send(Ref, getValue, [], 50)
+                )
+            end,
+            [Pid, {registered, Name, PeerNode}]
+        )
+    after
+        stop_remote(PeerNode, Pid)
+    end.
 
 %%====================================================================
 %% Helpers
