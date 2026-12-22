@@ -859,7 +859,7 @@
       {
         "selector": "delete",
         "signature": "delete",
-        "doc": "Delete the counter. Returns nil.\n\nEvery AtomicCounter with this name is stale afterwards, until a new\ncounter of the same name is created.\n\n## Examples\n```beamtalk\nc delete\n```"
+        "doc": "Delete the counter. Returns nil.\n\nEvery AtomicCounter with this name is stale afterwards, until a new\ncounter of the same name is created. A stale AtomicCounter can use that\none, but not delete it: `delete` again raises `stale_counter`.\n\n## Examples\n```beamtalk\nc delete\n```"
       },
       {
         "selector": "new:",
