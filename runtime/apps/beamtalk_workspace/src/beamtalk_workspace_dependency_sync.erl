@@ -89,13 +89,17 @@ caller: `beamtalk_workspace_sup`, so it lives as long as the workspace.
 """.
 -spec ensure_table() -> ok.
 ensure_table() ->
-    case ets:whereis(?TABLE) of
-        undefined ->
+    case has_table() of
+        false ->
             _ = ets:new(?TABLE, [named_table, public, set, {keypos, #code.module}]),
             ok;
-        _ ->
+        true ->
             ok
     end.
+
+-spec has_table() -> boolean().
+has_table() ->
+    ets:whereis(?TABLE) =/= undefined.
 
 %%% ============================================================================
 %%% Building
@@ -243,9 +247,8 @@ the previous code goes on.
     {ok, loaded()}
     | {error, #beamtalk_error{}}.
 load_changed(ProjectPath, Dependencies, LoadWait) ->
-    ok = ensure_table(),
     BuildDir = build_dir(ProjectPath),
-    case ets:member(?TABLE, BuildDir) of
+    case has_table() andalso ets:member(?TABLE, BuildDir) of
         false ->
             %% Nothing of this project is loaded yet, so there is nothing to replace.
             Errors = beamtalk_workspace_bootstrap:activate_dependency_modules(ProjectPath),
@@ -663,12 +666,18 @@ package_error(Packages) ->
 -doc """
 Record the dependency code of the project at `ProjectPath` that was just activated
 (`beamtalk_workspace_bootstrap:activate_dependency_modules/1`), with `Errors` the
-modules that could not be.
+modules that could not be. Without a workspace nothing is recorded: a table made here
+would belong to the calling process and outlive the project (BT-6888).
 """.
 -spec record_activated(file:filename(), [{atom(), term()}]) -> ok.
 record_activated(ProjectPath, Errors) ->
-    ok = ensure_table(),
-    BuildDir = build_dir(ProjectPath),
+    case has_table() of
+        true -> record_activated(ProjectPath, build_dir(ProjectPath), Errors);
+        false -> ok
+    end.
+
+-spec record_activated(file:filename(), file:filename(), [{atom(), term()}]) -> ok.
+record_activated(ProjectPath, BuildDir, Errors) ->
     lists:foreach(
         fun(#{name := Name}) ->
             Ebin = dependency_ebin(BuildDir, Name),
@@ -741,10 +750,10 @@ record_module(BuildDir, Ebin, Name, Kind, Module, Errors) ->
 %% The rows of a project's dependencies, without its rebar3 packages.
 -spec rows(file:filename()) -> [#code{}].
 rows(BuildDir) ->
-    case ets:whereis(?TABLE) of
-        undefined ->
+    case has_table() of
+        false ->
             [];
-        _ ->
+        true ->
             [
                 Row
              || #code{build_dir = Dir, kind = Kind} = Row <- ets:tab2list(?TABLE),

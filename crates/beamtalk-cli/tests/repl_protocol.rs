@@ -2482,6 +2482,12 @@ fn e2e_sync_reloads_changed_dependency() {
             ),
         ],
     );
+    let turned = app.join("src/app_turned.bt");
+    fs::write(
+        &turned,
+        "Protocol define: AppWasProtocol\n  name -> String\n",
+    )
+    .expect("write");
     build_project(&app);
 
     let manager = ProcessManager::start_library_project(&app, "e2e_app", &[]);
@@ -2506,7 +2512,7 @@ fn e2e_sync_reloads_changed_dependency() {
     );
     assert_eq!(client.eval("BaseGone here").unwrap(), "1");
     let summary = sync(&mut client, &app).expect("sync without a change");
-    assert_eq!(summary, "Reloaded 0 of 4 files (4 unchanged)");
+    assert_eq!(summary, "Reloaded 0 of 5 files (5 unchanged)");
 
     client
         .eval("AppEdited >> answer => \"→\"")
@@ -2520,7 +2526,7 @@ fn e2e_sync_reloads_changed_dependency() {
     let summary = sync(&mut client, &app).expect("sync the first change");
     assert_eq!(
         summary,
-        "Reloaded 4 of 4 files; dependencies reloaded: e2e_base, e2e_lib"
+        "Reloaded 5 of 5 files; dependencies reloaded: e2e_base, e2e_lib"
     );
     assert_eq!(
         state(&mut client),
@@ -2529,6 +2535,16 @@ fn e2e_sync_reloads_changed_dependency() {
     client
         .eval("BaseGone here")
         .expect_err("the class is gone with its file");
+
+    // A class in the file that had a protocol: the next change of a dependency must
+    // not bring the protocol back.
+    fs::write(
+        &turned,
+        "Value subclass: AppTurned\n  number -> Integer => 2\n",
+    )
+    .expect("write");
+    sync(&mut client, &app).expect("sync the changed project file");
+    assert_eq!(client.eval("AppTurned new number").unwrap(), "2");
 
     // The dependency does not compile: the error names it, and the change in the one
     // it depends on is not loaded either.
@@ -2543,6 +2559,7 @@ fn e2e_sync_reloads_changed_dependency() {
 
     write_lib(counter_actor("LibCounter", 3));
     sync(&mut client, &app).expect("sync the mended dependency");
+    assert_eq!(client.eval("AppTurned new number").unwrap(), "2");
     assert_eq!(
         state(&mut client),
         ["4", "3", "3", "\"three\"", arrow, word, live]

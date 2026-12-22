@@ -43,7 +43,9 @@ dependency_sync_test_() ->
             with(fun a_changed_package_in_use_is_refused/1),
             with(fun two_syncs_do_not_interleave/1),
             with(fun a_stopped_sync_leaves_the_project_to_be_compiled/1),
-            with(fun a_native_file_that_failed_is_compiled_again/1)
+            with(fun a_native_file_that_failed_is_compiled_again/1),
+            with(fun a_native_file_that_never_loaded_is_not_unloaded/1),
+            with(fun an_unsaved_edit_that_failed_is_compiled_again/1)
         ]}}.
 
 with(Test) ->
@@ -52,6 +54,7 @@ with(Test) ->
     end.
 
 boot() ->
+    ok = beamtalk_test_boot:compiler(),
     ok = beamtalk_test_boot:boot_real_stdlib('Actor'),
     ok = beamtalk_test_boot:lock_table().
 
@@ -435,6 +438,47 @@ a_native_file_that_failed_is_compiled_again(Dir) ->
     write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
     ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
     ?assertMatch({ok, #{errors := [_]}}, sync(Dir)).
+
+%% Its name can be that of a module the project did not load.
+a_native_file_that_never_loaded_is_not_unloaded(Dir) ->
+    ok = with_workspace(Dir),
+    {ok, _} = sync(Dir),
+    File = filename:join([Dir, "native", atom_to_list(?PACKAGE) ++ ".erl"]),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, ["-module(", atom_to_list(?PACKAGE), ").\nbroken(\n"]),
+    true = code:add_patha(write_package(Dir, 1)),
+    ?assertEqual(1, ?PACKAGE:version()),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ok = file:delete(File),
+    ?assertMatch({ok, #{errors := []}}, sync(Dir)),
+    ?assertMatch({file, _}, code:is_loaded(?PACKAGE)).
+
+an_unsaved_edit_that_failed_is_compiled_again(Dir) ->
+    ok = with_workspace(Dir),
+    File = filename:join([Dir, "src", "bt6888_app.bt"]),
+    ok = file:write_file(File, "Object subclass: Bt6888App\n"),
+    ok = beamtalk_workspace_meta:set_file_mtime(
+        File, beamtalk_workspace_project_files:get_file_mtime(File)
+    ),
+    Live = "Object subclass: Bt6888App\n  edited => 1\n",
+    ok = beamtalk_workspace_meta:set_class_source(<<"Bt6888App">>, Live),
+    meck:new(beamtalk_repl_loader_reload, [passthrough]),
+    Answer = fun(Result) ->
+        meck:expect(beamtalk_repl_loader_reload, reload_class_source, fun(Source, _, _) ->
+            ?assertEqual(Live, Source),
+            Result
+        end)
+    end,
+    Answer({error, {compile_error, <<"no such method">>}}),
+    write_class(Dir, "bt6888_a", ?BASE, 'Bt6888Base', 'Object', 2),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    ?assertMatch({ok, #{errors := [_]}}, sync(Dir)),
+    Answer({ok, []}),
+    ?assertMatch({ok, #{errors := [], changed_count := 1}}, sync(Dir)),
+    ?assertEqual(3, meck:num_calls(beamtalk_repl_loader_reload, reload_class_source, '_')),
+    ?assertMatch({ok, #{errors := [], changed_count := 0}}, sync(Dir)),
+    ?assertEqual(3, meck:num_calls(beamtalk_repl_loader_reload, reload_class_source, '_')).
 
 with_workspace(Dir) ->
     ok = beamtalk_test_proc:stop_registered(beamtalk_workspace_meta),

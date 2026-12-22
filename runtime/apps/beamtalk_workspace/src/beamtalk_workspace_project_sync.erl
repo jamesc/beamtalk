@@ -447,9 +447,15 @@ do_sync_project_clean(
         not is_map_key(P, BaselineMtimes)
     ],
     ok = load_again_next_time(ToRetry ++ ToLoadWithTests),
-    %% Native files have no unsaved edits: saving one writes it.
-    ok = never_loaded(sets:to_list(ErlErrorPaths)),
-    ok = beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
+    %% Native files have no unsaved edits: saving one writes it. A new file is tried
+    %% again without this, and must not count as loaded: when it goes, the module of its
+    %% name would be removed, which can be another's.
+    ok = never_loaded([P || P <- sets:to_list(ErlErrorPaths), is_map_key(P, PrevErlMtimes)]),
+    %% `load_again_next_time/1` leaves out a file with unsaved edits, since it would be
+    %% loaded from disk. While one fails, the project is still to be compiled.
+    LiveFailed = lists:any(fun(P) -> is_map_key(P, LiveSources) end, ToRetry),
+    RecompileAll andalso not LiveFailed andalso
+        beamtalk_workspace_dependency_sync:project_compiled(AbsPath),
     Errors = lists:reverse(NativeErrors, BtErrors),
     %% BT-3662: `beamtalk build` is the only writer of the `.app` class list, so
     %% classes loaded here (or defined in the REPL) would stay invisible to
@@ -753,14 +759,19 @@ unsaved_sources(Paths) ->
         Source <- lists:sublist([S || S <- tracked_sources(Path, ProtocolsOf), S =/= OnDisk], 1)
     ]).
 
-%% The sources the workspace holds for the classes and protocols of the file at `Path`.
+%% The source the workspace holds for what the file at `Path` defines: a class, or else
+%% a protocol. The protocol recorded for a file that defines a class now is one that was
+%% there before it.
 -spec tracked_sources(string(), #{string() => [binary()]}) -> [string()].
 tracked_sources(Path, ProtocolsOf) ->
-    Classes = [C || {C, _} <- beamtalk_workspace_project_files:extract_bt_class_infos(Path)],
-    Protocols = maps:get(filename:absname(Path), ProtocolsOf, []),
     Tracked =
-        [beamtalk_workspace_meta:get_class_source(C) || C <- Classes] ++
-            [beamtalk_workspace_meta:get_protocol_source(P) || P <- Protocols],
+        case beamtalk_workspace_project_files:extract_bt_class_infos(Path) of
+            [] ->
+                Protocols = maps:get(filename:absname(Path), ProtocolsOf, []),
+                [beamtalk_workspace_meta:get_protocol_source(P) || P <- Protocols];
+            Classes ->
+                [beamtalk_workspace_meta:get_class_source(C) || {C, _} <- Classes]
+        end,
     [Source || Source <- Tracked, is_list(Source)].
 
 %% A fresh `project_batch' compile option for one `load_project' (BT-4378):
