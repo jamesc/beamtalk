@@ -1,0 +1,79 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: `self a: n` in an inherited class method, where `a:` is the base's
+// generated keyword constructor, follows the receiver's current `class a:`: a
+// reload that adds one or removes it shows in the next send, with the base
+// never recompiled. Every send runs twice before a reload, so anything the
+// dispatch caches is warm.
+
+:load tests/repl-protocol/fixtures/bt6780_live_base.bt
+// => Loaded: Bt6780LiveBase
+
+:load tests/repl-protocol/fixtures/bt6780_live_sub_v1.bt
+// => Loaded: Bt6780LiveSub
+
+:load tests/repl-protocol/fixtures/bt6780_live_deep.bt
+// => Loaded: Bt6780LiveDeep
+
+#((Bt6780LiveBase make: 1) a, (Bt6780LiveBase make: 1) class)
+// => [1,"Bt6780LiveBase"]
+
+#((Bt6780LiveSub make: 1) a, (Bt6780LiveSub make: 1) class)
+// => [1,"Bt6780LiveSub"]
+
+#((Bt6780LiveDeep make: 1) a, (Bt6780LiveDeep make: 1) class)
+// => [1,"Bt6780LiveDeep"]
+
+#((Bt6780LiveBase make: 1) a, (Bt6780LiveBase make: 1) class)
+// => [1,"Bt6780LiveBase"]
+
+#((Bt6780LiveSub make: 1) a, (Bt6780LiveSub make: 1) class)
+// => [1,"Bt6780LiveSub"]
+
+#((Bt6780LiveDeep make: 1) a, (Bt6780LiveDeep make: 1) class)
+// => [1,"Bt6780LiveDeep"]
+
+// The subclass gains its own constructor.
+:load tests/repl-protocol/fixtures/bt6780_live_sub_v2.bt
+// => Loaded: Bt6780LiveSub
+
+#((Bt6780LiveBase make: 1) a, (Bt6780LiveBase make: 1) class)
+// => [1,"Bt6780LiveBase"]
+
+#((Bt6780LiveSub make: 1) a, (Bt6780LiveSub make: 1) class)
+// => [101,"Bt6780LiveSub"]
+
+#((Bt6780LiveDeep make: 1) a, (Bt6780LiveDeep make: 1) class)
+// => [101,"Bt6780LiveDeep"]
+
+#((Bt6780LiveBase make: 1) a, (Bt6780LiveBase make: 1) class)
+// => [1,"Bt6780LiveBase"]
+
+#((Bt6780LiveSub make: 1) a, (Bt6780LiveSub make: 1) class)
+// => [101,"Bt6780LiveSub"]
+
+#((Bt6780LiveDeep make: 1) a, (Bt6780LiveDeep make: 1) class)
+// => [101,"Bt6780LiveDeep"]
+
+// And loses it again.
+:load tests/repl-protocol/fixtures/bt6780_live_sub_v1.bt
+// => Loaded: Bt6780LiveSub
+
+#((Bt6780LiveBase make: 1) a, (Bt6780LiveBase make: 1) class)
+// => [1,"Bt6780LiveBase"]
+
+#((Bt6780LiveSub make: 1) a, (Bt6780LiveSub make: 1) class)
+// => [1,"Bt6780LiveSub"]
+
+#((Bt6780LiveDeep make: 1) a, (Bt6780LiveDeep make: 1) class)
+// => [1,"Bt6780LiveDeep"]
+
+#((Bt6780LiveBase make: 1) a, (Bt6780LiveBase make: 1) class)
+// => [1,"Bt6780LiveBase"]
+
+#((Bt6780LiveSub make: 1) a, (Bt6780LiveSub make: 1) class)
+// => [1,"Bt6780LiveSub"]
+
+#((Bt6780LiveDeep make: 1) a, (Bt6780LiveDeep make: 1) class)
+// => [1,"Bt6780LiveDeep"]

@@ -1,0 +1,14 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: `a:` is generated from the field. `make:` and `makeAll:` send it to
+// `self`, so a subclass's own `class a:` must answer. `named:` names this class.
+// See self_send_keyword_constructor_test.bt.
+Value subclass: Bt6780Base
+  field: a = 0
+
+  class make: n -> Self => self a: n
+
+  class makeAll: list -> List => list collect: [:n | self a: n]
+
+  class named: n -> Bt6780Base => Bt6780Base a: n
