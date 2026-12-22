@@ -32,6 +32,11 @@ sealed typed Object subclass: File native: beamtalk_file
 
   /// Test if a file exists at the given path (class method).
   ///
+  /// True for a regular file, or a symbolic link to one; false for a directory,
+  /// a named pipe, a device or a broken link. To ask whether anything at all is
+  /// at a path, use `entryType:`: it answers `Result ok:` for every kind of
+  /// entry, and an error of kind `file_not_found` when there is nothing.
+  ///
   /// ## Examples
   /// <!-- btskip: depends on the machine or the clock, so the expected value is illustrative -->
   /// ```beamtalk
@@ -336,7 +341,65 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```
   class isFile: path :: String -> Boolean => self delegate
 
-  // === Symbolic links ===
+  // === Links ===
+
+  /// Give a file a second name: a hard link (class method).
+  ///
+  /// The first argument is the NEW name; `to:` is the file that already exists.
+  /// Afterwards the two names are equal: there is one file, and deleting either
+  /// name leaves it under the other. `File info:` answers the same `inode` and
+  /// `device` for both.
+  ///
+  /// Returns `Result ok: nil`, or `Result error:` with kind `already_exists`
+  /// (something is at the new name; it is never replaced), `file_not_found`
+  /// (nothing at `to:`), `directory_not_found` (no parent for the new name),
+  /// `unsupported` (`to:` is a directory, the two are on different file
+  /// systems, or the file system has no hard links) or `permission_denied`.
+  /// The `#target` detail holds `to:`.
+  ///
+  /// When `to:` is itself a symbolic link, Linux links the link and macOS what
+  /// it points at.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-link-" ++ Uuid v4 asString
+  /// (File writeAll: path contents: "v1") isOk                        // => true
+  /// (File makeLink: path ++ ".also" to: path) isOk                   // => true
+  /// (File readAll: path ++ ".also") unwrap                           // => "v1"
+  /// (File makeLink: path ++ ".also" to: path) error kind             // => #already_exists
+  /// (File delete: path) isOk                                         // => true
+  /// (File delete: path ++ ".also") isOk                              // => true
+  /// ```
+  class makeLink: newPath :: String to: existingPath :: String -> Result(Nil, Error) =>
+    self delegate
+
+  /// Create a symbolic link (class method).
+  ///
+  /// The first argument is the NEW name, the link; `to:` is what it points at.
+  /// The target is stored as given: a relative one is relative to the link's
+  /// directory, not to the current one, and it need not exist.
+  ///
+  /// Returns `Result ok: nil`, or `Result error:` with kind `already_exists`
+  /// (something is at the new name, a broken link included; it is never
+  /// replaced), `directory_not_found` (no parent for the new name),
+  /// `argument_error` (an empty target), `unsupported` (a file system without
+  /// symbolic links) or `permission_denied`. The `#target` detail holds `to:`.
+  ///
+  /// Windows: creating a link needs the "Create symbolic links" right
+  /// (administrators have it), else `permission_denied`. The target must be
+  /// absolute (`C:/dir/file` or a `//server/share` path); a relative one is
+  /// `unsupported`, since it would be stored as a different path. A link to a
+  /// directory must be made after the directory, to be a directory link.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// path := File tempDirectory ++ "/bt-symlink-" ++ Uuid v4 asString
+  /// (File makeSymlink: path to: File tempDirectory) isOk                  // => true
+  /// (File readLink: path) unwrap =:= File tempDirectory                   // => true
+  /// (File makeSymlink: path to: File tempDirectory) error kind            // => #already_exists
+  /// (File delete: path) isOk                                              // => true
+  /// ```
+  class makeSymlink: linkPath :: String to: target :: String -> Result(Nil, Error) => self delegate
 
   // `exists:`, `isFile:`, `isDirectory:` and the read and write methods follow
   // symbolic links. The three below look at the link itself.
@@ -386,13 +449,14 @@ sealed typed Object subclass: File native: beamtalk_file
   /// ```
   class entryType: path :: String -> Result(Symbol, Error) => self delegate
 
-  /// Return the type, size, executable bit and permissions of the entry at a
-  /// path, without following a symbolic link (class method).
+  /// Return the type, size, executable bit, permissions, inode and device of
+  /// the entry at a path, without following a symbolic link (class method).
   ///
   /// Returns `Result ok:` with a `FileInfo`, or `Result error: err` if the path
   /// is missing or cannot be examined. A link answers for the link itself
-  /// (`#symlink`, not executable, `mode` nil), not for its target. On Windows
-  /// `mode` is always nil.
+  /// (`#symlink`, not executable, `mode` nil), not for its target. Two paths
+  /// are the same file when both `inode` and `device` are equal. On Windows
+  /// `mode`, `inode` and `device` are always nil.
   ///
   /// ## Examples
   /// ```beamtalk
@@ -455,7 +519,14 @@ sealed typed Object subclass: File native: beamtalk_file
 
   /// List entries in a directory as a List of Strings (class method).
   ///
-  /// Returns `Result ok: list` on success, or `Result error: err` on failure.
+  /// Returns `Result ok: list` on success, or `Result error: err` on failure:
+  /// kind `directory_not_found`, `not_a_directory`, `permission_denied` or
+  /// `io_error`, with the system's reason (`#enoent`, `#enotdir`, `#eacces`,
+  /// ...) in `err reason`.
+  ///
+  /// ```beamtalk
+  /// (File listDirectory: "no/such/path") error reason   // => #enoent
+  /// ```
   ///
   /// A name that is not valid UTF-8 is never left out: the call answers a
   /// `parse_error` whose `#invalidNames` detail holds those names as Binaries

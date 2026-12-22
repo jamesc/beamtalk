@@ -23,7 +23,7 @@ Tests cover:
 - tempDirectory/0 validation
 """.
 
--export([non_ascii_scenario/1]).
+-export([non_ascii_scenario/1, ok_or_kind_and_hint_text/1]).
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("eunit/include/eunit.hrl").
@@ -2855,4 +2855,257 @@ sync_directory_test() ->
                     ok_or_kind(beamtalk_file:syncDirectory(<<Root/binary, "/no">>))
                 )
         end
+    end).
+
+%%% ============================================================================
+%%% The refusal in a setgid directory of a group the caller is not in (BT-6825)
+%%% ============================================================================
+
+%% Linux clears setgid on a `chmod` by someone outside the file's group who lacks
+%% CAP_FSETID, so the file cannot get the directory's group. Only a mode that
+%% gives the group something minds. Setting that up takes root: as root, the
+%% calls run in a node without CAP_FSETID; otherwise `sudo` gives the directory
+%% to another group. Skipped where neither is possible.
+a_mode_for_a_group_the_caller_is_not_in_is_refused_test() ->
+    case os:type() of
+        {unix, linux} ->
+            with_root("bt6825_setgid", fun(Root) ->
+                case outside_group_runner(Root) of
+                    skip ->
+                        ok;
+                    Run ->
+                        Private = <<Root/binary, "/private">>,
+                        Shared = <<Root/binary, "/shared">>,
+                        {unsupported, Hint} = Run(Shared, 8#640),
+                        ?assertNotEqual(nomatch, binary:match(Hint, <<"most likely">>)),
+                        ?assertEqual({error, enoent}, file:read_link_info(Shared)),
+                        ?assertEqual(ok, Run(Private, 8#600)),
+                        ?assertEqual(8#600, mode_of(Private))
+                end
+            end);
+        _ ->
+            ok
+    end.
+
+%% `skip`, or a fun that runs `writeNew:contents:mode:` in `Root`, made a setgid
+%% directory of a group we are not in, and answers `ok` or `{Kind, Hint}`.
+outside_group_runner(Root) ->
+    Group = 12345,
+    case running_as_root() of
+        true ->
+            Setpriv = os:find_executable("setpriv"),
+            Drop = ["--bounding-set=-fsetid", "--inh-caps=-fsetid", "--"],
+            case
+                Setpriv =/= false andalso
+                    file:change_group(Root, Group) =:= ok andalso
+                    file:change_mode(Root, 8#2755) =:= ok andalso
+                    run_program(Setpriv, Drop ++ ["true"]) =:= {0, <<>>}
+            of
+                true -> fun(Path, Mode) -> write_new_without_fsetid(Setpriv, Drop, Path, Mode) end;
+                false -> skip
+            end;
+        false ->
+            Sudo = os:find_executable("sudo"),
+            Dir = unicode:characters_to_list(Root),
+            case
+                Sudo =/= false andalso
+                    run_program(Sudo, ["-n", "chgrp", integer_to_list(Group), Dir]) =:=
+                        {0, <<>>} andalso
+                    run_program(Sudo, ["-n", "chmod", "2755", Dir]) =:= {0, <<>>}
+            of
+                true ->
+                    fun(Path, Mode) ->
+                        ok_or_kind_and_hint(beamtalk_file:writeNew(Path, <<"x">>, Mode))
+                    end;
+                false ->
+                    skip
+            end
+    end.
+
+ok_or_kind_and_hint(#{'isOk' := true}) ->
+    ok;
+ok_or_kind_and_hint(#{'errReason' := #{error := #beamtalk_error{kind = Kind, hint = Hint}}}) ->
+    {beamtalk_string, Text} = Hint,
+    {Kind, Text}.
+
+write_new_without_fsetid(Setpriv, Drop, Path, Mode) ->
+    Eval =
+        "[P, M] = init:get_plain_arguments(), "
+        "R = beamtalk_file:writeNew(unicode:characters_to_binary(P), <<\"x\">>, "
+        "list_to_integer(M)), "
+        "T = beamtalk_file_tests:ok_or_kind_and_hint_text(R), "
+        "io:put_chars(T), halt().",
+    Paths = lists:append([["-pa", Dir] || Dir <- code:get_path(), filelib:is_dir(Dir)]),
+    Args =
+        Drop ++ [os:find_executable("erl"), "-noshell"] ++ Paths ++
+            ["-eval", Eval, "-extra", unicode:characters_to_list(Path), integer_to_list(Mode)],
+    case run_program(Setpriv, Args) of
+        {0, <<"ok">>} ->
+            ok;
+        {0, Output} ->
+            [Kind, Hint] = binary:split(Output, <<"\n">>),
+            {binary_to_existing_atom(Kind), Hint}
+    end.
+
+%% For the child node of `write_new_without_fsetid/4`.
+ok_or_kind_and_hint_text(Result) ->
+    case ok_or_kind_and_hint(Result) of
+        ok -> <<"ok">>;
+        {Kind, Hint} -> [atom_to_binary(Kind), $\n, Hint]
+    end.
+
+run_program(Program, Args) ->
+    Port = open_port({spawn_executable, Program}, [
+        {args, Args}, binary, exit_status, stderr_to_stdout
+    ]),
+    collect_program(Port, <<>>).
+
+collect_program(Port, Acc) ->
+    receive
+        {Port, {data, Data}} -> collect_program(Port, <<Acc/binary, Data/binary>>);
+        {Port, {exit_status, Status}} -> {Status, Acc}
+    end.
+
+%%% ============================================================================
+%%% makeLink:to:, makeSymlink:to:, inode, device, listDirectory: (BT-6825)
+%%% ============================================================================
+
+make_link_gives_a_file_a_second_name_test() ->
+    with_root("bt6825_link", fun(Root) ->
+        Old = <<Root/binary, "/old">>,
+        New = <<Root/binary, "/new">>,
+        ok = file:write_file(Old, <<"x">>),
+        ?assertEqual(ok, ok_or_kind(beamtalk_file:makeLink(New, Old))),
+        ok = file:write_file(Old, <<"changed">>),
+        ?assertEqual({ok, <<"changed">>}, file:read_file(New))
+    end).
+
+make_link_errors_test() ->
+    with_root("bt6825_link_errors", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        New = <<Root/binary, "/new">>,
+        Dir = <<Root/binary, "/d">>,
+        ok = file:write_file(File, <<"x">>),
+        ok = file:make_dir(Dir),
+        Link = fun(To, Target) -> ok_or_kind(beamtalk_file:makeLink(To, Target)) end,
+        ?assertEqual(already_exists, Link(File, File)),
+        ?assertEqual(already_exists, Link(Dir, File)),
+        ?assertEqual(file_not_found, Link(New, <<Root/binary, "/no">>)),
+        ?assertEqual(directory_not_found, Link(<<Root/binary, "/no/new">>, File)),
+        ?assertEqual(not_a_directory, Link(<<File/binary, "/new">>, File)),
+        ?assertEqual(unsupported, Link(New, Dir)),
+        ?assertMatch(
+            #beamtalk_error{
+                selector = 'makeLink:to:', details = #{reason := eexist, target := _}
+            },
+            error_of(beamtalk_file:makeLink(File, File))
+        ),
+        ?assertEqual({error, enoent}, file:read_link_info(New))
+    end).
+
+make_symlink_stores_the_target_as_given_test() ->
+    is_windows() orelse
+        with_root("bt6825_symlink", fun(Root) ->
+            ok = file:make_dir(<<Root/binary, "/d">>),
+            [
+                begin
+                    Path = <<Root/binary, "/", Name/binary>>,
+                    ?assertEqual(ok, ok_or_kind(beamtalk_file:makeSymlink(Path, Target))),
+                    ?assertEqual({ok, binary_to_list(Target)}, file:read_link(Path))
+                end
+             || {Name, Target} <- [{<<"to_dir">>, <<"d">>}, {<<"broken">>, <<"no_such">>}]
+            ],
+            ?assertEqual(
+                already_exists,
+                ok_or_kind(beamtalk_file:makeSymlink(<<Root/binary, "/broken">>, <<"d">>))
+            ),
+            ?assertEqual(
+                already_exists,
+                ok_or_kind(beamtalk_file:makeSymlink(<<Root/binary, "/d">>, <<"d">>))
+            ),
+            ?assertEqual(
+                directory_not_found,
+                ok_or_kind(beamtalk_file:makeSymlink(<<Root/binary, "/no/l">>, <<"d">>))
+            ),
+            ?assertEqual(
+                argument_error,
+                ok_or_kind(beamtalk_file:makeSymlink(<<Root/binary, "/l">>, <<>>))
+            )
+        end).
+
+%% Windows answers, passed in on any platform.
+make_symlink_on_windows_test() ->
+    with_root("bt6825_windows", fun(Root) ->
+        Path = <<Root/binary, "/l">>,
+        Make = fun(Target) ->
+            ok_or_kind(
+                beamtalk_file:make_symlink({win32, nt}, 'makeSymlink:to:', Path, Target)
+            )
+        end,
+        [
+            ?assertEqual(unsupported, Make(Target))
+         || Target <- [<<"f">>, <<"..\\f">>, <<"C:f">>, <<"\\f">>, <<"/f">>]
+        ],
+        ?assertEqual({error, enoent}, file:read_link_info(Path)),
+        [
+            ?assertEqual(absolute, beamtalk_file:windows_path_type(Target))
+         || Target <- [<<"C:\\f">>, <<"c:/f">>, <<"\\\\server\\share">>, <<"//?/C:/f">>]
+        ]
+    end),
+    Error = error_of(
+        beamtalk_file:symlink_error({win32, nt}, 'makeSymlink:to:', <<"p">>, <<"t">>, eperm)
+    ),
+    ?assertMatch(#beamtalk_error{kind = permission_denied}, Error),
+    {beamtalk_string, Hint} = Error#beamtalk_error.hint,
+    ?assertNotEqual(nomatch, binary:match(Hint, <<"Create symbolic links">>)),
+    ?assertEqual(
+        unsupported,
+        ok_or_kind(
+            beamtalk_file:symlink_error({unix, linux}, 'makeSymlink:to:', <<"p">>, <<"t">>, eperm)
+        )
+    ).
+
+%% No second file system is at hand, so the answers are passed in.
+a_hard_link_the_system_cannot_make_is_unsupported_test() ->
+    Kind = fun(Os, Reason) ->
+        ok_or_kind(
+            beamtalk_file:hard_link_error(Os, 'makeLink:to:', <<"p">>, <<"t">>, Reason)
+        )
+    end,
+    ?assertEqual(unsupported, Kind({unix, linux}, exdev)),
+    ?assertEqual(unsupported, Kind({unix, linux}, enotsup)),
+    ?assertEqual(unsupported, Kind({win32, nt}, einval)),
+    ?assertEqual(io_error, Kind({unix, linux}, einval)),
+    ?assertEqual(permission_denied, Kind({unix, linux}, eperm)).
+
+info_answers_inode_and_device_test() ->
+    with_root("bt6825_inode", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        Hard = <<Root/binary, "/h">>,
+        ok = file:write_file(File, <<"x">>),
+        #{inode := Inode, device := Device} = info_of(File),
+        case is_windows() of
+            true ->
+                ?assertEqual({nil, nil}, {Inode, Device});
+            false ->
+                ok = file:make_link(File, Hard),
+                {ok, #file_info{inode = Expected, major_device = ExpectedDevice}} =
+                    file:read_link_info(File),
+                ?assertEqual({Expected, ExpectedDevice}, {Inode, Device}),
+                ?assertMatch(#{inode := Inode, device := Device}, info_of(Hard)),
+                ?assertNotMatch(#{inode := Inode}, info_of(Root))
+        end
+    end).
+
+list_directory_errors_carry_the_reason_test() ->
+    with_root("bt6825_listdir", fun(Root) ->
+        File = <<Root/binary, "/f">>,
+        ok = file:write_file(File, <<"x">>),
+        Reason = fun(Path) ->
+            #beamtalk_error{details = #{reason := R}} =
+                error_of(beamtalk_file:listDirectory(Path)),
+            R
+        end,
+        ?assertEqual(enotdir, Reason(File)),
+        ?assertEqual(enoent, Reason(<<Root/binary, "/no">>))
     end).
