@@ -3562,7 +3562,7 @@ fn class_info_PendingCall() -> ClassInfo {
             is_native: true,
             handle_scope: Some("process".into()),
             surface_incomplete: false,
-            in_caller_new1: false,
+            in_caller_constructors: Vec::new(),
             is_module_less: false,
             auto_ctors: None,
             state: vec![],
