@@ -769,10 +769,10 @@ struct TestPipeline {
     /// `compile_fixtures` once the fixtures' own classes, protocols and aliases
     /// are folded in. Empty until then.
     package: std::sync::Arc<beamtalk_core::semantic_analysis::PackageContext>,
-    /// Fixture class-name to module-name index.
     /// Test files declaring a base class of a test class under test
     /// (`base_classes::find_base_classes`).
     base_class_files: Vec<Utf8PathBuf>,
+    /// Fixture class-name to module-name index.
     fixture_class_index: HashMap<String, String>,
     /// Module names of pre-compiled fixtures (from `fixtures/` directory).
     precompiled_modules: HashSet<String>,
