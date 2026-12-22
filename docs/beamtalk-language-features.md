@@ -532,7 +532,7 @@ Modifiers can be combined: `sealed typed Collection subclass: Array`.
 
 Most stdlib classes are `sealed` — this prevents user code from subclassing built-in types like `Integer`, `String`, `Array`, `Result`, and `Stream`. If you need custom behaviour, compose with these types rather than subclassing them.
 
-**Method-level `sealed`.** A `sealed` method cannot be overridden in a subclass. Write it only in a class that can be subclassed (an open or `abstract` class), where it protects one method of an otherwise extensible class: `sealed area => ...` or `class sealed make => ...`. In a `sealed` class that is not `abstract` it is redundant: the class cannot be subclassed, so none of its methods can be overridden. Every method of such a class counts as sealed whether or not it carries the keyword (class metadata, `beamtalk doc` and hover report it as sealed), and `beamtalk lint` reports the keyword as ``redundant `sealed` `` (suppress with `@expect lint`). An `abstract sealed` class (the stdlib's `Boolean`, which has the internal subclasses `True` and `False`) is exempt from both rules: only the methods that carry the keyword are sealed, and the lint stays quiet.
+**Method-level `sealed`.** A `sealed` method cannot be overridden in a subclass. Write it only in a class that can be subclassed (an open or `abstract` class), where it protects one method of an otherwise extensible class: `sealed area => ...` or `class sealed make => ...`. Overriding one is a compile error wherever the superclass is defined: the same file, another file, or a package you depend on. The error names the class that seals the method. A `ClassBuilder` refuses it when the class is registered. If you reload a superclass with a newly sealed method while a loaded subclass overrides it, the reload succeeds, the running override keeps answering, and a warning names the subclass; the subclass does not compile again until the method is renamed or removed. In a `sealed` class that is not `abstract` it is redundant: the class cannot be subclassed, so none of its methods can be overridden. Every method of such a class counts as sealed whether or not it carries the keyword (class metadata, `beamtalk doc` and hover report it as sealed), and `beamtalk lint` reports the keyword as ``redundant `sealed` `` (suppress with `@expect lint`). An `abstract sealed` class (the stdlib's `Boolean`, which has the internal subclasses `True` and `False`) is exempt from both rules: only the methods that carry the keyword are sealed, and the lint stays quiet.
 
 **Performance:** Sealed actor classes benefit from a direct-call optimization — self-sends within the class emit direct function calls instead of dynamic dispatch, since the compiler knows no subclass can override the method. This is automatic and requires no user intervention.
 
@@ -7380,7 +7380,7 @@ Node current actors unwrap size
 
 ### Text and bytes (`Console`)
 
-Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
@@ -8860,7 +8860,10 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. A skew is announced once per connection: again only if
+  version differs. A peer too slow to answer is asked again a few times
+  while it stays connected. Only handlers already subscribed get an event,
+  so subscribe before connecting; `aNode shapeSkew` answers the count at any
+  time. A skew is announced once per connection: again only if
   the class matches and then skews again, its versions change, or the peer
   reconnects. It **never refuses the connection** — doing so would make
   ADR 0125's rolling-upgrade procedure impossible — it only makes skew
@@ -9886,7 +9889,7 @@ File open: "data.csv" do: [:handle |
 | `File mkdir: path` | `Result(Nil, Error)` | Create a directory (parent must exist) |
 | `File mkdirAll: path` | `Result(Nil, Error)` | Create directory and all parents |
 | `File listDirectory: path` | `Result(List(String), Error)` | List entry names in a directory |
-| `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory |
+| `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory (a symbolic link is removed, not its target) |
 | `File deleteAll: path` | `Result(Nil, Error)` | Recursively delete a directory tree |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
