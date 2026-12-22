@@ -5336,3 +5336,11 @@ fn super_in_builder_instance_block_needs_a_literal_name() {
         other => panic!("expected UnsupportedFeature, got: {other:?}"),
     }
 }
+
+#[test]
+fn a_nested_builders_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               methods: #{ #b => [:j | super b] }; register] }; register";
+    try_codegen(src).expect("the inner `super` has a literal-named class to start above");
+}

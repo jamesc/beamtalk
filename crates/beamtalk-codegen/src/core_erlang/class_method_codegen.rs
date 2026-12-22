@@ -27,6 +27,7 @@ use beamtalk_core::ast::{
 use beamtalk_core::ast_walker::walk_expression;
 use beamtalk_core::semantic_analysis::InferredType;
 use beamtalk_core::semantic_analysis::type_checker::ffi_annotation_type;
+use beamtalk_core::source_analysis::Span;
 
 /// The function `error_handler` calls on a miss in a module that exports it
 /// (ADR 0166 §6a). Every class module exports it.
@@ -218,15 +219,7 @@ impl CoreErlangGenerator {
         let blocks = cascade.instance_method_blocks;
         let Some(class_name) = cascade.class_name else {
             for block in blocks {
-                let mut super_span = None;
-                for stmt in &block.body {
-                    walk_expression(&stmt.expression, &mut |expr| {
-                        if let Expression::Super(span) = expr {
-                            super_span.get_or_insert(*span);
-                        }
-                    });
-                }
-                if let Some(span) = super_span {
+                if let Some(span) = own_super_span(block) {
                     return Err(CodeGenError::UnsupportedFeature {
                         feature: "`super` in a ClassBuilder instance-method block needs a \
                                   literal `name:` symbol in the same cascade"
@@ -889,4 +882,33 @@ impl CoreErlangGenerator {
         }
         Ok(Document::Nil)
     }
+}
+
+/// The first `super` in a method block's body that belongs to that block's
+/// builder: one inside a nested builder cascade with a literal `name:` belongs
+/// to the nested class.
+fn own_super_span(block: &Block) -> Option<Span> {
+    let mut nested: Vec<Span> = Vec::new();
+    let mut supers: Vec<Span> = Vec::new();
+    for stmt in &block.body {
+        walk_expression(&stmt.expression, &mut |expr| match expr {
+            Expression::Super(span) => supers.push(*span),
+            Expression::Cascade {
+                receiver,
+                messages,
+                span,
+                ..
+            } if BuilderCascade::read(receiver, messages)
+                .is_some_and(|cascade| cascade.class_name.is_some()) =>
+            {
+                nested.push(*span);
+            }
+            _ => {}
+        });
+    }
+    supers.into_iter().find(|s| {
+        !nested
+            .iter()
+            .any(|n| n.start() <= s.start() && s.end() <= n.end())
+    })
 }

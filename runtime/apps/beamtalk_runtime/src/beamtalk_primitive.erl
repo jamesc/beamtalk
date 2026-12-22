@@ -1479,12 +1479,13 @@ the superclass of `Class`, the built class.
 """.
 -spec builder_super_send(atom(), list(), map(), atom()) -> term().
 builder_super_send(Selector, Args, Self, Class) ->
-    Start =
-        case beamtalk_class_metadata:lookup_superclass(Class) of
-            {ok, Super} when Super =/= none, Super =/= nil -> Super;
-            _ -> 'Object'
-        end,
-    module_less_inherited_send(Self, Class, Start, Selector, Args).
+    case beamtalk_class_metadata:lookup_superclass(Class) of
+        {ok, Super} when Super =/= none, Super =/= nil ->
+            module_less_inherited_send(Self, Class, Super, Selector, Args);
+        _ ->
+            %% A removed class: as a compiled `super` send answers.
+            beamtalk_error:raise(beamtalk_error:new(class_not_found, Class, Selector))
+    end.
 
 -doc """
 A send to a module-less (builder-built) instance of `Class` that no fun of its
@@ -1503,7 +1504,7 @@ module_less_inherited_send(Self, Class, Start, Selector, Args) ->
             module_less_chain_send(Self, Class, Start, Selector, Args);
         false when Selector =:= 'displayString', Args =:= [] ->
             case beamtalk_dispatch:overrides_object(Class, 'printString') of
-                true -> value_type_send(Self, Class, Class, 'printString', []);
+                true -> send_map(Self, 'printString', []);
                 false -> module_less_object_send(Self, Class, Start, Selector, Args)
             end;
         false ->
