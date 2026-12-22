@@ -97,7 +97,7 @@ pub struct DependencyInputs {
     /// Every dependency on disk, each one after those it depends on.
     pub dependencies: Vec<Dependency>,
     packages: BTreeMap<String, PackageFiles>,
-    /// Whether the project's manifest declares any dependency.
+    /// Whether the project's manifest declares any dependency, rebar3 packages included.
     declared: bool,
     /// Whether every dependency of the graph is on disk.
     all_found: bool,
@@ -110,7 +110,7 @@ pub struct DependencyInputs {
 pub fn scan(project_root: &Utf8Path) -> DependencyInputs {
     let direct: DependencyMap =
         read_manifest_dependencies(&project_root.join("beamtalk.toml")).unwrap_or_default();
-    let declared = !direct.is_empty();
+    let declared = !direct.is_empty() || declares_native_packages(project_root);
     let graph = discover_dependency_graph(project_root, direct);
     let mut packages = BTreeMap::from([(
         PROJECT.to_string(),
@@ -231,6 +231,22 @@ pub fn record_built(project_root: &Utf8Path, before: &DependencyInputs) -> std::
         return Ok(());
     }
     write_record(project_root, &record)
+}
+
+/// Whether the manifest has a `[native.dependencies]` entry. A build of those
+/// writes to `_build/` too, also in a project without `[dependencies]`.
+fn declares_native_packages(project_root: &Utf8Path) -> bool {
+    std::fs::read_to_string(project_root.join("beamtalk.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|manifest| {
+            manifest
+                .get("native")?
+                .get("dependencies")?
+                .as_table()
+                .cloned()
+        })
+        .is_some_and(|packages| !packages.is_empty())
 }
 
 fn read_record(project_root: &Utf8Path) -> Option<Record> {
@@ -504,6 +520,23 @@ mod tests {
                 ("lib".to_string(), vec!["lib_native".to_string()]),
             ]
         );
+    }
+
+    #[test]
+    fn a_changed_rebar3_package_counts_without_other_dependencies() {
+        let fixture = Fixture::new();
+        let native = |version: &str| {
+            fixture.manifest(
+                "app",
+                &format!("\n[native.dependencies]\ncowboy = \"{version}\""),
+            );
+        };
+        native("2.0.0");
+        assert!(!fixture.current(), "never built");
+        record_built(&fixture.app(), &scan(&fixture.app())).unwrap();
+        assert!(fixture.current());
+        native("2.1.00");
+        assert!(!fixture.current());
     }
 
     #[test]
