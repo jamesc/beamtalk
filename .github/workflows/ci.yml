@@ -137,8 +137,8 @@ jobs:
       # check-exec-windows cross-checks it for Windows (BT-5057).
       exec: ${{ steps.filter.outputs.exec }}
       # Code whose behaviour depends on the operating system, or its tests:
-      # test-macos-os runs (BT-6871). On a push to main too it follows the diff,
-      # unlike the other gates, so that a macOS runner is taken only when needed.
+      # test-macos-os runs (BT-6871). Never true on a push to main: the pull
+      # request ran it, and the nightly runs everything on every platform.
       os_dependent: ${{ steps.filter.outputs.os_dependent }}
       # The VS Code extension, or something its tests read from outside
       # editors/vscode (BT-5033): test-vscode runs.
@@ -184,8 +184,6 @@ jobs:
           # The queue entry's base: main's head. The test commit contains every
           # entry ahead of this one, so base..HEAD is the combined change.
           QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
-          # main's head before the push: before..HEAD is what the push changed.
-          PUSH_BASE_SHA: ${{ github.event.before }}
         run: |
           case "$EVENT_NAME" in
             pull_request) ;;
@@ -211,15 +209,10 @@ jobs:
                   if printf '%s\n' "$queue_changed" | scripts/ci/corpus-gate.sh; then corpus=true; else corpus=false; fi
                 fi
               fi
-              # BT-6871: macOS runners are few, so a push to main takes one only
-              # if it changed OS-dependent code. Fail closed, as above.
+              # BT-6879: macOS runners are few, and the
+              # pull request has already run these tests.
               os_dependent=true
-              if [ "$EVENT_NAME" = push ]; then
-                if git fetch --depth=1 origin "$PUSH_BASE_SHA" &&
-                   pushed="$(git diff --name-only --no-renames "$PUSH_BASE_SHA" HEAD)"; then
-                  os_dependent="$(printf '%s\n' "$pushed" | python3 scripts/ci/bt-ci ci-table match os_dependent)" || os_dependent=true
-                fi
-              fi
+              if [ "$EVENT_NAME" = push ]; then os_dependent=false; fi
               {
                 echo "code=true"
                 echo "corpus=$corpus"
@@ -869,15 +862,17 @@ jobs:
       - name: Compare snapshot-only with full, and with the relocated worktree
         run: just core-diff-compare-ci
 
-  # ─── The OS-dependent tests on macOS (BT-6871) ─────────────────────────
+  # ─── The OS-dependent tests on macOS (BT-6871, BT-6879) ────────────────
   # Everything else here runs on Linux only, so a macOS-only failure in file,
   # subprocess, console or path behaviour first showed in the nightly
-  # (BT-6852). This runs that part, and only when `[gate.os_dependent]` of
-  # scripts/ci/ci-table.toml matches. It is a job here, not a call of
-  # platform-checks.yml, because `ci-ok` can only wait for jobs of this
-  # workflow and that file's checks are opt-in. It builds for itself (the
-  # `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
-  # job uses. It restores platform-check's Rust cache and saves none.
+  # (BT-6852). This runs the tests `[gate.os_dependent]` of scripts/ci/ci-table.toml
+  # names, and only for a pull request that changes a path it matches. It is a job
+  # here, not a call of platform-checks.yml, because `ci-ok` can only wait for
+  # jobs of this workflow and that file's checks are opt-in. It builds for itself
+  # (the `build` job's artifacts are Linux ones) on the image nightly.yml's `macos`
+  # job uses, and restores platform-check's Rust cache without saving one. If the
+  # wait for a macOS runner gets much worse, take it out of `ci-ok` (informational).
+  # No Windows leg: it took 10m18s warm, over the 10 minute limit (BT-6879).
   test-macos-os:
     needs: changes
     if: needs.changes.outputs.os_dependent == 'true'
@@ -891,7 +886,7 @@ jobs:
       - name: Setup Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          # The same debug build as platform-check on macOS, which saves the entry.
+          # The same debug profile as platform-check, which saves the entry.
           rust-cache-shared-key: platform-check
           rust-cache-save-if: 'false'
           erlang-cache: 'true'

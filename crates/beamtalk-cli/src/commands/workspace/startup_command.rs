@@ -81,6 +81,7 @@ pub(super) fn build_detached_node_command(
     // Add initial args, then BEAM code paths via the canonical beam_pa_args helper
     // (same ordering as the foreground REPL startup).
     cmd.args(&initial_args)
+        .args(["+zhft", HALT_FLUSH_TIMEOUT_MS])
         .args(beamtalk_process::erl::loopback_dist_args(env))
         .args(beam_pa_args(beam_paths));
 
@@ -113,6 +114,14 @@ pub(super) fn build_detached_node_command(
 
     cmd.into_command()
 }
+
+/// How long (ms, `erl +zhft`) the node's final `halt` may spend flushing
+/// output to its ports. Without a limit it waits for ever when a child process
+/// stopped reading its stdin with output still queued for it: every
+/// application has stopped and the REPL port is closed, but the node never
+/// exits (BT-6894). By then the workspace has saved its state, so only that
+/// output is lost: it is dropped, and the node's exit status is then 255.
+const HALT_FLUSH_TIMEOUT_MS: &str = "5000";
 
 /// Variables a node started with `caller_env` still does not inherit: they
 /// decide how the node boots, which the CLI sets itself (BT-5389).

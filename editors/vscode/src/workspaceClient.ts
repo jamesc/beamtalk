@@ -1233,7 +1233,9 @@ async function assertPortFileFresh(
     // or corrupt; neither is a reason to hand over the cookie.
     throw new Error(`Stale port file in ${wsDir}: node.info is unreadable (will retry)`);
   }
-  if (typeof info.port === "number" && info.port !== port) {
+  // Port 0 means "not known yet": the CLI recorded a node whose start timed out
+  // before it reported a port. The pid and start-time checks below still apply.
+  if (typeof info.port === "number" && info.port !== 0 && info.port !== port) {
     throw new Error(`Stale port file in ${wsDir}: node.info port ${info.port} != ${port}`);
   }
   if (typeof info.nonce === "string") {

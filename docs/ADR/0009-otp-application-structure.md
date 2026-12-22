@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-02-07)
 
+> **Correction (2026-12-22, BT-6873).** `beamtalk_actor_sup` is removed. No actor was ever started under it: `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start actors with no supervisor and no link to their creator ([ADR 0059](0059-supervision-tree-syntax.md)), so a crash is logged and the actor stays gone. A restart needs a `Supervisor` class. The trees, file lists and migration notes below show the plan at the time of this decision.
+
 > **Amended by [ADR 0150](0150-actor-registry-off-the-start-path.md) (2026-11-16, BT-4953).** `beamtalk_object_instances` and `beamtalk_repl_actors` (the process registered as `beamtalk_actor_registry`) are deleted and leave the supervision tree; the `actor_spawn_callback` / `on_actor_spawned/4` hook is gone. `beamtalk_runtime_sup` no longer starts either. Actors are found by scanning (`beamtalk_actor_scan`), and `ActorSpawned` / `ActorStopped` announcements are the only incremental feed. The trees and file lists below show the structure at the time of this decision.
 
 **Note (2026-11-23, BT-5113):** this ADR was written when the REPL had `:load` and `:reload` commands. They no longer exist (`:load path` is a parse error). Today use `Workspace load: "path"` for one file (a directory raises `eisdir`), `ClassName reload` for one class, and `:sync` for the whole project. The decision text below is unchanged.
