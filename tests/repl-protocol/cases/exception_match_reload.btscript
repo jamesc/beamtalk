@@ -1,0 +1,70 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6688: whether `on: F do:` catches a signalled class is memoised per
+// (signalled class, filter class). Every live change that moves the answer
+// must be seen by the very next raise: the class redefined under another
+// superclass, a superclass moved, the class removed. Each step raises several
+// times first, so the memo is warm before the change. (Rename needs a dynamic
+// class: stdlib/test/exception_match_memo_test.bt.)
+
+Error subclass: EmrBase
+// => "EmrBase"
+
+Error subclass: EmrOther
+// => "EmrOther"
+
+EmrBase subclass: EmrErr
+// => "EmrErr"
+
+Object subclass: EmrCaller
+  class run => #([[EmrErr signal: "boom"] on: EmrBase do: [:e | #base]] on: Error do: [:e | #missed], [[EmrErr signal: "boom"] on: EmrOther do: [:e | #other]] on: Error do: [:e | #missed])
+// => "EmrCaller"
+
+1 to: 50 do: [:i | EmrCaller run]
+// => nil
+
+EmrCaller run
+// => ["#base","#missed"]
+
+// ===========================================================================
+// THE SIGNALLED CLASS REDEFINED UNDER ANOTHER SUPERCLASS
+// ===========================================================================
+
+EmrOther subclass: EmrErr
+// => "EmrErr"
+
+EmrCaller run
+// => ["#missed","#other"]
+
+1 to: 50 do: [:i | EmrCaller run]
+// => nil
+
+// ===========================================================================
+// ITS SUPERCLASS REDEFINED: THE CHANGE IS NOT ON THE CLASS'S OWN ROW
+// ===========================================================================
+
+EmrBase subclass: EmrOther
+// => "EmrOther"
+
+EmrCaller run
+// => ["#base","#other"]
+
+1 to: 50 do: [:i | EmrCaller run]
+// => nil
+
+// ===========================================================================
+// THE SIGNALLED CLASS REMOVED: A HELD EXCEPTION IS A PLAIN `Error` AGAIN
+// ===========================================================================
+
+held := [EmrErr signal: "held"] on: Error do: [:e | e]
+// => _
+
+[[held signal] on: EmrBase do: [:e | #base]] on: Error do: [:e | #missed]
+// => #base
+
+EmrErr removeFromSystem
+// => _
+
+[[held signal] on: EmrBase do: [:e | #base]] on: Error do: [:e | #missed]
+// => #missed
