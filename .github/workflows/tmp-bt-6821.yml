@@ -20,29 +20,34 @@ jobs:
           rust: 'false'
           rust-cache: 'false'
           just: 'false'
-      - name: kqueue, poll and select on a FIFO
-        run: cd "$(mktemp -d)" && python3 -I "$GITHUB_WORKSPACE/scripts/tmp-6821/kq.py"
-      - name: The reader on a FIFO
-        if: ${{ !cancelled() }}
-        run: cd "$(mktemp -d)" && escript "$GITHUB_WORKSPACE/scripts/tmp-6821/fifo.escript" "$GITHUB_WORKSPACE/runtime/apps/beamtalk_stdlib/src/beamtalk_file_stream_reader.erl"
       - name: Super-send timings
-        if: ${{ !cancelled() }}
         run: |
-          sysctl -n machdep.cpu.brand_string
           curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --edge --prefix "$RUNNER_TEMP/bt"
-          bash scripts/tmp-6821/ratio.sh "$RUNNER_TEMP/bt/bin/beamtalk" 5
+          bash scripts/tmp-6821/ratio.sh "$RUNNER_TEMP/bt/bin/beamtalk" 10
+      - name: The ratio test itself
+        run: |
+          t="$(mktemp -d)"
+          cp -R runtime/perf/super_send_bench "$t/b"
+          mkdir -p "$t/b/src"
+          cp stdlib/test/fixtures/Bt6570Super{Base,Mid,Sub}.bt "$t/b/src/"
+          cd "$t/b"
+          for _ in 1 2 3 4 5; do ERL_FLAGS="+S 1" "$RUNNER_TEMP/bt/bin/beamtalk" test; done
   windows:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-beamtalk
-        with:
-          rust: 'false'
-          rust-cache: 'false'
-          just: 'false'
-      - name: Symbolic links
+      - run: just build
+      - name: The helper's own tests
+        run: cargo test -p beamtalk-exec --bin beamtalk-exec read_link
+      - name: File symlink tests
+        if: ${{ !cancelled() }}
+        run: just run-test-bunit test/file_symlink_test.bt
+      - name: File EUnit modules
+        if: ${{ !cancelled() }}
         shell: bash
-        run: mkdir -p "$RUNNER_TEMP/p" && cd "$RUNNER_TEMP/p" && escript "$GITHUB_WORKSPACE/scripts/tmp-6821/win.escript"
+        working-directory: runtime
+        run: rebar3 eunit --module=beamtalk_file_tests,beamtalk_file_stream_reader_tests,beamtalk_exec_port_tests

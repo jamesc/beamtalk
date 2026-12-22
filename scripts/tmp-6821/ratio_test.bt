@@ -6,20 +6,32 @@ TestCase subclass: SuperSendProbeTest
 
   class serial -> Boolean => true
 
+  timeLookup: n key: key =>
+    t0 := Time monotonic: #microsecond
+    1 to: n do: [:i | Erlang persistent_term get: key]
+    (Time monotonic: #microsecond) - t0
+
+  timeWalk: n on: s =>
+    t0 := Time monotonic: #microsecond
+    1 to: n do: [:i | Erlang bt6821_probe walk: s with: i]
+    (Time monotonic: #microsecond) - t0
+
   testNumbers =>
     s := Bt6570SuperSub new
     n := 300000
+    key := Erlang bt6821_probe key
     s timeSuper: n
     s timeSelf: n
+    self timeLookup: n key: key
+    self timeWalk: n on: s
     supers := List new
     selfs := List new
-    empties := List new
-    1 to: 11 do: [:i |
+    lookups := List new
+    walks := List new
+    1 to: 7 do: [:i |
       supers := supers add: (s timeSuper: n)
       selfs := selfs add: (s timeSelf: n)
-      t0 := Time monotonic: #microsecond
-      1 to: n do: [:j | j]
-      empties := empties add: (Time monotonic: #microsecond) - t0]
-    text := "PROBE super {supers sort} self {selfs sort} empty {empties sort}"
-    Erlang bt6821_probe run: s with: text
+      lookups := lookups add: (self timeLookup: n key: key)
+      walks := walks add: (self timeWalk: n on: s)]
+    Erlang bt6821_probe report: supers sort with: selfs sort with: lookups sort with: walks sort
     self assert: true
