@@ -1283,7 +1283,9 @@ recheck_owner(OwnerBin, Source, #{label := Label} = Opts, FindFun) ->
     %% (beamtalk_compiler_server:diagnostics/3) — the re-check is the one
     %% caller that needs it; the keystroke-driven cockpit editor path stays
     %% on the class-context-free default.
-    DiagOpts = #{class_hierarchy => maps:get(class_hierarchy, Opts)},
+    DiagOpts = beamtalk_repl_compiler:with_image_context(
+        #{class_hierarchy => maps:get(class_hierarchy, Opts)}
+    ),
     Result =
         case maps:get(guard, Opts, false) of
             false ->

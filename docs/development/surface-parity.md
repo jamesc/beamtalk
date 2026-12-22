@@ -633,13 +633,15 @@ the LSP has no eval affordance and is unaffected).
   `t_protocol_reload_refuses_stdlib`) rather than a `.btscript` e2e case —
   see that PR's notes on the aggregate e2e suite's shared-session/global-
   class-namespace behaviour (BT-3591 is a **separate**, already-landed
-  build-graph phase; the wire mechanism this row depends on — `compile`'s
+  build-graph phase; the wire mechanism this row depends on — the
   `protocol_sources` field carrying a cross-file protocol's full source for
   `uses:` flattening, since the ambient `protocol_registry` cache is
-  signature-only — was added by this same BT-3593 change, in
-  `beamtalk-compiler-port`'s `handle_compile` and
-  `beamtalk_compiler_server:do_compile/3`, and is exercised by
-  `crates/beamtalk-compiler-port/src/tests/protocol_sources_wire.rs`).
+  signature-only — is carried by every compile and check request,
+  single-method saves included (BT-6924):
+  `beamtalk_repl_compiler:with_image_context/1` puts it together in the
+  workspace, `request_package` reads it in `beamtalk-compiler-port`, and
+  `crates/beamtalk-compiler-port/src/tests/protocol_sources_wire.rs` and
+  `e2e_method_save_knows_the_protocols_of_other_files` exercise it).
 - **`type Direction = ...` echoes the bare declared alias name**
   (`=> Direction`), mirroring the class-declaration convention above rather
   than a protocol-declaration-style confirmation message. This is the

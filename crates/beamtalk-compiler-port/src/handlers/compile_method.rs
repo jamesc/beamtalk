@@ -9,12 +9,10 @@ use beamtalk_etf::{atom, binary_from_str as binary, map_get, term_to_bool, term_
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, analyse_module, class_name_pairs, codegen_package, extract_class_indexes,
-    share_classes,
+    AmbientContext, SourceExtent, analyse_module, class_name_pairs, extract_class_indexes,
+    request_package,
 };
-use crate::decode::{
-    extract_class_hierarchy, extract_known_type_aliases, extract_protocol_registry, merge_method,
-};
+use crate::decode::merge_method;
 use crate::diagnostics::{
     filter_error_diagnostics, partition_diagnostics, warnings_from_diag_infos,
 };
@@ -22,7 +20,8 @@ use crate::respond::{
     compile_method_diagnostic_response, compile_method_ok_response, diagnostic_error_response,
     error_response, format_codegen_error, method_signature_terms, with_verifier_warnings,
 };
-use beamtalk_core::semantic_analysis::{PackageContext, ProtocolSourceMap};
+
+use beamtalk_core::semantic_analysis::ProtocolSourceMap;
 
 use super::inline_definitions::derive_class_module_name;
 
@@ -90,7 +89,11 @@ fn parse_method_source(
     let resolved = resolve_method_source(method_source, selector);
     let errors = filter_error_diagnostics(&resolved.diagnostics);
     if !errors.is_empty() {
-        return Err(diagnostic_error_response(&errors, &resolved.source));
+        return Err(diagnostic_error_response(
+            &errors,
+            &resolved.source,
+            &ProtocolSourceMap::new(),
+        ));
     }
     resolved.method.ok_or_else(|| {
         error_response(&["method_source is not a single method definition".to_string()])
@@ -180,15 +183,6 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     let stdlib_mode = map_get(request, "stdlib_mode")
         .and_then(term_to_bool)
         .unwrap_or(false);
-    let pre_class_hierarchy = share_classes(extract_class_hierarchy(request));
-    // See `handle_compile`'s equivalent comment — a `compile_method`
-    // patch is a class-defining/-patching compile too, so it needs the
-    // ambient protocol cache for the same reason.
-    let pre_loaded_protocols = extract_protocol_registry(request);
-    // ADR 0108: see `handle_compile`'s equivalent comment — a
-    // `compile_method` patch is a class-defining/-patching compile too, so
-    // it needs session carried-over aliases for the same reason.
-    let session_aliases = extract_known_type_aliases(request);
     // BT-4322: same project-scope treatment as `handle_compile` — a method
     // patch typechecks in its class's file context, so the project's
     // aliases, FFI registry, and `[diagnostics]` table apply here too (same
@@ -206,7 +200,10 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     );
     // A patch carries only its class, not the file's `type` declarations,
     // so the file's own on-disk aliases stay in scope.
-    let pre_loaded_aliases = scope.aliases(session_aliases);
+    let package = match request_package(request, &scope, SourceExtent::Part) {
+        Ok(package) => package,
+        Err(resp) => return resp,
+    };
 
     // 1. Parse the method source standalone. When the caller names the
     //    `selector` and the source is a bare body (no `selector =>` header),
@@ -342,22 +339,12 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
     // `compute_diagnostics_and_analysis` additionally returns the
     // full `AnalysedModule` for the already-merged `merged_module`: its prepared
     // tree is what codegen compiles below.
-    // Single-method patching does not yet carry a cross-file protocol's full
-    // AST in (ADR 0127 §10a, BT-3593 left this to a follow-up: `P >> sel`
-    // live-patching, not the whole-file reload fan-out this issue covers): a
-    // class whose OWN `uses:` names a protocol defined in another file keeps
-    // resolving that `uses:` against its already-flattened, previously-installed
-    // body only, same as before.
-    let analysis_package = PackageContext::new()
-        .with_shared_classes(pre_class_hierarchy.clone())
-        .with_protocols(pre_loaded_protocols)
-        .with_aliases(pre_loaded_aliases.clone());
     let (all_diagnostics, analysis) = analyse_module(
         &merged_module,
         merged_parse_diags,
         AmbientContext {
             known_vars: &[],
-            package: &analysis_package,
+            package: &package,
             scope: &scope,
             stdlib_mode,
             stdlib_shadowing: false,
@@ -373,6 +360,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
             &error_diags,
             &merged_class_source,
             patched_method_span,
+            package.protocol_sources(),
         );
     }
 
@@ -396,11 +384,7 @@ pub(crate) fn handle_compile_method(request: &Map) -> Term {
         .with_source(&merged_class_source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
-        .with_package(codegen_package(
-            &pre_class_hierarchy,
-            pre_loaded_aliases,
-            ProtocolSourceMap::new(),
-        ))
+        .with_package(package)
         .with_source_path_opt(embedded_path.as_deref());
     match beamtalk_codegen::core_erlang::generate_analysed_module_surfacing_verifier(
         analysis,

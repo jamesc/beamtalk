@@ -291,6 +291,8 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%     cross-directory module names;
 %%   class_hierarchy (ADR 0050 Phase 4) / protocol_registry — the ambient
 %%     caches (see `beamtalk_compiler_server:inject_ambient/2');
+%%   protocol_sources / protocol_source_paths (ADR 0127 §10a) — the text and the
+%%     `.bt` path of each protocol, for the `uses:` of a class in another file;
 %%   known_type_aliases (ADR 0108 Phase 8) — aliases declared in earlier turns.
 -spec add_compile_options(map(), map()) -> map().
 add_compile_options(Request, Options) ->
@@ -307,6 +309,8 @@ add_compile_options(Request, Options) ->
             {class_module_index, #{}},
             {class_hierarchy, #{}},
             {protocol_registry, #{}},
+            {protocol_sources, #{}},
+            {protocol_source_paths, #{}},
             {known_type_aliases, []}
         ]
     ).

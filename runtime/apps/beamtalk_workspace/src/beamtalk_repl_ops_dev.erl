@@ -1072,7 +1072,8 @@ surface an error to the editor.
 diagnostics_for(<<>>, _Mode, _Options) ->
     [];
 diagnostics_for(Code, Mode, Options) when is_binary(Code), is_binary(Mode) ->
-    case beamtalk_compiler:diagnostics(Code, Mode, Options) of
+    FullOptions = beamtalk_repl_compiler:with_image_context(Options),
+    case beamtalk_compiler:diagnostics(Code, Mode, FullOptions) of
         {ok, Diagnostics} when is_list(Diagnostics) -> Diagnostics;
         {error, _Reason} -> []
     end;

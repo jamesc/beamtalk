@@ -112,6 +112,7 @@
 - **Property options on every test surface (ADR 0163, BT-6453, BT-6454).** `beamtalk test` takes `--property-seed N|random`, `--property-cases N`, `--property-replay TOKEN` and `--property-timeout-cap S` (variables `BEAMTALK_PROPERTY_SEED`, `BEAMTALK_PROPERTY_CASES`). The `test` operation and MCP's `test` tool take `propertySeed`, `propertyCases` and `propertyReplay`, and `TestCase class run:replay:` replays a token from Beamtalk. `--format json` carries `property_seed` and, for a failing property, a `property` object with its `token`. A property test's deadline is extended while it makes progress, and a timeout names the case reached.
 - **Nightly property soak (BT-6456).** A scheduled CI job runs the property tests with a random seed and a large case count (`just test-properties-soak`; see `docs/development/testing-strategy.md`).
 - **Fix: the LiveView IDE's "Compiled …" banner goes away at the next change again (BT-6777).** After a class definition was saved, the banner could stay up through the next unrelated reload when the refresh caused by the save ran before the compile's result arrived.
+- **Fix: a method can be saved on a class that `uses:` a protocol from another file.** The save failed with "unknown protocol", through `>>`, `compile:source:`, the browser, an editor and the MCP `save_method` tool alike, and so did a class typed at the prompt; an editor's check reported the same. They now know the protocols of the project and its dependencies, as `beamtalk build` does (BT-6924).
 
 ### Runtime
 

@@ -3675,3 +3675,144 @@ fn e2e_session_join() {
     assert!(err.contains("Invalid session id"), "{err}");
     assert!(err.contains("workspace status"), "{err}");
 }
+
+/// A package `name` at `dir`: its manifest, with `dependencies` as the lines of that
+/// table, and `files`.
+fn write_package(dir: &std::path::Path, name: &str, dependencies: &str, files: &[(&str, String)]) {
+    let manifest = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dependencies}"
+    );
+    for (file, text) in files
+        .iter()
+        .map(|(file, text)| (*file, text.as_str()))
+        .chain([("beamtalk.toml", manifest.as_str())])
+    {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create package directory");
+        fs::write(path, text).expect("write package file");
+    }
+}
+
+/// `beamtalk build` in `project_dir`.
+fn build_project(project_dir: &std::path::Path) {
+    let status = Command::new(env!("CARGO_BIN_EXE_beamtalk"))
+        .args(["build", "."])
+        .current_dir(project_dir)
+        .status()
+        .expect("Failed to run beamtalk build");
+    assert!(status.success(), "beamtalk build failed");
+}
+
+/// BT-6924: saving a method on a class that `uses:` a protocol of another file knows
+/// that protocol however the save arrives, as `beamtalk build` does: one of the
+/// project, of a dependency and of the stdlib. The node loads the built project from
+/// its beams, so nothing compiled the protocols' files in this session.
+#[test]
+#[ignore = "slow test - run with `just test-repl-protocol`"]
+#[serial(e2e)]
+fn e2e_method_save_knows_the_protocols_of_other_files() {
+    let tmp_dir = tempfile::tempdir().expect("Failed to create temp directory");
+    let app = tmp_dir.path().join("app");
+    write_package(
+        &tmp_dir.path().join("lib"),
+        "e2e_proto_lib",
+        "",
+        &[(
+            "src/lib_greets.bt",
+            "Protocol define: LibGreets\n  who -> String\n\n  \
+             libGreeting -> String => \"lib →\"\n"
+                .to_string(),
+        )],
+    );
+    let user = |class: &str, protocol: &str, own: &str| {
+        format!(
+            "Value subclass: {class}\n  uses: {protocol}\n  field: n :: Integer = 1\n\n  {own}\n"
+        )
+    };
+    write_package(
+        &app,
+        "e2e_proto_app",
+        "e2e_proto_lib = { path = \"../lib\" }\n",
+        &[
+            (
+                "src/app_greets.bt",
+                "Protocol define: AppGreets\n  who -> String\n\n  \
+                 appGreeting -> String => \"app\"\n"
+                    .to_string(),
+            ),
+            (
+                "src/uses_app.bt",
+                user("UsesApp", "AppGreets", "who -> String => \"a\""),
+            ),
+            (
+                "src/uses_lib.bt",
+                user("UsesLib", "LibGreets", "who -> String => \"l\""),
+            ),
+            (
+                "src/uses_qualified.bt",
+                user(
+                    "UsesQualified",
+                    "e2e_proto_lib@LibGreets",
+                    "who -> String => \"q\"",
+                ),
+            ),
+            (
+                "src/uses_stdlib.bt",
+                user(
+                    "UsesStdlib",
+                    "Comparable",
+                    "< other :: UsesStdlib -> Boolean => self.n < other n",
+                ),
+            ),
+        ],
+    );
+    build_project(&app);
+
+    let manager = ProcessManager::start_library_project(&app, "e2e_proto_app", &[]);
+    let mut client = ReplClient::connect(manager.port).expect("Could not connect to REPL");
+    for (class, provided, answer) in [
+        ("UsesApp", "appGreeting", "\"app\""),
+        ("UsesLib", "libGreeting", "\"lib →\""),
+        ("UsesQualified", "libGreeting", "\"lib →\""),
+        ("UsesStdlib", ">= UsesStdlib new", "true"),
+    ] {
+        let check = |client: &mut ReplClient, saved: &str, added: &str| {
+            for (send, expected) in [("added", added), (provided, answer)] {
+                assert_eq!(
+                    client.eval(&format!("{class} new {send}")).as_deref(),
+                    Ok(expected),
+                    "{class} {send} after {saved}"
+                );
+            }
+        };
+        client
+            .eval(&format!("{class} >> added => 1"))
+            .unwrap_or_else(|error| panic!("{class} >>: {error}"));
+        check(&mut client, ">>", "1");
+        client
+            .eval(&format!("{class} compile: #added source: \"added => 2\""))
+            .unwrap_or_else(|error| panic!("{class} compile:source: {error}"));
+        check(&mut client, "compile:source:", "2");
+        client
+            .send_op(&RequestBuilder::save_method(class, "added", "added => 3"))
+            .unwrap_or_else(|error| panic!("{class} save-method: {error}"));
+        check(&mut client, "save-method", "3");
+    }
+
+    // A class typed at the prompt knows them too, and one that does not exist is
+    // still an error.
+    client
+        .eval("Value subclass: Typed\n  uses: LibGreets\n\n  who -> String => \"t\"")
+        .expect("inline class");
+    assert_eq!(
+        client.eval("Typed new libGreeting").as_deref(),
+        Ok("\"lib →\"")
+    );
+    let error = client
+        .eval("Value subclass: Lost\n  uses: NoSuchProtocol\n\n  who -> String => \"t\"")
+        .expect_err("a protocol that does not exist");
+    assert!(
+        error.contains("unknown protocol") && error.contains("NoSuchProtocol"),
+        "{error}"
+    );
+}

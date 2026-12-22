@@ -34,7 +34,9 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     not_purged_error/3,
     track_protocol_source/2,
     track_protocol_source/3,
+    track_module_protocols/2,
     with_ambient_protocol_sources/1,
+    source_text/1,
     class_name_atoms/1,
     is_stdlib_path/1,
     load_binary_scoped/4,
@@ -749,32 +751,44 @@ safe_atom_result({ok, Atom}) -> {true, Atom};
 safe_atom_result({error, badarg}) -> false.
 
 -doc """
-Merge the ambient `protocol_sources` context (ADR 0127 §10a / BT-3593) into
-`Indexes` — every protocol source `beamtalk_workspace_meta` has tracked so
-far this session (`all_protocol_sources/0`), keeping any entry `Indexes`
-already carries (a caller's own value always wins over the ambient default,
-same convention `class_hierarchy`/`protocol_registry` follow elsewhere in
-this file).
-
-Without this, a class in one file `uses:`ing a protocol defined in a
-DIFFERENT file only resolves within the compile-time-known
-`class_superclass_index`/`class_module_index` indexes above — never the
-protocol's own full AST, which `trait_expansion::expand_module` needs to
-flatten provided methods. `protocol_registry` (injected unconditionally by
-`beamtalk_compiler_server` itself, see its own doc) is signature-only and
-cannot substitute for this.
+`Options` with the text and path of every protocol the workspace has tracked
+(ADR 0127 §10a / BT-3593), except for a key `Options` has already. Called through
+`beamtalk_repl_compiler:with_image_context/1`, which says who needs it and why.
 """.
 -spec with_ambient_protocol_sources(map()) -> map().
-with_ambient_protocol_sources(Indexes) ->
+with_ambient_protocol_sources(Options) ->
     maps:merge(
         #{
-            protocol_sources => beamtalk_workspace_meta:all_protocol_sources(),
+            protocol_sources => maps:map(
+                fun(_Name, Source) -> source_text(Source) end,
+                beamtalk_workspace_meta:all_protocol_sources()
+            ),
             %% BT-4828: the paths ride beside the texts, so codegen can
             %% attribute a cross-file protocol's methods to its own file.
-            protocol_source_paths => beamtalk_workspace_meta:all_protocol_source_paths()
+            protocol_source_paths => maps:map(
+                fun(_Name, Path) -> beamtalk_native_text:from_native(Path) end,
+                beamtalk_workspace_meta:all_protocol_source_paths()
+            )
         },
-        Indexes
+        Options
     ).
+
+-doc """
+A tracked source as UTF-8. A source read from a file is the list of the file's
+bytes, one that an edit made is a list of characters. The compiler port refuses a
+request with a text that is not UTF-8.
+""".
+-spec source_text(string()) -> binary().
+source_text(Source) ->
+    try list_to_binary(Source) of
+        Bytes ->
+            case unicode:characters_to_binary(Bytes) of
+                Bytes -> Bytes;
+                _ -> unicode:characters_to_binary(Source)
+            end
+    catch
+        error:badarg -> unicode:characters_to_binary(Source)
+    end.
 
 %% Record this file's protocol source(s) (ADR 0127 §10a / BT-3593) so a
 %% LATER cross-file `uses:` — an ordinary `:load` of a class in a different
@@ -786,6 +800,34 @@ with_ambient_protocol_sources(Indexes) ->
 -spec track_protocol_source(map(), string()) -> ok.
 track_protocol_source(ProtocolInfo, Source) ->
     track_protocol_source(ProtocolInfo, Source, undefined).
+
+-doc """
+Track the source of the protocols `Module` defines, for a module that was loaded
+from its compiled file: a class that `uses:` one compiles against that source,
+whoever loaded the protocol. A module without protocols is left alone.
+""".
+-spec track_module_protocols(module(), file:filename() | undefined) -> ok.
+track_module_protocols(_Module, undefined) ->
+    ok;
+track_module_protocols(Module, SourcePath) ->
+    Protocols = [
+        atom_to_binary(Name)
+     || Name <- beamtalk_protocol_registry:all_protocol_names(),
+        #{module := M} <- [beamtalk_protocol_registry:protocol_info(Name)],
+        M =:= Module
+    ],
+    case Protocols =/= [] andalso file:read_file(SourcePath) of
+        {ok, Source} ->
+            track_protocol_source(#{protocols => Protocols}, binary_to_list(Source), SourcePath);
+        false ->
+            ok;
+        {error, Reason} ->
+            ?LOG_WARNING(
+                "Source of protocol module ~p not read: ~p",
+                [Module, Reason],
+                #{domain => [beamtalk, runtime]}
+            )
+    end.
 
 %% BT-4828: also records the protocol file's path (`undefined` for a
 %% REPL-defined protocol) so it can ride to codegen beside the source.

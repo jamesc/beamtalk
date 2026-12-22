@@ -131,7 +131,8 @@ failures reported by dependency activation.
 activate_dependency_modules(ProjectPath) ->
     Opts = #{
         on_activate => fun({Module, SourcePath}) ->
-            beamtalk_workspace_meta:register_module(Module, SourcePath)
+            beamtalk_workspace_meta:register_module(Module, SourcePath),
+            beamtalk_repl_loader_support:track_module_protocols(Module, SourcePath)
         end
     },
     DepErrors = beamtalk_module_activation:activate_dependencies(ProjectPath, Opts),
@@ -158,6 +159,7 @@ Registers the module in workspace_meta, stores source text and seeds the
 on_project_module_activated({Module, SourcePath}, SyncBaseline) ->
     beamtalk_workspace_meta:register_module(Module, SourcePath),
     store_bootstrap_class_source(Module, SourcePath),
+    beamtalk_repl_loader_support:track_module_protocols(Module, SourcePath),
     seed_sync_baseline(Module, SourcePath, SyncBaseline).
 
 -doc """

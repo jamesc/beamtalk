@@ -2221,6 +2221,9 @@ loader_integration_test_() ->
             {"new_class/2 author_kind only", fun() -> t_new_class_author_kind_only(Proj) end},
             {"handle_load_source/3 protocol", fun() -> t_handle_load_source_protocol() end},
             {"reload_class_file/1 protocol", fun() -> t_reload_class_file_protocol(Proj) end},
+            {"saves and checks know the protocols of other files (BT-6924)", fun() ->
+                t_saves_and_checks_know_image_protocols(Proj)
+            end},
             %% ADR 0127 §11 / BT-3593: atomic protocol reload fan-out.
             {"protocol reload fans out to a loaded user", fun() ->
                 t_protocol_reload_fanout_reaches_user(Proj)
@@ -3819,6 +3822,71 @@ t_new_class_multiple_classes(_Proj) ->
     Src = "Object subclass: MultiClass\n  v => 1\nObject subclass: SecondClass\n  w => 2\n",
     Result = beamtalk_repl_loader_newclass:new_class(list_to_binary(Src), list_to_binary(Path)),
     ?assertMatch({error, _}, Result).
+
+%% BT-6924: a method save and the editor's check compile a class with the protocols
+%% the workspace has loaded, whose text can hold any character. A protocol that is
+%% not loaded is an error in both.
+t_saves_and_checks_know_image_protocols(Proj) ->
+    N = beamtalk_test_unique:id(),
+    PName = "Bt6924P" ++ N,
+    UName = "Bt6924User" ++ N,
+    PPath = write_bt(
+        Proj,
+        PName ++ ".bt",
+        unicode:characters_to_binary([
+            "Protocol define: ", PName, "\n  who -> String\n\n  arrow -> String => \"→é\"\n"
+        ])
+    ),
+    UserSource = fun(Protocol) ->
+        iolist_to_binary([
+            "Value subclass: ", UName, "\n  uses: ", Protocol, "\n\n  who -> String => \"u\"\n"
+        ])
+    end,
+    UPath = write_bt(Proj, UName ++ ".bt", UserSource(PName)),
+    {ok, _, State1} = beamtalk_repl_loader:handle_load(
+        PPath, beamtalk_repl_state:new(), beamtalk_repl_compiler:build_class_indexes()
+    ),
+    {ok, _, State2} = beamtalk_repl_loader:handle_load(
+        UPath, State1, beamtalk_repl_compiler:build_class_indexes()
+    ),
+    MethodInfo = #{
+        class_name => list_to_binary(UName),
+        selector => <<"added">>,
+        method_source => <<"added => 1">>
+    },
+    ?assertMatch(
+        {ok, _, <<>>, _, _},
+        beamtalk_repl_loader:reload_method_definition(
+            MethodInfo, [], UName ++ " >> added => 1", State2
+        )
+    ),
+    Arrow = stored_method_source(list_to_atom(UName), arrow),
+    ?assertNotEqual(nomatch, binary:match(Arrow, <<"→é"/utf8>>)),
+
+    Check = fun(Protocol) ->
+        [
+            Message
+         || #{message := Message} <- beamtalk_repl_ops_dev:diagnostics_for(
+                UserSource(Protocol), <<"expression">>, #{}
+            ),
+            binary:match(Message, <<"unknown protocol">>) =/= nomatch
+        ]
+    end,
+    ?assertEqual([], Check(PName)),
+    ?assertMatch([_ | _], Check("Bt6924Missing")),
+    ?assertMatch(
+        {error, _},
+        beamtalk_repl_compiler:compile_method_reload(
+            UserSource("Bt6924Missing"), <<"added => 1">>, #{}
+        )
+    ).
+
+%% The text of a source kept as UTF-8 bytes or as characters.
+source_text_test_() ->
+    [
+        ?_assertEqual(<<"→é"/utf8>>, beamtalk_repl_loader_support:source_text(Source))
+     || Source <- [binary_to_list(<<"→é"/utf8>>), "→é"]
+    ] ++ [?_assertEqual(<<"é"/utf8>>, beamtalk_repl_loader_support:source_text("é"))].
 
 t_reload_method_definition_existing(_Proj) ->
     Proj = live_project_dir(),

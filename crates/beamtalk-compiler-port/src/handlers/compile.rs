@@ -7,12 +7,8 @@ use beamtalk_etf::{map_get, term_to_bool, term_to_string};
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, analyse_module, class_name_pairs, codegen_package, extract_class_indexes,
-    share_classes,
-};
-use crate::decode::{
-    extract_class_hierarchy, extract_known_type_aliases, extract_optional_string_map,
-    extract_protocol_registry,
+    AmbientContext, SourceExtent, analyse_module, class_name_pairs, extract_class_indexes,
+    request_package,
 };
 use crate::diagnostics::{
     filter_error_diagnostics, partition_diagnostics, warnings_from_diag_infos,
@@ -21,7 +17,6 @@ use crate::respond::{
     compile_ok_response, diagnostic_error_response, error_response, format_codegen_error,
     with_verifier_warnings,
 };
-use beamtalk_core::semantic_analysis::{PackageContext, ProtocolSourceMap};
 
 use super::inline_definitions::{derive_class_module_name, handle_inline_protocol_definition};
 
@@ -36,21 +31,6 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .and_then(term_to_bool)
         .unwrap_or(false);
 
-    let pre_class_hierarchy = share_classes(extract_class_hierarchy(request));
-    // A class/protocol-defining compile needs the ambient protocol
-    // cache too, not just `diagnostics/3` — see `extract_protocol_registry`'s
-    // doc. Without this, a live REPL `compile` of a class whose method
-    // signature references a cross-file protocol hits the same nominal-
-    // mismatch/Dnu false positive already fixed for `diagnostics/3`.
-    let pre_loaded_protocols = extract_protocol_registry(request);
-    // ADR 0108: a class/protocol-defining compile needs session
-    // carried-over type aliases too, not just `compile_expression` — see
-    // `extract_known_type_aliases`'s doc. Without this, a live REPL
-    // redefinition of a class/protocol over an earlier turn's `type Foo =
-    // ...` never sees the alias at all, so `AliasRegistry::add_pre_loaded`'s
-    // existing collision check (alias name vs. `hierarchy`/
-    // `protocol_registry`) never gets a chance to run.
-    let session_aliases = extract_known_type_aliases(request);
     // BT-4322: resolve the compiled file's own project from `source_path`
     // (the real file path the workspace load path always sends) so the file
     // typechecks with the same package scope `beamtalk build` gives it —
@@ -72,33 +52,10 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     let batch = map_get(request, "project_batch").and_then(term_to_string);
     let scope =
         crate::project_context::RequestScope::for_source(scope_path.as_deref(), batch.as_deref());
-    // A file compile's source is its whole file: it declares the file's own
-    // aliases, so the on-disk copy's are not pre-loaded on top (BT-4325).
-    let pre_loaded_aliases = scope.whole_file_aliases(session_aliases);
-    // ADR 0127 §10a / BT-3593: the live-reload fan-out recompiles a
-    // protocol's users from their own files, one `compile` request per file
-    // — each such request carries the just-edited protocol's full source
-    // under `protocol_sources` (name -> raw `.bt` text) so `uses:` flattening
-    // sees the NEW provisions rather than whatever this port process last
-    // saw (or nothing, for a protocol it never compiled at all). See
-    // `parse_protocol_defs`'s own doc for why this is a full-source channel
-    // rather than a signature-only one like `protocol_registry` above.
-    let protocol_source_texts = match extract_optional_string_map(request, "protocol_sources") {
-        Ok(sources) => sources,
+    let package = match request_package(request, &scope, SourceExtent::WholeFile) {
+        Ok(package) => package,
         Err(resp) => return resp,
     };
-    // BT-4828: `protocol_source_paths` (name -> the protocol's `.bt` path)
-    // rides beside `protocol_sources` so codegen can map a `uses:`-flattened
-    // method's spans through its protocol's text and file. Optional: a
-    // protocol without a path (REPL-defined) still gets its text mapped.
-    let protocol_source_paths = match extract_optional_string_map(request, "protocol_source_paths")
-    {
-        Ok(paths) => paths,
-        Err(resp) => return resp,
-    };
-    let codegen_protocol_sources =
-        codegen_protocol_sources(&protocol_source_texts, &protocol_source_paths);
-    let pre_loaded_protocol_defs = parse_protocol_defs(&protocol_source_texts);
 
     // Parse the source
     let tokens = beamtalk_core::source_analysis::lex_with_eof(&source);
@@ -130,17 +87,12 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         }
         _ => Vec::new(),
     };
-    let analysis_package = PackageContext::new()
-        .with_shared_classes(pre_class_hierarchy.clone())
-        .with_protocols(pre_loaded_protocols)
-        .with_protocol_defs(pre_loaded_protocol_defs)
-        .with_aliases(pre_loaded_aliases.clone());
     let (all_diagnostics, analysis) = analyse_module(
         &module,
         parse_diagnostics,
         AmbientContext {
             known_vars: &[],
-            package: &analysis_package,
+            package: &package,
             scope: &scope,
             stdlib_mode,
             stdlib_shadowing: !stdlib_mode,
@@ -154,7 +106,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
     let (_, warnings) = partition_diagnostics(&all_diagnostics);
 
     if !error_diags.is_empty() {
-        return diagnostic_error_response(&error_diags, &source);
+        return diagnostic_error_response(&error_diags, &source, package.protocol_sources());
     }
 
     // Same-file extensions were folded above, and a standalone method whose
@@ -212,11 +164,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
             &warning_msgs,
             &class_superclass_index,
             class_module_index,
-            codegen_package(
-                &pre_class_hierarchy,
-                pre_loaded_aliases,
-                ProtocolSourceMap::new(),
-            ),
+            package,
             module_name_override.as_deref(),
             stdlib_mode,
             &referenced_aliases,
@@ -241,11 +189,7 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         .with_source(&source)
         .with_class_module_index(class_module_index)
         .with_class_superclass_index(class_superclass_index)
-        .with_package(codegen_package(
-            &pre_class_hierarchy,
-            pre_loaded_aliases,
-            codegen_protocol_sources,
-        ))
+        .with_package(package)
         .with_source_path_opt(embedded_path.as_deref());
     // Lower the analysed (prepared) tree at the driver boundary; codegen
     // compiles it as is.
@@ -264,63 +208,4 @@ pub(crate) fn handle_compile(request: &Map) -> Term {
         ),
         Err(e) => error_response(&[format_codegen_error(&e, &source)]),
     }
-}
-
-/// Build codegen's [`ProtocolSourceMap`](beamtalk_core::semantic_analysis::ProtocolSourceMap)
-/// from the wire's `protocol_sources` texts and optional `protocol_source_paths`
-/// (BT-4828), so the per-file `'__beamtalk_method_lines'/0` table covers methods
-/// a class gets from a protocol in another file. Keyed through
-/// `insert_protocol_source` like every other compile path.
-fn codegen_protocol_sources(
-    texts: &std::collections::HashMap<String, String>,
-    paths: &std::collections::HashMap<String, String>,
-) -> beamtalk_core::semantic_analysis::ProtocolSourceMap {
-    use beamtalk_core::semantic_analysis::ProtocolSource;
-    use beamtalk_core::semantic_analysis::protocol_source::insert_protocol_source;
-    let mut map = beamtalk_core::semantic_analysis::ProtocolSourceMap::new();
-    for (name, text) in texts {
-        let name = ecow::EcoString::from(name.as_str());
-        insert_protocol_source(
-            &mut map,
-            &name,
-            ProtocolSource {
-                path: paths.get(name.as_str()).map(|p| p.as_str().into()),
-                text: text.as_str().into(),
-                package: None,
-            },
-        );
-    }
-    map
-}
-
-/// Parse `protocol_sources` (`{name => raw .bt source}`, see `handle_compile`'s
-/// doc) into full `ProtocolDefinition` ASTs for `pre_loaded_protocol_defs`.
-///
-/// Each entry is lexed and parsed standalone, exactly like the file compile
-/// this handler itself runs above — a source that fails to parse, or whose
-/// module doesn't actually define a protocol named `name` (a caller bug: the
-/// Erlang side always names the entry after the protocol whose source it
-/// carries), silently contributes nothing, mirroring
-/// `parse_protocol_registry_from_term`'s "degrade gracefully on a malformed
-/// entry" convention rather than failing the whole request over one
-/// unrelated user's stale value. A protocol whose provisions this omits
-/// simply isn't visible for flattening on THIS compile — the caller
-/// (`beamtalk_repl_loader`'s two-stage reload) treats a resulting "unknown
-/// protocol"/missing-provision diagnostic on the user file as a compile
-/// failure for that user, same as any other, so this never silently
-/// installs a half-flattened class.
-fn parse_protocol_defs(
-    sources: &std::collections::HashMap<String, String>,
-) -> Vec<beamtalk_core::ast::ProtocolDefinition> {
-    sources
-        .iter()
-        .filter_map(|(name, source)| {
-            let tokens = beamtalk_core::source_analysis::lex_with_eof(source);
-            let (module, _parse_diagnostics) = beamtalk_core::source_analysis::parse(tokens);
-            module
-                .protocols
-                .into_iter()
-                .find(|p| p.name.name.as_str() == name)
-        })
-        .collect()
 }

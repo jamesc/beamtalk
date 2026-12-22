@@ -160,17 +160,7 @@ reload_compile_and_load_locked(Source, Path, ModuleNameOverride, ExpectedClassNa
     %% protocol's OLD provisions until it, too, recompiles. See
     %% `reload_protocol_fanout/3`'s own doc for the two-stage atomicity this
     %% routes through instead of `install_reload_result/2` directly.
-    %%
-    %% ADR 0127 §10a (BT-3594): this call site is *every* stateless load —
-    %% `Workspace load:`'s `handle_load_after_native/1` (`beamtalk_repl_eval:
-    %% reload_class_file/1`) routes every first-time-or-not `Workspace load:`
-    %% through here, not just an explicit `Counter reload`/`:reload` — so it
-    %% merges `with_ambient_protocol_sources/1` as the *stateful* `:load` path
-    %% (`beamtalk_repl_loader:handle_load/3`) does: a class whose `uses:` names a
-    %% protocol defined in a *different*, already-loaded file resolves it.
-    PrebuiltIndexes = beamtalk_repl_loader_support:with_ambient_protocol_sources(
-        maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts)
-    ),
+    PrebuiltIndexes = maps:merge(beamtalk_repl_compiler:build_class_indexes(), BatchOpts),
     case
         compile_reload_source(Source, Path, ModuleNameOverride, ExpectedClassName, PrebuiltIndexes)
     of
@@ -229,14 +219,9 @@ of cross-function spec mismatch Dialyzer's whole-module success-typing
 propagates into unrelated "will never be called" findings elsewhere in
 this file — found via `just dialyzer` on this very change).
 
-BT-3593's protocol-reload fan-out was this arity's first production caller,
-and BT-3594's `reload_compile_and_load/4` (every stateless `Workspace load:`,
-not just an explicit reload) is now a second — both merge
-`beamtalk_repl_compiler:build_class_indexes/0` (the same superclass/module
-indexes an ordinary reload gets) with a `protocol_sources` entry, so a
-recompile flattens `uses:` against real provisions (ADR 0127 §10a) rather
-than resolving against nothing. See `reload_compile_and_load/4`'s own doc
-for why it needed this too.
+The protocol-reload fan-out passes the protocol text it is about to install in
+that map (`protocol_sources`). Every other caller leaves it out and gets the
+protocols of the live image (`beamtalk_repl_compiler:with_image_context/1`).
 """.
 -spec compile_reload_source(string(), string(), binary() | undefined, atom() | undefined, map()) ->
     {ok, protocol_definition, map()}
