@@ -152,6 +152,7 @@ a table deleted between an existence check and the op (teardown/shutdown).
     %% BT-4363: certified literal class-side bodies (BT-4504: every scalar
     %% literal kind).
     is_module_less/1,
+    is_code_loaded/2,
     lookup_field_defaults/1,
     lookup_constant_class_methods/1,
     %% BT-4493: certified caller-safe signal primitives (the raise key's row).
@@ -1677,6 +1678,15 @@ through `ClassInfo::registered_module_is_module_less`.
 -spec is_module_less(class_name()) -> boolean().
 is_module_less(Name) ->
     lookup_module(Name) =:= {ok, Name}.
+
+-doc """
+Whether a request to the class `Name`, whose module is `Module`, can run now: the module's
+code is loaded, or the class has none (BT-6804). `false` while the module's first `-on_load`
+runs, when a call into the module waits for that load.
+""".
+-spec is_code_loaded(class_name(), module()) -> boolean().
+is_code_loaded(Name, Module) ->
+    erlang:module_loaded(Module) orelse is_module_less(Name).
 
 -doc "Read a class's own field defaults (BT-5161); `#{}` when none are published.".
 -spec lookup_field_defaults(class_name()) -> map().
