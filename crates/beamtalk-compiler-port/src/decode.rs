@@ -64,7 +64,8 @@ pub(crate) fn term_to_atom_list(term: &Term) -> Vec<ecow::EcoString> {
 ///   round-trips as an ordinary `Simple`, exactly like a `TypeAnnotation::
 ///   Simple` naming a generic param does everywhere else in the checker.
 /// - `{'generic', Base, [Params]}` → `DeclaredType::Generic { base, parameters }`,
-///   recursively.
+///   recursively. Base `Self` is `-> Self(Params)`:
+///   `DeclaredType::SelfApplied(parameters)`.
 /// - `{'union', [Members]}` → `DeclaredType::Union(members)`, recursively.
 /// - `{'singleton', Name}` → `DeclaredType::Singleton(Name)`.
 /// - Anything else (malformed/unknown tag) → `None`, matching this parser's
@@ -97,7 +98,11 @@ pub(crate) fn term_to_declared_type(
                         .get(2)
                         .map(term_to_declared_type_list)
                         .unwrap_or_default();
-                    Some(DeclaredType::generic(base, parameters))
+                    if base == "Self" {
+                        Some(DeclaredType::SelfApplied(parameters))
+                    } else {
+                        Some(DeclaredType::generic(base, parameters))
+                    }
                 }
                 "union" => {
                     let members = t

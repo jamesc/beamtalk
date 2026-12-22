@@ -1072,3 +1072,27 @@ fn test_meta_map_emits_has_dynamic_field_writer() {
         "a class with no dynamic writer must say false. Got: {plain}"
     );
 }
+
+#[test]
+fn test_meta_self_applied_renders_structurally_so_long_types_fit_an_atom() {
+    // `Self(List(List(…Integer)))`, well over the 255-character atom limit
+    // as one rendered string.
+    let mut inner = DeclaredType::simple("Integer");
+    for _ in 0..60 {
+        inner = DeclaredType::generic("List", vec![inner]);
+    }
+    let long = DeclaredType::SelfApplied(vec![inner]);
+    assert!(long.to_string().len() > 255);
+
+    let doc = CoreErlangGenerator::meta_type_repr_doc(
+        &CoreErlangGenerator::declared_type_to_meta_repr(&long, &[]),
+    )
+    .to_pretty_string();
+
+    assert!(
+        doc.starts_with("{'generic', 'Self', [{'generic', 'List', "),
+        "{doc}"
+    );
+    let longest = doc.split('\'').skip(1).step_by(2).map(str::len).max();
+    assert!(longest.is_some_and(|n| n <= 255), "{doc}");
+}
