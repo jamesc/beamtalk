@@ -885,8 +885,9 @@ impl CoreErlangGenerator {
 }
 
 /// The first `super` in a method block's body that belongs to that block's
-/// builder: one inside a nested builder cascade with a literal `name:` belongs
-/// to the nested class.
+/// builder: one inside a method block of a nested builder cascade with a literal
+/// `name:` belongs to the nested class. One elsewhere in that cascade (its
+/// receiver, a `superclass:` argument) is still this block's.
 fn own_super_span(block: &Block) -> Option<Span> {
     let mut nested: Vec<Span> = Vec::new();
     let mut supers: Vec<Span> = Vec::new();
@@ -894,14 +895,19 @@ fn own_super_span(block: &Block) -> Option<Span> {
         walk_expression(&stmt.expression, &mut |expr| match expr {
             Expression::Super(span) => supers.push(*span),
             Expression::Cascade {
-                receiver,
-                messages,
-                span,
-                ..
-            } if BuilderCascade::read(receiver, messages)
-                .is_some_and(|cascade| cascade.class_name.is_some()) =>
-            {
-                nested.push(*span);
+                receiver, messages, ..
+            } => {
+                if let Some(cascade) = BuilderCascade::read(receiver, messages)
+                    && cascade.class_name.is_some()
+                {
+                    nested.extend(
+                        cascade
+                            .instance_method_blocks
+                            .iter()
+                            .chain(&cascade.class_method_blocks)
+                            .map(|b| b.span),
+                    );
+                }
             }
             _ => {}
         });

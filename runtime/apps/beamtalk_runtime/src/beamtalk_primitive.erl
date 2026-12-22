@@ -1482,7 +1482,11 @@ builder_super_send(Selector, Args, Self, Class) ->
     case beamtalk_class_metadata:lookup_superclass(Class) of
         {ok, Super} when Super =/= none, Super =/= nil ->
             module_less_inherited_send(Self, Class, Super, Selector, Args);
-        _ ->
+        {ok, _NoSuperclass} ->
+            %% As `beamtalk_dispatch:super_walk/5`. `ClassBuilder` rejects a
+            %% nil superclass, so no built class reaches this today.
+            beamtalk_error:raise(beamtalk_error:new(does_not_understand, Class, Selector));
+        not_found ->
             %% A removed class: as a compiled `super` send answers.
             beamtalk_error:raise(beamtalk_error:new(class_not_found, Class, Selector))
     end.
