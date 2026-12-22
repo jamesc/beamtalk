@@ -24,6 +24,7 @@
 
 ### Standard Library
 
+- **Fix: `OS run:` runs the whole command line on Unix.** It ran the first command only and said nothing: `echo a; echo b` answered `"a"`, and a line starting with an assignment, a subshell or a `for` loop answered `""`. It now runs in `/bin/sh -c`. A `timeout` or `output_too_large` error also kills the command and the processes it started, which used to keep running (BT-6771).
 - **`Subprocess` and `ReactiveSubprocess` can start a child with a clean environment.** `open:args:cleanEnv:dir:` (and `open:args:cleanEnv:dir:notify:`) give the child only the variables you pass; `env:` still adds to the inherited ones. What `writeLine:` writes is now redacted from their status and crash reports (BT-6730).
 - **Fix: printing an improper Erlang list no longer raises.** `printString` and `displayString` show the tail, `#(1 | 2)`, at any depth, as do the REPL result display and `signal:reason:` reports. It used to raise `{bad_generator, _}`, which made printing a `sys get_status:` answer fail. `size`, `do:`, `collect:` and the other `List` methods still raise on one (BT-6740).
 - **`File isSymlink:`, `File readLink:` and `File entryType:`** look at a symbolic link itself instead of following it, and **`Binary split:`** splits bytes at every match of a separator, answering `List(Binary)` (BT-6703).

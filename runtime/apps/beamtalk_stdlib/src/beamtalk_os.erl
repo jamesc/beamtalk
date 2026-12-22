@@ -42,6 +42,8 @@ byte-oriented output).
 Runs the command through the platform shell (`/bin/sh -c` on Unix,
 `cmd.exe /c` on Windows) via an Erlang port.
 Blocks until the command exits or the default 30-second timeout fires.
+The exit status is not reported: a failing command answers what it wrote to
+stdout.
 Raises `#beamtalk_error{kind = timeout}` on timeout,
 `output_too_large` if stdout exceeds 10 MB.
 """.
@@ -76,9 +78,10 @@ run(Arg, TimeoutMs) ->
 -doc """
 Open a shell port and collect all stdout until exit or timeout.
 
-On Unix, `{spawn, Cmd}` routes through `/bin/sh -c` automatically.
-On Windows we must explicitly route through `cmd.exe /c` so that shell
-builtins (e.g. `ver`) and chaining operators (`&`) work correctly.
+The shell is named explicitly on both platforms, so that shell builtins and
+chaining operators work. On Unix `{spawn, Cmd}` is not enough: it runs
+`sh -c "exec Cmd"`, which replaces the shell with the first command and
+silently drops everything after a `;`, `&&` or `||` (BT-6771).
 """.
 -spec run_cmd(binary(), pos_integer(), atom()) -> beamtalk_string:t().
 run_cmd(Cmd, TimeoutMs, Selector) ->
@@ -98,8 +101,38 @@ open_shell_port(Cmd) ->
                 [{args, ["/c", CmdStr]}, hide, exit_status, binary]
             );
         _ ->
-            open_port({spawn, CmdStr}, [exit_status, binary])
+            open_port(
+                {spawn_executable, "/bin/sh"},
+                [{args, ["-c", "--", CmdStr]}, exit_status, binary]
+            )
     end.
+
+-doc """
+Give up on a command that has not finished: kill it and close its port.
+
+Closing the port alone leaves the processes running. On Unix the port's
+shell leads its own process group, so killing the group takes the commands it
+started with it (all but one that moved to a group or session of its own).
+On Windows only the port is closed.
+""".
+-spec abandon(port()) -> ok.
+abandon(Port) ->
+    kill_process_group(os:type(), erlang:port_info(Port, os_pid)),
+    %% The port closes itself once the killed command's exit reaches it.
+    try
+        port_close(Port)
+    catch
+        error:badarg -> true
+    end,
+    flush_port(Port).
+
+-spec kill_process_group({atom(), atom()}, {os_pid, non_neg_integer() | undefined} | undefined) ->
+    ok.
+kill_process_group({unix, _}, {os_pid, Pid}) when is_integer(Pid), Pid > 1 ->
+    _ = os:cmd("kill -KILL -" ++ integer_to_list(Pid) ++ " 2>/dev/null"),
+    ok;
+kill_process_group(_, _) ->
+    ok.
 
 -doc "Accumulate port output, then trim trailing whitespace on exit.".
 -spec collect(port(), binary(), reference(), atom()) -> beamtalk_string:t().
@@ -109,8 +142,8 @@ collect(Port, Acc, Timer, Selector) ->
             case byte_size(Acc) + byte_size(Data) > ?MAX_OUTPUT_BYTES of
                 true ->
                     erlang:cancel_timer(Timer),
-                    port_close(Port),
-                    flush_port(Port),
+                    flush_timer(Timer),
+                    abandon(Port),
                     raise_output_too_large(Selector);
                 false ->
                     collect(Port, <<Acc/binary, Data/binary>>, Timer, Selector)
@@ -135,8 +168,7 @@ collect(Port, Acc, Timer, Selector) ->
                     beamtalk_error:raise(beamtalk_error:with_details(Error, #{offset => Offset}))
             end;
         {timeout, Timer, os_run_timeout} ->
-            port_close(Port),
-            flush_port(Port),
+            abandon(Port),
             raise_timeout(Selector)
     end.
 
