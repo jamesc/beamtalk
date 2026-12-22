@@ -283,7 +283,7 @@ is_orphan(#entry{prev_source_ref = undefined}, _SourcesDir) ->
     false;
 is_orphan(#entry{source_file = SourceFile, span = Span, prev_source_ref = PrevRef}, SourcesDir) ->
     PrevPath = filename:join(SourcesDir, binary_to_list(PrevRef)),
-    case {file:read_file(binary_to_list(SourceFile)), file:read_file(PrevPath)} of
+    case {file:read_file(beamtalk_native_text:to_native(SourceFile)), file:read_file(PrevPath)} of
         {{ok, DiskBin}, {ok, PrevBin}} ->
             not beamtalk_workspace_span:matches_span(DiskBin, Span, PrevBin);
         _ ->

@@ -410,6 +410,13 @@ No context leaks an uncaught `{beamtalk_script_exit, _}` throw from an actor or 
 test. A plain spawned process with no harness on its stack is not detected and
 still throws.
 
+### Amendment to §3 (BT-6761): the start of a service
+
+`beamtalk run .` runs in a `shared` workspace, so `System halt:` is refused.
+While the service starts there is no session to end, though, so a
+`Program exit: N` that escapes the start stops the node, and the CLI exits `N`.
+The policy of the running service is unchanged.
+
 ### Amendment to ADR 0061
 
 ADR 0061 fixed the entry point at two positional tokens (`ClassName` + a unary

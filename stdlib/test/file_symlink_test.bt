@@ -1,7 +1,8 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-// Symlink-aware File queries: isSymlink:, readLink:, entryType: (BT-6703).
+// Symlink-aware File queries: isSymlink:, readLink:, entryType: (BT-6703),
+// and info: (BT-6752).
 // Also: listDirectory: reports names that are not valid UTF-8.
 
 TestCase subclass: FileSymlinkTest
@@ -51,11 +52,30 @@ TestCase subclass: FileSymlinkTest
     self assert: (File readLink: path) unwrap equals: "no_such_target"
     self deny: (File exists: path)
 
+  testInfoOfFile =>
+    info := (File info: "target/bt-test-tmp/fsl/file.txt") unwrap
+    self assert: info type equals: #file
+    self assert: info size equals: 4
+    self deny: info isExecutable
+
+  testInfoDoesNotFollowLink =>
+    self link: "to_info" to: "file.txt"
+    info := (File info: "target/bt-test-tmp/fsl/to_info") unwrap
+    self assert: info type equals: #symlink
+    self deny: info isExecutable
+
+  testInfoOfNonAsciiName =>
+    path := "target/bt-test-tmp/fsl/日本.txt"
+    (File writeAll: path contents: "data") unwrap
+    self assert: (File info: path) unwrap size equals: 4
+    self assert: (File exists: path)
+
   testMissingPath =>
     path := "target/bt-test-tmp/fsl/missing"
     self deny: (File isSymlink: path)
     self assert: (File entryType: path) error kind equals: #file_not_found
     self assert: (File entryType: path) error reason equals: #enoent
+    self assert: (File info: path) error kind equals: #file_not_found
     self assert: (File readLink: path) error kind equals: #file_not_found
 
   testRegularFileAndDirectory =>

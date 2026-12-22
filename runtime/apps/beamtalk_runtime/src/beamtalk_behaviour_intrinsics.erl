@@ -1746,7 +1746,7 @@ classReload(Self) ->
             %% Checked after the source-file lookup so a class with no source
             %% file keeps reporting `no_source_file` on a bare runtime.
             ok = beamtalk_capability:require_workspace(reload, ClassName),
-            SourcePathStr = binary_to_list(SourcePath),
+            SourcePathStr = beamtalk_native_text:to_native(SourcePath),
             %% Demand-driven native .erl compilation before reload.
             %% Uses dynamic dispatch to avoid compile-time dep on beamtalk_workspace.
             try
@@ -1772,7 +1772,7 @@ classReload(Self) ->
                     Msg = iolist_to_binary([
                         atom_to_binary(ClassName, utf8),
                         <<" is no longer defined in ">>,
-                        list_to_binary(Path),
+                        beamtalk_native_text:from_native(Path),
                         <<" (found: ">>,
                         DefinedStr,
                         <<")">>

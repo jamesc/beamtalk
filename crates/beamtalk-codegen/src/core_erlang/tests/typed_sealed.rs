@@ -1318,6 +1318,7 @@ const KNOWN_TAGGED_BUILTINS: &[&str] = &[
     "Ets",
     "File",
     "FileHandle",
+    "FileInfo",
     "FlushCompleted",
     "Inspector",
     "InspectorField",

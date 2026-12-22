@@ -7346,7 +7346,7 @@ Node current actors unwrap size
 
 ### Text and bytes (`Console`)
 
-Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:` and `entryType:` look at the link itself.
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
@@ -7758,13 +7758,23 @@ first.
 
 | Context | `Program exit: N` | `System halt: N` |
 |---------|-------------------|-------------------|
-| `beamtalk run` (script/service) | Stops with exit status `N` | Immediate halt with status `N` |
+| `beamtalk run` (script) | Stops with exit status `N` | Immediate halt with status `N` |
+| `beamtalk run .` while the service starts | Stops with exit status `N` | Raises `unsupported` |
+| Running `beamtalk run .` service | As in a workspace: ends only the session; an actor raises `program_exit_outside_entry` | Raises `unsupported` |
 | Release `foreground` / `eval` | Stops with exit status `N` | Immediate halt with status `N` |
 | Escript | Stops with exit status `N` | Immediate halt with status `N` |
 | Actor in a node-owning context | Stops the node gracefully | Immediate halt |
 | Workspace (actor send) | Raises `program_exit_outside_entry` | Raises `unsupported` |
 | `beamtalk test` | Raises `#program_exit` with `status` | Raises `unsupported` |
 | Release console REPL | Ends this session; the release node keeps running | Allowed (the release owns the node) |
+
+While a service starts, `Program exit: N` on the start's own call chain (the
+root supervisor's and its children's `childSpecs` and `initialize`) is a
+deliberate end: `beamtalk run .` prints the errors logged during the start
+(`Logger error:`) and exits `N`. With status `0` it prints one line, since the
+service is not running. An error that stops the start is reported the same way,
+as a crash, with exit status `1`. A `Program exit:` from an actor is not on
+that call chain.
 
 ### `SystemNavigation` — Cross-class code queries
 

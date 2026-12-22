@@ -60,6 +60,7 @@ mod process;
 mod shutdown;
 /// BEAM node command construction for workspace startup.
 mod startup_command;
+mod startup_report;
 /// File I/O operations for workspace metadata, cookies, and node information.
 pub mod storage;
 
@@ -69,6 +70,7 @@ pub use lifecycle::{
 pub use node_state::is_node_running;
 pub use orphan::run_spawn_orphan;
 pub use shutdown::stop_workspace;
+pub use startup_report::{Ending, StartupEnded};
 pub use storage::{
     cleanup_stale_node_info, get_node_info, get_workspace_metadata, read_workspace_cookie,
     workspace_exists,

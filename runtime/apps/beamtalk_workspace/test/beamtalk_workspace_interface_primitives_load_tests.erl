@@ -58,6 +58,8 @@ primitives_load_test_() ->
     {setup, fun suite_setup/0, fun suite_teardown/1,
         {foreach, fun case_setup/0, fun case_teardown/1, [
             fun load_success_returns_class_object/1,
+            fun load_from_a_non_ascii_directory/1,
+            fun load_missing_non_ascii_file_is_file_not_found/1,
             fun load_semantic_compile_error_is_structured/1,
             fun load_native_compile_failure_is_structured/1,
             fun move_class_success_updates_source_path/1,
@@ -140,6 +142,30 @@ load_success_returns_class_object(#{tmp := Tmp, unique := U}) ->
             undefined, beamtalk_workspace_meta:get_class_source(ClassName)
         ),
         ?_assert(is_pid(beamtalk_runtime_api:whereis_class(ClassAtom)))
+    ].
+
+%% BT-6752: the path reaches the OS as its UTF-8 bytes, not as one Latin-1
+%% character per byte.
+load_from_a_non_ascii_directory(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("WiLoadNihon" ++ U),
+    %% 日本, as UTF-8 bytes.
+    Dir = <<(unicode:characters_to_binary(Tmp))/binary, "/", 16#65E5/utf8, 16#672C/utf8>>,
+    ok = file:make_dir(Dir),
+    Path = <<Dir/binary, "/", ClassName/binary, ".bt">>,
+    ok = file:write_file(
+        Path, <<"Object subclass: ", ClassName/binary, "\n  value => 1\n">>
+    ),
+    Result = beamtalk_workspace_interface_primitives:load({beamtalk_string, Path}),
+    [?_assertMatch([{?BT_CLASS_OBJECT_TAG, _, _}], Result)].
+
+load_missing_non_ascii_file_is_file_not_found(#{tmp := Tmp}) ->
+    Path = <<(unicode:characters_to_binary(Tmp))/binary, "/", 16#65E5/utf8, ".bt">>,
+    [
+        ?_test(
+            ?assertBtError(
+                file_not_found, beamtalk_workspace_interface_primitives:load(Path)
+            )
+        )
     ].
 
 %% A `.bt` file with a genuine syntax error surfaces as a structured error

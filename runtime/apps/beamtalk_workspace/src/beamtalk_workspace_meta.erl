@@ -1307,7 +1307,7 @@ persist_metadata_to_disk(State) ->
             ok;
         {error, {_Step, Reason}} ->
             ?LOG_WARNING(
-                "Failed to persist workspace metadata to ~s: ~p",
+                "Failed to persist workspace metadata to ~ts: ~p",
                 [Path, Reason],
                 #{domain => [beamtalk, runtime]}
             ),
@@ -1340,9 +1340,9 @@ Accepts binary, list, or undefined. Returns undefined on any conversion failure.
 normalize_source_path(undefined) ->
     undefined;
 normalize_source_path(B) when is_binary(B) ->
-    case unicode:characters_to_list(B) of
-        L when is_list(L) -> L;
-        _ -> undefined
+    case beamtalk_primitive:is_utf8(B) of
+        true -> beamtalk_native_text:to_native(B);
+        false -> undefined
     end;
 normalize_source_path(S) when is_list(S) ->
     S;

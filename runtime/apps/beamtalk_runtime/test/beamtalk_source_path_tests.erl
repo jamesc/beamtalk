@@ -358,3 +358,84 @@ normalize_clamps_excess_parent_segments_at_the_root_test() ->
         filename:join([Root, "a", "c"]),
         beamtalk_source_path:normalize(filename:join([Root, "a", ".", "b", "..", "c"]))
     ).
+
+%% BT-6752: under `LANG=C` (`+fnl`) a project root with a non-ASCII name must
+%% not be encoded a second time when it is joined to a frame's path.
+latin1_frame_source_path_under_a_non_ascii_root_test_() ->
+    case os:type() of
+        {win32, _} -> [];
+        _ -> {timeout, 60, fun latin1_frame_source_path/0}
+    end.
+
+latin1_frame_source_path() ->
+    Base = beamtalk_test_fs:tmp_dir("bt6752_root"),
+    %% 日本, as UTF-8 bytes.
+    Root = <<(unicode:characters_to_binary(Base))/binary, "/", 16#65E5/utf8, 16#672C/utf8>>,
+    Source = <<Root/binary, "/src/a.bt">>,
+    ok = filelib:ensure_dir(Source),
+    ok = file:write_file(Source, <<>>),
+    Peer = start_latin1_peer(),
+    try
+        ok = peer:call(Peer, application, set_env, [
+            beamtalk_runtime, workspace_project_root, Root
+        ]),
+        ?assertEqual(
+            Source,
+            peer:call(Peer, beamtalk_stack_frame, frame_source_path, [
+                #{module => 'bt@bt6752@missing', file => <<"src/a.bt">>}
+            ])
+        )
+    after
+        peer:stop(Peer),
+        beamtalk_test_fs:rm_rf(Base)
+    end.
+
+non_utf8_root_keeps_the_source_path_for_opening_test_() ->
+    case os:type() of
+        {win32, _} -> [];
+        _ -> {timeout, 60, fun non_utf8_root_keeps_the_source_path/0}
+    end.
+
+%% `caf\xE9`, a Latin-1 directory name, on a `LANG=C` node. The root is never
+%% created on disk (macOS refuses such a name): a workspace resolves a missing
+%% file under its root.
+non_utf8_root_keeps_the_source_path() ->
+    Base = beamtalk_test_fs:tmp_dir("bt6752_latin1_root"),
+    Root = <<(unicode:characters_to_binary(Base))/binary, "/caf", 16#E9>>,
+    Source = <<Root/binary, "/src/a.bt">>,
+    Mod = bt6752_non_utf8_root_mod,
+    Peer = start_latin1_peer(),
+    try
+        ok = peer:call(Peer, application, set_env, [
+            beamtalk_runtime, workspace_project_root, Root
+        ]),
+        Mod = peer:call(Peer, beamtalk_test_module, load_from_dir, [
+            Base,
+            [
+                {attribute, 1, module, Mod},
+                {attribute, 2, export, []},
+                {attribute, 3, beamtalk_source, ["src/a.bt"]}
+            ]
+        ]),
+        ?assertEqual(
+            Source,
+            peer:call(Peer, beamtalk_reflection, source_file_bytes_from_module, [Mod])
+        ),
+        ?assertEqual(nil, peer:call(Peer, beamtalk_reflection, source_file_from_module, [Mod])),
+        ?assertEqual(
+            binary_to_list(Source),
+            peer:call(Peer, beamtalk_module_activation, extract_source_path, [Mod])
+        )
+    after
+        peer:stop(Peer),
+        beamtalk_test_fs:rm_rf(Base)
+    end.
+
+start_latin1_peer() ->
+    {ok, Peer, _Node} = peer:start_link(#{
+        name => peer:random_name("bt6752"),
+        connection => standard_io,
+        args => ["+fnl" | lists:append([["-pa", P] || P <- code:get_path()])],
+        wait_boot => 60000
+    }),
+    Peer.

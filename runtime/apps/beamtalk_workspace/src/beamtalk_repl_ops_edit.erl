@@ -156,7 +156,7 @@ handle_term(<<"reload-file">>, Params, _Msg, _SessionPid) ->
                     %% classes on the old provisions queues a warning.
                     {Result, Warnings} = beamtalk_refactor_support:collect_changelog_warnings(
                         fun() ->
-                            beamtalk_repl_eval:reload_file(unicode:characters_to_list(AbsPath))
+                            beamtalk_repl_eval:reload_file(beamtalk_native_text:to_native(AbsPath))
                         end
                     ),
                     case Result of
