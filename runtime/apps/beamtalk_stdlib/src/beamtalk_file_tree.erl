@@ -30,7 +30,9 @@ alone. A Windows junction is such a link: OTP reports it as a `symlink`.
 
 One exception (BT-6813): a link written with a trailing `/` or `/.` names the
 directory it points at. `file:del_dir_r/1` empties that directory and then
-fails; this answers `{error, follows_link}` and deletes nothing.
+fails; this answers `{error, follows_link}` and deletes nothing. Only the end
+of the path is checked: a link before it (`link/sub`, `link/sub/..`) is part of
+the way to `Path` and is followed.
 """.
 -spec delete(file:name_all()) -> result() | {error, follows_link}.
 delete(Path) ->
