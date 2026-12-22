@@ -15,6 +15,7 @@
 use crate::ast::{ConstructorSelectors, Expression, MessageSelector, WellKnownSelector};
 use crate::construct_descriptors::Construct;
 use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType, MethodInfo};
+use crate::semantic_analysis::number_coercion::NumberResult;
 use crate::semantic_analysis::protocol_registry::ProtocolMethodRequirement;
 use crate::semantic_analysis::receiver_knowledge;
 use crate::semantic_analysis::type_checker::inference::generics::SelfAppliedTarget;
@@ -1341,41 +1342,6 @@ impl TypeChecker {
                 hierarchy,
             ));
         }
-        // ADR 0116: a number-on-the-left send answered by the argument's
-        // reflected hook is typed from the hook's declared return type.
-        if let (
-            MessageSelector::Binary(op),
-            Some(InferredType::Known {
-                class_name: arg_ty,
-                type_args: arg_type_args,
-                ..
-            }),
-        ) = (selector, arg_types.first())
-            && let Some(hook) = Self::reflected_hook(hierarchy, class_name, op, arg_ty)
-        {
-            // A hook with no declared return type is not the numeric
-            // operator's result either: answer Dynamic, never `Integer>>+`.
-            let Some(ret_ty) = hook.return_type.as_ref() else {
-                return ControlFlow::Break(InferredType::Dynamic(DynamicReason::UnannotatedReturn));
-            };
-            let hook_ctx = SendCtx {
-                receiver_ty: &arg_types[0],
-                ..*ctx
-            };
-            return ControlFlow::Break(self.declared_return_type(
-                &hook_ctx,
-                &KnownRecv {
-                    class_name: arg_ty,
-                    type_args: arg_type_args,
-                    resolve_class: arg_ty,
-                    via_object: false,
-                },
-                None,
-                hook,
-                ret_ty,
-                &[InferredType::known(class_name.clone())],
-            ));
-        }
         self.known_receiver_return_type(
             ctx,
             &KnownRecv {
@@ -1709,6 +1675,97 @@ impl TypeChecker {
         self.resolve_declared_return(method, ret_ty, &site, arg_types, hierarchy)
     }
 
+    /// The result type of a message between two numbers, which depends on the
+    /// argument as no declared return type can (BT-6847):
+    ///
+    /// * an argument that is not a number is sent the reflected hook
+    ///   (ADR 0116), so the send has the hook's declared type;
+    /// * otherwise the operands decide, by [`NumberResult`];
+    /// * a union argument answers the union over its members.
+    ///
+    /// `None` leaves the declared type: for a method that is not `Number`'s,
+    /// `Integer`'s or `Float`'s own (an override keeps what it declares), one
+    /// the rule does not cover, and an argument it says nothing about
+    /// (`Dynamic`, or a class with no hook, which is reported elsewhere).
+    fn number_send_return(
+        &self,
+        method: &MethodInfo,
+        ret_ty: &DeclaredType,
+        site: &ReturnSite<'_>,
+        arg_types: &[InferredType],
+        hierarchy: &ClassHierarchy,
+    ) -> Option<InferredType> {
+        let [arg_ty] = arg_types else {
+            return None;
+        };
+        NumberKind::builtin(&method.defined_in)?;
+        if let InferredType::Union { members, .. } = arg_ty {
+            // `nil` answers nothing (the send raises), as for a union receiver.
+            let answers: Vec<Option<InferredType>> = members
+                .iter()
+                .filter(|member| {
+                    !member
+                        .as_known()
+                        .and_then(|name| WellKnownClass::from_str(name))
+                        .is_some_and(WellKnownClass::is_nil_class)
+                })
+                .map(|member| {
+                    let arg = std::slice::from_ref(member);
+                    self.number_send_return(method, ret_ty, site, arg, hierarchy)
+                })
+                .collect();
+            if answers.iter().all(Option::is_none) {
+                return None;
+            }
+            // A member the rule says nothing about answers the declared type.
+            let DeclaredType::Simple(declared) = ret_ty else {
+                return None;
+            };
+            let answers: Vec<InferredType> = answers
+                .into_iter()
+                .map(|ty| ty.unwrap_or_else(|| InferredType::known(declared.clone())))
+                .collect();
+            return Some(join_numbers(&answers));
+        }
+
+        let arg_class = arg_ty.selector_class()?;
+        if let Some(hook) =
+            Self::reflected_hook(hierarchy, site.subst_class, &method.selector, arg_class)
+        {
+            let name = EcoString::from(arg_class);
+            // A hook with no declared type answers Dynamic, never the numeric
+            // operator's own type.
+            return Some(self.union_member_return_type(
+                &UnionMember {
+                    member: arg_ty,
+                    name: &name,
+                    resolve_name: arg_class,
+                    is_protocol_object: false,
+                },
+                &hook.selector,
+                &[],
+                &[InferredType::known(site.subst_class)],
+                hierarchy,
+            ));
+        }
+
+        let result = NumberResult::of(&method.selector)?;
+        let arg_kind = NumberKind::of(arg_class, hierarchy)?;
+        match result {
+            NumberResult::Widened => {
+                let DeclaredType::Simple(declared) = ret_ty else {
+                    return None;
+                };
+                let declared = NumberKind::builtin(declared)?;
+                let widened = declared.widened_by(arg_kind);
+                (widened != declared).then(|| InferredType::known(widened.class_name()))
+            }
+            NumberResult::OneOfOperands => {
+                Some(join_numbers(&[site.self_ty.clone(), arg_ty.clone()]))
+            }
+        }
+    }
+
     /// The one resolution of a method's declared return type to an
     /// [`InferredType`] for a receiver described by `site`: `Self`,
     /// `Self class`, `X class`, `Never`, generic and method-local
@@ -1723,6 +1780,9 @@ impl TypeChecker {
         arg_types: &[InferredType],
         hierarchy: &ClassHierarchy,
     ) -> InferredType {
+        if let Some(ty) = self.number_send_return(method, ret_ty, site, arg_types, hierarchy) {
+            return ty;
+        }
         match ret_ty {
             DeclaredType::SelfType => return site.self_ty.clone(),
             DeclaredType::SelfClass => return site.self_class.clone(),
@@ -2657,6 +2717,60 @@ struct UnionMember<'a> {
     resolve_name: &'a str,
     /// Whether the member is a protocol answering through `Object`.
     is_protocol_object: bool,
+}
+
+/// What the checker knows of a number's representation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NumberKind {
+    Integer,
+    Float,
+    /// Only that it is a `Number`.
+    Number,
+}
+
+impl NumberKind {
+    /// The kind of the built-in number class `name` itself.
+    fn builtin(name: &str) -> Option<Self> {
+        [Self::Integer, Self::Float, Self::Number]
+            .into_iter()
+            .find(|kind| kind.class_name() == name)
+    }
+
+    /// The kind an instance of `class` has: `Character` is an `Integer`, a
+    /// user subclass of `Number` only a `Number`. `None` for a non-number.
+    fn of(class: &str, hierarchy: &ClassHierarchy) -> Option<Self> {
+        [Self::Integer, Self::Float, Self::Number]
+            .into_iter()
+            .find(|kind| hierarchy.is_subclass_of(class, kind.class_name()))
+    }
+
+    fn class_name(self) -> &'static str {
+        match self {
+            Self::Integer => "Integer",
+            Self::Float => "Float",
+            Self::Number => "Number",
+        }
+    }
+
+    /// The kind arithmetic answers for a value of this kind and one of `other`.
+    fn widened_by(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Float, _) | (_, Self::Float) => Self::Float,
+            (Self::Integer, Self::Integer) => Self::Integer,
+            _ => Self::Number,
+        }
+    }
+}
+
+/// The union of `types`, with `Number` absorbing `Integer` and `Float`: a
+/// value known only as a `Number` may already be either.
+fn join_numbers(types: &[InferredType]) -> InferredType {
+    let is = |ty: &InferredType, name: &str| ty.as_known().is_some_and(|n| n == name);
+    let mut joined = types.to_vec();
+    if types.iter().any(|ty| is(ty, "Number")) {
+        joined.retain(|ty| !is(ty, "Integer") && !is(ty, "Float"));
+    }
+    InferredType::union_of(&joined)
 }
 
 /// Whether `ty` names a class other than `Boolean`/`True`/`False`, directly or

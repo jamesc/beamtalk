@@ -1131,6 +1131,26 @@ Binary operators follow standard math precedence (highest to lowest):
 - `-` - Subtraction: `10 - 3` → `7`
 - `++` - String concatenation: `"Hello" ++ " World"` → `"Hello World"`
 
+##### The type of a number operation
+
+A declared return type cannot depend on the argument, so the type checker has one rule for a message between two numbers. `+ - *` compute their result from both operands, and `min:` / `max:` answer one of them:
+
+| Operands | `+ - *` | `min:` `max:` |
+|---|---|---|
+| `Integer` and `Integer` | `Integer` | `Integer` |
+| `Integer` and `Float` | `Float` | `Integer \| Float` |
+| `Float` and `Float` | `Float` | `Float` |
+| `Number` and `Float` | `Float` | `Number` |
+| `Number` and `Integer` or `Number` | `Number` | `Number` |
+
+So a method declared `-> Integer` may answer `3 max: 5` but not `3 + 2.5`, nor `3 + n` with `n :: Number`. `/` always answers a `Float` for an `Integer` or `Float` receiver. A `Character` counts as an `Integer`, and a union operand gives the union over its members.
+
+- A `Dynamic` argument says nothing, so the send has its declared type: `3 + x` is an `Integer`, `3 max: x` a `Number`.
+- An argument that is not a number makes `+ - * /` answer the declared type of its reflected method, described next. `min:` and `max:` keep their declared `Number`.
+- A class that overrides one of these methods keeps the type it declares.
+
+Every other number method has the type it declares. `**` and `raisedTo:` on an `Integer` stay `Number`, because `2 ** -1` is the `Float` `0.5`.
+
 ##### Number-on-the-left coercion (`plusFromNumber:` etc.)
 
 `+ - * /` are receiver-dispatched messages, so a value type can overload them as the receiver — `aVector + 5` works because `Vector` defines `+`. That says nothing about `5 + aVector`: a numeric literal (or other statically-numeric receiver) on the **left**, with a non-numeric value type on the right. For that shape, Beamtalk dispatches to a **reflected method** on the right operand instead of crashing, named by a `<verb>FromNumber:` convention:
