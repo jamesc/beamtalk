@@ -79,16 +79,20 @@ the selector is known at the call site. The rest of the shape is kept, so
 
 `Why` is cleaned too: it is itself such a reason when the callee died of a
 failed call of its own, and `{Error, Stacktrace}` when it crashed, where a
-`function_clause` frame holds the arguments of the failing function. A value
-the callee put in its own exit reason is left as it is.
+`function_clause` frame holds the arguments of the failing function. A reason
+that is not a failed `gen_server:call`'s is left as it is.
 """.
 -spec without_arguments(term()) -> term().
 without_arguments({Why, {gen_server, call, [Dest, _Request | Timeout]}}) ->
-    {without_arguments(Why), {gen_server, call, [Dest, ?REQUEST_REMOVED | Timeout]}};
-without_arguments({Why, Stacktrace}) when length(Stacktrace) > 0 ->
-    {without_arguments(Why), beamtalk_exception_handler:capture_stacktrace(Stacktrace)};
+    {callee_reason(Why), {gen_server, call, [Dest, ?REQUEST_REMOVED | Timeout]}};
 without_arguments(Reason) ->
     Reason.
+
+-spec callee_reason(term()) -> term().
+callee_reason({Why, Stacktrace}) when length(Stacktrace) > 0 ->
+    {callee_reason(Why), beamtalk_exception_handler:capture_stacktrace(Stacktrace)};
+callee_reason(Why) ->
+    without_arguments(Why).
 
 -type erpc_error() :: {node_down, node()} | timeout | {other, term()}.
 

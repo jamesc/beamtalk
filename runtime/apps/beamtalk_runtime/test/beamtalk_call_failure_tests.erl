@@ -202,5 +202,13 @@ without_arguments_cleans_the_callees_own_reason_test() ->
 without_arguments_leaves_other_reasons_test() ->
     [
         ?assertEqual(R, beamtalk_call_failure:without_arguments(R))
-     || R <- [normal, {shutdown, bye}, {bad, [a | b]}, {a, []}, {x, y, z}, "text"]
+     || R <- [
+            normal,
+            {shutdown, bye},
+            {bad, [a | b]},
+            {a, []},
+            {x, y, z},
+            "text",
+            {my_reason, [{m, f, [arg], []}]}
+        ]
     ].

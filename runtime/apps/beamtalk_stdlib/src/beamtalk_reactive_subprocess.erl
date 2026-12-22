@@ -263,10 +263,12 @@ start(Config) ->
 %%% ============================================================================
 
 -doc """
-Open the exec port and send it the spawn. `handle_continue/2` waits for the
-helper's answer, so that a supervisor starting this server does not.
+Open the exec port and send it the spawn. With an `opener` waiting for the
+answer, `handle_continue/2` confirms the spawn, so that a supervisor starting
+this server does not wait for the helper. Without one the start itself is the
+only answer, so the spawn is confirmed here and a refused one fails the start.
 """.
--spec init(config()) -> {ok, map(), {continue, term()}} | {stop, term()}.
+-spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop, term()}.
 init(#{cleanEnv := _}) ->
     %% A `spawnWith:` key this class does not take: starting anyway would hand
     %% the child the whole inherited environment.
@@ -299,8 +301,15 @@ init(Config) ->
     %% A crash report prints this term, so it holds no variable's value: only
     %% whether the environment is clean, which is what `confirm_spawn/4` reads.
     Clean = maps:map(fun(clean_env, _Env) -> #{} end, maps:with([clean_env], Options)),
-    Opener = maps:get(opener, Config, none),
-    {ok, State, {continue, {confirm_spawn, Clean, Executable, Opener}}}.
+    case Config of
+        #{opener := Opener} ->
+            {ok, State, {continue, {confirm_spawn, Clean, Executable, Opener}}};
+        _ ->
+            case confirm_spawn(Clean, Executable, State) of
+                ok -> {ok, State};
+                {error, Err} -> {stop, Err}
+            end
+    end.
 
 -doc """
 Confirm the spawn and tell the opener. Runs before any other message is
@@ -309,21 +318,25 @@ crash; `terminate/2` closes the port.
 """.
 -spec handle_continue(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
 handle_continue(
-    {confirm_spawn, Clean, Executable, Opener}, #{port := Port, child_id := ChildId} = State
+    {confirm_spawn, Clean, Executable, {Pid, Ref}}, State
 ) ->
-    Answer = beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Clean),
-    case Opener of
-        {Pid, Ref} -> Pid ! {Ref, Answer};
-        none -> ok
-    end,
+    Answer = confirm_spawn(Clean, Executable, State),
+    Pid ! {Ref, Answer},
     case Answer of
+        ok -> {noreply, State};
+        {error, Err} -> {stop, {shutdown, Err}, State}
+    end.
+
+-spec confirm_spawn(map(), term(), map()) -> ok | {error, #beamtalk_error{}}.
+confirm_spawn(Clean, Executable, #{port := Port, child_id := ChildId}) ->
+    case beamtalk_subprocess_port:confirm_spawn('ReactiveSubprocess', Port, ChildId, Clean) of
         ok ->
             ?LOG_INFO("ReactiveSubprocess spawned", #{
                 executable => Executable, child_id => ChildId
             }),
-            {noreply, State};
-        {error, Err} ->
-            {stop, {shutdown, Err}, State}
+            ok;
+        {error, _} = Refused ->
+            Refused
     end.
 
 -doc "Dispatch sync calls.".

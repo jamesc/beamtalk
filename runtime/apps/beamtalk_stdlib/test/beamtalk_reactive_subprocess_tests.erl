@@ -808,13 +808,34 @@ refused_spawn_is_an_error_result() ->
     beamtalk_test_wait:until(fun() -> children() -- Before =:= [] end),
     Collector ! stop.
 
+%% Nobody waits for an answer after a plain start, so the start itself fails.
+refused_spawn_without_an_opener_fails_the_start_test_() ->
+    case os:type() of
+        {unix, _} -> fun refused_spawn_without_an_opener_fails_the_start/0;
+        {win32, _} -> []
+    end.
+
+refused_spawn_without_an_opener_fails_the_start() ->
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    Config = #{executable => Exe, args => Args, clean_env => #{}, notify => Notify},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = runtime_error, class = 'ReactiveSubprocess'}},
+        with_exec_binary(script("exit 3"), fun() -> beamtalk_reactive_subprocess:start(Config) end)
+    ),
+    Collector ! stop.
+
 %% `init/1` hands the wait on in a term that a crash report would print.
 clean_environment_values_are_not_kept_test() ->
     {Notify, Collector} = make_collector(),
     {Exe, Args} = sleep_cmd(),
     Env = #{<<"TOKEN">> => <<"zqxv-planted-value">>},
     {ok, State, Continue} = beamtalk_reactive_subprocess:init(#{
-        executable => Exe, args => Args, clean_env => Env, notify => Notify
+        executable => Exe,
+        args => Args,
+        clean_env => Env,
+        notify => Notify,
+        opener => {self(), make_ref()}
     }),
     try
         {noreply, State} = beamtalk_reactive_subprocess:handle_continue(
