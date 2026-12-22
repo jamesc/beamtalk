@@ -604,7 +604,9 @@ pending_answer_hidden_in_every_status_test_() ->
     Down = {'DOWN', make_ref(), process, self(), noproc},
     [
         {lists:flatten(io_lib:format("~p", [Secrets])), fun() ->
-            Status = #{state => #{count => 1}, message => Answer, log => [{in, Answer}, {in, Down}]},
+            Status = #{
+                state => #{count => 1}, message => Answer, log => [{in, Answer}, {in, Down}]
+            },
             with_secrets_override(Secrets, fun() ->
                 ?assertMatch(
                     #{

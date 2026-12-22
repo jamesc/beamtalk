@@ -70,7 +70,8 @@ pending_call_test_() ->
     Simple = [
         {"cancel_before_the_answer", fun cancel_before_the_answer/0},
         {"cancel_with_the_answer_in_the_mailbox", fun cancel_with_the_answer_in_the_mailbox/0},
-        {"cancel_with_the_answer_and_the_death_in_the_mailbox", fun cancel_with_the_answer_and_the_death_in_the_mailbox/0},
+        {"cancel_with_the_answer_and_the_death_in_the_mailbox",
+            fun cancel_with_the_answer_and_the_death_in_the_mailbox/0},
         {"cancel_of_a_call_to_a_dead_receiver", fun cancel_of_a_call_to_a_dead_receiver/0},
         {"cancel_after_the_answer_was_read", fun cancel_after_the_answer_was_read/0},
         {"cancel_races_the_answer", fun cancel_races_the_answer/0},
@@ -152,7 +153,9 @@ other_messages_are_nil() ->
     Other = beamtalk_pending_call:send(value, Actor, [1]),
     settle(Actor),
     [OtherAnswer] = messages(),
-    Messages = [OtherAnswer, tick, {'DOWN', make_ref(), process, self(), x}, {[alias | make_ref()], 1}],
+    Messages = [
+        OtherAnswer, tick, {'DOWN', make_ref(), process, self(), x}, {[alias | make_ref()], 1}
+    ],
     ?assertEqual([nil, nil, nil, nil], [beamtalk_pending_call:'answerIn'(Call, M) || M <- Messages]),
     ?assertMatch(#{'okValue' := 1}, answer(Other)),
     ?assert(beamtalk_pending_call:cancel(Call)),
@@ -169,7 +172,9 @@ reply_shapes() ->
             ?assertMatch(#{'okValue' := 7}, reply(7))
         end},
         {"a `^` of a block", fun() ->
-            ?assertEqual(invalid_pending_call, kind(reply({error, {'$bt_nlr', make_ref(), 1, #{}}})))
+            ?assertEqual(
+                invalid_pending_call, kind(reply({error, {'$bt_nlr', make_ref(), 1, #{}}}))
+            )
         end}
     ].
 
