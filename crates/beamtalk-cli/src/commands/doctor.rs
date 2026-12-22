@@ -4,7 +4,9 @@
 //! `beamtalk doctor` — verify environment setup and report actionable diagnostics.
 //!
 //! Checks all prerequisites for running Beamtalk: Erlang/OTP version, `erlc`,
-//! sysroot validity, stdlib module count, and runtime apps.
+//! sysroot validity, stdlib module count, and runtime apps. Inside a project,
+//! also checks that this Beamtalk is new enough for the project and its
+//! dependencies (`min-beamtalk`, BT-6837).
 //!
 //! With `--dev`, additionally checks developer toolchain: `rebar3`, `just`, `rustc`.
 
@@ -15,6 +17,7 @@ use std::time::Duration;
 
 use miette::Result;
 
+use crate::commands::deps::toolchain::{is_allowed, on_disk_message};
 use beamtalk_cli::repl_startup::{self, RuntimeLayout, beam_paths_for_layout, has_beam_files};
 
 /// Run all doctor checks and print results.
@@ -60,11 +63,27 @@ pub fn run(env: &Env, dev: bool) -> Result<()> {
         }
     }
 
+    // Not an environment problem: the install instructions below don't fix it.
+    let too_old = match check_min_beamtalk(env) {
+        Some(message) if is_allowed(env) => {
+            println!("\u{26a0}\u{fe0f}  {message}");
+            has_warning = true;
+            false
+        }
+        Some(message) => {
+            println!("\u{274c} {message}");
+            true
+        }
+        None => false,
+    };
+
     // --- Summary ---
     println!();
-    if has_failure {
+    if has_failure || too_old {
         println!("Some checks failed. See above for details.");
-        print_install_instructions();
+        if has_failure {
+            print_install_instructions();
+        }
         miette::bail!("doctor found problems that must be fixed");
     } else if has_warning {
         println!("All required checks passed (with warnings).");
@@ -88,6 +107,13 @@ type RuntimeInfo = (PathBuf, RuntimeLayout);
 // ---------------------------------------------------------------------------
 // Individual checks
 // ---------------------------------------------------------------------------
+
+/// The `min-beamtalk` message for the project in the current directory, if this
+/// Beamtalk is too old for it or for a dependency already fetched.
+fn check_min_beamtalk(env: &Env) -> Option<String> {
+    let root = beamtalk_project::package::find_package_root(Path::new("."))?;
+    on_disk_message(env, camino::Utf8Path::from_path(&root)?)
+}
 
 /// Check that `erl` is on PATH and its OTP major is within the declared
 /// support window (`otp-support.toml`, ADR 0125 §3.1): below the window

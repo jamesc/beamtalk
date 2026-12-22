@@ -152,3 +152,45 @@ find_exec_binary_env_var_invalid_path_test() ->
     after
         restore_env("BEAMTALK_EXEC_PORT_BIN", Prev)
     end.
+
+%%% ============================================================================
+%%% read_link/1 (BT-6821)
+%%% ============================================================================
+
+%% The helper runs in a port linked to the caller. One that traps exits (most
+%% supervising actors) must not be left with the port's `'EXIT'`.
+read_link_leaves_no_message_in_a_caller_that_traps_exits_test() ->
+    Missing = filename:join(beamtalk_test_fs:base_dir(), "bt6821_no_such_link"),
+    Old = process_flag(trap_exit, true),
+    try
+        ?assertEqual({error, eio}, beamtalk_exec_port:read_link(list_to_binary(Missing))),
+        assert_no_port_message()
+    after
+        process_flag(trap_exit, Old)
+    end.
+
+%% The stand-in answers nothing and ends when its port closes.
+read_link_gives_up_on_a_helper_that_does_not_answer_test() ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Helper = beamtalk_subprocess_test_helpers:script("exec cat >/dev/null"),
+            Old = process_flag(trap_exit, true),
+            try
+                beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+                    ?assertEqual({error, eio}, beamtalk_exec_port:read_link(<<"link">>, 100))
+                end),
+                assert_no_port_message()
+            after
+                process_flag(trap_exit, Old)
+            end
+    end.
+
+assert_no_port_message() ->
+    %% sleep: asserts absence; the port's exit would follow its exit status.
+    receive
+        {'EXIT', Port, _} = Stray when is_port(Port) -> error({stray_message, Stray});
+        {Port, _} = Stray when is_port(Port) -> error({stray_message, Stray})
+    after 200 -> ok
+    end.

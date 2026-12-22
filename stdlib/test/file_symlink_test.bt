@@ -8,24 +8,52 @@
 TestCase subclass: FileSymlinkTest
 
   setUp =>
-    (File isDirectory: "target/bt-test-tmp/fsl")
-      ifTrue: [(File deleteAll: "target/bt-test-tmp/fsl") unwrap]
+    self removeTree
     (File mkdirAll: "target/bt-test-tmp/fsl/dir") unwrap
     (File writeAll: "target/bt-test-tmp/fsl/file.txt" contents: "data") unwrap
     self
 
-  tearDown =>
+  tearDown => self removeTree
+
+  // Links to a directory go first: on Windows `File deleteAll:` fails on a
+  // directory that contains one (OTP's `del_dir_r` cannot remove it).
+  internal removeTree -> Nil =>
+    #("to_dir", "del_dir", "del_empty") do: [:name |
+      path := "target/bt-test-tmp/fsl/" ++ name
+      (File isSymlink: path) ifTrue: [(File delete: path) unwrap]
+    ]
     (File isDirectory: "target/bt-test-tmp/fsl")
       ifTrue: [(File deleteAll: "target/bt-test-tmp/fsl") unwrap]
+    nil
 
   // Make a link named `name` pointing at `target` (relative to the link's
-  // directory). Windows needs a privilege to create links, so skip there.
+  // directory, or the absolute path of a file). Windows needs a privilege to
+  // create links, so skip there.
+  //
+  // `mklink` on Windows: OTP's `make_symlink` stores a relative target there as
+  // an absolute path from the current directory, so the link points elsewhere.
   internal link: name :: String to: target :: String =>
-    result := Erlang file make_symlink: target with: "target/bt-test-tmp/fsl/" ++ name
-    result isOk ifFalse: [
-      System osFamily =:= "win32" ifTrue: [self skip: "cannot create symlinks here"]
-      self fail: "could not create a symlink"
-    ]
+    path := "target/bt-test-tmp/fsl/" ++ name
+    System osFamily =:= "win32"
+      ifTrue: [
+        kind := (File isDirectory: "target/bt-test-tmp/fsl/" ++ target)
+          ifTrue: ["/D "]
+          ifFalse: [""]
+        names := """{path}"" ""{target}""" replaceAll: "/" with: "\\"
+        // `os:cmd`, not `OS run:`, which escapes the quotes on Windows. The
+        // success message has the names in the console's code page: drop it.
+        out := (Erlang os cmd: "mklink {kind}{names} >nul") asString
+        (File isSymlink: path) ifFalse: [
+          // The message is in the system's language, so ask OTP for a link too.
+          (Erlang file make_symlink: target with: path) isOk
+            ifFalse: [self skip: "cannot create symlinks here"]
+          self fail: "mklink failed: {out}"
+        ]
+      ]
+      ifFalse: [
+        result := Erlang file make_symlink: target with: path
+        result isOk ifFalse: [self fail: "could not create a symlink"]
+      ]
 
   testLinkToFile =>
     self link: "to_file" to: "file.txt"
@@ -51,6 +79,26 @@ TestCase subclass: FileSymlinkTest
     self assert: (File entryType: path) unwrap equals: #symlink
     self assert: (File readLink: path) unwrap equals: "no_such_target"
     self deny: (File exists: path)
+
+  // The stored text, not the path it resolves to.
+  testReadLinkDoesNotResolveTheTarget =>
+    self link: "to_up" to: "../fsl/file.txt"
+    path := "target/bt-test-tmp/fsl/to_up"
+    self assert: (File readLink: path) unwrap equals: "../fsl/file.txt"
+    self assert: (File readAll: path) unwrap equals: "data"
+
+  testReadLinkAnswersAnAbsoluteTargetAsGiven =>
+    target := (File absolutePath: "target/bt-test-tmp/fsl/file.txt") unwrap
+    self link: "to_absolute" to: target
+    path := "target/bt-test-tmp/fsl/to_absolute"
+    self assert: (File readLink: path) unwrap equals: target
+    self assert: (File readAll: path) unwrap equals: "data"
+
+  testLinkWithSpacesAndNonAsciiCharacters =>
+    self link: "a café link 日本" to: "no such/dir é 日本.txt"
+    path := "target/bt-test-tmp/fsl/a café link 日本"
+    self assert: (File isSymlink: path)
+    self assert: (File readLink: path) unwrap equals: "no such/dir é 日本.txt"
 
   testInfoOfFile =>
     info := (File info: "target/bt-test-tmp/fsl/file.txt") unwrap
@@ -131,6 +179,8 @@ TestCase subclass: FileSymlinkTest
     self assert: result error reason equals: #einval
 
   testReadLinkTargetNotUtf8 =>
+    // Windows names are UTF-16: OTP stores these bytes as the text "badÿ".
+    System osFamily =:= "win32" ifTrue: [self skip: "a Windows name cannot hold these bytes"]
     target := Binary fromBytes: #(98, 97, 100, 255)
     made := Erlang file make_symlink: target with: "target/bt-test-tmp/fsl/bad_target"
     made isOk ifFalse: [self skip: "file system refuses this link target"]
@@ -139,6 +189,8 @@ TestCase subclass: FileSymlinkTest
     self assert: (result error details at: #target) equals: target
 
   testListDirectoryReportsNamesThatAreNotUtf8 =>
+    // Windows names are UTF-16: OTP stores these bytes as the text "badÿ".
+    System osFamily =:= "win32" ifTrue: [self skip: "a Windows name cannot hold these bytes"]
     name := Binary fromBytes: #(98, 97, 100, 255)
     path := Binary withAll: #("target/bt-test-tmp/fsl/dir/", name)
     made := Erlang file write_file: path with: "x"

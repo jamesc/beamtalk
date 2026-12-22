@@ -23,7 +23,7 @@
 //! version = "0.2.1"
 //! git = "https://github.com/jamesc/beamtalk-yaml"
 //! tag = "v0.2.1"   # optional — defaults to "v{version}"
-//! min-beamtalk = "0.7.0"   # optional — minimum toolchain (not enforced)
+//! min-beamtalk = "0.7.0"   # optional — minimum toolchain
 //! ```
 //!
 //! ## Index location
@@ -121,8 +121,10 @@ pub struct RegistryRelease {
     /// The git tag for this release (defaults to `v{version}` in the index).
     pub tag: String,
     /// Minimum `beamtalk` toolchain this release declares (`min-beamtalk`,
-    /// ADR 0154 § 10), if any. Informational: the resolver does not enforce
-    /// it yet; the J9 canaries read it to skip a tag newer than the candidate.
+    /// ADR 0154 § 10), if any. The resolver enforces the value in the
+    /// package's own manifest and reads this one to suggest a version the
+    /// toolchain supports ([`super::toolchain`]); the J9 canaries read it to
+    /// skip a tag newer than the candidate.
     pub min_beamtalk: Option<String>,
 }
 
@@ -875,6 +877,22 @@ pub(crate) fn read_entry_checked(
         .wrap_err_with(|| format!("Failed to parse registry index entry '{entry_path}'"))
         .map(Some)
         .map_err(IndexReadError::Corrupt)
+}
+
+/// `name`'s entry in the registry index already on this machine, if both
+/// exist and can be read. Never clones or refreshes the index, and takes no
+/// lock: for an optional hint in a message, which a miss leaves out.
+pub(crate) fn read_cached_entry(
+    env: &Env,
+    location: &RegistryLocation,
+    project_root: &Utf8Path,
+    name: &str,
+) -> Option<RegistryEntry> {
+    let index_root = match location {
+        RegistryLocation::LocalDir(dir) => dir.clone(),
+        RegistryLocation::Git(url) => registry_cache_root(env, url, project_root).join("index"),
+    };
+    read_entry_checked(&index_root, name).ok().flatten()
 }
 
 /// Where `name`'s entry lives in the index at `index_root`.
