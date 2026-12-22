@@ -30,6 +30,7 @@ See also: beamtalk_tagged_map
     clear_field/2,
     inspect_string/1,
     source_file_from_module/1,
+    source_file_bytes_from_module/1,
     embedded_source_from_module/1,
     path_to_utf8/1,
     is_predefined_function/1
@@ -196,13 +197,30 @@ the path exactly as embedded, for display.
 """.
 -spec source_file_from_module(atom()) -> binary() | 'nil'.
 source_file_from_module(ModuleName) ->
+    case source_file_bytes_from_module(ModuleName) of
+        nil ->
+            nil;
+        Bytes ->
+            case beamtalk_primitive:is_utf8(Bytes) of
+                true -> Bytes;
+                false -> nil
+            end
+    end.
+
+-doc """
+`source_file_from_module/1` as the bytes on disk, which need not be UTF-8 (a
+project under a Latin-1 directory). For a caller that opens the file and does
+not make a String of the path.
+""".
+-spec source_file_bytes_from_module(atom()) -> binary() | 'nil'.
+source_file_bytes_from_module(ModuleName) ->
     try erlang:get_module_info(ModuleName, attributes) of
         Attrs ->
             case lists:keyfind(beamtalk_source, 1, Attrs) of
                 %% Binary and list attributes take the same conversion, so a
                 %% binary that is not valid UTF-8 is `nil` here too (BT-4370).
                 {beamtalk_source, [Path]} when is_binary(Path); is_list(Path) ->
-                    absolute_utf8(ModuleName, Path);
+                    absolute_bytes(ModuleName, Path);
                 _ ->
                     nil
             end
@@ -228,8 +246,8 @@ embedded_source_from_module(ModuleName) ->
         error:badarg -> nil
     end.
 
--spec absolute_utf8(atom(), binary() | string()) -> binary() | 'nil'.
-absolute_utf8(ModuleName, Path) ->
+-spec absolute_bytes(atom(), binary() | string()) -> binary() | 'nil'.
+absolute_bytes(ModuleName, Path) ->
     case path_to_utf8(Path) of
         nil ->
             nil;
@@ -237,16 +255,8 @@ absolute_utf8(ModuleName, Path) ->
             case beamtalk_source_path:resolve_strict(ModuleName, Utf8) of
                 %% Unreadable root (BT-4957): no usable file, never a relative
                 %% path a caller could open by accident.
-                unresolvable ->
-                    nil;
-                {ok, Resolved} ->
-                    Bin = beamtalk_native_text:from_native(Resolved),
-                    case beamtalk_primitive:is_utf8(Bin) of
-                        true -> Bin;
-                        %% Not the relative `Utf8`: a caller could open it
-                        %% against the cwd (BT-4966).
-                        false -> nil
-                    end
+                unresolvable -> nil;
+                {ok, Resolved} -> beamtalk_native_text:from_native(Resolved)
             end
     end.
 

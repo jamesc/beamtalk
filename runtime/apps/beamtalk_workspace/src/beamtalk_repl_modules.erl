@@ -59,7 +59,7 @@ resolve_source_path(ModName) ->
         case proplists:get_value(beamtalk_source, Attrs) of
             [Path] when is_list(Path), Path =/= "" ->
                 %% The attribute holds UTF-8 bytes, not a native string.
-                case beamtalk_reflection:source_file_from_module(ModName) of
+                case beamtalk_reflection:source_file_bytes_from_module(ModName) of
                     nil -> "unknown";
                     Resolved -> beamtalk_native_text:to_native(Resolved)
                 end;

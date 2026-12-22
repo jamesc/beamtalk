@@ -397,6 +397,9 @@ sealed typed Object subclass: File native: beamtalk_file
 
   /// Return the OS temporary directory path (class method).
   ///
+  /// Raises `parse_error` when the path (from `TMPDIR`, `TMP` or `TEMP`) is not
+  /// valid UTF-8.
+  ///
   /// ## Examples
   /// ```beamtalk
   /// File tempDirectory

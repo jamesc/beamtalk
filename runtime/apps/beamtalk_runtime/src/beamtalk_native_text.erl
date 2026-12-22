@@ -58,7 +58,7 @@ from_native(Name, latin1) ->
     try
         list_to_binary(Name)
     catch
-        error:badarg -> unicode:characters_to_binary(Name)
+        error:badarg -> from_native(Name, utf8)
     end;
 from_native(Name, utf8) ->
     case unicode:characters_to_binary(Name) of

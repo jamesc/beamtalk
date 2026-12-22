@@ -4032,7 +4032,7 @@
       {
         "selector": "tempDirectory",
         "signature": "tempDirectory",
-        "doc": "Return the OS temporary directory path (class method).\n\n## Examples\n```beamtalk\nFile tempDirectory\n```",
+        "doc": "Return the OS temporary directory path (class method).\n\nRaises `parse_error` when the path (from `TMPDIR`, `TMP` or `TEMP`) is not\nvalid UTF-8.\n\n## Examples\n```beamtalk\nFile tempDirectory\n```",
         "class_side": true
       },
       {

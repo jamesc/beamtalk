@@ -421,7 +421,7 @@ extract_source_path(ModuleName) ->
         case proplists:get_value(beamtalk_source, Attrs) of
             [Path] when is_list(Path) ->
                 %% The attribute holds UTF-8 bytes, not a native string.
-                case beamtalk_reflection:source_file_from_module(ModuleName) of
+                case beamtalk_reflection:source_file_bytes_from_module(ModuleName) of
                     %% BT-4957: unreadable source root, never a relative path.
                     nil -> undefined;
                     Resolved -> beamtalk_native_text:to_native(Resolved)
