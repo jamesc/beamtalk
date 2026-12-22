@@ -19,6 +19,8 @@ the `initialize` step passes its result through
   `initialize`).
 - `slow_initialize` — `initialize` itself sleeps `delay` ms.
 - `crash` — `initialize` fails (`{stop, {error, function_clause}, _}`).
+- `{raise, Class, Error}` (BT-6835) — `initialize` raises: it fails with the stop
+  reason of a generated actor, `{Class, Error, Stacktrace}`.
 - `stop_continue` — `initialize` succeeds and requests a `{continue, die}`
   step that stops the actor at once with reason `bad_config` (a
   `self stopWith:` in a continuation).
@@ -57,6 +59,9 @@ handle_continue(initialize = Continue, #{mode := fail_after_first, starts := Sta
     end;
 handle_continue(initialize = Continue, #{mode := crash} = State) ->
     beamtalk_actor:ack_initialized(Continue, {stop, {error, function_clause}, State});
+handle_continue(initialize = Continue, #{mode := {raise, Class, Error}} = State) ->
+    Stack = [{?MODULE, initialize, 2, [{file, "test_init_ack_actor.erl"}, {line, 1}]}],
+    beamtalk_actor:ack_initialized(Continue, {stop, {Class, Error, Stack}, State});
 handle_continue(slow = Continue, #{delay := Delay} = State) ->
     %% sleep: simulates slow continue (class 2)
     timer:sleep(Delay),

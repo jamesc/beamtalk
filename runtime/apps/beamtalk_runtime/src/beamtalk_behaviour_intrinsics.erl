@@ -1060,7 +1060,7 @@ takes no `receiver_class_side/1` hop, and the liveness checks are inline.
 -spec isKindOfNamed(term(), atom(), pid() | undefined) -> boolean() | undecided.
 isKindOfNamed({beamtalk_future, _}, _Name, _NamePid) ->
     %% An FFI-only future handle (BT-5909) is `undecided` here, so `isKindOf:`
-    %% falls back to a real send, which sees a plain 2-tuple. A match arm
+    %% falls back to a real send, which sees a `Future` (BT-6887). A match arm
     %% (`valueIsKindOfClass/2`) answers `false` for it. The two paths differ
     %% only for this FFI-only value.
     undecided;
@@ -1629,8 +1629,9 @@ remove_class_process(ClassName, Module, down) ->
         {alive, _} = Revived ->
             Revived;
         {error, Reason} ->
-            %% The class is still there: nothing is unloaded or announced, and the user can
-            %% remove it again.
+            %% Nothing is unloaded or announced, and the user can remove the class again. (A
+            %% registrar killed right after it dropped the row leaves only the module: then
+            %% the class is not found any more.)
             beamtalk_error:raise(beamtalk_class_registrar:request_error(ClassName, Reason));
         Dropped ->
             ok = beamtalk_class_removal:row_dropped(ClassName),

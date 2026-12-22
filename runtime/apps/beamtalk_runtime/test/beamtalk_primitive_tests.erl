@@ -2107,3 +2107,10 @@ print_string_symbol_matches_shared_fixture_test() ->
         end,
         Cases
     ).
+
+%% BT-6887: a future handle's display text is its `printString`, not a tuple's.
+display_string_future_test() ->
+    Future = beamtalk_future:new(),
+    ?assertEqual(
+        beamtalk_primitive:print_string(Future), beamtalk_primitive:display_string(Future)
+    ).

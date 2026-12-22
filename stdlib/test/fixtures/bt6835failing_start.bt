@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Fixture for spawn_failure_reason_test.bt (BT-6835): the parent of the actors whose
+// `initialize` raises, with every spawn in a class method.
+
+abstract Actor subclass: Bt6835FailingStart
+  state: port = 0
+
+  class spawnMe => self spawn
+
+  class spawnMeWith: args => self spawnWith: args
+
+  class spawnMeAs: name :: Symbol => self spawnAs: name
+
+  class spawnMeWith: args as: name :: Symbol => self spawnWith: args as: name
+
+  class spawnMeMonitored => self spawnMonitored
