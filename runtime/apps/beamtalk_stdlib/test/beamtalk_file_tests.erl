@@ -3019,10 +3019,9 @@ ok_or_kind_and_hint_text(Result) ->
         {Kind, Hint} -> [atom_to_binary(Kind), $\n, Hint]
     end.
 
+%% Answers stdout only, so that a warning on stderr is not parsed as output.
 run_program(Program, Args) ->
-    Port = open_port({spawn_executable, Program}, [
-        {args, Args}, binary, exit_status, stderr_to_stdout
-    ]),
+    Port = open_port({spawn_executable, Program}, [{args, Args}, binary, exit_status]),
     collect_program(Port, <<>>).
 
 collect_program(Port, Acc) ->
