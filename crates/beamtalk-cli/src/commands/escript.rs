@@ -14,8 +14,8 @@
 //!
 //! The application list is the one a release stages
 //! ([`compute_app_closure`]), plus the locked native packages `beamtalk run`
-//! starts. What an archive cannot hold (a `priv/` directory: NIFs, port
-//! programs, data files) fails the build and names the package.
+//! starts. A native library in a package's `priv/` fails the build, and any
+//! other file there is a warning: neither can be used from inside an archive.
 //!
 //! The bootstrap reuses ADR 0061's run-mode lifecycle: it starts the workspace
 //! (`mode => run`, `node_owning => true` — a capability, BT-3634), registers the
@@ -95,7 +95,7 @@ pub fn build_escript(
     let project_ebin = build_layout.ebin_dir();
     let otp_apps = BeamEnvironment::from_layout(&build_layout, project_root)?.otp_apps;
     let closure = escript_closure(&build_layout, &parsed, &otp_apps)?;
-    reject_priv_dirs(&closure.staged_apps)?;
+    check_priv_dirs(&closure.staged_apps, options)?;
 
     let entries = archive_entries(&closure.staged_apps)?;
     let bootstrap = Bootstrap {
@@ -242,42 +242,75 @@ fn escript_closure(
     Ok(closure)
 }
 
-/// Fail if an application has a `priv/` directory with files in it.
+/// Report the files in the applications' `priv/` directories, none of which
+/// can be used from inside the archive.
 ///
-/// The operating system cannot load a NIF or start a program from inside the
-/// archive, and `file:read_file/1` cannot read one either, so the program
-/// would only fail once it needs the file.
-///
-/// The error lists the files, so the author can judge which matter.
-fn reject_priv_dirs(apps: &[StagedApp]) -> Result<()> {
-    const LISTED: usize = 10;
-    let mut found = String::new();
+/// A native library is an error: loading one from an archive always fails. Any
+/// other file is a warning, because only the author knows whether the program
+/// opens it (`certifi`, for one, compiles its `priv/cacerts.pem` into a
+/// module). The files are listed, so the author can judge.
+fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions) -> Result<()> {
+    let mut libraries = String::new();
+    let mut others = String::new();
     for app in apps {
         let mut files = Vec::new();
         for (dir, _) in priv_dirs(app) {
             collect_files(&dir, &mut files)?;
         }
-        if files.is_empty() {
-            continue;
-        }
         files.sort();
-        let _ = writeln!(found, "  {}:", app.name);
-        for file in files.iter().take(LISTED) {
-            let _ = writeln!(found, "    {file}");
-        }
-        if files.len() > LISTED {
-            let _ = writeln!(found, "    … and {} more", files.len() - LISTED);
-        }
+        let (native, rest): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|f| is_native_library(f));
+        list_files(&mut libraries, &app.name, &native);
+        list_files(&mut others, &app.name, &rest);
     }
-    if found.is_empty() {
+    if !libraries.is_empty() {
+        miette::bail!(
+            "An escript cannot hold a native library, because Erlang cannot load one from inside \
+             the archive. These packages have one in priv/:\n\
+             {libraries}\n\
+             Build a release instead (`beamtalk release`), or leave the package out."
+        );
+    }
+    if others.is_empty() {
         return Ok(());
     }
-    miette::bail!(
-        "An escript cannot hold a package's priv/ directory (NIFs, port programs, data files), \
-         because nothing can be loaded from inside the archive. These packages have one:\n\
-         {found}\n\
-         Build a release instead (`beamtalk release`), or leave the package out."
-    )
+    let message = format!(
+        "these packages have files in priv/, which are not in the escript. The program cannot \
+         read or run them: `code:priv_dir/1` answers a path inside the archive.\n{others}"
+    );
+    if options.warnings_as_errors {
+        miette::bail!("{message}\nThe build treats warnings as errors.");
+    }
+    if !options.suppress_warnings {
+        eprint!("warning: {message}");
+    }
+    Ok(())
+}
+
+/// Whether `file` is a shared library by its name (`x.so`, `x.so.1`, `x.dll`,
+/// `x.dylib`).
+fn is_native_library(file: &Utf8Path) -> bool {
+    let name = file.file_name().unwrap_or_default().to_ascii_lowercase();
+    name.contains(".so.")
+        || matches!(
+            Utf8Path::new(&name).extension(),
+            Some("so" | "dll" | "dylib")
+        )
+}
+
+/// Append `app` and the first of its `files` to `out` (nothing if none).
+fn list_files(out: &mut String, app: &str, files: &[Utf8PathBuf]) {
+    const LISTED: usize = 10;
+    if files.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "  {app}:");
+    for file in files.iter().take(LISTED) {
+        let _ = writeln!(out, "    {file}");
+    }
+    if files.len() > LISTED {
+        let _ = writeln!(out, "    … and {} more", files.len() - LISTED);
+    }
 }
 
 /// Add every file under `dir` to `files`.
@@ -817,36 +850,53 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_reject_priv_dirs_names_every_package_with_files() {
+    /// Check the `priv/` of one app holding `files`: the error, if any.
+    fn priv_error(files: &[&str], options: &beamtalk_core::CompilerOptions) -> Option<String> {
         let dir = ScratchDir::new("priv");
-        let apps = ["clean", "empty", "nif", "data"].map(|name| app_with(&dir.path, name, &[]));
-        for sub in ["empty/priv", "nif/priv", "data/priv/certs"] {
-            std::fs::create_dir_all(dir.path.join(sub)).expect("mkdir priv");
+        let app = app_with(&dir.path, "pkg", &[]);
+        std::fs::create_dir_all(dir.path.join("pkg/priv/sub")).expect("mkdir priv");
+        for file in files {
+            std::fs::write(dir.path.join("pkg/priv").join(file), b"").expect("write priv file");
         }
-        for file in ["nif/priv/a.so", "nif/priv/b.so"] {
-            std::fs::write(dir.path.join(file), b"").expect("write priv file");
-        }
-        for n in 0..12 {
-            let file = dir.path.join(format!("data/priv/certs/{n:02}.pem"));
-            std::fs::write(file, b"").expect("write priv file");
-        }
+        check_priv_dirs(&[app], options)
+            .err()
+            .map(|e| e.to_string())
+    }
 
-        reject_priv_dirs(&apps[..2]).expect("an empty priv/ is no obstacle");
-        let err = reject_priv_dirs(&apps).unwrap_err().to_string();
-        for wanted in [
-            "  nif:\n",
-            "a.so",
-            "b.so",
-            "  data:\n",
-            "09.pem",
-            "… and 2 more",
-        ] {
-            assert!(err.contains(wanted), "no {wanted:?} in: {err}");
+    #[test]
+    fn test_priv_native_library_is_an_error_naming_package_and_files() {
+        let options = beamtalk_core::CompilerOptions::default();
+        for library in ["nif.so", "sub/libz.so.1", "nif.dll", "nif.dylib"] {
+            let err = priv_error(&["data.txt", library], &options).expect("an error");
+            assert!(err.contains("  pkg:\n"), "got: {err}");
+            assert!(err.contains(library), "got: {err}");
+            assert!(!err.contains("data.txt"), "got: {err}");
         }
-        for unwanted in ["  empty:", "10.pem"] {
-            assert!(!err.contains(unwanted), "{unwanted:?} in: {err}");
+    }
+
+    #[test]
+    fn test_priv_other_files_fail_only_with_warnings_as_errors() {
+        let options = beamtalk_core::CompilerOptions::default();
+        let strict = beamtalk_core::CompilerOptions {
+            warnings_as_errors: true,
+            ..options.clone()
+        };
+        let files = ["cacerts.pem", "sub/nif.c"];
+        assert_eq!(priv_error(&files, &options), None);
+        let err = priv_error(&files, &strict).expect("an error");
+        for file in files {
+            assert!(err.contains(file), "got: {err}");
         }
+        assert_eq!(priv_error(&[], &strict), None, "an empty priv/");
+    }
+
+    #[test]
+    fn test_list_files_stops_after_ten() {
+        let files: Vec<Utf8PathBuf> = (0..12).map(|n| format!("{n:02}.pem").into()).collect();
+        let mut out = String::new();
+        list_files(&mut out, "pkg", &files);
+        assert!(out.contains("09.pem\n    … and 2 more\n"), "{out}");
+        assert!(!out.contains("10.pem"), "{out}");
     }
 
     // -- set_executable ------------------------------------------------------

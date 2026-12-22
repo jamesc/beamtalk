@@ -364,14 +364,17 @@ Hello, Alice!
   `beamtalk.lock`, which `beamtalk run` starts. The bootstrap starts those
   native applications, loads the dependencies' `.app` files and registers their
   classes with the project's, in one superclass order.
-- **What cannot be bundled fails the build.** Nothing can be loaded from inside
-  the archive that Erlang's code loader does not read itself, so a package with
-  files in `priv/` (a NIF, a port program, data files) is an error that names
-  the package and the files. So is an application that a bundled one needs and
-  that is neither built nor part of the building machine's Erlang/OTP. Unpacking
-  `priv/` when the program starts was rejected: it needs a writable directory
-  that outlives the run, or a clean-up after every exit. Use `beamtalk release`
-  for such a program.
+- **What cannot be bundled is reported.** Only Erlang's code loader reads from
+  inside the archive. A native library in a package's `priv/` (`.so`, `.dll`,
+  `.dylib`) is therefore a build error that names the package and the files.
+  Any other file in `priv/` is a warning that names them (an error with
+  `--warnings-as-errors`): the program cannot read or run it, but many packages
+  never do at run time. The same goes for the project's own `priv/`. An
+  application that a bundled one needs and that is neither built nor part of
+  the building machine's Erlang/OTP is an error. Unpacking `priv/` when the
+  program starts was rejected: it needs a writable directory that outlives the
+  run, or a clean-up after every exit. Use `beamtalk release` for a program
+  that needs those files.
 - **Entry resolution.** Escript requires a `main/1`. We generate a tiny wrapper
   whose `main(Args)`:
   1. starts `beamtalk_runtime` (with `node_owning => true`),

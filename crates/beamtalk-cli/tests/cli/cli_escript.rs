@@ -272,7 +272,7 @@ fn escript_bundles_registry_git_and_native_dependencies_bt_6911() {
 /// A NIF cannot be loaded from inside the archive: the build fails and names
 /// the package, and leaves no escript behind.
 #[test]
-fn escript_build_fails_for_a_dependency_with_priv_files_bt_6911() {
+fn escript_build_fails_for_a_dependency_with_a_nif_bt_6911() {
     let root = tempfile::tempdir().expect("tempdir");
     write_files(
         root.path(),
@@ -349,15 +349,119 @@ fn escript_build_fails_for_an_application_that_is_not_there_bt_6911() {
     assert!(!app.join("out").exists(), "no escript is written");
 }
 
-/// The real `http` package from the public registry, against a local server.
-/// In the slow tier (`slow_cli_test_names` in the Justfile), because it is the
-/// one test here that needs the network to build.
+/// Data files in `priv/`, a dependency's and the project's own: a warning that
+/// names both, and an escript that runs; an error with `--warnings-as-errors`.
 #[test]
-fn escript_http_client_request_bt_6911() {
+fn escript_build_warns_about_priv_data_files_bt_6911() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_files(
+        root.path(),
+        &[
+            ("lib/beamtalk.toml", &manifest("certs", "")),
+            (
+                "lib/src/Certs.bt",
+                "Object subclass: Certs\n\n  class count -> Integer => 3\n",
+            ),
+            ("lib/priv/cacerts.pem", "certificates"),
+            (
+                "app/beamtalk.toml",
+                &manifest("app", "[dependencies]\ncerts = { path = \"../lib\" }\n"),
+            ),
+            ("app/priv/own.txt", "data"),
+            (
+                "app/src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: Certs count printString\n",
+            ),
+        ],
+    );
+    let app = root.path().join("app");
+
+    build_command(&app)
+        .arg("--warnings-as-errors")
+        .assert()
+        .failure()
+        .stderr(contains("cacerts.pem"));
+    assert!(!app.join("out").exists(), "no escript is written");
+
+    build_command(&app)
+        .assert()
+        .success()
+        .stderr(contains("warning: these packages have files in priv/"))
+        .stderr(contains("  certs:\n"))
+        .stderr(contains("cacerts.pem"))
+        .stderr(contains("  app:\n"))
+        .stderr(contains("own.txt"));
+    assert_prints(&run_escript(&app, &[]), "3\n");
+}
+
+/// Accept one HTTP request on a free loopback port and answer it with `body`.
+/// Returns the port.
+fn serve_once(body: &'static str) -> u16 {
     use std::io::{BufRead, BufReader, Write};
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        while reader.read_line(&mut line).expect("read") > 2 {
+            line.clear();
+        }
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .expect("write");
+    });
+    port
+}
+
+/// The real `hackney` from hex.pm, against a local server. It needs `certifi`,
+/// which ships a `priv/cacerts.pem` it does not read at run time. In the slow
+/// tier, like `escript_http_client_request_bt_6911`.
+#[test]
+fn escript_hackney_request_bt_6911() {
+    let project = tempfile::tempdir().expect("tempdir");
+    write_files(
+        project.path(),
+        &[
+            (
+                "beamtalk.toml",
+                &manifest("fetch", "[native.dependencies]\nhackney = \"~> 1.20\"\n"),
+            ),
+            (
+                "native/fetch_native.erl",
+                "-module(fetch_native).\n-export([body/1]).\n\
+                 body(Url) ->\n    \
+                 true = length(certifi:cacerts()) > 0,\n    \
+                 {ok, 200, _, Ref} = hackney:request(get, Url),\n    \
+                 {ok, Body} = hackney:body(Ref),\n    Body.\n",
+            ),
+            (
+                "src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: args :: List(String) -> Nil =>\n    \
+                 Console printLine: ((Erlang fetch_native) body: args first)\n",
+            ),
+        ],
+    );
+    build_command(project.path())
+        .assert()
+        .success()
+        .stderr(contains("  certifi:\n"));
+
+    let port = serve_once("from a local");
+    let output = run_escript(project.path(), &[&format!("http://127.0.0.1:{port}/")]);
+    assert_prints(&output, "from a local\n");
+}
+
+/// The real `http` package from the public registry, against a local server.
+/// In the slow tier (`slow_cli_test_names` in the Justfile), because it needs
+/// the network to build.
+#[test]
+fn escript_http_client_request_bt_6911() {
     let project = tempfile::tempdir().expect("tempdir");
     write_files(
         project.path(),
@@ -375,22 +479,9 @@ fn escript_http_client_request_bt_6911() {
     );
     build_command(project.path()).assert().success();
 
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept");
-        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-        let mut line = String::new();
-        while reader.read_line(&mut line).expect("read") > 2 {
-            line.clear();
-        }
-        stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfrom a local",
-            )
-            .expect("write");
-    });
+    let port = serve_once("from a local");
     let output = run_escript(project.path(), &[&format!("http://127.0.0.1:{port}/")]);
     assert_prints(&output, "from a local\n");
-    server.join().expect("server");
 }
 
 #[test]
