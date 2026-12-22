@@ -174,7 +174,8 @@ register_under(BuilderState, SuperclassRef, StartedAt) ->
 
 %% Runs with the registration, under its lock, so that a reload which seals a method
 %% runs before the check or after the class is in place, where the reload warns about
-%% it. A compiled class (`moduleName`) is not checked: the compiler did (BT-6769, see
+%% it (with no workspace running there is no queue, see `register_locked/5`). A
+%% compiled class (`moduleName`) is not checked: the compiler did (BT-6769, see
 %% `beamtalk_sealed_methods`).
 -spec check_sealed_methods(map(), map()) -> ok | {error, #beamtalk_error{}}.
 check_sealed_methods(_ClassInfo, #{moduleName := _}) ->

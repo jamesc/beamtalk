@@ -113,6 +113,23 @@ fn a_class_sealed_in_another_file_cannot_be_subclassed() {
 }
 
 #[test]
+fn an_override_of_this_file_s_own_sealed_method_is_reported_once() {
+    // Both checks report it. Only the later one knows the package of `Mid`.
+    let errors = sealed_errors(
+        "Base subclass: Mid\n  sealed foo => 1\n\nMid subclass: Sub\n  foo => 2\n",
+        &["Object subclass: Base\n  bar => 1\n"],
+    );
+    let [(message, hint)] = errors.as_slice() else {
+        panic!("one error expected: {errors:?}");
+    };
+    assert_eq!(
+        message,
+        "Cannot override sealed method `foo` from class `Mid`"
+    );
+    assert!(hint.contains("`Mid` (package `app`)"), "{hint}");
+}
+
+#[test]
 fn an_indirect_value_cannot_override_new() {
     for (selector, source) in [("new", "class new => 2"), ("new:", "class new: _x => 2")] {
         let errors = sealed_errors(

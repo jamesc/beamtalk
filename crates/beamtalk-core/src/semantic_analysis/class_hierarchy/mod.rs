@@ -1056,7 +1056,13 @@ impl ClassHierarchy {
     ) {
         for (class, first) in incomplete {
             if !self.has_shadowed_ancestor(class) {
-                diagnostics.retain(|reported| !first.contains(reported));
+                // By place and message: the hint of `first` may name a package
+                // that was not known when the error was reported.
+                diagnostics.retain(|reported| {
+                    !first
+                        .iter()
+                        .any(|old| old.span == reported.span && old.message == reported.message)
+                });
                 diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
             }
         }
