@@ -1925,22 +1925,55 @@ native_reload_waits_for_a_finishing_process_test() ->
         end
     end).
 
-save_native_source_names_the_ended_process_test() ->
+%% BT-6802: a save loads the module once, so a process that waits in the running
+%% version survives it. The next save needs that version's place: it ends the
+%% process and names it.
+save_native_source_loads_once_test() ->
     Mod = bt_native_waiter_saved_mod,
     with_native_waiter(Mod, fun(_Reload, Pid, _Mon) ->
-        %% One save loads the module twice (see `finish_native_write/6`).
+        {value, First} = save_native(Mod, native_waiter_source(Mod, 2)),
+        ?assertMatch(#{<<"ok">> := true}, First),
+        ?assertNot(is_map_key(<<"warnings">>, First)),
+        ?assertEqual(2, Mod:version()),
+        ?assert(is_process_alive(Pid)),
         {value, #{<<"ok">> := true, <<"warnings">> := [Warning]}} =
-            beamtalk_repl_ops_load:handle_term(
-                <<"save-native-source">>,
-                #{
-                    <<"module">> => atom_to_binary(Mod),
-                    <<"source">> => iolist_to_binary(native_waiter_source(Mod, 2))
-                },
-                undefined,
-                self()
-            ),
-        ?assertNotEqual(nomatch, binary:match(Warning, list_to_binary(pid_to_list(Pid))))
+            save_native(Mod, native_waiter_source(Mod, 3)),
+        ?assertNotEqual(nomatch, binary:match(Warning, list_to_binary(pid_to_list(Pid)))),
+        ?assertNot(is_process_alive(Pid))
     end).
+
+%% BT-6802: a source that compiles but that the load refuses leaves the file and
+%% the running version as they were.
+save_native_source_refused_by_the_load_test() ->
+    Mod = bt_native_save_on_load_mod,
+    Src = <<"-module(bt_native_save_on_load_mod).\n-export([go/0]).\ngo() -> v1.\n">>,
+    {Dir, ErlPath, _} = setup_project_native(Mod, Src),
+    try
+        {value, #{<<"errors">> := [Error]}} = save_native(Mod, [
+            "-module(bt_native_save_on_load_mod).\n-export([go/0]).\n-on_load(refuse/0).\n"
+            "refuse() -> refused.\ngo() -> v2.\n"
+        ]),
+        ?assertMatch(
+            #{
+                <<"kind">> := <<"load_error">>,
+                <<"message">> := <<"Failed to load compiled module: on_load_failure">>
+            },
+            Error
+        ),
+        ?assertEqual(list_to_binary(ErlPath), maps:get(<<"path">>, Error)),
+        ?assertEqual({ok, Src}, file:read_file(ErlPath)),
+        ?assertEqual(v1, bt_native_save_on_load_mod:go())
+    after
+        teardown_project_native(Dir, Mod)
+    end.
+
+save_native(Mod, Source) ->
+    beamtalk_repl_ops_load:handle_term(
+        <<"save-native-source">>,
+        #{<<"module">> => atom_to_binary(Mod), <<"source">> => iolist_to_binary(Source)},
+        undefined,
+        self()
+    ).
 
 %% Run `Fun(Reload, Pid, Monitor)` with a project whose native module `Mod` has a
 %% process waiting in it. `Reload(Version)` rewrites the module and loads the project.
