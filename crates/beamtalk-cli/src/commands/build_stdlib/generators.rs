@@ -448,7 +448,7 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
          \x20           is_native: {is_native},\n\
          \x20           handle_scope: {handle_scope},\n\
          \x20           surface_incomplete: false,\n\
-         \x20           in_caller_new1: {in_caller_new1},\n\
+         \x20           in_caller_constructors: {in_caller_constructors},\n\
          \x20           is_module_less: false,\n",
         func = class_info_fn_name(&meta.class_name),
         name = meta.class_name,
@@ -458,7 +458,16 @@ pub(super) fn generate_class_entry(code: &mut String, meta: &ClassMeta) {
         internal = meta.modifiers.is_internal,
         is_value = meta.superclass_name == "Value",
         is_native = meta.modifiers.is_native,
-        in_caller_new1 = meta.in_caller_new1,
+        in_caller_constructors = if meta.in_caller_constructors.is_empty() {
+            "Vec::new()".to_string()
+        } else {
+            let selectors: Vec<String> = meta
+                .in_caller_constructors
+                .iter()
+                .map(|s| format!("\"{s}\".into()"))
+                .collect();
+            format!("vec![{}]", selectors.join(", "))
+        },
         // ADR 0103: emit the declared handle scope so it survives regeneration.
         handle_scope = meta
             .handle_scope

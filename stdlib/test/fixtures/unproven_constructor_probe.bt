@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: the same constructors through an Erlang function that is not on
+// the compiler's list of resource-free ones. Sent `#()`, each answers the pid it
+// ran in. Fixture for constructor_process_test.bt.
+
+Object subclass: UnprovenConstructorProbe
+
+  class new: args => (Erlang erlang) apply: #erlang function: #self args: args
+
+  class startLink: args =>
+    (Erlang erlang) apply: #erlang function: #self args: args
