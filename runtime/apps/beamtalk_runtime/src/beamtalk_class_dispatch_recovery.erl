@@ -93,8 +93,9 @@ send_to_name_holder(HeldName, Selector, Action) ->
                 %% renamed. A `killed` class keeps its row and is restarted, so
                 %% it is not reported as removed.
                 exit:{Reason, {gen_server, call, [NewPid | _]}} = Exit:Stack ->
-                    case Reason =:= noproc orelse
-                        beamtalk_class_registry:is_deliberate_stop(Reason)
+                    case
+                        Reason =:= noproc orelse
+                            beamtalk_class_registry:is_deliberate_stop(Reason)
                     of
                         true -> raise_removed(ClassName, Selector);
                         false -> erlang:raise(exit, Exit, Stack)
