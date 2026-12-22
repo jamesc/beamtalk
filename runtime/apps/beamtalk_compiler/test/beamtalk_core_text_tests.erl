@@ -51,6 +51,35 @@ heap_test() ->
     ?assertEqual(killed, in_heap(48, fun() -> whole(Text) end)),
     ?assertEqual(done, in_heap(48, fun() -> beamtalk_core_text:parse(Text) end)).
 
+%% `leaf::embedded_text' writes a text as this call and counts on erlc to fold
+%% it: a folded call answers the same literal each time, a call left in the
+%% module builds a new binary.
+embedded_text_is_folded_to_a_literal_test_() ->
+    [
+        {Name, fun() ->
+            Body =
+                <<"~{'doc'=>~{'source'=>call 'erlang':'list_to_binary'(\"", Chars/binary,
+                    "\")}~}~">>,
+            {ok, Core} = beamtalk_core_text:parse(module(Body)),
+            {ok, m, Beam} = compile:forms(Core, [from_core, binary, debug_info]),
+            {module, m} = code:load_binary(m, "m", Beam),
+            try
+                ?assertEqual(#{doc => #{source => Expected}}, m:f()),
+                ?assert(erts_debug:same(m:f(), m:f()))
+            after
+                code:purge(m),
+                code:delete(m),
+                code:purge(m)
+            end
+        end}
+     || {Name, Chars, Expected} <- [
+            {"plain", <<"x => 1">>, <<"x => 1">>},
+            {"empty", <<>>, <<>>},
+            {"escapes and UTF-8", <<"q\\\"\\\\\\n\\303\\251\\0009\\177">>,
+                <<"q\"\\\né"/utf8, 0, "9", 127>>}
+        ]
+    ].
+
 %%% Helpers
 
 module(Body) ->
