@@ -248,7 +248,10 @@ Nested values expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x:
 
 - **depth cap** (default 5) — guards pathological nesting
 - **width cap** (default ~50 elements per collection, matching Elixir's `:limit`)
-- **total-length cap** — guards wide-and-shallow blowups
+- **total-length cap** — guards wide-and-shallow blowups. What is left of it is
+  passed down into collections held in fields, and the values inside them, so
+  nothing past the cap is rendered (BT-6818). A class's own `printString` runs in
+  full and its text is cut
 
 When any bound is hit, the truncated position renders as `...`. Common cases (a
 `Line` of two `Point`s, a small record-of-records) expand fully; only genuinely
