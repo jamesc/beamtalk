@@ -88,17 +88,17 @@ TestCase subclass: BinaryEncodingTest
   testFromBase64TypeErrorOnNonString =>
     // fromBase64: with a non-String argument raises type_error
     @expect type
-    self should: [Binary fromBase64: 42] raise: #type_error  // => nil
+    self should: [Binary fromBase64: 42] raise: #type_error
 
   testFromBase64UrlTypeErrorOnNonString =>
     // fromBase64Url: with a non-String argument raises type_error
     @expect type
-    self should: [Binary fromBase64Url: 42] raise: #type_error  // => nil
+    self should: [Binary fromBase64Url: 42] raise: #type_error
 
   testFromHexTypeErrorOnNonString =>
     // fromHex: with a non-String argument raises type_error
     @expect type
-    self should: [Binary fromHex: 42] raise: #type_error  // => nil
+    self should: [Binary fromHex: 42] raise: #type_error
 
   // ===== asBase64UrlUnpadded (BT-6590) =====
   testAsBase64UrlUnpaddedDropsPadding =>
