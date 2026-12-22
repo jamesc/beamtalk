@@ -386,12 +386,45 @@ text_contents(Selector, Contents) ->
 
 -spec create_new(atom(), binary(), binary()) -> beamtalk_result:t().
 create_new(Selector, Path, Contents) ->
-    case write_exclusive(Path, Contents) of
-        ok ->
-            beamtalk_result:from_tagged_tuple({ok, nil});
-        {error, Reason} ->
-            new_file_error(Selector, Path, Reason)
+    case names_directory(os:type(), Path) of
+        true ->
+            directory_named_error(Selector, Path);
+        false ->
+            case write_exclusive(Path, Contents) of
+                ok ->
+                    beamtalk_result:from_tagged_tuple({ok, nil});
+                {error, Reason} ->
+                    new_file_error(Selector, Path, Reason)
+            end
     end.
+
+-doc """
+Whether `Path` ends in a separator, and so cannot name a file. Checked before
+anything is created: systems disagree on what `open` answers for it (Linux
+`eisdir`, macOS `enoent`).
+""".
+-spec names_directory({atom(), atom()}, binary()) -> boolean().
+names_directory(_Os, <<>>) ->
+    false;
+names_directory({win32, _}, Path) ->
+    Last = binary:last(Path),
+    Last =:= $/ orelse Last =:= $\\;
+names_directory(_Os, Path) ->
+    binary:last(Path) =:= $/.
+
+-doc "The error for creating a file at a path that `names_directory/2`.".
+-spec directory_named_error(atom(), binary()) -> beamtalk_result:t().
+directory_named_error(Selector, Path) ->
+    %% `filename:join/1` drops the trailing separator.
+    Classified =
+        case filelib:is_dir(filename:join([Path])) of
+            true ->
+                {eisdir, already_exists, <<"Something is already at this path">>};
+            false ->
+                {eisdir, io_error,
+                    <<"A path that ends in a slash names a directory, not a file">>}
+        end,
+    file_error_result(Selector, path_detail(Path), eisdir, [Classified], undefined).
 
 -doc """
 Create `Path` in one step and write `Contents`. A file this call created but
@@ -438,11 +471,10 @@ since a write clears the setuid and setgid bits.
 -spec create_with_mode({atom(), atom()}, atom(), binary(), binary(), non_neg_integer()) ->
     beamtalk_result:t().
 create_with_mode(Os, Selector, Path, Contents, Mode) ->
-    NamesDirectory = Path =/= <<>> andalso binary:last(Path) =:= $/,
+    NamesDirectory = names_directory(Os, Path),
     case check_mode(Os, Selector, Path, Mode) of
         ok when NamesDirectory ->
-            %% What `file:open/2` answers for it.
-            new_file_error(Selector, Path, eisdir);
+            directory_named_error(Selector, Path);
         ok ->
             Random = binary:encode_hex(crypto:strong_rand_bytes(16), lowercase),
             Dir = filename:join(filename:dirname(Path), <<".bt-new.", Random/binary>>),
@@ -546,10 +578,19 @@ new_file_error(Selector, Path, Reason) ->
             [
                 {enoent, directory_not_found, <<"Parent directory does not exist">>},
                 {enotdir, not_a_directory, <<"A parent in the path is not a directory">>},
-                {eacces, permission_denied, <<"Check directory permissions">>}
+                {eacces, permission_denied, <<"Check directory permissions">>},
+                read_only_failure()
             ],
         undefined
     ).
+
+-doc """
+A read-only file system (the macOS system volume is one): nobody may write
+there, so it is not `permission_denied`.
+""".
+-spec read_only_failure() -> {atom(), atom(), binary()}.
+read_only_failure() ->
+    {erofs, io_error, <<"The file system is read-only">>}.
 
 -doc """
 The classification of a `Reason` that means something is already at `Path`, or
@@ -789,7 +830,8 @@ set_mode_error(Selector, Path, Reason) ->
         Reason,
         [
             {eperm, permission_denied,
-                <<"Only the owner may change the mode, and some file systems let nobody">>}
+                <<"Only the owner may change the mode, and some file systems let nobody">>},
+            read_only_failure()
             | [{R, unsupported, Unsupported} || R <- ?UNSUPPORTED_REASONS]
         ] ++ entry_failures(),
         undefined

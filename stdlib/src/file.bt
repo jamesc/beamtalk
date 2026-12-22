@@ -113,6 +113,11 @@ sealed typed Object subclass: File native: beamtalk_file
   /// one. The parent directory must exist (`directory_not_found`); unlike
   /// `writeAll:contents:`, this does not create it.
   ///
+  /// A path that ends in a slash names a directory, so no file is created: the
+  /// kind is `already_exists` if the directory is there, else `io_error` with
+  /// reason `#eisdir`. On a read-only file system it is `io_error` with reason
+  /// `#erofs`.
+  ///
   /// Another process can see the file before all of its contents are written.
   /// If writing fails part way, the file is deleted again.
   ///
@@ -489,7 +494,8 @@ sealed typed Object subclass: File native: beamtalk_file
   /// the file system lets nobody change it),
   /// `argument_error` (not from 0 to `8r7777`), or `unsupported` when the
   /// system cannot apply the mode, and then the `#actualMode` detail, if
-  /// present, is what the file has now.
+  /// present, is what the file has now. A file on a read-only file system (the
+  /// macOS system volume, say) is `io_error` with reason `#erofs`.
   ///
   /// Linux and macOS: the sticky bit (`8r1000`) is `unsupported`, since Erlang
   /// cannot set it; setting any mode on a directory that has it clears it.

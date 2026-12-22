@@ -9999,7 +9999,7 @@ File delete: "target/data/output.txt"
 File deleteAll: "target/data"
 ```
 
-**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories.
+**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories. A path that ends in a slash never creates a file: `already_exists` if the directory is there, else `io_error`.
 
 **Permissions.** A mode is an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never exists with other permissions and appears complete, so a secret is never readable by others. A bit that the system cannot apply is an `unsupported` error, never ignored.
 
