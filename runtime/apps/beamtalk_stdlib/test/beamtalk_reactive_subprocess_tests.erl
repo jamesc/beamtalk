@@ -743,3 +743,151 @@ info_drops_session_author_test() ->
     after
         ok = beamtalk_actor:clear_propagated_author()
     end.
+
+%%% ============================================================================
+%%% BT-6770: a helper that does not answer
+%%% ============================================================================
+
+%% The stand-in helper reads its commands and answers none of them, so its
+%% `open` waits for the spawn to be accepted. Another `open` must return while
+%% that one still waits: the supervisor both go through is not blocked.
+stalled_helper_does_not_block_another_open_test_() ->
+    case os:type() of
+        {unix, _} -> fun stalled_helper_does_not_block_another_open/0;
+        %% The stand-in is a shell script.
+        {win32, _} -> []
+    end.
+
+stalled_helper_does_not_block_another_open() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Notify, Collector} = make_collector(),
+    Before = children(),
+    {Opener, OpenerRef} = with_exec_binary(stalled_helper(), fun() ->
+        Started = spawn_monitor(fun() -> exit({opened, open_clean(Notify)}) end),
+        %% Its server owns a port once the stand-in has been started.
+        beamtalk_test_wait:until(fun() -> stalled_server(Before) =/= none end),
+        Started
+    end),
+    Stalled = stalled_server(Before),
+    ?assertMatch(#{'okValue' := #beamtalk_object{}}, open_clean(Notify)),
+    ?assert(is_process_alive(Stalled)),
+    ?assert(is_process_alive(Opener)),
+    %% The stalled `open` answers an error `Result` when its server goes away.
+    exit(Stalled, kill),
+    ?awaitMessage({'DOWN', OpenerRef, process, Opener, {opened, Answer}}),
+    ?assertMatch(#{'isOk' := false}, Answer),
+    [exit(Pid, kill) || Pid <- children() -- Before],
+    Collector ! stop.
+
+%% A refused spawn reaches the caller as the same structured error as before,
+%% and leaves no server behind.
+refused_spawn_is_an_error_result_test_() ->
+    case os:type() of
+        {unix, _} -> fun refused_spawn_is_an_error_result/0;
+        {win32, _} -> []
+    end.
+
+refused_spawn_is_an_error_result() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Notify, Collector} = make_collector(),
+    Before = children(),
+    Answer = with_exec_binary(script("exit 3"), fun() -> open_clean(Notify) end),
+    ?assertMatch(
+        #{
+            'isOk' := false,
+            'errReason' := #{
+                error := #beamtalk_error{
+                    kind = runtime_error,
+                    class = 'ReactiveSubprocess',
+                    selector = 'open:args:cleanEnv:dir:notify:'
+                }
+            }
+        },
+        Answer
+    ),
+    beamtalk_test_wait:until(fun() -> children() -- Before =:= [] end),
+    Collector ! stop.
+
+%% Nobody waits for an answer after a plain start, so the start itself fails.
+refused_spawn_without_an_opener_fails_the_start_test_() ->
+    case os:type() of
+        {unix, _} -> fun refused_spawn_without_an_opener_fails_the_start/0;
+        {win32, _} -> []
+    end.
+
+refused_spawn_without_an_opener_fails_the_start() ->
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    Config = #{executable => Exe, args => Args, clean_env => #{}, notify => Notify},
+    ?assertMatch(
+        {error, #beamtalk_error{kind = runtime_error, class = 'ReactiveSubprocess'}},
+        with_exec_binary(script("exit 3"), fun() -> beamtalk_reactive_subprocess:start(Config) end)
+    ),
+    Collector ! stop.
+
+%% `init/1` hands the wait on in a term that a crash report would print.
+clean_environment_values_are_not_kept_test() ->
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    Env = #{<<"TOKEN">> => <<"zqxv-planted-value">>},
+    {ok, State, Continue} = beamtalk_reactive_subprocess:init(#{
+        executable => Exe,
+        args => Args,
+        clean_env => Env,
+        notify => Notify,
+        opener => {self(), make_ref()}
+    }),
+    try
+        {noreply, State} = beamtalk_reactive_subprocess:handle_continue(
+            element(2, Continue), State
+        ),
+        Text = lists:flatten(io_lib:format("~p", [{State, Continue}])),
+        ?assertEqual(nomatch, string:find(Text, "zqxv-planted-value"))
+    after
+        beamtalk_reactive_subprocess:terminate(normal, State),
+        Collector ! stop
+    end.
+
+open_clean(Notify) ->
+    {Exe, Args} = sleep_cmd(),
+    beamtalk_reactive_subprocess:openClean(Exe, Args, #{}, <<"/">>, Notify).
+
+%% The supervisor's children, read from its links: asking the supervisor would
+%% wait behind the start this test is about.
+children() ->
+    {links, Links} = process_info(whereis(beamtalk_reactive_subprocess_sup), links),
+    [Pid || Pid <- Links, is_pid(Pid), Pid =/= whereis(beamtalk_runtime_sup)].
+
+stalled_server(Before) ->
+    HasPort = fun(Pid) ->
+        case process_info(Pid, links) of
+            {links, Links} -> lists:any(fun is_port/1, Links);
+            undefined -> false
+        end
+    end,
+    case lists:filter(HasPort, children() -- Before) of
+        [Pid] -> Pid;
+        [] -> none
+    end.
+
+stalled_helper() -> script("exec cat >/dev/null").
+
+script(Body) ->
+    Path = filename:join(beamtalk_test_fs:tmp_dir("bt6770"), "helper"),
+    ok = file:write_file(Path, ["#!/bin/sh\n", Body, "\n"]),
+    ok = file:change_mode(Path, 8#755),
+    Path.
+
+with_exec_binary(Path, Fun) ->
+    Var = "BEAMTALK_EXEC_PORT_BIN",
+    Old = os:getenv(Var),
+    true = os:putenv(Var, Path),
+    try
+        Fun()
+    after
+        case Old of
+            false -> os:unsetenv(Var);
+            _ -> os:putenv(Var, Old)
+        end,
+        file:del_dir_r(filename:dirname(Path))
+    end.

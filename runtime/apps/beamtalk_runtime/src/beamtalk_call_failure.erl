@@ -32,7 +32,10 @@ on who the callee is. Each caller maps `other` to its own error:
 -include("beamtalk.hrl").
 
 -export([classify/2, unreachable_node/2, erpc/5, erpc/6, tolerate_gone/2, tolerate_gone/3]).
--export([remote_call_timeout/0]).
+-export([remote_call_timeout/0, without_arguments/1]).
+
+%% Stands in for the request in a failed call's exit reason.
+-define(REQUEST_REMOVED, '...').
 
 -export_type([classification/0, erpc_error/0, gone_opts/0]).
 
@@ -61,6 +64,37 @@ The node a `{unreachable, _}` failure names (`{{nodedown, Node}, _}` /
 unreachable_node({{nodedown, Node}, _}, _Default) when is_atom(Node) -> Node;
 unreachable_node({nodedown, Node}, _Default) when is_atom(Node) -> Node;
 unreachable_node(_Reason, Default) -> Default.
+
+-doc """
+The exit reason of a failed `gen_server:call`, without the arguments of the
+request (BT-6770).
+
+OTP puts the whole request in the reason: `{Why, {gen_server, call, [Dest,
+Request | _]}}`. Whoever shows that reason (a telemetry handler, a trace, a
+crash report) would show the arguments, and the caller cannot tell which
+are secret: the actor's `class secretSelectors` belongs to a class it may not
+know (a dead or remote actor). So the request becomes `'...'` for every send;
+the selector is known at the call site. The rest of the shape is kept, so
+`classify/2` and `unreachable_node/2` read the result as they read the original.
+
+`Why` is cleaned too: it is itself such a reason when the callee died of a
+failed call of its own, and `{Error, Stacktrace}` when it crashed, where a
+`function_clause` frame holds the arguments of the failing function. Any
+non-empty list in that second place is taken for a stacktrace. Other values in
+the callee's own reason stay, so `{badmatch, Value}` still shows `Value`. A
+reason that is not a failed `gen_server:call`'s is left as it is.
+""".
+-spec without_arguments(term()) -> term().
+without_arguments({Why, {gen_server, call, [Dest, _Request | Timeout]}}) ->
+    {callee_reason(Why), {gen_server, call, [Dest, ?REQUEST_REMOVED | Timeout]}};
+without_arguments(Reason) ->
+    Reason.
+
+-spec callee_reason(term()) -> term().
+callee_reason({Why, Stacktrace}) when length(Stacktrace) > 0 ->
+    {callee_reason(Why), beamtalk_exception_handler:capture_stacktrace(Stacktrace)};
+callee_reason(Why) ->
+    without_arguments(Why).
 
 -type erpc_error() :: {node_down, node()} | timeout | {other, term()}.
 
