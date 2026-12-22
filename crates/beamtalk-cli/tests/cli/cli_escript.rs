@@ -1,0 +1,403 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! Subprocess tests for `beamtalk build --escript` (ADR 0099 §4, BT-6911):
+//! the escript holds every dependency, and runs with only Erlang on `PATH`.
+//!
+//! Every package but `HTTPClient`'s is built here (paths, `file://` git
+//! repositories, a local registry index), so nothing touches the network. The
+//! hex kind is in `cli_native_deps`, next to its local hex repository.
+//!
+//! Unix-only: `file://` git URLs and running the escript by its shebang.
+
+#![cfg(unix)]
+
+use crate::cli_common;
+
+use predicates::str::contains;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+/// Write `files` (path, content) under `dir`.
+fn write_files(dir: &Path, files: &[(&str, &str)]) {
+    for (path, content) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, content).expect("write file");
+    }
+}
+
+/// A `beamtalk.toml` for package `name`, followed by `rest`.
+fn manifest(name: &str, rest: &str) -> String {
+    format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n{rest}")
+}
+
+/// `dir` as a git repository with one commit; returns its `file://` URL.
+fn git_repo(dir: &Path) -> String {
+    cli_common::git(dir, &["init", "-q", "-b", "main"]);
+    cli_common::git(dir, &["add", "-A"]);
+    cli_common::git(dir, &["commit", "-q", "-m", "fixture"]);
+    cli_common::file_url(dir)
+}
+
+fn build_command(project: &Path) -> assert_cmd::Command {
+    let mut cmd = cli_common::beamtalk();
+    cmd.current_dir(project)
+        .args(["build", "--escript", "--entry", "Cli main:", "-o", "out"]);
+    cmd
+}
+
+/// The `bin` directory of the Erlang/OTP on `PATH`, which holds Erlang's own
+/// programs only (`PATH` may reach them through a directory that also holds
+/// `beamtalk`, or through a version manager's shims).
+fn erlang_bin() -> PathBuf {
+    let output = std::process::Command::new("erl")
+        .args(["-noshell", "-eval"])
+        .arg("io:put_chars(code:root_dir()), halt().")
+        .output()
+        .expect("run erl");
+    assert!(output.status.success(), "erl failed: {output:?}");
+    Path::new(String::from_utf8_lossy(&output.stdout).trim()).join("bin")
+}
+
+/// Copy `project`'s escript to an empty directory and run it there with only
+/// Erlang and the system's own programs on `PATH`, and no variable that leads
+/// to a Beamtalk install.
+pub(crate) fn run_escript(project: &Path, args: &[&str]) -> Output {
+    let away = tempfile::tempdir().expect("tempdir");
+    let program = away.path().join("out");
+    std::fs::copy(project.join("out"), &program).expect("copy the escript");
+
+    std::process::Command::new(&program)
+        .args(args)
+        .current_dir(away.path())
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", erlang_bin().display()))
+        .env("HOME", away.path())
+        .output()
+        .expect("run the escript")
+}
+
+pub(crate) fn assert_prints(output: &Output, expected: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout == expected,
+        "status {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        output.status
+    );
+}
+
+/// A path dependency, the one it depends on in turn, and the `native/*.erl`
+/// of the project and of a dependency. `Greeting` inherits from a class of
+/// the transitive package, so registration must order classes across packages.
+#[test]
+fn escript_bundles_path_dependencies_and_native_modules_bt_6911() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_files(
+        root.path(),
+        &[
+            ("words/beamtalk.toml", &manifest("words", "")),
+            (
+                "words/src/Words.bt",
+                "Object subclass: Words\n\n  class word -> String => \"hi\"\n",
+            ),
+            (
+                "lib/beamtalk.toml",
+                &manifest(
+                    "greeting",
+                    "[dependencies]\nwords = { path = \"../words\" }\n",
+                ),
+            ),
+            (
+                "lib/src/Greeting.bt",
+                "Words subclass: Greeting\n\n  \
+                 class text -> String => self word ++ \" from a dependency\"\n  \
+                 class native -> Integer => (Erlang greeting_native) answer\n",
+            ),
+            (
+                "lib/native/greeting_native.erl",
+                "-module(greeting_native).\n-export([answer/0]).\nanswer() -> 42.\n",
+            ),
+            (
+                "app/beamtalk.toml",
+                &manifest(
+                    "withpath",
+                    "[dependencies]\ngreeting = { path = \"../lib\" }\n",
+                ),
+            ),
+            (
+                "app/src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: args :: List(String) -> Nil =>\n    \
+                 Console printLine: Greeting text\n    \
+                 Console printLine: Greeting native printString\n    \
+                 Console printLine: (Erlang cli_native) answer printString\n    \
+                 Console printLine: args first\n    \
+                 Console printLine: (Package named: \"greeting\") version\n",
+            ),
+            (
+                "app/native/cli_native.erl",
+                "-module(cli_native).\n-export([answer/0]).\nanswer() -> 7.\n",
+            ),
+        ],
+    );
+    let app = root.path().join("app");
+
+    build_command(&app).assert().success();
+    assert_prints(
+        &run_escript(&app, &["alice"]),
+        "hi from a dependency\n42\n7\nalice\n0.1.0\n",
+    );
+}
+
+/// A registry package that depends on a git package, which brings a native
+/// (rebar3) application with a supervision tree and one more it includes. Each
+/// is started as `beamtalk run` starts it. An optional application that is not
+/// there is no error, as for `application:start/1`.
+#[test]
+#[expect(clippy::too_many_lines, reason = "four packages written out as files")]
+fn escript_bundles_registry_git_and_native_dependencies_bt_6911() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let dir = |name: &str| root.path().join(name);
+    write_files(
+        root.path(),
+        &[
+            ("bar/rebar.config", "{deps, []}.\n"),
+            (
+                "bar/src/bar.app.src",
+                "{application, bar, [{vsn, \"0.1.0\"}, {applications, [kernel, stdlib]}]}.\n",
+            ),
+            (
+                "bar/src/bar.erl",
+                "-module(bar).\n-export([text/0]).\ntext() -> <<\"included\">>.\n",
+            ),
+        ],
+    );
+    let bar = git_repo(&dir("bar"));
+    write_files(
+        root.path(),
+        &[
+            (
+                "foo/rebar.config",
+                &format!("{{deps, [{{bar, {{git, \"{bar}\", {{branch, \"main\"}}}}}}]}}.\n"),
+            ),
+            (
+                "foo/src/foo.app.src",
+                "{application, foo, [{vsn, \"0.1.0\"}, {mod, {foo, []}},\n  \
+                 {applications, [kernel, stdlib, not_installed]},\n  \
+                 {optional_applications, [not_installed]}, {included_applications, [bar]}]}.\n",
+            ),
+            (
+                "foo/src/foo.erl",
+                "-module(foo).\n-behaviour(application).\n-behaviour(supervisor).\n\
+                 -export([start/2, stop/1, init/1, text/0]).\n\
+                 start(_Type, _Args) -> supervisor:start_link({local, ?MODULE}, ?MODULE, []).\n\
+                 stop(_State) -> ok.\n\
+                 init([]) -> {ok, {#{}, []}}.\n\
+                 text() -> true = is_pid(whereis(?MODULE)), <<(bar:text())/binary, \" and started\">>.\n",
+            ),
+        ],
+    );
+    let foo = git_repo(&dir("foo"));
+    write_files(
+        root.path(),
+        &[
+            (
+                "gitpkg/beamtalk.toml",
+                &manifest(
+                    "gitpkg",
+                    &format!(
+                        "[native.dependencies]\nfoo = {{ git = \"{foo}\", branch = \"main\" }}\n"
+                    ),
+                ),
+            ),
+            (
+                "gitpkg/src/FromGit.bt",
+                "Object subclass: FromGit\n\n  class text => (Erlang foo) text\n",
+            ),
+        ],
+    );
+    let gitpkg = git_repo(&dir("gitpkg"));
+    write_files(
+        root.path(),
+        &[
+            (
+                "regpkg/beamtalk.toml",
+                &manifest(
+                    "regpkg",
+                    &format!(
+                        "[dependencies]\ngitpkg = {{ git = \"{gitpkg}\", branch = \"main\" }}\n"
+                    ),
+                ),
+            ),
+            (
+                "regpkg/src/FromRegistry.bt",
+                "Object subclass: FromRegistry\n\n  class text => FromGit text\n",
+            ),
+        ],
+    );
+    let regpkg = git_repo(&dir("regpkg"));
+    cli_common::git(&dir("regpkg"), &["tag", "v0.1.0"]);
+    write_files(
+        root.path(),
+        &[
+            (
+                "index/packages/regpkg.toml",
+                &format!(
+                    "name = \"regpkg\"\n\n[[versions]]\nversion = \"0.1.0\"\ngit = \"{regpkg}\"\n"
+                ),
+            ),
+            (
+                "app/beamtalk.toml",
+                &manifest(
+                    "app",
+                    &format!(
+                        "[dependencies]\nregpkg = \"0.1.0\"\n\n[registry]\nurl = '{}'\n",
+                        dir("index").display()
+                    ),
+                ),
+            ),
+            (
+                "app/src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: FromRegistry text\n",
+            ),
+        ],
+    );
+
+    build_command(&dir("app")).assert().success();
+    assert_prints(&run_escript(&dir("app"), &[]), "included and started\n");
+}
+
+/// A NIF cannot be loaded from inside the archive: the build fails and names
+/// the package, and leaves no escript behind.
+#[test]
+fn escript_build_fails_for_a_dependency_with_priv_files_bt_6911() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_files(
+        root.path(),
+        &[
+            ("nif/beamtalk.toml", &manifest("fastmath", "")),
+            (
+                "nif/src/FastMath.bt",
+                "Object subclass: FastMath\n\n  class one => 1\n",
+            ),
+            ("nif/priv/fastmath_nif.so", "not really"),
+            (
+                "app/beamtalk.toml",
+                &manifest("app", "[dependencies]\nfastmath = { path = \"../nif\" }\n"),
+            ),
+            (
+                "app/src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil =>\n    \
+                 Console printLine: FastMath one printString\n",
+            ),
+        ],
+    );
+    let app = root.path().join("app");
+
+    build_command(&app)
+        .assert()
+        .failure()
+        .stderr(contains("fastmath: "))
+        .stderr(contains("fastmath_nif.so"));
+    assert!(!app.join("out").exists(), "no escript is written");
+}
+
+/// A native application that needs one which was not built and is not part of
+/// Erlang/OTP: the build fails and names both, instead of the escript failing
+/// when it starts.
+#[test]
+fn escript_build_fails_for_an_application_that_is_not_there_bt_6911() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_files(
+        root.path(),
+        &[
+            ("foo/rebar.config", "{deps, []}.\n"),
+            (
+                "foo/src/foo.app.src",
+                "{application, foo, [{vsn, \"0.1.0\"}, {applications, [kernel, stdlib, not_built]}]}.\n",
+            ),
+            ("foo/src/foo.erl", "-module(foo).\n"),
+        ],
+    );
+    let foo = git_repo(&root.path().join("foo"));
+    let app = root.path().join("app");
+    write_files(
+        &app,
+        &[
+            (
+                "beamtalk.toml",
+                &manifest(
+                    "app",
+                    &format!(
+                        "[native.dependencies]\nfoo = {{ git = \"{foo}\", branch = \"main\" }}\n"
+                    ),
+                ),
+            ),
+            (
+                "src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: _args :: List(String) -> Nil => nil\n",
+            ),
+        ],
+    );
+
+    build_command(&app)
+        .assert()
+        .failure()
+        .stderr(contains("application 'foo' needs 'not_built'"));
+    assert!(!app.join("out").exists(), "no escript is written");
+}
+
+/// The real `http` package from the public registry, against a local server.
+/// In the slow tier (`slow_cli_test_names` in the Justfile), because it is the
+/// one test here that needs the network to build.
+#[test]
+fn escript_http_client_request_bt_6911() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let project = tempfile::tempdir().expect("tempdir");
+    write_files(
+        project.path(),
+        &[
+            (
+                "beamtalk.toml",
+                &manifest("fetch", "[dependencies]\nhttp = \"0.3.11\"\n"),
+            ),
+            (
+                "src/Cli.bt",
+                "Object subclass: Cli\n\n  class main: args :: List(String) -> Nil =>\n    \
+                 Console printLine: (HTTPClient get: args first) unwrap body\n",
+            ),
+        ],
+    );
+    build_command(project.path()).assert().success();
+
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        while reader.read_line(&mut line).expect("read") > 2 {
+            line.clear();
+        }
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\nfrom a local",
+            )
+            .expect("write");
+    });
+    let output = run_escript(project.path(), &[&format!("http://127.0.0.1:{port}/")]);
+    assert_prints(&output, "from a local\n");
+    server.join().expect("server");
+}
+
+#[test]
+fn escript_without_a_manifest_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    build_command(dir.path())
+        .assert()
+        .failure()
+        .stderr(contains("No 'beamtalk.toml' found"));
+}
