@@ -733,6 +733,32 @@ class_all_field_names_test_() ->
                 ok = beamtalk_class_registry:forget_class_pids(Dead, 'BT6291Crashed')
             end
         end),
+        %% BT-6776: a removal drops the class's row before its reverse-index rows.
+        %% The class is removed from that moment: its reads answer
+        %% `class_not_found`, so `liveName` must not still name it, or a walk that
+        %% rechecks a failed read (`liveClassesIn:`) re-raises.
+        ?_test(begin
+            {ClassObj, Pid} = register_class('BT6776MidRemoval', #{}, #{}),
+            beamtalk_test_class:with_class(Pid, fun() ->
+                MetaObj = {?BT_METACLASS_OBJECT_TAG, 'BT6776MidRemoval', Pid},
+                ok = beamtalk_class_removal:mark('BT6776MidRemoval'),
+                try
+                    %% Marked, row still there: not removed yet.
+                    ?assertEqual(
+                        'BT6776MidRemoval', beamtalk_behaviour_intrinsics:classLiveName(ClassObj)
+                    ),
+                    %% The teardown's first step, without the rest.
+                    true = beamtalk_class_metadata:delete_if_owner('BT6776MidRemoval', Pid),
+                    ?assertBtError(
+                        class_not_found, beamtalk_behaviour_intrinsics:classLocalMethods(ClassObj)
+                    ),
+                    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(ClassObj)),
+                    ?assertEqual(nil, beamtalk_behaviour_intrinsics:classLiveName(MetaObj))
+                after
+                    ok = beamtalk_class_removal:unmark('BT6776MidRemoval')
+                end
+            end)
+        end),
         %%% ============================================================================
         %%% classClass/1 — idempotent on metaclass objects
         %%% ============================================================================

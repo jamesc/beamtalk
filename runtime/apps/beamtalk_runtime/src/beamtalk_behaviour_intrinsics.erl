@@ -1837,7 +1837,8 @@ Never sends a message to the class process: it reads the pid's reverse-index
 row (`beamtalk_object_class_read:class_name_or_undefined/1`, pure ETS), which
 `terminate/2` deletes on a deliberate removal. Like `className/1` (which
 reads the object's current name, BT-6479) it cannot exit; unlike it, it answers `nil`
-for a removed class. A crashed class keeps its row until it is removed, so it still
+for a removed class, from the moment the removal drops the class's row
+(`name_unless_removed/2`). A crashed class keeps its row until it is removed, so it still
 answers its name (BT-4552). Called directly, a class object whose pid is on
 another node answers `nil` (the row table is node-local; BT-5192). A message
 send never gets there: dispatch resolves a foreign class object by name on
@@ -1846,9 +1847,29 @@ this node first (ADR 0126 §5). A metaclass answers its class's name, without
 """.
 -spec classLiveName(beamtalk_class_object:t()) -> atom() | 'nil'.
 classLiveName(Self) ->
-    %% Not through `held_read/3`: this asks the process the object holds, by pid, for the
-    %% name it runs under now (ADR 0126 §5), so no name is resolved that a rename could move.
-    beamtalk_object_class_read:live_name(beamtalk_class_object:pid(Self)).
+    Pid = beamtalk_class_object:pid(Self),
+    case beamtalk_object_class_read:live_name(Pid) of
+        nil -> nil;
+        Name -> name_unless_removed(Name, Pid)
+    end.
+
+%% A removal takes effect when it drops the class's row (BT-6499), and it drops
+%% the reverse-index row `live_name/1` reads only after that. In between, reads
+%% of the class answer `class_not_found`, so it is removed here too (BT-6776).
+%% With no removal running, a missing row is read again: one that finished since
+%% the first read has dropped the reverse-index row, and a class without a
+%% metadata row that was not removed still answers its name.
+-spec name_unless_removed(atom(), pid()) -> atom().
+name_unless_removed(Name, Pid) ->
+    case beamtalk_object_class_read:lookup_named_superclass(Name) of
+        {ok, _} ->
+            Name;
+        not_found ->
+            case beamtalk_class_removal:in_progress(Name) of
+                true -> nil;
+                false -> beamtalk_object_class_read:live_name(Pid)
+            end
+    end.
 
 -doc """
 Run the whole `migrateFromVN:` chain from `FromVersion` to this class's
