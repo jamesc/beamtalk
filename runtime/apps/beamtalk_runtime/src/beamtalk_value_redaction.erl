@@ -216,7 +216,8 @@ loaded_fields(Name, Module) ->
 -doc """
 `Term` with the secret fields of every value in it replaced, at any depth, in map
 keys too. Never raises: if it fails, the whole term is replaced. Map keys that
-differ in a secret field only stay separate entries: `Key`, `{Key, 2}`, ...
+differ in a secret field only stay separate entries: `Key`, `{Key, 2}`, ...,
+numbered arbitrarily.
 """.
 -spec redact(term()) -> term().
 redact(Term) ->
@@ -310,7 +311,8 @@ walk(Leaf, {Left, Policies}) ->
     {Leaf, {Left - 1, Policies}}.
 
 %% Two keys that differ in a secret field only are alike once it is replaced. The
-%% second is put in as `{Key, 2}`, and so on, so that no entry goes missing.
+%% second is put in as `{Key, 2}`, and so on, so that no entry goes missing. The
+%% numbers are for display only: which key gets which one is arbitrary.
 -spec put_pair({term(), term()}, map()) -> map().
 put_pair({Key, Value}, Map) when not is_map_key(Key, Map) ->
     Map#{Key => Value};

@@ -189,6 +189,29 @@ printed_text_hides_the_secret_test_() ->
         ]
     ].
 
+%% Another process has the lock whose key shows as `Key`.
+time_out_on_lock(Key) ->
+    Test = self(),
+    {Holder, Ref} = spawn_monitor(fun() ->
+        beamtalk_fifo_lock:with_lock(?MODULE, infinity, fun() ->
+            Test ! {held, self()},
+            receive
+                release -> ok
+            end
+        end)
+    end),
+    receive
+        {held, Holder} -> ok
+    end,
+    try
+        beamtalk_fifo_lock:with_lock_or_raise(?MODULE, Key, 10, {'X', 'm:'}, fun() -> taken end)
+    after
+        Holder ! release,
+        receive
+            {'DOWN', Ref, process, Holder, _} -> ok
+        end
+    end.
+
 %% Every way an error text can quote a value.
 error_texts_hide_the_secret_test_() ->
     Raised = fun(Fun) ->
@@ -223,6 +246,8 @@ error_texts_hide_the_secret_test_() ->
             {"format_safe", fun(K) -> beamtalk_error:format_safe({odd, K}) end},
             {"format_reason", fun(K) -> beamtalk_error:format_reason(error, {odd, [K]}) end},
             {"term_text", fun(K) -> beamtalk_error:term_text({K}) end},
+            {"text of a name", fun(K) -> beamtalk_text:to_binary(K) end},
+            {"lock timeout", fun(K) -> Raised(fun() -> time_out_on_lock(K) end) end},
             {"new_fmt", fun(K) ->
                 beamtalk_error:format(
                     beamtalk_error:new_fmt(type_error, 'X', 'm:', "expected a String, got ~tp", [K])
