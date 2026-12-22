@@ -41,6 +41,12 @@ TestCase subclass: FileCreatePermissionsTest
     self assert: result error kind equals: #directory_not_found
     self deny: (File isDirectory: "target/bt-test-tmp/fcp/no")
 
+  testWriteNewRefusesATrailingSlash =>
+    result := File writeNew: "target/bt-test-tmp/fcp/slash/" contents: "x"
+    self assert: result error kind equals: #io_error
+    self assert: result error reason equals: #eisdir
+    self deny: (File exists: "target/bt-test-tmp/fcp/slash")
+
   testWriteNewWithMode =>
     self needModes
     path := "target/bt-test-tmp/fcp/secret"

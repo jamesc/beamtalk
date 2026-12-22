@@ -45,14 +45,21 @@ TestCase subclass: ConstructorProcessTest
       withoutClassProcess: #AtomicCounter
       do: [
         counter := AtomicCounter new: #constructorProcessTest
-        self assert: counter increment equals: 1
-        counter delete
+        [self assert: counter increment equals: 1] ensure: [counter delete]
       ]
 
-  testUnprovenConstructorsRunInTheClassProcess =>
+  testUnprovenConstructorsRunInTheConstructorOwner =>
+    owner := UnprovenConstructorProbe new: #()
+    self deny: owner =:= (Erlang erlang) self
     classPid := (Erlang beamtalk_class_registry) whereis_class: #UnprovenConstructorProbe
-    cls := UnprovenConstructorProbe
-    self assert: (UnprovenConstructorProbe new: #()) equals: classPid
-    self assert: (cls new: #()) equals: classPid
-    self assert: (UnprovenConstructorProbe startLink: #()) equals: classPid
-    self assert: (cls startLink: #()) equals: classPid
+    self deny: owner =:= classPid
+    self
+      withoutClassProcess: #UnprovenConstructorProbe
+      do: [
+        cls := UnprovenConstructorProbe
+        self assert: (UnprovenConstructorProbe new: #()) equals: owner
+        self assert: (cls new: #()) equals: owner
+        self assert: (UnprovenConstructorProbe startLink: #()) equals: owner
+        self assert: (cls startLink: #()) equals: owner
+        self assert: (cls class perform: #new: withArguments: #(#())) equals: owner
+      ]

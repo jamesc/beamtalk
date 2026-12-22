@@ -507,8 +507,8 @@ pub struct InitializeAssignsSummary {
     pub has_dynamic_writer: bool,
 }
 
-/// The class-side selectors that keep their class-process (or dedicated)
-/// routing whatever the class declares (ADR 0142 §1 rule 3). The single copy
+/// The class-side selectors that keep their dedicated routing (a constructor
+/// not proven to create nothing runs in the class's constructor owner) whatever the class declares (ADR 0142 §1 rule 3). The single copy
 /// of the list: codegen emits it into every class's `__beamtalk_meta/0` as
 /// `'process_bound_class_selectors'`, so the runtime reads it as generated
 /// metadata and never keeps its own copy (the Erlang clauses that route part

@@ -767,6 +767,14 @@ impl ClassHierarchy {
             .collect()
     }
 
+    /// The list of Erlang functions that the shapes in
+    /// [`ClassInfo::in_caller_constructors`] were judged by, as text. A cache
+    /// of `ClassInfo`s keeps it and is stale when it differs.
+    #[must_use]
+    pub fn in_caller_constructor_rule_key() -> String {
+        crate::semantic_analysis::validators::resource_free_ffi_key()
+    }
+
     /// The one rule behind [`Self::explicit_class_new_builds_in_caller`]
     /// (`new`, BT-4464) and [`Self::in_caller_constructors_of`] (`new:`,
     /// `startLink`, `startLink:`; BT-4475, ADR 0167 §4): whether `class`'s own

@@ -632,6 +632,7 @@ infra_deny_list() ->
             %% class processes always were before supervision.
             beamtalk_class_sup,
             beamtalk_class_monitor,
+            beamtalk_constructor_owner_sup,
             %% Workspace plumbing: the workspace supervisor itself, the
             %% ChangeLog, the compiler server/port, the REPL compiler.
             beamtalk_workspace_sup,

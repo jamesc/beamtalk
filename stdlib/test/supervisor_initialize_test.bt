@@ -45,8 +45,8 @@ TestCase subclass: SupervisorInitializeTest
     self assert: ensured count equals: 1
     ensured stop
 
-  // `startLink` is process-bound, so a start in it does not run in the caller.
-  testStartInOwnStartLinkRunsInTheClassProcess =>
+  // `startLink` runs in the constructor owner, so a start in it does not run in the caller.
+  testStartInOwnStartLinkDoesNotRunInTheCaller =>
     (Erlang erlang) erase: #starter
     self assert: StarterProbeSup current equals: nil
     sup := StarterProbeSup startLink unwrap

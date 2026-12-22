@@ -217,10 +217,8 @@ a class. When the module is not loaded, build a generic, module-free instance: a
 tagged map `#{'$beamtalk_class' => ClassName, Field => Default, ...}`, identical
 in shape to the compiled value-type representation, so behaviour is unchanged
 across `flush`+reload (no visible change on flush). The same path serves both
-the external `X new` (gen_server `{new, _}`) and the `self new`
-(`class_self_new`) cases — both call this function from inside the class
-gen_server process, where the field-default cache lives in the process
-dictionary.
+the external `X new` (`beamtalk_class_constructor`) and the `self new`
+(`class_self_new`) cases.
 """.
 -spec handle_new(list(), class_name(), atom()) -> {ok, term()} | {error, term()}.
 handle_new(Args, ClassName, Module) ->
@@ -280,7 +278,7 @@ instantiable — there is no `new/0` to probe for the legacy non-constructible
 pattern.
 
 Abstract classes are screened twice: the external `X new` path is rejected by
-the gen_server `{new, _}` handler before reaching here, and the `self new` path
+`beamtalk_class_constructor` before reaching here, and the `self new` path
 (`class_self_new`, which does not pre-screen) is caught here via a name-keyed
 `beamtalk_class_metadata:lookup_is_abstract/1` lookup, which stays correct
 when `class_self_new` runs somewhere other than the owning class's own gen_server
@@ -1165,7 +1163,7 @@ Returns false for:
 Returns true for:
 - Classes that export new/0 but not spawn/0 AND new/0 succeeds (value types)
 
-Abstract classes are normally rejected before this (`handle_call({new, _}, ...)`);
+Abstract classes are normally rejected before this (`beamtalk_class_constructor`);
 on the in-process `class_self_new/3` path an abstract class's raising `new/0`
 makes this answer `false`.
 """.

@@ -10,8 +10,8 @@ A class is never found before its methods while it loads (BT-6781).
 Each test stops the loader at one step of class loading or registration and sends to the
 class from another process, as generated code does: `erlang:whereis/1` of the registered
 name, then `beamtalk_object_class:class_send/3`. The name is registered before `init/1`
-runs, so such a send can reach a class whose first start has not returned. `new` waits in the
-class process and `spawn` in the sender (ADR 0167 §3); neither may run before the module's
+runs, so such a send can reach a class whose first start has not returned. `new` and
+`spawn` wait in the sender (ADR 0167 §3, §4); neither may run before the module's
 code is current, nor hold the load up.
 """.
 
@@ -274,9 +274,8 @@ send_inside_own_start() ->
     end,
     beamtalk_test_class:stop(Name).
 
-%% BT-6804: `new` runs in the class process. The request is queued there before the load's
-%% own calls, and the module's code is held back until the load has ended. `spawn` waits for
-%% the same end in the sender.
+%% BT-6804: the module's code is held back until the load has ended. `new`, which runs in
+%% the class's constructor owner, and `spawn` wait for that end in the sender.
 start_before_row(Sel) ->
     {Name, Module, Bin} = instantiable_class(Sel, "BT6804Row"),
     hold_at(publish_class, 5, Name),
@@ -320,7 +319,7 @@ start_during_load_of_new_module(Sel) ->
     {Loader2, OnLoad2} = load_held(Module2, Bin2),
     OnLoad1 ! release,
     ?assertEqual({value, ok}, answer(Loader1)),
-    %% The class process stays free: it answers twice, before and after it got a `new` back.
+    %% The class process stays free: it answers before and after another send.
     ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
     ?assertBtError(timeout, Name, Sel, beamtalk_object_class:class_send(Class, Sel, [], 10)),
     ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
@@ -404,7 +403,7 @@ new_during_reload() ->
     {Module, Bin2} = beamtalk_test_module:compile(class_source(Module, Name, none, [foo, bar])),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin2) end),
     Class = held(),
-    %% The class process is held in the update, so `new` waits its turn there.
+    %% The class process is held in the update, and the sender waits for the load to end.
     Sender = send(Name, new),
     settled(Sender),
     Class ! release,
@@ -453,9 +452,11 @@ missing_module() ->
     Info = info(none, #{'new:' => fun(_Self, _Arg) -> hold(Test) end}),
     {ok, Class} = answer(define(Name, Info#{module => Module})),
     Sender = run(fun() -> beamtalk_object_class:class_send(Class, 'new:', [1]) end),
-    ?assertEqual(Class, held()),
-    ?assertMatch({match, _}, re:run(timeout_message(Class, new), "did not answer")),
-    Class ! release,
+    Owner = held(),
+    ?assertEqual({ok, Owner}, beamtalk_constructor_owner:lookup(Name)),
+    %% Long enough for the search of the code path for the module.
+    ?assertMatch({match, _}, re:run(timeout_message(Class, new, 500), "did not finish")),
+    Owner ! release,
     ?assertEqual({value, ok}, answer(Sender)),
     beamtalk_test_class:stop(Name).
 
@@ -542,8 +543,10 @@ hold(Test) ->
     end.
 
 %% The message of the timeout error a send with a short timeout raises.
-timeout_message(Class, Selector) ->
-    try beamtalk_object_class:class_send(Class, Selector, [], 10) of
+timeout_message(Class, Selector) -> timeout_message(Class, Selector, 10).
+
+timeout_message(Class, Selector, Timeout) ->
+    try beamtalk_object_class:class_send(Class, Selector, [], Timeout) of
         Answer -> erlang:error({answered, Answer})
     catch
         error:Wrapped ->

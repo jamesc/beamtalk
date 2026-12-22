@@ -51,6 +51,7 @@ verbatim.
 -export([
     site_classes/2,
     refuse_in_own_class_process/2,
+    refuse_in_own_constructor/2,
     raise_class_not_found/1,
     current_class/1,
     current_class_pid/1,
@@ -98,6 +99,23 @@ refuse_in_own_class_process(ClassPid, Selector) when ClassPid =:= self() ->
     beamtalk_class_dispatch:handle_class_self_call(Selector);
 refuse_in_own_class_process(_ClassPid, _Selector) ->
     ok.
+
+%% The same for a constructor that runs in its class's constructor owner (ADR 0167 §4), for an
+%% operation that stops the owner and would wait for itself.
+-spec refuse_in_own_constructor(atom(), atom()) -> ok.
+refuse_in_own_constructor(ClassName, Selector) ->
+    case beamtalk_constructor_owner:is_owner_of(ClassName) of
+        true ->
+            Error = beamtalk_error:new(dispatch_error, ClassName, Selector),
+            beamtalk_error:raise(
+                beamtalk_error:with_hint(
+                    Error,
+                    <<"A constructor of the class sent this, and removing the class waits for that constructor to end. The class can be removed once the constructor has returned.">>
+                )
+            );
+        false ->
+            ok
+    end.
 
 %% The structured `class_not_found` an edit raises when no class holds the name (BT-6443):
 %% an edit to a class that is not there fails loudly. The one raise for every such edit.

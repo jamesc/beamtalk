@@ -66,7 +66,6 @@ and are enumerated through the owner of their metadata row
     update_class/2,
     local_class_methods/1,
     local_instance_methods/1,
-    dispatch_caller_pid/0,
     is_field_reflection_selector/1,
     %% ADR 0114: in-place identity move for a dynamic
     %% (ClassBuilder) class's `renameTo:` — see rename/2's doc.
@@ -658,14 +657,22 @@ resolve_for_write(ClassName) ->
     end.
 
 -doc "Create a new instance of this class.".
--spec new(pid()) -> {ok, #beamtalk_object{}} | {error, term()}.
+-spec new(pid()) -> {ok, term()} | {error, term()}.
 new(ClassPid) ->
     new(ClassPid, []).
 
--doc "Create a new instance with initialization arguments.".
--spec new(pid(), list()) -> {ok, #beamtalk_object{}} | {error, term()}.
+-doc """
+Create a new instance with initialization arguments, in the class's constructor owner or in
+the calling process (`beamtalk_class_dispatch_caller:construct/5`), and answer the reply.
+""".
+-spec new(pid(), list()) -> {ok, term()} | {error, term()}.
 new(ClassPid, Args) ->
-    gen_server:call(ClassPid, {new, Args}).
+    Selector =
+        case Args of
+            [] -> 'new';
+            _ -> 'new:'
+        end,
+    beamtalk_class_dispatch_caller:construct(ClassPid, instantiate, Selector, Args, default).
 
 -doc "Get the class's own instance-method selectors, from its row (BT-6240).".
 -spec methods(pid()) -> [selector()].
@@ -1312,8 +1319,6 @@ announce_loaded(ClassName) ->
     beamtalk_protocol_registry:invalidate_conforms_cache(),
     ok.
 
-handle_call({new, _Args} = Request, From, #class_state{module_loaded = false} = State) ->
-    when_module_loaded(Request, From, State);
 handle_call(
     {Kind, _Selector, _Args, _SessionCtx} = Request,
     From,
@@ -1322,15 +1327,6 @@ handle_call(
     Kind =:= class_method_call; Kind =:= metaclass_method_call
 ->
     when_module_loaded(Request, From, State);
-handle_call({new, Args}, _From, #class_state{name = ClassName, is_abstract = true} = State) ->
-    Selector =
-        case Args of
-            [] -> 'new';
-            _ -> 'new:'
-        end,
-    {reply, {error, beamtalk_class_instantiation:abstract_class_error(ClassName, Selector)}, State};
-handle_call({new, Args}, _From, State) ->
-    call_new(Args, State);
 handle_call(class_name, _From, #class_state{name = Name} = State) ->
     {reply, Name, State};
 %% ADR 0114: see rename/2's doc — the dynamic-class in-place
@@ -1374,12 +1370,12 @@ handle_call(
     From,
     #class_state{} = State
 ) when MethodCallType =:= class_method_call; MethodCallType =:= metaclass_method_call ->
-    %% No guard on SessionCtx: `seed_session_context_from/1` accepts any term and
-    %% safely no-ops on unrecognised shapes, so a malformed/empty context
-    %% degrades to "no context" rather than crashing the class gen_server with a
+    %% No guard on SessionCtx: `with_caller/3` accepts any term, so a malformed/empty
+    %% context degrades to "no context" rather than crashing the class gen_server with a
     %% function_clause.
-    Restore = beamtalk_class_session:seed_session_context_from(SessionCtx),
-    dispatch_class_method(Selector, Args, From, State, Restore).
+    beamtalk_class_session:with_caller(caller_pid(From), SessionCtx, fun() ->
+        dispatch_class_method(Selector, Args, From, State)
+    end).
 
 %% Run a request that runs `module`'s code once that code is loaded (BT-6804). A module's
 %% `-on_load` registers or updates the class with calls to this process, and the code server
@@ -1505,6 +1501,8 @@ call_rename_class(
             beamtalk_class_monitor:unwatch(OldName),
             beamtalk_class_monitor:watch(NewName, self()),
             ok = beamtalk_class_registry:clear_renaming(OldName, self()),
+            %% ADR 0167 §4: what the class's constructors made follows it.
+            ok = beamtalk_constructor_owner:class_gone(OldName),
             {reply, ok, State#class_state{name = NewName}};
         false ->
             %% Residual gap, not closed here (review feedback on PR #3523):
@@ -1673,70 +1671,6 @@ call_update_class(ClassInfo, #class_state{name = ClassName} = State) ->
             {reply, {ok, NewState#class_state.fields}, NewState}
     end.
 
--spec call_new(list(), #class_state{}) -> {reply, term(), #class_state{}}.
-call_new(
-    Args,
-    #class_state{
-        name = ClassName,
-        module = Module,
-        class_methods = ClassMethods
-    } = State
-) ->
-    %% When Args is non-empty and the class (or any ancestor) has a user-defined
-    %% `class new:` method, route the `new:` call through dispatch instead of the
-    %% generic field-initialisation constructor.
-    %% This lets `List new: #(1,2,3)` call `List class new:` rather than the
-    %% `Object.new:` dict-initialiser (which would error on a non-map argument).
-    %%
-    %% Note: the `classMethods` metadata includes auto-generated `new:` for all
-    %% classes, so `is_map_key/2` alone cannot distinguish user-defined from
-    %% auto-generated. We check `erlang:function_exported/3` on each module in the
-    %% superclass chain, which is true only when the BEAM module contains an
-    %% explicit `class_new:` function — correctly supporting inherited constructors.
-    %%
-    %% BT-4409: an ADR 0084 runtime fun on the class
-    %% itself for `new`/`new:` is honoured the same way: it is what turned the
-    %% caller's direct constructor path off (`direct_call_ok/2`), so this
-    %% fallback must answer it rather than the synthesized constructor.
-    Selector =
-        case Args of
-            [] -> 'new';
-            _ -> 'new:'
-        end,
-    %%
-    %% BT-4479: `new` honours an inherited user class-side `new` the same way
-    %% (`Announcer subclass: MyAnnouncer`, `MyAnnouncer new`): when an ancestor
-    %% published `defines_user_class_new0` and this class has no `new` of its
-    %% own, the send goes through class dispatch to that ancestor's `class new`
-    %% instead of the class's synthesized `new/0`. Fail-open: should dispatch
-    %% find no `new` (a stale fact), fall back to the constructor below.
-    InheritedNew = Args =:= [] andalso beamtalk_class_metadata:inherits_user_class_new(ClassName),
-    ShadowedOrChain =
-        constructor_shadowed(ClassName, Selector) orelse
-            (Args =/= [] andalso has_class_new_in_chain(ClassName, Module)),
-    DispatchResult =
-        case ShadowedOrChain orelse InheritedNew of
-            true ->
-                beamtalk_class_dispatch:handle_class_method_call(
-                    Selector, Args, ClassName, Module, ClassMethods
-                );
-            false ->
-                skip
-        end,
-    case DispatchResult of
-        {reply, Result} ->
-            {reply, Result, State};
-        {error, not_found} when not InheritedNew orelse ShadowedOrChain ->
-            Err = beamtalk_error:new(does_not_understand, ClassName, Selector),
-            {reply, {error, Err}, State};
-        _ ->
-            %% `skip`, or an inherited-`new` fact with no `new` to run.
-            case beamtalk_class_instantiation:handle_new(Args, ClassName, Module) of
-                {ok, NewResult} -> {reply, {ok, NewResult}, State};
-                {error, Error} -> {reply, {error, Error}, State}
-            end
-    end.
-
 %% BT-6544: the superclass was renamed (`reparent_subclasses/3`). The process takes the new
 %% name, so its next publish keeps it, and re-points its row again in case a publish of its own
 %% put the old name back after the renaming class re-pointed it. A class that has re-parented
@@ -1796,21 +1730,11 @@ code_change(OldVsn, State, Extra) ->
 
 -doc """
 Run a class-method (or metaclass-method) call against this class gen_server's
-state, restoring the previously-seeded session context afterwards.
-
-`Restore` is the zero-arity closure returned by `seed_session_context_from/1`.
-It is always run, even on a method-body crash, so a
-concurrent call from another session never observes a stale mirrored context.
-
-Also mirrors the caller's pid into `beamtalk_dispatch_caller_pid` for
-the duration of the call. `From` is already supplied here for free by every
-`handle_call` — no wire-protocol change, unlike the session context above.
-`File open:mode:` reads this key to resolve tier-2 (calling-actor) FileHandle
-ownership when there is no session context to fall back to (tier 1).
+state. The caller's session context and pid are mirrored around it
+(`beamtalk_class_session:with_caller/3`).
 """.
--spec dispatch_class_method(
-    atom(), list(), {pid(), term()} | term(), #class_state{}, fun(() -> ok)
-) -> {reply, term(), #class_state{}} | {noreply, #class_state{}}.
+-spec dispatch_class_method(atom(), list(), {pid(), term()} | term(), #class_state{}) ->
+    {reply, term(), #class_state{}} | {noreply, #class_state{}}.
 %% ADR 0153 decision 7 (BT-5155): `Cls hasField:`, `Cls clearField:`,
 %% `Cls fieldAt:` and `Cls fieldAt:put:` used to be answered here from the
 %% class variables, ahead of the lookup (ADR 0124, BT-4148). A class has no
@@ -1818,15 +1742,14 @@ ownership when there is no session context to fall back to (tier 1).
 %% answers, and otherwise the `Class` protocol fallthrough refuses them
 %% (`beamtalk_class_dispatch:try_class_chain_fallthrough/3`), so the send
 %% raises does_not_understand like any selector the class does not understand.
-dispatch_class_method(Selector, Args, From, State, Restore) ->
+dispatch_class_method(Selector, Args, From, State) ->
     #class_state{
         class_methods = ClassMethods,
         instance_methods = InstanceMethods,
         name = ClassName,
         module = Module
     } = State,
-    PrevCaller = put(beamtalk_dispatch_caller_pid, caller_pid(From)),
-    try
+    case
         beamtalk_class_dispatch:handle_class_method_call(
             Selector, Args, ClassName, Module, ClassMethods
         )
@@ -1840,9 +1763,6 @@ dispatch_class_method(Selector, Args, From, State, Restore) ->
             {noreply, State};
         {error, not_found} ->
             {reply, {error, not_found}, State}
-    after
-        beamtalk_class_session:restore_dict_key(beamtalk_dispatch_caller_pid, PrevCaller),
-        Restore()
     end.
 
 -doc """
@@ -1863,81 +1783,6 @@ is_field_reflection_selector(_Selector) -> false.
 -spec caller_pid({pid(), term()} | term()) -> pid() | undefined.
 caller_pid({CallerPid, _Tag}) when is_pid(CallerPid) -> CallerPid;
 caller_pid(_) -> undefined.
-
--doc """
-Read the immediate caller's pid mirrored by `dispatch_class_method/5` for the
-duration of the current class-method call, or `undefined` outside one (or on a
-dispatch path — self-send, `perform:`, test-execution spawn — that reaches a
-class method without going through `dispatch_class_method/5` at all).
-
-This is the accessor consumers should use rather than reading the
-`beamtalk_dispatch_caller_pid` process-dictionary key directly, so the
-coupling between writer and reader is greppable/xref-visible instead of a bare
-atom shared by convention between two apps.
-""".
--spec dispatch_caller_pid() -> pid() | undefined.
-dispatch_caller_pid() ->
-    case get(beamtalk_dispatch_caller_pid) of
-        Pid when is_pid(Pid) -> Pid;
-        _ -> undefined
-    end.
-
--doc """
-Whether an ADR 0084 runtime class-method fun of `ClassName` answers the
-constructor `Selector` (`new` or `new:`) (BT-4409). The `{new, _}` handler then
-runs it like any other class method (`handle_class_method_call/5`) instead of
-the synthesized constructor, so a constructor shadowed after a caller warmed up
-is honoured on the path the caller falls back to. The raw shadow flag
-(`beamtalk_class_shadow_flags:is_shadowed/1`, one `persistent_term` read)
-pre-screens the common unshadowed class. Only the class's own runtime funs
-count: an ancestor's `new:` fun is declined on the direct path through
-`beamtalk_class_metadata:chain_has_user_new1/1`.
-""".
--spec constructor_shadowed(class_name(), selector()) -> boolean().
-constructor_shadowed(ClassName, Selector) ->
-    beamtalk_class_shadow_flags:is_shadowed(ClassName) andalso
-        beamtalk_class_metadata:lookup_class_method_fun(ClassName, Selector) =/= error.
-
--doc """
-Check whether `class_new:/2` is exported anywhere in the superclass chain.
-
-Walks the ETS hierarchy table from `ClassName` upward.  Returns `true` as soon as
-a module exporting `class_new:'/2` is found, `false` if none is found in the chain.
-This correctly supports inherited `class new:` constructors: a subclass that does
-not override `class new:` will still route through the parent's implementation.
-
-We use `function_exported/3` rather than checking the `classMethods` metadata map
-because the metadata includes auto-generated `new:` entries for all classes,
-making it impossible to distinguish user-defined from auto-generated with a map
-key check alone.
-""".
--spec has_class_new_in_chain(class_name(), atom()) -> boolean().
-has_class_new_in_chain(ClassName, Module) ->
-    %% Each ancestor's module comes from its published row: no call into
-    %% another class process while this one is inside a call, and an ancestor
-    %% with no row (gone) ends the chain, as an unregistered one did before.
-    StepFun = fun
-        (Name, 0) ->
-            step_class_new(Module, Name);
-        (Name, _Depth) ->
-            case beamtalk_class_metadata:lookup_module(Name) of
-                {ok, AncestorModule} -> step_class_new(AncestorModule, Name);
-                not_found -> not_found
-            end
-    end,
-    beamtalk_hierarchy:walk_ancestors(ClassName, StepFun, ?MAX_HIERARCHY_DEPTH) =:= {found, true}.
-
--spec step_class_new(atom(), class_name()) -> beamtalk_hierarchy:step_result(true).
-step_class_new(Module, Name) ->
-    case erlang:function_exported(Module, 'class_new:', 2) of
-        true ->
-            {found, true};
-        false ->
-            case beamtalk_class_metadata:lookup_superclass(Name) of
-                {ok, Super} -> {next, Super};
-                not_found -> {next, none}
-            end
-    end.
 
 -doc """
 Read __beamtalk_meta/0 from a compiled module.

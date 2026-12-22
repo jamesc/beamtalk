@@ -39,9 +39,10 @@ type SupervisionStrategy = #oneForOne | #oneForAll | #restForOne
 /// - **A start runs in the process that makes it**, also from inside one of
 ///   the class's own class methods (`class make => self spawnWith: …`), so
 ///   its configuration may send to the class (`MySup settings`). Only a start
-///   inside a class-side `startLink` or `startLink:` runs in the class's
-///   process: its configuration must not send `new`, `new:`, `startLink` or
-///   `startLink:` to the class, which is busy with the start.
+///   inside a class-side `startLink` or `startLink:` runs elsewhere, in the
+///   class's constructor owner: its configuration must not send `new`,
+///   `new:`, `startLink` or `startLink:` to the class, because the owner is
+///   busy with the start.
 ///
 /// Each setting is a separate send, so put expensive work (reading files,
 /// say) in `childSpecs` only.

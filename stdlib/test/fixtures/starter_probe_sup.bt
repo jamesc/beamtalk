@@ -13,7 +13,7 @@ Supervisor subclass: StarterProbeSup
 
   class ensure => self supervise
 
-  // Process-bound: runs in the class process.
+  // Process-bound: runs in the class's constructor owner.
   class startLink => self supervise
 
   childSpecs => StarterProbeSup workers
