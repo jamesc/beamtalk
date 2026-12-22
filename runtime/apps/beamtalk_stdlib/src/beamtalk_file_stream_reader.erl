@@ -98,7 +98,9 @@ open file description. On Linux, opening `/dev/stdin` (`/proc/self/fd/0`)
 creates a new description, so the flag stays with this reader. On macOS and
 the BSDs, opening `/dev/fd/0` duplicates fd 0, and the description is shared
 with the runtime's own stdin and, on a terminal, the parent shell; a VM that
-halted mid-read could leave the shell's terminal non-blocking. On Windows,
+halted mid-read could leave the shell's terminal non-blocking. The VM also
+polls with `kqueue` on macOS, which does not report the end of file of a FIFO:
+a read that waits for it would never answer (BT-6821). On Windows,
 `prim_file:get_handle/1` answers a `HANDLE`, not a C runtime descriptor.
 Those systems keep the `file:open/2` behaviour.
 """.
@@ -139,7 +141,8 @@ terminal_device(Rdev) ->
 -doc """
 Open `PathStr` for reading and answer the reader process as an I/O device.
 
-The calling process owns the reader: it closes when the caller exits.
+The calling process owns the reader: it closes when the caller exits. Linux
+only: call it for a path `wants_stream_reader/1` accepts.
 Answers `{error, Reason}` with the posix reason when the path cannot be
 opened.
 """.
