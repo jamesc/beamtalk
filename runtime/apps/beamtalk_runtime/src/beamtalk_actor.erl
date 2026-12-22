@@ -524,8 +524,8 @@ Handles the full spawn sequence:
 
 Deliberately uses `gen_server:start/3` (unlinked), not
 `gen_server:start_link/3`, in the common case. `spawn`/`spawnWith:` can run
-from inside a class gen_server's `{spawn, _}` handler (dynamic dispatch,
-`beamtalk_class_instantiation:handle_spawn/4`) or a class method body
+from any sender, however short-lived (dynamic dispatch,
+`beamtalk_class_instantiation:handle_spawn/4`), or from a class method body
 executing in the class's own process (`self spawn` /
 `class_self_spawn/3,4`) — either way, this function's caller is whatever
 process is evaluating the spawn expression, which linking would tie the

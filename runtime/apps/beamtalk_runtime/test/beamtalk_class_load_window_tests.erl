@@ -10,7 +10,9 @@ A class is never found before its methods while it loads (BT-6781).
 Each test stops the loader at one step of class loading or registration and sends to the
 class from another process, as generated code does: `erlang:whereis/1` of the registered
 name, then `beamtalk_object_class:class_send/3`. The name is registered before `init/1`
-runs, so such a send can reach a class whose first start has not returned.
+runs, so such a send can reach a class whose first start has not returned. `new` waits in the
+class process and `spawn` in the sender (ADR 0167 §3); neither may run before the module's
+code is current, nor hold the load up.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -27,6 +29,22 @@ teardown(_) ->
     %% Every module a test mocked too.
     _ = meck:unload(),
     ok.
+
+load_window_start_test_() ->
+    {foreach, fun setup/0, fun teardown/1, [
+        {atom_to_list(Sel) ++ " " ++ Title, fun() -> Test(Sel) end}
+     || Sel <- [new, spawn],
+        {Title, Test} <- [
+            {"sent before the row is published does not stall the load", fun start_before_row/1},
+            {"sent while the on_load runs on after the start does not stall the load",
+                fun start_during_on_load/1},
+            {"waits for the module an update gave the class meanwhile",
+                fun start_during_load_of_new_module/1},
+            {"sent while a deleted module loads again does not stall the load",
+                fun start_during_load_of_deleted_module/1},
+            {"to a class whose module is not loaded loads it", fun start_loads_module/1}
+        ]
+    ]}.
 
 load_window_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
@@ -47,14 +65,9 @@ load_window_test_() ->
         {"a class being removed is not waited for", fun no_wait_for_a_removal/0},
         {"a class sending to itself inside its own start does not wait for itself",
             fun send_inside_own_start/0},
-        {"new sent before the row is published does not stall the load", fun new_before_row/0},
-        {"new sent while the on_load runs on after the start does not stall the load",
-            fun new_during_on_load/0},
-        {"new waits for the module an update gave the class meanwhile",
-            fun new_during_load_of_new_module/0},
-        {"new sent while a deleted module loads again does not stall the load",
-            fun new_during_load_of_deleted_module/0},
-        {"new to a class whose module is not loaded loads it", fun new_loads_module/0},
+        {"spawn during a reload does not wait for the class process", fun spawn_during_reload/0},
+        {"spawn of a class whose module does not load raises, and does not wait",
+            fun spawn_module_never_loads/0},
         {"new during a reload does not stall the load", fun new_during_reload/0},
         {"new to a class whose superclass is loading", fun new_with_superclass_loading/0},
         {"the caller's timeout bounds the wait for a loading class", fun caller_timeout/0},
@@ -262,62 +275,65 @@ send_inside_own_start() ->
     beamtalk_test_class:stop(Name).
 
 %% BT-6804: `new` runs in the class process. The request is queued there before the load's
-%% own calls, and the module's code is held back until the load has ended.
-new_before_row() ->
-    {Name, Module, Bin} = compiled_class("BT6804Row", [foo]),
+%% own calls, and the module's code is held back until the load has ended. `spawn` waits for
+%% the same end in the sender.
+start_before_row(Sel) ->
+    {Name, Module, Bin} = instantiable_class(Sel, "BT6804Row"),
     hold_at(publish_class, 5, Name),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
     Class = held(),
-    Sender = send(Name, new),
+    Sender = send(Name, Sel),
     settled(Sender),
     Class ! release,
     ?assertEqual({value, ok}, answer(Loader)),
-    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    ?assertEqual(Module, started(answer(Sender))),
     unload(Name, Module).
 
 %% The start has returned and the `-on_load` is still running: the class process answers
-%% the load's next call while `new` waits, and `new` answers once the load has ended.
-new_during_on_load() ->
-    {Name, Module, Bin} = compiled_class("BT6804Load", [foo]),
+%% the load's next call while the send waits, and the send answers once the load has ended.
+start_during_on_load(Sel) ->
+    {Name, Module, Bin} = instantiable_class(Sel, "BT6804Load"),
     ok = hold_after_start(Name),
     {Loader, OnLoad} = load_held(Module, Bin),
     Class = class_pid(Name),
-    Sender = send(Name, new),
+    Sender = send(Name, Sel),
     settled(Sender),
     ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
-    ?assertMatch({match, _}, re:run(timeout_message(Class, new), "is still loading")),
+    ?assertMatch({match, _}, re:run(timeout_message(Class, Sel), "is still loading")),
     OnLoad ! release,
     ?assertEqual({value, ok}, answer(Loader)),
-    ?assertEqual({value, {new, Module}}, answer(Sender)),
-    ?assertEqual({value, {new, Module}}, answer(send(Name, new))),
+    ?assertEqual(Module, started(answer(Sender))),
+    ?assertEqual(Module, started(answer(send(Name, Sel)))),
     unload(Name, Module).
 
-new_during_load_of_new_module() ->
-    {Name, Module1, Bin1} = compiled_class("BT6804Swap", [foo]),
+start_during_load_of_new_module(Sel) ->
+    {Name, Module1, Bin1} = instantiable_class(Sel, "BT6804Swap"),
     Module2 = beamtalk_test_unique:atom("bt6804_module"),
-    {Module2, Bin2} = beamtalk_test_module:compile(class_source(Module2, Name, none, [foo])),
+    {Module2, Bin2} = beamtalk_test_module:compile(
+        class_source(Module2, Name, superclass(Sel), [foo])
+    ),
     ok = hold_after_start(Name),
     {Loader1, OnLoad1} = load_held(Module1, Bin1),
     Class = class_pid(Name),
-    Sender = send(Name, new),
+    Sender = send(Name, Sel),
     settled(Sender),
     {Loader2, OnLoad2} = load_held(Module2, Bin2),
     OnLoad1 ! release,
     ?assertEqual({value, ok}, answer(Loader1)),
-    %% The class process stays free: it answers twice, before and after it got `new` back.
+    %% The class process stays free: it answers twice, before and after it got a `new` back.
     ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
-    ?assertBtError(timeout, Name, new, beamtalk_object_class:class_send(Class, new, [], 10)),
+    ?assertBtError(timeout, Name, Sel, beamtalk_object_class:class_send(Class, Sel, [], 10)),
     ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
     OnLoad2 ! release,
     ?assertEqual({value, ok}, answer(Loader2)),
-    ?assertEqual({value, {new, Module2}}, answer(Sender)),
+    ?assertEqual(Module2, started(answer(Sender))),
     unload(Name, Module1),
     beamtalk_test_module:unload(Module2).
 
 %% The class outlives its module's code. The load then updates the class, held here before
-%% that call, with `new` already waiting.
-new_during_load_of_deleted_module() ->
-    {Name, Module, Bin} = compiled_class("BT6804Again", [foo]),
+%% that call, with the send already waiting.
+start_during_load_of_deleted_module(Sel) ->
+    {Name, Module, Bin} = instantiable_class(Sel, "BT6804Again"),
     ok = beamtalk_test_module:load_binary(Module, Bin),
     beamtalk_test_module:unload(Module),
     Test = self(),
@@ -328,17 +344,17 @@ new_during_load_of_deleted_module() ->
     end),
     Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
     OnLoad = held(),
-    Sender = send(Name, new),
+    Sender = send(Name, Sel),
     settled(Sender),
     OnLoad ! release,
     ?assertEqual({value, ok}, answer(Loader)),
-    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    ?assertEqual(Module, started(answer(Sender))),
     unload(Name, Module).
 
 %% Nobody else is loading it: the send itself brings the module in, whose `-on_load` calls
 %% the class process that got the send.
-new_loads_module() ->
-    {Name, Module, Bin} = compiled_class("BT6804Lazy", [foo]),
+start_loads_module(Sel) ->
+    {Name, Module, Bin} = instantiable_class(Sel, "BT6804Lazy"),
     ok = beamtalk_test_module:load_binary(Module, Bin),
     beamtalk_test_module:unload(Module),
     {beamtalk_string, Tmp} = beamtalk_file:'tempDirectory'(),
@@ -348,12 +364,37 @@ new_loads_module() ->
     ok = file:write_file(File, Bin),
     true = code:add_patha(Dir),
     try
-        ?assertEqual({value, {new, Module}}, answer(send(Name, new)))
+        ?assertEqual(Module, started(answer(send(Name, Sel))))
     after
         code:del_path(Dir),
         file:del_dir_r(Dir)
     end,
     unload(Name, Module).
+
+%% The class process is held inside the update, which does not concern a `spawn`: the module's
+%% old code is current until the load ends.
+spawn_during_reload() ->
+    {Name, Module, Bin} = instantiable_class(spawn, "BT6706Reload"),
+    ok = beamtalk_test_module:load_binary(Module, Bin),
+    ?assertEqual(Module, started(answer(send(Name, spawn)))),
+    hold_at(refresh_xref, 2, Name),
+    {Module, Bin2} = beamtalk_test_module:compile(
+        class_source(Module, Name, 'Actor', [foo, bar])
+    ),
+    Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin2) end),
+    Class = held(),
+    ?assertEqual(Module, started(answer(send(Name, spawn)))),
+    Class ! release,
+    ?assertEqual({value, ok}, answer(Loader)),
+    ?assertEqual(Module, started(answer(send(Name, spawn)))),
+    unload(Name, Module).
+
+spawn_module_never_loads() ->
+    {Name, Module, Bin} = instantiable_class(spawn, "BT6706Gone"),
+    ok = beamtalk_test_module:load_binary(Module, Bin),
+    beamtalk_test_module:unload(Module),
+    ?assertException(error, _, class_send(Name, spawn)),
+    beamtalk_test_class:stop(Name).
 
 new_during_reload() ->
     {Name, Module, Bin} = compiled_class("BT6804Reload", [foo]),
@@ -396,7 +437,9 @@ caller_timeout() ->
         ?assertBtError(
             timeout, Name, Selector, beamtalk_object_class:class_send(Class, Selector, Args, 10)
         )
-     || {Selector, Args} <- [{foo, []}, {new, []}, {'new:', [#{}]}]
+     || {Selector, Args} <- [
+            {foo, []}, {new, []}, {'new:', [#{}]}, {spawn, []}, {'spawnWith:', [#{}]}
+        ]
     ],
     Class ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
@@ -445,9 +488,28 @@ reload_adds_override() ->
 %%% ============================================================================
 
 compiled_class(Prefix, Selectors) ->
+    compiled_class(Prefix, none, Selectors).
+
+%% A class that `Sel` (`new` or `spawn`) instantiates.
+instantiable_class(Sel, Prefix) ->
+    compiled_class(Prefix, superclass(Sel), [foo]).
+
+superclass(new) -> none;
+superclass(spawn) -> 'Actor'.
+
+%% The module that answered a `new` or a `spawn`.
+started({value, {new, Module}}) ->
+    Module;
+started({value, #beamtalk_object{class_mod = Module, pid = Pid}}) ->
+    beamtalk_test_proc:kill_and_wait(Pid),
+    Module.
+
+compiled_class(Prefix, Superclass, Selectors) ->
     Name = beamtalk_test_unique:atom(Prefix),
     Module = beamtalk_test_unique:atom("bt6804_module"),
-    {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, none, Selectors)),
+    {Module, Bin} = beamtalk_test_module:compile(
+        class_source(Module, Name, Superclass, Selectors)
+    ),
     {Name, Module, Bin}.
 
 unload(Name, Module) ->
@@ -574,17 +636,21 @@ settled({Pid, _Ref}) ->
     end).
 
 %% A module shaped like a compiled class module: `-on_load` registers the class, and
-%% `class_<sel>/1` answers `{Module, Sel}`.
+%% `class_<sel>/1` answers `{Module, Sel}`. `spawn/0` starts a process that only waits.
 class_source(Module, Name, Superclass, Selectors) ->
     lists:flatten([
         io_lib:format("-module(~p).\n-on_load(register_class/0).\n", [Module]),
-        "-export([new/0, register_class/0, '$handle_undefined_function'/2]).\n",
+        "-export([new/0, spawn/0, register_class/0, '$handle_undefined_function'/2]).\n",
         [io_lib:format("-export([class_~p/1]).\n", [S]) || S <- Selectors],
         "'$handle_undefined_function'(F, A) ->\n",
         io_lib:format(
             "    beamtalk_class_dispatch:undefined_class_function(~p, ~p, F, A).\n", [Module, Name]
         ),
         io_lib:format("new() -> {new, ~p}.\n", [Module]),
+        io_lib:format(
+            "spawn() -> {beamtalk_object, ~p, ~p, spawn(erlang, hibernate, [m, f, []])}.\n",
+            [Name, Module]
+        ),
         [io_lib:format("class_~p(_Self) -> {~p, ~p}.\n", [S, Module, S]) || S <- Selectors],
         io_lib:format(
             "register_class() ->\n"
