@@ -42,7 +42,7 @@
 /// without `SystemRoot`, which is not passed through either:
 ///
 /// ```beamtalk
-/// env := #{"PATH" => (System getEnv: "PATH"), "HOME" => (System getEnv: "HOME")}
+/// env := #{"PATH" => (System getEnv: "PATH"), "HOME" => (System getEnv: "HOME")}.   // => _
 /// ```
 ///
 /// Without a `PATH`, a bare command name is looked up in the operating system's

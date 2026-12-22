@@ -237,8 +237,7 @@ init(#{cleanEnv := _}) ->
     %% A `spawnWith:` key this class does not take: starting anyway would hand
     %% the child the whole inherited environment.
     Err0 = beamtalk_error:new(type_error, 'ReactiveSubprocess', 'spawnWith:'),
-    {stop,
-        beamtalk_error:with_hint(Err0, <<"Use open:args:cleanEnv:dir:notify: for cleanEnv">>)};
+    {stop, beamtalk_error:with_hint(Err0, <<"Use open:args:cleanEnv:dir:notify: for cleanEnv">>)};
 init(Config) ->
     beamtalk_logging_config:set_domain(stdlib),
     Executable = maps:get(executable, Config),

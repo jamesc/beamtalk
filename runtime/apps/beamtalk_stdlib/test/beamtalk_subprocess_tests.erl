@@ -719,4 +719,3 @@ reactive_spawn_with_clean_env_is_refused_test() ->
         {error, #beamtalk_error{kind = type_error}},
         beamtalk_reactive_subprocess:start(#{executable => <<"env">>, cleanEnv => #{}})
     ).
-
