@@ -26,7 +26,9 @@ the link (BT-6883). Without that, a command written to a binary that has just
 died would end the caller with `epipe`. So a binary that goes away without the
 caller closing the port is always the message `{Port, {exit_status, Status}}`,
 where `Status` is its exit status or the posix reason (`epipe`), and a command
-to it either is sent or raises `badarg`.
+to it either is sent or finds the port already closed. `spawn_child/5`,
+`start_child/5` and `kill_child/2` then answer as usual, since the owner is
+told by the `exit_status`; `write_stdin/3` raises `badarg`.
 
 == Protocol ==
 
@@ -222,7 +224,7 @@ Spawn a subprocess through the exec port (no custom env or dir).
 `Executable` is an absolute path or a name resolvable via PATH.
 `Args` is a list of binary strings.
 """.
--spec spawn_child(port(), non_neg_integer(), binary(), [binary()]) -> true.
+-spec spawn_child(port(), non_neg_integer(), binary(), [binary()]) -> ok.
 spawn_child(Port, ChildId, Executable, Args) ->
     spawn_child(Port, ChildId, Executable, Args, #{}).
 
@@ -235,10 +237,10 @@ and `{exit, ChildId, -1}`. Use `start_child/5` to be told.
   `env => #{binary() => binary()}` — extra environment variables
   `dir => binary()`                — working directory
 """.
--spec spawn_child(port(), non_neg_integer(), binary(), [binary()], map()) -> true.
+-spec spawn_child(port(), non_neg_integer(), binary(), [binary()], map()) -> ok.
 spawn_child(Port, ChildId, Executable, Args, Options) ->
     Cmd = child_command(spawn, ChildId, Executable, Args, maps:get(env, Options, #{}), Options),
-    port_command(Port, term_to_binary(Cmd)).
+    send_unless_closed(Port, Cmd).
 
 -doc """
 Ask the binary to start a subprocess and to answer `{started, ChildId}` or
@@ -257,7 +259,11 @@ start_child(Port, ChildId, Executable, Args, Options) ->
             _ -> {false, maps:get(env, Options, #{})}
         end,
     Cmd = child_command(start, ChildId, Executable, Args, Env, Options),
-    try port_command(Port, term_to_binary(Cmd#{clean_env => Clean})) of
+    send_unless_closed(Port, Cmd#{clean_env => Clean}).
+
+%% For a command whose loss the owner learns from the `exit_status`.
+send_unless_closed(Port, Cmd) ->
+    try port_command(Port, term_to_binary(Cmd)) of
         true -> ok
     catch
         error:badarg -> ok
@@ -279,10 +285,10 @@ child_command(Command, ChildId, Executable, Args, Env, Options) ->
     end.
 
 -doc "Send a graceful kill to a subprocess (SIGTERM, then SIGKILL after 2s).".
--spec kill_child(port(), non_neg_integer()) -> true.
+-spec kill_child(port(), non_neg_integer()) -> ok.
 kill_child(Port, ChildId) ->
     Cmd = #{command => kill, child_id => ChildId},
-    port_command(Port, term_to_binary(Cmd)).
+    send_unless_closed(Port, Cmd).
 
 -doc "Write data to a subprocess's stdin.".
 -spec write_stdin(port(), non_neg_integer(), binary()) -> true.
