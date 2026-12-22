@@ -114,10 +114,10 @@ fn self_send_of_the_keyword_constructor_is_guarded() {
     );
 }
 
-/// BT-6780: a generated keyword constructor whose function name would not fit
-/// in an atom is registered under its hashed selector (BT-1408), so the guard
-/// and the lookup from the receiver ask for that name. 252 bytes fit in an atom
-/// on their own; 280 do not.
+/// BT-6780: the guard and the lookup from the receiver ask for a generated
+/// keyword constructor under the selector it is registered as: as written while
+/// that fits in an atom (252 bytes do, though the function name does not,
+/// BT-6797), else hashed (280).
 #[test]
 fn self_send_of_a_long_keyword_constructor_uses_its_registered_selector() {
     for length in [252, 280] {
@@ -137,9 +137,8 @@ fn self_send_of_a_long_keyword_constructor_uses_its_registered_selector() {
             "test",
         );
         assert_compiles_through_erlc("test", &code);
-        let registered =
-            crate::core_erlang::selector_mangler::safe_class_method_selector(&selector);
-        assert!(registered.starts_with("kw_"), "{registered}");
+        let registered = crate::core_erlang::selector_mangler::safe_atom_name(&selector);
+        assert_eq!(registered.starts_with("kw_"), length > 255, "{registered}");
         let make = function_text(&code, "'class_make:'/2 = fun");
         assert!(
             make.contains(&format!("'class_self_send'(ClassSelf, '{registered}', [")),
@@ -152,8 +151,5 @@ fn self_send_of_a_long_keyword_constructor_uses_its_registered_selector() {
             )),
             "{named}"
         );
-        for method in [make, named] {
-            assert!(!method.contains(&format!("'{selector}'")), "{method}");
-        }
     }
 }

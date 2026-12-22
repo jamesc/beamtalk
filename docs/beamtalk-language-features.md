@@ -1346,6 +1346,18 @@ This is a deliberate limit, not a gap to be closed. The keyed containers decide 
 
 Both containers use `=:=` for identity, so they agree with each other and with `List>>includes:` — `Set new add: 1 |> add: 1.0` holds two elements, matching a `Dictionary` keyed on `1` and `1.0`. What they cannot do is consult a user-defined `equals:`.
 
+##### `hash` cannot be defined
+
+For the same reason, **declaring `hash` is a compile error**, on either side of a class, in a `>>` method or extension, in a protocol, and in a `ClassBuilder` (which refuses it at `register`). `x hash` is compiled to Erlang's `phash2` of the value, and `Set`, `Dictionary` and `List>>unique` never ask an object for one. `Object>>hash` is `sealed`, and `x perform: #hash` answers the same as `x hash`. A class that wants a key of its own gives the method another name, such as `cacheKey`, or stores its data in one normal form. A class compiled before this rule still loads. A value class compiled that way still runs its own `hash` for `perform: #hash` until it is recompiled.
+
+<!-- btskip: does not run as written: `hash` cannot be defined -->
+```beamtalk
+Value subclass: Money
+  field: cents :: Integer = 0
+  hash -> Integer => self.cents
+  // error: `hash` cannot be defined
+```
+
 ##### What honours `equals:`
 
 | | Compares with |
@@ -1533,7 +1545,7 @@ Common uses:
 - **Factory methods:** `Counter spawn`, `Point x: 3 y: 4` (auto-generated from `field:` declarations)
 - **FFI namespaces:** `File readAll: path`, `Json parse: str` — class methods wrapping Erlang modules
   **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. The class's gen_server (the class process) runs it only when the selector is process-bound. A class method installed as a runtime fun (ADR 0084, such as one from `ClassBuilder classMethods:`) follows the same rule: it runs in the caller too, and only installing it goes through the class process:
-  - `new`, `new:`, `startLink`, `startLink:`, `spawn`, `spawnWith:`, `supervise`, `spawnAs:`, `spawnWith:as:`, and the `TestCase` run selectors `runAll`, `runAll:`, `run:` and `run:method:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. Two constructor shapes build in the caller anyway, behind the same run-time guard: a `Value`'s synthesized `new`/`new:`, and a class-side `new` whose whole body is a plain FFI forward (`class new => (Erlang erlang) make_ref`, only literal arguments, and not one of the process-sensitive calls in the curated table the `class-method-process-resource` lint reads, such as `ets new:`, `spawn_link`, `gen_udp open:` or a link or monitor: those stay in the class process; FFI outside that table runs in the caller, as for any in-caller class method) or `self delegate` on a `native:` class, on a concrete class whose superclass chain is fully known (BT-4464: `Reference new`, `Random new`, `Queue new`, `Announcer new`). A class-side `new:` runs in the caller like an ordinary class method when its whole body forwards to one of the class's own in-caller class methods with its parameter or literals, and that method's own body is a plain FFI forward or its selector primitive (`class new: elements => self withAll: elements`), or is such an FFI forward, on the same kind of class (BT-4475: `List new:`, `Set new:`, `Array new:`, `Tuple new:`; not `AtomicCounter new:`, whose ETS table belongs to the process that creates it).
+  - `new`, `new:`, `startLink`, `startLink:`, `spawn`, `spawnWith:`, `supervise`, `spawnAs:`, `spawnWith:as:`, and the `TestCase` run selectors `runAll`, `runAll:`, `run:` and `run:method:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. Two constructor shapes build in the caller anyway, behind the same run-time guard: a `Value`'s synthesized `new`/`new:`, and a class-side `new` whose whole body is a plain FFI forward (`class new => (Erlang erlang) make_ref`, only literal arguments, and not one of the process-sensitive calls in the curated table the `class-method-process-resource` lint reads, such as `ets new:`, `spawn_link`, `gen_udp open:` or a link or monitor: those stay in the class process; FFI outside that table runs in the caller, as for any in-caller class method) or `self delegate` on a `native:` class, on a concrete class whose superclass chain is fully known (BT-4464: `Reference new`, `Random new`, `Queue new`, `Announcer new`). A class-side `new:` runs in the caller like an ordinary class method when its whole body forwards to one of the class's own in-caller class methods with its parameter or literals, and that method's own body is a plain FFI forward or its selector primitive (`class new: elements => self withAll: elements`), or is such an FFI forward, on the same kind of class (BT-4475: `List new:`, `Set new:`, `Array new:`, `Tuple new:`; not `AtomicCounter new:`, which is `self delegate`).
 
   `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time against the class's published process-bound list (memoised per class and selector), so it holds however the method is reached: a literal send, a class in a variable, `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
   - **`class-method-process-resource`** — the method runs in the caller, and the call creates a resource tied to the calling process (`ets:new`, `erlang:open_port`, `spawn_link`, `link`, `monitor`, `register`, `erlang:send_after`/`start_timer`, `timer:send_after`/`send_interval`/`apply_interval`/`apply_repeatedly`) or acts on the calling process itself (`self()`, the process dictionary, `process_flag`, `unlink`, `demonitor`). The resource is the caller's, not the class process's. The fix is to move ownership to an Actor (create the resource in its `initialize`). Suppress with `@expect class_method_process_resource`, or package-wide with `class-method-process-resource = "off"`.
@@ -1617,7 +1629,7 @@ variable first, or given to a builder outside such a cascade, is an ordinary
 closure, and its `super` belongs to the method that wrote it.
 
 **Inherited methods.** A built class inherits its superclass's methods, following
-a reload of the superclass. A `printString`, `displayString` or `hash` a
+a reload of the superclass. A `printString` or `displayString` a
 superclass writes wins over `Object`'s, as in a file-defined subclass.
 
 **Incremental piece API.** A class can be assembled one piece at a time before
@@ -3199,7 +3211,8 @@ error: Describable provides `printString`, which AuditRecord would otherwise
 
 `printString` and `displayString` inherited from `Object`/`Value` are
 exempt (they're cosmetic defaults every class is expected to replace); every
-other inherited selector — including `equals:`/`hash` — needs `overriding:`.
+other inherited selector — including `equals:` — needs `overriding:`. A trait
+cannot provide `hash`, which [no class may define](#hash-cannot-be-defined).
 
 Two traits providing the same selector to one class is a compile error
 unless the class defines that selector itself or one `uses:` line excludes
@@ -9916,6 +9929,10 @@ File open: "data.csv" do: [:handle |
 | `File exists: path` | `Boolean` | Test if a file exists |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
+| `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
+| `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
+| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable` and `mode`, links not followed |
+| `File setMode: path mode: 8r600` | `Result(Nil, Error)` | Set the permissions |
 | `File isFile: path` | `Boolean` | Test if path is a regular file |
 | `File isDirectory: path` | `Boolean` | Test if path is a directory |
 | `File mkdir: path` | `Result(Nil, Error)` | Create a directory (parent must exist) |
@@ -9924,6 +9941,7 @@ File open: "data.csv" do: [:handle |
 | `File delete: path` | `Result(Nil, Error)` | Delete a file or empty directory (a symbolic link is removed, not its target) |
 | `File deleteAll: path` | `Result(Nil, Error)` | Recursively delete a directory tree |
 | `File rename: from to: to` | `Result(Nil, Error)` | Rename/move a file or directory |
+| `File syncDirectory: path` | `Result(Nil, Error)` | Force a directory's entries to disk, so a rename or new file survives a power cut |
 | `File absolutePath: path` | `Result(String, Error)` | Resolve path to absolute |
 | `File tempDirectory` | `String` | OS temporary directory path |
 | `File open: path mode: mode` | `Result(FileHandle, Error)` | Open a handle the caller must close |
@@ -9939,6 +9957,21 @@ File rename: "output.txt" to: "target/data/output.txt"
 File delete: "target/data/output.txt"
 File deleteAll: "target/data"
 ```
+
+**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories.
+
+**Permissions.** A mode is an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never exists with other permissions and appears complete, so a secret is never readable by others. A bit that the system cannot apply is an `unsupported` error, never ignored.
+
+**Surviving a power cut.** Write a new file, `sync` its handle, `rename:to:` it over the old one, then `syncDirectory:` the directory.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| `writeNew:contents:` | yes | yes | yes |
+| `writeNew:contents:mode:`, `setMode:mode:` | yes, except the sticky bit | yes, except the sticky bit | `unsupported` error |
+| `File info:`'s `mode` | permission bits | permission bits | `nil` |
+| `syncDirectory:` | `fsync` | `F_FULLFSYNC`, which also empties the drive's cache | `unsupported` error |
+
+On Linux and macOS, `writeNew:contents:mode:` needs a file system with permissions and hard links; FAT and some network shares answer `unsupported`.
 
 #### Incremental File I/O — FileHandle
 
@@ -10429,7 +10462,7 @@ q size                        // => number of elements (O(n))
 
 ### AtomicCounter — Lock-Free Shared Counter
 
-`AtomicCounter` provides a named integer counter backed by `ets:update_counter`. Increments and decrements are atomic and safe for concurrent access from multiple actors without message-passing overhead.
+`AtomicCounter` provides a named integer counter backed by Erlang's `atomics`. Increments and decrements are atomic and safe for concurrent access from multiple actors without message-passing overhead.
 
 #### Creating a Counter
 
@@ -10447,7 +10480,7 @@ c decrement                    // atomically subtract 1, return new value
 c decrementBy: 3               // atomically subtract N, return new value
 c value                        // instantaneous read; may observe a stale value under concurrent updates or reset
 c reset                        // set to 0, return nil (not atomic with concurrent increments/decrements)
-c delete                       // destroy the backing ETS table
+c delete                       // delete the counter, return nil
 ```
 
 #### Cross-Actor Sharing
@@ -10463,7 +10496,9 @@ c increment
 
 #### Counter Lifecycle
 
-Each `AtomicCounter` owns its own named ETS table. When `delete` is called, the table is destroyed and the counter is stale. Any subsequent operations on a deleted counter raise `stale_counter`.
+A counter belongs to the runtime, not to the process that created it: it lives until `delete` or until the node stops. After `delete` the counter is stale, and any operation on it raises `stale_counter`, until `new:` creates a counter with the same name again. The stale counter can then use the new one, but not delete it: `delete` only deletes the counter it was sent to.
+
+The value is a signed 64-bit integer. An operation that would leave that range raises `argument_error` and leaves the counter unchanged.
 
 ---
 

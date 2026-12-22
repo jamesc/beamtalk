@@ -249,13 +249,10 @@ spec_to_otp(BtSpec, Mode) ->
                         %% Route through the actor's keyword class method.
                         %% StartArgs is #(selector, argsList) — compiled as an
                         %% Erlang list [Selector, ArgsList]. The selector is stored
-                        %% in source form (e.g., 'create:value:'); we prepend 'class_'
-                        %% to get the compiled function name for call_class_method_direct.
+                        %% in source form (e.g., 'create:value:'); this is its
+                        %% compiled function name, for call_class_method_direct.
                         [Selector, ArgsList] = lists:nth(3, StartElems),
-                        % elp:fixme W0023 intentional atom creation
-                        CompiledSelector = list_to_atom(
-                            "class_" ++ atom_to_list(Selector)
-                        ),
+                        CompiledSelector = beamtalk_class_dispatch:class_method_fun_name(Selector),
                         {beamtalk_supervisor, start_child_via_class_method, [
                             ChildClass, ChildModule, CompiledSelector, ArgsList
                         ]};

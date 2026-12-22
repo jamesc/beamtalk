@@ -2357,6 +2357,32 @@ bt3962_bt_spec(ClassObj, Id, StartFn, StartArgs) ->
         type => supervisor
     }.
 
+%% BT-6797: from 250 bytes on, a class method's function name is hashed.
+spec_to_otp_class_method_child_with_a_long_selector_test() ->
+    Selector = list_to_atom(lists:duplicate(250, $s)),
+    FakePid = spawn(fun() ->
+        receive
+            stop -> ok
+        end
+    end),
+    ClassObj = class_arg('BT6797LongFactory', bt6797_long_factory_mod, FakePid),
+    try
+        #{start := Start} = beamtalk_supervisor:spec_to_otp(
+            bt3962_bt_spec(ClassObj, 1, classMethod, [Selector, [1]])
+        ),
+        ?assertEqual(
+            {beamtalk_supervisor, start_child_via_class_method, [
+                'BT6797LongFactory',
+                bt6797_long_factory_mod,
+                beamtalk_class_dispatch:class_method_fun_name(Selector),
+                [1]
+            ]},
+            Start
+        )
+    after
+        retire_fake_class('BT6797LongFactory', FakePid)
+    end.
+
 spec_to_otp_supervisor_child_mapping_test() ->
     M = bt3962_map_sup_mod,
     {FakePid, ClassObj} = fake_supervisor_class('BT3962MapSupCls', M),

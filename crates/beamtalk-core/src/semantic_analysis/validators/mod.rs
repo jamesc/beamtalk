@@ -96,7 +96,7 @@ pub(crate) use native_validators::{
     check_native_delegate_return_type, check_native_state_fields,
     check_native_subclass_declares_native,
 };
-pub(crate) use operator_validators::check_non_overridable_operator_methods;
+pub(crate) use operator_validators::{check_hash_methods, check_non_overridable_operator_methods};
 pub(crate) use package_validators::check_package_qualifiers;
 pub use reserved_name_validators::MODULE_INFO_FUNCTION;
 pub(crate) use reserved_name_validators::{
