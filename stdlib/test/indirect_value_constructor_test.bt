@@ -24,3 +24,31 @@ TestCase subclass: IndirectValueConstructorTest
     leaf := self lookUp: #GcLeaf
     self assert: (leaf new: #{#x => 4, #y => 5}) x equals: 4
     self assert: leaf new y equals: 0
+
+  // BT-6691: defaults from every level of a three-level chain, literal and
+  // computed, with the redeclared field taking the nearest level's default.
+  testThreeLevelKeywordConstructorTakesEveryLevelsDefaults =>
+    leaf := Bt6691Leaf e: 50 f: 60
+    self assert: leaf class equals: Bt6691Leaf
+    self assert: leaf a equals: 1
+    self assert: leaf b equals: #(10, 20)
+    self assert: leaf c equals: "mid"
+    self assert: leaf d equals: 4
+    self assert: leaf shared equals: #mid
+    self assert: leaf e equals: 50
+    self assert: leaf f equals: 60
+
+  testThreeLevelNewTakesEveryLevelsDefaults =>
+    self assert: Bt6691Leaf new equals: (Bt6691Leaf e: 5 f: 6)
+    self assert: (Bt6691Leaf new: #{#e => 7, #a => 9}) a equals: 9
+    self assert: (Bt6691Leaf new: #{#e => 7, #a => 9}) d equals: 4
+    self should: [Bt6691Leaf new: #{#nope => 1}] raise: #unknown_field
+
+  testMiddleLevelOverridesTheRedeclaredField =>
+    mid := Bt6691Mid c: "x" d: 2 shared: #own
+    self assert: mid shared equals: #own
+    self assert: mid b equals: #(10, 20)
+    self assert: Bt6691Mid new shared equals: #mid
+
+  testKeywordConstructorStartsFromTheClassesOwnNew =>
+    self assert: (Bt6691UserNew g: 5) g equals: 5

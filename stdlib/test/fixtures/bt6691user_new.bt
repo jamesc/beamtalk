@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6691: a subclass with its own class-side `new`; its keyword constructor
+// starts from what that `new` answers.
+Bt6691Base subclass: Bt6691UserNew
+  field: g = 0
+
+  class new -> Bt6691UserNew => self new: #{#a => 100}
