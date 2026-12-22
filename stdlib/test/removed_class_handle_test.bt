@@ -1,0 +1,53 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6776: a class object held across `removeFromSystem`, as a walk over
+// `Object allSubclasses` holds one. A send through it names the class, and
+// reaches the class that holds the name once it is defined again.
+
+TestCase subclass: RemovedClassHandleTest
+  field: probes = #()
+
+  tearDown =>
+    self.probes do: [:each | each liveName isNil ifFalse: [each removeFromSystem]]
+
+  define: aName :: Symbol answering: value :: Object -> Dynamic =>
+    probe := Object classBuilder name: aName;
+      superclass: Object;
+      classMethods: #{#answer => [:_self | value]};
+      methods: #{#probe => [:_self | value]};
+      register
+    self.probes := self.probes add: probe
+    probe
+
+  errorFrom: aBlock :: Block -> Dynamic =>
+    [
+      aBlock value
+      nil
+    ] on: Error do: [:e | e]
+
+  assertRemoved: aBlock :: Block named: aName :: String =>
+    error := self errorFrom: aBlock
+    self assert: error kind equals: #class_not_found
+    self assert: (error message includesSubstring: aName) equals: true
+
+  testRemovalDuringAWalkNamesTheClass =>
+    probe := self define: #Bt6776Walked answering: 1
+    walk := Object allSubclasses
+    self assert: (walk includes: probe) equals: true
+    held := walk detect: [:c | c == probe]
+    probe removeFromSystem
+    self assertRemoved: [held includesSelector: #probe] named: "Bt6776Walked"
+    self assertRemoved: [held sourceFile] named: "Bt6776Walked"
+    self assertRemoved: [held new] named: "Bt6776Walked"
+    self assertRemoved: [held answer] named: "Bt6776Walked"
+    self assertRemoved: [held class methods] named: "Bt6776Walked"
+    self assert: held liveName equals: nil
+
+  testAHeldClassReachesTheRedefinedClass =>
+    held := self define: #Bt6776Redefined answering: 1
+    held removeFromSystem
+    self define: #Bt6776Redefined answering: 2
+    self assert: (held includesSelector: #probe) equals: true
+    self assert: held answer equals: 2
+    self assert: held new probe equals: 2

@@ -12,10 +12,57 @@ Server subclass: DeferredReplyServer
   state: tableName = nil
   state: rescueOnTerminate = false
   state: pendingKey = nil
+  state: watcher = nil
 
   // === Parking ===
   wait: key =>
     self.waiting := self.waiting at: key put: self deferReply
+    self tellWatcher
+    #ignored
+
+  // Answers once a caller has parked (or been answered by `answerThenFail:`),
+  // so a test never has to poll. The process dictionary outlives the state
+  // rollback of a method that raises.
+  awaitParked =>
+    (self.waiting size > 0 or: [((Erlang erlang) get: #answered) =:= true])
+      ifTrue: [#parked]
+      ifFalse: [self.watcher := self deferReply]
+
+  tellWatcher =>
+    self.watcher isNil ifFalse: [
+      self.watcher reply: #parked
+      self.watcher := nil
+    ]
+
+  // Answers its own caller, then raises. The caller is held first, so it has
+  // taken neither answer when the second would be sent; `resume:` lets it go.
+  answerThenFail: callerPid =>
+    replyTo := self deferReply
+    (Erlang erlang) suspend_process: callerPid
+    replyTo reply: 1
+    (Erlang erlang) put: #answered with: true
+    self tellWatcher
+    self error: "failed after answering"
+
+  // Keeps the handle outside state, where the rollback of a raise leaves it,
+  // and raises without answering.
+  keepThenFail: callerPid =>
+    (Erlang erlang) put: #kept with: self deferReply
+    (Erlang erlang) suspend_process: callerPid
+    (Erlang erlang) put: #answered with: true
+    self tellWatcher
+    self error: "failed before answering"
+
+  replyKept: value => ((Erlang erlang) get: #kept) reply: value
+
+  resume: callerPid => (Erlang erlang) resume_process: callerPid
+
+  // Parks its caller, then answers it with what the handle itself shows: two
+  // takes are equal.
+  describeHandle =>
+    first := self deferReply
+    second := self deferReply
+    first reply: #(first printString, first =:= second)
     #ignored
 
   waitingCount => self.waiting size
@@ -48,6 +95,18 @@ Server subclass: DeferredReplyServer
     self.waiting := self.waiting removeKey: key
     replyTo reply: first
     replyTo reply: second
+
+  releaseThenError: key with: value =>
+    replyTo := self.waiting at: key
+    self.waiting := self.waiting removeKey: key
+    replyTo reply: value
+    replyTo replyError: self makeError
+
+  releaseErrorThenReply: key with: value =>
+    replyTo := self.waiting at: key
+    self.waiting := self.waiting removeKey: key
+    replyTo replyError: self makeError
+    replyTo reply: value
 
   releaseError: key =>
     replyTo := self.waiting at: key

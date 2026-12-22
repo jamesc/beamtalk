@@ -336,9 +336,9 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | a crash report's last message | a send of a `secretSelectors` selector keeps its selector, but its arguments become `"[redacted]"` (also for `perform:` of that selector) |
 | `sys:get_status` logged events and a crash report's log (with `sys:log` on) | incoming secret sends, the reply to a secret call, and the state in each entry, as above |
 | the same logged events, last message and mailbox, when `secretSelectors` lists `#handleInfo:` | every plain message (see below) |
-| `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"` |
+| `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
 | the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
-| a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768) |
+| a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
 - Both methods default to `#()` on `Actor`, which leaves status output exactly as before. A subclass's lists **add to** its superclass's.
@@ -346,7 +346,8 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
 - **This protects logs and views; it is not an access control.** Anyone with Erlang access to the node (a remote shell, `observer`, or FFI calls such as `Erlang sys get_state:`) can read an actor's memory. `sys:get_state`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:log_to_file`, `sys:trace`, and the raw process dictionary and debug terms that `sys:get_status` returns beside the formatted status all show raw values, and with `sys:log` on that debug term holds the whole raw log. Don't print or log those results for an actor with secrets.
 - The crash **reason** and its stacktrace are not redacted in the actor's own `gen_server` crash report, or in the dispatch telemetry and trace of the send that failed. The `proc_lib` report and a supervisor's reports redact only a value stored under a secret slot's name in a Dictionary there. Don't raise an error whose message or value carries a secret. A raw Erlang error inside a method (a failed match, a `function_clause`) can also carry slot values in its reason or stacktrace.
-- Native actors (`native:`, ADR 0056) are not covered: their backing gen_server is hand-written, so declaring either method on one is a warning. Implement `format_status/1` in the backing module instead. To redact a supervised native child's start arguments, export `'__beamtalk_secrets'/0` from the backing module; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
+- Native actors (`native:`, ADR 0056) are not covered: their backing gen_server is hand-written, so declaring either method on one is a warning. Implement `format_status/1` in the backing module instead. To redact its state in the Inspector and the `inspect` views, and its start arguments in a supervisor's reports, export `'__beamtalk_secrets'/0` from the backing module. Only values under a listed key of a Dictionary are found, so a state kept in an Erlang record is shown as it is; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
+- **A `printString` that hides a field does not protect a crash log.** A crash log writes a value as its raw Erlang term, with every field: in a slot that is not in `secretState`, in the arguments of a send that is not in `secretSelectors`, and in the crash reason. Keep a secret in a slot that `secretState` names, and list each message that takes it as an argument in `secretSelectors`. (The message of a failed binary construction shows the value as `Tok(...)`, but the error's `details` keep the value itself.)
 - A supervisor class declares no secrets, so its own start arguments (`superviseWith:`) are not covered. Don't log or inspect a supervisor that is started with a secret under a name no child's `secretState` lists.
 - Declare both methods in the class's own file (in the class body, or as a same-file `SessionStore class >> secretState => ...`). The compiler bakes the list in from that file; a `class >> secretState` in another file is a compile error (cross-file extension methods were removed, ADR 0152).
 - `fieldAt:` and an actor's own accessors answer the real value.
@@ -3374,6 +3375,8 @@ Value forms carry `field:` **labels** while process forms are **positional**; th
 
 Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
+**An override hides a field from printed text only.** The Inspector shows every field of a value, and a crash log writes the raw value, not its `printString`. Keep a secret in an actor slot that `class secretState` names, and list the messages that take it as an argument in `class secretSelectors` (see [Secret State and Selectors](#secret-state-and-selectors-bt-4567)).
+
 ### Printable Protocol and Display Methods
 
 The `Printable` protocol is the standard contract for objects that can represent themselves as strings. It requires two methods:
@@ -4893,8 +4896,8 @@ Server subclass: Connection
 
 - **A value:** `ReplyTo` can be stored in state (a field, a `Dictionary`, a `List`). Many callers can be parked at once and answered in any order. `reply: value` makes the caller's send return `value`; `replyError: anError` makes it raise. Both answer `#ok`.
 - **Return value ignored:** after deferring, the method's return value is neither encoded nor delivered. A `typed` class needs no `@expect`: the checker skips the return-type check of a method whose body sends `self deferReply` (a conditional deferral also skips it for the non-deferred path).
-- **Raise after deferring:** the caller gets that error instead of hanging, and the method's state change is rolled back as for any failed sync call.
-- **Silent no-ops:** replying to a caller that already timed out or died, or a second reply to the same caller (the first wins), does nothing.
+- **Raise after deferring:** the caller gets that error instead of hanging, unless the method had already answered its `ReplyTo` (then the caller keeps that answer). Either way the method's state change is rolled back as for any failed sync call.
+- **Silent no-ops:** replying to a caller that already timed out or died does nothing. So does a second reply to the same caller (the first wins): it is never sent, so nothing reaches the caller's mailbox or `handleInfo:`, and it answers `#ok` like the first. This is counted on the actor's own node only: a `reply:` made on another node, with a handle passed to it, is always sent, and does not count against a later one.
 - **Stopping:** if the actor stops (`stopWith:`, `kill`, a crash) with callers parked, they raise `actor_dead`. `terminate:` may still `reply:` to rescue them.
 - **`continueWith:`:** composes; defer in the method and reply from the step.
 - **Only on `self`, in a call:** `actor deferReply` from another process (sync, async, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.
@@ -5859,7 +5862,7 @@ name := "hé"
 - **String values.** A string literal with no specifiers is its UTF-8 bytes, as in patterns (`<<"é">>` is `#(195, 169)`; in Erlang it would be the single byte 233); with `utf8`/`utf16`/`utf32` it is encoded one character at a time. A `String` held in a variable contributes its UTF-8 bytes in a `binary`/`bytes`/`bits` segment. A type or size on a string *literal* (`<<"hi"/binary>>`) is a **compile error**, "a literal string in a binary construction must not have a type or a size", because it can never build (`erlc` only warns and raises `badarg` at run time). Write `<<"hi">>`, or bind the string to a variable first.
 - **Literal checks.** The same checks as patterns, worded for construction. A literal that does not fit its segment warns and is truncated to its low bits, exactly as a variable holding that value would be (`<<(-1):4>>` warns "...is truncated to 15"). A float literal in a non-float segment, an integer literal in a `binary` segment, and a float size other than 16, 32 or 64 bits warn ("binary construction will fail"). The error rows (negative literal size, size or unit on `utf*`, `unit:` without a size on `integer`/`float`, conflicting `unit:`) are errors in both directions.
 - **Result type.** Construction always builds bytes, never text: the result is a `Binary` when the total bit size is a multiple of 8 and a [`Bitstring`](#bitstring--unaligned-bits) otherwise (`<<1:3>>`), never a `String` (use `asString` to decode). Statically the type checker answers `Binary` when every segment's size is known and the sum is a multiple of 8 (a `float` segment always counts as whole bytes: it is 16, 32 or 64 bits or fails), `Bitstring` when the known sum is not, and `Bitstring | Binary` when a variable size or a `bits` value leaves alignment unknown. Narrow a union with a `:: Binary` arm: `bin match: [b :: Binary -> b toBytes; _ -> nil]`.
-- **Run-time failures.** A value of the wrong kind for its segment (a non-integer in an `integer` segment, a non-binary in a `binary` segment), a negative or non-integer variable size, or a `binary` size larger than the value raises the BEAM's `badarg`, which surfaces as an `argument_error` `#beamtalk_error{}` whose message names the segment's 1-based position in the source, its type and the offending value (`<<16:8, v/binary>>` with `v := 1`: `binary construction: segment 2 of type 'binary': expected a binary but got: 1`). A string literal counts as one segment, however many bytes it builds. A scalar value (number, Symbol, `nil`/`true`/`false`, String, Binary) shows as its `printString`, cut to its first 32 bytes; a collection, Value Object or other compound value shows as its depth-limited Erlang term (`[1,2]`), so the error path never runs a user `printString`. `details` records `segment`, `segment_type`, `failure` (`#type` for a value of the wrong kind, `#size` for a bad size, or OTP's other reasons such as `#short` and `#unit`) and `value` (the offending size for a `#size` failure, the segment value otherwise). A construction the BEAM compiler can already see will fail (e.g. a size bound to `0 - 1`) raises the plain "invalid argument" instead.
+- **Run-time failures.** A value of the wrong kind for its segment (a non-integer in an `integer` segment, a non-binary in a `binary` segment), a negative or non-integer variable size, or a `binary` size larger than the value raises the BEAM's `badarg`, which surfaces as an `argument_error` `#beamtalk_error{}` whose message names the segment's 1-based position in the source, its type and the offending value (`<<16:8, v/binary>>` with `v := 1`: `binary construction: segment 2 of type 'binary': expected a binary but got: 1`). A string literal counts as one segment, however many bytes it builds. A scalar value (number, Symbol, `nil`/`true`/`false`, String, Binary) shows as its `printString`, cut to its first 32 bytes; a collection, Value Object or other compound value shows as its depth-limited Erlang term (`[1,2]`), so the error path never runs a user `printString`; a value whose class overrides `printString` shows none of its fields, as `Tok(...)` or, inside another value, `{'Tok','...'}`. `details` records `segment`, `segment_type`, `failure` (`#type` for a value of the wrong kind, `#size` for a bad size, or OTP's other reasons such as `#short` and `#unit`) and `value` (the offending size for a `#size` failure, the segment value otherwise). A construction the BEAM compiler can already see will fail (e.g. a size bound to `0 - 1`) raises the plain "invalid argument" instead.
 
 **An arm body is an expression, not a block.** `pattern -> [ ... ]` answers the block as a value and does **not** run its statements: `1 match: [1 -> [2 + 3]; _ -> [0]]` answers a `Block`, not `5`. A zero-parameter block body alongside non-block arms warns (`MatchArmBlock`: "this `match:` arm answers a Block without running it"); a match whose every arm is a block literal is read as an intentional dispatch table and stays silent. In an actor or `Server` method, such a block that writes a field or sends to `self` (`#tick -> [self.count := self.count + 1]`) is additionally a compile error. For an arm that needs several statements, call a method (`#tick -> self tick`), or evaluate the block in place (`#tick -> [ ... ] value`). A single field write can be the arm itself (`{#tick, n} -> self.count := self.count + n`). Suppress a deliberate block-valued arm with `@expect match_arm_block`, or the whole package with `match-arm-block = "off"` under `[diagnostics]`.
 
@@ -6603,11 +6606,18 @@ edit raises a structured `class_not_found` naming it, never `noproc`, and the
 class). Reads through a class object (`name`, `superclass`, `allSuperclasses`,
 `subclasses`, `allSubclasses`, `methods`, `allMethods`, `localMethods`,
 `includesSelector:`, `instVarNames`, `doc`, `sourceFile`, ...) answer for the class that
-holds the name, `[]` / `false` / `nil` when none does (`Counter class superclass`
-answers `Class`, as for a root class); a reflection read may restart a class that crashed.
-`shapeVersion` needs the class itself and raises `class_not_found` when none holds the name. No read or edit goes through the pid the object holds. The exceptions are `liveName`,
-which answers `nil` once the class behind the object's process is removed (BT-6291),
-and the `isKindOf:` cache, which only checks that the pids it was computed from are alive.
+holds the name. A read already under way when the class is removed answers `[]` / `false` /
+`nil` (`Counter class superclass` answers `Class`, as for a root class); a message sent after
+the removal is covered below. A reflection read may restart a class that crashed.
+`shapeVersion` needs the class itself and raises `class_not_found` when none holds the name.
+While a class holds the name, no read or edit goes through the pid the object holds. The
+exceptions are `liveName`, which answers `nil` once the class behind the object's process is
+removed (BT-6291), and the `isKindOf:` cache, which only checks that the pids it was computed
+from are alive.
+
+A message sent through a class object after its class has been removed (one held in a
+variable, or in a list from an earlier `allSubclasses`) raises `class_not_found` naming the
+class, or reaches the new class once the name is defined again; `liveName` answers `nil`.
 
 **A class object follows a rename** (BT-6479). A class object kept across `renameTo:`
 keeps working: `name` answers the new name and the edits act on the renamed class. The
@@ -6617,8 +6627,8 @@ name is resolved in this order:
    the old name after the rename wins here, since a class object stands for its name;
 2. otherwise the rename record leads from the held name to the class's current name (a
    chain of renames is followed);
-3. otherwise no class is there: a read answers `[]` / `false` / `nil` and an edit raises
-   `class_not_found`. A class removed after the rename is gone.
+3. otherwise no class is there: a read already under way answers `[]` / `false` / `nil`, and
+   a later message or an edit raises `class_not_found`. A class removed after the rename is gone.
    A class object whose class was renamed and then killed while it had no module (a
    `ClassBuilder` class) reads the same way: the kill removes the class and the rename
    record that led to it (BT-6559).
@@ -7141,7 +7151,7 @@ Cart <0.412.0> is suspended because its migration failed during a reload: Cart c
 
 A registered actor is shown by its name. What the hook raised can quote field
 values, so for a class with `secretState` the hint and the finding name the hook
-only. Finding the reason adds at most 0.2 seconds to a call that has already timed
+only, and the error log names the class, the hook and the kind of error. Finding the reason adds at most 0.2 seconds to a call that has already timed
 out. If the actor is on a node that can't be asked, or that runs an older version,
 the caller gets the general timeout error. A cast (`!`) has no waiting caller, so
 it is not told: the message stays in the actor's mailbox until the actor is

@@ -170,8 +170,10 @@ render_structural(ClassName, Fields, Depth, Width, Length) ->
     maybe_truncate(Result, Length).
 
 %% `Left` is how many bytes the enclosing level can still show. Once it is spent
-%% the fields after it are not rendered, so the length cap bounds the time too:
-%% a value held many times over would otherwise be rendered at every place.
+%% the fields after it are not rendered, so the length cap bounds the time too
+%% for values nested directly in fields: one held many times over would otherwise
+%% be rendered at every place. A field that holds a collection prints it in full
+%% first (`beamtalk_primitive:print_string/1`).
 -spec render_fields(
     [{atom(), term()}],
     non_neg_integer(),
