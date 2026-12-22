@@ -24,7 +24,9 @@ setup() ->
     ok.
 
 teardown(_) ->
-    meck:unload(beamtalk_class_publish).
+    %% Every module a test mocked too.
+    _ = meck:unload(),
+    ok.
 
 load_window_test_() ->
     {foreach, fun setup/0, fun teardown/1, [
@@ -45,6 +47,15 @@ load_window_test_() ->
         {"a class being removed is not waited for", fun no_wait_for_a_removal/0},
         {"a class sending to itself inside its own start does not wait for itself",
             fun send_inside_own_start/0},
+        {"new sent before the row is published does not stall the load", fun new_before_row/0},
+        {"new sent while the on_load runs on after the start does not stall the load",
+            fun new_during_on_load/0},
+        {"new sent while a deleted module loads again does not stall the load",
+            fun new_during_load_of_deleted_module/0},
+        {"new to a class whose module is not loaded loads it", fun new_loads_module/0},
+        {"new during a reload does not stall the load", fun new_during_reload/0},
+        {"new to a class whose superclass is loading", fun new_with_superclass_loading/0},
+        {"the caller's timeout bounds the wait for a loading class", fun caller_timeout/0},
         {"a reload that adds an override: the inherited method answers until the code is current",
             fun reload_adds_override/0}
     ]}.
@@ -247,6 +258,125 @@ send_inside_own_start() ->
     end,
     beamtalk_test_class:stop(Name).
 
+%% BT-6804: `new` runs in the class process. The request is queued there before the load's
+%% own calls, and the module's code is held back until the load has ended.
+new_before_row() ->
+    {Name, Module, Bin} = compiled_class("BT6804Row", [foo]),
+    hold_at(publish_class, 5, Name),
+    Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
+    Class = held(),
+    Sender = send(Name, new),
+    settled(Sender),
+    Class ! release,
+    ?assertEqual({value, ok}, answer(Loader)),
+    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    unload(Name, Module).
+
+%% The start has returned and the `-on_load` is still running: the class process answers
+%% the load's next call while `new` waits, and `new` answers once the load has ended.
+new_during_on_load() ->
+    {Name, Module, Bin} = compiled_class("BT6804Load", [foo]),
+    {Loader, OnLoad} = load_held_after_start(Name, Module, Bin),
+    Class = class_pid(Name),
+    Sender = send(Name, new),
+    settled(Sender),
+    ?assertEqual(Name, gen_server:call(Class, class_name, 1000)),
+    ?assertBtError(
+        timeout, Name, new, beamtalk_object_class:class_send(Class, new, [], 10)
+    ),
+    OnLoad ! release,
+    ?assertEqual({value, ok}, answer(Loader)),
+    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    ?assertEqual({value, {new, Module}}, answer(send(Name, new))),
+    unload(Name, Module).
+
+%% The class outlives its module's code. The load then updates the class, held here before
+%% that call, with `new` already waiting.
+new_during_load_of_deleted_module() ->
+    {Name, Module, Bin} = compiled_class("BT6804Again", [foo]),
+    ok = beamtalk_test_module:load_binary(Module, Bin),
+    beamtalk_test_module:unload(Module),
+    Test = self(),
+    ok = meck:new(beamtalk_class_builder, [passthrough]),
+    ok = meck:expect(beamtalk_class_builder, start_or_update, fun(N, Info) ->
+        N =:= Name andalso hold(Test),
+        meck:passthrough([N, Info])
+    end),
+    Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
+    OnLoad = held(),
+    Sender = send(Name, new),
+    settled(Sender),
+    OnLoad ! release,
+    ?assertEqual({value, ok}, answer(Loader)),
+    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    unload(Name, Module).
+
+%% Nobody else is loading it: the send itself brings the module in, whose `-on_load` calls
+%% the class process that got the send.
+new_loads_module() ->
+    {Name, Module, Bin} = compiled_class("BT6804Lazy", [foo]),
+    ok = beamtalk_test_module:load_binary(Module, Bin),
+    beamtalk_test_module:unload(Module),
+    {beamtalk_string, Tmp} = beamtalk_file:'tempDirectory'(),
+    Dir = filename:join(binary_to_list(Tmp), "bt6804_" ++ atom_to_list(Module)),
+    File = filename:join(Dir, atom_to_list(Module) ++ ".beam"),
+    ok = filelib:ensure_dir(File),
+    ok = file:write_file(File, Bin),
+    true = code:add_patha(Dir),
+    try
+        ?assertEqual({value, {new, Module}}, answer(send(Name, new)))
+    after
+        code:del_path(Dir),
+        file:del_dir_r(Dir)
+    end,
+    unload(Name, Module).
+
+new_during_reload() ->
+    {Name, Module, Bin} = compiled_class("BT6804Reload", [foo]),
+    ok = beamtalk_test_module:load_binary(Module, Bin),
+    ?assertEqual({value, {new, Module}}, answer(send(Name, new))),
+    hold_at(refresh_xref, 2, Name),
+    {Module, Bin2} = beamtalk_test_module:compile(class_source(Module, Name, none, [foo, bar])),
+    Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin2) end),
+    Class = held(),
+    %% The class process is held in the update, so `new` waits its turn there.
+    Sender = send(Name, new),
+    settled(Sender),
+    Class ! release,
+    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    ?assertEqual({value, ok}, answer(Loader)),
+    ?assertEqual({value, {new, Module}}, answer(send(Name, new))),
+    unload(Name, Module).
+
+new_with_superclass_loading() ->
+    {Base, BaseModule, BaseBin} = compiled_class("BT6804Base", [foo]),
+    Name = beamtalk_test_unique:atom("BT6804Sub"),
+    Module = beamtalk_test_unique:atom("bt6804_sub"),
+    {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, Base, [bar])),
+    {Loader, OnLoad} = load_held_after_start(Base, BaseModule, BaseBin),
+    ok = beamtalk_test_module:load_binary(Module, Bin),
+    Sender = send(Name, new),
+    ?assertEqual({value, {new, Module}}, answer(Sender)),
+    OnLoad ! release,
+    ?assertEqual({value, ok}, answer(Loader)),
+    unload(Name, Module),
+    unload(Base, BaseModule).
+
+caller_timeout() ->
+    Name = beamtalk_test_unique:atom("BT6804Timeout"),
+    hold_at(publish_class, 5, Name),
+    Definer = define(Name, info(none, #{foo => fun(_Self) -> foo end})),
+    Class = held(),
+    [
+        ?assertBtError(
+            timeout, Name, Selector, beamtalk_object_class:class_send(Class, Selector, Args, 10)
+        )
+     || {Selector, Args} <- [{foo, []}, {new, []}, {'new:', [#{}]}]
+    ],
+    Class ! release,
+    ?assertEqual({ok, Class}, answer(Definer)),
+    beamtalk_test_class:stop(Name).
+
 %% `Sub` inherits `foo`; its reload defines one. The new row is published from the new
 %% module's `-on_load`, while `Sub`'s old code is still current. A send in that moment
 %% answers the inherited method, as before the reload, not `does_not_understand`.
@@ -275,6 +405,39 @@ reload_adds_override() ->
 %%% Helpers
 %%% ============================================================================
 
+compiled_class(Prefix, Selectors) ->
+    Name = beamtalk_test_unique:atom(Prefix),
+    Module = beamtalk_test_unique:atom("bt6804_module"),
+    {Module, Bin} = beamtalk_test_module:compile(class_source(Module, Name, none, Selectors)),
+    {Name, Module, Bin}.
+
+unload(Name, Module) ->
+    beamtalk_test_class:stop(Name),
+    beamtalk_test_module:unload(Module).
+
+class_pid(Name) ->
+    erlang:whereis(beamtalk_class_registry:registry_name(Name)).
+
+%% Load a class module and stop its `-on_load` after the class's start has returned.
+load_held_after_start(Name, Module, Bin) ->
+    Test = self(),
+    ok = meck:new(beamtalk_class_builder, [passthrough]),
+    ok = meck:expect(beamtalk_class_builder, start_or_update, fun(N, Info) ->
+        Result = meck:passthrough([N, Info]),
+        N =:= Name andalso hold(Test),
+        Result
+    end),
+    Loader = run(fun() -> beamtalk_test_module:load_binary(Module, Bin) end),
+    {Loader, held()}.
+
+hold(Test) ->
+    Test ! {held, self()},
+    %% sleep: bounded, so a failed test does not hold every later class start.
+    receive
+        release -> ok
+    after 4500 -> ok
+    end.
+
 %% The kind of the structured error `Fun` raises, in the process that calls this.
 catch_kind(Fun) ->
     try
@@ -293,12 +456,7 @@ hold_at(Fun, Arity, Names) ->
     Hold = fun(Args) ->
         [
             begin
-                Test ! {held, self()},
-                %% sleep: bounded, so a failed test does not hold every later class start.
-                receive
-                    release -> ok
-                after 4500 -> ok
-                end
+                hold(Test)
             end
          || {I, Name} <- lists:enumerate(Names),
             lists:any(fun(Arg) -> named(Arg, Name) end, Args),
@@ -340,8 +498,7 @@ send(Name, Selector) ->
     run(fun() -> class_send(Name, Selector) end).
 
 class_send(Name, Selector) ->
-    Pid = erlang:whereis(beamtalk_class_registry:registry_name(Name)),
-    beamtalk_object_class:class_send(Pid, Selector, []).
+    beamtalk_object_class:class_send(class_pid(Name), Selector, []).
 
 run(Fun) ->
     run_raw(fun() -> {value, Fun()} end).

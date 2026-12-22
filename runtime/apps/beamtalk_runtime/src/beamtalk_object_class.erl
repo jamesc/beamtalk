@@ -143,7 +143,10 @@ and are enumerated through the owner of their metadata row
     %% field here uses, so a ClassBuilder `shapeVersion:` (ClassInfo, no
     %% compiled meta) and a compiled `shapeVersion:` header clause (Meta)
     %% both answer correctly from the same `shape_version/1` accessor.
-    shape_version = 1 :: pos_integer()
+    shape_version = 1 :: pos_integer(),
+    %% BT-6804: whether `module`'s code was seen loaded since the class was registered or
+    %% updated (`when_module_loaded/3`). Until then a request that runs module code checks.
+    module_loaded = false :: boolean()
 }).
 
 %%====================================================================
@@ -1308,6 +1311,18 @@ announce_loaded(ClassName) ->
     beamtalk_protocol_registry:invalidate_conforms_cache(),
     ok.
 
+handle_call({Kind, _Args} = Request, From, #class_state{module_loaded = false} = State) when
+    Kind =:= new; Kind =:= spawn
+->
+    when_module_loaded(Request, From, State);
+handle_call(
+    {Kind, _Selector, _Args, _SessionCtx} = Request,
+    From,
+    #class_state{module_loaded = false} = State
+) when
+    Kind =:= class_method_call; Kind =:= metaclass_method_call
+->
+    when_module_loaded(Request, From, State);
 handle_call(
     {spawn, Args},
     _From,
@@ -1372,6 +1387,30 @@ handle_call(
     %% function_clause.
     Restore = beamtalk_class_session:seed_session_context_from(SessionCtx),
     dispatch_class_method(Selector, Args, From, State, Restore).
+
+%% Run a request that runs `module`'s code once that code is loaded (BT-6804). A module's
+%% `-on_load` registers or updates the class with calls to this process, and the code server
+%% holds back every other caller of the module until the `-on_load` has returned. Running the
+%% request here before that would make each wait for the other until a call times out. So a
+%% helper process waits for the load and hands the request back (`handle_info/2`), which
+%% then answers the original caller; this process stays free for the load meanwhile.
+%%
+%% The check runs until the module was seen loaded once, and again after an update.
+-spec when_module_loaded(term(), gen_server:from(), #class_state{}) ->
+    {reply, term(), #class_state{}} | {noreply, #class_state{}}.
+when_module_loaded(Request, From, #class_state{name = ClassName, module = Module} = State) ->
+    case erlang:module_loaded(Module) orelse beamtalk_class_metadata:is_module_less(ClassName) of
+        true ->
+            handle_call(Request, From, State#class_state{module_loaded = true});
+        false ->
+            Class = self(),
+            _ = spawn(fun() ->
+                %% A load that fails is answered by the request itself, as it always was.
+                _ = code:ensure_loaded(Module),
+                Class ! {module_load_done, Request, From}
+            end),
+            {noreply, State}
+    end.
 
 %% ADR 0114: see rename/2's doc.
 -spec call_rename_class(class_name(), #class_state{}) -> {reply, term(), #class_state{}}.
@@ -1703,6 +1742,15 @@ handle_cast(
 handle_cast(_Msg, State) ->
     {noreply, State}.
 
+%% BT-6804: a request `when_module_loaded/3` put off.
+handle_info({module_load_done, Request, From}, State) ->
+    case handle_call(Request, From, State#class_state{module_loaded = true}) of
+        {reply, Reply, NewState} ->
+            gen_server:reply(From, Reply),
+            {noreply, NewState};
+        {noreply, _} = NoReply ->
+            NoReply
+    end;
 handle_info(_Info, State) ->
     {noreply, State}.
 
@@ -2046,7 +2094,7 @@ apply_class_info(State, ClassInfo) ->
             {ok, S} -> S
         end,
     Projected = project_class_info(
-        State#class_state{module = NewModule}, ClassInfo, Meta, NewSuperclass
+        State#class_state{module = NewModule, module_loaded = false}, ClassInfo, Meta, NewSuperclass
     ),
     NewClassMethods = Projected#class_state.class_methods,
 
