@@ -422,7 +422,8 @@ rust_archive := env_var_or_default("BEAMTALK_RUST_ARCHIVE", build_artifacts + "/
 # must run the binary that ships. It also copies them to target/plain/debug, which
 # `run-test-bunit` and the other run-only recipes that run `beamtalk` use, so they run the
 # shipped binary whatever else touches target/debug (a build with `--all-targets` puts the
-# test features back into it).
+# test features back into it). `build-rust` and `coverage-build` run it (BT-6937): the copy
+# carries the commit it was built from, and the workspace node refuses a client of another.
 build-bins:
     @{{py}} -I scripts/ci/just_recipes.py build-bins
 
@@ -440,8 +441,9 @@ pack-build DIR=build_artifacts:
 unpack-build DIR=build_artifacts:
     @{{py}} -I scripts/ci/just_recipes.py unpack-build '{{ DIR }}'
 
-# Build Rust workspace
-build-rust:
+# Build Rust workspace, then the plain binaries (`build-bins`), so no `just build` leaves
+# the copy the run-only recipes use at an older commit (BT-6937).
+build-rust: && build-bins
     @echo "🔨 Building Rust workspace..."
     @cargo build --all-targets --quiet
     @echo "✅ Rust build complete"
@@ -737,7 +739,7 @@ build-stdlib: build-rust build-erlang
 # the binary and its deps on demand. Saves minutes on cold caches, where the
 # full workspace build was the coverage job's second-biggest cost.
 #
-# `--bins` (not just `--bin beamtalk`) is load-bearing: BEAM-side port code
+# `build-bins` builds `--bins` (not just `--bin beamtalk`), which is load-bearing: BEAM-side port code
 # resolves helper binaries from `target/debug/` — `beamtalk-compiler-port`
 # (beamtalk_compiler_port.erl) and `beamtalk-exec` (beamtalk_exec_port.erl) —
 # and `resolve_sibling_binary` falls back there too. Building only the
@@ -749,17 +751,16 @@ build-stdlib: build-rust build-erlang
 # BEAM suite. The `.exe` suffix covers a Unix-flavoured shell on Windows
 # (MSYS/Cygwin), the only way this `[unix]` recipe meets one.
 [unix]
-coverage-build: build-erlang
+coverage-build: build-bins build-erlang
     #!/usr/bin/env bash
     set -euo pipefail
     echo "🔨 Building coverage prerequisites (Erlang runtime + binaries + stdlib)..."
-    cargo build --bins --quiet
     exe=""
     case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=".exe" ;; esac
     target_dir="${CARGO_TARGET_DIR:-target}"
     for bin in beamtalk-compiler-port beamtalk-exec; do
         if [ ! -x "$target_dir/debug/$bin$exe" ]; then
-            echo "❌ coverage-build: $target_dir/debug/$bin$exe missing — the BEAM port code needs it; build with --bins, not --bin beamtalk" >&2
+            echo "❌ coverage-build: $target_dir/debug/$bin$exe missing — the BEAM port code needs it; build-bins must build with --bins, not --bin beamtalk" >&2
             exit 1
         fi
     done
@@ -1700,7 +1701,7 @@ run-test-corpus PARTITION="":
 
 # The slow `beamtalk-cli` end-to-end tier (see `slow_cli_tests`). Needs `just build`
 # (the stdlib beams) and nextest. Runs `check-slow-cli-tier` first.
-test-cli-slow: check-slow-cli-tier run-test-cli-slow
+test-cli-slow: build-erlang check-slow-cli-tier run-test-cli-slow
 
 # Run-only form of `test-cli-slow`: nextest from the archive.
 run-test-cli-slow:
@@ -1794,7 +1795,7 @@ linux_rust_shards := shell(py + " scripts/ci/bt-ci ci-table count test-rust")
 # partition, run in shard 1 only (see `_test-rust`), so every test runs exactly
 # once; `check-rust-linux-partition` proves it. Run it on its own: its parameter
 # would swallow the next recipe name.
-test-rust-shard SHARD: pack-rust-tests (run-test-rust-shard SHARD) (test-doctests SHARD)
+test-rust-shard SHARD: build-erlang pack-rust-tests (run-test-rust-shard SHARD) (test-doctests SHARD)
 
 # Run-only form of `test-rust-shard` (BT-6089): shard SHARD of the fast tier from the nextest
 # archive, which it extracts into a private directory (the workspace path stays: `env!` paths are baked in).
@@ -1849,7 +1850,9 @@ lib_target_kinds := "^(lib|rlib|dylib|cdylib|staticlib|proc-macro)$"
 # nextest `--partition` spec (see `test-rust-platform-shard`).
 # `cargo test --doc` runs the doctests nextest does not. The criterion bench
 # smoke is not here: see `test-benches-smoke` (nightly only, BT-3886).
-_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="":
+# `build-erlang` (BT-6937): some of these tests start a workspace node from runtime/_build,
+# which refuses them when it was built at another commit than the test binaries.
+_test-rust CRATE FILTERSET=fast_filterset SKIP_CARGO_ARGS="" PARTITION="": build-erlang
     @{{py}} -I scripts/ci/just_recipes.py rust '--crate={{ CRATE }}' '--filterset={{ FILTERSET }}' '--skip-cargo-args={{ SKIP_CARGO_ARGS }}' '--partition={{ PARTITION }}' '--lib-kinds={{ lib_target_kinds }}'
 
 # Bench smoke (BT-3886): every criterion bench binary once, in test mode
