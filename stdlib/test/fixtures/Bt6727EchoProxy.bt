@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: the override sees the selector, the arguments and the receiver's
+// fields, and can hand a message on to the default with `super`.
+
+Value subclass: Bt6727EchoProxy
+  field: tag = #none
+
+  doesNotUnderstand: selector args: arguments =>
+    selector =:= #refused ifTrue: [^super doesNotUnderstand: selector args: arguments]
+    selector =:= #boom ifTrue: [^self error: "boom"]
+    #(self.tag, selector, arguments)

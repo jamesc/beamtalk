@@ -109,6 +109,15 @@ pub enum GapSlot {
     /// On the line of a match's `[`, before the first arm (BT-6302):
     /// anchored at the receiver's end, like [`Self::BeforeMatch`].
     AfterMatchOpen,
+    /// Between a match arm's pattern and its `when:` (BT-6739): anchored at
+    /// the guard expression's start.
+    BeforeMatchGuard,
+    /// Between a match arm's pattern or guard and its `->` (BT-6739):
+    /// anchored at the arm body's start.
+    BeforeMatchArrow,
+    /// Between a match arm's `->` and its body (BT-6739): anchored at the arm
+    /// body's start.
+    AfterMatchArrow,
     /// After a match arm's body (and its `;`), and for the last arm before
     /// the `]`: anchored at the arm body's end.
     AfterMatchArm,

@@ -92,7 +92,9 @@ impl CoreErlangGenerator {
     /// methods (class, respondsTo:, fieldNames, fieldAt:, fieldAt:put:,
     /// hasField:, clearField:, perform:, perform:withArguments:), and
     /// delegates to superclass dispatch/3 for inherited methods.
-    /// Only raises `does_not_understand` at the hierarchy root (`ProtoObject`).
+    /// Only the hierarchy root (`ProtoObject`) gives up on a selector: it calls
+    /// the receiver's `doesNotUnderstand:args:` override, or raises
+    /// `does_not_understand` (`beamtalk_dispatch:value_not_understood/3`).
     ///
     /// For classes with zero instance methods (e.g., File), generates a
     /// minimal stub that handles only `class` and `respondsTo:`, delegating
@@ -156,24 +158,16 @@ impl CoreErlangGenerator {
         } else if let Some(ref super_mod) = superclass_mod {
             self.value_inherited_default_arm(class, &class_name, super_mod)
         } else {
-            // Root of hierarchy — raise does_not_understand
+            // Root of hierarchy — the receiver's `doesNotUnderstand:args:`
+            // override answers, else does_not_understand is raised (BT-6727)
             Self::value_root_default_arm(docvec![
-                "            let <DnuClass> = call 'beamtalk_primitive':'class_of'(Self) in\n",
                 "            ",
-                BeamtalkErrorChain::new("does_not_understand", leaf::var("DnuClass"))
-                    .selector(leaf::var("Selector"))
-                    .hint(leaf::binary_lit(
-                        "Check spelling or use 'respondsTo:' to verify method exists"
-                    ))
-                    .build(
-                        vec![
-                            ErrorBinding::bracketed("DnuErr0"),
-                            ErrorBinding::bracketed("DnuErr1"),
-                            ErrorBinding::bracketed("DnuErr2"),
-                        ],
-                        Document::Str("\n            "),
-                    ),
-                "call 'beamtalk_error':'raise'(DnuErr2)\n",
+                form::call(
+                    "beamtalk_dispatch",
+                    "value_not_understood",
+                    [var("Selector"), var("Args"), var("Self")],
+                ),
+                "\n",
             ])
         };
 
@@ -264,7 +258,7 @@ impl CoreErlangGenerator {
 
     /// The `dispatch/3` default arm of a value type that has no inherited
     /// route: `not_found` (a catch-all `doesNotUnderstand:args:` handler, or
-    /// the root's DNU raise).
+    /// the root's `value_not_understood/3` call).
     fn value_root_default_arm(not_found: Document<'static>) -> Document<'static> {
         docvec!["        <_Other> when 'true' ->\n", not_found]
     }
