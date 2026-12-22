@@ -152,3 +152,23 @@ find_exec_binary_env_var_invalid_path_test() ->
     after
         restore_env("BEAMTALK_EXEC_PORT_BIN", Prev)
     end.
+
+%%% ============================================================================
+%%% read_link/1 (BT-6821)
+%%% ============================================================================
+
+%% The helper runs in a port linked to the caller. One that traps exits (most
+%% supervising actors) must not be left with the port's `'EXIT'`.
+read_link_leaves_no_message_in_a_caller_that_traps_exits_test() ->
+    Missing = filename:join(beamtalk_test_fs:base_dir(), "bt6821_no_such_link"),
+    Old = process_flag(trap_exit, true),
+    try
+        ?assertEqual({error, eio}, beamtalk_exec_port:read_link(list_to_binary(Missing))),
+        receive
+            {'EXIT', Port, _} = Stray when is_port(Port) -> error({stray_message, Stray})
+            %% sleep: asserts absence; the port's exit follows its exit status.
+        after 200 -> ok
+        end
+    after
+        process_flag(trap_exit, Old)
+    end.

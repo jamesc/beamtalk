@@ -197,7 +197,14 @@ read_link(Path) ->
                 hide,
                 use_stdio
             ]),
-            collect_output(Port, [])
+            Result = collect_output(Port, []),
+            %% The port is linked: a caller that traps exits must not find its
+            %% `'EXIT'`. `unlink/1` first, so none can arrive after the receive.
+            true = unlink(Port),
+            receive
+                {'EXIT', Port, _} -> Result
+            after 0 -> Result
+            end
     catch
         error:{exec_not_found, _} -> {error, enotsup}
     end.
