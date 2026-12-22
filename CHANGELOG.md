@@ -113,6 +113,7 @@
 
 ### Runtime
 
+- **Fix: a very large string literal loads within the default memory limit (BT-6786).** A class reload or a REPL expression holding a string of about 200 KB was killed at the 512 MB limit, because the generated code wrote the string a segment per byte. A large string now compiles to one Core Erlang string, to the same BEAM code. A large literal used as a `match:` pattern is unchanged.
 - **Fix: saving a method with a map-shape annotation no longer reports a signature change that is not there (BT-6839).** The first live save of a method typed `#{...}` compared the shape with the `Dictionary` its compiled metadata records.
 - **Fix: a field typed with a union or a builtin handle is checked when an instance is packed (BT-6839).** Versioned envelopes, cross-node sends included, graded `Port | Nil` as plain data, so the field was not rejected and a `Value` in a `Money | Nil` field got no version of its own. A union is now graded by its most restrictive member, and `Port`, `FileHandle` and `Subscription` are rejected as ADR 0126 describes. A `Pid` field, like an actor field, is rejected when persisting and allowed across nodes.
 - **Fix: on Windows a write cannot leave the project through a broken link (BT-6823).** The check that a path is inside the project took a link whose target does not exist for a plain name there, so saving through one could create a file outside the project. The link is now read with the `beamtalk-exec` helper; if that fails, the path is refused. Linux and macOS already followed such links.
