@@ -1,0 +1,71 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6700 / BT-6693: what a ClassBuilder class inherits from a compiled
+// superclass follows a hot reload of the superclass's module. It needs a live
+// workspace.
+
+Value subclass: CbrBase
+  printString -> String => "one"
+// => "CbrBase"
+
+Value subclass: CbrGreeter
+  greet => "hi one"
+// => "CbrGreeter"
+
+// `super` needs a method body, so the builder cascade lives in one.
+Object subclass: CbrMaker
+  class make => CbrGreeter classBuilder name: #CbrSuper; superclass: CbrGreeter; methods: #{#shout => [:inst | super greet]}; register
+// => "CbrMaker"
+
+CbrBase classBuilder name: #CbrBuilt; superclass: CbrBase; register
+// => _
+
+CbrMaker make
+// => _
+
+built := CbrBuilt new
+// => _
+
+sub := CbrSuper new
+// => _
+
+built printString
+// => "one"
+
+built displayString
+// => "one"
+
+sub greet
+// => "hi one"
+
+sub shout
+// => "hi one"
+
+Value subclass: CbrBase
+  printString -> String => "two"
+// => "CbrBase"
+
+Value subclass: CbrGreeter
+  greet => "hi two"
+// => "CbrGreeter"
+
+built printString
+// => "two"
+
+built displayString
+// => "two"
+
+sub greet
+// => "hi two"
+
+sub shout
+// => "hi two"
+
+// A reload that drops the override gives the inherited default back.
+Value subclass: CbrBase
+  other => 1
+// => "CbrBase"
+
+built printString
+// => "CbrBuilt()"

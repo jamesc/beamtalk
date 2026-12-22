@@ -1071,8 +1071,8 @@ impl CoreErlangGenerator {
                 Some(WellKnownSelector::WhileTrue | WellKnownSelector::WhileFalse)
             ) && let Some(Expression::Block(body)) = arguments.first()
             {
-                // The same check `generate_while_true`/`generate_while_false`
-                // use, including a stateful condition (BT-3746: a
+                // The same check `generate_while`
+                // uses, including a stateful condition (BT-3746: a
                 // condition-only write used to produce a tuple nobody
                 // unpacked).
                 if !self.while_loop_threads(receiver, body) {

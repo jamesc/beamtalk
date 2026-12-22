@@ -36,7 +36,7 @@ fn detect_narrowing_is_kind_of() {
         selector: MessageSelector::Keyword(vec![KeywordPart {
             keyword: "isKindOf:".into(),
             span: span(),
-            receiver_not_block: false,
+            block_receiver: crate::ast::BlockReceiver::default(),
         }]),
         arguments: vec![class_ref("Integer")],
         is_cast: false,
@@ -93,7 +93,7 @@ fn detect_narrowing_responds_to() {
         selector: MessageSelector::Keyword(vec![KeywordPart {
             keyword: "respondsTo:".into(),
             span: span(),
-            receiver_not_block: false,
+            block_receiver: crate::ast::BlockReceiver::default(),
         }]),
         arguments: vec![Expression::Literal(
             Literal::Symbol("doSomething".into()),
@@ -120,7 +120,7 @@ fn detect_narrowing_responds_to_non_symbol() {
         selector: MessageSelector::Keyword(vec![KeywordPart {
             keyword: "respondsTo:".into(),
             span: span(),
-            receiver_not_block: false,
+            block_receiver: crate::ast::BlockReceiver::default(),
         }]),
         arguments: vec![var("someVar")],
         is_cast: false,

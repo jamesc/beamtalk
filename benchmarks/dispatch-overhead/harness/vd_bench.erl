@@ -63,6 +63,9 @@ rows() ->
         {"k5", keyword, "untyped Binary at:", 100000, 'binAt:s:', [bin]},
         {"e1", exceptions, "on: Error do: without a raise", 100000, 'onDoNoRaise:', []},
         {"e2", exceptions, "ensure: without a raise", 100000, 'ensureNoRaise:', []},
+        {"e3", exceptions, "untyped Block on: Error do: without a raise", 100000, 'onDoUntyped:b:', [block]},
+        {"e4", exceptions, "untyped Block ensure: without a raise", 100000, 'ensureUntyped:b:', [block]},
+        {"e5", exceptions, "untyped Block ensure:, result used", 100000, 'ensureUntypedSum:b:', [block]},
         {"r1", nlr, "`^` in an inlined ifTrue:", 100000, 'retInlinedIf:', []},
         {"r2", nlr, "`^` in a do: block, taken", 50000, 'retInDo:l:', [list10]},
         {"r3", nlr, "`^` in an inlined to:do:, taken", 100000, 'retInToDo:', []},
@@ -81,7 +84,8 @@ fixture(open_math) -> ?BT:class_openMath(vd());
 fixture(str) -> ?BT:class_str(vd());
 fixture(bin) -> ?BT:class_bin(vd());
 fixture(string) -> <<"hello world">>;
-fixture(int) -> 42.
+fixture(int) -> 42;
+fixture(block) -> fun() -> 1 end.
 
 %% The class reference a stateless class method takes as `ClassSelf`.
 vd() -> beamtalk_class_registry:resolve_class_object('VdBench').

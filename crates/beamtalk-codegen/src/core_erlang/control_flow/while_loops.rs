@@ -36,8 +36,9 @@ use super::loop_scope::DirectParamsLoopScope;
 use super::{LocalWrite, ThreadingPlan};
 use crate::core_erlang::carrier::{CarrierRef, Lowered, ThreadedCarrier};
 use beamtalk_cerl_doc::docvec;
+use beamtalk_cerl_doc::form;
 use beamtalk_cerl_doc::{Document, join, leaf};
-use beamtalk_core::ast::{Block, Expression};
+use beamtalk_core::ast::{Block, Expression, MessageSelector};
 use beamtalk_core::construct_descriptors::Construct;
 use beamtalk_core::semantic_analysis::extract_pattern_bindings;
 
@@ -89,12 +90,16 @@ impl CoreErlangGenerator {
             || super::condition_has_state_effects(self, condition, Some(body_block))
     }
 
-    pub(in crate::core_erlang) fn generate_while_true(
+    /// Generates `whileTrue:` (`negate = false`) or `whileFalse:`
+    /// (`negate = true`), the send of `selector` to `condition`.
+    pub(in crate::core_erlang) fn generate_while(
         &mut self,
         condition: &Expression,
+        selector: &MessageSelector,
         body: &Expression,
+        negate: bool,
     ) -> Result<Lowered> {
-        validate_while_block_arities(condition, body, Construct::WhileTrue.selector())?;
+        validate_while_block_arities(condition, body, &selector.name())?;
 
         // BT-4002: a condition field write the loop cannot carry is rejected
         // as the same write in the body is.
@@ -116,67 +121,160 @@ impl CoreErlangGenerator {
             // tests, `tests/gen_server.rs`).
             if self.while_loop_threads(condition, body_block) {
                 return self
-                    .generate_while_true_with_mutations(condition, body_block)
+                    .generate_while_threaded(condition, selector, body_block, negate)
                     .map(Lowered::Carrier);
             }
         }
 
         // Simple case: no mutations
-        self.generate_while_true_simple(condition, body)
-            .map(Lowered::Value)
+        if selector.needs_block_guard() {
+            self.generate_while_guarded(condition, selector, body, negate)
+        } else {
+            self.generate_while_simple(condition, body, negate)
+        }
+        .map(Lowered::Value)
     }
 
-    pub(in crate::core_erlang) fn generate_while_true_simple(
+    /// The state-threading `whileTrue:`/`whileFalse:`.
+    ///
+    /// A receiver that is not a block literal is evaluated once, ahead of the
+    /// loop, and applied per iteration. When it may be something other than a
+    /// `Block` (BT-6664), a receiver that is not a block of no arguments is
+    /// refused there: its own method would run the body as a closure, which
+    /// cannot hand the write back, so it raises what a counted loop or a fold
+    /// raises (`writing_loop_guard_doc`).
+    fn generate_while_threaded(
         &mut self,
         condition: &Expression,
-        body: &Expression,
-    ) -> Result<Document<'static>> {
-        self.generate_while_simple(condition, body, false)
-    }
-
-    pub(in crate::core_erlang) fn generate_while_true_with_mutations(
-        &mut self,
-        condition: &Expression,
+        selector: &MessageSelector,
         body: &Block,
+        negate: bool,
     ) -> Result<ThreadedCarrier> {
-        self.generate_while_loop_with_mutations(condition, body, false)
-    }
-
-    pub(in crate::core_erlang) fn generate_while_false(
-        &mut self,
-        condition: &Expression,
-        body: &Expression,
-    ) -> Result<Lowered> {
-        validate_while_block_arities(condition, body, Construct::WhileFalse.selector())?;
-
-        // BT-4002: a condition field write the loop cannot carry is rejected
-        // as the same write in the body is.
-        self.reject_unthreadable_condition_field_writes(condition)?;
-
-        // Check if body is a literal block (enables mutation analysis)
-        if let Some(body_block) =
-            beamtalk_core::semantic_analysis::block_facts::while_body_block(body)
-        {
-            // ADR 0118 phase 3: see the analogous comment in
-            // `generate_while_true`.
-            if self.while_loop_threads(condition, body_block) {
-                return self
-                    .generate_while_false_with_mutations(condition, body_block)
-                    .map(Lowered::Carrier);
-            }
+        if matches!(condition, Expression::Block(_)) {
+            return self.generate_while_loop_with_mutations(condition, None, body, negate);
         }
-
-        // Simple case: no mutations
-        self.generate_while_false_simple(condition, body)
-            .map(Lowered::Value)
+        let block_var = self.fresh_temp_var("CondBlock");
+        let block_code = self.expression_doc(condition)?;
+        let guard = if selector.needs_block_guard() {
+            Self::writing_loop_guard_doc(
+                form::call(
+                    "erlang",
+                    "is_function",
+                    [leaf::var(block_var.clone()), leaf::int_lit(0)],
+                ),
+                &block_var,
+                &selector.name(),
+            )
+        } else {
+            Document::Nil
+        };
+        let carrier =
+            self.generate_while_loop_with_mutations(condition, Some(&block_var), body, negate)?;
+        Ok(ThreadedCarrier::new(docvec![
+            form::let_prefix(leaf::var(block_var), block_code),
+            guard,
+            carrier.into_doc(),
+        ]))
     }
 
-    pub(in crate::core_erlang) fn generate_while_false_simple(
+    /// BT-6664: a `whileTrue:`/`whileFalse:` that threads nothing, sent to a
+    /// receiver that may or may not be a `Block`: the plain loop over a block
+    /// of no arguments, else the ordinary message.
+    ///
+    /// ```text
+    /// let _CondFun = <receiver> in letrec '_BodyFun'/0 = <body> in
+    ///   case call 'erlang':'is_function'(_CondFun, 0) of
+    ///     <'true'>  when 'true' -> let _BodyFun = '_BodyFun'/0 in letrec '_LoopN'/0 = ...
+    ///     <'false'> when 'true' -> let _BodyFun = '_BodyFun'/0 in <send>
+    ///   end
+    /// ```
+    ///
+    /// The body is one function, not inlined in the loop, as the ordinary
+    /// message passes it on.
+    fn generate_while_guarded(
         &mut self,
         condition: &Expression,
+        selector: &MessageSelector,
         body: &Expression,
+        negate: bool,
     ) -> Result<Document<'static>> {
-        self.generate_while_simple(condition, body, true)
+        let loop_fn = self.fresh_temp_var(threaded_ir::LOOP_FN_STEM);
+        let cond_var = self.fresh_temp_var("CondFun");
+        let cond_code = self.expression_doc(condition)?;
+        let body_var = self.fresh_temp_var("BodyFun");
+        let body_arg = self.bind_block_arg(body, &body_var, selector)?;
+        let apply = |this: &Self, var: &str| {
+            this.annotate_current_send_call(docvec!["apply ", leaf::var(var.to_string()), " ()"])
+        };
+        let body_step = docvec![" let _ = ", apply(self, &body_var), " in"];
+        let scrutinee = apply(self, &cond_var);
+        let loop_doc =
+            self.plain_while_letrec_doc(loop_fn, Document::Nil, scrutinee, body_step, negate);
+        // ADR 0160 §2a: a body that is not a literal block is checked at loop
+        // entry, as the callee would check it.
+        let loop_doc = if Self::extract_block_literal(body).is_none() {
+            self.with_call_site_arg_checks(
+                "Block",
+                &selector.name(),
+                None,
+                &[(0, &body_var)],
+                loop_doc,
+            )
+        } else {
+            loop_doc
+        };
+        let guarded = self.block_or_ordinary_send_doc(
+            (condition, &cond_var),
+            selector,
+            vec![leaf::var(body_var)],
+            &body_arg,
+            loop_doc,
+        );
+        Ok(docvec![
+            form::let_prefix(leaf::var(cond_var), cond_code),
+            body_arg.ahead,
+            guarded,
+        ])
+    }
+
+    /// The `letrec` of a loop that threads nothing: `cond_bind` and
+    /// `cond_scrutinee` evaluate the condition, `body_step` the body, once per
+    /// iteration.
+    fn plain_while_letrec_doc(
+        &mut self,
+        loop_fn: String,
+        cond_bind: Document<'static>,
+        cond_scrutinee: Document<'static>,
+        body_step: Document<'static>,
+        negate: bool,
+    ) -> Document<'static> {
+        let (continue_atom, exit_atom) = if negate {
+            ("'false'", "'true'")
+        } else {
+            ("'true'", "'false'")
+        };
+        docvec![
+            "letrec ",
+            leaf::fname(loop_fn.clone(), 0),
+            " = fun () ->",
+            cond_bind,
+            " case ",
+            cond_scrutinee,
+            " of <",
+            continue_atom,
+            "> when 'true' ->",
+            body_step,
+            " apply ",
+            leaf::fname(loop_fn.clone(), 0),
+            " () <",
+            exit_atom,
+            "> when 'true' -> 'nil'",
+            self.case_clause_fallback("_CondBad"),
+            " end in ",
+            // The loop's entry call is the frame the method making the send
+            // reports (the body runs in the `letrec` fun).
+            self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
+        ]
     }
 
     /// Shared letrec loop structure for `whileTrue:` (negate=false) and `whileFalse:` (negate=true).
@@ -204,12 +302,6 @@ impl CoreErlangGenerator {
         body: &Expression,
         negate: bool,
     ) -> Result<Document<'static>> {
-        let (continue_atom, exit_atom) = if negate {
-            ("'false'", "'true'")
-        } else {
-            ("'true'", "'false'")
-        };
-
         // BT-4602: this lowering runs the condition as a plain closure, so an
         // outer local it writes dies with the closure (the loop re-reads the
         // pre-loop value forever). A condition that writes one must take the
@@ -317,28 +409,8 @@ impl CoreErlangGenerator {
                 ]
             }
         };
-        let doc = docvec![
-            "letrec ",
-            leaf::fname(loop_fn.clone(), 0),
-            " = fun () ->",
-            cond_bind,
-            " case ",
-            cond_scrutinee,
-            " of <",
-            continue_atom,
-            "> when 'true' ->",
-            body_step,
-            " apply ",
-            leaf::fname(loop_fn.clone(), 0),
-            " () <",
-            exit_atom,
-            "> when 'true' -> 'nil'",
-            self.case_clause_fallback("_CondBad"),
-            " end in ",
-            // The loop's entry call is the frame the method making the send
-            // reports (the body runs in the `letrec` fun).
-            self.annotate_current_send_call(docvec!["apply ", leaf::fname(loop_fn, 0), " ()"]),
-        ];
+        let doc =
+            self.plain_while_letrec_doc(loop_fn, cond_bind, cond_scrutinee, body_step, negate);
 
         if body_is_checked && body_is_identifier {
             // The entry check names the receiver's class (ADR 0160 decision
@@ -377,14 +449,6 @@ impl CoreErlangGenerator {
         Ok(doc)
     }
 
-    pub(in crate::core_erlang) fn generate_while_false_with_mutations(
-        &mut self,
-        condition: &Expression,
-        body: &Block,
-    ) -> Result<ThreadedCarrier> {
-        self.generate_while_loop_with_mutations(condition, body, true)
-    }
-
     /// Shared implementation for `whileTrue:` and `whileFalse:` stateful loops.
     ///
     /// `negate = false` → continue when condition is `'true'` (whileTrue:).
@@ -392,10 +456,15 @@ impl CoreErlangGenerator {
     ///
     /// In direct-params mode (no field mutations) the fun signature is
     /// `(Var1, ..., VarN)` instead of `(StateAcc)`.
+    ///
+    /// `condition_block` is the variable a `condition` that is not a block
+    /// literal was bound to ahead of the loop
+    /// ([`Self::generate_while_threaded`]).
     #[allow(clippy::too_many_lines)] // state-threading while-loop codegen, ADR 0118 phase 3 added the condition-effects branch
     fn generate_while_loop_with_mutations(
         &mut self,
         condition: &Expression,
+        condition_block: Option<&str>,
         body: &Block,
         negate: bool,
     ) -> Result<ThreadedCarrier> {
@@ -404,7 +473,7 @@ impl CoreErlangGenerator {
 
         if plan.use_direct_params {
             return self
-                .generate_while_loop_direct(condition, body, &plan, negate)
+                .generate_while_loop_direct(condition, condition_block, body, &plan, negate)
                 .map(ThreadedCarrier::new);
         }
 
@@ -484,10 +553,8 @@ impl CoreErlangGenerator {
                             frame,
                             cond_carries_self,
                         )
-                    } else if let Expression::Block(cond_block) = condition {
-                        this.generate_block_body(cond_block)
                     } else {
-                        this.generate_expression(condition)
+                        this.loop_condition_value_doc(condition, condition_block)
                     }
                 })
             })?;
@@ -1088,16 +1155,36 @@ impl CoreErlangGenerator {
     fn generate_loop_condition_body(
         &mut self,
         condition: &Expression,
+        condition_block: Option<&str>,
     ) -> Result<(Document<'static>, usize)> {
         self.with_loop_condition_context(false, |this, frame| {
             this.with_rebind_frame(ThreadingPlan::closure_rebind_frame(frame), |this| {
-                if let Expression::Block(cond_block) = condition {
-                    this.generate_block_body(cond_block)
-                } else {
-                    this.generate_expression(condition)
-                }
+                this.loop_condition_value_doc(condition, condition_block)
             })
         })
+    }
+
+    /// The boolean one evaluation of a threaded loop's condition answers: a
+    /// block literal's body in place, or the application of the block any
+    /// other receiver was bound to ahead of the loop (`condition_block`,
+    /// BT-6664: the receiver itself used to be tested, a fun that is neither
+    /// boolean).
+    fn loop_condition_value_doc(
+        &mut self,
+        condition: &Expression,
+        condition_block: Option<&str>,
+    ) -> Result<Document<'static>> {
+        match (condition, condition_block) {
+            (Expression::Block(block), _) => self.generate_block_body(block),
+            (_, Some(var)) => Ok(self.annotate_current_send_call(docvec![
+                "apply ",
+                leaf::var(var.to_string()),
+                " ()"
+            ])),
+            (_, None) => Err(CodeGenError::Internal(
+                "a threaded loop's condition is neither a block literal nor bound".to_string(),
+            )),
+        }
     }
 
     /// Direct-params variant of `generate_while_loop_with_mutations`.
@@ -1108,8 +1195,7 @@ impl CoreErlangGenerator {
     /// ADR 0111 Addendum 15: lowers to one `ThreadedStmt::ConditionalLoop`
     /// node — `condition` is a single opaque `Statement` reproducing the
     /// `let CondFun = fun (...) -> ... in ` closure this loop family still
-    /// builds (see `generate_while_true_simple`'s doc comment on
-    /// `generate_while_simple` for why the condition stays a closure rather
+    /// builds (see `generate_while_simple`'s doc comment for why the condition stays a closure rather
     /// than an inlined ADR 0118 phase-3 shape — out of this issue's scope),
     /// `condition_value` its `apply CondFun (...)` call; `body` comes from
     /// [`Self::generate_letrec_body_ir`]; `produces` is each threaded
@@ -1119,6 +1205,7 @@ impl CoreErlangGenerator {
     fn generate_while_loop_direct(
         &mut self,
         condition: &Expression,
+        condition_block: Option<&str>,
         body: &Block,
         plan: &ThreadingPlan,
         negate: bool,
@@ -1171,7 +1258,7 @@ impl CoreErlangGenerator {
                 let cond_entry_self = this.self_version();
                 let cond_writes = this.loop_condition_written_locals(condition);
                 let (cond_body_doc, cond_exit_self) =
-                    this.generate_loop_condition_body(condition)?;
+                    this.generate_loop_condition_body(condition, condition_block)?;
                 let condition_families =
                     Self::condition_families(cond_entry_self, cond_exit_self, cond_writes);
                 let condition_stmt = ThreadedStmt::Statement(
@@ -1749,7 +1836,7 @@ mod bt3419_stateful_condition_tests {
     fn condition_binary_op_self_send_threads_state_and_compiles() {
         // A bare self-send nested in an ordinary binary-op chain, itself the
         // condition's tail: `(self bumpCount) + i < 5`. Before this phase,
-        // `generate_while_true`'s selection only looked at the BODY's own
+        // `generate_while`'s selection only looked at the BODY's own
         // mutations (trivially none here — `[nil]`), so this fell to the
         // simple (non-threading) codegen path and crashed. Now routes
         // through the mutation-threading path and correctly repacks `i` and
@@ -1800,7 +1887,7 @@ mod bt3419_stateful_condition_tests {
     #[test]
     fn whilefalse_condition_binary_op_self_send_threads_state_and_compiles() {
         // Review finding: every test above exercises `whileTrue:` only, but
-        // `generate_while_loop_with_mutations`/`generate_while_false` share
+        // `generate_while_loop_with_mutations` shares
         // the SAME `cond_effects`-branching code via the `negate` bool — an
         // atom mismatch (continuing on `'false'` instead of `'true'`, say)
         // would silently break only `whileFalse:` while every `whileTrue:`
