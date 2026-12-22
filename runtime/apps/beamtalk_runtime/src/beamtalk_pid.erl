@@ -21,7 +21,12 @@ here, and every `is_process_alive/1` guard in `beamtalk_actor.erl` calls
 """.
 
 -export([
-    is_alive/1, probe_alive/1, ask_alive/3, unexpected_answer_error/4, qualify_registered_ref/1
+    is_alive/1,
+    isAlive/1,
+    probe_alive/1,
+    ask_alive/3,
+    unexpected_answer_error/4,
+    qualify_registered_ref/1
 ]).
 
 -include("beamtalk.hrl").
@@ -55,7 +60,21 @@ is_alive(Pid) when is_pid(Pid) ->
     end.
 
 -doc """
-The user-facing `isAlive` answer for `Pid` (actors, supervisors; BT-5192,
+`Pid>>isAlive` (BT-6868), called from the compiled `Pid` class. A local pid is
+`erlang:is_process_alive/1` after a guard; a pid of another node answers or
+raises as `anActor isAlive` does (`ask_alive/3`).
+""".
+-spec isAlive(pid()) -> boolean().
+isAlive(Pid) when node(Pid) =:= node() ->
+    is_process_alive(Pid);
+isAlive(Pid) ->
+    case ask_alive(Pid, 'Pid', isAlive) of
+        {ok, Alive} -> Alive;
+        {error, Error} -> beamtalk_error:raise(Error)
+    end.
+
+-doc """
+The user-facing `isAlive` answer for `Pid` (pids, actors, supervisors; BT-5192,
 ADR 0126 §7.3). `Class` and `Selector` label the error.
 
 A local pid is `erlang:is_process_alive/1`. A remote pid's node is asked

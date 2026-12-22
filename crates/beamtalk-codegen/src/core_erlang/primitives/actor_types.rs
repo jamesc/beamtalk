@@ -65,7 +65,8 @@ pub(crate) fn generate_reference_bif(
 
 pub(crate) fn pid_extra(selector: &str, params: &[String]) -> Option<Document<'static>> {
     match selector {
-        "isAlive" => Some(Document::Str("call 'erlang':'is_process_alive'(Self)")),
+        // Local pids take a guard clause; a pid of another node asks that node.
+        "isAlive" => Some(Document::Str("call 'beamtalk_pid':'isAlive'(Self)")),
         // Forced process termination (erlang:exit(Pid, kill))
         "kill" => Some(Document::Str("call 'erlang':'exit'(Self, 'kill')")),
         // Exit with arbitrary reason (erlang:exit(Pid, Reason))
@@ -109,7 +110,7 @@ mod tests {
         );
         assert_eq!(
             doc_to_string(generate_pid_bif("isAlive", &[])),
-            Some("call 'erlang':'is_process_alive'(Self)".to_string())
+            Some("call 'beamtalk_pid':'isAlive'(Self)".to_string())
         );
     }
 

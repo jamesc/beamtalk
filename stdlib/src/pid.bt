@@ -113,6 +113,10 @@ sealed typed Object subclass: Pid
 
   /// Test if the process referred to by this pid is alive.
   ///
+  /// For a pid of another node, that node is asked, as `Actor>>isAlive` does:
+  /// it raises `node_down` if the node cannot be reached, and `timeout` if the
+  /// node does not answer within 5 seconds.
+  ///
   /// ## Examples
   /// <!-- btskip: illustrative: `pid` is a placeholder receiver, not bound in the example -->
   /// ```beamtalk

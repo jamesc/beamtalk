@@ -5656,7 +5656,8 @@ that is dead, timed out, or not `sys`-compliant.
 wraps) filters runtime plumbing; `ProcessNavigation system` shows everything,
 including runtime internals — a privileged view (ADR 0091). A `from:` constructor
 roots a walk at a `Supervisor` handle or a `Pid`, returning a `Result` (the root
-may be dead). A `simple_one_for_one` `DynamicSupervisor` with more children than
+may be dead, `stale_handle`, or on another node, `unsupported_operation`: the
+walk covers the local node only). A `simple_one_for_one` `DynamicSupervisor` with more children than
 the cap is reported `truncated` with its `childCount` instead of materialising
 every child; full expansion is not exposed in Beamtalk yet (Erlang: `beamtalk_process_navigation:from(Root, Limit)`).
 
@@ -8986,7 +8987,8 @@ refusal have distinct consequences:
 `node_down` (or `timeout` when it does not answer in time), never an answer
 that guesses. `isAlive` asks the actor's node (up to 5 seconds) and answers
 `true` or `false` from there (an actor found with `named:on:` whose node cannot
-be reached raises `node_down` too, rather than answering `false`); `kill`
+be reached raises `node_down` too, rather than answering `false`), and
+`aPid isAlive` does the same for a pid of another node; `kill`
 raises `node_down` when the kill signal is
 lost; `stop` raises `node_down` instead of `actor_dead`. Across a partition
 the actor may well still be running.
