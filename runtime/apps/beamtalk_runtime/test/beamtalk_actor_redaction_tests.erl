@@ -679,7 +679,9 @@ logged(Fun) ->
         {'DOWN', MRef, process, Pid, {logged, {ok, Events}}} ->
             Events;
         {'DOWN', MRef, process, Pid, {logged, {raised, Class, Reason, Stack}}} ->
-            erlang:raise(Class, Reason, Stack)
+            erlang:raise(Class, Reason, Stack);
+        {'DOWN', MRef, process, Pid, Other} ->
+            error({logged_helper_died, Other})
     end.
 
 supervisor_reports(Events) ->
