@@ -112,25 +112,13 @@ pub(crate) struct MetaProvenance<'a> {
     /// (`beamtalk_class_metadata:chain_has_user_new0/1`) so a class with no
     /// `new` of its own runs an ancestor's; an absent fact reads as `false`.
     pub defines_user_class_new0: Option<bool>,
-    /// BT-4475: where this class's `new:` runs; [`ClassNew1Routing::InCaller`]
-    /// leaves `new:` out of its published `process_bound_class_selectors`.
-    pub class_new1_routing: ClassNew1Routing,
+    /// This class's constructors that run in the caller
+    /// (`ClassHierarchy::in_caller_constructors_of`), left out of its published
+    /// `process_bound_class_selectors`.
+    pub in_caller_constructors: &'a [ecow::EcoString],
     /// The unit's type aliases, to tell whether a field's declared type admits
     /// `nil` ([`CoreErlangGenerator::meta_required_fields_entry`]).
     pub aliases: Option<&'a AliasRegistry>,
-}
-
-/// BT-4475: where a `new:` sent to the class runs. `InCaller` when the
-/// class's own explicit class-side `new:` needs nothing from the class process
-/// (`ClassHierarchy::explicit_class_new1_runs_in_caller`): a `new:` send then
-/// takes the ADR 0142 in-caller path. The default keeps `new:` process-bound.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ClassNew1Routing {
-    /// `new:` is process-bound (ADR 0142 rule 3).
-    #[default]
-    ClassProcess,
-    /// `new:` runs in the caller as an ordinary class method.
-    InCaller,
 }
 
 /// Representation of a type in runtime meta (`method_info` `return_type` /
@@ -505,7 +493,7 @@ impl CoreErlangGenerator {
             Self::meta_secret_fields_entry(class, module),
             // ADR 0098 Phase 3: producing-toolchain identity (omitted when unknown).
             Self::meta_provenance_entries(provenance),
-            Self::meta_process_bound_class_selectors_entry(provenance.class_new1_routing),
+            Self::meta_process_bound_class_selectors_entry(provenance.in_caller_constructors),
             Self::meta_caller_safe_class_primitives_entry(class),
             Self::meta_constant_class_methods_entry(class),
             Self::meta_stdlib_trait_methods_entry(provenance.stdlib_trait_methods),
@@ -614,15 +602,16 @@ impl CoreErlangGenerator {
     /// selectors that keep this class's class-process routing, from the one
     /// Rust list ([`ClassInfo::process_bound_class_selectors`]). Always
     /// emitted, so the runtime never keeps its own copy and can tell an older
-    /// module (key absent) from a current one. BT-4475: `new:` is left out
-    /// when the class's own explicit `new:` runs in the caller
-    /// ([`ClassNew1Routing::InCaller`]).
+    /// module (key absent) from a current one. The class's own constructors that
+    /// run in the caller (`ClassHierarchy::in_caller_constructors_of`) are left
+    /// out: a constructor on the list needs a process that outlives the caller
+    /// (ADR 0167 §4).
     fn meta_process_bound_class_selectors_entry(
-        class_new1_routing: ClassNew1Routing,
+        in_caller_constructors: &[ecow::EcoString],
     ) -> Document<'static> {
         let selectors: Vec<String> = ClassInfo::process_bound_class_selectors()
             .iter()
-            .filter(|s| !(class_new1_routing == ClassNew1Routing::InCaller && **s == "new:"))
+            .filter(|s| !in_caller_constructors.iter().any(|own| own.as_str() == **s))
             .map(|s| (*s).to_string())
             .collect();
         docvec![
