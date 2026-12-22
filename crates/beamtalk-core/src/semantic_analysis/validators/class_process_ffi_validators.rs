@@ -38,6 +38,9 @@
 //! or that create nothing (`timer:seconds/1`, `timer:tc/1`, `timer:sleep/1`,
 //! ...); and dataflow-sensitive cases such as `process_info(self())` (needs
 //! argument tracking).
+//!
+//! Next to that table sits the allow-list of functions a class-side constructor
+//! may call and still run in the caller, [`RESOURCE_FREE_FFI`] (ADR 0167 §4).
 
 use crate::ast::{Expression, MessageSelector, MethodDefinition, Module};
 use crate::ast_walker::walk_expression;
@@ -62,16 +65,14 @@ enum CallerEffect {
 }
 
 /// One curated row: an Erlang function whose effect depends on which process
-/// runs it, and its effect in the caller. `None` means the lint does not
-/// fire, but the call still counts as process-sensitive
-/// ([`ffi_call_is_process_sensitive`]).
+/// runs it, and its effect in the caller.
 #[derive(Debug)]
 struct ClassMethodFfi {
     module: &'static str,
     function: &'static str,
     /// Effect when the method runs in the caller
     /// (`class-method-process-resource`).
-    in_caller: Option<CallerEffect>,
+    in_caller: CallerEffect,
 }
 
 /// Builds a [`ClassMethodFfi`] row (keeps [`CLASS_METHOD_FFI`] one line per
@@ -79,7 +80,7 @@ struct ClassMethodFfi {
 const fn row(
     module: &'static str,
     function: &'static str,
-    in_caller: Option<CallerEffect>,
+    in_caller: CallerEffect,
 ) -> ClassMethodFfi {
     ClassMethodFfi {
         module,
@@ -88,18 +89,17 @@ const fn row(
     }
 }
 
-const RESOURCE: Option<CallerEffect> = Some(CallerEffect::Resource);
-const IDENTITY: Option<CallerEffect> = Some(CallerEffect::Identity);
+const RESOURCE: CallerEffect = CallerEffect::Resource;
+const IDENTITY: CallerEffect = CallerEffect::Identity;
 
 /// The single curated v1 table of process-sensitive calls: those the
-/// `class-method-process-resource` lint reports (an effect in the caller),
-/// and those that only make an explicit class-side `new` keep the class
-/// process ([`ffi_call_is_process_sensitive`], BT-4464). Modelled on the
-/// curated `ffi_exports` table: a spec-derived attribute is a possible
-/// follow-up. See the module docs for what is deliberately left out.
+/// `class-method-process-resource` lint reports. Modelled on the curated
+/// `ffi_exports` table: a spec-derived attribute is a possible follow-up. See
+/// the module docs for what is deliberately left out. A deny-list, so good
+/// enough for a warning only: what a constructor may do in the caller is
+/// decided by [`RESOURCE_FREE_FFI`].
 const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
     row("erlang", "self", IDENTITY),
-    row("erlang", "send", None),
     row("erlang", "get", IDENTITY),
     row("erlang", "put", IDENTITY),
     row("erlang", "erase", IDENTITY),
@@ -118,27 +118,44 @@ const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
     row("timer", "apply_repeatedly", RESOURCE),
     row("timer", "send_after", RESOURCE),
     row("timer", "send_interval", RESOURCE),
-    row("gen_tcp", "accept", None),
-    row("gen_tcp", "connect", None),
-    row("gen_tcp", "listen", None),
-    row("gen_tcp", "recv", None),
-    row("gen_tcp", "send", None),
-    row("gen_tcp", "close", None),
-    row("gen_tcp", "shutdown", None),
-    row("gen_tcp", "controlling_process", None),
-    row("gen_udp", "open", None),
-    row("gen_udp", "recv", None),
-    row("gen_udp", "send", None),
-    row("gen_udp", "close", None),
-    row("gen_udp", "controlling_process", None),
-    row("ssl", "connect", None),
-    row("ssl", "handshake", None),
-    row("ssl", "recv", None),
-    row("ssl", "send", None),
-    row("ssl", "close", None),
-    row("ssl", "shutdown", None),
-    row("ssl", "controlling_process", None),
-    row("file", "sendfile", None),
+];
+
+/// The functions a class-side constructor may call and still run in the caller
+/// (ADR 0167 §4): each creates nothing tied to the process that runs it (no
+/// ETS table, port, socket, link, monitor, registered name or timer), does not
+/// act on that process, and calls no block it is given. The only list the
+/// classifier reads (`ClassHierarchy::explicit_class_constructor_shape`),
+/// for a `(Erlang mod) fn` call and for the backing function of a
+/// `self delegate` alike.
+///
+/// An allow-list, unlike [`CLASS_METHOD_FFI`]: a function missing here costs
+/// the constructor a hop to a longer-lived process, never a resource that
+/// dies with whichever caller ran first. Add a function only after reading
+/// everything it calls. A row covers every arity, so a function with an arity
+/// that takes a fun (`lists:sort/2`) does not belong here.
+const RESOURCE_FREE_FFI: &[(&str, &str)] = &[
+    // Backing functions of the stdlib's own constructors.
+    // Named counters belong to the runtime, not to their creator (BT-6707).
+    ("beamtalk_atomic_counter", "new"),
+    // `List new:`: checks its argument, and sends `asList` to a collection.
+    ("beamtalk_collection", "listNew"),
+    ("beamtalk_process_ops", "makeRef"),
+    ("beamtalk_queue", "new"),
+    ("beamtalk_random", "new"),
+    // Pure OTP functions.
+    ("erlang", "make_ref"),
+    ("erlang", "phash2"),
+    ("lists", "append"),
+    ("lists", "duplicate"),
+    ("lists", "flatten"),
+    ("lists", "reverse"),
+    ("lists", "seq"),
+    ("maps", "from_keys"),
+    ("maps", "from_list"),
+    ("maps", "merge"),
+    ("maps", "new"),
+    ("maps", "put"),
+    ("maps", "remove"),
 ];
 
 fn table_row(module: &str, function: &str) -> Option<&'static ClassMethodFfi> {
@@ -157,17 +174,11 @@ fn row_for_send(
     table_row(module, &function)
 }
 
-/// Whether `(Erlang <module>) <selector>` is any row of the curated
-/// [`CLASS_METHOD_FFI`] table: a call whose effect depends on which process
-/// runs it (a resource or socket it owns, its identity, its mailbox), in
-/// either direction. BT-4464: an explicit class-side `new` making such a call
-/// keeps the class process (`ClassHierarchy::explicit_class_new_builds_in_caller`
-/// fails closed on every row), since `new` used to be guaranteed to run there,
-/// the lint does not inspect process-bound selectors, and moving it would hand
-/// what it creates to whichever caller ran first. Calls outside the table
-/// (`file open:`, a user `start_link`) are not recognised, as for the lint.
-pub(crate) fn ffi_call_is_process_sensitive(module: &str, selector: &MessageSelector) -> bool {
-    erlang_function_name(selector).is_some_and(|function| table_row(module, &function).is_some())
+/// Whether the Erlang function that `selector` names in `module` is known to
+/// create nothing tied to the process that runs it ([`RESOURCE_FREE_FFI`]).
+pub(crate) fn ffi_call_is_resource_free(module: &str, selector: &MessageSelector) -> bool {
+    erlang_function_name(selector)
+        .is_some_and(|function| RESOURCE_FREE_FFI.contains(&(module, function.as_str())))
 }
 
 /// Runs the `class-method-process-resource` lint over every class-side method
@@ -227,9 +238,6 @@ fn check_method(
             let Some(entry) = row_for_send(receiver, ffi_selector) else {
                 return;
             };
-            let Some(effect) = entry.in_caller else {
-                return;
-            };
             let site = Site {
                 class_name,
                 selector: &selector,
@@ -241,7 +249,7 @@ fn check_method(
                 ),
                 expr,
             };
-            diagnostics.push(site.caller(effect));
+            diagnostics.push(site.caller(entry.in_caller));
         });
     }
 }
@@ -361,18 +369,8 @@ mod tests {
     // ── table: one positive and one negative per row ─────────────────────
 
     #[test]
-    fn rows_without_a_caller_effect_never_fire_class_method_process_resource() {
-        for entry in CLASS_METHOD_FFI.iter().filter(|r| r.in_caller.is_none()) {
-            for probe in IN_CALLER {
-                let silent = in_caller(&probe_row(entry, probe));
-                assert!(silent.is_empty(), "{entry:?} {probe:?}: {silent:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn rows_with_a_caller_effect_fire_class_method_process_resource() {
-        for entry in CLASS_METHOD_FFI.iter().filter(|r| r.in_caller.is_some()) {
+    fn every_row_fires_class_method_process_resource() {
+        for entry in CLASS_METHOD_FFI {
             for probe in IN_CALLER {
                 let found = in_caller(&probe_row(entry, probe));
                 assert_eq!(found.len(), 1, "{entry:?} {probe:?}: {found:?}");
@@ -389,6 +387,20 @@ mod tests {
                     "duplicate row {a:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn resource_free_table_is_disjoint_from_the_lint_table_and_has_no_duplicates() {
+        for (i, (module, function)) in RESOURCE_FREE_FFI.iter().enumerate() {
+            assert!(
+                table_row(module, function).is_none(),
+                "{module}:{function} is process-sensitive"
+            );
+            assert!(
+                !RESOURCE_FREE_FFI[i + 1..].contains(&(module, function)),
+                "duplicate row {module}:{function}"
+            );
         }
     }
 

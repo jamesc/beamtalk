@@ -2808,6 +2808,10 @@ fn explicit_class_new_ffi_forward_builds_in_caller() {
 fn explicit_class_new_native_self_delegate_builds_in_caller() {
     // The `Queue new` / `Random new` shape.
     assert!(bt4464_explicit_new_verdict(
+        "Value subclass: Q native: beamtalk_queue\n  class sealed new -> Q => self delegate\n"
+    ));
+    // A backing module that is not on the safe table can do anything.
+    assert!(!bt4464_explicit_new_verdict(
         "Value subclass: Q native: my_queue\n  class sealed new -> Q => self delegate\n"
     ));
     // `self delegate` without a backing module is the sentinel error, not a
@@ -2836,8 +2840,14 @@ fn explicit_class_new_reading_class_or_args_stays_on_class_process() {
     assert!(!bt4464_explicit_new_verdict(
         "Object subclass: Tag\n  class new => (Erlang erlang) self\n"
     ));
-    // Any table row fails closed, including the socket-owning ones with no
-    // caller-side lint row: the class process used to own the socket.
+    // So does any call that is not on the safe table: a socket, a user's own
+    // Erlang module, or a function nobody has looked at.
+    assert!(!bt4464_explicit_new_verdict(
+        "Object subclass: Tag\n  class new => (Erlang my_native) openPort\n"
+    ));
+    assert!(!bt4464_explicit_new_verdict(
+        "Object subclass: Tag\n  class new => (Erlang calendar) local_time\n"
+    ));
     assert!(!bt4464_explicit_new_verdict(
         "Object subclass: Tag\n  class new => (Erlang gen_udp) open: 0\n"
     ));
@@ -2863,43 +2873,14 @@ fn explicit_class_new_needs_a_concrete_stateless_class() {
     ));
 }
 
-/// The stdlib classes BT-4464 moves off the class process: pinned by parsing
-/// their real sources, so a body change that leaves the rule is caught here.
-#[test]
-fn explicit_class_new_stdlib_audit() {
-    for (file, expected) in [
-        ("reference.bt", true),
-        ("random.bt", true),
-        ("queue.bt", true),
-        // BT-4479: passes `self` (so a subclass's instances carry its name),
-        // which is not a literal-argument forward.
-        ("announcer.bt", false),
-        // `@primitive "metaclassNew"` builds a metaclass: not a plain forward.
-        ("metaclass.bt", false),
-    ] {
-        let path = beamtalk_workspace::cargo_workspace_root!()
-            .join("stdlib/src")
-            .join(file);
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        let tokens = crate::source_analysis::lex_with_eof(&source);
-        let (module, _) = crate::source_analysis::parse(tokens);
-        let h = ClassHierarchy::with_builtins();
-        assert_eq!(
-            h.explicit_class_new_builds_in_caller(&module.classes[0]),
-            expected,
-            "{file}"
-        );
-    }
-}
-
-/// BT-4475: `ClassHierarchy::explicit_class_new1_runs_in_caller` over the
+/// BT-4475: whether `ClassHierarchy::in_caller_constructors_of` names `new:` for the
 /// first class of `source`.
 fn bt4475_explicit_new1_verdict(source: &str) -> bool {
     let tokens = crate::source_analysis::lex_with_eof(source);
     let (module, _) = crate::source_analysis::parse(tokens);
     let h = ClassHierarchy::build(&module).0;
-    h.explicit_class_new1_runs_in_caller(&module.classes[0])
+    h.in_caller_constructors_of(&module.classes[0])
+        .contains(&EcoString::from("new:"))
 }
 
 #[test]
@@ -2908,7 +2889,7 @@ fn explicit_class_new1_forward_to_own_in_caller_method_runs_in_caller() {
     assert!(bt4475_explicit_new1_verdict(
         "Object subclass: Bag2\n  class withAll: xs => (Erlang lists) reverse: xs\n  class new: xs => self withAll: xs\n"
     ));
-    // An FFI forward of the parameter, outside the process-sensitive table.
+    // An FFI forward of the parameter, on the safe table.
     assert!(bt4475_explicit_new1_verdict(
         "Object subclass: Tag\n  class new: xs => (Erlang lists) reverse: xs\n"
     ));
@@ -2916,8 +2897,14 @@ fn explicit_class_new1_forward_to_own_in_caller_method_runs_in_caller() {
 
 #[test]
 fn explicit_class_new1_needing_the_class_process_stays_there() {
-    // `self delegate` is opaque for `new:`: the backing module may create
-    // anything.
+    // An FFI call that is not on the safe table, directly or one hop down.
+    assert!(!bt4475_explicit_new1_verdict(
+        "Object subclass: Tag\n  class new: n => (Erlang my_native) open: n\n"
+    ));
+    assert!(!bt4475_explicit_new1_verdict(
+        "Object subclass: Tag\n  class make: n => (Erlang my_native) open: n\n  class new: n => self make: n\n"
+    ));
+    // `self delegate` to a backing module that is not on it either.
     assert!(!bt4475_explicit_new1_verdict(
         "Object subclass: Q native: my_counter\n  class new: n => self delegate\n"
     ));
@@ -2968,36 +2955,127 @@ fn explicit_class_new1_needing_the_class_process_stays_there() {
     ));
 }
 
-/// The stdlib `new:` bodies BT-4475 audited: pinned by parsing their real
-/// sources, so a body change that leaves (or enters) the rule is caught here.
 #[test]
-fn explicit_class_new1_stdlib_audit() {
-    for (file, expected) in [
-        ("list.bt", true),
-        ("set.bt", true),
-        ("array.bt", true),
-        ("tuple.bt", true),
-        // `self delegate`, whose backing module is not looked into.
-        ("atomic_counter.bt", false),
-        // Bodies that only raise (`self error: ...`).
-        ("date_time.bt", false),
-        ("regex.bt", false),
-        ("uuid.bt", false),
+fn explicit_new1_delegate_to_a_resource_free_backing_function_runs_in_caller() {
+    // The `AtomicCounter new:` shape.
+    assert!(bt4475_explicit_new1_verdict(
+        "Object subclass: C native: beamtalk_atomic_counter\n  class new: n => self delegate\n"
+    ));
+    // Also as the target of a forward.
+    assert!(bt4475_explicit_new1_verdict(
+        "Object subclass: C native: beamtalk_queue\n  class new => self delegate\n  class make: n => (Erlang lists) reverse: n\n  class new: n => self make: n\n"
+    ));
+}
+
+/// ADR 0167 §4: a user-defined class-side `startLink` / `startLink:` follows
+/// the rule of `new:`.
+#[test]
+fn explicit_start_link_follows_the_constructor_rule() {
+    let in_caller = |source: &str| {
+        let tokens = crate::source_analysis::lex_with_eof(source);
+        let (module, _) = crate::source_analysis::parse(tokens);
+        let h = ClassHierarchy::build(&module).0;
+        h.in_caller_constructors_of(&module.classes[0])
+    };
+    let source = "Object subclass: Tag\n  class startLink => (Erlang erlang) make_ref\n  class startLink: x => self wrap: x\n  class wrap: x => (Erlang lists) reverse: x\n";
+    assert_eq!(in_caller(source), ["startLink", "startLink:"]);
+    for source in [
+        "Object subclass: Tag\n  class startLink => (Erlang my_server) start_link\n",
+        "Object subclass: Tag\n  class startLink => (Erlang erlang) self\n",
+        "Object subclass: Tag native: my_server\n  class startLink => self delegate\n",
+        "Actor subclass: Tag\n  class startLink => (Erlang erlang) make_ref\n",
+        "abstract Object subclass: Tag\n  class startLink => (Erlang erlang) make_ref\n",
+        // Not one of the class's own process-bound constructors.
+        "Object subclass: Tag\n  class spawn => (Erlang erlang) make_ref\n",
     ] {
-        let path = beamtalk_workspace::cargo_workspace_root!()
-            .join("stdlib/src")
-            .join(file);
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        assert!(in_caller(source).is_empty(), "{source}");
+    }
+}
+
+/// Every class-side constructor written in `stdlib/src` and `examples`, with
+/// where it runs: a body change that enters or leaves the rule, and a new
+/// constructor, are caught here. `true` for all that ran in the caller before
+/// ADR 0167 §4 as well, but `AtomicCounter new:`, whose counters stopped
+/// belonging to the process that creates them (BT-6707).
+#[test]
+fn explicit_constructors_of_stdlib_and_examples_audit() {
+    fn bt_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.expect("dir entry").path();
+            // Build output holds copies of sources (`_build/deps`).
+            if path.is_dir() {
+                if path.file_name().is_none_or(|n| n != "_build") {
+                    bt_files(&path, out);
+                }
+            } else if path.extension().is_some_and(|e| e == "bt") {
+                out.push(path);
+            }
+        }
+    }
+    let root = beamtalk_workspace::cargo_workspace_root!();
+    let mut files = Vec::new();
+    bt_files(&root.join("stdlib/src"), &mut files);
+    bt_files(&root.join("examples"), &mut files);
+    assert!(files.len() > 150, "found only {} files", files.len());
+
+    let mut verdicts = Vec::new();
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("read source");
         let tokens = crate::source_analysis::lex_with_eof(&source);
         let (module, _) = crate::source_analysis::parse(tokens);
-        let h = ClassHierarchy::with_builtins();
-        assert_eq!(
-            h.explicit_class_new1_runs_in_caller(&module.classes[0]),
-            expected,
-            "{file}"
-        );
+        let h = if path.starts_with(root.join("stdlib")) {
+            ClassHierarchy::with_builtins()
+        } else {
+            ClassHierarchy::build(&module).0
+        };
+        for class in &module.classes {
+            for selector in ["new", "new:", "startLink", "startLink:"] {
+                if class
+                    .class_methods
+                    .iter()
+                    .any(|m| m.selector.name() == selector)
+                {
+                    verdicts.push((
+                        format!("{} {selector}", class.name.name),
+                        h.explicit_class_constructor_builds_in_caller(class, selector),
+                    ));
+                }
+            }
+        }
     }
+    verdicts.sort();
+    let verdicts: Vec<(&str, bool)> = verdicts.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+    assert_eq!(
+        verdicts,
+        [
+            // Bodies that only raise (`self error: ...`), unless noted.
+            ("Actor new", false),
+            ("Actor new:", false),
+            // BT-4479: passes `self`, so a subclass's instances carry its name.
+            ("Announcer new", false),
+            ("Arbitrary new", false),
+            ("Array new:", true),
+            ("AtomicCounter new:", true),
+            ("DateTime new:", false),
+            ("Duration new:", false),
+            ("List new:", true),
+            // `@primitive "metaclassNew"` builds a metaclass.
+            ("Metaclass new", false),
+            ("Queue new", true),
+            ("Random new", true),
+            ("Random new:", false),
+            ("Reference new", true),
+            ("Regex new:", false),
+            ("Set new:", true),
+            ("Stream new:", false),
+            ("SystemAnnouncer new", false),
+            ("Tuple new:", true),
+            ("Uuid new:", false),
+            // Intrinsics: `Value`'s own, not an explicit constructor.
+            ("Value new", false),
+            ("Value new:", false),
+        ]
+    );
 }
 
 /// BT-4501: `ClassHierarchy::build` publishes the explicit-`new:` verdict on
@@ -3010,18 +3088,28 @@ fn runs_class_method_in_caller_follows_published_explicit_new1_verdict() {
     let tokens = crate::source_analysis::lex_with_eof(src);
     let (module, _) = crate::source_analysis::parse(tokens);
     let (h, _) = ClassHierarchy::build(&module);
-    assert!(h.get_class("Fwd").unwrap().in_caller_new1);
+    assert_eq!(h.get_class("Fwd").unwrap().in_caller_constructors, ["new:"]);
     assert!(h.runs_class_method_in_caller("Fwd", "new:"));
-    assert!(!h.get_class("FwdChild").unwrap().in_caller_new1);
+    assert!(
+        h.get_class("FwdChild")
+            .unwrap()
+            .in_caller_constructors
+            .is_empty()
+    );
     assert!(!h.runs_class_method_in_caller("FwdChild", "new:"));
-    assert!(!h.get_class("Basic").unwrap().in_caller_new1);
+    assert!(
+        h.get_class("Basic")
+            .unwrap()
+            .in_caller_constructors
+            .is_empty()
+    );
     assert!(!h.runs_class_method_in_caller("Basic", "new:"));
     // The ordinary rule is unchanged for other selectors.
     assert!(h.runs_class_method_in_caller("Fwd", "withAll:"));
     assert!(!h.runs_class_method_in_caller("Fwd", "new"));
 }
 
-/// BT-4625 / BT-4640: the published `in_caller_new1` is the chain-independent
+/// BT-4625 / BT-4640: the published `in_caller_constructors` is the chain-independent
 /// body shape, so Pass 1's `extract_class_infos` carries it and a caller file
 /// that only has the sibling's `ClassInfo` answers like the defining module:
 /// `true` for a forwarding `new:` whose parent is another file, and `false`
@@ -3036,7 +3124,7 @@ fn explicit_new1_verdict_survives_pass1_extraction_across_files() {
     let fwd = parse(fwd_src);
     let caller = parse("Object subclass: Caller\n");
     let fwd_infos = ClassHierarchy::extract_class_infos(&fwd);
-    assert!(fwd_infos[0].in_caller_new1);
+    assert_eq!(fwd_infos[0].in_caller_constructors, ["new:"]);
 
     for (base_src, expected) in [
         ("Object subclass: Base\n", true),
@@ -3053,7 +3141,7 @@ fn explicit_new1_verdict_survives_pass1_extraction_across_files() {
         let (mut hd, _) = ClassHierarchy::build(&fwd);
         assert!(hd.add_from_beam_meta(ClassHierarchy::extract_class_infos(&base)));
         assert_eq!(
-            hd.explicit_class_new1_runs_in_caller(&fwd.classes[0]),
+            !hd.in_caller_constructors_of(&fwd.classes[0]).is_empty(),
             expected,
             "{base_src}"
         );

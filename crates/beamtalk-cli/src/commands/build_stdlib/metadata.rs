@@ -12,6 +12,7 @@
 use beamtalk_core::semantic_analysis::alias_registry::AliasRegistry;
 use beamtalk_core::semantic_analysis::class_hierarchy::{DeclaredType, MethodInfo};
 use camino::{Utf8Path, Utf8PathBuf};
+use ecow::EcoString;
 use miette::{Context, IntoDiagnostic, Result};
 use std::fs;
 
@@ -144,12 +145,12 @@ pub(super) struct ClassMeta {
     /// `Value subclass:`). Set by [`mark_value_subclasses`] once every file's
     /// metadata is collected; it gates the `auto_ctors` anchor.
     pub(super) is_value_subclass: bool,
-    /// BT-4501: the body shape of this class's explicit class-side `new:`
+    /// The explicit constructors of this class whose body may run in the caller
     /// (`ClassHierarchy::explicit_class_constructor_shape`), published as
-    /// `ClassInfo::in_caller_new1`. `runs_class_method_in_caller` adds the
+    /// `ClassInfo::in_caller_constructors`. `runs_class_method_in_caller` adds the
     /// chain half, so a module that only references the class reads the same
     /// answer codegen acted on.
-    pub(super) in_caller_new1: bool,
+    pub(super) in_caller_constructors: Vec<EcoString>,
 }
 
 /// Sort class metadata by class name — every generated-artifact writer
@@ -676,7 +677,7 @@ pub(super) fn extract_class_metadata(
     // reports them once; this pass exists purely to keep this metadata
     // snapshot in sync with what that compile actually produces.
     // The same flatten → build → stamp sequence `analyse_full` runs; the
-    // hierarchy is only read for `in_caller_new1` below (BT-4501).
+    // hierarchy is only read for `in_caller_constructors` below (BT-4501).
     let flattened =
         beamtalk_core::semantic_analysis::flattened_hierarchy::flatten_and_build_hierarchy(
             &mut module,
@@ -804,12 +805,13 @@ pub(super) fn extract_class_metadata(
         .map(DeclaredType::from)
         .collect();
 
-    // BT-4501: the explicit-`new:` verdict needs the AST, so it is decided
+    // BT-4501: the explicit-constructor verdict needs the AST, so it is decided
     // here and persisted (the same rule codegen publishes in
     // `process_bound_class_selectors`).
-    let in_caller_new1 = hierarchy
+    let in_caller_constructors = hierarchy
         .get_class(&class_name)
-        .is_some_and(|c| c.in_caller_new1);
+        .map(|c| c.in_caller_constructors.clone())
+        .unwrap_or_default();
 
     Ok(ClassMeta {
         module_name: module_name.to_string(),
@@ -837,6 +839,6 @@ pub(super) fn extract_class_metadata(
         auto_kw,
         // Decided across files by `mark_value_subclasses`.
         is_value_subclass: false,
-        in_caller_new1,
+        in_caller_constructors,
     })
 }
