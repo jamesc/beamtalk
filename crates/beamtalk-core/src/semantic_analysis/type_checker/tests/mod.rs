@@ -125,6 +125,7 @@ mod bt6526_protocol_receiver_return_types;
 mod bt6545_block_param_contravariance;
 mod bt6554_on_do_handler_param;
 mod bt6775_inherited_dnu;
+mod bt6789_super_self_return;
 mod cast_and_sync_send;
 mod destructure_and_extension;
 mod dynamic_and_blocks;
