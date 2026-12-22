@@ -1,14 +1,17 @@
 // Copyright 2026 James Casey
 // SPDX-License-Identifier: Apache-2.0
 
-/// AtomicCounter — named integer counter backed by ETS for lock-free increments.
+/// AtomicCounter — named integer counter with lock-free increments.
 ///
 /// AtomicCounter provides a shared integer counter safely incremented and
 /// decremented from multiple actors without message-passing overhead. Backed
-/// by `ets:update_counter`, which is an atomic ETS operation.
+/// by Erlang's `atomics`.
 ///
-/// Each counter is identified by a Symbol name and owns its own ETS table.
-/// Counters start at 0 and support atomic increments, decrements, and reset.
+/// Each counter is identified by a Symbol name. It belongs to the runtime, not
+/// to the process that created it, and lives until `delete` or until the node
+/// stops. Counters start at 0 and support atomic increments, decrements, and
+/// reset. The value is a signed 64-bit integer: an operation that would leave
+/// that range raises `argument_error` and leaves the counter unchanged.
 ///
 /// ## Examples
 /// ```beamtalk
@@ -120,9 +123,11 @@ typed Object subclass: AtomicCounter native: beamtalk_atomic_counter
   /// ```
   reset -> Nil => self delegate
 
-  /// Destroy the backing ETS table. Returns nil.
+  /// Delete the counter. Returns nil.
   ///
-  /// After calling `delete`, this AtomicCounter instance is stale.
+  /// Every AtomicCounter with this name is stale afterwards, until a new
+  /// counter of the same name is created. A stale AtomicCounter can use that
+  /// one, but not delete it: `delete` again raises `stale_counter`.
   ///
   /// ## Examples
   /// ```beamtalk
