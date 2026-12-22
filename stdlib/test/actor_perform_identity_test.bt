@@ -1,0 +1,36 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6774: the compiler inlines these selectors at a direct send, so an actor is
+// never asked. `perform:` answers the same, from the caller's reference: for a
+// name-registered handle that differs from the actor's own `self`.
+//
+// Fixtures: stdlib/test/fixtures/counter.bt
+
+TestCase subclass: ActorPerformIdentityTest
+
+  testActorReference =>
+    c := Counter spawn
+    self check: c
+    c stop
+    self check: c
+
+  testNamedReference =>
+    spawned := (Counter spawnAs: #bt6774Identity) unwrap
+    named := (Counter named: #bt6774Identity) unwrap
+    self check: spawned
+    self check: named
+    self assert: (named perform: #'=:=' withArguments: #(spawned)) equals: named =:= spawned
+    spawned stop
+    self check: named
+
+  check: x =>
+    self assert: (x perform: #yourself) hash equals: x yourself hash
+    self assert: (x perform: #yourself) =:= x
+    self assert: (x perform: #class) equals: x class
+    self assert: (x perform: #isNil) equals: x isNil
+    self assert: (x perform: #notNil) equals: x notNil
+    self assert: (x perform: #'=:=' withArguments: #(x)) equals: x =:= x
+    self assert: (x perform: #'=/=' withArguments: #(x)) equals: x =/= x
+    self assert: (x perform: #'==' withArguments: #(x)) equals: x == x
+    self assert: (x perform: #'/=' withArguments: #(x)) equals: x /= x
