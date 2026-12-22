@@ -496,6 +496,74 @@ fn self_type_return_survives_etf_meta() {
     );
 }
 
+/// BT-6772: every encoding of one type decodes to the same `DeclaredType`:
+/// the structured term, the flat atom of a module compiled before the change,
+/// and the text of a signature that is not installed yet.
+#[test]
+fn field_and_signature_types_decode_from_every_encoding() {
+    use crate::decode::{term_to_declared_type, term_to_declared_type_atom_map};
+    use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
+    use eetf::{FixInteger, List, Tuple};
+
+    let tuple = |elements: Vec<Term>| Term::from(Tuple::from(elements));
+    let list = |elements: Vec<Term>| Term::from(List::from(elements));
+    let cases = [
+        (
+            "Self(R)",
+            tuple(vec![
+                atom("generic"),
+                atom("Self"),
+                list(vec![tuple(vec![
+                    atom("type_param"),
+                    atom("R"),
+                    Term::from(FixInteger::from(-1)),
+                ])]),
+            ]),
+        ),
+        (
+            "Printable & (Comparable & Object)",
+            tuple(vec![
+                atom("intersection"),
+                atom("Printable"),
+                tuple(vec![
+                    atom("intersection"),
+                    atom("Comparable"),
+                    atom("Object"),
+                ]),
+            ]),
+        ),
+        (
+            "Symbol \\ #a | Nil",
+            tuple(vec![
+                atom("union"),
+                list(vec![
+                    tuple(vec![
+                        atom("difference"),
+                        atom("Symbol"),
+                        tuple(vec![atom("singleton"), atom("a")]),
+                    ]),
+                    atom("Nil"),
+                ]),
+            ]),
+        ),
+    ];
+    for (text, structured) in cases {
+        let expected = DeclaredType::parse(text);
+        assert_eq!(expected.to_string(), text);
+        for term in [structured, atom(text), binary(text)] {
+            assert_eq!(term_to_declared_type(&term).as_ref(), Some(&expected));
+            let fields = Term::from(Map::from([(atom("x"), term)]));
+            assert_eq!(
+                term_to_declared_type_atom_map(&fields).get("x"),
+                Some(&expected)
+            );
+        }
+    }
+    // Half an operator type is no type, not its other half.
+    let malformed = tuple(vec![atom("intersection"), atom("Printable")]);
+    assert_eq!(term_to_declared_type(&malformed), None);
+}
+
 /// BT-4069: `is_module_less` decodes from the meta map's `module` key. A
 /// live module-less (`ClassBuilder`) class registers its own class name as
 /// its module; a compiled class's module is always `bt@…`-prefixed, and a

@@ -495,6 +495,8 @@ test_sendability_tier_conformance_matches_shared_corpus() ->
 %% test (and the field_tier/1 doc) deliberately rather than treating it as
 %% a stale assertion to relax.
 test_field_tier_does_not_compose_generic_type_args() ->
+    ?assertEqual(value_nested, beamtalk_shape_migration:field_tier({generic, 'List', ['Port']})),
+    %% The flat atom of a module compiled before BT-6772.
     ?assertEqual(value_nested, beamtalk_shape_migration:field_tier('List(Port)')).
 
 %%====================================================================

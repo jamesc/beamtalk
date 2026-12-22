@@ -133,11 +133,17 @@ pub(crate) enum ClassNew1Routing {
     InCaller,
 }
 
-/// Representation of a type in runtime meta (`method_info` `return_type` / `param_types`).
+/// Representation of a type in runtime meta (`method_info` `return_type` /
+/// `param_types`, `field_types`, `superclass_type_args`).
 ///
 /// ADR 0068: Generic classes emit `{type_param, Name, Index}` tagged tuples
 /// for type parameters and `{generic, Base, [Params]}` for parameterised types,
 /// rather than flat atom strings.
+///
+/// Every composite type is a tagged tuple, so no atom holds more than one name
+/// and a type of any length fits Erlang's 255-character atom limit. The runtime
+/// renders these terms back to type text (`beamtalk_meta_type:to_binary/1`);
+/// `meta_type_conformance.json` pins both directions.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum MetaTypeRepr {
     /// No type annotation — rendered as `'none'`.
@@ -158,6 +164,10 @@ pub(super) enum MetaTypeRepr {
     /// A singleton/literal type, e.g. `#north` — rendered as
     /// `{'singleton', 'north'}` (the name, without the leading `#`).
     Singleton(String),
+    /// `Left & Right` — rendered as `{'intersection', Left, Right}`.
+    Intersection(Box<MetaTypeRepr>, Box<MetaTypeRepr>),
+    /// `Base \ Excluded` — rendered as `{'difference', Base, Excluded}`.
+    Difference(Box<MetaTypeRepr>, Box<MetaTypeRepr>),
 }
 
 /// Tuple representing a method entry for `method_info` / `class_method_info` meta maps.
@@ -309,8 +319,8 @@ impl CoreErlangGenerator {
             Document::Str("'public'")
         };
 
-        // field_types: map of field name → declared type atom or 'none'
-        let field_types_doc = Self::meta_field_types_map(&class.state);
+        // field_types: map of field name → declared type (`MetaTypeRepr`) or 'none'
+        let field_types_doc = Self::meta_field_types_map(&class.state, &class.type_params);
 
         // field_has_default — map of field name → 'true' | 'false'.
         // Cross-file consumers use this to identify typed-no-default fields
@@ -803,20 +813,24 @@ impl CoreErlangGenerator {
         Self::meta_atom_list(&assigns)
     }
 
-    /// Builds a Core Erlang map of field name → declared type atom or `'none'`.
+    /// Builds a Core Erlang map of field name → declared type, in the encoding
+    /// method signatures use ([`Self::type_annotation_to_meta_repr`]), or
+    /// `'none'`.
     ///
     /// Example: `[StateDecl{name: "value", type: Integer}]` → `~{'value' => 'Integer'}~`
     /// Empty slice → `~{}~`
-    pub(super) fn meta_field_types_map(state: &[StateDeclaration]) -> Document<'static> {
+    pub(super) fn meta_field_types_map(
+        state: &[StateDeclaration],
+        class_type_params: &[TypeParamDecl],
+    ) -> Document<'static> {
         form::map_literal(state.iter().map(|s| {
-            let type_doc = match &s.type_annotation {
-                // Go through `DeclaredType` like method signatures do, with
-                // map shapes (ADR 0147) erased to `Dictionary`: a shape lists
-                // every key, so its text can exceed the 255-byte atom limit.
-                Some(ta) => leaf::atom(DeclaredType::from(ta).erase_shapes().to_string()),
-                None => Document::Str("'none'"),
-            };
-            (leaf::atom(s.name.name.to_string()), type_doc)
+            let repr = s.type_annotation.as_ref().map_or(MetaTypeRepr::None, |ta| {
+                Self::type_annotation_to_meta_repr(ta, class_type_params)
+            });
+            (
+                leaf::atom(s.name.name.to_string()),
+                Self::meta_type_repr_doc(&repr),
+            )
         }))
     }
 
@@ -1036,15 +1050,12 @@ impl CoreErlangGenerator {
     /// method-local `TypeParam` (index `-1`). `Generic` types with
     /// parameters become `Generic { base, parameters }`, recursively.
     ///
-    /// `Union` and `Singleton` convert structurally
-    /// (`MetaTypeRepr::Union` / `MetaTypeRepr::Singleton`), rather than
-    /// degrading to a flat atom of the rendered string. `SelfApplied` is a
-    /// `Generic` with base `Self` (no class can have that name), so a long
-    /// argument type cannot pass the 255-character atom limit. `Difference`,
-    /// `Intersection`, `SelfType`, `SelfClass` and `ClassOf` are rare in
-    /// method signatures and still fall back to a flat `Atom` of the rendered string (old
-    /// readers of a new artifact degrade gracefully; the format is internal
-    /// — see this module's `MetaTypeRepr` doc). The self-type renderings
+    /// `Union`, `Singleton`, `Intersection` and `Difference` convert
+    /// structurally, rather than to a flat atom of the rendered string.
+    /// `SelfApplied` is a `Generic` with base `Self` (no class can have that
+    /// name). So a long type cannot pass the 255-character atom limit.
+    /// `SelfType`, `SelfClass` and `ClassOf` hold at most one name and are a
+    /// flat `Atom` of the rendered string. The self-type renderings
     /// (`'Self'`, `'Self class'`, `'<Name> class'`) are recognised by
     /// `DeclaredType::parse` on the reader side, so they round-trip
     /// structurally despite the flat encoding (compiler-port's
@@ -1089,12 +1100,24 @@ impl CoreErlangGenerator {
                     .collect(),
             ),
             DeclaredType::Singleton(name) => MetaTypeRepr::Singleton(name.to_string()),
-            // A map shape (ADR 0147) is a flat `Dictionary` in metadata —
-            // see `DeclaredType::erase_shapes`.
+            // A map shape (ADR 0147) is a flat `Dictionary` in metadata: its
+            // field list is not carried.
             DeclaredType::Shape { .. } => MetaTypeRepr::Atom("Dictionary".to_string()),
-            // Difference, Intersection, SelfType, SelfClass,
-            // ClassOf → fall back to flat atom string (see doc above).
-            _ => MetaTypeRepr::Atom(dt.erase_shapes().to_string()),
+            DeclaredType::Intersection { left, right } => MetaTypeRepr::Intersection(
+                Box::new(Self::declared_type_to_meta_repr(left, class_type_params)),
+                Box::new(Self::declared_type_to_meta_repr(right, class_type_params)),
+            ),
+            DeclaredType::Difference { base, excluded } => MetaTypeRepr::Difference(
+                Box::new(Self::declared_type_to_meta_repr(base, class_type_params)),
+                Box::new(Self::declared_type_to_meta_repr(
+                    excluded,
+                    class_type_params,
+                )),
+            ),
+            // Flat atom string (see doc above).
+            DeclaredType::SelfType | DeclaredType::SelfClass | DeclaredType::ClassOf(_) => {
+                MetaTypeRepr::Atom(dt.to_string())
+            }
         }
     }
 
@@ -1122,6 +1145,8 @@ impl CoreErlangGenerator {
     ///   `{'generic', 'Result', [{'type_param', 'T', 0}, 'E']}`
     /// - `Union([Atom A, Atom B])` → `{'union', ['A', 'B']}`
     /// - `Singleton("north")` → `{'singleton', 'north'}`
+    /// - `Intersection(A, B)` → `{'intersection', 'A', 'B'}`
+    /// - `Difference(A, B)` → `{'difference', 'A', 'B'}`
     pub(super) fn meta_type_repr_doc(repr: &MetaTypeRepr) -> Document<'static> {
         match repr {
             MetaTypeRepr::None => Document::Str("'none'"),
@@ -1148,6 +1173,20 @@ impl CoreErlangGenerator {
             MetaTypeRepr::Singleton(name) => {
                 docvec!["{'singleton', ", leaf::atom(name.clone()), "}"]
             }
+            MetaTypeRepr::Intersection(left, right) => docvec![
+                "{'intersection', ",
+                Self::meta_type_repr_doc(left),
+                ", ",
+                Self::meta_type_repr_doc(right),
+                "}"
+            ],
+            MetaTypeRepr::Difference(base, excluded) => docvec![
+                "{'difference', ",
+                Self::meta_type_repr_doc(base),
+                ", ",
+                Self::meta_type_repr_doc(excluded),
+                "}"
+            ],
         }
     }
 

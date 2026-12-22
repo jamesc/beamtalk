@@ -51,6 +51,7 @@ compiler_test_() ->
         {"compile_core_erlang parse error", fun compile_core_erlang_parse_error/0},
         {"class_meta_from_core_erlang reads a real class compile's meta (BT-4285)",
             fun class_meta_from_core_erlang_reads_real_compile/0},
+        {"types over 255 characters compile to BEAM (BT-6772)", fun long_types_compile_to_beam/0},
         {"class_meta_from_core_erlang not_available cases (BT-4285)",
             fun class_meta_from_core_erlang_not_available/0},
         {"multiple compiles on same server", fun multiple_compiles/0},
@@ -232,6 +233,52 @@ class_meta_from_core_erlang_reads_real_compile() ->
     ?assertEqual('MetaFromCoreTest', maps:get(class, Meta)),
     ?assertEqual([count, name], lists:sort(maps:keys(maps:get(field_types, Meta)))),
     ?assertEqual(3, maps:get(shape_version, Meta)).
+
+%% BT-6772: a type over 255 characters, Erlang's atom limit, in every place
+%% class metadata records one. As one flat atom the module does not even scan
+%% (`core_scan_error`, illegal atom).
+long_types_compile_to_beam() ->
+    Long = lists:foldl(
+        fun(_, Inner) -> <<"List(", Inner/binary, ")">> end, <<"Integer">>, lists:seq(1, 60)
+    ),
+    ?assert(byte_size(Long) > 255),
+    Forms = [
+        {"generic", Long},
+        {"union", <<Long/binary, " | Nil">>},
+        {"intersection", <<Long/binary, " & Printable">>},
+        {"difference", <<"(", Long/binary, " | Nil) \\ Nil">>}
+    ],
+    [
+        begin
+            Source = iolist_to_binary([
+                "Actor subclass: LongTypeTest\n",
+                case Position of
+                    field -> ["  state: x :: ", Type, " = nil\n"];
+                    parameter -> ["  foo: x :: (", Type, ") -> Nil => nil\n"];
+                    return -> ["  foo -> ", Type, " => nil\n"]
+                end
+            ]),
+            {ok, #{core_erlang := CoreErlang}} = beamtalk_compiler:compile(Source, #{}),
+            ?assertMatch(
+                {_, _, {ok, _, _}},
+                {Name, Position, beamtalk_compiler:compile_core_erlang(CoreErlang)}
+            ),
+            {ok, Meta} = beamtalk_compiler:class_meta_from_core_erlang(CoreErlang),
+            Recorded =
+                case Position of
+                    field ->
+                        maps:get(x, maps:get(field_types, Meta));
+                    parameter ->
+                        #{'foo:' := #{param_types := [P]}} = maps:get(method_info, Meta),
+                        P;
+                    return ->
+                        #{foo := #{return_type := R}} = maps:get(method_info, Meta),
+                        R
+                end,
+            ?assertMatch({_, _, true}, {Name, Position, is_tuple(Recorded)})
+        end
+     || {Name, Type} <- Forms, Position <- [field, parameter, return]
+    ].
 
 class_meta_from_core_erlang_not_available() ->
     ?assertEqual(
