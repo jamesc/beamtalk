@@ -108,7 +108,11 @@ undefined_class_function_test_() ->
         {"a function that is not class_<selector> raises undef", fun non_class_function_undef/0},
         {"a hashed class_kw_<hash> name raises undef", fun hashed_name_undef/0},
         {"a first argument that is not a class object raises undef", fun non_class_object_undef/0},
-        {"an arity that does not fit the selector raises undef", fun wrong_arity_undef/0}
+        {"an arity that does not fit the selector raises undef", fun wrong_arity_undef/0},
+        {"the runtime's apply of a missing export names the receiver and logs no error",
+            fun runtime_apply_of_missing_export_is_quiet/0},
+        {"a method body that sends a removed selector still logs an error",
+            fun removed_send_inside_method_is_logged/0}
     ]}.
 
 %% The registry still lists `foo` for the class whose module no longer
@@ -302,3 +306,58 @@ wrong_arity_undef() ->
         %% `foo` is unary: an extra argument is not a call its method made.
         assert_plain_undef(Module, class_foo, [ClassSelf, extra])
     end).
+
+%% BT-6632: the reload race. The registry still lists `foo` for `Base`, whose
+%% module no longer exports it, and the runtime applies it for a `Child`
+%% receiver. The error names `Child`, the class the message went to, and
+%% nothing is logged at error.
+runtime_apply_of_missing_export_is_quiet() ->
+    BaseName = beamtalk_test_unique:atom("BT6632Base"),
+    BaseModule = beamtalk_test_unique:atom("bt6632_base"),
+    ChildName = beamtalk_test_unique:atom("BT6632Child"),
+    ChildModule = beamtalk_test_unique:atom("bt6632_child"),
+    load_class_module(BaseModule, BaseName),
+    load_class_module(ChildModule, ChildName),
+    BasePid = start_class(BaseName, none, BaseModule, [foo]),
+    ChildPid = start_class(ChildName, BaseName, ChildModule, [bar]),
+    beamtalk_test_class:with_class([ChildPid, BasePid], fun() ->
+        beamtalk_test_log:with_capture(fun() ->
+            ?assertBtError(
+                does_not_understand,
+                ChildName,
+                foo,
+                beamtalk_class_dispatch:class_send(ChildPid, foo, [])
+            ),
+            ?assertEqual([], error_events(beamtalk_test_log:drain()))
+        end)
+    end).
+
+%% `bar` is exported and runs; the DNU comes from its body, so it is logged as
+%% any failure inside a class method is.
+removed_send_inside_method_is_logged() ->
+    ClassName = beamtalk_test_unique:atom("BT6632Body"),
+    Module = beamtalk_test_unique:atom("bt6632_body"),
+    Source = io_lib:format(
+        "-module(~p).\n"
+        "-export(['$handle_undefined_function'/2, class_bar/1]).\n"
+        "'$handle_undefined_function'(F, A) ->\n"
+        "    beamtalk_class_dispatch:undefined_class_function(~p, ~p, F, A).\n"
+        "class_bar(ClassSelf) -> ~p:class_foo(ClassSelf).\n",
+        [Module, Module, ClassName, Module]
+    ),
+    beamtalk_test_module:load(lists:flatten(Source)),
+    Pid = start_class(ClassName, none, Module, [bar]),
+    beamtalk_test_class:with_class(Pid, fun() ->
+        beamtalk_test_log:with_capture(fun() ->
+            ?assertBtError(
+                does_not_understand,
+                ClassName,
+                foo,
+                beamtalk_class_dispatch:class_send(Pid, bar, [])
+            ),
+            ?assertMatch([_ | _], error_events(beamtalk_test_log:drain()))
+        end)
+    end).
+
+error_events(Events) ->
+    [E || #{level := error} = E <- Events].
