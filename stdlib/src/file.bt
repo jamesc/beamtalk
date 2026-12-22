@@ -146,10 +146,11 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Windows: always `unsupported`; it has no permission mode.
   ///
   /// ## Examples
-  /// <!-- btskip: answers an error on Windows -->
   /// ```beamtalk
-  /// (File writeNew: "token" contents: "s3cret" mode: 8r600) isOk   // => true
-  /// (File info: "token") unwrap mode =:= 8r600                     // => true
+  /// path := File tempDirectory ++ "/bt-secret-" ++ Uuid v4 asString
+  /// (File writeNew: path contents: "s3cret" mode: 8r600) isOk   // => true
+  /// (File info: path) unwrap mode =:= 8r600                     // => true
+  /// (File delete: path) isOk                                    // => true
   /// ```
   class writeNew: path :: String
       contents: text :: String
@@ -161,7 +162,11 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// ## Examples
   /// ```beamtalk
-  /// File writeNewBinary: "output.bin" contents: data
+  /// path := File tempDirectory ++ "/bt-bytes-" ++ Uuid v4 asString
+  /// data := Binary fromBytes: #(0, 255)
+  /// (File writeNewBinary: path contents: data) isOk          // => true
+  /// (File writeNewBinary: path contents: data) error kind    // => #already_exists
+  /// (File delete: path) isOk                                 // => true
   /// ```
   class writeNewBinary: path :: String contents: binary :: Binary -> Result(Nil, Error) =>
     self delegate
@@ -172,7 +177,11 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// ## Examples
   /// ```beamtalk
-  /// File writeNewBinary: "private.key" contents: data mode: 8r600
+  /// path := File tempDirectory ++ "/bt-key-" ++ Uuid v4 asString
+  /// key := Binary fromBytes: #(0, 255)
+  /// (File writeNewBinary: path contents: key mode: 8r600) isOk   // => true
+  /// (File info: path) unwrap mode =:= 8r600                      // => true
+  /// (File delete: path) isOk                                     // => true
   /// ```
   class writeNewBinary: path :: String
       contents: binary :: Binary
@@ -411,10 +420,12 @@ sealed typed Object subclass: File native: beamtalk_file
   /// access control lists, not a mode.
   ///
   /// ## Examples
-  /// <!-- btskip: answers an error on Windows -->
   /// ```beamtalk
-  /// (File setMode: "run.sh" mode: 8r755) isOk     // => true
-  /// (File info: "run.sh") unwrap isExecutable     // => true
+  /// path := File tempDirectory ++ "/bt-script-" ++ Uuid v4 asString
+  /// (File writeAll: path contents: "#!/bin/sh") isOk   // => true
+  /// (File setMode: path mode: 8r755) isOk              // => true
+  /// (File info: path) unwrap isExecutable              // => true
+  /// (File delete: path) isOk                           // => true
   /// ```
   class setMode: path :: String mode: mode :: Integer -> Result(Nil, Error) => self delegate
 
@@ -519,12 +530,14 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// ## Examples
   /// ```beamtalk
-  /// (File open: "state.new" mode: #write do: [:h |
+  /// dir := File tempDirectory ++ "/bt-sync-" ++ Uuid v4 asString
+  /// (File open: dir ++ "/state.new" mode: #write do: [:h |
   ///   (h writeLine: "v2") unwrap.
   ///   h sync unwrap
-  /// ]) unwrap
-  /// (File rename: "state.new" to: "state") unwrap
-  /// File syncDirectory: "."
+  /// ]) isOk                                                        // => true
+  /// (File rename: dir ++ "/state.new" to: dir ++ "/state") isOk    // => true
+  /// (File syncDirectory: dir) isOk                                 // => true
+  /// (File deleteAll: dir) isOk                                     // => true
   /// ```
   class syncDirectory: path :: String -> Result(Nil, Error) => self delegate
 
