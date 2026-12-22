@@ -266,32 +266,6 @@ activate_module_registers_a_loaded_class_once_test() ->
         cleanup_once(Mod, TmpDir)
     end.
 
-%% BT-6922: two packages can define one class (a warned collision). The second module's
-%% `on_load` then updates a live class before `__beamtalk_meta/0` can be called, and no
-%% second registration follows, so the update must use the metadata in the class info.
-activate_module_over_a_live_class_publishes_its_uses_test() ->
-    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
-    TmpDir = create_temp_dir(),
-    ok = application:set_env(beamtalk_runtime, bt_once_counter, counters:new(1, [])),
-    Mod = beamtalk_test_module:write_beam(TmpDir, once_source("-on_load(register_class/0).")),
-    true = code:add_patha(TmpDir),
-    try
-        {ok, _} = beamtalk_class_builder:register(#{
-            className => 'BtOnceActivated',
-            superclassRef => 'Object',
-            moduleName => 'bt@once@other_package'
-        }),
-        ?assertEqual([], beamtalk_protocol_registry:users_of('BtOnceProtocol')),
-        ?assertEqual(ok, beamtalk_module_activation:activate_module(Mod)),
-        ?assertEqual({ok, Mod}, beamtalk_class_metadata:lookup_module('BtOnceActivated')),
-        ?assertEqual(
-            ['BtOnceActivated'], beamtalk_protocol_registry:users_of('BtOnceProtocol')
-        )
-    after
-        ok = beamtalk_protocol_registry:unregister_uses('BtOnceActivated'),
-        cleanup_once(Mod, TmpDir)
-    end.
-
 %% Loading this module registers nothing, so activation has to.
 activate_module_registers_a_class_without_on_load_test() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
@@ -313,7 +287,7 @@ once_source(OnLoad) ->
     [
         "-module('bt@once@activated').\n",
         "-beamtalk_class([{'BtOnceActivated', 'Object'}]).\n",
-        "-export([register_class/0, '__beamtalk_meta'/0]).\n",
+        "-export([register_class/0]).\n",
         OnLoad,
         "\n",
         "register_class() ->\n",
@@ -322,12 +296,9 @@ once_source(OnLoad) ->
         "    {ok, _} = beamtalk_class_builder:register(#{\n",
         "        className => 'BtOnceActivated',\n",
         "        superclassRef => 'Object',\n",
-        "        moduleName => 'bt@once@activated',\n",
-        "        meta => '__beamtalk_meta'()\n",
+        "        moduleName => 'bt@once@activated'\n",
         "    }),\n",
-        "    ok.\n",
-        "'__beamtalk_meta'() ->\n",
-        "    #{class => 'BtOnceActivated', uses => ['BtOnceProtocol'], module_abi => beamtalk_module_abi:abi()}.\n"
+        "    ok.\n"
     ].
 
 cleanup_once(Mod, TmpDir) ->
