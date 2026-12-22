@@ -77,12 +77,18 @@ defmodule BtAttachWeb.Live.Next.Changes do
     }
   end
 
-  # What confirming a change applies: a method's rename alone; a class's change with
-  # every other one of that class that asks first, because the workspace saves a
-  # class as a whole.
+  # What confirming a change applies: a method's rename with everything else that
+  # waits under that name, because the workspace saves both sides of the class; a
+  # class's change with every other one of that class that asks first, because the
+  # workspace saves a class as a whole.
   defp with_applied(changes) do
     for change <- changes do
-      applied = if change.selector, do: [change], else: asking_in(changes, change)
+      applied =
+        if change.selector,
+          do:
+            Enum.filter(changes, &(&1.class == change.class and &1.selector == change.selector)),
+          else: asking_in(changes, change)
+
       Map.put(change, :applies, applied |> Enum.map(& &1.name) |> Enum.uniq())
     end
   end

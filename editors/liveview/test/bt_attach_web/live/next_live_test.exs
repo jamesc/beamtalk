@@ -62,6 +62,21 @@ defmodule BtAttachWeb.NextLiveTest do
     view
   end
 
+  # End the session, and wait until the page has heard of it: a killed process is
+  # reported to whoever watches it some time after `Process.exit/2` returns.
+  defp lose_session(view) do
+    Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
+    wait_for_loss(view, 100)
+  end
+
+  defp wait_for_loss(view, tries) do
+    cond do
+      has_element?(view, ".banner") -> :ok
+      tries == 0 -> flunk("the page never said the session went away")
+      true -> Process.sleep(10) && wait_for_loss(view, tries - 1)
+    end
+  end
+
   # What the code blocks on the page say, without markup.
   defp code(view, selector \\ ".open .bt-code .ln") do
     view
@@ -118,15 +133,14 @@ defmodule BtAttachWeb.NextLiveTest do
     test "when the session dies the page says so and stops offering to run code", %{conn: conn} do
       view = open(conn, "/next")
       assert has_element?(view, "#print-form")
-      Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
-      Process.sleep(50)
+      lose_session(view)
       assert has_element?(view, ".banner", "went away")
       refute has_element?(view, "#print-form")
     end
 
     test "news of a dead session's objects does not take the page down", %{conn: conn} do
       view = open(conn, "/next/objects")
-      Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
+      lose_session(view)
       assert has_element?(view, ".banner", "went away")
 
       send(view.pid, :next_object)
@@ -345,6 +359,76 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, "textarea[name=source]", "increment => 42")
     end
 
+    test "a new method can be started on the page of a method that is gone", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      Stub.remove_method("Counter", "increment")
+      send(view.pid, :next_code)
+
+      view |> element("button", "New method") |> render_click()
+      assert has_element?(view, ".new form.edit")
+
+      assert [_one] =
+               view
+               |> render()
+               |> LazyHTML.from_document()
+               |> LazyHTML.query("form.edit")
+               |> Enum.to_list()
+
+      assert has_element?(view, "button", "Go on editing")
+    end
+
+    test "typing back to the start keeps the editor of a method that is gone", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      Stub.remove_method("Counter", "increment")
+      send(view.pid, :next_code)
+
+      view
+      |> form("form.edit")
+      |> render_change(%{source: "increment => self.value := self.value + 1"})
+
+      assert has_element?(view, "form.edit")
+    end
+
+    test "text typed for a class that is gone is shown, and can be discarded", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      view |> element("button", "New method") |> render_click()
+      view |> form(".new form.edit") |> render_change(%{source: "twice => self"})
+      Stub.fail_class_definition(true)
+      send(view.pid, :next_code)
+
+      assert has_element?(view, ".trouble")
+      refute has_element?(view, "form.edit")
+      assert has_element?(view, ".draft", "increment => 42")
+      assert has_element?(view, ".draft", "twice => self")
+
+      view |> element(".tab", "Changes") |> render_click()
+      assert has_element?(view, ".draft", "increment => 42")
+
+      view
+      |> element(~s(.draft button[phx-value-key="Counter instance increment"]))
+      |> render_click()
+
+      refute has_element?(view, ".draft", "increment => 42")
+      assert has_element?(view, ".draft", "twice => self")
+    end
+
+    test "discarding the text of the open editor closes it", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".draft button", "Discard") |> render_click()
+      refute has_element?(view, ".draft")
+      view |> element(".tab", "Code") |> render_click()
+      refute has_element?(view, "form.edit")
+    end
+
     test "the compiler's warnings stay with the method they are about", %{conn: conn} do
       Stub.put_save_warnings(["Unused variable x."])
       view = open(conn, @increment)
@@ -536,6 +620,7 @@ defmodule BtAttachWeb.NextLiveTest do
     test "confirming one change names every change it applies", %{conn: conn} do
       Stub.seed_change_row(row(kind: "rename-method", selector: "bump"))
       Stub.seed_change_row(row(kind: "rename-method", selector: "clear"))
+      Stub.seed_change_row(row(kind: "rename-method", selector: "clear", side: "class"))
       Stub.seed_change_row(row(kind: "rename-class", selector: "(class)"))
       view = open(conn, "/next/changes")
 
@@ -549,6 +634,9 @@ defmodule BtAttachWeb.NextLiveTest do
 
       assert %{class: "Counter", selector: "bump", confirm_destructive: true} =
                Map.new(Stub.last_flush_opts())
+
+      # Both sides of the class are saved under one name.
+      assert render(confirm.("Counter instance clear")) =~ "Counter class » clear"
 
       # A renamed class is saved with everything else that waits in it.
       class = confirm.("Counter instance (class)")
