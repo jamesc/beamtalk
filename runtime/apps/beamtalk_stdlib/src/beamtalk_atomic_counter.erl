@@ -6,23 +6,36 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-AtomicCounter class implementation — named atomic integer counter via ETS.
+AtomicCounter class implementation — named atomic integer counter.
 
 AtomicCounter provides a shared integer counter that can be safely incremented
 and decremented from multiple actors without message-passing overhead.
-Backed by `ets:update_counter`, which is an atomic ETS operation.
 
-Each counter owns its own named ETS table. The table stores a single entry
-`{value, N :: integer()}`. Atomic operations use `ets:update_counter/3` which
-is serialized by the ETS implementation and safe for concurrent access.
-
-AtomicCounter objects are represented as tagged maps:
+Each counter is one `atomics` array: slot 1 is the value, slot 2 is set to 1
+when the counter is deleted. Its reference is kept, by counter name, in one ETS
+table (`beamtalk_atomic_counters`) that `beamtalk_ets_heir` owns, so nothing a
+counter needs belongs to the process that ran `new:` (ADR 0167 §4). A handle
+carries the reference, so counting reads no table:
 ```
 #{
   '$beamtalk_class' => 'AtomicCounter',
-  table => TableName :: atom()
+  name => Name :: atom(),
+  ref => atomics:atomics_ref()
 }
 ```
+A handle still means "the counter with this name": when its own counter has
+been deleted it looks the name up again, and is stale only if there is none.
+
+An `atomics` slot is a signed 64-bit integer. An operation that would leave
+that range raises `argument_error` instead of wrapping.
+
+**Counters made by an older runtime.** Before ADR 0167 each counter was a named
+ETS table of its own, holding `{value, N}`, and a handle was
+`#{'$beamtalk_class' => 'AtomicCounter', table => Name}`. When this module is
+hot loaded into a node with such counters they keep working where they are:
+moving one would lose what another process counts meanwhile. `named:` finds
+them and answers the old handle, `new:` treats the name as taken, and `delete`
+deletes the table; a new counter of that name is then a current one.
 
 ## Class Methods
 
@@ -41,11 +54,11 @@ AtomicCounter objects are represented as tagged maps:
 | `decrementBy:`  | Atomically subtract N; returns new value      |
 | `value`         | Read current value                            |
 | `reset`         | Set to 0; returns nil                         |
-| `delete`        | Destroy the backing ETS table; returns nil    |
+| `delete`        | Delete the counter; returns nil               |
 
 ## References
 
-- `ets:update_counter/3` for atomic increment
+- `atomics:add_get/3` for atomic increment
 - Existing FFI pattern: `beamtalk_ets.erl`
 """.
 
@@ -61,8 +74,20 @@ AtomicCounter objects are represented as tagged maps:
 %% because the unary `value` selector is intercepted by block-evaluation codegen (see ADR-0101).
 -export([readValue/1]).
 
+%% The registry: one `{Name, Ref}` row per live counter.
+-define(TABLE, beamtalk_atomic_counters).
+%% Slots of a counter's `atomics` array.
+-define(VALUE, 1).
+-define(DELETED, 2).
+-define(MIN_VALUE, -16#8000000000000000).
+-define(MAX_VALUE, 16#7FFFFFFFFFFFFFFF).
+
 -type t() :: #{?BT_CLASS_TAG_KEY := 'AtomicCounter', atom() => term()}.
 -export_type([t/0]).
+
+%% Where a live counter keeps its value: its `atomics` array, or the named ETS
+%% table an older runtime made for it.
+-type store() :: atomics:atomics_ref() | {legacy_table, atom()}.
 
 %%% ============================================================================
 %%% Class Methods
@@ -71,26 +96,15 @@ AtomicCounter objects are represented as tagged maps:
 -doc """
 Create a new named counter starting at 0.
 
-Creates a named ETS table with a single entry `{value, 0}`.
 Raises `already_exists` if a counter with this name already exists.
 Raises `type_error` if the argument is not an atom.
 """.
 -spec new(atom()) -> t().
 new(Name) when is_atom(Name) ->
-    try
-        ets:new(Name, [set, named_table, public, {keypos, 1}]),
-        ets:insert(Name, {value, 0}),
-        make_counter(Name)
-    catch
-        error:badarg ->
-            beamtalk_error:raise(
-                beamtalk_error:new(
-                    already_exists,
-                    'AtomicCounter',
-                    'new:',
-                    <<"A counter with this name already exists">>
-                )
-            )
+    ok = ensure_registry(),
+    case find(Name) of
+        undefined -> register_counter(Name, atomics:new(2, [{signed, true}]));
+        _Store -> already_exists_error()
     end;
 new(_Name) ->
     beamtalk_error:raise_type_error('AtomicCounter', 'new:', <<"Counter name must be a Symbol">>).
@@ -104,15 +118,17 @@ Raises `type_error` if the argument is not an atom.
 """.
 -spec named(atom()) -> t().
 named(Name) when is_atom(Name) ->
-    case ets:whereis(Name) of
+    case find(Name) of
         undefined ->
             beamtalk_error:raise(
                 beamtalk_error:new(
                     not_found, 'AtomicCounter', 'named:', <<"No counter with this name exists">>
                 )
             );
-        _Tid ->
-            make_counter(Name)
+        {legacy_table, Name} ->
+            #{?BT_CLASS_TAG_KEY => 'AtomicCounter', table => Name};
+        Ref ->
+            make_counter(Name, Ref)
     end;
 named(_) ->
     beamtalk_error:raise_type_error('AtomicCounter', 'named:', <<"Counter name must be a Symbol">>).
@@ -128,58 +144,46 @@ named(_) ->
 
 -doc "Atomically add 1. Returns the new value.".
 -spec increment(t()) -> integer().
-increment(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
-    try
-        ets:update_counter(TableName, value, 1)
-    catch
-        error:badarg -> stale_counter_error('increment', TableName)
-    end.
+increment(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
+    add(Self, 'increment', 1).
 
 -doc "Atomically add N. Returns the new value.".
 -spec incrementBy(t(), By :: integer()) -> integer().
-incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}, N) when is_integer(N) ->
-    try
-        ets:update_counter(TableName, value, N)
-    catch
-        error:badarg -> stale_counter_error('incrementBy:', TableName)
-    end;
-incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := _}, _N) ->
+incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self, N) when is_integer(N) ->
+    add(Self, 'incrementBy:', N);
+incrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, _N) ->
     beamtalk_error:raise_type_error(
         'AtomicCounter', 'incrementBy:', <<"Argument must be an Integer">>
     ).
 
 -doc "Atomically subtract 1. Returns the new value.".
 -spec decrement(t()) -> integer().
-decrement(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
-    try
-        ets:update_counter(TableName, value, -1)
-    catch
-        error:badarg -> stale_counter_error('decrement', TableName)
-    end.
+decrement(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
+    add(Self, 'decrement', -1).
 
 -doc "Atomically subtract N. Returns the new value.".
 -spec decrementBy(t(), By :: integer()) -> integer().
-decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}, N) when is_integer(N) ->
-    try
-        ets:update_counter(TableName, value, -N)
-    catch
-        error:badarg -> stale_counter_error('decrementBy:', TableName)
-    end;
-decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := _}, _N) ->
+decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self, N) when is_integer(N) ->
+    add(Self, 'decrementBy:', -N);
+decrementBy(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'}, _N) ->
     beamtalk_error:raise_type_error(
         'AtomicCounter', 'decrementBy:', <<"Argument must be an Integer">>
     ).
 
 -doc "Read the current value.".
 -spec value(t()) -> integer().
-value(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
-    try
-        case ets:lookup(TableName, value) of
-            [{value, N}] -> N;
-            [] -> stale_counter_error('value', TableName)
-        end
-    catch
-        error:badarg -> stale_counter_error('value', TableName)
+value(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
+    case store(Self) of
+        undefined ->
+            stale_counter_error('value', Self);
+        {legacy_table, Table} ->
+            try
+                ets:lookup_element(Table, value, 2)
+            catch
+                error:badarg -> stale_counter_error('value', Self)
+            end;
+        Ref ->
+            atomics:get(Ref, ?VALUE)
     end.
 
 -doc """
@@ -195,40 +199,47 @@ readValue(Self) -> value(Self).
 
 -doc "Reset the counter to 0. Returns nil.".
 -spec reset(t()) -> nil.
-reset(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
-    try
-        ets:insert(TableName, {value, 0}),
-        nil
-    catch
-        error:badarg -> stale_counter_error('reset', TableName)
+reset(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
+    case store(Self) of
+        undefined ->
+            stale_counter_error('reset', Self);
+        {legacy_table, Table} ->
+            try
+                true = ets:insert(Table, {value, 0}),
+                nil
+            catch
+                error:badarg -> stale_counter_error('reset', Self)
+            end;
+        Ref ->
+            ok = atomics:put(Ref, ?VALUE, 0),
+            nil
     end.
 
 -doc """
-Destroy the backing ETS table. Returns nil.
+Delete the counter. Returns nil.
 
-Raises `stale_counter` if the table no longer exists (already deleted or owner exited).
-Raises `permission_error` if the table still exists but the caller does not own it.
+Raises `stale_counter` if it no longer exists. Of several processes deleting
+one counter at once, one gets nil and the others `stale_counter`.
 """.
 -spec delete(t()) -> nil.
-delete(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
-    try
-        ets:delete(TableName),
-        nil
-    catch
-        error:badarg ->
-            %% Distinguish stale (table gone) from permission error (table exists, not owner).
-            case ets:whereis(TableName) of
-                undefined ->
-                    stale_counter_error('delete', TableName);
-                _Tid ->
-                    beamtalk_error:raise(
-                        beamtalk_error:new(
-                            permission_error,
-                            'AtomicCounter',
-                            'delete',
-                            <<"Caller is not the owner of the counter table">>
-                        )
-                    )
+delete(#{?BT_CLASS_TAG_KEY := 'AtomicCounter'} = Self) ->
+    case store(Self) of
+        undefined ->
+            stale_counter_error('delete', Self);
+        {legacy_table, Table} ->
+            try
+                true = ets:delete(Table),
+                nil
+            catch
+                error:badarg -> stale_counter_error('delete', Self)
+            end;
+        Ref ->
+            case atomics:exchange(Ref, ?DELETED, 1) of
+                0 ->
+                    unregister_counter(counter_name(Self), Ref),
+                    nil;
+                1 ->
+                    stale_counter_error('delete', Self)
             end
     end.
 
@@ -246,14 +257,167 @@ delete(#{?BT_CLASS_TAG_KEY := 'AtomicCounter', table := TableName}) ->
 %%% Internal Helpers
 %%% ============================================================================
 
--doc "Build an AtomicCounter tagged map for the given table name.".
--spec make_counter(atom()) -> t().
-make_counter(Name) ->
-    #{?BT_CLASS_TAG_KEY => 'AtomicCounter', table => Name}.
+-doc "Build the handle of the counter `Name` kept in `Ref`.".
+-spec make_counter(atom(), atomics:atomics_ref()) -> t().
+make_counter(Name, Ref) ->
+    #{?BT_CLASS_TAG_KEY => 'AtomicCounter', name => Name, ref => Ref}.
 
--doc "Build a structured error for a stale or deleted counter table.".
--spec stale_counter_error(atom(), atom()) -> no_return().
-stale_counter_error(Selector, TableName) ->
+-spec counter_name(t()) -> atom().
+counter_name(#{name := Name}) -> Name;
+counter_name(#{table := Name}) -> Name.
+
+-doc """
+The live counter a handle means, or `undefined` when it is stale: the handle's
+own counter unless that was deleted, else whichever now has its name.
+""".
+-spec store(t()) -> store() | undefined.
+store(#{name := Name, ref := Ref}) ->
+    case is_live(Ref) of
+        true -> Ref;
+        false -> find(Name)
+    end;
+store(#{table := Name}) ->
+    find(Name).
+
+-doc "The live counter with this name, or `undefined`.".
+-spec find(atom()) -> store() | undefined.
+find(Name) ->
+    case registered(Name) of
+        undefined ->
+            find_legacy(Name);
+        Ref ->
+            case is_live(Ref) of
+                true -> Ref;
+                false -> undefined
+            end
+    end.
+
+-spec is_live(atomics:atomics_ref()) -> boolean().
+is_live(Ref) ->
+    atomics:get(Ref, ?DELETED) =:= 0.
+
+-spec registered(atom()) -> atomics:atomics_ref() | undefined.
+registered(Name) ->
+    try
+        ets:lookup_element(?TABLE, Name, 2, undefined)
+    catch
+        %% No registry yet: no counter was ever made on this node.
+        error:badarg -> undefined
+    end.
+
+%% A counter made by an older runtime: a named table whose only row is
+%% `{value, Integer}`.
+-spec find_legacy(atom()) -> {legacy_table, atom()} | undefined.
+find_legacy(Name) ->
+    case ets:whereis(Name) =/= undefined andalso ets:info(Name, size) =:= 1 of
+        true ->
+            try ets:lookup(Name, value) of
+                [{value, N}] when is_integer(N) -> {legacy_table, Name};
+                _ -> undefined
+            catch
+                %% Someone's private table, or deleted since.
+                error:badarg -> undefined
+            end;
+        false ->
+            undefined
+    end.
+
+-spec register_counter(atom(), atomics:atomics_ref()) -> t().
+register_counter(Name, Ref) ->
+    case ets:insert_new(?TABLE, {Name, Ref}) of
+        true ->
+            make_counter(Name, Ref);
+        false ->
+            Existing = registered(Name),
+            case Existing =:= undefined orelse not is_live(Existing) of
+                true ->
+                    %% Deleted since, or its deleter has yet to remove the row
+                    %% (and never will, if it was killed): remove it here.
+                    unregister_counter(Name, Existing),
+                    register_counter(Name, Ref);
+                false ->
+                    already_exists_error()
+            end
+    end.
+
+%% Remove the row of this very counter, never one that took its name since.
+-spec unregister_counter(atom(), atomics:atomics_ref() | undefined) -> ok.
+unregister_counter(Name, Ref) ->
+    try
+        true = ets:delete_object(?TABLE, {Name, Ref}),
+        ok
+    catch
+        error:badarg -> ok
+    end.
+
+%% The table is made on first use, not at boot, so that it is there as well on
+%% a node this module was hot loaded into. The heir makes it, never the caller.
+-spec ensure_registry() -> ok.
+ensure_registry() ->
+    Opts = [set, named_table, public, {read_concurrency, true}],
+    case beamtalk_ets_heir:ensure_heir_owned_table(?TABLE, Opts) of
+        ok ->
+            ok;
+        {error, _} ->
+            beamtalk_error:raise(
+                beamtalk_error:new(
+                    internal_error,
+                    'AtomicCounter',
+                    'new:',
+                    <<"The Beamtalk runtime (beamtalk_ets_heir) is not running">>
+                )
+            )
+    end.
+
+-spec add(t(), atom(), integer()) -> integer().
+add(Self, Selector, By) ->
+    case store(Self) of
+        undefined ->
+            stale_counter_error(Selector, Self);
+        {legacy_table, Table} ->
+            try
+                ets:update_counter(Table, value, By)
+            catch
+                error:badarg -> stale_counter_error(Selector, Self)
+            end;
+        Ref when By >= ?MIN_VALUE, By =< ?MAX_VALUE ->
+            New = atomics:add_get(Ref, ?VALUE, By),
+            case New - By of
+                Old when Old >= ?MIN_VALUE, Old =< ?MAX_VALUE ->
+                    New;
+                _Wrapped ->
+                    ok = atomics:sub(Ref, ?VALUE, By),
+                    range_error(Selector)
+            end;
+        _Ref ->
+            range_error(Selector)
+    end.
+
+-spec range_error(atom()) -> no_return().
+range_error(Selector) ->
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            argument_error,
+            'AtomicCounter',
+            Selector,
+            <<"A counter holds a signed 64-bit integer; its value is unchanged">>
+        )
+    ).
+
+-spec already_exists_error() -> no_return().
+already_exists_error() ->
+    beamtalk_error:raise(
+        beamtalk_error:new(
+            already_exists,
+            'AtomicCounter',
+            'new:',
+            <<"A counter with this name already exists">>
+        )
+    ).
+
+-doc "Raise the structured error for a stale or deleted counter.".
+-spec stale_counter_error(atom(), t()) -> no_return().
+stale_counter_error(Selector, Self) ->
     beamtalk_error:raise(
         beamtalk_error:new(
             stale_counter,
@@ -261,7 +425,7 @@ stale_counter_error(Selector, TableName) ->
             Selector,
             iolist_to_binary([
                 <<"AtomicCounter is stale or has been deleted: ">>,
-                atom_to_binary(TableName, utf8)
+                atom_to_binary(counter_name(Self), utf8)
             ])
         )
     ).

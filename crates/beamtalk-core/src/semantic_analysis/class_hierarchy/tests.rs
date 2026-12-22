@@ -2895,8 +2895,8 @@ fn explicit_class_new1_forward_to_own_in_caller_method_runs_in_caller() {
 
 #[test]
 fn explicit_class_new1_needing_the_class_process_stays_there() {
-    // `self delegate` is opaque for `new:` (`AtomicCounter new:` makes an
-    // ETS table owned by the running process).
+    // `self delegate` is opaque for `new:`: the backing module may create
+    // anything.
     assert!(!bt4475_explicit_new1_verdict(
         "Object subclass: Q native: my_counter\n  class new: n => self delegate\n"
     ));
@@ -2956,7 +2956,7 @@ fn explicit_class_new1_stdlib_audit() {
         ("set.bt", true),
         ("array.bt", true),
         ("tuple.bt", true),
-        // `self delegate` making a process-owned named ETS table.
+        // `self delegate`, whose backing module is not looked into.
         ("atomic_counter.bt", false),
         // Bodies that only raise (`self error: ...`).
         ("date_time.bt", false),

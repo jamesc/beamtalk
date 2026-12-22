@@ -813,7 +813,7 @@
   {
     "name": "AtomicCounter",
     "superclass": "Object",
-    "doc": "AtomicCounter — named integer counter backed by ETS for lock-free increments.\n\nAtomicCounter provides a shared integer counter safely incremented and\ndecremented from multiple actors without message-passing overhead. Backed\nby `ets:update_counter`, which is an atomic ETS operation.\n\nEach counter is identified by a Symbol name and owns its own ETS table.\nCounters start at 0 and support atomic increments, decrements, and reset.\n\n## Examples\n```beamtalk\nc := AtomicCounter new: #requests\nc increment                    // => 1\nc incrementBy: 5               // => 6\nc value                        // => 6\nc reset\nc value                        // => 0\nc delete\n```\n\n## Cross-Actor Use\n```beamtalk\n// Actor A — create\nc := AtomicCounter new: #hits\n\n// Actor B — look up by name\nc := AtomicCounter named: #hits\nc increment\n```",
+    "doc": "AtomicCounter — named integer counter with lock-free increments.\n\nAtomicCounter provides a shared integer counter safely incremented and\ndecremented from multiple actors without message-passing overhead. Backed\nby Erlang's `atomics`.\n\nEach counter is identified by a Symbol name. It belongs to the runtime, not\nto the process that created it, and lives until `delete` or until the node\nstops. Counters start at 0 and support atomic increments, decrements, and\nreset. The value is a signed 64-bit integer: an operation that would leave\nthat range raises `argument_error` and leaves the counter unchanged.\n\n## Examples\n```beamtalk\nc := AtomicCounter new: #requests\nc increment                    // => 1\nc incrementBy: 5               // => 6\nc value                        // => 6\nc reset\nc value                        // => 0\nc delete\n```\n\n## Cross-Actor Use\n```beamtalk\n// Actor A — create\nc := AtomicCounter new: #hits\n\n// Actor B — look up by name\nc := AtomicCounter named: #hits\nc increment\n```",
     "methods": [
       "increment",
       "incrementBy:",
@@ -859,7 +859,7 @@
       {
         "selector": "delete",
         "signature": "delete",
-        "doc": "Destroy the backing ETS table. Returns nil.\n\nAfter calling `delete`, this AtomicCounter instance is stale.\n\n## Examples\n```beamtalk\nc delete\n```"
+        "doc": "Delete the counter. Returns nil.\n\nEvery AtomicCounter with this name is stale afterwards, until a new\ncounter of the same name is created.\n\n## Examples\n```beamtalk\nc delete\n```"
       },
       {
         "selector": "new:",
