@@ -42,6 +42,9 @@
 ///   notify: delegate
 /// ```
 ///
+/// A program that cannot be started is an error `Result` naming it and the
+/// reason, as for `Subprocess`, which also says how the program is looked up.
+///
 /// If the process calling `open…` dies before `open…` has answered it, the
 /// program is ended, as by `close`: nothing else holds the subprocess.
 ///

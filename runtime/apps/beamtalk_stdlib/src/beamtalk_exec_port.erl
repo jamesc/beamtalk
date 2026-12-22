@@ -17,6 +17,17 @@ events back as ETF tuples: `{stdout, ChildId, Data}`,
 The caller is responsible for receiving port messages and dispatching
 events. This module only handles port open/close/command mechanics.
 
+== Ownership ==
+
+`open/0` answers a port *connected* to the caller and not linked to it: its
+data and `exit_status` come to the caller, and it closes when the caller dies,
+but the caller never gets an exit signal from it. A small guard process holds
+the link (BT-6883). Without that, a command written to a binary that has just
+died would end the caller with `epipe`. So a binary that goes away without the
+caller closing the port is always the message `{Port, {exit_status, Status}}`,
+where `Status` is its exit status or the posix reason (`epipe`), and a command
+to it either is sent or raises `badarg`.
+
 == Protocol ==
 
 Commands (BEAM → binary) — ETF maps:
@@ -25,6 +36,8 @@ Commands (BEAM → binary) — ETF maps:
                           env => #{Bin => Bin}, dir => Bin}
 #{command => spawn_clean, ...}              %% as spawn, but env is the whole
                                             %% environment (nothing inherited)
+#{command => start,       child_id => N, executable => Bin, args => [Bin],
+                          env => #{Bin => Bin}, clean_env => boolean(), dir => Bin}
 #{command => kill,        child_id => N}
 #{command => write_stdin, child_id => N, data => Bin}
 #{command => close_stdin, child_id => N}   %% accepted by the binary; no Erlang caller
@@ -34,6 +47,8 @@ Events (binary → BEAM) — ETF tuples on the port:
 ```
 {Port, {data, Bin}}  where binary_to_term(Bin) is one of:
   {spawn_accepted, ChildId}          %% spawn_clean only, sent first
+  {started, ChildId}                 %% start only, sent first
+  {start_failed, ChildId, Why, Reason}  %% start only, and nothing follows
   {stdout, ChildId, Data}
   {stderr, ChildId, Data}
   {exit,   ChildId, ExitCode}
@@ -47,7 +62,11 @@ Events (binary → BEAM) — ETF tuples on the port:
 and its output pipes have closed. If a grandchild still holds them, it is
 sent once they have been quiet for 2 s (at most 30 s after the exit, plus
 up to 2 s waiting for stdin reports, below), and later output is dropped.
-A failed `spawn` is answered with `{exit, ChildId, -1}`. `exit` is the last
+A failed `spawn` is answered with `{exit, ChildId, -1}`. A `start` is answered
+with `started`, or with `start_failed` and no `exit`; `Why` is `not_found`,
+`not_executable`, `bad_directory` or `failed`, and `Reason` is a binary that
+holds no argument and no environment value. `spawn_clean` is no longer sent by
+this module; the binary keeps it for older BEAM code. `exit` is the last
 event the child itself produces; a command for the id sent after it is still
 answered (`stdin_queued` or `error`), and callers ignore it.
 
@@ -84,11 +103,15 @@ grandchildren, but not a process that started its own session (`setsid`).
     open/1,
     spawn_child/4,
     spawn_child/5,
+    start_child/5,
     kill_child/2,
     write_stdin/3,
     close/1,
     read_link/1
 ]).
+
+%% The guard process's own functions, spawned and woken by name.
+-export([guard_init/2, guard_loop/2]).
 
 -ifdef(TEST).
 -export([
@@ -106,16 +129,88 @@ grandchildren, but not a process that started its own session (`setsid`).
 open() ->
     open(find_exec_binary()).
 
--doc "Open a port to the exec binary at the given path.".
+-doc """
+Open a port to the exec binary at the given path, connected to the caller (see
+"Ownership" above). Raises what `open_port/2` raises.
+""".
 -spec open(file:filename_all()) -> port().
 open(BinaryPath) ->
     ?LOG_INFO("Opening exec port", #{binary => BinaryPath, domain => [beamtalk, stdlib]}),
-    open_port({spawn_executable, BinaryPath}, [
-        {packet, 4},
-        binary,
-        exit_status,
-        use_stdio
-    ]).
+    {Guard, MRef} = spawn_monitor(?MODULE, guard_init, [self(), BinaryPath]),
+    receive
+        {Guard, {opened, Port}} ->
+            erlang:demonitor(MRef, [flush]),
+            %% `port_connect/2` linked the caller too. No command has been
+            %% written, so the port cannot have ended abnormally; a normal
+            %% exit a caller that traps exits already holds is dropped.
+            true = unlink(Port),
+            receive
+                {'EXIT', Port, _} -> Port
+            after 0 -> Port
+            end;
+        {Guard, {open_failed, Reason, Stack}} ->
+            erlang:demonitor(MRef, [flush]),
+            erlang:raise(error, Reason, Stack);
+        {'DOWN', MRef, process, Guard, Reason} ->
+            error(Reason)
+    end.
+
+-doc false.
+%% The guard opens the port, so that the link is the guard's, and connects the
+%% port to the owner.
+-spec guard_init(pid(), file:filename_all()) -> ok.
+guard_init(Owner, BinaryPath) ->
+    process_flag(trap_exit, true),
+    OwnerMRef = erlang:monitor(process, Owner),
+    try
+        open_port({spawn_executable, BinaryPath}, [
+            {packet, 4},
+            binary,
+            exit_status,
+            use_stdio
+        ])
+    of
+        Port ->
+            %% `badarg`: the binary has exited and the port closed already. The
+            %% loop then passes on what the port sent here.
+            try
+                true = port_connect(Port, Owner)
+            catch
+                error:badarg -> false
+            end,
+            Owner ! {self(), {opened, Port}},
+            guard_loop(Port, {Owner, OwnerMRef})
+    catch
+        error:Reason:Stack ->
+            Owner ! {self(), {open_failed, Reason, Stack}},
+            ok
+    end.
+
+-doc false.
+%% Hibernates between messages and resumes through a fully qualified call, so a
+%% reload of this module never purges a guard (which would close its port).
+-spec guard_loop(port(), {pid(), reference()}) -> ok.
+guard_loop(Port, {Owner, OwnerMRef} = Watched) ->
+    receive
+        {'DOWN', OwnerMRef, process, Owner, _} ->
+            try
+                true = port_close(Port),
+                ok
+            catch
+                error:badarg -> ok
+            end;
+        {Port, _} = SentBeforeConnect ->
+            Owner ! SentBeforeConnect,
+            guard_loop(Port, Watched);
+        {'EXIT', Port, normal} ->
+            %% Closed by the owner, or the binary exited and its status is sent.
+            ok;
+        {'EXIT', Port, Reason} ->
+            Owner ! {Port, {exit_status, Reason}},
+            ok
+    after 0 ->
+        erlang:hibernate(?MODULE, guard_loop, [Port, Watched])
+    end.
 
 -doc """
 Spawn a subprocess through the exec port (no custom env or dir).
@@ -129,22 +224,43 @@ spawn_child(Port, ChildId, Executable, Args) ->
     spawn_child(Port, ChildId, Executable, Args, #{}).
 
 -doc """
-Spawn a subprocess through the exec port with optional env/dir.
+Spawn a subprocess through the exec port with optional env/dir. The binary
+does not say whether the program started: a failure shows as an `error` event
+and `{exit, ChildId, -1}`. Use `start_child/5` to be told.
 
 `Options` may contain:
   `env => #{binary() => binary()}` — extra environment variables
-  `clean_env => #{binary() => binary()}` — the whole environment of a child
-                                     that inherits nothing (`spawn_clean`);
-                                     used instead of `env`
   `dir => binary()`                — working directory
 """.
 -spec spawn_child(port(), non_neg_integer(), binary(), [binary()], map()) -> true.
 spawn_child(Port, ChildId, Executable, Args, Options) ->
-    {Command, Env} =
+    Cmd = child_command(spawn, ChildId, Executable, Args, maps:get(env, Options, #{}), Options),
+    port_command(Port, term_to_binary(Cmd)).
+
+-doc """
+Ask the binary to start a subprocess and to answer `{started, ChildId}` or
+`{start_failed, ChildId, Why, Reason}`.
+
+`Options` are those of `spawn_child/5`, or `clean_env => #{binary() =>
+binary()}` in place of `env`: the whole environment of a child that inherits
+nothing. A binary that has already exited is not an error here: the owner
+receives its `exit_status`, as when it exits later.
+""".
+-spec start_child(port(), non_neg_integer(), binary(), [binary()], map()) -> ok.
+start_child(Port, ChildId, Executable, Args, Options) ->
+    {Clean, Env} =
         case Options of
-            #{clean_env := CleanEnv} -> {spawn_clean, CleanEnv};
-            _ -> {spawn, maps:get(env, Options, #{})}
+            #{clean_env := CleanEnv} -> {true, CleanEnv};
+            _ -> {false, maps:get(env, Options, #{})}
         end,
+    Cmd = child_command(start, ChildId, Executable, Args, Env, Options),
+    try port_command(Port, term_to_binary(Cmd#{clean_env => Clean})) of
+        true -> ok
+    catch
+        error:badarg -> ok
+    end.
+
+child_command(Command, ChildId, Executable, Args, Env, Options) ->
     Base = #{
         command => Command,
         child_id => ChildId,
@@ -154,13 +270,10 @@ spawn_child(Port, ChildId, Executable, Args, Options) ->
     },
     %% Only include dir when explicitly provided — empty string causes
     %% Command::current_dir("") to fail with ENOENT on the Rust side.
-    Cmd =
-        % elp:fixme W0032 maps:find with complex branch logic
-        case maps:find(dir, Options) of
-            {ok, Dir} when byte_size(Dir) > 0 -> Base#{dir => Dir};
-            _ -> Base
-        end,
-    port_command(Port, term_to_binary(Cmd)).
+    case Options of
+        #{dir := Dir} when byte_size(Dir) > 0 -> Base#{dir => Dir};
+        _ -> Base
+    end.
 
 -doc "Send a graceful kill to a subprocess (SIGTERM, then SIGKILL after 2s).".
 -spec kill_child(port(), non_neg_integer()) -> true.

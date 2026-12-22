@@ -929,9 +929,13 @@ opener_killed_while_waiting_leaves_nothing() ->
 opener_gone_before_it_takes_the_answer_stops_the_server_test() ->
     {Notify, Collector} = make_collector(),
     {Exe, Args} = sleep_cmd(),
-    {Opener, OpenerRef} = spawn_monitor(fun() -> ok end),
-    ?awaitMessage({'DOWN', OpenerRef, process, Opener, _}),
     Ref = make_ref(),
+    %% Ends on the server's answer, without claiming it.
+    Opener = spawn(fun() ->
+        receive
+            {Ref, ok} -> ok
+        end
+    end),
     {ok, State0, {continue, Continue}} = beamtalk_reactive_subprocess:init(#{
         executable => Exe, args => Args, notify => Notify, opener => {Opener, Ref}
     }),
@@ -980,10 +984,10 @@ children() ->
 
 stalled_server(Before) ->
     HasPort = fun(Pid) ->
-        case process_info(Pid, links) of
-            {links, Links} -> lists:any(fun is_port/1, Links);
-            undefined -> false
-        end
+        lists:any(
+            fun(Port) -> erlang:port_info(Port, connected) =:= {connected, Pid} end,
+            erlang:ports()
+        )
     end,
     case lists:filter(HasPort, children() -- Before) of
         [Pid] -> Pid;

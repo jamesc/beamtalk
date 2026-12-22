@@ -192,7 +192,7 @@ Returns `Result ok: subprocessObject` on success, `Result error:` if the
 process cannot be started (e.g. binary not found, permission denied).
 
 The supervisor starts one child at a time, so `init/1` does not wait for the
-helper: the server confirms the spawn in `handle_continue/2` and tells this
+helper: the server confirms the start in `handle_continue/2` and tells this
 process, which waits outside the supervisor (BT-6770). A helper that does not
 answer then holds up only its own `open`. This process tells the server when it
 has taken the answer (`await_confirmed/2`).
@@ -215,7 +215,8 @@ start_subprocess(Config, Selector) ->
                 }}
             );
         {error, #beamtalk_error{} = Err} ->
-            beamtalk_result:from_tagged_tuple({error, Err});
+            %% A failed start names `spawnWith:`; name what the caller sent.
+            beamtalk_result:from_tagged_tuple({error, Err#beamtalk_error{selector = Selector}});
         {error, Reason0} ->
             %% A stack frame of the failed start can hold the environment (BT-6798).
             Reason = beamtalk_actor_redaction:redact_start_failure(?MODULE, Reason0),
@@ -232,7 +233,7 @@ start_subprocess(Config, Selector) ->
     end.
 
 %% The server's answer, or its exit reason if it dies without one. It answers
-%% within `confirm_spawn/4`'s own time limit, so this needs none. `claimed`
+%% within `confirm_start/4`'s own time limit, so this needs none. `claimed`
 %% ends the server's watch on this process.
 -spec await_confirmed(pid(), reference()) -> {ok, pid()} | {error, term()}.
 await_confirmed(Pid, Ref) ->
@@ -278,10 +279,11 @@ start(Config) ->
 %%% ============================================================================
 
 -doc """
-Open the exec port and send it the spawn. With an `opener` waiting for the
-answer, `handle_continue/2` confirms the spawn, so that a supervisor starting
-this server does not wait for the helper. Without one the start itself is the
-only answer, so the spawn is confirmed here and a refused one fails the start.
+Open the exec port and send it the start. With an `opener` waiting for the
+answer, `handle_continue/2` confirms it, so that a supervisor starting this
+server does not wait for the helper. Without one the server's own start is the
+only answer, so it is confirmed here and a program that does not start fails
+it.
 """.
 -spec init(config()) -> {ok, map()} | {ok, map(), {continue, term()}} | {stop, term()}.
 init(#{cleanEnv := _}) ->
@@ -297,7 +299,7 @@ init(Config) ->
     Notify = maps:get(notify, Config),
     Port = beamtalk_exec_port:open(),
     ChildId = 0,
-    beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
+    beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
     SelfRef = #beamtalk_object{
         class = 'ReactiveSubprocess',
         class_mod = 'bt@stdlib@reactive_subprocess',
@@ -313,32 +315,29 @@ init(Config) ->
         exit_code => nil,
         port_closed => false
     },
-    %% A crash report prints this term, so it holds no variable's value: only
-    %% whether the environment is clean, which is what `confirm_spawn/4` reads.
-    Clean = maps:map(fun(clean_env, _Env) -> #{} end, maps:with([clean_env], Options)),
+    %% A crash report prints this term, so it holds no argument and no
+    %% variable's value.
+    Start = maps:with([executable, dir], Config),
     case Config of
         #{opener := {OpenerPid, Ref} = Opener} ->
             Watch = {Ref, erlang:monitor(process, OpenerPid)},
-            {ok, State#{opener_watch => Watch},
-                {continue, {confirm_spawn, Clean, Executable, Opener}}};
+            {ok, State#{opener_watch => Watch}, {continue, {confirm_start, Start, Opener}}};
         _ ->
-            case confirm_spawn(Clean, Executable, State, none) of
+            case confirm_start(Start, State, none) of
                 ok -> {ok, State};
                 {error, Err} -> {stop, Err}
             end
     end.
 
 -doc """
-Confirm the spawn and tell the opener. Runs before any other message is
-handled. A refused spawn stops the server with `{shutdown, Error}`, which is no
+Confirm the start and tell the opener. Runs before any other message is
+handled. A failed start stops the server with `{shutdown, Error}`, which is no
 crash, as does an opener that dies during the wait; `terminate/2` ends the
 program and closes the port.
 """.
 -spec handle_continue(term(), map()) -> {noreply, map()} | {stop, term(), map()}.
-handle_continue(
-    {confirm_spawn, Clean, Executable, {Pid, Ref}}, #{opener_watch := {Ref, MRef}} = State
-) ->
-    case confirm_spawn(Clean, Executable, State, MRef) of
+handle_continue({confirm_start, Start, {Pid, Ref}}, #{opener_watch := {Ref, MRef}} = State) ->
+    case confirm_start(Start, State, MRef) of
         ok ->
             Pid ! {Ref, ok},
             {noreply, State};
@@ -350,12 +349,12 @@ handle_continue(
     end.
 
 %% `OpenerMRef` is the monitor on the waiting opener, or `none`.
--spec confirm_spawn(map(), term(), map(), reference() | none) ->
+-spec confirm_start(map(), map(), reference() | none) ->
     ok | {error, #beamtalk_error{} | opener_down}.
-confirm_spawn(Clean, Executable, #{port := Port, child_id := ChildId}, OpenerMRef) ->
+confirm_start(#{executable := Executable} = Start, #{port := Port, child_id := ChildId}, MRef) ->
     case
-        beamtalk_subprocess_port:confirm_spawn_unless_down(
-            'ReactiveSubprocess', Port, ChildId, Clean, OpenerMRef
+        beamtalk_subprocess_port:confirm_start_unless_down(
+            'ReactiveSubprocess', Port, ChildId, Start, MRef
         )
     of
         ok ->

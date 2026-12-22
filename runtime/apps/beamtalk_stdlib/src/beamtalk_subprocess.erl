@@ -63,7 +63,7 @@ this module only exports `start_link/1` and gen_server callbacks.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 
 %% Public API
--export([openClean/4]).
+-export([open/2, open/3, open/4, openClean/4]).
 -export([start_link/1]).
 -ifdef(TEST).
 -export([start/1]).
@@ -120,15 +120,37 @@ start(Config) ->
 -endif.
 
 -doc """
-Class-side constructor for `Subprocess open:args:cleanEnv:dir:` (BT-6730).
-
-Not `spawnWith:`, so that a failed start (such as an exec binary too old to
-start a clean environment) is a `Result error:`: the start is linked but
-trapped, and does not take the caller down.
+Class-side constructor for `Subprocess open:args:` (ADR 0101). See `start_result/2`.
 """.
+-spec open(term(), term()) -> beamtalk_result:t().
+open(Command, Args) ->
+    start_result('open:args:', #{executable => Command, args => Args}).
+
+-doc "Class-side constructor for `Subprocess open:args:dir:`.".
+-spec open(term(), term(), term()) -> beamtalk_result:t().
+open(Command, Args, Dir) ->
+    start_result('open:args:dir:', #{executable => Command, args => Args, dir => Dir}).
+
+-doc "Class-side constructor for `Subprocess open:args:env:dir:`.".
+-spec open(term(), term(), term(), term()) -> beamtalk_result:t().
+open(Command, Args, Env, Dir) ->
+    start_result('open:args:env:dir:', #{
+        executable => Command, args => Args, env => Env, dir => Dir
+    }).
+
+-doc "Class-side constructor for `Subprocess open:args:cleanEnv:dir:` (BT-6730).".
 -spec openClean(term(), term(), term(), term()) -> beamtalk_result:t().
 openClean(Command, Args, Env, Dir) ->
-    Config = #{executable => Command, args => Args, cleanEnv => Env, dir => Dir},
+    start_result('open:args:cleanEnv:dir:', #{
+        executable => Command, args => Args, cleanEnv => Env, dir => Dir
+    }).
+
+%% Not `spawnWith:`, which answers a failed start as an `instantiation_error`
+%% that keeps the reason only in its details (BT-6882): the start is linked but
+%% trapped, so it is a `Result error:` that says what failed and does not take
+%% the caller down.
+-spec start_result(atom(), map()) -> beamtalk_result:t().
+start_result(Selector, Config) ->
     case beamtalk_actor_start:safe_start_native(?MODULE, Config, none, linked) of
         {ok, Pid} ->
             beamtalk_result:from_tagged_tuple(
@@ -139,10 +161,10 @@ openClean(Command, Args, Env, Dir) ->
         {error, #beamtalk_error{} = Err} ->
             %% Config checks are shared with `spawnWith:`; name what the caller sent.
             beamtalk_result:from_tagged_tuple(
-                {error, Err#beamtalk_error{selector = 'open:args:cleanEnv:dir:'}}
+                {error, Err#beamtalk_error{selector = Selector}}
             );
         {error, Reason} ->
-            Err0 = beamtalk_error:new(runtime_error, 'Subprocess', 'open:args:cleanEnv:dir:'),
+            Err0 = beamtalk_error:new(runtime_error, 'Subprocess', Selector),
             Err = beamtalk_error:with_details(Err0, #{reason => Reason}),
             beamtalk_result:from_tagged_tuple({error, Err})
     end.
@@ -152,7 +174,8 @@ openClean(Command, Args, Env, Dir) ->
 %%% ============================================================================
 
 -doc """
-Validate config, open the exec port and spawn the child subprocess.
+Validate config, open the exec port and start the child subprocess. A program
+that does not start fails the start with a structured error.
 
 Accepts raw Beamtalk values from `spawnWith:`: the `args` field may be a
 Beamtalk Array (tagged map) which is coerced to an Erlang list. The `env`
@@ -166,7 +189,7 @@ init(Config) ->
             Options = maps:with([env, clean_env, dir], ValidConfig),
             Port = beamtalk_exec_port:open(),
             ChildId = 0,
-            beamtalk_exec_port:spawn_child(Port, ChildId, Executable, Args, Options),
+            beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
             start_state(Executable, Port, ChildId, Options)
     catch
         %% A bad `spawnWith:` config reaches the caller as a structured error,
@@ -175,7 +198,8 @@ init(Config) ->
     end.
 
 start_state(Executable, Port, ChildId, Options) ->
-    case beamtalk_subprocess_port:confirm_spawn('Subprocess', Port, ChildId, Options) of
+    Start = maps:merge(#{executable => Executable}, maps:with([dir], Options)),
+    case beamtalk_subprocess_port:confirm_start('Subprocess', Port, ChildId, Start) of
         {error, Err} ->
             {stop, Err};
         ok ->

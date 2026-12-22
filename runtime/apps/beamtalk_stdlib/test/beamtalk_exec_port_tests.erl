@@ -154,6 +154,52 @@ find_exec_binary_env_var_invalid_path_test() ->
     end.
 
 %%% ============================================================================
+%%% open/1: connected, not linked (BT-6883)
+%%% ============================================================================
+
+%% The stand-in reads until its port closes.
+the_owner_is_not_linked_to_the_port_test() ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Helper = beamtalk_subprocess_test_helpers:script("exec cat >/dev/null"),
+            beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+                Port = beamtalk_exec_port:open(),
+                ?assertEqual({connected, self()}, erlang:port_info(Port, connected)),
+                {links, Links} = erlang:process_info(self(), links),
+                ?assertNot(lists:member(Port, Links)),
+                true = beamtalk_exec_port:close(Port)
+            end)
+    end.
+
+the_port_closes_when_its_owner_dies_test() ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Helper = beamtalk_subprocess_test_helpers:script("exec cat >/dev/null"),
+            beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+                Self = self(),
+                {Owner, MRef} = spawn_monitor(fun() ->
+                    Self ! {port, beamtalk_exec_port:open()},
+                    receive
+                        stop -> ok
+                    end
+                end),
+                Port =
+                    receive
+                        {port, Opened} -> Opened
+                    end,
+                exit(Owner, kill),
+                receive
+                    {'DOWN', MRef, process, Owner, killed} -> ok
+                end,
+                beamtalk_test_wait:until(fun() -> erlang:port_info(Port) =:= undefined end)
+            end)
+    end.
+
+%%% ============================================================================
 %%% read_link/1 (BT-6821)
 %%% ============================================================================
 
