@@ -203,11 +203,14 @@ runtime_fun_test_() ->
                     whereAmI => fun(_Self) -> self() end,
                     'echo:' => fun(Self, X) -> {Self, X} end,
                     'run:' => fun(_Self, _X) -> self() end,
-                    'spawnAs:' => fun(_Self, _X) -> self() end
+                    'spawnAs:' => fun(_Self, _X) -> self() end,
+                    'startLink:' => fun(_Self, _X) -> self() end
                 },
                 fun(Pid) ->
                     ?assertEqual(self(), send(Pid, whereAmI, [])),
                     ?assertEqual(self(), send(Pid, 'run:', [x])),
+                    %% Only `Actor`'s own `spawnAs:` has a route of its own.
+                    ?assertEqual(self(), send(Pid, 'spawnAs:', [x])),
                     ?assertMatch(
                         {owner, 'Bt5161Builder', _, 'Bt5161Builder', 'Bt5161Builder', _, _},
                         memo(Pid, whereAmI)
@@ -219,8 +222,8 @@ runtime_fun_test_() ->
                     ),
                     %% A process-bound selector's fun still runs in the class
                     %% process.
-                    ?assertEqual(Pid, send(Pid, 'spawnAs:', [x])),
-                    ?assertEqual(decline, memo(Pid, 'spawnAs:'))
+                    ?assertEqual(Pid, send(Pid, 'startLink:', [x])),
+                    ?assertEqual(decline, memo(Pid, 'startLink:'))
                 end
             )
         end},

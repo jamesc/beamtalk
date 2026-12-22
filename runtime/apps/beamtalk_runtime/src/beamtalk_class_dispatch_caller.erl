@@ -6,8 +6,8 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-Class sends with a dedicated route that run in the caller (ADR 0167 §3): `spawn` and
-`spawnWith:` on an actor class (`spawn_actor/4`), and the run selectors a class inherits
+Class sends with a dedicated route that run in the caller (ADR 0167 §3): `spawn`,
+`spawnWith:`, `spawnAs:` and `spawnWith:as:` on an actor class (`spawn_actor/4`), and the run selectors a class inherits
 from `TestCase` (`run_tests/5`). Split out of `beamtalk_class_dispatch`, which decides
 that a send takes one of these routes.
 
@@ -50,12 +50,13 @@ used to guarantee is kept here:
 }).
 
 %%====================================================================
-%% spawn, spawnWith:
+%% spawn, spawnWith:, spawnAs:, spawnWith:as:
 %%====================================================================
 
 -doc """
 Start an actor of the class at `ClassPid` in the calling process and answer it
-(`Selector` is `spawn` or `spawnWith:`), or raise what the start raised.
+(`Selector` is `spawn` or `spawnWith:`), or raise what the start raised. The named spawns,
+`spawnAs:` and `spawnWith:as:`, answer a `Result` of the same.
 
 The actor's `initialize` has its own bound, so a `default` timeout adds none. An explicit
 one bounds the whole start: the start then runs in a helper process, and running out of
@@ -69,13 +70,21 @@ which is killed.
 spawn_actor(ClassPid, Selector, Args, Timeout) ->
     Wait = beamtalk_class_dispatch:instantiation_call_timeout(Timeout),
     Send = new_send(live_class(ClassPid, Selector), Selector, Args, Timeout, Wait),
-    beamtalk_class_dispatch:unwrap_class_call(start_actor(Send)).
+    {ClassName, Result} = start_actor(Send),
+    case is_named(Selector) of
+        true -> beamtalk_class_instantiation:named_spawn_result(ClassName, Selector, Result);
+        false -> beamtalk_class_dispatch:unwrap_class_call(Result)
+    end.
 
--spec start_actor(#send{}) -> {ok, #beamtalk_object{}} | {error, term()}.
+-spec is_named(beamtalk_class_dispatch:selector()) -> boolean().
+is_named(Selector) ->
+    Selector =:= 'spawnAs:' orelse Selector =:= 'spawnWith:as:'.
+
+-spec start_actor(#send{}) -> {atom(), {ok, #beamtalk_object{}} | {error, term()}}.
 start_actor(#send{class_pid = ClassPid, selector = Selector, wait = Wait} = Send) ->
     case beamtalk_class_dispatch:started_class_name(ClassPid, Selector, Wait) of
         {ok, ClassName} ->
-            start_actor(ClassName, settled_generation(ClassName, Selector), Send);
+            {ClassName, start_actor(ClassName, settled_generation(ClassName, Selector), Send)};
         not_found ->
             %% Removed, or stopped, since it was found alive.
             Name =
@@ -108,7 +117,14 @@ settled_generation(ClassName, Selector) ->
 start_actor(ClassName, Generation, #send{selector = Selector, args = Args} = Send) ->
     {Module, IsAbstract} = loaded_class(ClassName, Send),
     Result = bounded(ClassName, Send, fun() ->
-        beamtalk_class_instantiation:handle_spawn(Args, ClassName, Module, IsAbstract)
+        case is_named(Selector) of
+            true ->
+                beamtalk_class_instantiation:handle_named_spawn(
+                    Args, ClassName, Module, IsAbstract
+                );
+            false ->
+                beamtalk_class_instantiation:handle_spawn(Args, ClassName, Module, IsAbstract)
+        end
     end),
     case beamtalk_class_removal:changed_since(ClassName, Generation) of
         true ->
@@ -122,7 +138,7 @@ start_actor(ClassName, Generation, #send{selector = Selector, args = Args} = Sen
                     erlang:raise(Class, Reason, Stack)
             end;
         false ->
-            case Result =:= {error, undef} andalso class_facts(ClassName) of
+            case module_gone(Result, Module) andalso class_facts(ClassName) of
                 {Other, _} when Other =/= Module ->
                     %% The module was unloaded before its `spawn` was entered, and an
                     %% update has given the class another: nothing was started.
@@ -131,6 +147,13 @@ start_actor(ClassName, Generation, #send{selector = Selector, args = Args} = Sen
                     Result
             end
     end.
+
+%% Whether a start found no code: `Module:spawn` is what `spawn` calls, `Module:init` what a
+%% named start does.
+-spec module_gone({ok, #beamtalk_object{}} | {error, term()}, module()) -> boolean().
+module_gone({error, undef}, _Module) -> true;
+module_gone({error, {undef, [{Module, init, _, _} | _]}}, Module) -> true;
+module_gone(_Result, _Module) -> false.
 
 %% Raise `class_not_found` when a removal has taken `ClassName` since `Generation`, or is
 %% still taking it (this process cannot wait for it, or stopped waiting).

@@ -41,6 +41,8 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 
 -export([
     handle_spawn/4,
+    handle_named_spawn/4,
+    named_spawn_result/3,
     declared_fields/2,
     handle_new/3,
     class_self_new/3,
@@ -1039,6 +1041,18 @@ Spawn a named actor with init args from within a class method.
 class_self_spawn_with(ClassName, Module, IsAbstract0, InitArgs, Name) ->
     do_class_self_named_spawn(ClassName, Module, IsAbstract0, InitArgs, Name, 'spawnWith:as:').
 
+-doc """
+Start a named actor for a dynamic `spawnAs:` / `spawnWith:as:`, as `handle_spawn/4` does for
+the unnamed ones (ADR 0167 §3). `{error, Reason}` is the start's own reason:
+`named_spawn_result/3` makes the error of it.
+""".
+-spec handle_named_spawn(list(), class_name(), atom(), boolean()) ->
+    {ok, #beamtalk_object{}} | {error, term()}.
+handle_named_spawn([Name], ClassName, Module, IsAbstract) ->
+    start_named(ClassName, Module, IsAbstract, #{}, Name, 'spawnAs:');
+handle_named_spawn([InitArgs, Name], ClassName, Module, IsAbstract) ->
+    start_named(ClassName, Module, IsAbstract, InitArgs, Name, 'spawnWith:as:').
+
 -spec do_class_self_named_spawn(
     class_name(), atom(), boolean() | term(), term(), term(), atom()
 ) -> beamtalk_result:t().
@@ -1065,11 +1079,30 @@ do_class_self_named_spawn(ClassName, Module, IsAbstract0, InitArgs, Name, Select
     class_name(), atom(), boolean(), term(), term(), atom()
 ) -> beamtalk_result:t().
 do_class_self_named_spawn_checked(ClassName, Module, IsAbstract, InitArgs, Name, Selector) ->
+    named_spawn_result(
+        ClassName, Selector, start_named(ClassName, Module, IsAbstract, InitArgs, Name, Selector)
+    ).
+
+-doc "The `Result` of a named spawn, from what `handle_named_spawn/4` answered.".
+-spec named_spawn_result(class_name(), atom(), {ok, #beamtalk_object{}} | {error, term()}) ->
+    beamtalk_result:t().
+named_spawn_result(_ClassName, _Selector, {ok, _} = Started) ->
+    beamtalk_result:from_tagged_tuple(Started);
+named_spawn_result(ClassName, Selector, {error, #beamtalk_error{} = Err}) ->
+    beamtalk_result:from_tagged_tuple(
+        {error, Err#beamtalk_error{class = ClassName, selector = Selector}}
+    );
+named_spawn_result(ClassName, Selector, {error, Reason}) ->
+    beamtalk_result:from_tagged_tuple(
+        {error, beamtalk_actor_ffi:generic_spawn_error(ClassName, Selector, Reason)}
+    ).
+
+-spec start_named(class_name(), atom(), boolean(), term(), term(), atom()) ->
+    {ok, #beamtalk_object{}} | {error, term()}.
+start_named(ClassName, Module, IsAbstract, InitArgs, Name, Selector) ->
     case IsAbstract of
         true ->
-            beamtalk_result:from_tagged_tuple(
-                {error, abstract_class_error(ClassName, Selector)}
-            );
+            {error, abstract_class_error(ClassName, Selector)};
         false ->
             %% beamtalk_actor_registry:'spawnAs'/3 (safe_spawn_named) always
             %% links — it doubles as the real OTP supervisor child MFA for
@@ -1099,24 +1132,9 @@ do_class_self_named_spawn_checked(ClassName, Module, IsAbstract, InitArgs, Name,
             %% `spawn_named_for_caller/4` stays linked only when it is set.
             case beamtalk_actor_registry:spawn_named_for_caller(local, Name, Module, InitArgs) of
                 {ok, Pid} ->
-                    beamtalk_result:from_tagged_tuple(
-                        {ok, #beamtalk_object{
-                            class = ClassName,
-                            class_mod = Module,
-                            pid = Pid
-                        }}
-                    );
-                {error, #beamtalk_error{} = Err} ->
-                    beamtalk_result:from_tagged_tuple(
-                        {error, Err#beamtalk_error{
-                            class = ClassName,
-                            selector = Selector
-                        }}
-                    );
-                {error, Reason} ->
-                    beamtalk_result:from_tagged_tuple(
-                        {error, beamtalk_actor_ffi:generic_spawn_error(ClassName, Selector, Reason)}
-                    )
+                    {ok, #beamtalk_object{class = ClassName, class_mod = Module, pid = Pid}};
+                {error, _} = Error ->
+                    Error
             end
     end.
 
