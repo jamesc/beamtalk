@@ -17,120 +17,31 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   require Logger
 
   alias BtAttach.Facade
-  alias BtAttach.SessionRegistry
   alias BtAttach.Workspace
-  alias BtAttachWeb.Live.FacadeError
   alias BtAttachWeb.Live.Inspector
   alias BtAttachWeb.Live.MethodEditor
   alias BtAttachWeb.Live.RequestContext
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.WorkspaceSession
 
   defp ws_client, do: Application.get_env(:bt_attach, :workspace_client, Workspace)
 
   @doc false
   def attach(%{assigns: %{token: token}} = socket) do
     socket =
-      case ws_client().connect() do
-        :ok ->
-          # Resume the tab's existing session if the registry still holds a live
-          # one (reconnect within the grace window); otherwise start fresh.
-          case resume_or_start(token, session_meta(socket)) do
-            {:ok, session_id, pid, origin} ->
-              socket
-              |> bind_session(session_id, pid)
-              |> Inspector.restore_windows(token, origin)
-              |> MethodEditor.restore_doc(token, origin)
+      case WorkspaceSession.acquire(socket) do
+        {:ok, session_id, pid, origin} ->
+          socket
+          |> bind_session(session_id, pid)
+          |> Inspector.restore_windows(token, origin)
+          |> MethodEditor.restore_doc(token, origin)
 
-            {:error, reason} ->
-              assign(socket,
-                connected: false,
-                error: "session start failed: #{FacadeError.render(reason)}"
-              )
-          end
-
-        {:error, reason} ->
-          assign(socket, connected: false, error: "attach failed: #{attach_error(reason)}")
+        {:error, message} ->
+          assign(socket, connected: false, error: message)
       end
 
     {:ok, socket}
-  end
-
-  # Resume the tab's session if the registry has a *live* one for this token,
-  # else start a brand-new workspace-supervised session and register it.
-  #
-  # A registry hit is only trusted if the remote session pid is still reachable:
-  # the workspace could have died/restarted between the disconnect and this
-  # reconnect, leaving a stale entry. We probe with a cheap `is_process_alive/1`
-  # on the workspace node (`Workspace.session_alive?/1`) and fall back to a fresh
-  # session on a dead pid, so resume never claims success on a session that is
-  # already gone.
-  defp resume_or_start(token, meta) do
-    # BT-5805: only a session started for this same signed-in user resumes; a
-    # tab token another user left behind starts a fresh session (whose register
-    # closes the old one), so edits are never recorded under the wrong name.
-    case token && SessionRegistry.checkout(token, meta.author) do
-      {:resumed, session_id, pid} ->
-        if Workspace.session_alive?(pid) and attach_resumed(pid) do
-          {:ok, session_id, pid, :resumed}
-        else
-          # Stale entry (workspace restarted, or the session idled out while the
-          # tab was away): discard it and start fresh.
-          SessionRegistry.discard(token)
-          start_fresh(token, meta)
-        end
-
-      _miss ->
-        start_fresh(token, meta)
-    end
-  end
-
-  # BT-5084: resuming attaches this LiveView to the session. `attach` answers
-  # `gone` when the session stopped (a detached session whose idle period ran out)
-  # between the liveness probe and now; the caller then starts a fresh one instead
-  # of binding to a dead pid. Any other outcome (including an older workspace
-  # without the call) keeps the resume, as before; `bind_session/3` attaches again
-  # and logs a failure.
-  defp attach_resumed(pid) do
-    ws_client().attach_session(pid, self()) != {:error, :gone}
-  end
-
-  # Origin/debug metadata for a freshly-created workspace session: always the
-  # `liveview` kind and Phoenix `node`, plus the authenticated `user` when one is
-  # assigned (a plain binary, or extracted from a user struct's id/username).
-  # Surfaced by `Workspace sessions` / `Session info` on the workspace side.
-  # `author` (BT-5805) is the ChangeLog author the session's evals record their
-  # entries under: the signed-in user, as the facade sets it for a save.
-  defp session_meta(socket) do
-    base = %{
-      kind: "liveview",
-      node: node(),
-      connected_at: System.system_time(:microsecond),
-      author: BtAttach.AuditAuthor.for_user(socket.assigns[:current_user])
-    }
-
-    case socket.assigns[:current_user] do
-      user when is_binary(user) -> Map.put(base, :user, user)
-      %{username: u} when is_binary(u) -> Map.put(base, :user, u)
-      %{id: id} when not is_nil(id) -> Map.put(base, :user, to_string(id))
-      _ -> base
-    end
-  end
-
-  defp start_fresh(token, meta) do
-    session_id = "phoenix-#{System.unique_integer([:positive])}"
-
-    case ws_client().start_session(session_id, meta) do
-      pid when is_pid(pid) ->
-        # Register before binding so a crash mid-bind can't leak: the registry
-        # owns the close, keyed by the tab token (a nil token simply skips
-        # registration — that session is non-resumable and closed in terminate/2).
-        SessionRegistry.register(token, session_id, pid, meta.author)
-        {:ok, session_id, pid, :fresh}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
   end
 
   # Subscribe THIS LiveView pid (location-transparent over dist) to the Transcript
@@ -162,7 +73,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       # panel live. Best-effort, same rationale as `subscribe_classes`.
       subscribe_reload_check_best_effort(socket)
 
-      attach_session_best_effort(pid)
+      WorkspaceSession.attach_client(pid)
 
       socket
       # BT-5827: on Reconnect, stop the test run still going and keep the
@@ -172,7 +83,7 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
       |> assign(:connected, true)
       |> assign(:workspace_lost, nil)
       |> assign(:reconnect_error, nil)
-      |> monitor_session(pid)
+      |> WorkspaceSession.monitor(pid)
       |> assign(:node, Workspace.node_name())
       # ADR 0105 Phase 1 (BT-2779): the initial live snapshot of
       # reload-induced findings. A plain synchronous dispatch (unlike
@@ -542,38 +453,12 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
         # session through the registry (which closes it) so we don't leave a
         # dangling subscriber or an orphaned session behind.
         ws_client().unsubscribe_all(self())
-        force_close(socket.assigns[:token], pid)
+        WorkspaceSession.force_close(socket.assigns[:token], pid)
 
         assign(socket,
           connected: false,
-          error: "subscribe failed: #{subscribe_error(other)}"
+          error: "subscribe failed: #{WorkspaceSession.subscribe_error(other)}"
         )
-    end
-  end
-
-  # A subscribe result is `{:error, reason}` (a facade short-circuit) or a bare
-  # `{:badrpc, reason}`; both render through the one error renderer.
-  defp subscribe_error({:error, reason}), do: FacadeError.render(reason)
-  defp subscribe_error(other), do: FacadeError.render(other)
-
-  # BT-5081: attach THIS LiveView pid to the workspace session so the workspace
-  # monitors its client. When the front dies without running `terminate/2` (the
-  # desktop shell's SIGKILL, a VM crash) the session becomes *detached* and the
-  # workspace's idle reaping (BT-5012) covers it, instead of the runtime treating
-  # a never-attached session as permanently active. Best-effort: an older
-  # workspace without the lifecycle API just keeps the previous behaviour.
-  defp attach_session_best_effort(pid) do
-    case ws_client().attach_session(pid, self()) do
-      :ok ->
-        :ok
-
-      other ->
-        Logger.warning(
-          "attach_session failed (idle reaping will not see this front): #{inspect(other)}",
-          domain: [:beamtalk, :liveview]
-        )
-
-        :ok
     end
   end
 
@@ -631,21 +516,6 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
     end
   end
 
-  # BT-5081: monitor the session pid from the LiveView. A workspace restart (or
-  # a lost distribution link) kills the monitored remote pid; the `DOWN` is
-  # handled in `handle_info/2` by showing a "workspace lost" banner with a
-  # Reconnect control rather than leaving a dead `session_pid` that errors
-  # every op until a manual page reload. Replaces any previous monitor so a
-  # re-bind (Reconnect) never accumulates stale refs.
-  defp monitor_session(socket, pid) do
-    case socket.assigns[:session_monitor] do
-      ref when is_reference(ref) -> Process.demonitor(ref, [:flush])
-      _ -> :ok
-    end
-
-    assign(socket, :session_monitor, Process.monitor(pid))
-  end
-
   # BT-2598: best-effort subscribe to the class-lifecycle push stream. A failure
   # (an older workspace without the wiring, a transient dist hiccup) is logged but
   # does not fail the mount — the cockpit degrades to the clean-tab re-read on
@@ -695,22 +565,6 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
     end
   end
 
-  # Close a session immediately (not via the grace timer): used when binding
-  # fails, so a half-started session can't linger. A registered token is
-  # discarded (the registry closes + forgets it now); an unregistered (nil-token)
-  # session is closed directly.
-  defp force_close(token, _pid) when is_binary(token) do
-    SessionRegistry.discard(token)
-    :ok
-  end
-
-  defp force_close(_token, pid) when is_pid(pid) do
-    Workspace.close_session(pid)
-    :ok
-  end
-
-  defp force_close(_token, _pid), do: :ok
-
   # ── Mount-time workspace reads (BT-2591) ─────────────────────────────────────
 
   # BT-2591: kick the four mount-time workspace reads (browser classes, bindings,
@@ -724,13 +578,6 @@ defmodule BtAttachWeb.Live.SessionLifecycle do
   #
   # The task captures only `ctx` + `pid` (never `socket`) and returns the four
   # raw `Facade.dispatch` outcomes in a map so the fold applies them atomically.
-  # BT-5729: a long-named (e.g. TLS-distributed) target gets the attach
-  # front's own explanation; every other connect error renders as before.
-  defp attach_error({:long_name_target, _node} = reason),
-    do: Workspace.describe_connect_error(reason)
-
-  defp attach_error(reason), do: FacadeError.render(reason)
-
   defp start_mount_load(socket, pid) do
     ctx = RequestContext.build(socket)
 

@@ -1,0 +1,360 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+
+defmodule BtAttachWeb.Live.Next.Objects do
+  @moduledoc """
+  The Objects view of `/next` (ADR 0169 Decision 1): what has a name in this
+  session, which actors are running, what one of them holds, the process tree and
+  the transcript.
+
+  An object's address is a path: a binding's name (or an actor's pid) and then
+  one step per slot, key or position, so the page is found again by walking the
+  live objects from the root. Every value is rendered by the workspace, which
+  leaves out the secret fields of a value; a value object is therefore shown as
+  the workspace prints it and never opened here.
+  """
+
+  import Phoenix.Component, only: [assign: 2, assign: 3, update: 3]
+
+  alias BtAttach.Facade
+  alias BtAttach.Workspace
+  alias BtAttachWeb.Live.Dock.Processes
+  alias BtAttachWeb.Live.Inspector.View
+  alias BtAttachWeb.Live.Next.Code
+  alias BtAttachWeb.Live.Next.Paths
+  alias BtAttachWeb.Live.RequestContext
+
+  # The most rows one object, list or map shows, and the longest one value.
+  @rows_shown 200
+  @value_shown 2000
+  @transcript_kept 500
+
+  def init_assigns do
+    %{
+      names: [],
+      actors: [],
+      objects_error: nil,
+      object: nil,
+      watched: nil,
+      object_stale: false,
+      sent: nil,
+      processes: nil,
+      processes_error: nil,
+      system_processes: false,
+      transcript: []
+    }
+  end
+
+  # ── What there is ───────────────────────────────────────────────────────────
+
+  @doc "Read the session's names and the running actors."
+  def load(%{assigns: %{session_pid: pid}} = socket) do
+    ctx = RequestContext.build(socket)
+    names = names(Facade.dispatch(:bindings, %{session_pid: pid}, ctx))
+    actors = Facade.dispatch(:actors, %{}, ctx)
+
+    case {names, actors} do
+      {{:ok, names}, {:ok, rows}} when is_list(rows) ->
+        named = for {_name, {:beamtalk_object, _, _, pid}} <- names, is_pid(pid), do: pid
+
+        assign(socket,
+          objects_error: nil,
+          names:
+            Enum.map(names, fn {name, term} -> %{name: name, term: term, what: what(term)} end),
+          actors:
+            for %{system: false, pid: pid} = row <- rows do
+              %{
+                root: String.trim(row.pid_text, "<") |> String.trim_trailing(">"),
+                class: to_string(row.class),
+                pid: pid,
+                named: pid in named,
+                term: {:beamtalk_object, row.class, row.module, pid}
+              }
+            end
+        )
+
+      {{:error, _} = error, _} ->
+        assign(socket, objects_error: Code.error_text(error))
+
+      {_, other} ->
+        assign(socket, objects_error: Code.error_text(other))
+    end
+  end
+
+  @doc "The running actors that no name leads to, as many as a list shows."
+  def unnamed(actors), do: actors |> Enum.reject(& &1.named) |> Enum.take(@rows_shown)
+
+  @doc "How many actors `unnamed/1` left out."
+  def more(actors), do: max(Enum.count(actors, &(not &1.named)) - @rows_shown, 0)
+
+  # A leading underscore marks a name the session made itself (`_error`).
+  defp names(bindings) when is_list(bindings),
+    do: {:ok, Enum.reject(bindings, fn {name, _} -> String.starts_with?(name, "_") end)}
+
+  defp names({:error, _} = error), do: error
+  defp names(other), do: {:error, {:unexpected_reply, other}}
+
+  # What a term is, in a word: its class for an object, else its kind.
+  defp what({tag, class, _module, _pid}) when tag in [:beamtalk_object, :beamtalk_supervisor],
+    do: to_string(class)
+
+  defp what(%{:"$beamtalk_class" => class}), do: to_string(class)
+  defp what(term), do: View.scalar_kind(term)
+
+  # ── One object ──────────────────────────────────────────────────────────────
+
+  @doc "Show the object at `path`, and follow its changes when it is an actor."
+  def show(socket, path) do
+    socket =
+      if match?(%{path: ^path}, socket.assigns.object),
+        do: socket,
+        else: assign(socket, sent: nil)
+
+    case walk(socket, path) do
+      {:ok, term} -> socket |> assign(:object, describe(socket, path, term)) |> watch(term)
+      :gone -> socket |> assign(:object, %{path: path, gone: true}) |> watch(nil)
+    end
+  end
+
+  def leave(socket), do: socket |> assign(object: nil, sent: nil) |> watch(nil)
+
+  defp walk(socket, [root | steps]) do
+    with {:ok, term} <- root(socket.assigns, root) do
+      Enum.reduce_while(steps, {:ok, term}, fn step, {:ok, term} ->
+        case Enum.find(elem(parts(socket, term), 0), &(&1.name == step)) do
+          %{term: next, open: true} -> {:cont, {:ok, next}}
+          _ -> {:halt, :gone}
+        end
+      end)
+    end
+  end
+
+  defp root(%{names: names, actors: actors}, root) do
+    case Enum.find(names, &(&1.name == root)) || Enum.find(actors, &(&1.root == root)) do
+      %{term: term} -> {:ok, term}
+      nil -> :gone
+    end
+  end
+
+  defp describe(socket, [root | _] = path, term) do
+    {parts, note} = parts(socket, term)
+    values = parts |> Enum.map(& &1.shown) |> rendered()
+
+    %{
+      path: path,
+      gone: false,
+      crumbs: crumbs(path),
+      name: List.last(path),
+      what: what(term),
+      class: class(term),
+      actor: match?({:beamtalk_object, _, _, pid} when is_pid(pid), term),
+      # Only a name can be written in front of a message, so a message can be
+      # sent to a named object and not to one reached some other way.
+      receiver:
+        if(match?([_], path) and Enum.any?(socket.assigns.names, &(&1.name == root)), do: root),
+      printed: if(parts == [], do: [term] |> rendered() |> hd()),
+      rows:
+        Enum.zip_with(parts, values, fn part, value ->
+          %{
+            name: part.name,
+            value: value,
+            to: if(part.open, do: Paths.object(path ++ [part.name]))
+          }
+        end),
+      note: note
+    }
+  end
+
+  defp crumbs(path) do
+    for n <- 1..(length(path) - 1)//1 do
+      steps = Enum.take(path, n)
+      %{label: List.last(steps), to: Paths.object(steps)}
+    end
+  end
+
+  defp class({tag, class, _, _}) when tag in [:beamtalk_object, :beamtalk_supervisor],
+    do: to_string(class)
+
+  defp class(%{:"$beamtalk_class" => class}), do: to_string(class)
+  defp class(_term), do: nil
+
+  # The parts of a term as `{[%{name, term, shown, open}], note}`: slots of an
+  # actor, children of a supervisor, entries of a map, elements of a list.
+  defp parts(socket, term) do
+    cond do
+      Workspace.inspectable?(term) ->
+        case Facade.dispatch(:inspect, %{term: term}, RequestContext.build(socket)) do
+          {:ok, {:supervisor_children, rows, _cut}} ->
+            {for(
+               row <- View.supervisor_child_rows(rows),
+               do: %{
+                 name: row.name,
+                 term: row.term,
+                 shown: {:text, row.value},
+                 open: row.drillable
+               }
+             ), nil}
+
+          {:ok, fields} when is_map(fields) ->
+            fields
+            |> Enum.map(fn {key, value} -> {to_string(key), value} end)
+            |> cut(map_size(fields))
+
+          other ->
+            {[], "It could not be read: " <> Code.error_text(other)}
+        end
+
+      match?(%{:"$beamtalk_class" => _}, term) ->
+        {[], nil}
+
+      is_map(term) and not is_struct(term) and term != %{} ->
+        entries = Enum.take(term, @rows_shown)
+        keys = entries |> Enum.map(&elem(&1, 0)) |> rendered()
+
+        keys
+        |> Enum.zip_with(entries, fn key, {_, value} -> {key, value} end)
+        |> cut(map_size(term))
+
+      is_list(term) and term != [] and not List.improper?(term) ->
+        term
+        |> Enum.take(@rows_shown)
+        |> Enum.with_index(1)
+        |> Enum.map(fn {value, n} -> {Integer.to_string(n), value} end)
+        |> cut(length(term), :in_order)
+
+      true ->
+        {[], nil}
+    end
+  end
+
+  defp cut(pairs, count, order \\ :by_name) do
+    pairs = if order == :by_name, do: Enum.sort_by(pairs, &elem(&1, 0)), else: pairs
+
+    parts =
+      for {name, value} <- Enum.take(pairs, @rows_shown),
+          do: %{name: name, term: value, shown: value, open: opens?(value)}
+
+    {parts, if(count > @rows_shown, do: "The first #{@rows_shown} of #{count}.")}
+  end
+
+  defp opens?(%{:"$beamtalk_class" => _}), do: false
+  defp opens?(value) when is_map(value), do: value != %{} and not is_struct(value)
+  defp opens?(value) when is_list(value), do: value != [] and not List.improper?(value)
+  defp opens?(value), do: Workspace.inspectable?(value)
+
+  # Values as the workspace prints them, in one round trip. `{:text, _}` is
+  # already text.
+  defp rendered(values) do
+    {texts, terms} = Enum.split_with(values, &match?({:text, _}, &1))
+
+    if terms == [],
+      do: Enum.map(texts, fn {:text, text} -> text end),
+      else: terms |> Workspace.render_terms() |> Enum.map(&shorten/1)
+  end
+
+  defp shorten(text) do
+    if String.length(text) > @value_shown,
+      do: String.slice(text, 0, @value_shown) <> " … (cut)",
+      else: text
+  end
+
+  # ── Following an actor ──────────────────────────────────────────────────────
+
+  defp watch(%{assigns: %{watched: watched}} = socket, term) do
+    term = if match?({:beamtalk_object, _, _, pid} when is_pid(pid), term), do: term
+
+    if term == watched do
+      socket
+    else
+      ctx = RequestContext.build(socket)
+      if watched, do: Facade.dispatch(:unsubscribe_object, %{term: watched, pid: self()}, ctx)
+      # Best effort: without the push the page still shows the object, and is read
+      # again on every visit and after every message sent from it.
+      if term, do: Facade.dispatch(:subscribe_object, %{term: term, pid: self()}, ctx)
+      assign(socket, :watched, term)
+    end
+  end
+
+  @doc """
+  An actor changed. A burst of changes reads the object again once: the first
+  one asks this process for a `:next_object` message, the rest are dropped.
+  """
+  def changed(%{assigns: %{watched: {_, _, _, pid}, object_stale: false}} = socket, pid) do
+    Process.send_after(self(), :next_object, 100)
+    assign(socket, :object_stale, true)
+  end
+
+  def changed(socket, _pid), do: socket
+
+  @doc "Read the names, the actors and the object on the page again."
+  def refresh(socket) do
+    socket = socket |> assign(:object_stale, false) |> load()
+
+    case socket.assigns.object do
+      %{path: path} -> show(socket, path)
+      nil -> socket
+    end
+  end
+
+  # ── Processes ───────────────────────────────────────────────────────────────
+
+  def load_processes(%{assigns: %{system_processes: system?}} = socket) do
+    ctx = RequestContext.build(socket)
+
+    reply =
+      if system?,
+        do: Facade.dispatch(:processes_system, %{}, ctx),
+        else: Facade.dispatch(:processes, %{}, ctx)
+
+    case reply do
+      {:ok, rows, cut} when is_list(rows) ->
+        roots = Map.new(socket.assigns.actors, &{"<#{&1.root}>", &1.root})
+
+        processes =
+          for row <- Processes.tree_rows(rows) do
+            pid = plain_pid(Processes.pid_text(row))
+            root = Map.get(roots, pid)
+
+            %{
+              name: plain_pid(Processes.label(row)),
+              class: row["class"] || row["kind"],
+              pid: pid,
+              depth: row["depth"],
+              to: root && Paths.object([root])
+            }
+          end
+
+        assign(socket, processes: %{rows: processes, cut: cut == true}, processes_error: nil)
+
+      other ->
+        assign(socket, processes: nil, processes_error: Code.error_text(other))
+    end
+  end
+
+  # The workspace answers a pid as the text of its own string term,
+  # `{beamtalk_string,<<"#Pid<0.136.0>">>}` (BT-6921). Any other text is kept.
+  defp plain_pid(text) do
+    case Regex.run(~r/\A\{beamtalk_string,<<"#Pid(<[\d.]+>)">>\}\z/, text) do
+      [_, pid] -> pid
+      nil -> text
+    end
+  end
+
+  # ── Transcript ──────────────────────────────────────────────────────────────
+
+  @doc "Add `text` and every line already waiting in the mailbox, in one render."
+  def transcript(socket, text) do
+    lines = drain([to_string(text)], 1)
+    update(socket, :transcript, &Enum.take(&1 ++ lines, -@transcript_kept))
+  end
+
+  defp drain(lines, count) when count >= @transcript_kept, do: Enum.reverse(lines)
+
+  defp drain(lines, count) do
+    receive do
+      {:transcript_output, text} -> drain([to_string(text) | lines], count + 1)
+    after
+      0 -> Enum.reverse(lines)
+    end
+  end
+end

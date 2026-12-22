@@ -1,0 +1,665 @@
+<div id="next" class="next" phx-hook="NextPage">
+  <header class="bar">
+    <strong class="project">{project(@rows)}</strong>
+    <nav class="tabs" aria-label="Views">
+      <.tab to={Paths.code()} on={@view == :code}>Code</.tab>
+      <.tab to={Paths.objects()} on={@view == :objects}>Objects</.tab>
+      <.tab to={Paths.changes()} on={@view == :changes}>
+        Changes<span :if={@changes != []} class="count">{length(@changes)}</span>
+      </.tab>
+    </nav>
+    <button
+      :if={@view != :changes}
+      type="button"
+      class="btn phone"
+      phx-click="toggle_list"
+      aria-expanded={to_string(@list_open)}
+    >
+      {if @list_open, do: "Close list", else: if(@view == :code, do: "Classes", else: "List")}
+    </button>
+    <span :if={@role != :owner} class="mute small">Look only</span>
+    <a class="link old" href={~p"/"}>Old screen</a>
+    <button
+      type="button"
+      class="btn find"
+      id="find-open"
+      phx-click="find"
+      phx-hook="KeyboardShortcuts"
+      data-scope="window"
+      data-shortcuts={Jason.encode!(%{"mod+k" => "find"})}
+    >
+      <span>Go to anything</span><kbd>⌘K</kbd>
+    </button>
+  </header>
+
+  <div :if={@lost or @attach_error} class="banner" role="alert">
+    <span :if={@lost}>
+      The running system went away. What you see may be out of date, and names you gave to objects may be gone.
+    </span>
+    <span :if={@attach_error}>Not connected. {@attach_error}</span>
+    <button type="button" class="btn" phx-click="reconnect" phx-disable-with="Connecting…">
+      Connect again
+    </button>
+  </div>
+
+  <div class={["body", @view, @list_open && "list-open"]}>
+    <nav :if={@view == :code} class="list" aria-label="Classes">
+      <.filter
+        id="class-filter"
+        label="Filter classes"
+        name="q"
+        value={@class_filter}
+        event="filter_classes"
+      />
+      <div :if={@recent != [] and @class_filter == ""} class="group">
+        <h2 class="head">Recent</h2>
+        <.link
+          :for={class <- @recent}
+          patch={Paths.class(class)}
+          class={["item", match?(%{name: ^class}, @page) && "on"]}
+        >
+          {class}
+        </.link>
+      </div>
+      <div class="order seg" role="group" aria-label="Order">
+        <button
+          :for={{order, label} <- [{"tree", "Tree"}, {"az", "A to Z"}]}
+          type="button"
+          class={@class_order == order && "on"}
+          aria-pressed={to_string(@class_order == order)}
+          phx-click="class_order"
+          phx-value-order={order}
+        >
+          {label}
+        </button>
+      </div>
+      <p :if={@rows_error} class="trouble" role="alert">{@rows_error}</p>
+      <div
+        :for={group <- Code.groups(@rows, @class_filter, @class_order, @open_groups)}
+        class="group"
+      >
+        <h2 class="head">
+          <span :if={group.key == "found"}>{group.title}</span>
+          <button
+            :if={group.key != "found"}
+            type="button"
+            class="fold"
+            phx-click="toggle_group"
+            phx-value-key={group.key}
+            aria-expanded={to_string(group.open)}
+          >
+            <.chevron />{group.title}
+          </button>
+        </h2>
+        <.link
+          :for={row <- group.rows}
+          patch={Paths.class(row.name)}
+          class={["item", match?(%{name: name} when name == row.name, @page) && "on"]}
+          style={"--d:#{row.depth}"}
+        >
+          {row.name}
+        </.link>
+        <p :if={group.key == "found" and group.rows == []} class="mute pad">No class matches.</p>
+      </div>
+    </nav>
+
+    <nav :if={@view == :objects} class="list" aria-label="Objects">
+      <div class="group">
+        <h2 class="head">Named</h2>
+        <.link
+          :for={name <- @names}
+          patch={Paths.object([name.name])}
+          class={["item", match?(%{path: [root | _]} when root == name.name, @object) && "on"]}
+        >
+          <span class="mono">{name.name}</span><span class="note">{name.what}</span>
+        </.link>
+        <p :if={@names == []} class="mute pad small">Nothing has a name yet.</p>
+      </div>
+      <div class="group">
+        <h2 class="head">The system</h2>
+        <.link patch={Paths.processes()} class={["item", @place == :processes && "on"]}>
+          Processes
+        </.link>
+        <.link patch={Paths.transcript()} class={["item", @place == :transcript && "on"]}>
+          Transcript
+        </.link>
+      </div>
+      <div class="group">
+        <h2 class="head">Running</h2>
+        <.link
+          :for={actor <- Objects.unnamed(@actors)}
+          patch={Paths.object([actor.root])}
+          class={["item", match?(%{path: [root | _]} when root == actor.root, @object) && "on"]}
+        >
+          <span>{actor.class}</span><span class="note mono">{actor.root}</span>
+        </.link>
+        <p :if={Objects.more(@actors) > 0} class="mute pad small">
+          and {Objects.more(@actors)} more
+        </p>
+        <p :if={@actors == []} class="mute pad small">No actors.</p>
+        <p :if={@actors != [] and Enum.all?(@actors, & &1.named)} class="mute pad small">
+          All of them have a name.
+        </p>
+      </div>
+    </nav>
+
+    <main class="page" id="page" tabindex="-1">
+      <div class="in">
+        <p :if={not @attached and not @lost and @attach_error == nil} class="mute">Connecting…</p>
+
+        <%!-- ── Code: a class ─────────────────────────────────────────── --%>
+        <section
+          :if={@view == :code and @page == nil and @uses == nil and @attached}
+          class="empty"
+        >
+          <h1>Code</h1>
+          <p class="mute">No classes are loaded.</p>
+        </section>
+
+        <section :if={@view == :code and match?(%{error: error} when is_binary(error), @page)}>
+          <h1>{@page.name}</h1>
+          <.trouble>{@page.error}</.trouble>
+        </section>
+
+        <section :if={@view == :code and match?(%{sections: _}, @page)}>
+          <nav :if={@page.line != []} class="crumbs" aria-label="Superclasses">
+            <%= for class <- @page.line do %>
+              <.link patch={Paths.class(class)} class="link mono">{class}</.link><span
+                class="mute"
+                aria-hidden="true"
+              >/</span>
+            <% end %>
+          </nav>
+          <div class="title">
+            <h1>{@page.name}</h1>
+            <span :if={@page.origin != "project"} class="mute">
+              {if @page.origin == "stdlib",
+                do: "Standard library",
+                else: @page.package || "Dependency"}
+            </span>
+          </div>
+          <div :if={@page.doc} class="doc">{@page.doc}</div>
+          <details class="def">
+            <summary>Definition</summary>
+            <.code lines={@page.definition} label={"Definition of #{@page.name}"} />
+          </details>
+
+          <div class="tools">
+            <div class="seg" role="group" aria-label="Methods shown">
+              <button
+                :for={{on, label} <- [{false, "Its own"}, {true, "Inherited too"}]}
+                type="button"
+                class={@inherited == on && "on"}
+                aria-pressed={to_string(@inherited == on)}
+                phx-click="inherited"
+                phx-value-on={to_string(on)}
+              >
+                {label}
+              </button>
+            </div>
+            <.filter
+              id="method-filter"
+              label="Filter methods"
+              name="q"
+              value={@method_filter}
+              event="filter_methods"
+            />
+            <span :if={@role == :owner} class="end">
+              <button type="button" class="link" phx-click="edit" phx-value-what="new-instance">
+                New method
+              </button>
+              <button type="button" class="link" phx-click="edit" phx-value-what="new-class">
+                New class method
+              </button>
+            </span>
+          </div>
+
+          <div :if={match?(%{key: {_, _, nil}}, @editing)} class="open new">
+            <h2>
+              {if elem(@editing.key, 1) == "class", do: "New class method", else: "New method"}
+            </h2>
+            <.editor editing={@editing} error={@edit_error} moved={false} />
+          </div>
+
+          <div :if={@page.subclasses != []} class="sec">
+            <h2>Subclasses</h2>
+            <div class="flow">
+              <.link :for={class <- @page.subclasses} patch={Paths.class(class)} class="sel mono">
+                {class}
+              </.link>
+            </div>
+          </div>
+
+          <.trouble :if={@method && not Code.listed?(@page, @method)}>
+            {@page.name} has no method {@method.selector}. It may have been removed or renamed.
+          </.trouble>
+
+          <div :for={section <- Code.visible_sections(@page, @method_filter)} class="sec">
+            <h2>{section.title}</h2>
+            <div class="flow">
+              <.link
+                :for={m <- section.methods}
+                patch={
+                  if section.from == nil and same_method?(@method, m),
+                    do: Paths.class(@page.name),
+                    else: Paths.method(section.from || @page.name, m.side, m.selector)
+                }
+                class={["sel mono", (section.from == nil and same_method?(@method, m)) && "on"]}
+                aria-expanded={section.from == nil && to_string(same_method?(@method, m))}
+              >{if m.side == "class", do: "class "}{m.selector}</.link>
+            </div>
+            <div
+              :if={section.from == nil and Enum.any?(section.methods, &same_method?(@method, &1))}
+              class="open"
+              id="open-method"
+            >
+              <.method
+                method={@method}
+                editing={match?(%{key: {_, _, s}} when is_binary(s), @editing) && @editing}
+                error={@edit_error}
+                note={@edit_note}
+                moved={Code.moved_on?(assigns)}
+                draft={Code.draft?(@drafts, @method)}
+                owner={@role == :owner}
+              />
+            </div>
+          </div>
+          <p :if={Code.visible_sections(@page, @method_filter) == []} class="mute none">
+            {if @method_filter == "",
+              do: "It has no methods of its own.",
+              else: "No method matches."}
+          </p>
+        </section>
+
+        <%!-- ── Code: everything with one name ───────────────────────── --%>
+        <section :if={@view == :code and @uses}>
+          <h1 class="mono">{@uses.selector}</h1>
+          <p class="mute">
+            {Changes.count(length(@uses.implementors), "method")} with this name, sent from {Changes.count(
+              length(@uses.senders),
+              "method"
+            )}
+          </p>
+          <h2 class="part">Who has it</h2>
+          <div class="flow">
+            <.link
+              :for={site <- @uses.implementors}
+              patch={Paths.method(site.class, site.side, site.selector)}
+              class="sel mono"
+            >{site.class}{if site.side == "class", do: " class"}</.link>
+          </div>
+          <p :if={@uses.implementors == []} class="mute">
+            Nothing here has a method with this name.
+          </p>
+          <div class="part-row">
+            <h2 class="part">Who sends it</h2>
+            <.filter
+              :if={length(@uses.senders) > 12}
+              id="uses-filter"
+              label="Filter by class"
+              name="q"
+              value={@uses_filter}
+              event="filter_uses"
+            />
+          </div>
+          <div :for={{class, sites} <- Code.grouped_senders(@uses, @uses_filter)} class="sec">
+            <h3><.link patch={Paths.class(class)} class="link mono">{class}</.link></h3>
+            <div class="flow">
+              <.link
+                :for={site <- sites}
+                patch={Paths.method(site.class, site.side, site.selector)}
+                class="sel mono"
+              >{if site.side == "class", do: "class "}{site.selector}</.link>
+            </div>
+          </div>
+          <p :if={Code.grouped_senders(@uses, @uses_filter) == []} class="mute">
+            {if @uses.senders == [], do: "Nothing sends it by name.", else: "No class matches."}
+          </p>
+        </section>
+
+        <%!-- ── Objects ──────────────────────────────────────────────── --%>
+        <section :if={@place == :objects and @attached}>
+          <h1>Objects</h1>
+          <.trouble :if={@objects_error}>{@objects_error}</.trouble>
+          <p :if={@names == [] and @actors == [] and @objects_error == nil} class="mute">
+            Nothing of yours is running.
+            <span :if={@role == :owner}>
+              Make something in the line below, for example <code>c := Set new</code>. A name keeps it here.
+            </span>
+          </p>
+          <p :if={@names != [] or @actors != []} class="mute">
+            {Changes.count(length(@names), "name")}, {Changes.count(
+              length(@actors),
+              "running actor"
+            )}. Pick one to look inside.
+          </p>
+          <div class="rows">
+            <.link :for={name <- @names} patch={Paths.object([name.name])} class="slot">
+              <span class="mono">{name.name}</span><span class="mute">{name.what}</span>
+            </.link>
+            <.link
+              :for={actor <- Objects.unnamed(@actors)}
+              patch={Paths.object([actor.root])}
+              class="slot"
+            >
+              <span>{actor.class}</span><span class="mono mute">{actor.root}</span>
+            </.link>
+          </div>
+        </section>
+
+        <section :if={@place == :object and match?(%{gone: true}, @object)}>
+          <h1 class="mono">{Enum.join(@object.path, " / ")}</h1>
+          <p>It is not there any more. It stopped, or the name now means something else.</p>
+          <p><.link patch={Paths.objects()} class="link">All objects</.link></p>
+        </section>
+
+        <section :if={@place == :object and match?(%{gone: false}, @object)}>
+          <nav :if={@object.crumbs != []} class="crumbs" aria-label="How you got here">
+            <%= for crumb <- @object.crumbs do %>
+              <.link patch={crumb.to} class="link mono">{crumb.label}</.link><span
+                class="mute"
+                aria-hidden="true"
+              >/</span>
+            <% end %>
+          </nav>
+          <div class="title">
+            <h1 class="mono">{@object.name}</h1>
+            <.link :if={@object.class} patch={Paths.class(@object.class)} class="link">
+              {@object.class}
+            </.link>
+            <span :if={@object.class == nil} class="mute">{@object.what}</span>
+          </div>
+          <p :if={@object.printed} class="printed mono">{@object.printed}</p>
+          <div :if={@object.rows != []} class="rows">
+            <div :for={row <- @object.rows} class="slot">
+              <span class="mono mute">{row.name}</span>
+              <.link :if={row.to} patch={row.to} class="mono ref">{row.value}</.link>
+              <span :if={row.to == nil} class="mono">{row.value}</span>
+            </div>
+          </div>
+          <p :if={@object.rows == [] and @object.actor and @object.note == nil} class="mute">
+            It holds nothing.
+          </p>
+          <p :if={@object.note} class="mute">{@object.note}</p>
+
+          <div :if={@object.receiver && @role == :owner} class="send">
+            <h2 class="part">Send it a message</h2>
+            <form phx-submit="send" class="line" id="send-form">
+              <label class="mono" for="send-in">{@object.receiver}</label>
+              <input
+                id="send-in"
+                name="message"
+                class="field mono"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="deposit: 100"
+              />
+              <button type="submit" class="btn" disabled={@running != nil}>Send</button>
+            </form>
+            <.outcome :if={@sent} outcome={@sent} />
+          </div>
+          <p
+            :if={@object.actor and @object.receiver == nil and @role == :owner}
+            class="mute small after"
+          >
+            To send it messages, start it under a name: <code>a := {@object.class} spawn</code>
+          </p>
+        </section>
+
+        <section :if={@place == :processes}>
+          <div class="title">
+            <h1>Processes</h1>
+            <span class="end">
+              <button
+                :if={@role == :owner}
+                type="button"
+                class="link"
+                phx-click="system_processes"
+                aria-pressed={to_string(@system_processes)}
+              >
+                {if @system_processes, do: "Only yours", else: "The system's too"}
+              </button>
+              <button type="button" class="link" phx-click="refresh">Look again</button>
+            </span>
+          </div>
+          <.trouble :if={@processes_error}>{@processes_error}</.trouble>
+          <p :if={match?(%{rows: []}, @processes)} class="mute">No supervised processes.</p>
+          <div :if={match?(%{rows: [_ | _]}, @processes)} class="rows">
+            <div :for={p <- @processes.rows} class="proc" style={"--d:#{p.depth}"}>
+              <.link :if={p.to} patch={p.to} class="link mono">{p.name}</.link>
+              <span :if={p.to == nil} class="mono">{p.name}</span>
+              <span class="mute">{p.class}</span>
+              <span class="mono mute">{p.pid}</span>
+            </div>
+          </div>
+          <p :if={match?(%{cut: true}, @processes)} class="mute">
+            There are more; the list is cut.
+          </p>
+        </section>
+
+        <section :if={@place == :transcript}>
+          <div class="title">
+            <h1>Transcript</h1>
+            <button
+              :if={@transcript != []}
+              type="button"
+              class="link end"
+              phx-click="clear_transcript"
+            >
+              Clear
+            </button>
+          </div>
+          <p :if={@transcript == []} class="mute">
+            Nothing yet. What code writes with <code>Transcript show:</code> comes out here.
+          </p>
+          <div :if={@transcript != []} class="log mono" role="log">
+            <div :for={line <- @transcript}>{line}</div>
+          </div>
+        </section>
+
+        <%!-- ── Changes ──────────────────────────────────────────────── --%>
+        <section :if={@view == :changes and @attached}>
+          <div class="title">
+            <h1>Changes</h1>
+            <button
+              :if={@role == :owner and Enum.any?(@changes, &(&1.savable and &1.confirm == nil))}
+              type="button"
+              class="btn go end"
+              phx-click="save"
+              phx-disable-with="Saving…"
+            >
+              Save to disk
+            </button>
+          </div>
+          <p :if={@changes != []} class="mute">
+            {Changes.count(length(@changes), "change")} running, not on disk yet.
+          </p>
+          <p :if={@changes == [] and @changes_error == nil} class="mute">
+            Everything that runs is on disk.
+          </p>
+          <p :if={@saved} role="status" class="good">{@saved}</p>
+          <.trouble :if={@save_error}>{@save_error}</.trouble>
+          <.trouble :if={@changes_error}>{@changes_error}</.trouble>
+
+          <div :for={change <- @changes} class="change">
+            <div class="row">
+              <button
+                type="button"
+                class="fold name"
+                phx-click="toggle_change"
+                phx-value-key={change.key}
+                aria-expanded={to_string(change.key not in @closed_changes)}
+              >
+                <.chevron /><span class="mono">{change.name}</span>
+                <span :if={change.what} class="mute small">{change.what}</span>
+                <span class="mute small">{change.by}</span>
+              </button>
+              <.link :if={change.to} patch={change.to} class="link">Open</.link>
+              <button
+                :if={change.confirm && @role == :owner}
+                type="button"
+                class="link"
+                phx-click="save_confirmed"
+                phx-value-key={change.key}
+                data-confirm={"#{change.confirm}: #{change.name}? This changes files on disk."}
+              >
+                {change.confirm}
+              </button>
+            </div>
+            <.diff
+              :if={change.key not in @closed_changes and change.lines != []}
+              lines={change.lines}
+              label={"What changed in #{change.name}"}
+            />
+            <p :if={not change.savable and change.confirm == nil} class="mute small">
+              It has no file, so saving leaves it out.
+            </p>
+          </div>
+          <p :if={@changes_cut} class="mute">There are more changes; the list is cut.</p>
+
+          <div :if={Code.open_drafts(@drafts) != []} class="block">
+            <h2 class="part">Typed, not accepted</h2>
+            <.link :for={draft <- Code.open_drafts(@drafts)} patch={draft.to} class="link mono">
+              {draft.label}
+            </.link>
+          </div>
+
+          <div :if={match?(%{files: [_ | _]}, @git)} class="block">
+            <h2 class="part">On disk, not committed</h2>
+            <p class="mute">
+              <span :if={@git.branch}>Branch <span class="mono">{@git.branch}</span>. </span>Tick what goes into the next commit.
+            </p>
+            <label :for={file <- @git.files} class="file">
+              <input
+                type="checkbox"
+                checked={file.in}
+                disabled={@role != :owner}
+                phx-click="toggle_file"
+                phx-value-path={file.path}
+              />
+              <span class="mono">{file.path}</span>
+              <span :if={file.more} class="amber small">Changed again since you ticked it</span>
+            </label>
+            <p :if={@git.cut} class="mute">There are more files; the list is cut.</p>
+            <form :if={@role == :owner} phx-submit="commit" class="line" id="commit-form">
+              <label class="sr" for="commit-in">What changed</label>
+              <input
+                id="commit-in"
+                name="message"
+                class="field"
+                value={@commit_message}
+                placeholder="What changed"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn" phx-disable-with="Committing…">Commit</button>
+            </form>
+          </div>
+          <.trouble :if={@commit_error}>{@commit_error}</.trouble>
+          <p :if={@committed} role="status" class="good">{@committed}</p>
+          <p :if={match?({:none, _}, @git)} class="mute small block">
+            No commit from here: {elem(@git, 1)}
+          </p>
+
+          <div class="block">
+            <h2 class="part">Tests</h2>
+            <div :if={@role == :owner} class="line">
+              <button :if={not @tests_running} type="button" class="btn" phx-click="run_tests">
+                Run all tests
+              </button>
+              <button :if={not @tests_running} type="button" class="link" phx-click="load_tests">
+                Load them from disk
+              </button>
+              <button :if={@tests_running} type="button" class="btn" phx-click="tests_stop">
+                Stop
+              </button>
+              <span :if={@tests_running} class="mute" role="status">Running…</span>
+            </div>
+            <p :if={@test_results && not @tests_running} role="status">
+              <span class={if @test_results["failed"] > 0, do: "bad", else: "good"}>
+                {test_summary(@test_results)}
+              </span>
+              <span class="mute">{test_line(@test_results)}</span>
+            </p>
+            <.trouble :if={@tests_error}>{@tests_error}</.trouble>
+            <p :if={@tests_warning} class="mute">{@tests_warning}</p>
+            <div
+              :for={test <- if(@test_results, do: failed(@test_results), else: [])}
+              class="failed"
+            >
+              <.link
+                patch={Paths.method(test["class"], "instance", test["name"])}
+                class="link mono"
+              >
+                {test["class"]} » {test["name"]}
+              </.link>
+              <p class="mono small">{test["detail"]}</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer :if={@view != :changes and @attached and @role == :owner} class="run">
+      <.outcome :if={@run} outcome={@run} />
+      <form phx-submit="print" class="line" id="print-form">
+        <label class="sr" for="print-in">Beamtalk to run</label>
+        <input
+          id="print-in"
+          name="code"
+          class="field mono"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="3 + 4"
+        />
+        <button :if={@running == nil} type="submit" class="btn">Print it</button>
+        <button :if={@running != nil} type="button" class="btn" phx-click="stop">Stop</button>
+      </form>
+    </footer>
+  </div>
+
+  <div :if={@finding} class="over" phx-window-keydown="find_close" phx-key="escape">
+    <.focus_wrap
+      id="find"
+      class="dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Go to anything"
+      phx-click-away="find_close"
+    >
+      <form
+        id="find-form"
+        class="line"
+        phx-change="find_search"
+        phx-submit="find_go"
+        phx-hook="NextFind"
+      >
+        <label class="sr" for="find-in">Class or method</label>
+        <input
+          id="find-in"
+          name="q"
+          value={@find_query}
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="Class or method"
+          phx-debounce="60"
+        />
+        <button type="button" class="btn" phx-click="find_close">Close</button>
+      </form>
+      <div id="find-hits">
+        <.link
+          :for={{hit, n} <- Enum.with_index(@hits)}
+          patch={hit.to}
+          class={["hit", n == 0 && "on"]}
+        >
+          <span class="mono">{hit.label}</span><span class="mute small">{hit.note}</span>
+        </.link>
+      </div>
+      <p :if={@hits == [] and String.trim(@find_query) != ""} class="mute pad">
+        No class or method matches.
+      </p>
+    </.focus_wrap>
+  </div>
+</div>

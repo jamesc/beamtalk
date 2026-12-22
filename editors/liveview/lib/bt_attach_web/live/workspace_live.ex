@@ -254,6 +254,7 @@ defmodule BtAttachWeb.WorkspaceLive do
   alias BtAttachWeb.Live.SessionLifecycle
   alias BtAttachWeb.Live.SystemBrowser
   alias BtAttachWeb.Live.TestRunner
+  alias BtAttachWeb.Live.WorkspaceSession
 
   # All RBAC-relevant workspace ops go through the curated facade (ADR 0091
   # Decision 3) — never a raw Workspace/:rpc call from an event handler. Pure
@@ -277,39 +278,12 @@ defmodule BtAttachWeb.WorkspaceLive do
     socket = assign(socket, :page_title, "Beamtalk Workspace")
 
     if connected?(socket) do
-      token = connect_token(socket)
+      token = WorkspaceSession.token(socket)
       SessionLifecycle.attach(assign(socket, :token, token))
     else
       {:ok, assign(socket, connected: false, error: nil, token: nil)}
     end
   end
-
-  # The per-tab token minted in `sessionStorage` (assets/js/app.js) and replayed
-  # on every (re)connect. `get_connect_params/1` is only available on the
-  # connected mount; a non-binary/absent value just disables resume (each connect
-  # gets a fresh, non-resumable session) rather than crashing.
-  defp connect_token(socket) do
-    case get_connect_params(socket) do
-      %{"workspace_token" => token} when is_binary(token) ->
-        scope_token(token, socket.assigns[:current_user])
-
-      _ ->
-        nil
-    end
-  end
-
-  # Bind the client-held resume token to the logged-in user (BT-5070): the
-  # registry key is a digest of the user's subject and the token, so a token
-  # presented by a different user misses and gets a fresh session instead of
-  # resuming someone else's. With no authenticated subject (auth disabled, or
-  # dev-auth's single fixed identity) there is nobody to bind to and the token
-  # is used as-is.
-  @doc false
-  def scope_token(token, %{"sub" => sub}) when is_binary(sub) and sub != "" do
-    :sha256 |> :crypto.hash([sub, <<0>>, token]) |> Base.url_encode64(padding: false)
-  end
-
-  def scope_token(token, _user), do: token
 
   # Test Runner pane events (BT-2557/BT-2597/BT-2599, epic BT-3290): test
   # catalogue discovery, running all/one TestCase subclass, loading the
@@ -907,53 +881,8 @@ defmodule BtAttachWeb.WorkspaceLive do
 
   # ── Structured unified-diff view (BT-2636) ──────────────────────────────────
 
-  # Parse a verbatim unified-diff string into structured lines for the
-  # `unified_diff/1` component. Presentation only: the diff text seam (Changes'
-  # `present_diff/1`, git's `git_diff/1`) is unchanged — we classify it here at
-  # render time so add/remove/context/hunk/meta lines can be coloured and the
-  # marker lifted into a fixed-width gutter.
-  #
-  # Each entry is `%{kind, marker, content}`:
-  #   * `:add`     — a `+` line; marker "+", content is the line WITHOUT the `+`.
-  #   * `:remove`  — a `-` line; marker "-", content without the `-`.
-  #   * `:context` — a ` ` (space-prefixed) line; marker " ".
-  #   * `:hunk`    — an `@@ … @@` header; the whole line is the content.
-  #   * `:meta`    — file headers (`diff --git`, `index`, `--- `, `+++ `, mode
-  #                  changes, `\ No newline…`, etc.); content is the whole line.
-  #
-  # The leading marker is stripped from add/remove/context content so source
-  # indentation lines up across rows regardless of marker; the marker rides the
-  # gutter instead. All other content (including any leading whitespace beyond
-  # the marker) is preserved verbatim. A blank/binary/nil diff yields `[]`.
   @doc false
-  def parse_diff(diff) when is_binary(diff) and diff != "" do
-    diff
-    # Strip the standard git/diff trailing newline so we don't emit a spurious
-    # blank meta row at the bottom; intentional blank context lines are
-    # space-prefixed and untouched.
-    |> String.trim_trailing("\n")
-    |> String.split("\n")
-    |> Enum.map(&classify_diff_line/1)
-  end
-
-  def parse_diff(_), do: []
-
-  # `--- ` / `+++ ` file headers must be classified as :meta BEFORE the bare
-  # `+`/`-` add/remove clauses, since they start with the same character.
-  defp classify_diff_line("+++ " <> _ = line), do: %{kind: :meta, marker: "", content: line}
-  defp classify_diff_line("--- " <> _ = line), do: %{kind: :meta, marker: "", content: line}
-  defp classify_diff_line("@@" <> _ = line), do: %{kind: :hunk, marker: "", content: line}
-  defp classify_diff_line("+" <> rest), do: %{kind: :add, marker: "+", content: rest}
-  defp classify_diff_line("-" <> rest), do: %{kind: :remove, marker: "-", content: rest}
-  defp classify_diff_line(" " <> rest), do: %{kind: :context, marker: " ", content: rest}
-
-  defp classify_diff_line("diff --git" <> _ = line),
-    do: %{kind: :meta, marker: "", content: line}
-
-  defp classify_diff_line("index " <> _ = line), do: %{kind: :meta, marker: "", content: line}
-  # Everything else (mode lines, `\ No newline at end of file`, blank trailing
-  # split fragments, etc.) is neutral metadata.
-  defp classify_diff_line(line), do: %{kind: :meta, marker: "", content: line}
+  defdelegate parse_diff(diff), to: BtAttachWeb.Live.UnifiedDiff, as: :parse
 
   # Per-line CSS class for the structured diff body.
   defp diff_line_class(:add), do: "diff-line diff-add"

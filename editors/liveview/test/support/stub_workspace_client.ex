@@ -127,6 +127,14 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # without inventing a second test double.
               object_fields: %{},
               pid_stats_by_class: %{},
+              # ADR 0169: seeded `senders_of/1` rows per selector and the
+              # `symbol_index/1` classes, for `/next`'s method page and search.
+              senders: %{},
+              symbols: [],
+              # ADR 0169: the reply of the next `save_method/4`/`eval/2`
+              # (nil = the canned success), so a refusal can be driven.
+              save_result: nil,
+              eval_result: nil,
               calls: []
   end
 
@@ -256,7 +264,12 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   def attach_session(_session_pid, _client_pid), do: :ok
 
   def eval(_pid, code) do
-    case extract_class_name(code) do
+    record({:eval, code})
+
+    case get(:eval_result) || extract_class_name(code) do
+      reply when tuple_size(reply) == 4 ->
+        reply
+
       {:ok, class_name} ->
         update(:defined_classes, &MapSet.put(&1, class_name))
         {:ok, "class #{class_name} defined", "", []}
@@ -265,6 +278,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         {:ok, "stub-result", "", []}
     end
   end
+
+  @doc "Test helper: the four-element reply every later `eval/2` gives."
+  def put_eval_result(reply) when tuple_size(reply) == 4, do: put(:eval_result, reply)
 
   @doc """
   Test helper (BT-2619): drop all eval-defined classes so a subsequent
@@ -399,7 +415,17 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Write-surface: save / flush / changes ─────────────────────────────────
 
-  def save_method(class, selector, source, side \\ "instance", _author \\ "liveview") do
+  def save_method(class, selector, source, side \\ "instance", author \\ "liveview") do
+    case get(:save_result) do
+      nil -> save_method_ok(class, selector, source, side, author)
+      refusal -> record({:save, class, selector, side}) && refusal
+    end
+  end
+
+  @doc "Test helper: the reply of every later `save_method/4` (nil = success)."
+  def put_save_result(reply), do: put(:save_result, reply)
+
+  defp save_method_ok(class, selector, source, side, _author) do
     record({:save, class, selector, side})
 
     update(:changes, fn changes ->
@@ -1415,7 +1441,13 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   # ── Navigation ops ───────────────────────────────────────────────────────
 
-  def senders_of(_selector), do: {:value, %{"sites" => []}}
+  def senders_of(selector),
+    do: {:value, %{"sites" => Map.get(get(:senders) || %{}, selector, [])}}
+
+  @doc "Test helper: seed the `senders_of/1` rows for a selector, shaped as `set_implementors/2`'s."
+  def set_senders(selector, rows) when is_binary(selector) and is_list(rows) do
+    update(:senders, fn map -> Map.put(map || %{}, selector, rows) end)
+  end
 
   # BT-2495 / BT-2666: implementor sites for a selector. Empty by default; a test
   # can seed per-selector rows via `set_implementors/2` so the go-to-definition
@@ -1541,7 +1573,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
 
   def callers_of_native_module(_module), do: {:value, %{"sites" => []}}
 
-  def symbol_index(_scope), do: {:value, %{"classes" => []}}
+  def symbol_index(_scope), do: {:value, %{"classes" => get(:symbols) || []}}
+
+  @doc "Test helper: seed the classes `symbol_index/1` answers."
+  def set_symbols(classes) when is_list(classes), do: put(:symbols, classes)
 
   def complete(_pid, _code), do: {:ok, []}
 

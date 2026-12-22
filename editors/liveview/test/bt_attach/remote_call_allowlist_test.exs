@@ -98,6 +98,7 @@ defmodule BtAttach.RemoteCallAllowlistTest do
     {"bt_attach/facade.ex", "client()"} => :workspace_client,
     {"bt_attach_web/live/session_lifecycle.ex", "ws_client()"} => :workspace_client,
     {"bt_attach_web/live/workspace_live.ex", "ws_client()"} => :workspace_client,
+    {"bt_attach_web/live/workspace_session.ex", "ws_client()"} => :workspace_client,
     {"bt_attach_web/controllers/readiness_controller.ex", "workspace_client()"} =>
       :workspace_client,
     # The configured OIDC provider (`:bt_attach, :oidc_provider`), by default

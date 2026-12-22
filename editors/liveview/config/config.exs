@@ -28,8 +28,11 @@ config :esbuild,
     # CodeMirror (BT-2538) resolves from assets/node_modules; the phoenix_* JS
     # still resolves from the hex deps dir via NODE_PATH, version-locked to the
     # hex packages.
+    #
+    # css/next.css is the stylesheet of `/next` (ADR 0169), which shares none of
+    # app.css. `--entry-names=[name]` keeps both outputs flat in assets/.
     args:
-      ~w(js/app.js --bundle --target=es2017 --outdir=../priv/static/assets --external:/fonts/* --external:/images/*),
+      ~w(js/app.js css/next.css --entry-names=[name] --bundle --target=es2017 --outdir=../priv/static/assets --external:/fonts/* --external:/images/*),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
