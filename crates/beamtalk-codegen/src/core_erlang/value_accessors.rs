@@ -393,15 +393,10 @@ impl CoreErlangGenerator {
         let mut entries: Vec<_> = own_entries().collect();
         for (i, field) in inherited.iter().enumerate() {
             let key = leaf::atom(field.clone());
-            let redeclared = own.iter().any(|(name, _)| name == field);
-            let mut var = String::from(if redeclared {
-                "_Inherited"
-            } else {
-                "Inherited"
-            });
+            let mut var = String::from("Inherited");
             let _ = write!(&mut var, "{i}");
             pattern.push(docvec![key.clone(), " := ", leaf::var(var.clone())]);
-            if !redeclared {
+            if !own.iter().any(|(name, _)| name == field) {
                 entries.push((key, leaf::var(var)));
             }
         }

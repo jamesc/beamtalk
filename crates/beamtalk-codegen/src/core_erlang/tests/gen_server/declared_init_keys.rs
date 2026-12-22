@@ -155,7 +155,7 @@ fn sub_subclass_keyword_constructor_builds_one_map_from_the_parents_new() {
         // The parent's current defaults, read by a call: a hot reload shows.
         "let ParentState = call 'bt@shape':'new'() in",
         // A redeclared field is only required to be there.
-        "<~{'$beamtalk_class' := _ParentTag, 'name' := _Inherited0, 'id' := Inherited1}~> \
+        "<~{'$beamtalk_class' := _ParentTag, 'name' := Inherited0, 'id' := Inherited1}~> \
          when call 'erlang':'=:='(call 'erlang':'map_size'(ParentState), 3) -> \
          ~{'$beamtalk_class' => 'Circle', 'radius' => SlotArg0, 'name' => SlotArg1, \
          'id' => Inherited1}~",
