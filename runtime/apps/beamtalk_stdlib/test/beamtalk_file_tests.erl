@@ -2826,6 +2826,7 @@ a_file_system_without_modes_or_links_is_unsupported_test() ->
      || Step <- [chmod, link], Reason <- [eperm, enotsup, eopnotsupp, enosys]
     ],
     ?assertEqual(unsupported, Create({mode_not_applied, 8#755})),
+    ?assertEqual(unsupported, Create(group_not_kept)),
     ?assertEqual(already_exists, Create({link, eexist})),
     ?assertEqual(io_error, Create({chmod, eio})),
     ?assertEqual(io_error, Create(enospc)),

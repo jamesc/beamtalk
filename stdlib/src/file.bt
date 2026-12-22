@@ -140,7 +140,8 @@ sealed typed Object subclass: File native: beamtalk_file
   ///
   /// Linux and macOS: a file system without permissions or without hard links
   /// (FAT, some network shares) answers `Result error:` with kind
-  /// `unsupported`, and nothing is created. An access control list that the
+  /// `unsupported`, and nothing is created. So does a `mode` that lets the group
+  /// in, in a setgid directory whose group you are not in. An access control list that the
   /// directory hands down still applies on top of `mode`.
   ///
   /// Windows: always `unsupported`; it has no permission mode.

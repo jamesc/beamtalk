@@ -125,6 +125,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 -define(S_IXUSR, 8#100).
 -define(S_ISVTX, 8#1000).
 -define(S_ISGID, 8#2000).
+%% What a mode grants a file's group: rwx, and setgid.
+-define(GROUP_BITS, 8#2070).
 %% Every bit `chmod` sets: rwx for owner, group and others, setuid, setgid, sticky.
 -define(PERMISSION_BITS, 8#7777).
 %% How a file system says that it has no such operation.
@@ -456,7 +458,7 @@ create_with_mode(Os, Selector, Path, Contents, Mode) ->
     beamtalk_result:t().
 link_with_mode(Selector, Path, Contents, Mode, Dir, Staged) ->
     maybe
-        ok ?= make_private(Dir),
+        ok ?= make_private(Dir, Mode),
         ok ?= write_exclusive(Staged, Contents),
         ok ?= apply_mode(Staged, Mode),
         ok ?= link_new(Staged, Path),
@@ -472,6 +474,15 @@ an `eperm` there is the file system's: it has no modes or no hard links.
 -spec staging_error(atom(), binary(), non_neg_integer(), term()) -> beamtalk_result:t().
 staging_error(Selector, Path, Mode, {mode_not_applied, Actual}) ->
     mode_not_applied_error(Selector, Path, Mode, Actual);
+staging_error(Selector, Path, Mode, group_not_kept) ->
+    {error, Error} = mode_refused(
+        unsupported,
+        Selector,
+        Path,
+        Mode,
+        <<"You are not in the directory's group, so the file cannot be given to it">>
+    ),
+    beamtalk_result:from_tagged_tuple({error, Error});
 staging_error(Selector, Path, _Mode, {Step, Reason}) when Step =:= chmod; Step =:= link ->
     case Reason =:= eperm orelse lists:member(Reason, ?UNSUPPORTED_REASONS) of
         true ->
@@ -485,14 +496,21 @@ staging_error(Selector, Path, _Mode, {Step, Reason}) when Step =:= chmod; Step =
 staging_error(Selector, Path, _Mode, Reason) ->
     new_file_error(Selector, Path, Reason).
 
-%% Keeps an inherited setgid bit: on Linux it is what gives the new file the
-%% group of the directory it ends up in.
--spec make_private(binary()) -> ok | {error, term()}.
-make_private(Dir) ->
+-doc """
+Make the staging directory 0700, for a file that will get `Mode`.
+
+Keeps an inherited setgid bit: on Linux it is what gives the new file the group
+of the directory it ends up in. Linux clears the bit when the caller is not in
+that group, and the file would get the caller's group instead. That matters
+only if `Mode` gives the group anything; then it is refused.
+""".
+-spec make_private(binary(), non_neg_integer()) -> ok | {error, term()}.
+make_private(Dir, Mode) ->
     case file:read_file_info(Dir) of
         {ok, #file_info{mode = Inherited}} ->
             case apply_mode(Dir, 8#700 bor (Inherited band ?S_ISGID)) of
-                {error, {mode_not_applied, Actual}} when Actual band 8#777 =:= 8#700 -> ok;
+                {error, {mode_not_applied, 8#700}} when Mode band ?GROUP_BITS =:= 0 -> ok;
+                {error, {mode_not_applied, 8#700}} -> {error, group_not_kept};
                 Result -> Result
             end;
         {error, _} = Error ->
@@ -566,8 +584,8 @@ set_mode(Os, Selector, Path, Mode) ->
             beamtalk_result:from_tagged_tuple(Refused);
         {error, {chmod, Reason}} ->
             set_mode_error(Selector, Path, Reason);
-        {error, Reason} ->
-            set_mode_error(Selector, Path, Reason)
+        {error, ReadBackReason} ->
+            set_mode_error(Selector, Path, ReadBackReason)
     end.
 
 -spec set_mode_error(atom(), binary(), term()) -> beamtalk_result:t().
