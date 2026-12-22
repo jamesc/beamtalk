@@ -299,7 +299,7 @@ fn escript_build_fails_for_a_dependency_with_priv_files_bt_6911() {
     build_command(&app)
         .assert()
         .failure()
-        .stderr(contains("fastmath: "))
+        .stderr(contains("  fastmath:\n"))
         .stderr(contains("fastmath_nif.so"));
     assert!(!app.join("out").exists(), "no escript is written");
 }

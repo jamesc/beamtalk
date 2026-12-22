@@ -367,7 +367,7 @@ Hello, Alice!
 - **What cannot be bundled fails the build.** Nothing can be loaded from inside
   the archive that Erlang's code loader does not read itself, so a package with
   files in `priv/` (a NIF, a port program, data files) is an error that names
-  the package and the file. So is an application that a bundled one needs and
+  the package and the files. So is an application that a bundled one needs and
   that is neither built nor part of the building machine's Erlang/OTP. Unpacking
   `priv/` when the program starts was rejected: it needs a writable directory
   that outlives the run, or a clean-up after every exit. Use `beamtalk release`

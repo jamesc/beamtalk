@@ -247,13 +247,26 @@ fn escript_closure(
 /// The operating system cannot load a NIF or start a program from inside the
 /// archive, and `file:read_file/1` cannot read one either, so the program
 /// would only fail once it needs the file.
+///
+/// The error lists the files, so the author can judge which matter.
 fn reject_priv_dirs(apps: &[StagedApp]) -> Result<()> {
-    let mut found = Vec::new();
+    const LISTED: usize = 10;
+    let mut found = String::new();
     for app in apps {
+        let mut files = Vec::new();
         for (dir, _) in priv_dirs(app) {
-            if let Some(file) = first_priv_file(&dir)? {
-                found.push(format!("  {}: {file}", app.name));
-            }
+            collect_files(&dir, &mut files)?;
+        }
+        if files.is_empty() {
+            continue;
+        }
+        files.sort();
+        let _ = writeln!(found, "  {}:", app.name);
+        for file in files.iter().take(LISTED) {
+            let _ = writeln!(found, "    {file}");
+        }
+        if files.len() > LISTED {
+            let _ = writeln!(found, "    … and {} more", files.len() - LISTED);
         }
     }
     if found.is_empty() {
@@ -262,31 +275,26 @@ fn reject_priv_dirs(apps: &[StagedApp]) -> Result<()> {
     miette::bail!(
         "An escript cannot hold a package's priv/ directory (NIFs, port programs, data files), \
          because nothing can be loaded from inside the archive. These packages have one:\n\
-         {}\n\n\
-         Build a release instead (`beamtalk release`), or leave the package out.",
-        found.join("\n")
+         {found}\n\
+         Build a release instead (`beamtalk release`), or leave the package out."
     )
 }
 
-/// The first file under `dir`, other than the placeholders that keep an empty
-/// directory in git.
-fn first_priv_file(dir: &Utf8Path) -> Result<Option<Utf8PathBuf>> {
-    let mut entries = dir
+/// Add every file under `dir` to `files`.
+fn collect_files(dir: &Utf8Path, files: &mut Vec<Utf8PathBuf>) -> Result<()> {
+    let entries = dir
         .read_dir_utf8()
-        .and_then(Iterator::collect::<std::io::Result<Vec<_>>>)
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to read '{dir}'"))?;
-    entries.sort_by(|a, b| a.file_name().cmp(b.file_name()));
     for entry in entries {
+        let entry = entry.into_diagnostic()?;
         if entry.file_type().into_diagnostic()?.is_dir() {
-            if let Some(file) = first_priv_file(entry.path())? {
-                return Ok(Some(file));
-            }
-        } else if !matches!(entry.file_name(), ".gitkeep" | ".gitignore") {
-            return Ok(Some(entry.path().to_path_buf()));
+            collect_files(entry.path(), files)?;
+        } else {
+            files.push(entry.path().to_path_buf());
         }
     }
-    Ok(None)
+    Ok(())
 }
 
 /// One file of the archive.
@@ -812,20 +820,33 @@ mod tests {
     #[test]
     fn test_reject_priv_dirs_names_every_package_with_files() {
         let dir = ScratchDir::new("priv");
-        let apps = ["clean", "kept", "nif", "data"].map(|name| app_with(&dir.path, name, &[]));
-        for (file, name) in [("kept/priv", ".gitkeep"), ("nif/priv", "nif.so")] {
-            std::fs::create_dir_all(dir.path.join(file)).expect("mkdir priv");
-            std::fs::write(dir.path.join(file).join(name), b"").expect("write priv file");
+        let apps = ["clean", "empty", "nif", "data"].map(|name| app_with(&dir.path, name, &[]));
+        for sub in ["empty/priv", "nif/priv", "data/priv/certs"] {
+            std::fs::create_dir_all(dir.path.join(sub)).expect("mkdir priv");
         }
-        std::fs::create_dir_all(dir.path.join("data/priv/certs")).expect("mkdir priv");
-        std::fs::write(dir.path.join("data/priv/certs/ca.pem"), b"").expect("write priv file");
+        for file in ["nif/priv/a.so", "nif/priv/b.so"] {
+            std::fs::write(dir.path.join(file), b"").expect("write priv file");
+        }
+        for n in 0..12 {
+            let file = dir.path.join(format!("data/priv/certs/{n:02}.pem"));
+            std::fs::write(file, b"").expect("write priv file");
+        }
 
         reject_priv_dirs(&apps[..2]).expect("an empty priv/ is no obstacle");
         let err = reject_priv_dirs(&apps).unwrap_err().to_string();
-        assert!(err.contains("  nif: "), "got: {err}");
-        assert!(err.contains("nif.so"), "got: {err}");
-        assert!(err.contains("  data: "), "got: {err}");
-        assert!(!err.contains("  kept: "), "got: {err}");
+        for wanted in [
+            "  nif:\n",
+            "a.so",
+            "b.so",
+            "  data:\n",
+            "09.pem",
+            "… and 2 more",
+        ] {
+            assert!(err.contains(wanted), "no {wanted:?} in: {err}");
+        }
+        for unwanted in ["  empty:", "10.pem"] {
+            assert!(!err.contains(unwanted), "{unwanted:?} in: {err}");
+        }
     }
 
     // -- set_executable ------------------------------------------------------
