@@ -155,7 +155,7 @@ typed Object subclass: SchemeReader
   /// SchemeReader read: "-5"            // => -5
   /// SchemeReader read: "2.5"           // => 2.5
   /// SchemeReader read: "#t"            // => true
-  /// SchemeReader read: """say """"hi""""""   // => "say ""hi"""
+  /// SchemeReader read: """say """"hi"""""""  // => "say ""hi"""
   /// SchemeReader read: "define"        // => SchemeSymbol("define")
   /// SchemeReader read: "-"             // => SchemeSymbol("-")
   /// ```
