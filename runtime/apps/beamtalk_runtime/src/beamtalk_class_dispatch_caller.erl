@@ -6,13 +6,15 @@
 %%% **DDD Context:** Object System Context
 
 -moduledoc """
-Class sends with a dedicated route that run in the caller (ADR 0167 §3): `spawn` and
-`spawnWith:` on an actor class (`spawn_actor/4`), and the run selectors a class inherits
-from `TestCase` (`run_tests/5`). Split out of `beamtalk_class_dispatch`, which decides
+Class sends with a dedicated route that starts in the caller (ADR 0167 §3): `spawn` and
+`spawnWith:` on an actor class (`spawn_actor/4`), the run selectors a class inherits
+from `TestCase` (`run_tests/5`), and the constructors that no direct call answers
+(`construct/5`, ADR 0167 §4), which the class's constructor owner runs when they need a
+process that outlives the caller. Split out of `beamtalk_class_dispatch`, which decides
 that a send takes one of these routes.
 
-Neither asks the class process anything: the class's module and abstract flag come from
-its metadata row, so both work while that process is busy or suspended. What the process
+None asks the class process anything: the class's module and abstract flag come from
+its metadata row, so all work while that process is busy or suspended. What the process
 used to guarantee is kept here:
 
 - **A class that is starting or loading (BT-6781, BT-6804).** The send waits for the first
@@ -32,7 +34,7 @@ used to guarantee is kept here:
 
 -include("beamtalk.hrl").
 
--export([spawn_actor/4, run_tests/5]).
+-export([spawn_actor/4, run_tests/5, construct/5]).
 
 %% The reply tag `[alias | Alias]` is OTP's own improper list.
 -dialyzer({no_improper_lists, run_tests/5}).
@@ -72,10 +74,16 @@ spawn_actor(ClassPid, Selector, Args, Timeout) ->
     beamtalk_class_dispatch:unwrap_class_call(start_actor(Send)).
 
 -spec start_actor(#send{}) -> {ok, #beamtalk_object{}} | {error, term()}.
-start_actor(#send{class_pid = ClassPid, selector = Selector, wait = Wait} = Send) ->
+start_actor(#send{selector = Selector} = Send) ->
+    ClassName = started_class(Send),
+    start_actor(ClassName, settled_generation(ClassName, Selector), Send).
+
+%% The name of the class, once its first start has returned.
+-spec started_class(#send{}) -> atom().
+started_class(#send{class_pid = ClassPid, selector = Selector, wait = Wait}) ->
     case beamtalk_class_dispatch:started_class_name(ClassPid, Selector, Wait) of
         {ok, ClassName} ->
-            start_actor(ClassName, settled_generation(ClassName, Selector), Send);
+            ClassName;
         not_found ->
             %% Removed, or stopped, since it was found alive.
             Name =
@@ -179,6 +187,143 @@ supervised({ok, #beamtalk_object{pid = Pid}} = Result) ->
     Result;
 supervised(Result) ->
     Result.
+
+%%====================================================================
+%% new, new:, startLink, startLink:
+%%====================================================================
+
+%% How often a constructor that never started is sent again: its owner was stopped, or its
+%% class was renamed, between the lookup and the call.
+-define(CONSTRUCT_ATTEMPTS, 5).
+
+-doc """
+Run the constructor `Selector` of the class at `ClassPid` and answer its reply, `{ok, Result}`
+or `{error, _}` (`beamtalk_class_constructor:run/4`). A constructor that needs a process that
+outlives the caller runs in the class's constructor owner, which is started when the class
+has none (`beamtalk_constructor_owner`); any other, and one that a constructor of the same
+class makes, runs here.
+
+The wait is bounded by `Timeout`; `default` is `construct_timeout/3`. Running out of it raises
+`timeout`, and the constructor goes on in the owner. A constructor whose owner was stopped
+before it ran is sent again, or raises `class_not_found` when the class is gone. One whose
+owner was killed may have run, so it is not sent again: it raises `class_unavailable`.
+""".
+-spec construct(
+    pid(),
+    beamtalk_class_constructor:kind(),
+    beamtalk_class_dispatch:selector(),
+    list(),
+    beamtalk_class_dispatch:call_timeout()
+) -> {ok, term()} | {error, term()}.
+construct(ClassPid, Kind, Selector, Args, Timeout) ->
+    Wait = construct_timeout(Kind, Selector, Timeout),
+    Send = new_send(ClassPid, Selector, Args, Timeout, Wait),
+    %% A class with an owner in use has started, and is not being removed (its owner is
+    %% stopped then), so once its code is loaded nothing else is asked first.
+    case
+        beamtalk_class_dispatch:local_class_alive(ClassPid) andalso
+            beamtalk_class_registry:class_name_for_pid(ClassPid)
+    of
+        {ok, ClassName} ->
+            case owner_in_use(ClassName) of
+                {ok, Owner} -> construct_in(Owner, ClassName, Kind, Send, ?CONSTRUCT_ATTEMPTS);
+                not_found -> construct_resolved(Kind, Send, ?CONSTRUCT_ATTEMPTS)
+            end;
+        _DownOrRemoved ->
+            construct_resolved(Kind, Send, ?CONSTRUCT_ATTEMPTS)
+    end.
+
+%% `new` and `new:` have the bound of an instantiation. A constructor sent as a class method
+%% (`startLink`, `startLink:`) has that of a class method, which is longer: a supervisor or a
+%% connection may start slowly.
+-spec construct_timeout(
+    beamtalk_class_constructor:kind(),
+    beamtalk_class_dispatch:selector(),
+    beamtalk_class_dispatch:call_timeout()
+) -> timeout().
+construct_timeout(class_method, Selector, default) ->
+    beamtalk_class_dispatch:class_method_call_timeout(Selector);
+construct_timeout(_Kind, _Selector, Timeout) ->
+    beamtalk_class_dispatch:instantiation_call_timeout(Timeout).
+
+%% The class's owner, unless the class is moving to a module whose load has not ended: a
+%% send waits for that here, not in the owner.
+-spec owner_in_use(atom()) -> {ok, pid()} | not_found.
+owner_in_use(ClassName) ->
+    maybe
+        {ok, _} = Found ?= beamtalk_constructor_owner:registered(ClassName),
+        {ok, Module} ?= beamtalk_class_metadata:lookup_module(ClassName),
+        true ?= beamtalk_class_metadata:is_code_loaded(ClassName, Module),
+        Found
+    else
+        _ -> not_found
+    end.
+
+-spec construct_resolved(beamtalk_class_constructor:kind(), #send{}, non_neg_integer()) ->
+    {ok, term()} | {error, term()}.
+construct_resolved(Kind, #send{class_pid = ClassPid0, selector = Selector} = Send0, Attempts) ->
+    ClassPid = live_class(ClassPid0, Selector),
+    #send{args = Args} = Send = Send0#send{class_pid = ClassPid},
+    ClassName = started_class(Send),
+    _ = settled_generation(ClassName, Selector),
+    {_Module, IsAbstract} = loaded_class(ClassName, Send),
+    case
+        not IsAbstract andalso
+            beamtalk_class_constructor:needs_owner(Kind, ClassName, Selector)
+    of
+        false ->
+            ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
+            beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf);
+        true ->
+            case beamtalk_constructor_owner:ensure(ClassName) of
+                {ok, Owner} -> construct_in(Owner, ClassName, Kind, Send, Attempts);
+                class_gone -> construct_again(ClassName, Kind, Send, Attempts);
+                {error, Reason} -> raise_owner_gone(ClassName, Selector, Reason)
+            end
+    end.
+
+-spec construct_in(
+    pid(), atom(), beamtalk_class_constructor:kind(), #send{}, non_neg_integer()
+) -> {ok, term()} | {error, term()}.
+construct_in(Owner, ClassName, Kind, Send, Attempts) ->
+    #send{class_pid = ClassPid, selector = Selector, args = Args, deadline = Deadline} = Send,
+    case beamtalk_constructor_owner:is_owner_of(ClassName) of
+        true ->
+            ClassSelf = beamtalk_class_object:new(ClassName, ClassPid),
+            beamtalk_class_constructor:run(Kind, Selector, Args, ClassSelf);
+        false ->
+            try
+                beamtalk_constructor_owner:construct(
+                    Owner, Kind, ClassPid, {Selector, Args}, remaining(Deadline)
+                )
+            catch
+                exit:{timeout, {gen_server, call, [Owner | _]}} ->
+                    raise_timeout(ClassName, Send);
+                exit:{Reason, {gen_server, call, [Owner | _]}} ->
+                    %% An owner answers what the constructor raises, so a deliberate stop
+                    %% means that it was stopped before it took this call.
+                    case
+                        Reason =:= noproc orelse
+                            beamtalk_class_registry:is_deliberate_stop(Reason)
+                    of
+                        true -> construct_again(ClassName, Kind, Send, Attempts);
+                        false -> raise_owner_gone(ClassName, Selector, Reason)
+                    end
+            end
+    end.
+
+-spec construct_again(atom(), beamtalk_class_constructor:kind(), #send{}, non_neg_integer()) ->
+    {ok, term()} | {error, term()}.
+construct_again(ClassName, _Kind, #send{selector = Selector}, 0) ->
+    raise_gone(ClassName, Selector);
+construct_again(_ClassName, Kind, Send, Attempts) ->
+    construct_resolved(Kind, Send, Attempts - 1).
+
+-spec raise_owner_gone(atom(), beamtalk_class_dispatch:selector(), term()) -> no_return().
+raise_owner_gone(ClassName, Selector, Reason) ->
+    beamtalk_class_dispatch:raise_class_unavailable(
+        ClassName, Selector, {constructor_owner, Reason}
+    ).
 
 %%====================================================================
 %% TestCase run selectors

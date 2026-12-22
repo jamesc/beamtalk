@@ -1053,9 +1053,9 @@ process, or a send through the File class gen_server):
    (`class_send_dispatch/3`, ADR 0081), so `get/1` answers correctly on either
    path. It outlives the per-statement eval worker, which is what lets a handle
    survive across REPL turns.
-2. Otherwise the caller. On the gen_server path that is
-   `beamtalk_object_class:dispatch_caller_pid/0`, mirrored by
-   `dispatch_class_method/5` from the `From` of the `handle_call`. With no
+2. Otherwise the caller. In a class process, and in a constructor owner (ADR 0167 §4), that is
+   `beamtalk_class_session:dispatch_caller_pid/0`, mirrored by
+   `beamtalk_class_session:with_caller/3` from the `From` of the `handle_call`. With no
    mirror the key is unset, and `self()` *is* the caller: a direct call, and
    (ADR 0142, BT-4300) a dynamic send, since `File` declares no class variables
    and so runs its class methods in the calling process. Any process can own a handle:
@@ -1080,7 +1080,7 @@ resolve_owner() ->
         SessionPid when is_pid(SessionPid) ->
             SessionPid;
         _ ->
-            case beamtalk_object_class:dispatch_caller_pid() of
+            case beamtalk_class_session:dispatch_caller_pid() of
                 CallerPid when is_pid(CallerPid) -> CallerPid;
                 undefined -> self()
             end

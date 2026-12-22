@@ -153,8 +153,8 @@ runtime fun, `direct_call_ok/2` holds and `Module` exports `new/0`), so the
 static and dynamic paths ask one question. A change to the baked set erases the
 class's keys (`beamtalk_class_metadata:publish/3`), as do the
 erasers above; a later runtime-fun `new` is
-then answered by the fallback, whose class process runs it
-(`beamtalk_object_class`'s `{new, _}` handler).
+then answered by the fallback, which runs it in the class's constructor owner
+(`beamtalk_class_constructor`).
 
 BT-4756: a class literal (`x := Point`) is keyed `{class_ref, Tag}` in the same
 per-class map; its value is the class object `{beamtalk_object, Tag, Module,

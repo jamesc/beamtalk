@@ -125,7 +125,7 @@ So the decision is made by an allow-list, and a miss costs speed, not correctnes
   - One owner per class keeps today's isolation: a slow constructor delays only its own class, two classes' constructors cannot deadlock on each other unless their classes call each other in a cycle (as today), and a crash affects one class's resources.
   - It runs each constructor inside a `try`: an error goes back to the caller and never crashes the owner.
   - A constructor already running in the owner that reaches another owner-path constructor of the same class runs it directly (one `self()` check), so nesting cannot deadlock.
-  - Calls carry the existing `instantiation_call_timeout`.
+  - Calls carry the existing `instantiation_call_timeout` for `new` / `new:`; `startLink` / `startLink:` keep the 60 s of a class method, since a supervisor or a connection may start slowly.
   - It mirrors the caller's session context and `beamtalk_dispatch_caller_pid` while a constructor runs, as the class process does today (`beamtalk_class_session`, `beamtalk_object_class.erl`), so `Console` output, `Session current` and `File` handle ownership (`beamtalk_file:resolve_owner/0`) behave as now. That machinery moves to the owner; it is not deleted.
   - It traps exits, so a process a constructor `start_link`s cannot take it down; an `'EXIT'` from such a process is logged and dropped.
   - Tables a constructor creates get the runtime's dedicated heir process, `beamtalk_ets_heir` (BT-3787; not a supervisor, which cannot take an `'ETS-TRANSFER'`), set by the owner with `ets:setopts/2` after the constructor returns, so a crash of the owner does not lose them.

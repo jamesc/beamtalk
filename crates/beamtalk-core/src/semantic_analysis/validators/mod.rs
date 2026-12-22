@@ -56,7 +56,9 @@ mod visibility_validators;
 
 // Re-export all validators so callers don't need to know the submodule structure.
 pub use assertion_comment_validators::check_testcase_assertion_comments;
-pub(crate) use class_process_ffi_validators::{check_class_method_ffi, ffi_call_is_resource_free};
+pub(crate) use class_process_ffi_validators::{
+    check_class_method_ffi, ffi_call_is_resource_free, resource_free_ffi_key,
+};
 pub(crate) use class_validators::stdlib_protocol_reservation_diagnostic;
 pub(crate) use class_validators::{
     check_abstract_instantiation, check_actor_new_usage, check_cast_on_value_type,

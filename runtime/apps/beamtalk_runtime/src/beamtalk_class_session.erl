@@ -12,24 +12,82 @@ A class method such as `Session current` or `Workspace currentSession` reads the
 caller's session keys (`beamtalk_session_pid`, `beamtalk_session_id`,
 `beamtalk_session_meta`, `beamtalk_entry_group_leader`) from the process
 dictionary, but dispatch hops from the caller to the class gen_server. These
-functions mirror the caller's context into the *calling* process (the class
-gen_server) for the duration of one call and return a zero-arity closure that
-restores the previous values.
+functions mirror the caller's context into the process that runs the method for the
+caller: the class gen_server, or the class's constructor owner
+(`beamtalk_constructor_owner`, ADR 0167 §4).
 
+* `with_caller/3` runs a fun with the caller's context and pid mirrored: the one way both
+  processes use.
+* `caller_context/0` is the context a constructor's caller sends.
 * `seed_session_context_from/1` seeds from the context carried in the
-  class-method-call message and adopts the entry group leader.
+  message, adopts the entry group leader and returns a closure that restores the previous
+  values.
 
-It mutates the process dictionary and group leader of `self()`, so it must
-only be called from the class gen_server's own process.
+They mutate the process dictionary and group leader of `self()`, so they must
+only be called from the process that runs the method.
 """.
 
 -export([
-    seed_session_context_from/1,
-    restore_dict_key/2
+    with_caller/3,
+    caller_context/0,
+    dispatch_caller_pid/0,
+    seed_session_context_from/1
 ]).
 
+-type context() ::
+    {pid() | undefined, binary() | undefined, map() | undefined, pid() | undefined}.
+-export_type([context/0]).
+
 -doc """
-Seed this class gen_server with a session context passed explicitly in the
+Run `Fun` with the session context `Context` and the pid of the caller mirrored into this
+process, and restore what was there, also when `Fun` raises: a later call from another
+session never sees a stale context.
+
+The pid (`dispatch_caller_pid/0`) lets `File open:mode:` name the calling actor as the owner
+of a handle when there is no session (tier 2 of its rule). `Context` can be any term: one that
+is not recognised seeds nothing.
+""".
+-spec with_caller(pid() | undefined, context() | term(), fun(() -> T)) -> T.
+with_caller(CallerPid, Context, Fun) ->
+    Restore = seed_session_context_from(Context),
+    PrevCaller = put(beamtalk_dispatch_caller_pid, CallerPid),
+    try
+        Fun()
+    after
+        restore_dict_key(beamtalk_dispatch_caller_pid, PrevCaller),
+        Restore()
+    end.
+
+-doc """
+The caller's pid that `with_caller/3` mirrored for the call this process is answering, or
+`undefined` outside one (or on a path that reaches a class method another way: a self-send,
+`perform:`, a method that runs in the caller).
+
+Consumers use this rather than the process-dictionary key, so that the coupling between
+writer and reader is visible to xref.
+""".
+-spec dispatch_caller_pid() -> pid() | undefined.
+dispatch_caller_pid() ->
+    case get(beamtalk_dispatch_caller_pid) of
+        Pid when is_pid(Pid) -> Pid;
+        _ -> undefined
+    end.
+
+-doc """
+The context a constructor's caller sends to the constructor owner: this process's session
+context (`beamtalk_class_dispatch:local_session_context/0`), with its own group leader as the
+sink when no entry group leader is set, so what the constructor prints goes where it would
+if the constructor ran here.
+""".
+-spec caller_context() -> context().
+caller_context() ->
+    case beamtalk_class_dispatch:local_session_context() of
+        {SessionPid, SessionId, Meta, undefined} -> {SessionPid, SessionId, Meta, group_leader()};
+        Context -> Context
+    end.
+
+-doc """
+Seed this process (the class gen_server or a constructor owner) with a session context passed explicitly in the
 class-method-call message, returning a zero-arity restore closure.
 
 ADR 0081: factory class methods like `Session current` /
