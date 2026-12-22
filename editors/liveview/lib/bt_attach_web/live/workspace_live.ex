@@ -612,11 +612,14 @@ defmodule BtAttachWeb.WorkspaceLive do
   # method/definition editor tab — so a removed class's stale tab re-reads to its
   # (now empty / disk) state too.
   def handle_info(
-        {:beamtalk_announcement, _sub_ref, lifecycle, _handler, _event},
+        {:beamtalk_announcement, _sub_ref, lifecycle, _handler, event},
         socket
       )
       when lifecycle in [:ClassLoaded, :ClassRemoved] do
-    {:noreply, schedule_source_refresh(socket)}
+    {:noreply,
+     socket
+     |> MethodEditor.save_echo_announced(Map.get(event, :className))
+     |> schedule_source_refresh()}
   end
 
   # ADR 0105 Phase 1 (BT-2779): a reload-induced re-check outcome. Unlike the
@@ -675,7 +678,7 @@ defmodule BtAttachWeb.WorkspaceLive do
       # synchronous caller with more than one `resync_active_tab/2` call in its
       # own pipeline, like `git_revert_event/2`, would otherwise spend the flag
       # before the call that decides the rendered state ever sees it).
-      |> assign(:save_echo_pending, false)
+      |> MethodEditor.save_echo_refreshed()
 
     {:noreply, socket}
   end
