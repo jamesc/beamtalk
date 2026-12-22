@@ -34,6 +34,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
     not_purged_error/3,
     track_protocol_source/2,
     track_protocol_source/3,
+    track_module_protocols/2,
     with_ambient_protocol_sources/1,
     class_name_atoms/1,
     is_stdlib_path/1,
@@ -120,6 +121,8 @@ load_class_binary(ModuleName, LoadPath, Binary, Classes, Journal) ->
     %% notes the superclasses losing leaf status before the load. `scoped`:
     %% `load_binary_scoped/4` alone (a protocol has no superclass link).
     load => class | scoped,
+    %% The module's file (`code:which/1`). Default: the step's `source_path`.
+    load_path => string(),
     %% The error for a load that failed with a reason nothing parked in the
     %% pending-load-error table. Default: `{load_error, Reason}`.
     on_load_error => fun((term()) -> term())
@@ -145,7 +148,9 @@ parked for these classes, else `on_load_error`'s answer (`load_failure/3`).
 -spec install_step(beamtalk_workspace_install_journal:step(), install_opts()) ->
     {ok, [binary()]} | {error, term()}.
 install_step(#{module := Module, classes := Classes, binary := Binary} = Step, Opts) ->
-    LoadPath = source_path_or_empty(maps:get(source_path, Step, undefined)),
+    LoadPath = maps:get(
+        load_path, Opts, source_path_or_empty(maps:get(source_path, Step, undefined))
+    ),
     %% Remote calls (`?MODULE:`): the loader tests gate these two with `meck`,
     %% which only sees a call that goes through the module's external entry.
     Load =
@@ -786,6 +791,34 @@ with_ambient_protocol_sources(Indexes) ->
 -spec track_protocol_source(map(), string()) -> ok.
 track_protocol_source(ProtocolInfo, Source) ->
     track_protocol_source(ProtocolInfo, Source, undefined).
+
+-doc """
+Track the source of the protocols `Module` defines, for a module that was loaded
+from its compiled file: a class that `uses:` one compiles against that source,
+whoever loaded the protocol. A module without protocols is left alone.
+""".
+-spec track_module_protocols(module(), file:filename() | undefined) -> ok.
+track_module_protocols(_Module, undefined) ->
+    ok;
+track_module_protocols(Module, SourcePath) ->
+    Protocols = [
+        atom_to_binary(Name)
+     || Name <- beamtalk_protocol_registry:all_protocol_names(),
+        #{module := M} <- [beamtalk_protocol_registry:protocol_info(Name)],
+        M =:= Module
+    ],
+    case Protocols =/= [] andalso file:read_file(SourcePath) of
+        {ok, Source} ->
+            track_protocol_source(#{protocols => Protocols}, binary_to_list(Source), SourcePath);
+        false ->
+            ok;
+        {error, Reason} ->
+            ?LOG_WARNING(
+                "Source of protocol module ~p not read: ~p",
+                [Module, Reason],
+                #{domain => [beamtalk, runtime]}
+            )
+    end.
 
 %% BT-4828: also records the protocol file's path (`undefined` for a
 %% REPL-defined protocol) so it can ride to codegen beside the source.

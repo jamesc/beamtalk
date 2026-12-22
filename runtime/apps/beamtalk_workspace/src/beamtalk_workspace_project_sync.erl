@@ -50,10 +50,13 @@ Extracted from beamtalk_repl_ops_load (BT-4706).
     filter_mtimes_under_project/2,
     %% White-box coverage for the pure load-result-shape helpers
     %% behind sync_project/2 and handle_term/4's `load-source` clause.
-    build_incremental_summary/5
+    build_incremental_summary/6
 ]).
 
 -endif.
+
+%% A recorded mtime no file has, so the file counts as changed.
+-define(NEVER_LOADED, {{1970, 1, 1}, {0, 0, 0}}).
 
 %%% ============================================================================
 %%% sync_project/2 — shared incremental sync logic
@@ -84,8 +87,15 @@ Returns `{ok, ResultMap}` where ResultMap contains:
   - `deleted_count` — number of deleted files
   - `total_files` — total file count including deleted
 
-Returns `{error, #beamtalk_error{}}` if no beamtalk.toml found, or if the
-project or a dependency needs a newer Beamtalk (`min-beamtalk`, BT-6837).
+  - `dependencies` — names of the dependencies whose changed code was loaded
+
+Changed dependencies are built and loaded before anything of the project
+(`beamtalk_workspace_dependency_sync`, BT-6888); all project files are then
+compiled again.
+
+Returns `{error, #beamtalk_error{}}` if no beamtalk.toml found, if the project or
+a dependency needs a newer Beamtalk (`min-beamtalk`, BT-6837), or if a changed
+dependency could not be built or loaded. Nothing was loaded then.
 """.
 -spec sync_project(string(), map()) ->
     {ok, map()} | {error, #beamtalk_error{}}.
@@ -108,16 +118,26 @@ sync_project(Path, Options) ->
                     <<"Provide a directory path containing beamtalk.toml">>
                 )};
         true ->
-            Result =
-                case check_min_beamtalk(AbsPath) of
-                    {ok, ToolchainWarnings} ->
-                        add_warnings(
-                            ToolchainWarnings,
-                            do_sync_project(AbsPath, IncludeTests, Force, SessionPid, PackageName)
-                        );
-                    {error, _} = Unsupported ->
-                        Unsupported
-                end,
+            %% One sync at a time, from the check for changed dependencies to the
+            %% last load: two would mix the code of two states of the project.
+            Result = beamtalk_fifo_lock:with_lock_or_raise(
+                ?MODULE,
+                infinity,
+                {'Workspace', sync},
+                fun() ->
+                    case check_min_beamtalk(AbsPath) of
+                        {ok, ToolchainWarnings} ->
+                            add_warnings(
+                                ToolchainWarnings,
+                                do_sync_project(
+                                    AbsPath, IncludeTests, Force, SessionPid, PackageName
+                                )
+                            );
+                        {error, _} = Unsupported ->
+                            Unsupported
+                    end
+                end
+            ),
             %% BT-6625: a node started outside a project learns its root from
             %% the first project it loads, so `:help <ProjectAlias>` finds the
             %% project's aliases. Every caller (the `load-project` op, the
@@ -184,29 +204,39 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
     %%
     %% Project scope: a stamp produced by a different toolchain forces a full
     %% in-memory recompile from source (generalizing the header-content
-    %% force-rebuild). Dependency scope: the workspace recompiles project sources
-    %% only, so a stale dep cannot self-heal here — per ADR §4 we FAIL the attach
-    %% with a directed message rather than activating stale dep `.beam`, which
-    %% would re-open the beamtalk-http mojibake/stale-doc failure mode.
-    ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
-    case beamtalk_workspace_build_provenance:collect_stale_dep_provenance(AbsPath) of
-        [] ->
-            %% One wait for processes in old code, whatever this load loads (BT-6801).
-            LoadWait = beamtalk_repl_loader_support:new_load_wait(),
-            try
+    %% force-rebuild). Dependency scope: a dependency whose sources changed is
+    %% built first; one that still carries another toolchain's stamp cannot
+    %% self-heal here — per ADR §4 we FAIL the attach with a directed message
+    %% rather than activating stale dep `.beam`, which would re-open the
+    %% beamtalk-http mojibake/stale-doc failure mode.
+    maybe
+        {ok, Dependencies} ?= beamtalk_workspace_dependency_sync:build_if_changed(AbsPath),
+        [] ?= beamtalk_workspace_build_provenance:collect_stale_dep_provenance(AbsPath),
+        ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
+        %% One wait for processes in old code, whatever this load loads (BT-6801).
+        LoadWait = beamtalk_repl_loader_support:new_load_wait(),
+        try
+            maybe
+                {ok, Loaded} ?=
+                    beamtalk_workspace_dependency_sync:load_changed(
+                        AbsPath, Dependencies, LoadWait
+                    ),
                 do_sync_project_clean(
                     AbsPath,
                     IncludeTests,
                     Force0 orelse ProvenanceStale,
                     SessionPid,
                     PackageName,
-                    LoadWait
+                    LoadWait,
+                    Loaded
                 )
-            after
-                beamtalk_repl_loader_support:end_load_wait(LoadWait)
-            end;
-        StaleDeps ->
-            beamtalk_workspace_build_provenance:fail_stale_dep_attach(StaleDeps)
+            end
+        after
+            beamtalk_repl_loader_support:end_load_wait(LoadWait)
+        end
+    else
+        {error, _} = Error -> Error;
+        StaleDeps -> beamtalk_workspace_build_provenance:fail_stale_dep_attach(StaleDeps)
     end.
 
 -spec do_sync_project_clean(
@@ -215,12 +245,14 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
     boolean(),
     pid() | undefined,
     binary() | undefined,
-    beamtalk_repl_loader_support:load_wait()
+    beamtalk_repl_loader_support:load_wait(),
+    beamtalk_workspace_dependency_sync:loaded()
 ) -> {ok, map()}.
-do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, LoadWait) ->
-    %% Activate pre-compiled dependency modules before loading project files,
-    %% so that project classes can reference dependency classes (e.g. HTTPClient).
-    DepErrors = beamtalk_workspace_bootstrap:activate_dependency_modules(AbsPath),
+do_sync_project_clean(
+    AbsPath, IncludeTests, Force, SessionPid, PackageName, LoadWait, LoadedDependencies
+) ->
+    #{reloaded := ReloadedDeps, errors := DepErrors, warnings := DepWarnings} =
+        LoadedDependencies,
     %% Load the workspace project's own .app metadata so that
     %% beamtalk_package:all/0 and Workspace dependencies can discover it.
     ProjectEbin = filename:join([AbsPath, "_build", "dev", "ebin"]),
@@ -312,6 +344,14 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, Loa
             false ->
                 classify_files_by_change(AllBtFiles, PrevBtMtimes)
         end,
+    %% A changed dependency can change what the compiler makes of a file that did
+    %% not (the methods of a protocol it uses, a superclass's fields).
+    Recompiled =
+        case ReloadedDeps of
+            [] -> [];
+            [_ | _] -> UnchangedBt
+        end,
+    LiveSources = unsaved_sources(Recompiled),
     DeletedBtCount = handle_deleted_files(DeletedBt),
     lists:foreach(
         fun(P) ->
@@ -323,19 +363,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, Loa
             %% Unload the native module from the VM before removing the mtime.
             % elp:fixme W0023 intentional atom creation
             ModName = list_to_atom(filename:basename(P, ".erl")),
-            case code:is_loaded(ModName) of
-                false ->
-                    ok;
-                {file, _} ->
-                    code:purge(ModName),
-                    beamtalk_class_derived_cache:delete_module_code(ModName),
-                    code:purge(ModName)
-            end,
-            %% Erase the compile-time mtime persistent_term entry along
-            %% with the module — otherwise it outlives the module forever (one
-            %% entry per ever-deleted native module, each `put` also scanning
-            %% every scheduler for global GC).
-            beamtalk_workspace_native_build:erase_native_compile_mtime(ModName),
+            ok = beamtalk_workspace_module_removal:remove_native(ModName),
             beamtalk_workspace_meta:remove_file_mtime(P)
         end,
         DeletedErl
@@ -361,7 +389,7 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, Loa
     %% a full native rebuild unconditionally so the runner always loads native
     %% modules fresh, exactly as the `beamtalk test` CLI does from a clean build.
     NativeToCompile =
-        case IncludeTests orelse HeaderChanged of
+        case IncludeTests orelse HeaderChanged orelse ReloadedDeps =/= [] of
             true -> AllErlFiles;
             false -> ChangedErl
         end,
@@ -381,17 +409,17 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, Loa
         not sets:is_element(P, ErlErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulErlMtimes),
-    SortedChanged = sort_bt_files_by_deps(ChangedBt),
+    SortedChanged = sort_bt_files_by_deps(ChangedBt ++ Recompiled),
     PreLoadMtimes = snapshot_file_mtimes(SortedChanged),
     {AllClasses, BtErrors, LoadWarnings} =
         case SessionPid of
             undefined ->
                 %% No session: the loads run in this process, so their
                 %% warnings are queued for its caller (an eval) to report.
-                {Cs, Es} = load_files_stateless(SortedChanged, LoadWait),
+                {Cs, Es} = load_files_stateless(SortedChanged, LiveSources, LoadWait),
                 {Cs, Es, []};
             _ ->
-                load_files_sequential(SortedChanged, SessionPid, LoadWait)
+                load_files_sequential(SortedChanged, LiveSources, SessionPid, LoadWait)
         end,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
@@ -404,6 +432,17 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, Loa
         not sets:is_element(P, BtErrorPaths)
     ],
     record_file_mtimes_from_snapshot(SuccessfulBtMtimes),
+    %% A file that does not compile against the new dependency is still to be
+    %% loaded: the next sync tries it again, though it has not changed. So is a
+    %% loaded test file, which only a sync with tests compiles.
+    ToRetry = [P || P <- Recompiled, sets:is_element(P, BtErrorPaths)],
+    ToLoadWithTests = [
+        P
+     || ReloadedDeps =/= [],
+        P <- maps:keys(ProjectMtimes),
+        not is_map_key(P, BaselineMtimes)
+    ],
+    ok = load_again_next_time(ToRetry ++ ToLoadWithTests),
     Errors = lists:reverse(NativeErrors, BtErrors),
     %% BT-3662: `beamtalk build` is the only writer of the `.app` class list, so
     %% classes loaded here (or defined in the REPL) would stay invisible to
@@ -423,22 +462,23 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, Loa
     %% redefinitions produce a clear diagnostic instead of silent eviction.
     CollisionWarnings = collect_load_warnings(AllClasses),
     TotalFiles = length(AllFiles) + DeletedCount,
-    ChangedCount = length(ChangedBt) + length(ChangedErl),
-    UnchangedCount = length(UnchangedBt) + length(UnchangedErl),
+    ChangedCount = length(SortedChanged) + length(ChangedErl),
+    UnchangedCount = length(UnchangedBt) - length(Recompiled) + length(UnchangedErl),
     %% BT-6528: a file that failed to compile was not reloaded. Count distinct
     %% failing paths (one file can carry several diagnostics).
     FailedCount = sets:size(sets:union(ErlErrorPaths, BtErrorPaths)),
     %% Native files can be recompiled although unchanged (test load, header
     %% change), so the reloaded count is taken over what was attempted.
-    AttemptedCount = length(ChangedBt) + length(NativeToCompile),
+    AttemptedCount = length(SortedChanged) + length(NativeToCompile),
     DepErrorMsgs = [format_dep_error(Mod, Reason) || {Mod, Reason} <- DepErrors],
     {ok, #{
         classes => ClassNames,
         errors => Errors,
         dep_errors => DepErrorMsgs,
-        warnings => CollisionWarnings ++ LoadWarnings,
+        warnings => DepWarnings ++ CollisionWarnings ++ LoadWarnings,
+        dependencies => ReloadedDeps,
         summary => build_incremental_summary(
-            AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount
+            AttemptedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
         ),
         changed_count => ChangedCount,
         failed_count => FailedCount,
@@ -594,9 +634,11 @@ files referencing fixture classes). The original optimisation of
 building indexes once caused "Undefined function" errors when test files
 were compiled before their fixture dependencies were visible in the index.
 """.
--spec load_files_sequential([string()], pid(), beamtalk_repl_loader_support:load_wait()) ->
+-spec load_files_sequential(
+    [string()], #{string() => string()}, pid(), beamtalk_repl_loader_support:load_wait()
+) ->
     {[map()], [map()], [binary()]}.
-load_files_sequential(Files, SessionPid, LoadWait) ->
+load_files_sequential(Files, LiveSources, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file.
@@ -605,7 +647,14 @@ load_files_sequential(Files, SessionPid, LoadWait) ->
     {RevClasses, RevErrors, RevWarnings, _} =
         lists:foldl(
             fun(Path, {ClassesAcc, ErrorsAcc, WarningsAcc, Indexes}) ->
-                case beamtalk_repl_shell:load_file(SessionPid, Path, Indexes) of
+                Loaded =
+                    case LiveSources of
+                        #{Path := Source} ->
+                            load_live_source(Source, Path, Batch);
+                        _ ->
+                            beamtalk_repl_shell:load_file(SessionPid, Path, Indexes)
+                    end,
+                case Loaded of
                     {ok, Classes, Warnings} ->
                         NewIndexes = maps:merge(
                             beamtalk_repl_compiler:build_class_indexes(), Batch
@@ -637,14 +686,23 @@ and any protocol-reload fan-out recompile it triggers — carries one
 `project_batch' token (BT-4394), so the compiler port verifies the project
 scope once per load rather than after every fan-out.
 """.
--spec load_files_stateless([string()], beamtalk_repl_loader_support:load_wait()) ->
+-spec load_files_stateless(
+    [string()], #{string() => string()}, beamtalk_repl_loader_support:load_wait()
+) ->
     {[map()], [map()]}.
-load_files_stateless(Files, LoadWait) ->
+load_files_stateless(Files, LiveSources, LoadWait) ->
     Batch = new_project_batch(LoadWait),
     {RevClasses, RevErrors} =
         lists:foldl(
             fun(Path, {ClassesAcc, ErrorsAcc}) ->
-                case beamtalk_repl_loader_reload:reload_class_file(Path, undefined, Batch) of
+                Loaded =
+                    case LiveSources of
+                        #{Path := Source} ->
+                            beamtalk_repl_loader_reload:reload_class_source(Source, Path, Batch);
+                        _ ->
+                            beamtalk_repl_loader_reload:reload_class_file(Path, undefined, Batch)
+                    end,
+                case Loaded of
                     {ok, Classes} ->
                         {lists:reverse(Classes, ClassesAcc), ErrorsAcc};
                     {error, Reason} ->
@@ -656,6 +714,41 @@ load_files_stateless(Files, LoadWait) ->
             Files
         ),
     {lists:reverse(RevClasses), lists:reverse(RevErrors)}.
+
+%% `beamtalk_repl_loader_reload:reload_class_source/3` in the shape of a session's load.
+-spec load_live_source(string(), string(), map()) -> {ok, [map()], [binary()]} | {error, term()}.
+load_live_source(Source, Path, Batch) ->
+    Reloaded = beamtalk_refactor_support:collect_changelog_warnings(fun() ->
+        beamtalk_repl_loader_reload:reload_class_source(Source, Path, Batch)
+    end),
+    case Reloaded of
+        {{ok, Classes}, Warnings} -> {ok, Classes, Warnings};
+        {{error, _} = Error, _Warnings} -> Error
+    end.
+
+%% The live source of each file whose classes were edited in the workspace and not
+%% flushed. Compiling the file from disk would lose the edits.
+-spec unsaved_sources([string()]) -> #{string() => string()}.
+unsaved_sources(Paths) ->
+    maps:from_list(
+        lists:filtermap(
+            fun(Path) ->
+                Live = [
+                    Source
+                 || {Class, _} <- beamtalk_workspace_project_files:extract_bt_class_infos(Path),
+                    Source <- [beamtalk_workspace_meta:get_class_source(Class)],
+                    is_list(Source)
+                ],
+                case {Live, file:read_file(Path)} of
+                    {[Source | _], {ok, OnDisk}} ->
+                        Source =/= binary_to_list(OnDisk) andalso {true, {Path, Source}};
+                    _ ->
+                        false
+                end
+            end,
+            Paths
+        )
+    ).
 
 %% A fresh `project_batch' compile option for one `load_project' (BT-4378):
 %% the compiler port verifies a project's scope on the first compile tagged
@@ -795,32 +888,6 @@ format_collision_warning(ClassName, OldModule, NewModule) ->
         QualifiedHint
     ]).
 
--doc """
-Build a map from BEAM module atom to Beamtalk class name binary.
-Queries all registered class processes in a single pass.
-""".
--spec module_to_class_name_map() -> #{atom() => binary()}.
-module_to_class_name_map() ->
-    Pids =
-        try
-            beamtalk_runtime_api:all_classes()
-        catch
-            _:_ -> []
-        end,
-    lists:foldl(
-        fun(Pid, Acc) ->
-            try
-                ModAtom = beamtalk_runtime_api:module_name(Pid),
-                ClassName = beamtalk_runtime_api:class_name(Pid),
-                Acc#{ModAtom => atom_to_binary(ClassName, utf8)}
-            catch
-                _:_ -> Acc
-            end
-        end,
-        #{},
-        Pids
-    ).
-
 %%% ===================================================================
 %%% Incremental load-project helpers
 %%% ===================================================================
@@ -899,6 +966,16 @@ Returns a list of {Path, Mtime} tuples.
 snapshot_file_mtimes(Files) ->
     [{Path, beamtalk_workspace_project_files:get_file_mtime(Path)} || Path <- Files].
 
+%% Have the next sync that covers these files compile them, though they have not
+%% changed. Not one with unsaved edits, which that sync would read from disk.
+-spec load_again_next_time([string()]) -> ok.
+load_again_next_time(Paths) ->
+    Unsaved = unsaved_sources(Paths),
+    lists:foreach(
+        fun(Path) -> beamtalk_workspace_meta:set_file_mtime(Path, ?NEVER_LOADED) end,
+        [P || P <- Paths, not is_map_key(P, Unsaved)]
+    ).
+
 -doc "Record file mtimes from a pre-load snapshot.".
 -spec record_file_mtimes_from_snapshot([{string(), calendar:datetime()}]) -> ok.
 record_file_mtimes_from_snapshot(Snapshot) ->
@@ -919,7 +996,7 @@ handle_deleted_files([]) ->
     0;
 handle_deleted_files(DeletedFiles) ->
     %% Build the module-to-class map once for all deleted files.
-    ModToClass = module_to_class_name_map(),
+    ModToClass = beamtalk_workspace_module_removal:module_to_class_name_map(),
     LoadedModules =
         case beamtalk_workspace_meta:loaded_modules() of
             {ok, Mods} -> Mods;
@@ -946,55 +1023,10 @@ handle_deleted_files(DeletedFiles) ->
 ]) -> ok.
 unload_modules_for_path(Path, ModToClass, LoadedModules) ->
     lists:foreach(
-        fun({ModuleName, SourcePath}) ->
-            case SourcePath =:= Path of
-                true ->
-                    %% Try to find class name for this module and remove it.
-                    % elp:fixme W0032 maps:find with complex branch logic
-                    Removed =
-                        case maps:find(ModuleName, ModToClass) of
-                            {ok, ClassNameBin} ->
-                                case beamtalk_repl_errors:safe_to_existing_atom(ClassNameBin) of
-                                    {ok, ClassName} ->
-                                        case
-                                            beamtalk_runtime_api:remove_class_from_system(ClassName)
-                                        of
-                                            {ok, _} ->
-                                                true;
-                                            {error, #beamtalk_error{kind = class_not_found}} ->
-                                                %% Already gone: nothing left to keep registered.
-                                                true;
-                                            {error, Reason} ->
-                                                %% BT-4936: a refusal (e.g. the class is
-                                                %% supervised) leaves the class loaded, so
-                                                %% keep the module registered and tracked.
-                                                ?LOG_WARNING(
-                                                    "Class removal refused during sync; the class stays loaded until removed by hand",
-                                                    #{
-                                                        class => ClassName,
-                                                        reason => Reason,
-                                                        domain => [beamtalk, runtime]
-                                                    }
-                                                ),
-                                                false
-                                        end;
-                                    {error, badarg} ->
-                                        true
-                                end;
-                            error ->
-                                true
-                        end,
-                    case Removed of
-                        true ->
-                            beamtalk_workspace_meta:unregister_module(ModuleName);
-                        false ->
-                            ok
-                    end;
-                false ->
-                    ok
-            end
+        fun(ModuleName) ->
+            beamtalk_workspace_module_removal:remove_class(ModuleName, ModToClass)
         end,
-        LoadedModules
+        [ModuleName || {ModuleName, SourcePath} <- LoadedModules, SourcePath =:= Path]
     ).
 
 -doc """
@@ -1002,12 +1034,20 @@ Build the incremental summary message.
 `ChangedCount` is the number of files attempted (compiled); `FailedCount` of them failed
 to compile, so only `ChangedCount - FailedCount` are reported as reloaded (BT-6528).
 Format: "Reloaded 2 of 7 files (5 unchanged)", "Reloaded 2 of 7 files (3 unchanged, 2 deleted)"
-or "Reloaded 1 of 2 files (1 failed)".
+or "Reloaded 1 of 2 files (1 failed)", with "; dependencies reloaded: json, http" after it
+when there are any.
 """.
 -spec build_incremental_summary(
-    non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer(), non_neg_integer()
+    non_neg_integer(),
+    non_neg_integer(),
+    non_neg_integer(),
+    non_neg_integer(),
+    non_neg_integer(),
+    [binary()]
 ) -> binary().
-build_incremental_summary(ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount) ->
+build_incremental_summary(
+    ChangedCount, TotalFiles, UnchangedCount, DeletedCount, FailedCount, ReloadedDeps
+) ->
     BaseParts = [
         "Reloaded ",
         integer_to_list(max(0, ChangedCount - FailedCount)),
@@ -1030,4 +1070,9 @@ build_incremental_summary(ChangedCount, TotalFiles, UnchangedCount, DeletedCount
             [] -> [];
             _ -> [" (", lists:join(", ", Details), ")"]
         end,
-    iolist_to_binary(BaseParts ++ DetailParts).
+    DependencyParts =
+        case ReloadedDeps of
+            [] -> [];
+            _ -> ["; dependencies reloaded: ", lists:join(", ", ReloadedDeps)]
+        end,
+    iolist_to_binary(BaseParts ++ DetailParts ++ DependencyParts).

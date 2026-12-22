@@ -297,6 +297,8 @@ The response carries `warnings` (string[]) when the load has any: class collisio
 
 Incrementally compile and load all `.bt` and native `.erl` files in a Beamtalk project directory (one containing `beamtalk.toml`). This is the protocol operation behind the `:sync` / `:s` REPL command and the `Workspace sync` method. Files are loaded in dependency order; unchanged files (by mtime) are skipped unless `force` is set.
 
+If a dependency changed (its pin in `beamtalk.toml` or `beamtalk.lock`, or a file of a path dependency), it is built and loaded before the project, and all project files are compiled again. The summary then names the reloaded dependencies: `"Reloaded 5 of 5 files; dependencies reloaded: json, http"`. The reply can take as long as fetching and compiling them. One `load-project` runs at a time; a second one waits. See [Changing a Dependency While the Workspace Runs](beamtalk-packages.md#changing-a-dependency-while-the-workspace-runs).
+
 **Request:**
 ```json
 {"op": "load-project", "id": "msg-006", "path": "."}
@@ -330,6 +332,13 @@ Incrementally compile and load all `.bt` and native `.erl` files in a Beamtalk p
 ```json
 {"id": "msg-006", "error": "No beamtalk.toml found in: /tmp/foo", "error_kind": "file_not_found", "status": ["done", "error"]}
 ```
+
+Two errors are about a changed dependency. Nothing was loaded then, and the previous code goes on:
+
+| `error_kind` | Meaning |
+|--------------|---------|
+| `dependency_build_failed` | It could not be resolved, fetched or compiled. The message has the output of `beamtalk deps build`. |
+| `dependency_load_failed` | A module of it could not be loaded, or it is a rebar3 package that is in use. The message names the dependency and the module. |
 
 ### Session Operations
 

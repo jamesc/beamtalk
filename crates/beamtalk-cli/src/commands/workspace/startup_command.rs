@@ -98,14 +98,12 @@ pub(super) fn build_detached_node_command(
 
     cmd.current_dir(spawn_dir.cwd());
 
-    // Set compiler port binary path (for runtime compilation support).
+    // Set compiler port and command binary paths (for runtime compilation and
+    // building changed dependencies).
     // Preserve any user-provided BEAMTALK_COMPILER_PORT_BIN (e.g. via Nix/Homebrew
     // wrapper), falling back to auto-discovery next to the beamtalk binary.
-    if let Some(compiler_port) = beamtalk_cli::compiler_port::compiler_port_binary(env) {
-        cmd.env(
-            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
-            compiler_port,
-        );
+    for (name, binary) in beamtalk_cli::compiler_port::node_binaries(env) {
+        cmd.env(name, binary);
     }
 
     // Last, so it replaces the HOME forwarded above (BT-5185).

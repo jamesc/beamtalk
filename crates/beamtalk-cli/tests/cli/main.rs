@@ -27,6 +27,7 @@ mod cli_build_lock;
 mod cli_chdir;
 mod cli_check_alias_deps;
 mod cli_contract;
+mod cli_deps_build;
 mod cli_deps_outdated;
 mod cli_doc;
 mod cli_doctor;

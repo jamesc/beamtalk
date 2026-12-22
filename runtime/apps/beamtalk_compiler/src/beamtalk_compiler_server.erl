@@ -70,7 +70,8 @@ to avoid temp files on disk.
     module_name_for_path/3,
     scan_source_dependencies/1,
     project_alias_declarations/1,
-    check_min_beamtalk/1
+    check_min_beamtalk/1,
+    dependency_state/1
 ]).
 
 %% gen_server callbacks
@@ -111,6 +112,7 @@ to avoid temp files on disk.
     {scan_source_dependencies, 2},
     {project_alias_declarations, 2},
     {check_min_beamtalk, 2},
+    {dependency_state, 2},
     {reindent_method_source, 3},
     {reindent_method_source, 4},
     {complete_method_source, 3}
@@ -772,6 +774,20 @@ Whether this toolchain supports the project at `ProjectRoot` (BT-6837) — see
 check_min_beamtalk(ProjectRoot) ->
     safe_call(
         {port_call, check_min_beamtalk, [ProjectRoot]},
+        ?CALL_TIMEOUT_MS,
+        ?SPAN_DOWN,
+        ?SPAN_TIMEOUT
+    ).
+
+-doc """
+Whether the compiled dependencies of the project at `ProjectRoot` are current
+(BT-6888) — see `beamtalk_compiler_port:dependency_state/2'.
+""".
+-spec dependency_state(binary()) ->
+    {ok, beamtalk_compiler:dependency_state()} | {error, atom(), binary()}.
+dependency_state(ProjectRoot) ->
+    safe_call(
+        {port_call, dependency_state, [ProjectRoot]},
         ?CALL_TIMEOUT_MS,
         ?SPAN_DOWN,
         ?SPAN_TIMEOUT
