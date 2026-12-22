@@ -15,6 +15,7 @@
 //! - `construction` — field assignment, definite assignment, state defaults
 //! - `emit` — diagnostic emitters
 //! - `protocol_args` — protocol / union / meta argument conformance
+//! - `self_applied` — where `Self(T)` may be written
 //!
 //! Together they cover:
 //! - Class-side and instance-side selector validation
@@ -37,6 +38,7 @@ mod overrides;
 mod protocol_args;
 mod returns;
 mod selectors;
+mod self_applied;
 
 pub(super) use protocol_args::UnionArgCompat;
 pub(super) use returns::ReturnSite;

@@ -433,7 +433,10 @@ impl SimpleLanguageService {
                     None
                 }
             }
-            TypeAnnotation::Union { types, .. } => types
+            TypeAnnotation::Union { types, .. }
+            | TypeAnnotation::SelfApplied {
+                arguments: types, ..
+            } => types
                 .iter()
                 .find_map(|ty| Self::find_identifier_in_type_annotation(ty, offset_val)),
             TypeAnnotation::Generic {

@@ -10,9 +10,12 @@ use crate::semantic_analysis::class_hierarchy::{ClassHierarchy, DeclaredType};
 use crate::source_analysis::{Diagnostic, DiagnosticCategory};
 use ecow::EcoString;
 
+use super::super::InferredType;
 use super::super::TypeChecker;
 use super::super::assignability::{Mode, assignable_in, resolve_declared_boundary};
 use super::super::diagnostic_facts::OverrideReturnWidening;
+use super::super::inference::generics::SelfAppliedTarget;
+use super::super::type_resolver;
 
 impl TypeChecker {
     /// Emit an error for any parameter annotated with `Self`.
@@ -198,6 +201,93 @@ impl TypeChecker {
         );
     }
 
+    /// `Self(arguments)` declared on `declaring_class`, as it resolves for
+    /// `class_name` written with its own type parameters: `List(R)` for
+    /// `List`, `Dictionary(K, R)` for `Dictionary`, `String` for an
+    /// unparameterised `String`, `Collection(R)` for `Interval` (see
+    /// [`SelfAppliedTarget`]).
+    fn self_applied_declared(
+        hierarchy: &ClassHierarchy,
+        class_name: &str,
+        declaring_class: &EcoString,
+        arguments: &[DeclaredType],
+    ) -> DeclaredType {
+        match Self::self_applied_target(hierarchy, class_name, declaring_class) {
+            SelfAppliedTarget::Receiver(positions) => {
+                let mut parameters: Vec<DeclaredType> = hierarchy
+                    .get_class(class_name)
+                    .map(|info| info.type_params.iter().map(DeclaredType::simple).collect())
+                    .unwrap_or_default();
+                for (j, position) in positions.into_iter().enumerate() {
+                    if let (Some(slot), Some(arg)) =
+                        (parameters.get_mut(position), arguments.get(j))
+                    {
+                        *slot = arg.clone();
+                    }
+                }
+                DeclaredType::generic(class_name, parameters)
+            }
+            SelfAppliedTarget::Raw => DeclaredType::simple(class_name),
+            SelfAppliedTarget::Declaring => {
+                DeclaredType::generic(declaring_class.clone(), arguments.to_vec())
+            }
+        }
+    }
+
+    /// The child's method-local type-variable names renamed to the parent's
+    /// (`Block(E, T)` overriding `Block(E, R)` binds `T` to `R`), read off
+    /// the two methods' parameter types position by position. A name is
+    /// method-local when it names no class and the resolver reads it as a
+    /// type variable.
+    fn method_local_renames(
+        child: &[Option<DeclaredType>],
+        parent: &[Option<DeclaredType>],
+        hierarchy: &ClassHierarchy,
+    ) -> Vec<(EcoString, DeclaredType)> {
+        fn walk(
+            child: &DeclaredType,
+            parent: &DeclaredType,
+            hierarchy: &ClassHierarchy,
+            out: &mut Vec<(EcoString, DeclaredType)>,
+        ) {
+            match (child, parent) {
+                (DeclaredType::Simple(a), DeclaredType::Simple(b)) => {
+                    let is_var = |n: &EcoString| {
+                        matches!(
+                            type_resolver::resolve_bare_declared_name(n, hierarchy),
+                            InferredType::TypeVar { .. }
+                        )
+                    };
+                    if a != b && is_var(a) && is_var(b) && !out.iter().any(|(n, _)| n == a) {
+                        out.push((a.clone(), DeclaredType::Simple(b.clone())));
+                    }
+                }
+                (
+                    DeclaredType::Generic {
+                        base: cb,
+                        parameters: cp,
+                    },
+                    DeclaredType::Generic {
+                        base: pb,
+                        parameters: pp,
+                    },
+                ) if cb == pb => {
+                    for (c, p) in cp.iter().zip(pp) {
+                        walk(c, p, hierarchy, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for (c, p) in child.iter().zip(parent) {
+            if let (Some(c), Some(p)) = (c, p) {
+                walk(c, p, hierarchy, &mut out);
+            }
+        }
+        out
+    }
+
     /// The incompatible override `check_override_return_compatibility`
     /// reports for a `class_name>>selector` declared `-> child_rt`, if any:
     /// `child_rt` does not refine the return type inherited from the
@@ -216,6 +306,41 @@ impl TypeChecker {
         let superclass = hierarchy.get_class(class_name)?.superclass.clone()?;
         let parent_method = Self::find_on_side(hierarchy, &superclass, selector, is_class_method)?;
         let parent_rt = parent_method.return_type.clone()?;
+        // `Self(…)`: the override must refine the parent's `Self(…)` as it
+        // resolves for this class, its method-local names (`R`) compared up
+        // to renaming. Class parameters stay opaque on both sides.
+        if let DeclaredType::SelfApplied(arguments) = &parent_rt {
+            let child_method =
+                Self::find_on_side(hierarchy, class_name, selector, is_class_method)?;
+            let renamed = child_rt.substitute(&Self::method_local_renames(
+                &child_method.param_types,
+                &parent_method.param_types,
+                hierarchy,
+            ));
+            let expected = Self::self_applied_declared(
+                hierarchy,
+                class_name,
+                &parent_method.defined_in,
+                arguments,
+            );
+            // The refinement rule passes any type naming a type variable
+            // (`R` is opaque), so the classes are also compared with their
+            // arguments erased: `String` is not a `Sub(R)` whatever `R` is.
+            if Self::is_return_type_refinement(&renamed, &expected, hierarchy)
+                && Self::is_return_type_refinement(
+                    &erase_type_arguments(&renamed),
+                    &erase_type_arguments(&expected),
+                    hierarchy,
+                )
+            {
+                return None;
+            }
+            return Some(OverrideReturnWidening {
+                child_rt: child_rt.clone(),
+                parent_rt,
+                parent_class: parent_method.defined_in.clone(),
+            });
+        }
         // Class type params (possibly multi-letter, which the shared rule's
         // single-letter heuristic would miss) have no substitution here.
         let parent_class = parent_method.defined_in.clone();
@@ -235,5 +360,17 @@ impl TypeChecker {
             parent_rt,
             parent_class,
         })
+    }
+}
+
+/// `ty` with the arguments of every top-level generic dropped (`List(R)` is
+/// `List`, `List(R) | Nil` is `List | Nil`), for comparing classes alone.
+fn erase_type_arguments(ty: &DeclaredType) -> DeclaredType {
+    match ty {
+        DeclaredType::Generic { base, .. } => DeclaredType::Simple(base.clone()),
+        DeclaredType::Union(members) => {
+            DeclaredType::Union(members.iter().map(erase_type_arguments).collect())
+        }
+        other => other.clone(),
     }
 }

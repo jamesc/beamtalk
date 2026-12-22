@@ -180,7 +180,7 @@ pub(in crate::core_erlang) fn argument_check_for_type(
         DeclaredType::Union(_)
         | DeclaredType::Difference { .. }
         | DeclaredType::Intersection { .. } => Err(NoArgumentCheck::Union),
-        DeclaredType::SelfType => Err(NoArgumentCheck::AnyValue),
+        DeclaredType::SelfType | DeclaredType::SelfApplied(_) => Err(NoArgumentCheck::AnyValue),
         DeclaredType::Singleton(_)
         | DeclaredType::SelfClass
         | DeclaredType::ClassOf(_)

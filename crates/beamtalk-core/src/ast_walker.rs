@@ -527,6 +527,9 @@ pub fn for_each_expr_type_annotation_mut(
 pub fn for_each_type_child<'a>(ty: &'a TypeAnnotation, f: &mut dyn FnMut(&'a TypeAnnotation)) {
     match ty {
         TypeAnnotation::Union { types, .. }
+        | TypeAnnotation::SelfApplied {
+            arguments: types, ..
+        }
         | TypeAnnotation::Generic {
             parameters: types, ..
         } => types.iter().for_each(f),
@@ -576,6 +579,9 @@ pub fn dismantle_type_annotation(ty: TypeAnnotation) {
     while let Some(node) = stack.pop() {
         match node {
             TypeAnnotation::Union { types, .. }
+            | TypeAnnotation::SelfApplied {
+                arguments: types, ..
+            }
             | TypeAnnotation::Generic {
                 parameters: types, ..
             } => stack.extend(types),

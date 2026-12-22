@@ -567,7 +567,9 @@ impl<'a> PositionWalk<'a, '_> {
                     self.walk(&f.value, env, at.guarded());
                 }
             }
-            DeclaredType::SelfType | DeclaredType::SelfClass => self.events.push(Event::SelfType),
+            DeclaredType::SelfType | DeclaredType::SelfClass | DeclaredType::SelfApplied(_) => {
+                self.events.push(Event::SelfType);
+            }
             DeclaredType::Singleton(_) | DeclaredType::ClassOf(_) => {}
         }
     }
@@ -1178,6 +1180,7 @@ impl<'a> RegularityWalk<'a, '_> {
             }
             DeclaredType::SelfType
             | DeclaredType::SelfClass
+            | DeclaredType::SelfApplied(_)
             | DeclaredType::Singleton(_)
             | DeclaredType::ClassOf(_) => {}
         }

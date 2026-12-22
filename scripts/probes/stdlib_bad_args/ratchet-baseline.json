@@ -32,16 +32,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "Array>>parallelCollect: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Array>>parallelCollect:maxConcurrency: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
   "Array>>select: #0 on Array withAll: #(1, 2) ~ user object implementing value": {
    "form": "arg",
    "kind": "#type_error",
@@ -942,16 +932,6 @@
    "kind": "#type_error",
    "status": "error"
   },
-  "List>>parallelCollect: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "List>>parallelCollect:maxConcurrency: #0 on #(1, 2, 3) ~ user object implementing value": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
   "List>>partition: #0 on #(1, 2, 3) ~ user object implementing value": {
    "form": "arg",
    "kind": "#type_error",
@@ -1555,21 +1535,6 @@
    "status": "error"
   },
   "Array>>inject:into: #1 on Array withAll: #(1, 2)": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Array>>parallelCollect: #0 on Array withAll: #(1, 2)": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Array>>parallelCollect:maxConcurrency: #0 on Array withAll: #(1, 2)": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "Array>>parallelCollect:maxConcurrency: #1 on Array withAll: #(1, 2)": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
@@ -2640,21 +2605,6 @@
    "status": "error"
   },
   "List>>join: #0 on #(1, 2, 3)": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "List>>parallelCollect: #0 on #(1, 2, 3)": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "List>>parallelCollect:maxConcurrency: #0 on #(1, 2, 3)": {
-   "form": "arg",
-   "kind": "#type_error",
-   "status": "error"
-  },
-  "List>>parallelCollect:maxConcurrency: #1 on #(1, 2, 3)": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
