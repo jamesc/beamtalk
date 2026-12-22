@@ -1490,20 +1490,13 @@ raise_class_timeout(ClassPid, Selector, Timeout) ->
         false -> raise_class_busy(ClassPid, Selector, Timeout)
     end.
 
-%% Whether the class is in its first start, or its module's code is not loaded yet
-%% (BT-6804): the class process then puts a request that runs that code off.
+%% Whether the class is in its first start, or has put requests off until its module is
+%% loaded (BT-6804).
 -spec is_loading(pid()) -> boolean().
 is_loading(ClassPid) ->
     case acknowledged_class_name(ClassPid) of
-        {ok, ClassName} ->
-            case beamtalk_class_metadata:lookup_module(ClassName) of
-                {ok, Module} ->
-                    not beamtalk_class_metadata:is_code_loaded(ClassName, Module);
-                not_found ->
-                    false
-            end;
-        not_found ->
-            is_starting(ClassPid)
+        {ok, _} -> beamtalk_object_class:is_waiting_for_code(ClassPid);
+        not_found -> is_starting(ClassPid)
     end.
 
 -spec raise_class_busy(pid(), selector(), timeout()) -> no_return().
