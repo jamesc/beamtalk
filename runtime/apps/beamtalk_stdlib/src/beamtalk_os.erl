@@ -40,7 +40,7 @@ valid UTF-8, anything else raises `parse_error` (use `Subprocess` for
 byte-oriented output).
 
 Runs the command through the platform shell (`/bin/sh -c` on Unix,
-`cmd.exe /c` on Windows) via an Erlang port.
+`cmd.exe /d /s /c` on Windows) via an Erlang port.
 Blocks until the command exits or the default 30-second timeout fires.
 The exit status is not reported: a failing command answers what it wrote to
 stdout.
@@ -82,6 +82,12 @@ The shell is named explicitly on both platforms, so that shell builtins and
 chaining operators work. On Unix `{spawn, Cmd}` is not enough: it runs
 `sh -c "exec Cmd"`, which replaces the shell with the first command and
 silently drops everything after a `;`, `&&` or `||` (BT-6771).
+
+On Windows the command line goes through `{spawn, Line}`, which hands it over
+as written. `{args, _}` writes each `"` as `\\"`, the C runtime's convention,
+which `cmd.exe` does not know (BT-6840). `/s` makes `cmd.exe` remove exactly
+the outer pair of quotes added here, whatever `Cmd` contains; `/d` skips the
+user's AutoRun commands, whose output would be mixed into the answer.
 """.
 -spec run_cmd(binary(), pos_integer(), atom()) -> beamtalk_string:t().
 run_cmd(Cmd, TimeoutMs, Selector) ->
@@ -97,8 +103,8 @@ open_shell_port(Cmd) ->
         {win32, _} ->
             ComSpec = os:getenv("COMSPEC", "cmd.exe"),
             open_port(
-                {spawn_executable, ComSpec},
-                [{args, ["/c", CmdStr]}, hide, exit_status, binary]
+                {spawn, "\"" ++ ComSpec ++ "\" /d /s /c \"" ++ CmdStr ++ "\""},
+                [hide, exit_status, binary]
             );
         _ ->
             open_port(

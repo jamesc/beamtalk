@@ -180,11 +180,9 @@ wire_version_unsupported_error(Class, Selector, SentVersion, ExtraDetails) ->
     beamtalk_error:with_details(
         beamtalk_error:with_hint(
             beamtalk_error:new(wire_version_unsupported, Class, Selector),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "wire envelope version ~tp is not supported by this node (known version ~tp)",
-                    [SentVersion, ?BT_WIRE_VERSION]
-                )
+            beamtalk_error:format_text(
+                "wire envelope version ~tp is not supported by this node (known version ~tp)",
+                [SentVersion, ?BT_WIRE_VERSION]
             )
         ),
         maps:merge(#{sent => SentVersion, known => ?BT_WIRE_VERSION, node => node()}, ExtraDetails)
@@ -622,8 +620,8 @@ format_segment({field, Field}) when is_atom(Field) ->
 format_segment({index, Index}) when is_integer(Index) ->
     io_lib:format("[~p]", [Index]);
 format_segment({key, Key}) ->
-    io_lib:format("{~p}", [Key]);
+    io_lib:format("{~p}", [beamtalk_value_redaction:redact(Key)]);
 format_segment(nlr_value) ->
     ".<nlr value>";
 format_segment(Other) ->
-    io_lib:format("[~p]", [Other]).
+    io_lib:format("[~p]", [beamtalk_value_redaction:redact(Other)]).

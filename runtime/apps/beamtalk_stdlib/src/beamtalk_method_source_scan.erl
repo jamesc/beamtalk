@@ -277,5 +277,5 @@ summarise_diagnostics([First | Rest]) ->
 diagnostic_message(D) ->
     case maps:get(message, D, <<"(no message)">>) of
         Msg when is_binary(Msg) -> Msg;
-        Other -> beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other]))
+        Other -> beamtalk_error:term_text(Other)
     end.

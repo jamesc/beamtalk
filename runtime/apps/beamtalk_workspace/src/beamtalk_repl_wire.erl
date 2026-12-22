@@ -40,9 +40,9 @@ project(Atom) when is_atom(Atom) -> atom_to_binary(Atom, utf8);
 project(Bin) when is_binary(Bin) -> Bin;
 project(N) when is_number(N) -> N;
 project(Other) ->
-    iolist_to_binary(io_lib:format("~p", [Other])).
+    iolist_to_binary(io_lib:format("~p", [beamtalk_value_redaction:redact(Other)])).
 
 -spec key(term()) -> binary().
 key(K) when is_atom(K) -> atom_to_binary(K, utf8);
 key(K) when is_binary(K) -> K;
-key(K) -> iolist_to_binary(io_lib:format("~p", [K])).
+key(K) -> iolist_to_binary(io_lib:format("~p", [beamtalk_value_redaction:redact(K)])).

@@ -591,7 +591,7 @@ returns, or stops with, the state it was called with.
 | `handle_call`, `handle_cast`, `handle_info`, BT-3968 continuations | one method | around the dispatch | `{reply, R, NewState}` / `{noreply, NewState}` from the method's answer | pre-call state; `handle_call` replies with the error, no-reply handlers follow ADR 0134 |
 | `terminate/2` | `terminate:` if defined | around the dispatch | `ok`, cell erased | caught and ignored, as today; cell erased |
 | `code_change/3` | none; `beamtalk_hot_reload:code_change/3` | not installed | `{ok, NewState}` | unchanged |
-| `format_status/1` | none; `beamtalk_actor_redaction:format_status/2` redacts the class's compiled `secretState` / `secretSelectors` (BT-4567) | not installed | the status map with secret slots, secret-selector arguments and their replies replaced by `"[redacted]"` | fails closed: state, message and log replaced |
+| `format_status/1` | none; `beamtalk_actor_redaction:format_status/2` redacts the class's compiled `secretState` / `secretSelectors` (BT-4567) and the `secretFields` of any value in the status (BT-6812) | not installed | the status map with secret slots, secret-selector arguments and their replies replaced by `"[redacted]"` | fails closed: state, message and log replaced |
 
 ## 6. OTP fit
 

@@ -305,9 +305,7 @@ new_class_install(Source, TargetPath, AbsPath, Binary, ClassNames, ModuleName, D
         (LoadReason) ->
             new_class_error(
                 new_class_load_failed,
-                beamtalk_error:chars_to_binary(
-                    io_lib:format("Could not load new class: ~tp", [LoadReason])
-                ),
+                beamtalk_error:format_text("Could not load new class: ~tp", [LoadReason]),
                 TargetPath
             )
     end,

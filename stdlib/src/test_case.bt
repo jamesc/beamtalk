@@ -69,8 +69,8 @@ Value subclass: TestCase
   /// ```
   class runAll -> String =>
     // Class dispatch intercepts `runAll` and runs the tests in a separate
-    // process (so a run does not block the class process); this body is
-    // never entered.
+    // process, which the caller waits for (ADR 0167); this body is never
+    // entered.
     self error: "TestCase runAll is answered by class dispatch"
 
   /// Run the named test method in this class and print a summary.
@@ -81,8 +81,8 @@ Value subclass: TestCase
   /// ```
   class run: testName :: Symbol -> String =>
     // Class dispatch intercepts `run:` and runs the test in a separate
-    // process (so a run does not block the class process); this body is
-    // never entered.
+    // process, which the caller waits for (ADR 0167); this body is never
+    // entered.
     self error: "TestCase run: " ++ testName printString ++ " is answered by class dispatch"
 
   /// Replay one property failure and print a summary: run the named test method,

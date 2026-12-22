@@ -64,3 +64,13 @@ TestCase subclass: OSTest
   testRunRunsEveryCommandOfTheLine =>
     // BT-6771: `echo a; echo b` used to run `echo a` only, and say nothing
     self.isUnix ifTrue: [self assert: (OS run: "echo a && echo b; echo c") equals: "a\nb\nc"]
+
+  testRunTakesAQuotedPathWithASpace =>
+    // BT-6840: on Windows each quote reached `cmd.exe` with a backslash
+    dir := "target/bt-test-tmp/os run dir"
+    (File mkdirAll: dir) unwrap
+    (File writeAll: dir ++ "/a file.txt" contents: "data") unwrap
+    command := self.isUnix
+      ifTrue: ["cat ""{dir}/a file.txt"""]
+      ifFalse: ["type ""{dir}/a file.txt""" replaceAll: "/" with: "\\"]
+    [self assert: (OS run: command) equals: "data"] ensure: [(File deleteAll: dir) unwrap]

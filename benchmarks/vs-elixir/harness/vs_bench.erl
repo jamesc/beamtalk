@@ -267,7 +267,9 @@ rows() ->
             none, [{gen_start_stop, none}]},
         {"16d", machinery,
             "100 async actor starts in flight, then all DOWNs / 100 GenServer async starts", 100,
-            'asyncStartBatch:', none, [{gen_async_run_batch, none}, {spawn_monitor_batch, none}]}
+            'asyncStartBatch:', none, [{gen_async_run_batch, none}, {spawn_monitor_batch, none}]},
+        {"16e", machinery, "as 16c, the class in a variable / GenServer.start + stop", 2000,
+            'dynamicSpawnStop:', none, [{gen_start_stop, none}]}
     ].
 
 %%====================================================================
@@ -716,6 +718,7 @@ compiles_to("16a") -> "VbRunner spawnMonitoredAsync -> beamtalk_actor_ffi:doSpaw
 compiles_to("16b") -> "as 16a through spawnMonitoredAsyncWith:";
 compiles_to("16d") -> "as 16a, but 100 actors are started before any DOWN is awaited (one operation is the batch)";
 compiles_to("16c") -> "VbCounter spawn (synchronous start, init ack) + stop";
+compiles_to("16e") -> "beamtalk_message_dispatch:send/3 -> beamtalk_class_dispatch:class_send/3, which starts the actor in the caller (ADR 0167)";
 compiles_to("15b") -> "as 15a, with the atomic maxChildren cap: capacity token, monitor and slot release per child";
 compiles_to("13a") ->
     "direct erlang:phash2(A) in a try (BT-4485), behind an is_number/is_atom/is_pid argument guard: the spec proves the Integer result needs no coercion; errors go to ffi_call_raised/8";

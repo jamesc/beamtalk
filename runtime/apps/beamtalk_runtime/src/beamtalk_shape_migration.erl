@@ -886,12 +886,10 @@ shape_version_ahead_error(Class, SentVersion, KnownVersion) ->
     %% beamtalk_error:chars_to_binary/1, not iolist_to_binary/1 — see
     %% reconcile_error/2's comment (em dash outside iolist_to_binary's
     %% 0-255 byte range).
-    Hint = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "~ts envelope at shape version ~p is ahead of this node's known version ~p "
-            "— upgrade this node before the sender",
-            [Class, SentVersion, KnownVersion]
-        )
+    Hint = beamtalk_error:format_text(
+        "~ts envelope at shape version ~p is ahead of this node's known version ~p "
+        "— upgrade this node before the sender",
+        [Class, SentVersion, KnownVersion]
     ),
     beamtalk_error:with_details(
         beamtalk_error:with_hint(
