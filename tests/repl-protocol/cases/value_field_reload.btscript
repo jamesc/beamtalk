@@ -194,6 +194,20 @@ old match: [
 ]
 // => 7
 
+// An arm that names the new field comes before one that the stored keys match
+old match: [
+  #{#x => 1, #z => v} -> v;
+  #{#x => v} -> #later
+]
+// => 7
+
+// A variable arm sees the completed copy
+old match: [
+  #{#nope => v} -> v;
+  o -> o =:= old
+]
+// => false
+
 old match: [
   #{#nope => v} -> v;
   _ -> #none

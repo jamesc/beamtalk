@@ -1036,7 +1036,7 @@ Point
 Some things can still show that an instance is old:
 
 - **`==`, `=:=` and `hash`.** An older instance equals another one with the same stored fields, and does not equal one built after the reload until the new fields are set (`p withZ: p z`). So a reload does not lose a `Value` used as a `Dictionary` key.
-- **`self`.** In a method that reads a missing field through `self.field`, `self` is a copy with the fields filled in. So `self =:= other` compares that copy, and a `self` that the method answers or sends on has the new fields, while the caller's instance does not.
+- **`self`.** In a method that reads a missing field through `self.field`, `self` is a copy with the fields filled in. So `self =:= other` compares that copy, and a `self` that the method answers or sends on has the new fields, while the caller's instance does not. The same holds for a variable or catch-all arm of a `match:` whose map patterns name a missing field.
 - **`with*:`** copies the instance as it is and sets one field; other missing fields stay missing.
 - **A map pattern inside another pattern** matches the stored fields only.
 - **A removed field** the instance still holds is still printed, matches a map pattern that names it, and `hasField:` answers `true` for it.

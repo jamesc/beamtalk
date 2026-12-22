@@ -56,6 +56,10 @@ impl CoreErlangGenerator {
     /// the arms name. An untagged map costs one failed key test, a `Value`
     /// that holds the keys one match.
     ///
+    /// The fast clause asks for the keys of every arm. With one clause per arm,
+    /// an old instance that holds the keys of a later arm would skip an earlier
+    /// arm that its completed copy matches.
+    ///
     /// ```erlang
     /// let Raw = <value> in
     /// case Raw of
