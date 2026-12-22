@@ -967,7 +967,9 @@ open_names_why_the_server_did_not_start_test() ->
         end),
     #{error := #beamtalk_error{kind = runtime_error, message = {beamtalk_string, Message}}} =
         Error,
-    ?assertNotEqual(nomatch, string:find(Message, "Failed to start subprocess: eacces")).
+    ?assertNotEqual(nomatch, string:find(Message, "Failed to start subprocess: eacces")),
+    %% The reason is the error alone, without the stack trace (BT-6835).
+    ?assertEqual(eacces, beamtalk_exception_handler:dispatch('reason', [], Error)).
 
 %%% ============================================================================
 %%% BT-6770: what `writeLine:` writes is not in the caller's failure

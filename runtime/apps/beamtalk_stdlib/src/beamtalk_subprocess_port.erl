@@ -250,22 +250,19 @@ config_error(Class, Hint) ->
 -doc """
 The `runtime_error` of a server that stopped while starting with a `Reason`
 that is no Beamtalk error, such as a `beamtalk-exec` that is not installed
-(BT-6933). The message is `Prefix` and the reason, without its stack trace,
-which stays in the details with it. `Reason` must be redacted already.
+(BT-6933). The message is `Prefix` and the reason without its stack trace, which
+is also what `Exception>>reason` answers (BT-6835); the details keep both.
+`Reason` must be redacted already.
 """.
 -spec start_crashed(atom(), atom(), string(), term()) -> #beamtalk_error{}.
 start_crashed(Class, Selector, Prefix, Reason) ->
-    Why =
-        case Reason of
-            {Error, [{_, _, _, _} | _]} -> Error;
-            _ -> Reason
-        end,
+    Why = beamtalk_exception_handler:start_cause(Reason),
     Err0 = beamtalk_error:new(runtime_error, Class, Selector),
     Err1 = beamtalk_error:with_message(
         Err0, beamtalk_error:format_text("~ts: ~tp", [Prefix, Why])
     ),
-    %% BT-4236: keep the term for `Exception>>reason`.
-    beamtalk_error:with_details(Err1, #{reason => Reason}).
+    Err2 = beamtalk_error:with_details(Err1, #{reason => Reason}),
+    beamtalk_error:with_start_cause(Err2, Reason).
 
 %%% ============================================================================
 %%% Shared gen_server steps

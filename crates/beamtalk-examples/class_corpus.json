@@ -5069,7 +5069,7 @@
       {
         "selector": "validate",
         "signature": "validate",
-        "doc": "Check the entry list and answer the receiver. Raises an `argument_error`\nnaming a key of an entry that is none of `#field`, `#key` and `#using`,\nand a `user_error` for an entry that is not a Dictionary with a Symbol `#field`, a String (or Symbol)\n`#key` and a Block or nil `#using`, or for a repeated wire key. `encode:` calls\nit, so an entry list built with `withEntries:` cannot skip it."
+        "doc": "Check the entry list and answer the receiver. Raises an `argument_error` naming a key of an\nentry that is none of `#field`, `#key` and `#using`, and a `user_error` for an entry that is\nnot a Dictionary with a Symbol `#field`, a String (or Symbol) `#key` and a Block or nil\n`#using`, or for a repeated wire key. `encode:` calls it, so an entry list built with\n`withEntries:` cannot skip it."
       },
       {
         "selector": "mapField:",

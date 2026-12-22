@@ -48,22 +48,24 @@ TestCase subclass: NativeActorSpawnFailureTest
     self assert: (error printString includesSubstring: "argument_error")
 
   testSubprocessSpawnWithRefusesUnknownOptions =>
-    self assertSpawnWithRefuses: "#clean_env" in: [
-      Subprocess spawnWith: #{#executable => "echo", #clean_env => #{}}
-    ]
-    self assertSpawnWithRefuses: "#cleanEvn" in: [
-      Subprocess spawnWith: #{#executable => "echo", #cleanEvn => #{}}
-    ]
+    self
+      assertSpawnWithRefuses: "#clean_env"
+      in: [Subprocess spawnWith: #{#executable => "echo", #clean_env => #{}}]
+    self
+      assertSpawnWithRefuses: "#cleanEvn"
+      in: [Subprocess spawnWith: #{#executable => "echo", #cleanEvn => #{}}]
 
   testReactiveSubprocessSpawnWithRefusesUnknownOptions =>
     delegate := StubDelegate spawn
-    self assertSpawnWithRefuses: "#clean_env" in: [
-      ReactiveSubprocess spawnWith: #{
-        #executable => "echo",
-        #notify => delegate,
-        #clean_env => #{}
-      }
-    ]
+    self
+      assertSpawnWithRefuses: "#clean_env"
+      in: [
+        ReactiveSubprocess spawnWith: #{
+          #executable => "echo",
+          #notify => delegate,
+          #clean_env => #{}
+        }
+      ]
 
   testSubprocessSpawnWithRefusesAWrongType =>
     delegate := StubDelegate spawn
@@ -72,11 +74,7 @@ TestCase subclass: NativeActorSpawnFailureTest
       raise: #type_error
     self
       should: [
-        ReactiveSubprocess spawnWith: #{
-          #executable => "echo",
-          #notify => delegate,
-          #cleanEnv => 42
-        }
+        ReactiveSubprocess spawnWith: #{#executable => "echo", #notify => delegate, #cleanEnv => 42}
       ]
       raise: #type_error
 
