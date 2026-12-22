@@ -81,9 +81,8 @@ member_tuple_element_is_not_dispatched_test() ->
 %%% ============================================================================
 
 member_does_not_dispatch_to_pids_test() ->
-    %% `beamtalk_primitive:is_object/1` accepts live actor pids, so dispatching
-    %% on them would send a synchronous message per element. `dispatchable/1` is
-    %% narrower. A bare spawned pid is not a Beamtalk actor, but the point holds
+    %% Dispatching on an actor reference would send a synchronous message per
+    %% element; `dispatchable/1` accepts none. A bare spawned pid is not a Beamtalk actor, but the point holds
     %% for any pid: a miss must answer promptly rather than send anything.
     Pid = spawn(fun() ->
         receive
