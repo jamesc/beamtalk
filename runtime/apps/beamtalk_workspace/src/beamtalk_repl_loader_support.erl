@@ -354,10 +354,12 @@ class_keys(Classes) ->
 load_binary_retrying(ModuleName, LoadPath, Binary, Retries, Classes) ->
     RetriesLeft = soft_purge(ModuleName, Retries),
     %% Described now: a killed process answers nothing afterwards.
+    %% Also after a clean purge: a load from outside the single writer may have
+    %% finished since, and left old code of its own.
     Holders =
-        case RetriesLeft of
-            0 -> describe_holders(ModuleName);
-            _ -> []
+        case erlang:check_old_code(ModuleName) of
+            true -> describe_holders(ModuleName);
+            false -> []
         end,
     Result = code:load_binary(ModuleName, LoadPath, Binary),
     ok = report_ended(ModuleName, Classes, Holders),
@@ -427,8 +429,9 @@ function_in(ModuleName, Pid) ->
 
 %% Say which of `Holders` the load ended, in the log and in the reply of whoever
 %% asked for the load (the same queue as a ChangeLog warning, so every surface
-%% that loads a class shows it). One that left by itself at the last moment is
-%% still alive and not named.
+%% that loads a class shows it). One that returned out of the old code at the
+%% last moment is alive and not named. One that ended on its own in that moment
+%% can't be told from one the load ended, and is named too.
 -spec report_ended(atom(), [map()], [holder()]) -> ok.
 report_ended(ModuleName, Classes, Holders) ->
     case [Holder || #{pid := Pid} = Holder <- Holders, not is_process_alive(Pid)] of

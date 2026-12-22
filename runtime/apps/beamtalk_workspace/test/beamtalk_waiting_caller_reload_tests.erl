@@ -72,8 +72,16 @@ setup() ->
         actor => install("bt6765_actor", 'Bt6765Actor', ?ACTOR_SOURCE)
     }.
 
+%% The classes and their modules, so that nothing outlives this suite.
+cleanup(Modules) ->
+    lists:foreach(fun beamtalk_test_class:stop/1, [
+        'Bt6765Gate', 'Bt6765Sup', 'Bt6765Value', 'Bt6765Native', 'Bt6765Actor'
+    ]),
+    beamtalk_test_module:unload(binary_to_atom(<<?PKG, "bt6765_gate">>)),
+    maps:foreach(fun(_, {Module, _}) -> beamtalk_test_module:unload(Module) end, Modules).
+
 double_reload_test_() ->
-    {setup, fun setup/0, fun(Modules) ->
+    {setup, fun setup/0, fun cleanup/1, fun(Modules) ->
         [
             {Name, fun() -> survives_two_loads(maps:get(Key, Modules), Receiver, Selector) end}
          || {Name, Key, Receiver, Selector} <- [
@@ -124,7 +132,8 @@ actor_caller_holds_no_frame({Module, _} = Installed) ->
     ActorPid ! {release, answer},
     receive
         {'DOWN', Mon, process, Caller, Reason} -> ?assertEqual({answered, answer}, Reason)
-    end.
+    end,
+    ok = beamtalk_test_proc:stop(ActorPid).
 
 survives_two_loads({Module, _} = Installed, Receiver, Selector) ->
     {Caller, Mon} = start_waiting(Receiver(Installed), Selector),

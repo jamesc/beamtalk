@@ -1337,6 +1337,8 @@ t_load_over_running_old_code_names_the_ended() ->
         Mon
     end,
     Finishing = WaitInOldCode(),
+    %% Within the load's wait of half a second. Nothing tells a test that the load
+    %% has started to wait, so a timer lets the actor go.
     _ = erlang:send_after(100, ActorPid, {release, 42}),
     ?assertEqual(
         {{module, Module}, []},
