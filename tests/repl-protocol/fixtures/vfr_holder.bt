@@ -4,9 +4,14 @@
 // BT-6773, value_field_reload.btscript: an actor that holds a Value across the reload.
 Actor subclass: VfrHolder
   state: item = nil
+  state: count = 0
 
   hold: i => self.item := i
 
   tag => self.item tag
+
+  bump => self.count := self.count + 1
+
+  count => self.count
 
   itemTag: i :: VfrItem => i tag

@@ -26,6 +26,8 @@ value_shape_test_() ->
             {complete_raises_only_for_a_field_asked_for,
                 fun complete_raises_only_for_a_field_asked_for/0},
             {undeclared_field_raises, fun undeclared_field_raises/0},
+            {method_of_another_shape_raises, fun method_of_another_shape_raises/0},
+            {complete_holds_every_field_asked_for, fun complete_holds_every_field_asked_for/0},
             {class_not_loaded_raises, fun class_not_loaded_raises/0},
             {view_of_other_terms_is_current, fun view_of_other_terms_is_current/0},
             {view_lists_unset_fields, fun view_lists_unset_fields/0},
@@ -84,6 +86,26 @@ undeclared_field_raises() ->
         removed,
         beamtalk_value_shape:complete(policy(), [removed])
     ).
+
+%% A method whose head asks for a field that the instance's loaded class does not
+%% declare, as code of an older version still running after a reload does. The
+%% method calls itself with the completed instance, so this must raise, not loop.
+method_of_another_shape_raises() ->
+    ?assertBtError(
+        shape_migration_failed,
+        'NodeDown',
+        'bt@stdlib@retry_policy':'retriesExhausted:'(node_down(), 1)
+    ).
+
+%% The retry ends because `complete/2` never answers without a field asked for.
+complete_holds_every_field_asked_for() ->
+    Fields = maps:keys(maps:without(beamtalk_tagged_map:internal_fields(), policy())),
+    [
+        ?assertEqual(
+            policy(), beamtalk_value_shape:complete(maps:without(Gone, policy()), Asked)
+        )
+     || Gone <- [[F] || F <- Fields] ++ [Fields], Asked <- [Gone, Fields]
+    ].
 
 class_not_loaded_raises() ->
     ?assertBtError(

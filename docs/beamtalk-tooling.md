@@ -1012,11 +1012,11 @@ An actor's state is migrated when its class is reloaded. A `Value` has no proces
 
 | The class now | Reading the field on an older instance |
 |---|---|
-| declares a field with a default | answers the default, the expression `new` evaluates, evaluated again at each read |
+| declares a field with a default | answers the default, the expression `new` evaluates. It is evaluated again at each read, so `DateTime now` or a unique id differs each time |
 | declares a field without a default | answers `nil`; in a `typed` class whose field type does not allow `nil`, raises `shape_migration_failed`, naming the class and the field |
 | no longer declares the field | the stored value is ignored: `fieldAt:` answers `nil`, and `fieldNames` and the Inspector leave it out |
 
-These are the rules for an actor's state, except that the error comes when the field is read, not at the reload. A method that reads such a field through `self` raises on entry. They hold for `self.field`, the getter, `fieldAt:`, `hasField:`, `fieldNames`, a map pattern or destructure (`#{#field => v}`), printing and the Inspector, for inherited fields when only the parent was reloaded, and for an instance that a new [release](development/deploying.md) reads back from storage. Printing never raises: a field with no value prints as `<unassigned>`.
+These are the rules for an actor's state, except that the error comes when the field is read, not at the reload. A method that reads such a field through `self` raises on entry, before its body runs, even if the read is in a branch that would not be taken. They hold for `self.field`, the getter, `fieldAt:`, `hasField:`, `fieldNames`, a map pattern or destructure (`#{#field => v}`), printing and the Inspector, for inherited fields when only the parent was reloaded, and for an instance that a new [release](development/deploying.md) reads back from storage. Printing never raises: a field with no value prints as `<unassigned>`.
 
 ```text
 > p := Point x: 1 y: 2
@@ -1033,9 +1033,10 @@ Point
 5
 ```
 
-These use the stored fields:
+Some things can still show that an instance is old:
 
 - **`==`, `=:=` and `hash`.** An older instance equals another one with the same stored fields, and does not equal one built after the reload until the new fields are set (`p withZ: p z`). So a reload does not lose a `Value` used as a `Dictionary` key.
+- **`self`.** In a method that reads a missing field through `self.field`, `self` is a copy with the fields filled in. So `self =:= other` compares that copy, and a `self` that the method answers or sends on has the new fields, while the caller's instance does not.
 - **`with*:`** copies the instance as it is and sets one field; other missing fields stay missing.
 - **A map pattern inside another pattern** matches the stored fields only.
 - **A removed field** the instance still holds is still printed, matches a map pattern that names it, and `hasField:` answers `true` for it.

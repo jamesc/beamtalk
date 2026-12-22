@@ -87,6 +87,20 @@ old zInBlock
 old zAfterSend: old
 // => 17
 
+// The missing field is filled in before the body runs, so the body runs once
+old bumpThenZ: holder
+// => 7
+
+holder count
+// => 1
+
+// In a method that reads a missing field, self is the completed copy
+old isStill: old
+// => false
+
+(old withZ: 7) isStill: (old withZ: 7)
+// => true
+
 // The accessor, typed and untyped
 old z
 // => 7
@@ -231,6 +245,17 @@ strict fieldAt: #req
 
 strict hasField: #req
 // => false
+
+// A method that reads the field raises on entry: before its body has an effect,
+// and also when the branch that reads the field is not taken
+strict bumpThenReq: holder
+// => ERROR: field 'req' of VfrTyped has no value: a hot reload added it
+
+holder count
+// => 1
+
+strict reqIf: false
+// => ERROR: field 'req' of VfrTyped has no value: a hot reload added it
 
 // Printing never raises
 strict printString

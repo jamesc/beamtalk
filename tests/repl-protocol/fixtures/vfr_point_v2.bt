@@ -17,6 +17,12 @@ Value subclass: VfrPoint
 
   zAfterSend: other => other sum + self.z
 
+  bumpThenZ: holder =>
+    holder bump
+    #(1) inject: 0 into: [:acc :n | acc + self.z]
+
+  isStill: other => self.z > 0 and: [self =:= other]
+
   reflectZ => self fieldAt: #z
 
   moved => (self withX: 10) withZ: self.z + 1
