@@ -417,7 +417,7 @@ fn generic_return_type_survives_etf_meta() {
 #[test]
 fn self_type_return_survives_etf_meta() {
     use beamtalk_core::semantic_analysis::class_hierarchy::DeclaredType;
-    use eetf::{FixInteger, List};
+    use eetf::{FixInteger, List, Tuple};
 
     let method = |return_type: Term| {
         Term::from(Map::from([
@@ -431,6 +431,14 @@ fn self_type_return_survives_etf_meta() {
         (atom("species"), method(atom("Self class"))),
         (atom("actorClass"), method(atom("Actor class"))),
         (atom("remap"), method(atom("Self(R)"))),
+        (
+            atom("remapStructured"),
+            method(Term::from(Tuple::from(vec![
+                atom("generic"),
+                atom("Self"),
+                Term::from(List::from(vec![atom("R")])),
+            ]))),
+        ),
     ]);
 
     let meta_map = Map::from([
@@ -480,6 +488,11 @@ fn self_type_return_survives_etf_meta() {
         return_type_of("remap"),
         Some(DeclaredType::SelfApplied(vec![DeclaredType::simple("R")])),
         "'Self(R)' atom must round-trip as SelfApplied, not Generic(\"Self\")"
+    );
+    assert_eq!(
+        return_type_of("remapStructured"),
+        Some(DeclaredType::SelfApplied(vec![DeclaredType::simple("R")])),
+        "{{'generic', 'Self', Args}} must decode as SelfApplied"
     );
 }
 

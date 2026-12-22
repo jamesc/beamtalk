@@ -457,3 +457,29 @@ fn every_stdlib_parallel_collect_is_marked_spawning() {
     }
     assert!(seen >= 2, "found {seen} parallelCollect: definitions");
 }
+
+// ---- Precision: rigid type variables and `self delegate` ----
+
+#[test]
+fn self_applied_keeps_the_callers_type_variable() {
+    // As an ordinary `-> Blk(R)` send does: `R` bound to the caller's own
+    // `T` stays `T`, in a block that returns the send too.
+    let source = "Object subclass: Blk(E)\n  \
+                    remap: f :: Block(E, R) -> Self(R) => self\n  \
+                    send: f :: Block(E, T) => self remap: f\n  \
+                    inBlock: f :: Block(E, T) => [self remap: f]\n";
+    assert_eq!(returns(source, "Blk", "send:").0, "Blk(T)");
+    assert_eq!(returns(source, "Blk", "inBlock:").0, "Block(Blk(T))");
+}
+
+#[test]
+fn self_delegate_trusts_a_self_applied_return_type() {
+    let (module, hierarchy) = parse_and_build(
+        "Actor subclass: Proxy(E) native: beamtalk_proxy\n  \
+           remap: f :: Block(E, R) -> Self(R) => self delegate\n",
+    );
+    let checker = check(&module, &hierarchy);
+    let body = &module.classes[0].methods[0].body[0].expression;
+    let ty = checker.type_map().get(body.span()).expect("delegate type");
+    assert_eq!(ty.display_name(), "Proxy(R)");
+}
