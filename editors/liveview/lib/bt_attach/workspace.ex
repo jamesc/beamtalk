@@ -935,10 +935,18 @@ defmodule BtAttach.Workspace do
   and runs no user code. That makes it safe to fire on every keystroke and
   consistent with the facade's `:read` capability (the Observer sees diagnostics).
 
-  Unlike `complete/2` and `hover/2`, no `session_pid` is involved: diagnostics
-  analyse the buffer in isolation (no receiver / binding resolution), so the op
-  is workspace-global and `self()` is passed only to satisfy `request/3`'s arity
-  (mirroring the browse ops).
+  Like `complete/2` and `hover/2`, the check runs in `session_pid`'s context:
+  the op reads the session's and the workspace's binding names and the session's
+  type aliases, as an eval would (BT-6877), so a bound name is not flagged.
+  `mode` selects the parse grammar (BT-2569): `"expression"` (default — a
+  top-level script, the Workspace + REPL editors) or `"method"` (a bare method
+  body — the System Browser method editor, where the `=>` body separator is not
+  a valid top-level token; method mode is parse-only, so semantic checks run on
+  Compile). A non-empty `source_path` (BT-4583) names the file the buffer edits:
+  the compiler checks it under that file's project scope — its `beamtalk.toml`
+  `[diagnostics]` table, cross-file type aliases and FFI registry, the scope
+  `load-project` compiles the same file with — and without session names. `""`
+  sends no path.
 
   Each diagnostic is normalised to a binary-keyed map
   `%{"from" => byte_offset, "to" => byte_offset, "severity" => bin, "message" => bin}`
@@ -946,33 +954,12 @@ defmodule BtAttach.Workspace do
   CodeMirror `Diagnostic`. Returns `{:ok, [map()]}` (possibly empty), or
   `{:error, reason}` on a dispatch failure — JSON never crosses the Attach path.
   """
-  @spec diagnostics(String.t()) :: {:ok, [map()]} | {:error, term()}
-  def diagnostics(code) when is_binary(code), do: diagnostics(code, "expression")
-
-  @doc """
-  Like `diagnostics/1`, but `mode` selects the parse grammar (BT-2569):
-  `"expression"` (default — a top-level script, the Workspace + REPL editors) or
-  `"method"` (a bare method body — the System Browser method editor, where the
-  `=>` body separator is not a valid top-level token, so the default grammar
-  reports a false `expected expression, found ⇒`). Method mode is parse-only:
-  a method has no class context here, so semantic checks run on Compile.
-  """
-  @spec diagnostics(String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def diagnostics(code, mode) when is_binary(code) and is_binary(mode),
-    do: diagnostics(code, mode, "")
-
-  @doc """
-  Like `diagnostics/2`, but `source_path` (BT-4583) names the file the buffer
-  edits. A non-empty path rides the op's `source_path` param, so the compiler
-  checks the buffer under that file's project scope — its `beamtalk.toml`
-  `[diagnostics]` table, cross-file type aliases and FFI registry, the scope
-  `load-project` compiles the same file with. `""` sends no path (a scratch
-  buffer), keeping today's behaviour. `"method"` mode ignores the path.
-  """
-  @spec diagnostics(String.t(), String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
-  def diagnostics(code, mode, source_path)
-      when is_binary(code) and is_binary(mode) and is_binary(source_path) do
-    case dispatch_diagnostics(code, mode, source_path) do
+  @spec diagnostics(pid(), String.t(), String.t(), String.t()) ::
+          {:ok, [map()]} | {:error, term()}
+  def diagnostics(session_pid, code, mode \\ "expression", source_path \\ "")
+      when is_pid(session_pid) and is_binary(code) and is_binary(mode) and
+             is_binary(source_path) do
+    case dispatch_diagnostics(session_pid, code, mode, source_path) do
       {:diagnostics, list} when is_list(list) ->
         {:ok, Enum.map(list, &normalize_diagnostic/1)}
 
@@ -1279,19 +1266,17 @@ defmodule BtAttach.Workspace do
 
   # Build the `diagnostics` request as a flat map (`code` + `mode` top-level),
   # and send it with one `request/3` call, which dispatches through the term-returning op
-  # layer so the `{diagnostics, _}` term arrives live (no JSON edge). No session
-  # pid is needed — diagnostics are workspace-global parse-only analysis — so
-  # `self()` is passed only to satisfy `request/3`'s arity, mirroring
-  # `dispatch_browse/2`. `mode` (BT-2569) selects the parse grammar; a
-  # non-empty `source_path` (BT-4583) selects the file's project scope.
-  defp dispatch_diagnostics(code, mode, source_path) do
+  # layer so the `{diagnostics, _}` term arrives live (no JSON edge). `mode`
+  # (BT-2569) selects the parse grammar; a non-empty `source_path` (BT-4583)
+  # selects the file's project scope.
+  defp dispatch_diagnostics(session_pid, code, mode, source_path) do
     params =
       case source_path do
         "" -> %{"code" => code, "mode" => mode}
         path -> %{"code" => code, "mode" => mode, "source_path" => path}
       end
 
-    request_op("diagnostics", params, self(), @rpc_timeout)
+    request_op("diagnostics", params, session_pid, @rpc_timeout)
   end
 
   @doc """

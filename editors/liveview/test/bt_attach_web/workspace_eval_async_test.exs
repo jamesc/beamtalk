@@ -227,6 +227,8 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
   } do
     view = mount_cockpit(conn)
     flush_bindings_reads()
+    # The mount read pushed one; drop it so the one below is the eval's.
+    assert_push_event(view, "lint_refresh", %{})
 
     view |> form("#eval-form", %{"expr" => "x := 1"}) |> render_submit()
     assert_receive {:eval_started, eval_task}, 1_000
@@ -235,6 +237,8 @@ defmodule BtAttachWeb.WorkspaceEvalAsyncTest do
     send(eval_task, {:finish, {:ok, 1, "", []}})
     render_async(view, 5_000)
     assert_received :bindings_read
+    # BT-6877: the editors re-check their text against the new names.
+    assert_push_event(view, "lint_refresh", %{})
   end
 
   defp flush_bindings_reads do

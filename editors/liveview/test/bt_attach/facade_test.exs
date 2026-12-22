@@ -125,15 +125,15 @@ defmodule BtAttach.FacadeTest do
 
     # BT-2556: parse-only diagnostics for the CodeMirror editors. BT-2569: `mode`
     # selects the parse grammar ("expression" | "method").
-    def diagnostics(code, mode),
+    def diagnostics(pid, code, mode),
       do:
-        record({:diagnostics, code, mode}) &&
+        record({:diagnostics, pid, code, mode}) &&
           {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
     # BT-4583: a file-backed buffer also names its source file.
-    def diagnostics(code, mode, source_path),
+    def diagnostics(pid, code, mode, source_path),
       do:
-        record({:diagnostics, code, mode, source_path}) &&
+        record({:diagnostics, pid, code, mode, source_path}) &&
           {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
     # BT-2557: test-runner pane — discovery + run.
@@ -744,58 +744,74 @@ defmodule BtAttach.FacadeTest do
 
   describe "parse-only diagnostics (BT-2556)" do
     test "diagnostics routes to the client and passes the buffer through" do
-      assert Facade.dispatch(:diagnostics, %{code: "1 +"}) ==
+      assert Facade.dispatch(:diagnostics, %{session_pid: self(), code: "1 +"}) ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
       # No `mode` given → the default "expression" grammar (the Workspace/REPL
       # editors).
-      assert {:diagnostics, "1 +", "expression"} in RecordingClient.calls()
+      assert {:diagnostics, self(), "1 +", "expression"} in RecordingClient.calls()
     end
 
     test "diagnostics forwards the parse mode for the method editor (BT-2569)" do
-      assert Facade.dispatch(:diagnostics, %{code: "decrement => self.value", mode: "method"}) ==
+      assert Facade.dispatch(:diagnostics, %{
+               session_pid: self(),
+               code: "decrement => self.value",
+               mode: "method"
+             }) ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
-      assert {:diagnostics, "decrement => self.value", "method"} in RecordingClient.calls()
+      assert {:diagnostics, self(), "decrement => self.value", "method"} in RecordingClient.calls()
     end
 
     test "an unknown or non-binary mode normalises to expression at the facade (BT-2569)" do
       # The facade is the shared boundary: anything but "method" degrades to the
       # safe default, so a non-binary mode never reaches the `is_binary/1`-guarded
       # client call. Both an unknown string and a non-binary normalise to "expression".
-      assert Facade.dispatch(:diagnostics, %{code: "x", mode: "bogus"}) ==
+      assert Facade.dispatch(:diagnostics, %{session_pid: self(), code: "x", mode: "bogus"}) ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
-      assert Facade.dispatch(:diagnostics, %{code: "x", mode: 42}) ==
+      assert Facade.dispatch(:diagnostics, %{session_pid: self(), code: "x", mode: 42}) ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
       calls = RecordingClient.calls()
-      assert {:diagnostics, "x", "expression"} in calls
-      refute {:diagnostics, "x", "bogus"} in calls
-      refute {:diagnostics, "x", 42} in calls
+      assert {:diagnostics, self(), "x", "expression"} in calls
+      refute {:diagnostics, self(), "x", "bogus"} in calls
+      refute {:diagnostics, self(), "x", 42} in calls
     end
 
     test "a non-empty source_path rides the call for a file-backed buffer (BT-4583)" do
-      assert Facade.dispatch(:diagnostics, %{code: "x", source_path: "/p/src/a.bt"}) ==
+      assert Facade.dispatch(:diagnostics, %{
+               session_pid: self(),
+               code: "x",
+               source_path: "/p/src/a.bt"
+             }) ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
 
-      assert {:diagnostics, "x", "expression", "/p/src/a.bt"} in RecordingClient.calls()
+      assert {:diagnostics, self(), "x", "expression", "/p/src/a.bt"} in RecordingClient.calls()
     end
 
     test "a nil, empty or non-binary source_path takes the path-less call (BT-4583)" do
       for path <- [nil, "", 42] do
-        assert {:ok, _} = Facade.dispatch(:diagnostics, %{code: "x", source_path: path})
+        assert {:ok, _} =
+                 Facade.dispatch(:diagnostics, %{
+                   session_pid: self(),
+                   code: "x",
+                   source_path: path
+                 })
       end
 
       calls = RecordingClient.calls()
-      assert Enum.count(calls, &(&1 == {:diagnostics, "x", "expression"})) == 3
-      refute Enum.any?(calls, &match?({:diagnostics, _, _, _}, &1))
+      assert Enum.count(calls, &(&1 == {:diagnostics, self(), "x", "expression"})) == 3
+      refute Enum.any?(calls, &match?({:diagnostics, _, _, _, _}, &1))
     end
 
     test "a bad shape is invalid params, with no dist call" do
-      # Non-binary code → no diagnostics round-trip. Diagnostics need no session,
-      # so the only shape check is on `code`.
-      assert Facade.dispatch(:diagnostics, %{code: 42}) == {:error, :invalid_params}
+      # Non-binary code or no session pid → no diagnostics round-trip.
+      assert Facade.dispatch(:diagnostics, %{session_pid: self(), code: 42}) ==
+               {:error, :invalid_params}
+
+      assert Facade.dispatch(:diagnostics, %{session_pid: nil, code: "x"}) ==
+               {:error, :invalid_params}
 
       assert RecordingClient.calls() == []
     end
@@ -803,7 +819,7 @@ defmodule BtAttach.FacadeTest do
     test "the observer role may see diagnostics (read capability)" do
       observer = %{role: :observer}
 
-      assert Facade.dispatch(:diagnostics, %{code: "x"}, observer) ==
+      assert Facade.dispatch(:diagnostics, %{session_pid: self(), code: "x"}, observer) ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "boom"}]}
     end
   end

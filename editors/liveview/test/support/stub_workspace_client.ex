@@ -1577,11 +1577,11 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   # the real compiler — this stub only needs to answer the shape so
   # `BtAttachWeb.Live.SystemBrowser`'s `diagnostics` event has something to
   # dispatch to without a real workspace node.
-  def diagnostics(_code, _mode), do: {:ok, []}
+  def diagnostics(_pid, _code, _mode), do: {:ok, []}
 
   # BT-4583: with a `source_path` the stub answers one info diagnostic naming
   # the path, so a LiveView test can see which file the request was scoped to.
-  def diagnostics(_code, _mode, source_path),
+  def diagnostics(_pid, _code, _mode, source_path),
     do:
       {:ok,
        [%{"from" => 0, "to" => 0, "severity" => "info", "message" => "scope: " <> source_path}]}

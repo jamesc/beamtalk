@@ -715,34 +715,38 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.hover(self(), "x") == {:error, {:unexpected_reply, :odd}}
     end
 
-    test "diagnostics/1 defaults mode to expression and normalizes each diagnostic" do
+    test "diagnostics/2 defaults mode to expression and normalizes each diagnostic" do
       diag = %{start: 0, end: 3, severity: :error, message: "bad token"}
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:diagnostics, [diag]}))
 
-      assert Workspace.diagnostics("1 +") ==
+      assert Workspace.diagnostics(self(), "1 +") ==
                {:ok, [%{"from" => 0, "to" => 3, "severity" => "error", "message" => "bad token"}]}
     end
 
-    test "diagnostics/2 accepts an explicit mode and a non-map entry degrades gracefully" do
+    test "diagnostics/3 accepts an explicit mode and a non-map entry degrades gracefully" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:diagnostics, [:not_a_map]}))
 
-      assert Workspace.diagnostics("body", "method") ==
+      assert Workspace.diagnostics(self(), "body", "method") ==
                {:ok, [%{"from" => 0, "to" => 0, "severity" => "error", "message" => ""}]}
     end
 
-    test "diagnostics/2 propagates a dispatch error" do
+    test "diagnostics/3 propagates a dispatch error" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:error, :parse_failed}))
-      assert Workspace.diagnostics("x", "expression") == {:error, :parse_failed}
+      assert Workspace.diagnostics(self(), "x", "expression") == {:error, :parse_failed}
     end
 
-    test "diagnostics/2 surfaces a badrpc as unreachable" do
+    test "diagnostics/3 surfaces a badrpc as unreachable" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, {:badrpc, :mock_scripted}))
-      assert Workspace.diagnostics("x", "expression") == {:error, {:unreachable, :mock_scripted}}
+
+      assert Workspace.diagnostics(self(), "x", "expression") ==
+               {:error, {:unreachable, :mock_scripted}}
     end
 
-    test "diagnostics/2 degrades an unrecognised reply to unexpected_reply" do
+    test "diagnostics/3 degrades an unrecognised reply to unexpected_reply" do
       mock_rpc(decode_ok({:beamtalk_repl_ops, :request}, :odd))
-      assert Workspace.diagnostics("x", "expression") == {:error, {:unexpected_reply, :odd}}
+
+      assert Workspace.diagnostics(self(), "x", "expression") ==
+               {:error, {:unexpected_reply, :odd}}
     end
   end
 

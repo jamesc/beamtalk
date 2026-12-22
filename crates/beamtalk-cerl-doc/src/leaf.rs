@@ -32,6 +32,7 @@
 //! | [`fname`]        | `'escaped_name'/arity`     | `docvec!["'", Document::String(f), "'/", …]` |
 //! | [`binary_lit`]   | `#{#<…>(…), …}#`            | `Document::String(Self::binary_string_literal(s))` |
 //! | [`embedded_text`] | `call 'erlang':'list_to_binary'("…")` | [`binary_lit`] of a source, doc or signature |
+//! | [`expression_binary_lit`] | [`binary_lit`] or [`embedded_text`], by size | [`binary_lit`] of user text in an expression |
 //! | [`annotated`]    | `( Expr -\| [Line, {'file', F}] )` | hand-rolled `-\|` annotation docvecs |
 
 use crate::Document;
@@ -278,6 +279,31 @@ pub fn embedded_text(s: impl AsRef<str>) -> Document<'static> {
     ]
 }
 
+/// The size from which a user's text is written as one string
+/// ([`expression_binary_lit`]) rather than a segment per byte (BT-6786). Below
+/// it the difference in compile cost is too small to matter.
+pub const LARGE_TEXT_BYTES: usize = 256;
+
+/// The binary of a user's text in an **expression**: a string literal, a REPL
+/// input's source. [`binary_lit`] up to [`LARGE_TEXT_BYTES`], [`embedded_text`]
+/// from there on. erlc folds both to the same BEAM literal.
+///
+/// The large form is a call until erlc folds it, so a pattern, a map-pattern
+/// key, a guard and `'__beamtalk_meta'/0` take [`binary_lit`] at every size.
+///
+/// ```text
+/// expression_binary_lit("hi") => #{#<104>(…),#<105>(…)}#
+/// expression_binary_lit(long) => call 'erlang':'list_to_binary'("…")
+/// ```
+#[must_use]
+pub fn expression_binary_lit(s: impl AsRef<str>) -> Document<'static> {
+    if s.as_ref().len() < LARGE_TEXT_BYTES {
+        binary_lit(s)
+    } else {
+        embedded_text(s)
+    }
+}
+
 /// `{'beamtalk_string', #{…}#}` — a Beamtalk `String` value (BT-4170).
 ///
 /// Class is construction type: a `String` is the tagged term
@@ -293,6 +319,13 @@ pub fn embedded_text(s: impl AsRef<str>) -> Document<'static> {
 #[must_use]
 pub fn tagged_string_lit(s: impl AsRef<str>) -> Document<'static> {
     docvec!["{'beamtalk_string', ", binary_lit(s), "}"]
+}
+
+/// [`tagged_string_lit`] for a string in an expression, over
+/// [`expression_binary_lit`] (BT-6786). Never for a pattern or a guard.
+#[must_use]
+pub fn tagged_string_expr(s: impl AsRef<str>) -> Document<'static> {
+    tag_string(expression_binary_lit(s))
 }
 
 /// `{'beamtalk_string', <binary>}` — tag an already-built binary document.
@@ -602,6 +635,20 @@ mod tests {
         assert_eq!(
             embedded_text("").to_pretty_string(),
             r#"call 'erlang':'list_to_binary'("")"#
+        );
+    }
+
+    #[test]
+    fn expression_binary_lit_switches_form_at_the_threshold() {
+        let short = "a".repeat(LARGE_TEXT_BYTES - 1);
+        let long = "a".repeat(LARGE_TEXT_BYTES);
+        assert_eq!(
+            expression_binary_lit(&short).to_pretty_string(),
+            binary_lit(&short).to_pretty_string()
+        );
+        assert_eq!(
+            expression_binary_lit(&long).to_pretty_string(),
+            embedded_text(&long).to_pretty_string()
         );
     }
 

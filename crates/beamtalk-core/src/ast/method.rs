@@ -315,11 +315,20 @@ impl MethodDefinition {
     /// (`constant_class_methods`) and a class-literal send of the selector
     /// answers it behind a static call key that the runtime installs only
     /// while that metadata still maps the selector to this value (BT-4363,
-    /// generalised from integers in BT-4504).
+    /// generalised from integers in BT-4504). A string of
+    /// [`LARGE_TEXT_BYTES`](beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES) or more
+    /// is not one.
     #[must_use]
     pub fn literal_constant_body(&self) -> Option<ConstantValue> {
         match self.body.as_slice() {
             [stmt] => match &stmt.expression {
+                // A large string is no constant: the term would sit in the
+                // module's metadata, a segment per byte (BT-6786).
+                Expression::Literal(Literal::String(text), _)
+                    if text.len() >= beamtalk_cerl_doc::leaf::LARGE_TEXT_BYTES =>
+                {
+                    None
+                }
                 Expression::Literal(literal, _) => ConstantValue::from_literal(literal),
                 Expression::Identifier(id) => ConstantValue::from_pseudo_variable(&id.name),
                 _ => None,
