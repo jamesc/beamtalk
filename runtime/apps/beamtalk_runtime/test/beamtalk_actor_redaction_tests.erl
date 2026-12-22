@@ -658,12 +658,29 @@ stop_reported_sup(Sup) ->
     ?awaitMessage({'DOWN', MRef, process, Sup, _}).
 
 %% Runs `Fun` with every log event captured at debug level; answers the events.
+%% In a process of its own: `Fun` traps exits, and EUnit runs later tests in
+%% the process that runs this one.
 logged(Fun) ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
-    beamtalk_test_log:with_capture(debug, fun() ->
-        Fun(),
-        beamtalk_test_log:collect(50)
-    end).
+    {Pid, MRef} = spawn_monitor(fun() ->
+        Result =
+            try
+                {ok,
+                    beamtalk_test_log:with_capture(debug, fun() ->
+                        Fun(),
+                        beamtalk_test_log:collect(50)
+                    end)}
+            catch
+                Class:Reason:Stack -> {raised, Class, Reason, Stack}
+            end,
+        exit({logged, Result})
+    end),
+    receive
+        {'DOWN', MRef, process, Pid, {logged, {ok, Events}}} ->
+            Events;
+        {'DOWN', MRef, process, Pid, {logged, {raised, Class, Reason, Stack}}} ->
+            erlang:raise(Class, Reason, Stack)
+    end.
 
 supervisor_reports(Events) ->
     [R || #{msg := {report, #{label := {supervisor, _}} = R}} <- Events].
@@ -730,6 +747,13 @@ failed_start_hides_start_args_test_() ->
      || {Kind, Module, Args} <- secret_children(),
         ChildStart <- child_starts(Module, Args#{mode => fail})
     ].
+
+%% These tests must not change the process that EUnit runs later tests in.
+supervisor_tests_leave_nothing_behind_test() ->
+    Before = process_info(self(), [trap_exit, messages]),
+    [ChildStart | _] = child_starts('bt@secret_worker', #{verifier => ?START_ARG}),
+    _ = logged(fun() -> start_crash_restart(ChildStart) end),
+    ?assertEqual(Before, process_info(self(), [trap_exit, messages])).
 
 %% A report about a class without secrets is not touched at all.
 supervisor_reports_without_secrets_unchanged_test_() ->
@@ -939,3 +963,17 @@ supervisor_proc_lib_report_fails_closed_test() ->
         ?assertEqual(?R, proplists:get_value(messages, Info)),
         ?assertEqual({exit, ?R, []}, proplists:get_value(error_info, Info))
     end).
+
+%% The class is named only by the queued request, the arguments also by the reason.
+supervisor_proc_lib_report_uses_one_slot_set_test() ->
+    Args = #{token => ?START_ARG},
+    Start = {beamtalk_supervisor, start_actor_child, [?MODULE, Args]},
+    #{msg := {report, #{report := [Info, Linked]} = Report}} =
+        Event = supervisor_proc_lib_event(Start),
+    Info1 = lists:keyreplace(error_info, 1, Info, {error_info, {exit, {crash, Args}, []}}),
+    Out = crash_info(
+        beamtalk_actor_redaction:crash_report_filter(
+            Event#{msg := {report, Report#{report := [Info1, Linked]}}}, []
+        )
+    ),
+    ?assertEqual({exit, {crash, #{token => ?R}}, []}, proplists:get_value(error_info, Out)).

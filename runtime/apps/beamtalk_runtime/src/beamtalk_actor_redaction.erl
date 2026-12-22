@@ -457,10 +457,14 @@ redact_supervisor_crash(Report) ->
 -spec redact_supervisor_info(list()) -> list().
 redact_supervisor_info(Info) ->
     try
+        Slots = mentioned_slots([
+            Value
+         || {Key, Value} <- Info, Key =:= messages orelse Key =:= error_info
+        ]),
         [
             case Item of
                 {Key, Value} when Key =:= messages; Key =:= error_info ->
-                    {Key, redact_slots(Value, mentioned_slots(Value))};
+                    {Key, redact_slots(Value, Slots)};
                 _ ->
                     Item
             end
