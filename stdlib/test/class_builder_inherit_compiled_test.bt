@@ -32,11 +32,7 @@ TestCase subclass: ClassBuilderInheritCompiledTest
   testInheritedCompiledMethodRunsOnBuilderInstance =>
     Collection classBuilder name: #BT6663Super;
       superclass: Collection;
-      methods: #{
-        #size => [:inst | 0],
-        #do: => [:inst :blk | nil],
-        #isEmpty => [:inst | inst size == 0]
-      };
+      methods: #{#size => [:inst | 0], #do: => [:inst :blk | nil]};
       register
     self.cls := Beamtalk classNamed: #BT6663Super
     instance := self.cls new

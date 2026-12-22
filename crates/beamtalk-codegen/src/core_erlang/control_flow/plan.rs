@@ -290,8 +290,8 @@ impl ModeChoice {
 /// loop. Read by [`ModeChoice::select`]'s `cond_has_state_effects` input
 /// so `while_loops.rs`'s mode-SELECTION check (ADR 0118 phase 3:
 /// a condition-only mutation must route a trivially-pure body to the
-/// mutation-threading path too — see `generate_while_true`/
-/// `generate_while_false`) shares one implementation with `ThreadingPlan`'s
+/// mutation-threading path too — see `generate_while`)
+/// shares one implementation with `ThreadingPlan`'s
 /// own gate, per AGENTS.md's no-duplicate-implementations rule.
 ///
 /// A class method threads no family at all (a class has no state of its

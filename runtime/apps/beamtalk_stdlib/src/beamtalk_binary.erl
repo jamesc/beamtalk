@@ -33,6 +33,7 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 | `byte_at/2`           | 0-based byte access, returns Integer           |
 | `part/3`              | Zero-copy slice via binary:part/3              |
 | `concat/2`            | Concatenate two binaries                       |
+| `split/2`             | Split at every match of a byte separator       |
 | `to_bytes/1`          | Binary → list of byte integers                 |
 | `fromBytes/1`        | Byte list → binary                             |
 | `as_string/1`         | Validate UTF-8, return Result ok:/error:        |
@@ -73,6 +74,9 @@ iteration, slicing, and conversion (ADR 0086 Phase 1).
 
 %% Instance methods — byte-level substring search (BT-4190)
 -export([includes_substring/2, index_of/2]).
+
+%% Instance methods — byte-level splitting (BT-6703)
+-export([split/2]).
 
 %% Instance methods — bit size, shared with Bitstring (ADR 0141, BT-4139)
 -export([bitSize/1]).
@@ -316,6 +320,21 @@ concat(A, B) ->
         <<"Argument must be a Binary; join a Bitstring from the Bitstring side (Bitstring>>concat:)">>
     ),
     <<BytesA/binary, BytesB/binary>>.
+
+-doc """
+Split at every match of `Separator`, on bytes (`Binary>>split:`).
+
+The pieces are bare Binaries. A match at either end, or two in a row, gives an
+empty piece. An empty separator gives the receiver as the only piece, as
+`String>>split:` does.
+""".
+-spec split(binary_or_string(), binary_or_string()) -> [binary()].
+split(Arg, Separator) ->
+    Bin = receiver_bytes(Arg, 'split:'),
+    case argument_bytes(Separator, 'split:') of
+        <<>> -> [Bin];
+        Sep -> binary:split(Bin, Sep, [global])
+    end.
 
 -doc """
 Bit count of a binary: 8 times its byte count (ADR 0141). A `String`

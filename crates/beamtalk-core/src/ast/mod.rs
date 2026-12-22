@@ -87,6 +87,7 @@
 //! - `well_known` — Compiler-recognised selectors ([`WellKnownSelector`])
 //! - `normalize` — Send-operand parenthesis normalisation (BT-4059)
 
+mod builder_cascade;
 mod class;
 mod expression;
 mod literal_comments;
@@ -99,6 +100,7 @@ pub(crate) mod visitor;
 pub mod well_known;
 
 // Re-export all public types so `use crate::ast::Foo` continues to work.
+pub use builder_cascade::BuilderCascade;
 pub use class::*;
 pub use expression::*;
 pub use literal_comments::{GapComments, GapSlot, LiteralCommentSlots, LiteralComments};

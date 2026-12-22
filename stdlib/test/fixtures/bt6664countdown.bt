@@ -1,0 +1,18 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6664: fixture for untyped_block_selectors_test.bt. Answers true until it
+// has counted down to zero.
+
+Actor subclass: Bt6664Countdown
+  state: left :: Integer = 0
+
+  left -> Integer => self.left
+
+  next -> Boolean =>
+    self.left > 0
+      ifTrue: [
+        self.left := self.left - 1
+        true
+      ]
+      ifFalse: [false]
