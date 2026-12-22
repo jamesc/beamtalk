@@ -143,7 +143,7 @@ fn collect_stored_blocks_and_loops<'a>(
             ..
         } => {
             if let Expression::Identifier(id) = target.as_ref() {
-                let block = match value.unwrap_parens() {
+                let block = match value.as_ref() {
                     Expression::Block(block) => Some((block, *span)),
                     _ => None,
                 };
@@ -163,7 +163,7 @@ fn collect_stored_blocks_and_loops<'a>(
             if matches!(
                 selector.well_known(),
                 Some(WellKnownSelector::WhileTrue | WellKnownSelector::WhileFalse)
-            ) && let Expression::Identifier(condition) = receiver.unwrap_parens()
+            ) && let Expression::Identifier(condition) = receiver.as_ref()
                 && let [argument] = arguments.as_slice()
                 && let Some(body) = while_body_block(argument)
             {
@@ -2728,7 +2728,6 @@ mod tests {
         for source in [
             in_method("    x := 0.\n    c := [x < 3].\n    c whileTrue: [x := x + 1]"),
             in_method("    x := 0.\n    c := [x > 3].\n    c whileFalse: [x := x + 1]"),
-            in_method("    x := 0.\n    c := ([x < 3]).\n    (c) whileTrue: [x := x + 1]"),
             in_method(
                 "    x := 0.\n    c := [x < 3].\n    c whileTrue: [flag ifTrue: [x := x + 1]]",
             ),
