@@ -69,7 +69,7 @@ to_binary({difference, Base, Excluded}) ->
 to_binary(Other) ->
     %% A shape this module does not know (a newer compiler): never crash a
     %% reader over a rendering gap.
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other])).
+    beamtalk_error:format_text("~tp", [Other]).
 
 -spec join(string(), [repr()]) -> iolist().
 join(Separator, Types) ->

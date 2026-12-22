@@ -326,7 +326,7 @@ render_result_unsafe(Value) ->
 
 -spec term_text(term()) -> binary().
 term_text(Value) ->
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Value])).
+    beamtalk_error:term_text(Value).
 
 %% An untagged map or a tuple holding no Beamtalk value: Erlang data an
 %% operator reads in Erlang term format.
@@ -432,7 +432,7 @@ rpc_client_main() ->
                 {ok, Value} ->
                     %% A node still running launcher code from before BT-5377
                     %% answers the raw value.
-                    io:format("~tp~n", [Value]),
+                    io:format("~tp~n", [beamtalk_value_redaction:redact(Value)]),
                     erlang:halt(0);
                 {script_exit, Code} ->
                     erlang:halt(Code);
@@ -453,7 +453,9 @@ rpc_client_main() ->
                     ),
                     erlang:halt(1);
                 {badrpc, Reason} ->
-                    io:format(standard_error, "rpc failed: ~p~n", [Reason]),
+                    io:format(standard_error, "rpc failed: ~p~n", [
+                        beamtalk_value_redaction:redact(Reason)
+                    ]),
                     erlang:halt(1)
             end;
         _ ->
@@ -541,7 +543,9 @@ ping_readiness(NodeStr, Other) ->
     %% answered without a readiness check. Say so rather than calling it
     %% "starting".
     {1, standard_error,
-        io_lib:format("~s answered but its boot status is unavailable: ~tp~n", [NodeStr, Other])}.
+        io_lib:format("~s answered but its boot status is unavailable: ~tp~n", [
+            NodeStr, beamtalk_value_redaction:redact(Other)
+        ])}.
 
 -doc """
 `bin/<name> stop`'s Erlang-side entry point. Expects

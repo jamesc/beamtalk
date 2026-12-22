@@ -947,9 +947,7 @@ move_class_rewrite_failed_error(ClassName, Reason) ->
     move_class_error(
         runtime_error,
         ClassName,
-        beamtalk_error:chars_to_binary(
-            io_lib:format("Could not move class '~ts': ~tp", [ClassNameBin, Reason])
-        )
+        beamtalk_error:format_text("Could not move class '~ts': ~tp", [ClassNameBin, Reason])
     ).
 
 %%% ----------------------------------------------------------------------------

@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6812: v3 renames the secret field.
+Value subclass: Bt6812Token
+  field: owner = "ann"
+  field: token = "s3cret-new"
+
+  class secretFields -> List(Symbol) => #(#token)

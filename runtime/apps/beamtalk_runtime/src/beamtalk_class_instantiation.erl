@@ -82,14 +82,27 @@ Called by `beamtalk_object_class` gen_server handle_call clauses.
 -doc """
 Handle the spawn protocol for actor creation.
 
-Actor spawn via dynamic class dispatch.
-Routes spawn/spawnWith: through class_send → {spawn, Args} protocol.
-Returns gen_server reply tuple.
+Actor spawn via dynamic class dispatch: `beamtalk_class_dispatch_caller:spawn_actor/4`
+calls it in the process that sent `spawn`/`spawnWith:` (ADR 0167 §3), on a module whose
+code is loaded. Answers the actor, or the error to raise.
+
+The actor is not linked to the sender, `native:` or not: the start link of a `native:`
+class's facade is dropped, so an actor started from a short-lived process does not die with
+it. It stays linked in a supervised child's factory (`?BT_SUPERVISOR_SPAWN_CONTEXT_KEY`),
+where the sender is the supervisor (`beamtalk_actor:safe_spawn/2` has the same rule).
 """.
 -spec handle_spawn(list(), class_name(), atom(), boolean()) ->
     {ok, #beamtalk_object{}} | {error, term()}.
 handle_spawn(Args, ClassName, Module, IsAbstract) ->
-    do_handle_spawn(plain, Args, ClassName, Module, IsAbstract).
+    Start = fun() -> do_handle_spawn(plain, Args, ClassName, Module, IsAbstract) end,
+    case
+        IsAbstract orelse
+            get(?BT_SUPERVISOR_SPAWN_CONTEXT_KEY) =:= true orelse
+            beamtalk_actor_start:native_backing_module(Module) =:= none
+    of
+        true -> Start();
+        false -> beamtalk_actor_start:start_unlinked(Start)
+    end.
 
 -spec spawn_function(spawn_variant()) -> spawn | spawn_monitored | spawn_monitored_async.
 spawn_function(plain) -> spawn;
@@ -106,7 +119,7 @@ spawn_selector(monitored_async, _) -> 'spawnMonitoredAsyncWith:'.
 
 %% BT-4443: every spawn that reaches a class's own `Module:spawn/0,1` /
 %% `Module:spawn_monitored/0,1` from the runtime — the dynamic route
-%% (`beamtalk_class_dispatch:class_send/3` → `{spawn, Args}` → here), a
+%% (`beamtalk_class_dispatch_caller:spawn_actor/4` → `handle_spawn/4`), a
 %% class-method `self spawn…` and the `Actor>>spawnMonitored` shims — checks
 %% the class's spawnable kind first (`beamtalk_supervisor:spawn_kind/1`, the
 %% one hierarchy walk shared with the shadowed static route,
@@ -117,10 +130,9 @@ spawn_selector(monitored_async, _) -> 'spawnMonitoredAsyncWith:'.
 %% either. `unknown` (an ancestor chain that cannot be followed) decides
 %% nothing and keeps the pre-check behaviour, as on the shadowed route. On
 %% the dynamic route `class_send/3` has already asked `spawn_kind/1` (through
-%% `is_supervisor/1`) in the caller; this second ask runs in the class
-%% process and stops at the first deciding ancestor (one or two ETS reads
-%% for an `Actor` subclass), which is cheaper than threading the answer
-%% through the `{spawn, Args}` protocol.
+%% `is_supervisor/1`); this second ask stops at the first deciding ancestor
+%% (one or two ETS reads for an `Actor` subclass), and a wait for the class to
+%% load may lie between the two.
 %%
 %% The unshadowed static route (`Point spawn` compiled to `Point:spawn/0`)
 %% never reaches this function, and the type checker's class-side
@@ -192,7 +204,7 @@ do_handle_spawn_checked(Variant, Args, ClassName, Module, false) ->
 Handle the new protocol for value type instantiation.
 
 ADR 0013: Value types support new/new:. Actor classes should use
-{spawn, Args} protocol via class_send.
+`handle_spawn/4` via class_send.
 
 Compiled classes go through the compiled path (`Module:new/0,1`).
 
@@ -378,7 +390,9 @@ check_init_args(Class, Selector, BaseState, InitArgs, ExtraAllowed) when
                 iolist_to_binary(
                     %% `~p` for the key: initialiser keys are user data and
                     %% need not be atoms.
-                    io_lib:format("Unknown field `~p` for class `~s`", [Bad, Class])
+                    io_lib:format("Unknown field `~p` for class `~s`", [
+                        beamtalk_value_redaction:redact(Bad), Class
+                    ])
                 )
             ),
             Error2 = beamtalk_error:with_hint(
@@ -405,7 +419,7 @@ Walks the superclass chain over ETS-only metadata reads
 (`lookup_instance_variables/1`, `lookup_superclass/1`, plus each level's
 own `__beamtalk_meta/0` `fields` when it has published none) — deliberately
 no `gen_server:call`, which issued from `init/1` while the spawning class
-server is still inside its own `{spawn, ...}` handler would deadlock the two
+server runs a class method that spawns would deadlock the two
 against each other (the same reason `beamtalk_class_publish:publish_reflection/1` exists). A
 level's published variables come from the same compiled meta `fields` list
 its registration passed in, so preferring them rejects no valid name.

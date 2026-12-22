@@ -611,9 +611,11 @@ validate_date(Y, Mo, D, Selector) ->
         true ->
             ok;
         false ->
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Invalid date: ~tp-~tp-~tp", [Y, Mo, D])
-            ),
+            Msg = beamtalk_error:format_text("Invalid date: ~tp-~tp-~tp", [
+                Y,
+                Mo,
+                D
+            ]),
             beamtalk_error:raise_type_error('DateTime', Selector, Msg)
     end.
 
@@ -623,27 +625,29 @@ validate_time(H, Mi, S, _Selector) when
 ->
     ok;
 validate_time(H, Mi, S, Selector) ->
-    Msg = beamtalk_error:chars_to_binary(io_lib:format("Invalid time: ~tp:~tp:~tp", [H, Mi, S])),
+    Msg = beamtalk_error:format_text("Invalid time: ~tp:~tp:~tp", [
+        H,
+        Mi,
+        S
+    ]),
     beamtalk_error:raise_type_error('DateTime', Selector, Msg).
 
 -spec validate_millisecond(integer(), atom()) -> ok.
 validate_millisecond(Ms, _Selector) when Ms >= 0, Ms =< 999 ->
     ok;
 validate_millisecond(Ms, Selector) ->
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("Invalid millisecond: ~tp (must be 0-999)", [Ms])
-    ),
+    Msg = beamtalk_error:format_text("Invalid millisecond: ~tp (must be 0-999)", [
+        Ms
+    ]),
     beamtalk_error:raise_type_error('DateTime', Selector, Msg).
 
 -spec validate_offset(integer(), atom()) -> ok.
 validate_offset(Off, _Selector) when is_integer(Off), Off >= -720, Off =< 840 ->
     ok;
 validate_offset(Off, Selector) ->
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Invalid offsetMinutes: ~tp (must be within the real-world UTC offset range, -720 to +840, i.e. -12:00 to +14:00)",
-            [Off]
-        )
+    Msg = beamtalk_error:format_text(
+        "Invalid offsetMinutes: ~tp (must be within the real-world UTC offset range, -720 to +840, i.e. -12:00 to +14:00)",
+        [Off]
     ),
     beamtalk_error:raise_type_error('DateTime', Selector, Msg).
 

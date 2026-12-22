@@ -53,6 +53,7 @@ PATTERNS=(
   "bare-erl-command|rust|crates|Command::new\(\"erl(\.exe)?\"\)|beamtalk_process::erl::ErlCommand (BT-6055): probe, eval_probe, node, detached_workspace_node and build_worker give every erl one program resolution, one epmd/crash-dump pin and one environment policy. Test setup in test modules and tests/ is exempt"
   "str-type-param|rust|crates/beamtalk-core/src/semantic_analysis/type_checker/validation crates/beamtalk-core/src/semantic_analysis/type_checker/inference crates/beamtalk-core/src/semantic_analysis/type_checker/shape_assignability.rs crates/beamtalk-core/src/semantic_analysis/trait_expansion.rs crates/beamtalk-core/src/semantic_analysis/protocol_registry.rs|([(,]%OR%[[:space:]]{4})[[:space:]]*(type_name%OR%type_text%OR%type_str%OR%declared_type%OR%declared_ty%OR%value_type%OR%value_ty%OR%expected_type%OR%actual_type%OR%expected_ty%OR%actual_ty%OR%param_type%OR%arg_type)[[:space:]]*:[[:space:]]*&[[:space:]]*(str%OR%EcoString)\b|take the structured type (InferredType, or DeclaredType before the boundary) and read its variant: a type judged from its text re-parses what the parser already read (ADR 0161). A parameter that is a class name for a method lookup is named *_class and comes from InferredType::selector_class()"
   "text-test-on-type-name|rust|crates/beamtalk-core/src/semantic_analysis/type_checker/validation crates/beamtalk-core/src/semantic_analysis/type_checker/inference crates/beamtalk-core/src/semantic_analysis/type_checker/shape_assignability.rs crates/beamtalk-core/src/semantic_analysis/trait_expansion.rs crates/beamtalk-core/src/semantic_analysis/protocol_registry.rs|\.(contains\('[%OR%]'\)%OR%starts_with\('#'\)%OR%starts_with\(\"#\"\))|match the type: a union is InferredType::Union / DeclaredType::Union, a symbol singleton is InferredType::Singleton / DeclaredType::Singleton, not a '|' or '#' in a name (ADR 0161)"
+  "raw-term-text|erl-src-join|runtime/apps|chars_to_binary\\([[:space:]]*io_lib:format\\([[:space:]]*\"[^\"]*~[0-9]*t?[pPwW]|beamtalk_error:format_text/2 or term_text/1 (BT-6812): a quoted term may hold a value with a secret field, which these redact"
   "try-stop|erl|runtime/apps|try[[:space:]]+gen_server:stop|beamtalk_test_proc:stop/1 or beamtalk_test_class:stop/1"
 )
 
@@ -96,7 +97,7 @@ files_for() { # kind pathspecs...
   fi
 }
 
-# Rust kind `rust-join` (scanned like `rust`): each line is matched together with the two lines
+# Kinds `rust-join` and `erl-src-join` (scanned like `rust` / `erl-src`): each line is matched together with the two lines
 # after it, so a call split across lines is still seen. Reported at its first line.
 join_lines() { # $1 = regex; the match must start on the first of the joined lines
   RE="$1" awk '
@@ -115,7 +116,7 @@ join_lines() { # $1 = regex; the match must start on the first of the joined lin
 
 # stdin: NUL file list; $1 = scan kind; $2 = regex. Prints matching file:line:text.
 match_lines() {
-  if [[ "$1" == rust-join ]]; then scan_files "$1" | join_lines "$2" || true
+  if [[ "$1" == *-join ]]; then scan_files "${1%-join}" | join_lines "$2" || true
   else scan_files "$1" | grep -E -- ":[0-9]+:.*($2)" || true; fi
 }
 
@@ -125,7 +126,7 @@ self_test() {
     IFS='|' read -r id kind specs re repl <<<"$spec"; re="${re//%OR%/|}"
     fx=$(ls scripts/ci/fixtures/banned-patterns/"$id".* 2>/dev/null | head -1 || true)
     if [[ -z "$fx" ]]; then echo "❌ no fixture for pattern '$id'"; fail=1; continue; fi
-    local skind="$kind"; [[ "$fx" == *.erl && "$kind" != erl-src ]] && skind=erl
+    local skind="$kind"; [[ "$fx" == *.erl && "$kind" != erl-src* ]] && skind=erl
     if [[ -z "$(printf '%s\0' "$fx" | match_lines "$skind" "$re")" ]]; then
       echo "❌ pattern '$id' did not fire on $fx"; fail=1
     fi
@@ -137,6 +138,9 @@ self_test() {
   [[ "$(grep -c . <<<"$out")" -eq 5 ]] || { echo "❌ send-form-call must flag all 5 fixture spellings (form::call, imported call, sequenced_runtime_call, tuple, one-line):"; echo "$out"; fail=1; }
   out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/sentinel-key-literal.erl | match_lines erl-src "'(\\\$beamtalk_class|__class_mod__|__skip_initialize__)'")"
   [[ "$(grep -c . <<<"$out")" -eq 1 ]] || { echo "❌ sentinel-key-literal must flag only the code line (want exactly 1 hit):"; echo "$out"; fail=1; }
+  # raw-term-text (erl-src-join): the one-line and the split call are flagged, a `~ts` text is not.
+  out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/raw-term-text.erl | match_lines erl-src-join 'chars_to_binary\([[:space:]]*io_lib:format\([[:space:]]*"[^"]*~[0-9]*t?[pPwW]')"
+  [[ "$(grep -c . <<<"$out")" -eq 2 ]] || { echo "❌ raw-term-text must flag exactly the 2 calls that write a term:"; echo "$out"; fail=1; }
   # Test-region and comment filtering for Rust scopes.
   out="$(printf '%s\0' scripts/ci/fixtures/banned-patterns/send-literal-in-test-mod.rs scripts/ci/fixtures/banned-patterns/send-literal-in-test-mod-attrs.rs | match_lines rust "'beamtalk_message_dispatch':'send'\\(")"
   [[ -z "$out" ]] || { echo "❌ test-module / comment lines were not skipped:"; echo "$out"; fail=1; }

@@ -136,7 +136,9 @@ that the Behaviour/Class libraries can rely on.
     classLiveName/1,
     %% ADR 0079: exposed for cross-module hierarchy checks
     walk_hierarchy/3,
-    publish_class_removed/2
+    publish_class_removed/2,
+    %% ADR 0167 §3: stops an actor a send started while its class was being removed.
+    kill_and_wait/1
 ]).
 
 -ifdef(TEST).
@@ -1794,9 +1796,9 @@ classReload(Self) ->
                     );
                 {error, Reason} ->
                     Error0 = beamtalk_error:new(reload_failed, ClassName),
-                    Msg = beamtalk_error:chars_to_binary(
-                        io_lib:format("Reload failed: ~tp", [Reason])
-                    ),
+                    Msg = beamtalk_error:format_text("Reload failed: ~tp", [
+                        Reason
+                    ]),
                     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
             end
     end.
@@ -2619,9 +2621,7 @@ ensure_code_step(_ClassName, _Module, _Step, true) ->
     ok;
 ensure_code_step(ClassName, Module, Step, false) ->
     Error0 = beamtalk_error:new(runtime_error, ClassName),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("Failed to ~tp module ~tp during unload", [Step, Module])
-    ),
+    Msg = beamtalk_error:format_text("Failed to ~tp module ~tp during unload", [Step, Module]),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg)).
 
 -doc """
@@ -2709,7 +2709,7 @@ supervisor_label(Sup, _Pid) -> atom_to_list(Sup).
 
 child_label(unreachable) -> "a supervisor that could not be queried";
 child_label(undefined) -> "dynamic child";
-child_label(Id) -> io_lib:format("child id ~tp", [Id]).
+child_label(Id) -> io_lib:format("child id ~tp", [beamtalk_value_redaction:redact(Id)]).
 
 -spec class_actor_pids(atom()) -> [pid()].
 class_actor_pids(ClassName) ->
@@ -2791,6 +2791,7 @@ stop_lazily_recovered_class(ClassName) ->
             ok
     end.
 
+-doc "Kill the actor `Pid` of a class that is being removed and wait until it is dead.".
 -spec kill_and_wait(pid()) -> ok.
 kill_and_wait(Pid) ->
     Ref = erlang:monitor(process, Pid),

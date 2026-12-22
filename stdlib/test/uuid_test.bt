@@ -71,6 +71,74 @@ TestCase subclass: UuidTest
     self assert: (b >= a)
     self deny: (b < a)
 
+  // ===== v7After: =====
+  testV7AfterIsStrictlyIncreasingOver10000 =>
+    last := Uuid v7
+    (1 to: 10000) do: [:_ |
+      next := Uuid v7After: last
+      self assert: (last < next)
+      last := next
+    ]
+    self assert: last version equals: 7
+
+  testV7AfterKeepsVersionAndVariant =>
+    next := Uuid v7After: Uuid v7
+    self assert: next version equals: 7
+    self assert: (#("8", "9", "a", "b") includes: (next asString at: 20))
+
+  testV7AfterAPreviousInTheFuture =>
+    // As when the clock has gone back: the time of `previous` is kept.
+    future := (Uuid fromString: "f0000000-0000-7000-8000-000000000000") unwrap
+    first := Uuid v7After: future
+    second := Uuid v7After: first
+    self assert: (future < first)
+    self assert: (first < second)
+    self assert: (first asString take: 13) equals: "f0000000-0000"
+
+  testV7AfterAFullCounterMovesToTheNextMillisecond =>
+    full := (Uuid fromString: "f0000000-0000-7fff-bfff-ffffffffffff") unwrap
+    next := Uuid v7After: full
+    self assert: (full < next)
+    self assert: (next asString take: 13) equals: "f0000000-0001"
+    self assert: next version equals: 7
+
+  testV7AfterAnOlderPreviousUsesTheCurrentTime =>
+    old := (Uuid fromString: "00000000-0000-7fff-bfff-ffffffffffff") unwrap
+    before := Uuid v7
+    Timer sleep: 2  // sleep: the next id must be of a later millisecond
+    next := Uuid v7After: old
+    self assert: (before < next)
+
+  testV7AfterTheLargestUuidRaises =>
+    largest := (Uuid fromString: "ffffffff-ffff-7fff-bfff-ffffffffffff") unwrap
+    self should: [Uuid v7After: largest] raise: #invalid_argument
+
+  testV7AfterRejectsAPreviousThatIsNotVersion7 =>
+    self should: [Uuid v7After: Uuid v4] raise: #invalid_argument
+    // Version 7, but not the RFC 9562 variant.
+    other := (Uuid fromString: "00000000-0000-7000-c000-000000000000") unwrap
+    self should: [Uuid v7After: other] raise: #invalid_argument
+
+  testV7AfterRejectsANonUuid =>
+    @expect type
+    self should: [Uuid v7After: "550e8400-e29b-41d4-a716-446655440000"] raise: #type_error
+
+  // ===== fromBinary: =====
+  testFromBinaryRoundTrips =>
+    #(Uuid v4, Uuid v7) do: [:id | self assert: (Uuid fromBinary: id asBinary) unwrap equals: id]
+    bytes := Binary fromBytes: #(255, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0)
+    self assert: (Uuid fromBinary: bytes) unwrap asBinary equals: bytes
+
+  testFromBinaryRejectsOtherSizes =>
+    self assert: (Uuid fromBinary: (Binary fromBytes: #())) isError
+    self assert: (Uuid fromBinary: (Binary fromBytes: (1 to: 15) asList)) isError
+    self assert: (Uuid fromBinary: (Binary fromBytes: (1 to: 17) asList)) isError
+    self assert: (Uuid fromBinary: (Binary fromBytes: #(1))) error kind equals: #invalid_argument
+
+  testFromBinaryRejectsANonBinary =>
+    @expect type
+    self should: [Uuid fromBinary: 5] raise: #type_error
+
   // ===== Parse / print round-trip =====
   testFromStringParsesCanonicalForm =>
     result := Uuid fromString: "550e8400-e29b-41d4-a716-446655440000"

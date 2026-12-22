@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // ADR 0142 / BT-4303: a stateless class. Its class methods run in the caller,
-// except the process-bound selector `run:` (ADR 0142 §1 rule 3).
+// except the process-bound selector `startLink:` (ADR 0142 §1 rule 3). `run:` is not
+// process-bound since ADR 0167 §3.
 
 Object subclass: CmicProbe
 
@@ -13,5 +14,7 @@ Object subclass: CmicProbe
   class each: items do: aBlock => items collect: [:x | aBlock value: x]
 
   class double: x => x * 2
+
+  class startLink: aBlock => aBlock value
 
   class run: aBlock => aBlock value
