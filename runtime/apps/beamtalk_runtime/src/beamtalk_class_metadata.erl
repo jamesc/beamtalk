@@ -1793,7 +1793,7 @@ lookup_defines_user_class_new0(Name) ->
 Does any ancestor of `Name` define a class-side `new` that is user code
 (BT-4479)? A class with no `new` of its own must run that ancestor's
 constructor, not its synthesized `new/0` (`Announcer subclass: MyAnnouncer`,
-then `MyAnnouncer new`): the class process routes `{new, []}` through class
+then `MyAnnouncer new`): `beamtalk_class_constructor` routes `new` through class
 dispatch and the direct constructor path declines
 (`beamtalk_class_dispatch:lookup_direct_constructor/3`) while this is `true`.
 
@@ -1820,8 +1820,8 @@ chain_has_user_new0(Name) ->
 
 -doc """
 Whether `Name` has no `new` of its own and inherits a user class-side `new`
-(BT-4479): the one rule both the class process's `{new, []}` handler
-(`beamtalk_object_class`) and the direct constructor verdict
+(BT-4479): the one rule both the owner path
+(`beamtalk_class_constructor`) and the direct constructor verdict
 (`beamtalk_class_dispatch:lookup_direct_constructor/3`) apply, so the two
 paths run the same `new`. A class whose own `defines_user_class_new0` is
 `true` has its own `class new`, which dispatch finds first, so the chain is

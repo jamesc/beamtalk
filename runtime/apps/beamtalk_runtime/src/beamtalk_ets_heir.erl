@@ -50,6 +50,7 @@ runtime decides a table's owner and heir.
     maybe_set_heir/1,
     adopt_owned_tables/0,
     reclaim/1,
+    drop/1,
     ensure_table/2,
     ensure_shared_table/2,
     ensure_heir_owned_table/2
@@ -166,6 +167,18 @@ reclaim(Table) ->
                 #{stopping => true}
             )
     end.
+
+-doc """
+Delete `Table` if the heir owns it: a table inherited from a process that crashed and that
+nothing will take back. `{error, not_owner}` when another process owns it or it is gone.
+""".
+-spec drop(ets:table()) -> ok | {error, not_owner | no_heir}.
+drop(Table) ->
+    beamtalk_call_failure:tolerate_gone(
+        fun() -> gen_server:call(?MODULE, {drop, Table}) end,
+        {error, no_heir},
+        #{stopping => true}
+    ).
 
 -doc """
 Create a named table owned by the caller, or take it back from the heir.
@@ -324,6 +337,14 @@ handle_call({reclaim, Table}, {CallerPid, _Tag}, State) ->
                 {error, not_owner}
         end,
     {reply, Reply, State};
+handle_call({drop, Table}, _From, State) ->
+    case ets:info(Table, owner) =:= self() of
+        true ->
+            true = ets:delete(Table),
+            {reply, ok, State};
+        false ->
+            {reply, {error, not_owner}, State}
+    end;
 handle_call({create_table, Name, Opts}, _From, State) ->
     %% A bad request must never crash this process: its tables would go with it.
     Reply =

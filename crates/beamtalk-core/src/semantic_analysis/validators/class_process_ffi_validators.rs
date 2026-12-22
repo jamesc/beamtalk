@@ -123,7 +123,9 @@ const CLASS_METHOD_FFI: &[ClassMethodFfi] = &[
 /// The functions a class-side constructor may call and still run in the caller
 /// (ADR 0167 §4): each creates nothing tied to the process that runs it (no
 /// ETS table, port, socket, link, monitor, registered name or timer), does not
-/// act on that process, and calls no block it is given. The only list the
+/// act on that process, and calls no block it is given. It may call methods of
+/// the argument itself: `List new: aSet` sends `asList` to the set, which then
+/// runs in the caller, as any send to that object does. The only list the
 /// classifier reads (`ClassHierarchy::explicit_class_constructor_shape`),
 /// for a `(Erlang mod) fn` call and for the backing function of a
 /// `self delegate` alike.
@@ -179,6 +181,16 @@ fn row_for_send(
 pub(crate) fn ffi_call_is_resource_free(module: &str, selector: &MessageSelector) -> bool {
     erlang_function_name(selector)
         .is_some_and(|function| RESOURCE_FREE_FFI.contains(&(module, function.as_str())))
+}
+
+/// [`RESOURCE_FREE_FFI`] as text, for a cache that stores verdicts made from it
+/// (`beamtalk build`'s Pass 1 cache): another list means another key.
+pub(crate) fn resource_free_ffi_key() -> String {
+    let rows: Vec<String> = RESOURCE_FREE_FFI
+        .iter()
+        .map(|(module, function)| format!("{module}:{function}"))
+        .collect();
+    rows.join(" ")
 }
 
 /// Runs the `class-method-process-resource` lint over every class-side method
