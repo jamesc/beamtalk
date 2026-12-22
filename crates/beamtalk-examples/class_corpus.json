@@ -7577,6 +7577,7 @@
       "uppercase",
       "lowercase",
       "asciiLowercase",
+      "asNFC",
       "capitalize",
       "trim",
       "trimLeft",
@@ -7698,6 +7699,11 @@
         "selector": "asciiLowercase",
         "signature": "asciiLowercase",
         "doc": "Convert only the ASCII letters A-Z to lowercase.\n\nUnlike `lowercase`, every other character (including non-ASCII letters\nsuch as \"É\" or \"İ\") passes through unchanged. Use for protocol tokens\nsuch as HTTP header names. Single O(n) pass.\n\n## Examples\n```beamtalk\n\"Content-TYPE\" asciiLowercase    // => \"content-type\"\n\"ÉA\" asciiLowercase              // => \"Éa\"\n```"
+      },
+      {
+        "selector": "asNFC",
+        "signature": "asNFC",
+        "doc": "The receiver in Unicode Normalization Form C (composed).\n\nText that looks the same can be spelled with different code points: \"é\"\nis one (U+00E9) or two (\"e\" and U+0301). Such Strings are not equal until\nboth are normalised. Text already in NFC is answered unchanged. Raises\n`type_error` if the receiver is not valid UTF-8 (only possible after\n`asStringUnchecked`).\n\n## Examples\n```beamtalk\n(String fromCodePoints: #(101, 769)) asNFC =:= (String fromCodePoint: 233)\n// => true\n\"hello\" asNFC    // => \"hello\"\n```"
       },
       {
         "selector": "capitalize",
@@ -8645,6 +8651,7 @@
       "erlangVersion",
       "pid",
       "uniqueId",
+      "uptime",
       "halt",
       "halt:"
     ],
@@ -8713,6 +8720,12 @@
         "selector": "uniqueId",
         "signature": "uniqueId",
         "doc": "Return a unique positive monotonic integer.\n\nEach call returns a value strictly greater than any previous call\nwithin this VM instance. Useful for generating unique IDs.\n\n## Examples\n```beamtalk\nSystem uniqueId\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "uptime",
+        "signature": "uptime",
+        "doc": "How long the node has been up.\n\nMeasured on the monotonic clock from the start of the runtime system, so\na change to the wall clock does not move it. To millisecond precision.\n\n## Examples\n```beamtalk\nSystem uptime isNegative\n// => false\n```",
         "class_side": true
       },
       {
@@ -10021,7 +10034,7 @@
   {
     "name": "Uuid",
     "superclass": "Value",
-    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
+    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified — use `v7After:` where each id must sort after\nthe one before. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
     "methods": [
       "asString",
       "asBinary",
@@ -10031,6 +10044,8 @@
       "new:",
       "v4",
       "v7",
+      "v7After:",
+      "fromBinary:",
       "fromString:",
       "isValid:"
     ],
@@ -10076,6 +10091,18 @@
         "selector": "v7",
         "signature": "v7",
         "doc": "Generate a time-ordered (version 7) Uuid.\n\nEmbeds the current Unix time in milliseconds in the high 48 bits, so\nUuids from different milliseconds sort chronologically. There is no\nsub-millisecond counter, so Uuids generated within the same millisecond\nsort in an unspecified relative order.\n\n## Examples\n```beamtalk\nUuid v7 version                             // => 7\n```",
+        "class_side": true
+      },
+      {
+        "selector": "v7After:",
+        "signature": "v7After: previous",
+        "doc": "A version 7 Uuid that sorts after `previous`.\n\nThe result sorts after `previous` also within the same millisecond, and\nif the clock has gone back since `previous` was made (or `previous` is\notherwise in the future). Its 74 non-time bits are a counter (\"Monotonic\nRandom\", RFC 9562 §6.2): when the current millisecond is later than that\nof `previous`, the counter starts again at a random value; otherwise the\ntime of `previous` is kept and the counter goes up by a random step. A\ncounter that runs out moves on to the next millisecond.\n\nThe order holds along a chain of calls only: keep the last Uuid and hand\nit to the next call. After a restart, hand in the greatest one stored.\n\n`previous` must be a version 7 Uuid with the RFC 9562 variant (as `v7`\nmakes). Any other Uuid raises `invalid_argument`, as does the largest\nversion 7 Uuid (`ffffffff-ffff-7fff-bfff-ffffffffffff`), which nothing\nsorts after.\n\n## Examples\n```beamtalk\nprevious := Uuid v7\nprevious < (Uuid v7After: previous)          // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "fromBinary:",
+        "signature": "fromBinary: bytes",
+        "doc": "A Uuid from its 16 raw bytes, the inverse of `asBinary`.\n\nAny 16 bytes are accepted, whatever their version and variant bits.\nReturns `Result error:` (`invalid_argument`) for any other size.\n\n## Examples\n```beamtalk\nid := Uuid v4\n(Uuid fromBinary: id asBinary) unwrap =:= id             // => true\n(Uuid fromBinary: (Binary fromBytes: #(1, 2))) isError   // => true\n```",
         "class_side": true
       },
       {

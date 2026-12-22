@@ -2132,6 +2132,26 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     expected := "error:#type_error"
     self assert: out equals: expected
 
+  /// Uuid class `fromBinary:`, parameter `bytes` :: `Binary`, passed a Binary: must keep returning
+  /// what it returns today.
+  testUuidClassFromBinaryP1WithBinary =>
+    recv := self id: Uuid
+    x0 := self id: (Binary fromBytes: #(97, 98))
+    call := [recv fromBinary: x0]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
+  /// Uuid class `fromBinary:`, parameter `bytes` :: `Binary`, passed a String: must keep returning
+  /// what it returns today.
+  testUuidClassFromBinaryP1WithString =>
+    recv := self id: Uuid
+    x0 := self id: "ab"
+    call := [recv fromBinary: x0]
+    out := self describeClass: call
+    expected := "ok:Result"
+    self assert: out equals: expected
+
   /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed a Binary: must keep
   /// returning what it returns today.
   testUuidClassFromStringP1WithBinary =>

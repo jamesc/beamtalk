@@ -74,7 +74,7 @@ the same way.
 %% self` FFI dispatch, not @primitive — see docs/beamtalk-native-erlang.md
 %% "The naming rule": function name is the first keyword with its colon
 %% removed, no case conversion, so these are camelCase not snake_case).
--export([urlEncoded/1, urlDecoded/1]).
+-export([urlEncoded/1, urlDecoded/1, asNFC/1]).
 
 -doc """
 1-based grapheme access. Returns the grapheme at the given index.
@@ -762,6 +762,18 @@ urlDecoded({beamtalk_string, Str}) when is_binary(Str) ->
             raise_url_decode_error(
                 <<"Malformed percent-encoding; a '%' must be followed by two hex digits">>
             )
+    end.
+
+-doc """
+Unicode Normalization Form C. Raises a `type_error` for invalid UTF-8.
+""".
+-spec asNFC(t()) -> t().
+asNFC({beamtalk_string, Str}) when is_binary(Str) ->
+    case beamtalk_binary:check_utf8(Str) of
+        {ok, _} ->
+            beamtalk_primitive:string_from_binary(unicode:characters_to_nfc_binary(Str));
+        {error, _} ->
+            beamtalk_error:raise_type_error('String', 'asNFC', <<"String is not valid UTF-8">>)
     end.
 
 %%% ============================================================================

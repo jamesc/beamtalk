@@ -1492,6 +1492,16 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Uuid class>>fromBinary: #0 on Uuid ~ Binary": {
+   "class": "Result",
+   "display": "Result error: invalid_argument error in 'fromBinary:' on Uuid\nHint: A Uuid is 16 bytes, got 2",
+   "status": "ok"
+  },
+  "Uuid class>>fromBinary: #0 on Uuid ~ String": {
+   "class": "Result",
+   "display": "Result error: invalid_argument error in 'fromBinary:' on Uuid\nHint: A Uuid is 16 bytes, got 2",
+   "status": "ok"
+  },
   "Uuid class>>fromString: #0 on Uuid ~ Binary": {
    "class": "Result",
    "display": "Result error: parse_error error in 'fromString:' on Uuid\nHint: Expected canonical UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (hex digits)",
@@ -3179,12 +3189,22 @@
    "kind": "#type_error",
    "status": "error"
   },
+  "Uuid class>>fromBinary: #0 on Uuid": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
   "Uuid class>>fromString: #0 on Uuid": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"
   },
   "Uuid class>>isValid: #0 on Uuid": {
+   "form": "arg",
+   "kind": "#type_error",
+   "status": "error"
+  },
+  "Uuid class>>v7After: #0 on Uuid": {
    "form": "arg",
    "kind": "#type_error",
    "status": "error"

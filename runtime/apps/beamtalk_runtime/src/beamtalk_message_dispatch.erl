@@ -167,10 +167,10 @@ send(Receiver, Selector, Args) ->
                 local_class_pid(Receiver, ClassPid, Selector), Selector, Args
             );
         {actor, Ref, ActorClass} ->
-            case asks_hash(Selector, Args) of
-                true ->
-                    erlang:phash2(Receiver);
-                false ->
+            case from_reference(Receiver, Selector, Args) of
+                {answer, Value} ->
+                    Value;
+                ask_actor ->
                     %% ADR 0043: sync-by-default — use gen_server:call so the
                     %% send returns the value directly, not a Future. The
                     %% record's class rides along (BT-4113), so the send never
@@ -181,28 +181,55 @@ send(Receiver, Selector, Args) ->
             dead_send(Receiver, ClassName, Selector, Args)
     end.
 
-%% Whether the send answers `hash`, itself or through `perform:`. An actor is
-%% not asked: `x hash` is compiled to `phash2` of the reference the caller holds,
-%% which for a named actor differs from the actor's own `self` (BT-6774). No
-%% class can define `hash`, so nothing is skipped.
--spec asks_hash(atom(), list()) -> boolean().
-asks_hash(hash, []) ->
-    true;
-asks_hash('perform:', [Target]) when is_atom(Target) -> asks_hash(Target, []);
-asks_hash('perform:withArguments:', [Target, Args]) when is_atom(Target), is_list(Args) ->
-    asks_hash(Target, Args);
-asks_hash('perform:withArguments:timeout:', [Target, Args, _]) when
+%% The selectors the compiler inlines at a direct send, which therefore never
+%% reach an actor: each is answered from the reference the caller holds, sent
+%% itself or through `perform:` (BT-6774). Asking the actor gives another
+%% answer, because a named reference differs from the actor's own `self`, and a
+%% stopped or unreachable actor cannot answer at all. A class's own `isNil` is
+%% skipped, as at a direct send. The `ifNotNil:` forms are not here: their
+%% blocks are run by whoever answers. The list is pinned to the compiler by
+%% `actor_reference_selectors_conformance.json`.
+-spec from_reference(term(), atom(), list()) -> {answer, term()} | ask_actor.
+from_reference(Ref, yourself, []) ->
+    {answer, Ref};
+from_reference(Ref, class, []) ->
+    {answer, beamtalk_primitive:class_of_object(Ref)};
+from_reference(Ref, hash, []) ->
+    {answer, erlang:phash2(Ref)};
+from_reference(_Ref, isNil, []) ->
+    {answer, false};
+from_reference(_Ref, notNil, []) ->
+    {answer, true};
+from_reference(Ref, 'respondsTo:', [Selector]) when is_atom(Selector) ->
+    {answer, beamtalk_primitive:responds_to(Ref, Selector)};
+from_reference(Ref, 'ifNil:', [_Block]) ->
+    {answer, Ref};
+from_reference(Ref, '=:=', [Other]) ->
+    {answer, Ref =:= Other};
+from_reference(Ref, '=/=', [Other]) ->
+    {answer, Ref =/= Other};
+from_reference(Ref, '==', [Other]) ->
+    {answer, Ref == Other};
+from_reference(Ref, '/=', [Other]) ->
+    {answer, Ref /= Other};
+from_reference(Ref, 'perform:', [Target]) when is_atom(Target) ->
+    from_reference(Ref, Target, []);
+from_reference(Ref, 'perform:withArguments:', [Target, Args]) when
     is_atom(Target), is_list(Args)
 ->
-    asks_hash(Target, Args);
-asks_hash(_, _) ->
-    false.
+    from_reference(Ref, Target, Args);
+from_reference(Ref, 'perform:withArguments:timeout:', [Target, Args, _]) when
+    is_atom(Target), is_list(Args)
+->
+    from_reference(Ref, Target, Args);
+from_reference(_, _, _) ->
+    ask_actor.
 
 -spec dead_send(term(), atom(), atom(), list()) -> term().
 dead_send(Receiver, ClassName, Selector, Args) ->
-    case asks_hash(Selector, Args) of
-        true -> erlang:phash2(Receiver);
-        false -> reraise_actor_dead(ClassName, Selector)
+    case from_reference(Receiver, Selector, Args) of
+        {answer, Value} -> Value;
+        ask_actor -> reraise_actor_dead(ClassName, Selector)
     end.
 
 -doc """
@@ -233,9 +260,11 @@ send(Receiver, Selector, Args, Timeout) ->
                 local_class_pid(Receiver, ClassPid, Selector), Selector, Args, Timeout
             );
         {actor, Ref, ActorClass} ->
-            case asks_hash(Selector, Args) of
-                true -> erlang:phash2(Receiver);
-                false -> beamtalk_actor:sync_send_known(Ref, ActorClass, Selector, Args, Timeout)
+            case from_reference(Receiver, Selector, Args) of
+                {answer, Value} ->
+                    Value;
+                ask_actor ->
+                    beamtalk_actor:sync_send_known(Ref, ActorClass, Selector, Args, Timeout)
             end;
         {dead, ClassName} ->
             dead_send(Receiver, ClassName, Selector, Args)

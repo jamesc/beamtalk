@@ -584,3 +584,58 @@ number_comparison_returns_result_on_success() ->
     ?assertEqual(
         true, beamtalk_message_dispatch:send_number_comparison(2, '<', [3], '<')
     ).
+
+%%% `perform:` answers from the caller's reference wherever a direct send is
+%%% inlined by the compiler, so a remote or unreachable actor is never asked
+%%% (BT-6774).
+
+perform_inlined_selector_asks_no_actor_test() ->
+    Ref = #beamtalk_object{
+        class = 'Counter',
+        class_mod = test_counter,
+        pid = beamtalk_dist_test_helper:unreachable_pid(bt6774_ghost)
+    },
+    Perform = fun(Selector, Args) ->
+        beamtalk_message_dispatch:send(Ref, 'perform:withArguments:', [Selector, Args])
+    end,
+    ?assertEqual(Ref, Perform(yourself, [])),
+    ?assertEqual(beamtalk_primitive:class_of_object(Ref), Perform(class, [])),
+    ?assertEqual(erlang:phash2(Ref), Perform(hash, [])),
+    ?assertEqual(false, Perform(isNil, [])),
+    ?assertEqual(true, Perform(notNil, [])),
+    ?assertEqual(true, Perform('=:=', [Ref])),
+    ?assertEqual(false, Perform('=/=', [Ref])),
+    ?assertEqual(true, Perform('==', [Ref])),
+    ?assertEqual(false, Perform('/=', [Ref])),
+    ?assertEqual(Ref, beamtalk_message_dispatch:send(Ref, 'perform:', [yourself], 100)).
+
+%% The Rust half, `actor_reference_selectors_drift.rs`, checks the same fixture
+%% against what the compiler inlines.
+every_answered_selector_in_the_fixture_asks_no_actor_test() ->
+    #{<<"answered">> := Rows} = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "actor_reference_selectors_conformance.json"
+    ]),
+    Ref = #beamtalk_object{
+        class = 'Counter',
+        class_mod = test_counter,
+        pid = beamtalk_dist_test_helper:unreachable_pid(bt6774_fixture)
+    },
+    lists:foreach(
+        fun(#{<<"selector">> := Name, <<"argument">> := Kind}) ->
+            Args =
+                case Kind of
+                    <<"none">> -> [];
+                    <<"receiver">> -> [Ref];
+                    <<"symbol">> -> [increment];
+                    <<"block">> -> [fun() -> nil end]
+                end,
+            %% Asking the unreachable actor would raise.
+            beamtalk_message_dispatch:send(Ref, binary_to_atom(Name), Args)
+        end,
+        Rows
+    ).
