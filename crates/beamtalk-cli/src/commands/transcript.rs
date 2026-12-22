@@ -53,9 +53,13 @@ pub fn run(paths: &BeamtalkPaths, name_or_id: Option<&str>, recent: Option<usize
     let node_info = workspace::get_node_info(paths, &workspace_id)?
         .ok_or_else(|| miette!("No workspace found. Start one with `beamtalk repl`."))?;
 
-    // Verify node is actually running
+    // Verify node is actually running. `node.info` stays either way: a reader
+    // does not get to forget a node that is hung (BT-6894) or that crashed
+    // (`list` shows it as stale, BT-5401); the next start cleans it up.
     if !workspace::is_node_running(paths, &node_info, Some(&workspace_id)) {
-        workspace::cleanup_stale_node_info(paths, &workspace_id)?;
+        if let Some(err) = workspace::unresponsive_node_error(&workspace_id, &node_info) {
+            return Err(err);
+        }
         return Err(miette!(
             "No workspace found. Start one with `beamtalk repl`."
         ));
@@ -495,7 +499,7 @@ mod tests {
         }
 
         #[test]
-        fn node_not_running_errors_and_cleans_up() {
+        fn node_not_running_errors() {
             let home = crate::commands::test_support::TestHome::new();
             let paths = home.paths();
             // `closed_port` never has a listener (BT-4058) — the TCP
@@ -505,6 +509,24 @@ mod tests {
 
             let err = run(paths, Some(&fixture.id), None).unwrap_err();
             assert!(err.to_string().contains("No workspace found"), "got: {err}");
+        }
+
+        /// BT-6894: a node that is alive but silent is named, not forgotten.
+        #[test]
+        fn hung_node_is_named_and_kept_on_record() {
+            use crate::commands::workspace::{get_node_info, storage::save_node_info};
+            let home = crate::commands::test_support::TestHome::new();
+            let paths = home.paths();
+            let pid = std::process::id();
+            let fixture = WorkspaceFixture::new(paths, "hung", closed_port(), pid);
+            let mut info = get_node_info(paths, &fixture.id).unwrap().unwrap();
+            info.start_time = beamtalk_workspace::pid_liveness::proc_start_time(pid);
+            save_node_info(paths, &fixture.id, &info).unwrap();
+
+            let err = run(paths, Some(&fixture.id), None).unwrap_err().to_string();
+            assert!(err.contains(&format!("PID {pid}")), "got: {err}");
+            assert!(err.contains("--force"), "got: {err}");
+            assert!(get_node_info(paths, &fixture.id).unwrap().is_some());
         }
 
         #[test]

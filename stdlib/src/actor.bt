@@ -859,8 +859,9 @@ Object subclass: Actor
   /// report, and a `#transient` supervised child is not restarted. Any
   /// other reason (an error, an exception) is a crash — it is logged, a
   /// `#transient` child is restarted, and any process linked to the actor
-  /// (its supervisor, or the spawner of a `spawnAs:` actor) receives the
-  /// exit signal. Plain `spawn` / `spawnWith:` do not link.
+  /// (its supervisor, for a supervised child) receives the exit signal.
+  /// `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` do not link the
+  /// actor to its creator.
   ///
   /// From another process this waits up to 5 seconds for the actor to
   /// terminate, raising `timeout` if it has not, or `node_down` if the actor

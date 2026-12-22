@@ -31,7 +31,6 @@ beamtalk_workspace_app_sup (one_for_one)
           ├─ beamtalk_workspace_meta
           ├─ beamtalk_repl_server
           ├─ beamtalk_idle_monitor
-          ├─ beamtalk_actor_sup
           └─ beamtalk_session_sup
 ```
 """.
