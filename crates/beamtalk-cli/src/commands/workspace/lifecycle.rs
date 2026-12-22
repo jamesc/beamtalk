@@ -667,7 +667,7 @@ pub fn list_workspaces(paths: &BeamtalkPaths) -> Result<WorkspaceListing> {
             };
 
             let (status, node) = probe_node_status(paths, &workspace_id);
-            let port = node.as_ref().map(|i| i.port);
+            let port = node.as_ref().and_then(NodeInfo::reported_port);
             let pid = node.as_ref().map(|i| i.pid);
 
             summaries.push(WorkspaceSummary {
@@ -1123,7 +1123,7 @@ pub fn workspace_status(
 
     let (status, node) = probe_node_status(paths, &workspace_id);
     let node_name = node.as_ref().map(|i| i.node_name.clone());
-    let port = node.as_ref().map(|i| i.port);
+    let port = node.as_ref().and_then(NodeInfo::reported_port);
     let pid = node.as_ref().map(|i| i.pid);
 
     Ok(WorkspaceDetail {

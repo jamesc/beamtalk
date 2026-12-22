@@ -53,7 +53,8 @@ where
 pub struct NodeInfo {
     /// Erlang node name (e.g. `beamtalk_workspace_abc123@localhost`).
     pub node_name: String,
-    /// TCP port the REPL server is listening on.
+    /// TCP port the REPL server is listening on; 0 while the node has not
+    /// reported one ([`Self::reported_port`]).
     pub port: u16,
     /// OS process ID of the BEAM node.
     pub pid: u32,
@@ -76,6 +77,11 @@ pub struct NodeInfo {
 }
 
 impl NodeInfo {
+    /// The port the node listens on, or `None` while it has not reported one.
+    pub fn reported_port(&self) -> Option<u16> {
+        (self.port != 0).then_some(self.port)
+    }
+
     /// Return the host address to use when connecting to this workspace.
     ///
     /// Uses the stored `bind_addr` if present, falling back to `127.0.0.1`.

@@ -521,10 +521,12 @@ fn record_unfinished_node(
         return;
     }
     let mut node_info = node_info.clone();
-    if let Ok(Some((port, nonce))) = read_port_file(paths, workspace_id) {
-        node_info.port = port;
-        node_info.nonce = nonce;
-    }
+    // Without a port file the node has reported no port. The one it was asked
+    // for may belong to another server, so 0 ("not known yet") is recorded.
+    (node_info.port, node_info.nonce) = read_port_file(paths, workspace_id)
+        .ok()
+        .flatten()
+        .unwrap_or((0, None));
     if let Err(e) = save_node_info(paths, workspace_id, &node_info) {
         eprintln!(
             "warning: could not record the running node (PID {}): {e}",
@@ -894,11 +896,18 @@ mod tests {
         std::fs::remove_file(&node_info_path).unwrap();
 
         record_unfinished_node(paths, &fixture.id, &info, &miette!("not ready in time"));
-        // The node reported no port in time, then came up after all.
+        // The node was asked for a fixed port but reported none in time: the
+        // port may be another server's, so it is not recorded.
         let port_file = workspace_dir(paths, &fixture.id).unwrap().join("port");
         std::fs::remove_file(&port_file).unwrap();
-        info.port = 0;
         record_unfinished_node(paths, &fixture.id, &info, &miette!("no port in time"));
+        let detail = super::super::lifecycle::workspace_status(paths, Some(&fixture.id)).unwrap();
+        assert_eq!((detail.port, detail.pid), (None, Some(pid)));
+        let err = super::super::stop_workspace(env, paths, Some(&fixture.id), false)
+            .expect_err("the node does not answer")
+            .to_string();
+        assert!(err.contains("has not reported a port"), "{err}");
+        // It came up after all.
         std::fs::write(&port_file, format!("{port}\nlate-nonce\n")).unwrap();
         let found = super::super::storage::get_node_info(paths, &fixture.id)
             .unwrap()

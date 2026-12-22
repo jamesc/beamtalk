@@ -477,11 +477,14 @@ fn stop_workspace_with(
         // `recorded_process_alive` matched the recorded start time).
         Some(info) if recorded_process_alive(&info) => {
             if !force {
+                let problem = match info.reported_port() {
+                    Some(port) => format!("nothing answers on port {port}"),
+                    None => "it has not reported a port".to_string(),
+                };
                 return Err(miette!(
                     "Workspace '{workspace_id}' is not responding (PID {} is alive but \
-                     nothing answers on port {}). Use --force to kill it.",
-                    info.pid,
-                    info.port
+                     {problem}). Use --force to kill it.",
+                    info.pid
                 ));
             }
             force_kill_process(info.pid, info.start_time)?;
