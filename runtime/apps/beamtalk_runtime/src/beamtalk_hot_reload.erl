@@ -27,7 +27,7 @@ runtime.
   before any new default seeds it (`migrate_state/3`'s read-before-seed,
   BT-3534), strip/re-attach the internal keys `beamtalk_shape_migration`
   never sees, and let a migration failure propagate as `{error, _}` so
-  `try_change_code/4`'s existing suspend-on-failure path (BT-3534) catches
+  `change_all/3`'s suspend-on-failure path (BT-3534) catches
   it — unchanged from before this delegation.
 
 **References:**
@@ -39,9 +39,13 @@ runtime.
 -include_lib("kernel/include/logger.hrl").
 -include_lib("beamtalk_runtime/include/beamtalk_sentinel_tags.hrl").
 
-%% How long `try_change_code/4` waits for one actor before reporting `timeout`
-%% (the previous `sys` default of 5 s).
+%% How long one reload waits for all its actors together before reporting the ones
+%% still not upgraded as `timeout` (BT-6766).
 -define(CHANGE_WAIT_MS, 5000).
+%% How many actors of one reload migrate at the same time (BT-6766). It bounds the
+%% migrations, not the actors waited for: a busy actor takes no place until it
+%% is free, so busy actors never hold up idle ones.
+-define(MAX_CONCURRENT_CHANGES, 50).
 %% Bounds the resume after a successful change (BT-5084). The suspend and the
 %% change themselves wait without a bound: the worker, not the caller, owns the
 %% suspension, and a dead actor ends the wait. A wedged actor therefore parks the
@@ -57,12 +61,24 @@ runtime.
     trigger_code_change/2,
     trigger_code_change/3,
     trigger_code_change/4,
-    failures_left_suspended/1
+    trigger_code_changes/1,
+    trigger_code_changes/2,
+    failures_left_suspended/1,
+    failures_still_busy/1
 ]).
 
 -ifdef(TEST).
 -export([change_then_resume/4]).
 -endif.
+
+%% One module's actors to upgrade, with the `Extra` their `code_change/3` gets.
+-type change() :: {Module :: atom(), [pid()], Extra :: term()}.
+%% `{ok, Upgraded, Failures}`: how many actors were upgraded, and why the others
+%% were not.
+-type change_result() :: {ok, non_neg_integer(), [{pid(), term()}]}.
+-type change_opts() :: #{change_wait_ms => pos_integer(), max_concurrent => pos_integer()}.
+
+-export_type([change/0, change_result/0, change_opts/0]).
 
 %%====================================================================
 %% Public API
@@ -131,7 +147,7 @@ Extra can be `#{module := Module}` to enable field migration (ADR 0123
 Phase 0, BT-3534). Calls sys:change_code/4 for each actor PID. Failures
 are collected but do not prevent other actors from being upgraded — and,
 per BT-3534, a failed actor is left **suspended** rather than resumed
-onto new code with its old-shaped state (see `try_change_code/4`).
+onto new code with its old-shaped state (see `change_all/3`).
 """.
 -spec trigger_code_change(atom(), [pid()], term()) ->
     {ok, non_neg_integer(), [{pid(), term()}]}.
@@ -139,31 +155,67 @@ trigger_code_change(Module, Pids, Extra) ->
     trigger_code_change(Module, Pids, Extra, #{}).
 
 -doc """
-`trigger_code_change/3` with options. `change_wait_ms` is how long to wait for one
-actor's change before reporting `timeout` (default 5000). A test of the timeout
-path passes a short one rather than waiting for the default to expire (BT-6081).
+`trigger_code_change/3` with the options of `trigger_code_changes/2`.
 """.
--spec trigger_code_change(atom(), [pid()], term(), #{change_wait_ms => pos_integer()}) ->
-    {ok, non_neg_integer(), [{pid(), term()}]}.
+-spec trigger_code_change(atom(), [pid()], term(), change_opts()) -> change_result().
 trigger_code_change(Module, Pids, Extra, Opts) ->
+    [Result] = trigger_code_changes([{Module, Pids, Extra}], Opts),
+    Result.
+
+-doc "`trigger_code_changes/2` with the default options.".
+-spec trigger_code_changes([change()]) -> [change_result()].
+trigger_code_changes(Changes) ->
+    trigger_code_changes(Changes, #{}).
+
+-doc """
+Upgrade the actors of every module in `Changes`, answering one result per entry,
+in order. This is one reload's work: a class and its loaded subclasses.
+
+**Parallel, with one deadline (BT-6766).** Every actor is asked to suspend at
+once, each by a worker of its own, so an actor that is busy in a long method
+delays nobody else. The call answers when all are done, or after `change_wait_ms`
+(default 5000) in total, however many actors are still busy; those are reported
+as `timeout`. At most `max_concurrent` (default 50) migrations run at the same
+time; an actor waiting for its turn is suspended already. The bound ends with the
+deadline: what is left then runs as soon as it can.
+
+**An actor reported as `timeout` is still upgraded** once it is free: its worker
+keeps waiting, and the suspend request is in the actor's mailbox. An Erlang
+process takes its mailbox in order, so messages that arrived before the request
+are handled first, by the new code on the old state.
+
+A test of the timeout path passes a short `change_wait_ms` rather than waiting for
+the default to expire (BT-6081).
+""".
+-spec trigger_code_changes([change()], change_opts()) -> [change_result()].
+trigger_code_changes(Changes, Opts) ->
     WaitMs = maps:get(change_wait_ms, Opts, ?CHANGE_WAIT_MS),
-    PidCount = length(Pids),
+    Limit = maps:get(max_concurrent, Opts, ?MAX_CONCURRENT_CHANGES),
+    Jobs = [
+        {Index, Pid, Module, Extra}
+     || {Index, {Module, Pids, Extra}} <- lists:enumerate(Changes), Pid <- Pids
+    ],
     ?LOG_DEBUG("Triggering code_change", #{
-        module => Module, actor_count => PidCount, domain => [beamtalk, runtime]
+        modules => [Module || {Module, _, _} <- Changes],
+        actor_count => length(Jobs),
+        domain => [beamtalk, runtime]
     }),
-    Result = lists:foldl(
-        fun(Pid, {ok, Upgraded, Failures}) ->
-            case try_change_code(Pid, Module, Extra, WaitMs) of
-                ok ->
-                    {ok, Upgraded + 1, Failures};
-                {error, Reason} ->
-                    {ok, Upgraded, [{Pid, Reason} | Failures]}
-            end
-        end,
-        {ok, 0, []},
-        Pids
+    Outcomes = change_all(Jobs, WaitMs, Limit),
+    ByChange = maps:groups_from_list(
+        fun({{Index, _, _, _}, _}) -> Index end,
+        fun({{_, Pid, _, _}, Outcome}) -> {Pid, Outcome} end,
+        lists:zip(Jobs, Outcomes)
     ),
-    {ok, Upgraded, Failures} = Result,
+    [
+        change_result(Module, maps:get(Index, ByChange, []))
+     || {Index, {Module, _, _}} <- lists:enumerate(Changes)
+    ].
+
+-spec change_result(atom(), [{pid(), ok | {error, term()}}]) -> change_result().
+change_result(Module, Outcomes) ->
+    Failures = [{Pid, Reason} || {Pid, {error, Reason}} <- Outcomes],
+    Upgraded = length(Outcomes) - length(Failures),
+    log_still_busy(Module, [Pid || {Pid, _} <- failures_still_busy(Failures)]),
     case Failures of
         [] ->
             ?LOG_DEBUG("code_change complete", #{
@@ -179,7 +231,23 @@ trigger_code_change(Module, Pids, Extra, Opts) ->
                 domain => [beamtalk, runtime]
             })
     end,
-    Result.
+    {ok, Upgraded, Failures}.
+
+%% Never silent (BT-5021): the reload answers while these are not upgraded yet. A
+%% failure that lands later is reported by `report_late_failure/3`.
+-spec log_still_busy(atom(), [pid()]) -> ok.
+log_still_busy(_Module, []) ->
+    ok;
+log_still_busy(Module, Pids) ->
+    ?LOG_ERROR(
+        #{
+            msg =>
+                <<"code change still running; each actor is resumed if its change succeeds and left suspended if it fails">>,
+            module => Module,
+            pids => Pids
+        },
+        #{domain => [beamtalk, runtime]}
+    ).
 
 -doc """
 The subset of `trigger_code_change/3`'s `Failures` whose actor is really left
@@ -203,6 +271,15 @@ failures_left_suspended(Failures) ->
             _ -> false
         end
     ].
+
+-doc """
+The subset of `trigger_code_changes/2`'s `Failures` that had not finished when
+the reload stopped waiting (BT-6766): the actor was busy in a method, or its
+migration is slow. It is upgraded once it is free.
+""".
+-spec failures_still_busy([{pid(), term()}]) -> [{pid(), term()}].
+failures_still_busy(Failures) ->
+    [F || {_Pid, timeout} = F <- Failures].
 
 %%====================================================================
 %% Internal functions
@@ -251,13 +328,13 @@ finally overlaying `migrate/3`'s returned `ToVersion` as the new
 
 A migration failure (a raising `migrateFromVN:` hook, or a typed field left
 unset — see `beamtalk_shape_migration:migrate/3`) returns `{error, _}`
-unchanged: `code_change/3`'s caller, `try_change_code/4`, already treats any
+unchanged: `code_change/3`'s caller, `change_all/3`, already treats any
 non-`{ok, _}` return as "leave this pid suspended, state intact" (BT-3534) —
 the same suspend-on-failure contract the migration hook napkin spike
 (BT-3535) exercised, generalised here to the whole chain.
 
 **`SkipStrayWarning`** (BT-3543): `true` when the class-level reload
-orchestration (`beamtalk_repl_loader_activate:hot_reload_class/2`) already ran
+orchestration (`beamtalk_repl_loader_activate:hot_reload_instances/1`) already ran
 `beamtalk_shape_migration:check_stray_migrations/1` once for this class
 before triggering `code_change/3` across its live instances — passed through
 so this per-instance call does not repeat that same class-process check (and
@@ -328,7 +405,7 @@ seed_internal_keys(ClassName, Module, InternalKeys, FallbackKeys) ->
     end.
 
 -doc """
-Try to trigger code_change for a single actor via sys:change_code/4.
+Change every job's actor, answering the outcomes in the order of `Jobs`.
 
 **Suspend-on-failure** (ADR 0123 §3, BT-3534): only a *successful*
 `sys:change_code/4` resumes the actor. A pid whose `code_change` fails —
@@ -338,93 +415,196 @@ before it ever reaches here) — is left suspended, state intact,
 `'__shape_version__'` unchanged; resuming it would run new code on top of
 its still-old-shaped state, the exact outcome this rule exists to
 prevent. `sys:get_state/1` still works for inspection while suspended.
-The next call here (the next `Cart reload`) re-suspends — `sys:suspend/1`
-is idempotent on an already-suspended pid — and retries the migration
-from the old version. A `sys:resume/1` failure after a *successful*
-`change_code` (e.g. the pid exits in the gap) is swallowed, same as
-before this change: it must not turn a successful migration into a
-reported failure.
+The next reload re-suspends — `sys:suspend/1` is idempotent on an
+already-suspended pid — and retries the migration from the old version. A
+`sys:resume/1` failure after a *successful* `change_code` (e.g. the pid exits in
+the gap) is swallowed: it must not turn a successful migration into a reported
+failure.
 
 **Who owns the suspension (BT-5084).** The suspend / change / resume sequence
-runs in a worker process of its own, so the actor is never left suspended by
+runs in a worker process per actor, so the actor is never left suspended by
 anything but a failed migration. If the reloading process dies, or stops
-waiting after 5 s (`{error, timeout}`), the worker carries on: a change that
+waiting at the deadline (`{error, timeout}`), the worker carries on: a change that
 finishes late resumes the actor only if it succeeded. A second reload that
 starts while the first migration is still running waits behind it, then retries.
 Only a migration that returned `{error, _}` stays suspended; it is logged at
 ERROR by the worker, and the reload reports those pids (`instances_suspended`).
 """.
--spec try_change_code(pid(), atom(), term(), pos_integer()) -> ok | {error, term()}.
-try_change_code(Pid, Module, Extra, WaitMs) ->
-    %% BT-5084: the suspend / change / resume sequence runs in its own process,
-    %% so the suspension has an owner that outlives the caller's wait. If the
-    %% reloading process dies or stops waiting (timeout), the worker still
-    %% resumes the actor as soon as the change is confirmed finished.
-    %% A reply alias: once we stop waiting, the worker's late result is dropped
-    %% at the source instead of sitting in this (possibly long-lived) mailbox.
-    Alias = alias([reply]),
+-spec change_all([{pos_integer(), pid(), atom(), term()}], pos_integer(), pos_integer()) ->
+    [ok | {error, term()}].
+change_all([], _WaitMs, _Limit) ->
+    [];
+change_all(Jobs, WaitMs, Limit) ->
+    %% An alias: once we stop waiting, a worker's late message is dropped at the
+    %% source instead of sitting in this (possibly long-lived) mailbox.
+    Alias = alias([explicit_unalias]),
     %% BT-5136: who owns reporting a failure that lands after the caller stopped
-    %% waiting. 0 = undecided, 1 = the worker delivered its result to the caller,
-    %% 2 = the caller gave up. Whoever moves it off 0 first decides, so a
-    %% failure is reported exactly once: by the caller's reply, or by the worker.
-    Claim = atomics:new(1, []),
+    %% waiting, one slot per worker. 0 = undecided, 1 = the worker delivered its
+    %% result to the caller, 2 = the caller gave up. Whoever moves it off 0 first
+    %% decides, so a failure is reported exactly once: by the caller's reply, or
+    %% by the worker.
+    Claims = atomics:new(length(Jobs), []),
     Caller = self(),
-    {Worker, Mon} = spawn_monitor(fun() ->
-        Result = run_change(Pid, Module, Extra, ?CHANGE_RETRIES),
-        case atomics:compare_exchange(Claim, 1, 0, 1) of
-            ok ->
-                CallerMon = erlang:monitor(process, Caller),
-                Alias ! {Alias, Result},
-                await_result_received(Module, Pid, Result, Alias, CallerMon, WaitMs);
-            _ ->
-                report_late_failure(Module, Pid, Result)
-        end
-    end),
+    Workers = maps:from_list([
+        {Worker, {Job, Mon, Pid, Module}}
+     || {Job, {_, Pid, Module, Extra}} <- lists:enumerate(Jobs),
+        {Worker, Mon} <- [
+            spawn_monitor(fun() ->
+                change_worker(Pid, Module, Extra, {Caller, Alias}, {Claims, Job}, WaitMs)
+            end)
+        ]
+    ]),
+    Timer = erlang:start_timer(WaitMs, self(), Alias),
+    Outcomes = collect(#{
+        alias => Alias,
+        timer => Timer,
+        claims => Claims,
+        wait_ms => WaitMs,
+        workers => Workers,
+        free => Limit,
+        waiting => queue:new(),
+        changing => #{},
+        outcomes => #{}
+    }),
+    _ = erlang:cancel_timer(Timer),
+    unalias(Alias),
+    flush(Alias, Timer),
+    [maps:get(Job, Outcomes) || Job <- lists:seq(1, length(Jobs))].
+
+%% Hands out the turns and gathers the outcomes until every worker has reported or
+%% the deadline passes. `workers` are the ones still to report, `waiting` those with
+%% a suspended actor and no turn yet, `changing` those that have one.
+-spec collect(map()) -> #{pos_integer() => ok | {error, term()}}.
+collect(#{workers := Workers, outcomes := Outcomes}) when map_size(Workers) =:= 0 ->
+    Outcomes;
+collect(#{alias := Alias, timer := Timer, workers := Workers} = Collector) ->
     receive
-        {Alias, Result} ->
+        {Alias, suspended, Worker} ->
+            #{waiting := Waiting} = Collector,
+            collect(grant_turns(Collector#{waiting := queue:in(Worker, Waiting)}));
+        {Alias, changed, Worker, Outcome} ->
             Worker ! {result_received, Alias},
-            erlang:demonitor(Mon, [flush]),
-            Result;
-        {'DOWN', Mon, process, Worker, Other} ->
-            unalias(Alias),
+            collect(finished(Worker, Outcome, Collector));
+        {'DOWN', Mon, process, Worker, Reason} when
+            element(2, map_get(Worker, Workers)) =:= Mon
+        ->
+            #{Worker := {_Job, _Mon, Pid, Module}} = Workers,
             ?LOG_ERROR(
                 #{msg => <<"code change worker crashed">>, module => Module, pid => Pid},
-                #{reason => Other, domain => [beamtalk, runtime]}
+                #{reason => Reason, domain => [beamtalk, runtime]}
             ),
-            {error, {Other, worker_crashed}}
-    after WaitMs ->
-        erlang:demonitor(Mon, [flush]),
-        case atomics:compare_exchange(Claim, 1, 0, 2) of
-            ok ->
-                unalias(Alias),
-                %% The worker keeps the suspension and resumes the actor once the
-                %% change finishes. Never silent: ERROR now, and a failure that
-                %% lands later is reported by `report_late_failure/3`.
-                ?LOG_ERROR(
-                    #{
-                        msg =>
-                            <<"code change still running; the actor is resumed if it succeeds and left suspended if it fails">>,
-                        module => Module,
-                        pid => Pid
-                    },
-                    #{domain => [beamtalk, runtime]}
-                ),
-                {error, timeout};
-            _ ->
-                %% The worker finished in the same instant and is sending its
-                %% result: that is the real outcome.
-                %% Bounded: if the worker died between its claim and the send,
-                %% report a timeout rather than block the reloading process.
-                receive
-                    {Alias, LateResult} ->
-                        Worker ! {result_received, Alias},
-                        LateResult
-                after WaitMs ->
-                    unalias(Alias),
-                    {error, timeout}
-                end
-        end
+            collect(finished(Worker, {error, {Reason, worker_crashed}}, Collector));
+        {timeout, Timer, Alias} ->
+            maps:fold(
+                fun(Worker, {Job, Mon, _Pid, _Module}, Acc) ->
+                    Acc#{Job => stop_waiting(Worker, Job, Mon, Collector)}
+                end,
+                maps:get(outcomes, Collector),
+                Workers
+            )
     end.
+
+-spec grant_turns(map()) -> map().
+grant_turns(#{free := 0} = Collector) ->
+    Collector;
+grant_turns(#{alias := Alias, free := Free, waiting := Waiting, changing := Changing} = Collector) ->
+    case queue:out(Waiting) of
+        {empty, _} ->
+            Collector;
+        {{value, Worker}, Rest} ->
+            case is_map_key(Worker, maps:get(workers, Collector)) of
+                true ->
+                    Worker ! {go, Alias},
+                    grant_turns(Collector#{
+                        free := Free - 1, waiting := Rest, changing := Changing#{Worker => true}
+                    });
+                false ->
+                    %% It crashed while it waited.
+                    grant_turns(Collector#{waiting := Rest})
+            end
+    end.
+
+-spec finished(pid(), ok | {error, term()}, map()) -> map().
+finished(Worker, Outcome, Collector) ->
+    #{workers := Workers, outcomes := Outcomes, changing := Changing, free := Free} = Collector,
+    {{Job, Mon, _Pid, _Module}, Left} = maps:take(Worker, Workers),
+    erlang:demonitor(Mon, [flush]),
+    Done = Collector#{workers := Left, outcomes := Outcomes#{Job => Outcome}},
+    case maps:take(Worker, Changing) of
+        {true, StillChanging} ->
+            grant_turns(Done#{changing := StillChanging, free := Free + 1});
+        error ->
+            Done
+    end.
+
+%% The deadline passed. The worker keeps the suspension, no longer needs a turn,
+%% and resumes the actor once the change has succeeded.
+-spec stop_waiting(pid(), pos_integer(), reference(), map()) -> ok | {error, term()}.
+stop_waiting(Worker, Job, Mon, #{alias := Alias, claims := Claims, wait_ms := WaitMs}) ->
+    Worker ! {go, Alias},
+    erlang:demonitor(Mon, [flush]),
+    case atomics:compare_exchange(Claims, Job, 0, 2) of
+        ok ->
+            {error, timeout};
+        _ ->
+            %% The worker finished in the same instant and is sending its result:
+            %% that is the real outcome. Bounded: if the worker died between its
+            %% claim and the send, report a timeout rather than block the
+            %% reloading process.
+            receive
+                {Alias, changed, Worker, Outcome} ->
+                    Worker ! {result_received, Alias},
+                    Outcome
+            after WaitMs ->
+                {error, timeout}
+            end
+    end.
+
+%% Drop what reached this mailbox before the alias and the timer were stopped.
+-spec flush(reference(), reference()) -> ok.
+flush(Alias, Timer) ->
+    receive
+        {Alias, suspended, _} -> flush(Alias, Timer);
+        {Alias, changed, _, _} -> flush(Alias, Timer);
+        {timeout, Timer, Alias} -> flush(Alias, Timer)
+    after 0 ->
+        ok
+    end.
+
+%% One actor's change, in a process of its own.
+-spec change_worker(
+    pid(),
+    atom(),
+    term(),
+    {pid(), reference()},
+    {atomics:atomics_ref(), pos_integer()},
+    pos_integer()
+) -> ok.
+change_worker(Pid, Module, Extra, {Caller, Alias}, {Claims, Job}, WaitMs) ->
+    Turn = fun() -> await_turn(Caller, Alias) end,
+    Outcome = run_change(Pid, Module, Extra, ?CHANGE_RETRIES, Turn),
+    case atomics:compare_exchange(Claims, Job, 0, 1) of
+        ok ->
+            CallerMon = erlang:monitor(process, Caller),
+            Alias ! {Alias, changed, self(), Outcome},
+            await_result_received(Module, Pid, Outcome, Alias, CallerMon, WaitMs);
+        _ ->
+            report_late_failure(Module, Pid, Outcome)
+    end.
+
+%% The actor is suspended: wait for a turn to migrate it. The reloading process
+%% gives one to every worker when it stops waiting, and its death counts as one,
+%% so a suspended actor is never left behind.
+-spec await_turn(pid(), reference()) -> ok.
+await_turn(Caller, Alias) ->
+    CallerMon = erlang:monitor(process, Caller),
+    Alias ! {Alias, suspended, self()},
+    receive
+        {go, Alias} -> ok;
+        {'DOWN', CallerMon, process, _, _} -> ok
+    end,
+    erlang:demonitor(CallerMon, [flush]),
+    ok.
 
 %% BT-5167: the worker delivered a failed result, but the caller may have died
 %% before reading it (the send to a dead alias is silently dropped). The caller
@@ -478,19 +658,21 @@ report_late_failure(Module, Pid, {error, {left_suspended, _}} = Failure) ->
 report_late_failure(_Module, _Pid, _Result) ->
     ok.
 
-%% The suspend / change_code / resume sequence for one actor. Runs in the
-%% `try_change_code/4` worker.
+%% The suspend / change_code / resume sequence for one actor. Runs in its
+%% `change_worker/6`; `AwaitTurn` returns when the suspended actor may migrate.
 %%
-%% Both `sys` calls wait with `infinity` the caller's wait is bounded on its own
+%% Both `sys` calls wait with `infinity`: the caller's wait is bounded on its own
 %% (?CHANGE_WAIT_MS), and a dead actor exits either call with `noproc`. A timeout
 %% on the suspend must NOT queue a blind resume: when a previous reload's slow
 %% migration is still running, that resume would run after it and resume an actor
 %% whose migration failed (ADR 0123 §3). Waiting lets this worker retry the
 %% migration after the earlier one, and only its own result decides to resume.
--spec run_change(pid(), atom(), term(), non_neg_integer()) -> ok | {error, term()}.
-run_change(Pid, Module, Extra, Attempts) ->
+-spec run_change(pid(), atom(), term(), non_neg_integer(), fun(() -> ok)) ->
+    ok | {error, term()}.
+run_change(Pid, Module, Extra, Attempts, AwaitTurn) ->
     try
         ok = sys:suspend(Pid, infinity),
+        ok = AwaitTurn(),
         change_then_resume(Pid, Module, Extra, Attempts)
     catch
         exit:{noproc, _} ->
@@ -518,7 +700,8 @@ change_then_resume(Pid, Module, Extra, Attempts) ->
             %% suspend and this change. That reload may have migrated it to an older
             %% version of the module, so suspend again and re-run this migration (it
             %% reconciles against the current declared fields, so a re-run is safe).
-            run_change(Pid, Module, Extra, Attempts - 1);
+            %% The turn is still ours.
+            run_change(Pid, Module, Extra, Attempts - 1, fun() -> ok end);
         {error, {unknown_system_msg, _}} ->
             %% Retries exhausted (BT-5110): overlapping reloads kept resuming the
             %% actor. It is running, not suspended, so say so and do not report it

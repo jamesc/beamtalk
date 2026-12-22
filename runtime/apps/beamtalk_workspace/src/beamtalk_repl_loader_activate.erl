@@ -230,14 +230,13 @@ trigger_hot_reload(ModuleName, Classes) ->
             [] -> #{};
             _ -> beamtalk_actor_scan:scan_marked_classes([C || {_, C} <- Plan])
         end,
-    lists:foreach(
-        fun({Module, ClassName}) ->
-            Pids = [Pid || {Pid, _StartedAt} <- maps:get(ClassName, Instances, [])],
-            hot_reload_class(Module, ClassName, Pids)
-        end,
-        Plan
-    ),
-    ok.
+    %% One call for the whole plan (BT-6766): the actors of all these classes are
+    %% upgraded side by side, under one deadline.
+    Targets = [
+        {Module, ClassName, [Pid || {Pid, _StartedAt} <- maps:get(ClassName, Instances)]}
+     || {Module, ClassName} <- Plan, maps:get(ClassName, Instances, []) =/= []
+    ],
+    hot_reload_instances(Targets).
 
 -doc """
 BT-3531: the hot-reload targets `{Module, Descendant}` for every loaded
@@ -281,10 +280,9 @@ descendant_targets(ClassName, ReloadedNames) ->
         beamtalk_class_registry:all_subclasses(ClassName)
     ).
 
-%% Trigger hot reload for a single class's live instances (`Pids`, from the
-%% reload's one scan), against ModuleName (that class's own BEAM module — the
-%% just-reloaded module for the reloaded class itself, or an unchanged
-%% descendant module).
+%% Upgrade the live instances of each `{Module, ClassName, Pids}` (`Pids` from the
+%% reload's one scan) against that class's own BEAM module: the just-reloaded one
+%% for a reloaded class, an unchanged one for a descendant.
 %%
 %% BT-3534: Extra carries `module => ModuleName` — the loader no longer
 %% computes a field list at all; the flattened field list (inherited
@@ -293,36 +291,45 @@ descendant_targets(ClassName, ReloadedNames) ->
 %% caller choose which list to pass, which was itself the cause of
 %% BT-3531's dropped-inherited-fields bug.
 %%
-%% BT-3543: Extra also carries `skip_stray_warning => true`, since this
-%% function already ran that check once for ClassName below.
+%% BT-3543: the stray-migration-outside-table check only depends on the class,
+%% never on an instance, so it runs once per class here, and
+%% `skip_stray_warning` tells the per-instance path not to repeat it.
 %%
-%% BT-3538 (ADR 0123 §4 row 5): when `trigger_code_change/3` leaves any
-%% instance suspended, publishes an `instances_suspended` reload finding
-%% (`beamtalk_shape_diff:suspended_finding/3`) synchronously, right here —
-%% not deferred through `beamtalk_workspace_shape_recheck_worker`'s async
-%% queue like the field/version findings (`maybe_trigger_shape_recheck_for_class/1`)
-%% are, since this applies uniformly to a directly-reloaded class *and* every
+%% BT-3538 (ADR 0123 §4 row 5): instances left suspended (`instances_suspended`)
+%% or still busy at the deadline (`instances_busy`, BT-6766) are published as
+%% reload findings synchronously, right here — not deferred through
+%% `beamtalk_workspace_shape_recheck_worker`'s async queue like the
+%% field/version findings (`maybe_trigger_shape_recheck_for_class/1`) are,
+%% since this applies uniformly to a directly-reloaded class *and* every
 %% descendant (neither of which is primed/captured in the shape store for a
 %% descendant, which never has its own module recompiled) and needs no
-%% shape/version diff to report — it is purely "did any live instance of this
-%% class end up suspended", which `trigger_code_change/3`'s own return answers.
--spec hot_reload_class(atom(), atom(), [pid()]) -> ok.
-hot_reload_class(_ModuleName, _ClassName, []) ->
+%% shape/version diff to report: the outcome of the change itself answers it.
+-spec hot_reload_instances([{atom(), atom(), [pid(), ...]}]) -> ok.
+hot_reload_instances([]) ->
     ok;
-hot_reload_class(ModuleName, ClassName, Pids) ->
-    %% BT-3543: the stray-migration-outside-table check only depends
-    %% on ClassName, never on an instance — run it once here rather
-    %% than once per pid inside code_change/3 (skip_stray_warning
-    %% tells the per-instance path below not to repeat it).
-    beamtalk_shape_migration:check_stray_migrations(ClassName),
-    Extra = #{module => ModuleName, skip_stray_warning => true},
-    {ok, Upgraded, Failures} = beamtalk_runtime_api:trigger_code_change(
-        ModuleName, Pids, Extra
+hot_reload_instances(Targets) ->
+    lists:foreach(
+        fun({_Module, ClassName, _Pids}) ->
+            beamtalk_shape_migration:check_stray_migrations(ClassName)
+        end,
+        Targets
     ),
-    %% BT-5110: only pids really left suspended; a timed-out change may still
-    %% resume its actor, and an exhausted retry left it running.
-    Suspended = beamtalk_runtime_api:failures_left_suspended(Failures),
-    publish_suspended_finding(ModuleName, ClassName, Upgraded, Suspended).
+    Results = beamtalk_runtime_api:trigger_code_changes([
+        {Module, Pids, #{module => Module, skip_stray_warning => true}}
+     || {Module, _ClassName, Pids} <- Targets
+    ]),
+    lists:foreach(
+        fun({{Module, ClassName, _Pids}, {ok, Upgraded, Failures}}) ->
+            %% BT-5110: only pids really left suspended; a timed-out change may
+            %% still resume its actor, and an exhausted retry left it running.
+            publish_instance_findings(Module, ClassName, #{
+                migrated => Upgraded,
+                suspended => beamtalk_runtime_api:failures_left_suspended(Failures),
+                busy => beamtalk_runtime_api:failures_still_busy(Failures)
+            })
+        end,
+        lists:zip(Targets, Results)
+    ).
 
 -doc """
 Publish the `instances_suspended` finding for a migration that failed after the
@@ -336,32 +343,33 @@ report_late_suspended(ModuleName, Pid, {error, _} = Failure) ->
         not_found ->
             ok;
         {ok, ClassName} ->
-            publish_suspended_finding(ModuleName, ClassName, 0, [{Pid, Failure}])
+            publish_instance_findings(ModuleName, ClassName, #{
+                migrated => 0, suspended => [{Pid, Failure}], busy => []
+            })
     end.
 
-%% Best-effort publish of the `instances_suspended` finding (ADR 0123 §4 row
-%% 5) for `ClassName` through the existing reload-findings channel. Reads
+%% Best-effort publish of the `instances_suspended` (ADR 0123 §4 row 5) and
+%% `instances_busy` (BT-6766) findings for `ClassName` through the existing reload-findings channel. Reads
 %% the just-installed `ToVersion` directly off `ModuleName`'s own meta
 %% (cheap, already-loaded local call) rather than the shape store, since
 %% this runs for descendants too, which the shape store never primes/captures
 %% (their own module is not recompiled by this reload — see
-%% `hot_reload_class/3`'s doc). Never raises: any internal failure is logged
+%% `hot_reload_instances/1`'s doc). Never raises: any internal failure is logged
 %% and swallowed — this is advisory plumbing on the reload's own response
 %% path, never a gate on the reload having already succeeded.
--spec publish_suspended_finding(atom(), atom(), non_neg_integer(), [{pid(), term()}]) -> ok.
-publish_suspended_finding(_ModuleName, _ClassName, _Upgraded, []) ->
+-spec publish_instance_findings(atom(), atom(), beamtalk_shape_diff:migration_outcome()) -> ok.
+publish_instance_findings(_ModuleName, _ClassName, #{suspended := [], busy := []}) ->
     ok;
-publish_suspended_finding(ModuleName, ClassName, Upgraded, Failures) ->
+publish_instance_findings(ModuleName, ClassName, Outcome) ->
     try
         ClassNameBin = atom_to_binary(ClassName, utf8),
         ToVersion = read_installed_shape_version(ModuleName),
-        Outcome = #{migrated => Upgraded, suspended => Failures},
-        Findings = beamtalk_shape_diff:suspended_finding(ClassNameBin, ToVersion, Outcome),
+        Findings = beamtalk_shape_diff:instance_findings(ClassNameBin, ToVersion, Outcome),
         beamtalk_repl_loader_recheck:publish_reload_findings(ClassNameBin, Findings)
     catch
         Class:Reason:Stack ->
             ?LOG_WARNING(
-                "Failed to publish suspended-instances finding (reload unaffected)",
+                "Failed to publish instance findings (reload unaffected)",
                 #{
                     error_class => Class,
                     reason => Reason,

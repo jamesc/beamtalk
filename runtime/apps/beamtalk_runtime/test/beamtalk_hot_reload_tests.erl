@@ -629,7 +629,12 @@ test_field_migration_absent_shape_version_defaults_to_one() ->
 %% Minimal gen_server for testing sys:change_code/4 success and
 %% suspend-on-failure (BT-3534) paths.
 init(State) -> {ok, State}.
+handle_call(migrated, _From, State) -> {reply, maps:get(migrated, State, undefined), State};
 handle_call(_Msg, _From, State) -> {reply, ok, State}.
+handle_cast(wait_for_release, State) ->
+    receive
+        release -> {noreply, State}
+    end;
 handle_cast({set, New}, _State) ->
     {noreply, New};
 handle_cast(_, State) ->
@@ -648,6 +653,17 @@ code_change(_OldVsn, State, {slow_mark_notify, Ms, Parent, Tag}) ->
     %% sleep: keeps the first migration running while a second reload starts
     timer:sleep(Ms),
     {ok, State#{migrated => Tag}};
+code_change(_OldVsn, State, {gate, Tag, Parent}) ->
+    Parent ! {changing, self()},
+    receive
+        release -> {ok, State#{migrated => Tag}}
+    end;
+code_change(_OldVsn, State, {count_concurrent, Running, Max}) ->
+    record_max(Max, atomics:add_get(Running, 1, 1)),
+    %% sleep: a migration has to last for others to overlap with it
+    timer:sleep(5),
+    atomics:sub(Running, 1, 1),
+    {ok, State};
 code_change(_OldVsn, State, {mark, Tag}) ->
     {ok, State#{migrated => Tag}};
 code_change(_OldVsn, _State, {slow_fail_notify, Ms, Parent}) ->
@@ -739,6 +755,151 @@ try_change_code_timeout_logs_error_and_resumes_when_change_finishes_test_() ->
             beamtalk_test_proc:stop(Pid)
         end
     end}.
+
+%%====================================================================
+%% Parallel upgrade under one deadline (BT-6766)
+%%====================================================================
+
+%% 50 busy actors cost one deadline, not 50, and each is upgraded when it is free,
+%% before it handles a message sent after the reload.
+busy_actors_share_one_deadline_test() ->
+    Pids = start_actors(50),
+    try
+        lists:foreach(fun(Pid) -> gen_server:cast(Pid, wait_for_release) end, Pids),
+        Start = erlang:monotonic_time(millisecond),
+        {ok, 0, Failures} =
+            beamtalk_hot_reload:trigger_code_change(?MODULE, Pids, {mark, new}, ?SHORT_WAIT),
+        Elapsed = erlang:monotonic_time(millisecond) - Start,
+        %% One after another they would take 50 * 200 ms.
+        ?assert(Elapsed < 2500, {elapsed_ms, Elapsed}),
+        ?assertEqual([{Pid, timeout} || Pid <- Pids], Failures),
+        ?assertEqual(Failures, beamtalk_hot_reload:failures_still_busy(Failures)),
+        ?assertEqual([], beamtalk_hot_reload:failures_left_suspended(Failures)),
+        Requests = [{Pid, gen_server:send_request(Pid, migrated)} || Pid <- Pids],
+        lists:foreach(fun(Pid) -> Pid ! release end, Pids),
+        lists:foreach(
+            fun({Pid, Request}) ->
+                ?assertEqual({Pid, {reply, new}}, {Pid, gen_server:wait_response(Request, 3000)})
+            end,
+            Requests
+        )
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+%% A busy actor takes no place among those that migrate, so with one place the idle
+%% ones behind it in the list are still upgraded.
+busy_actor_does_not_hold_up_idle_ones_test() ->
+    [Busy | Idle] = Pids = start_actors(4),
+    try
+        gen_server:cast(Busy, wait_for_release),
+        ?assertEqual(
+            {ok, 3, [{Busy, timeout}]},
+            beamtalk_hot_reload:trigger_code_change(
+                ?MODULE, Pids, {mark, new}, ?SHORT_WAIT#{max_concurrent => 1}
+            )
+        ),
+        ?assertEqual([new, new, new], [gen_server:call(Pid, migrated) || Pid <- Idle]),
+        Busy ! release,
+        ?assertEqual(new, gen_server:call(Busy, migrated))
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+at_most_max_concurrent_migrations_run_at_once_test() ->
+    Pids = start_actors(20),
+    Running = atomics:new(1, []),
+    Max = atomics:new(1, []),
+    try
+        ?assertEqual(
+            {ok, 20, []},
+            beamtalk_hot_reload:trigger_code_change(
+                ?MODULE, Pids, {count_concurrent, Running, Max}, #{max_concurrent => 3}
+            )
+        ),
+        ?assertEqual(3, atomics:get(Max, 1))
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+%% The reloading process dies while one actor migrates and another, already
+%% suspended, waits for its turn: both are still upgraded and resumed.
+reloader_killed_with_an_actor_waiting_for_its_turn_test() ->
+    Pids = start_actors(2),
+    Test = self(),
+    Reloader = spawn(fun() ->
+        beamtalk_hot_reload:trigger_code_change(
+            ?MODULE, Pids, {gate, new, Test}, #{max_concurrent => 1}
+        )
+    end),
+    try
+        First =
+            receive
+                {changing, Pid} -> Pid
+            end,
+        [Second] = Pids -- [First],
+        ?assertEqual(suspended, sys_state(Second)),
+        exit(Reloader, kill),
+        ?awaitMessage({changing, Second}, 3000),
+        lists:foreach(fun(Pid) -> Pid ! release end, Pids),
+        ?assertEqual([new, new], [gen_server:call(Pid, migrated) || Pid <- Pids])
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+%% One reload covers several modules: one result per entry, in order.
+each_change_gets_its_own_result_test() ->
+    [A, B, Busy] = Pids = start_actors(3),
+    try
+        gen_server:cast(Busy, wait_for_release),
+        ?assertEqual(
+            [{ok, 1, []}, {ok, 0, []}, {ok, 1, [{Busy, timeout}]}],
+            beamtalk_hot_reload:trigger_code_changes(
+                [
+                    {?MODULE, [A], {mark, first}},
+                    {?MODULE, [], {mark, none}},
+                    {?MODULE, [Busy, B], {mark, last}}
+                ],
+                ?SHORT_WAIT
+            )
+        ),
+        ?assertEqual([first, last], [gen_server:call(Pid, migrated) || Pid <- [A, B]])
+    after
+        Busy ! release,
+        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+%% The reloading process keeps nothing of the exchange in its mailbox.
+late_results_leave_no_message_behind_test() ->
+    [Busy] = Pids = start_actors(1),
+    try
+        gen_server:cast(Busy, wait_for_release),
+        {ok, 0, [{Busy, timeout}]} =
+            beamtalk_hot_reload:trigger_code_change(?MODULE, Pids, {mark, new}, ?SHORT_WAIT),
+        Busy ! release,
+        ?assertEqual(new, gen_server:call(Busy, migrated)),
+        ?assertEqual({messages, []}, process_info(self(), messages))
+    after
+        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+    end.
+
+start_actors(N) ->
+    [
+        begin
+            {ok, Pid} = gen_server:start(?MODULE, #{}, []),
+            Pid
+        end
+     || _ <- lists:seq(1, N)
+    ].
+
+record_max(Max, Value) ->
+    case atomics:get(Max, 1) of
+        Seen when Seen >= Value ->
+            ok;
+        Seen ->
+            _ = atomics:compare_exchange(Max, 1, Seen, Value),
+            record_max(Max, Value)
+    end.
 
 %% BT-5136: a migration that fails after the reload stopped waiting (it already
 %% answered `timeout`) is reported through the workspace callback, once.
@@ -1000,7 +1161,7 @@ log(LogEvent, #{config := #{parent := Parent}}) ->
     ok.
 
 try_change_code_crash_produces_exception_failure_test() ->
-    %% code_change that exits is caught by try_change_code and
+    %% code_change that exits is caught by the change worker and
     %% surfaces as {error, _} — where the reason is either a structured
     %% {Class, Error} tuple (general catch) or an atomic reason derived
     %% from sys:change_code's OTP wrapping. Either way the failure is
@@ -1042,7 +1203,7 @@ try_change_code_crash_produces_exception_failure_test() ->
 %% Tests for suspend-on-failure (ADR 0123 §3, BT-3534)
 %%====================================================================
 
-%% try_change_code/3's `after`-block used to unconditionally sys:resume/1
+%% The change sequence's `after`-block used to unconditionally sys:resume/1
 %% regardless of whether sys:change_code/4 succeeded — resuming the actor
 %% onto new code sitting on top of its still-old-shaped state. Only a
 %% *successful* change_code may resume the pid now; a failed one leaves it
