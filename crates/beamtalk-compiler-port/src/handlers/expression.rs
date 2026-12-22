@@ -7,7 +7,8 @@ use beamtalk_etf::{map_get, term_to_string, term_to_string_list};
 use eetf::{Map, Term};
 
 use super::analysis_prelude::{
-    AmbientContext, SourceExtent, analyse_module, extract_class_indexes, request_package,
+    AmbientContext, SourceExtent, analyse_module, constructor_check_requested,
+    extract_class_indexes, request_package,
 };
 use crate::diagnostics::{Warning, collect_warnings, filter_error_diagnostics};
 use crate::project_context::RequestScope;
@@ -264,6 +265,7 @@ fn compile_expression_request(
             module_name_override.as_deref(),
             &referenced_aliases,
             analysis,
+            constructor_check_requested(request),
             inject_verifier_violation,
         );
     }

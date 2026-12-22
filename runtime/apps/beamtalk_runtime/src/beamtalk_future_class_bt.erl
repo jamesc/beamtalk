@@ -20,17 +20,24 @@ through the primitive path (`beamtalk_primitive:module_for_value/1`), and the
 class only has to exist so reflection (`class`, `isKindOf:`, `printString` of
 the class) works. No send ever awaits a future.
 
-Known, accepted gap: dispatch still routes the handle to `bt@stdlib@tuple`
-(`module_for_value/1`), so `future size` and `future respondsTo: #size` succeed
-while `Future canUnderstand: #size` is false. The handle is FFI-only, so the
-divergence is limited to code that built one through FFI.
+A send to the handle answers as a `Future` (`dispatch/3`, chosen by
+`beamtalk_primitive:module_for_value/1`): the `Object` protocol, printed as
+`#Future<...>`, and not the `Tuple` protocol of its term shape (BT-6887).
 """.
 
 -include("beamtalk.hrl").
 
--export([dispatch/4, has_method/1, register_class/0]).
+-export([dispatch/3, dispatch/4, has_method/1, register_class/0]).
 
--doc "No instance methods: every selector is `does_not_understand`.".
+-doc "A send to a future handle: `Object`'s methods, printed as a `Future`.".
+-spec dispatch(atom(), list(), {beamtalk_future, pid()}) -> term().
+dispatch(printString, [], Self) ->
+    beamtalk_primitive:string_from_binary(beamtalk_primitive:print_string(Self));
+dispatch(Selector, Args, Self) ->
+    ObjectModule = beamtalk_primitive:class_name_to_module('Object'),
+    ObjectModule:dispatch(Selector, Args, Self).
+
+-doc "No instance methods of the class itself (`Object`'s are inherited).".
 -spec dispatch(atom(), list(), term(), map()) ->
     {reply, term(), map()} | {error, #beamtalk_error{}, map()}.
 dispatch(Selector, _Args, _Self, State) ->

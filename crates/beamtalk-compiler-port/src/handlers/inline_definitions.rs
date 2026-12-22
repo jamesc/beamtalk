@@ -82,6 +82,7 @@ pub(crate) fn handle_inline_class_definition(
     module_name_override: Option<&str>,
     referenced_aliases: &[ecow::EcoString],
     analysis: Option<beamtalk_core::semantic_analysis::AnalysedModule>,
+    constructor_check: bool,
     inject_verifier_violation: bool,
 ) -> Term {
     let warnings = warnings.to_vec();
@@ -164,6 +165,7 @@ pub(crate) fn handle_inline_class_definition(
 
     let codegen_options = beamtalk_codegen::core_erlang::CodegenOptions::new(&class_module_name)
         .with_source(source)
+        .with_constructor_check(constructor_check)
         .with_class_superclass_index(class_superclass_index.clone())
         .with_class_module_index(class_module_index)
         .with_package(package);

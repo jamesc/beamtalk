@@ -156,7 +156,12 @@ main([]) ->
         %% BT-6812 - a Value with `class secretFields`, and an actor without
         %% secrets of its own that holds one.
         "secret_api_key",
-        "secret_key_holder"
+        "secret_key_holder",
+        %% ADR 0167 §4 - constructors that a development build checks for resources
+        %% left with the caller.
+        "checked_default_value",
+        "checked_constructor",
+        "checked_items"
     ],
     lists:foreach(
         fun(Basename) -> build_local_fixture(Beamtalk, FixturesDir, FixtureBuildDir, RepoRoot, Basename) end,

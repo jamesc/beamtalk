@@ -864,6 +864,7 @@ impl TestPipeline {
                 current_package,
                 known_erlang_modules: &self.known_erlang_modules,
                 suppress_warnings: self.suppress_warnings,
+                optimize_beam: self.optimize_beam,
             },
         }
     }

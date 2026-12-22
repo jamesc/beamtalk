@@ -57,20 +57,54 @@ fn stage_one_app(
         .into_diagnostic()
         .wrap_err_with(|| format!("Failed to create staged ebin dir '{dest}'"))?;
 
-    // `<app.name>.app` itself is special: when an app has more than one
-    // source ebin (only `beamtalk_stdlib` in a dev checkout, whose
-    // rebar3-built `.app` and hand-built class-beam `.app` are two
-    // different files with the same name), the *later* source's copy must
-    // not silently clobber the one `closure.rs` actually read `vsn`/
-    // `declared_deps` from — that would ship a `.app` whose `{modules, …}`
-    // doesn't match what was staged. Stage it only from the first source
-    // ebin that has it (the same one `read_staged_app` picked); every
-    // other file, from every source ebin, is copied normally.
+    for (src, file_name) in ebin_files(app)? {
+        std::fs::copy(src.as_std_path(), dest.join(file_name).as_std_path())
+            .into_diagnostic()
+            .wrap_err_with(|| format!("Failed to stage '{src}' into '{dest}'"))?;
+    }
+
+    // Copied so `code:priv_dir/1` resolves in the release (BT-5072).
+    let app_dir = lib_dir.join(format!("{}-{}", app.name, app.vsn));
+    for (priv_src, kind) in priv_dirs(app) {
+        stage_priv_dir(&priv_src, &app_dir.join("priv"), kind, priv_budget)
+            .wrap_err_with(|| format!("Failed to stage '{priv_src}' into '{app_dir}/priv'"))?;
+    }
+
+    Ok(dest)
+}
+
+/// The files that make up `app`'s `ebin/`, as `(source path, file name)`: its
+/// `.app`, its `.beam`s and the native beams it owns. The one answer to "what
+/// does this application ship", for a release and an escript alike.
+///
+/// `<app.name>.app` itself is special: when an app has more than one source
+/// ebin (only `beamtalk_stdlib` in a dev checkout, whose rebar3-built `.app`
+/// and hand-built class-beam `.app` are two different files with the same
+/// name), the *later* source's copy must not silently clobber the one
+/// `closure.rs` actually read `vsn`/`declared_deps` from — that would ship a
+/// `.app` whose `{modules, …}` doesn't match what was staged. It comes only
+/// from the first source ebin that has it (the same one `read_staged_app`
+/// picked). Any other file name is listed once too, from the last source that
+/// has it: an installed toolchain names one directory as both of
+/// `beamtalk_stdlib`'s source ebins.
+///
+/// Only `.beam` and the app's own `.app` file are runtime artifacts (ADR
+/// 0125's own staged-tree shape: "the project's `bt@orders@*.beam` +
+/// `orders.app`"). A project's own `layout.ebin_dir()` doubles as its
+/// `.core`-compile build dir (`BuildEnvironment::build_dir`), so a source ebin
+/// can also hold `.core` intermediates and the generated `.erl` app callback
+/// module's own source (`outputs.rs`'s "write the .erl source next to the
+/// .core files") — neither belongs in a release, and shipping the `.core`
+/// alongside the `.beam` it compiled from previously left two files matching
+/// any `*fixture_sup*` name-based lookup (`fn is_runtime_app`'s sibling
+/// problem, one level down).
+pub fn ebin_files(app: &StagedApp) -> Result<Vec<(Utf8PathBuf, String)>> {
     let app_file_name = format!("{}.app", app.name);
-    let mut app_file_staged = false;
+    let mut files = std::collections::BTreeMap::new();
 
     for src in &app.source_ebins {
-        let entries = std::fs::read_dir(src.as_std_path())
+        let entries = src
+            .read_dir_utf8()
             .into_diagnostic()
             .wrap_err_with(|| format!("Failed to read source ebin '{src}'"))?;
         for entry in entries {
@@ -78,78 +112,52 @@ fn stage_one_app(
             if !entry.file_type().into_diagnostic()?.is_file() {
                 continue;
             }
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            // Only `.beam` and the app's own `.app` file are runtime
-            // artifacts (ADR 0125's own staged-tree shape: "the project's
-            // `bt@orders@*.beam` + `orders.app`"). A project's own
-            // `layout.ebin_dir()` doubles as its `.core`-compile build dir
-            // (`BuildEnvironment::build_dir`), so a source ebin can also
-            // hold `.core` intermediates and the generated `.erl` app
-            // callback module's own source (`outputs.rs`'s "write the .erl
-            // source next to the .core files") — neither belongs in a
-            // release, and shipping the `.core` alongside the `.beam` it
-            // compiled from previously left two files matching any
-            // `*fixture_sup*` name-based lookup (`fn is_runtime_app`'s
-            // sibling problem, one level down).
-            let is_beam = std::path::Path::new(&file_name)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("beam"));
-            if file_name != app_file_name && !is_beam {
-                continue;
-            }
+            let file_name = entry.file_name();
             if file_name == app_file_name {
-                if app_file_staged {
+                if files.contains_key(file_name) {
                     continue;
                 }
-                app_file_staged = true;
+            } else if !Utf8Path::new(file_name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("beam"))
+            {
+                continue;
             }
-            let dest_file = dest.join(&file_name);
-            std::fs::copy(entry.path(), dest_file.as_std_path())
-                .into_diagnostic()
-                .wrap_err_with(|| {
-                    format!("Failed to stage '{}' into '{dest}'", entry.path().display())
-                })?;
+            files.insert(file_name.to_string(), entry.path().to_path_buf());
         }
     }
 
     // The native beams this app owns, from the shared native ebin (BT-5784).
     for beam in &app.native_beams {
-        let Some(file_name) = beam.file_name() else {
-            continue;
-        };
-        let dest_file = dest.join(file_name);
-        std::fs::copy(beam.as_std_path(), dest_file.as_std_path())
-            .into_diagnostic()
-            .wrap_err_with(|| format!("Failed to stage '{beam}' into '{dest}'"))?;
+        if let Some(file_name) = beam.file_name() {
+            files.insert(file_name.to_string(), beam.clone());
+        }
     }
+    Ok(files.into_iter().map(|(name, src)| (src, name)).collect())
+}
 
-    // `priv/` (NIF `.so`s, certificates, …) sits beside each source `ebin/`
-    // in an OTP app layout (`<app>/ebin`, `<app>/priv`) — copy it so
-    // `code:priv_dir/1` resolves in the release (BT-5072). Only apps whose
-    // source ebin has a sibling `priv/` get one.
-    let app_dir = lib_dir.join(format!("{}-{}", app.name, app.vsn));
-    // The project app's own `<project_root>/priv/` is an extra source
-    // (`StagedApp::source_priv`, BT-5107): its ebin lives under `_build/`, so
-    // the sibling rule above never reaches the project root.
+/// The existing `priv/` directories of `app`.
+///
+/// `priv/` (NIF `.so`s, certificates, …) sits beside each source `ebin/` in an
+/// OTP app layout (`<app>/ebin`, `<app>/priv`). The project app's own
+/// `<project_root>/priv/` is an extra source ([`StagedApp::source_priv`],
+/// BT-5107): its ebin lives under `_build/`, so the sibling rule never reaches
+/// the project root. It is the user's, so it may itself be a link to any
+/// directory; a dependency's sibling `priv/` may not.
+pub fn priv_dirs(app: &StagedApp) -> Vec<(Utf8PathBuf, PrivSource)> {
     let sibling_privs = app
         .source_ebins
         .iter()
         .filter_map(|src| src.parent().map(|p| p.join("priv")));
-    // The project's own `priv/` is the user's, so it may itself be a link
-    // to any directory; a dependency's sibling `priv/` may not.
-    let sources = sibling_privs.map(|p| (p, PrivSource::Dependency)).chain(
-        app.source_priv
-            .iter()
-            .map(|p| (p.clone(), PrivSource::Project)),
-    );
-    for (priv_src, kind) in sources {
-        if priv_src.is_dir() {
-            stage_priv_dir(&priv_src, &app_dir.join("priv"), kind, priv_budget)
-                .wrap_err_with(|| format!("Failed to stage '{priv_src}' into '{app_dir}/priv'"))?;
-        }
-    }
-
-    Ok(dest)
+    sibling_privs
+        .map(|p| (p, PrivSource::Dependency))
+        .chain(
+            app.source_priv
+                .iter()
+                .map(|p| (p.clone(), PrivSource::Project)),
+        )
+        .filter(|(dir, _)| dir.is_dir())
+        .collect()
 }
 
 /// Generate `releases/<vsn>/sys.config` — the `beamtalk_workspace`
@@ -716,32 +724,32 @@ const MAX_PRIV_ENTRIES: u64 = 100_000;
 const MAX_PRIV_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// What is left of the [`MAX_PRIV_ENTRIES`]/[`MAX_PRIV_BYTES`] allowance
-/// while a release's `priv/` trees are staged.
-pub(super) struct PrivBudget {
+/// while `priv/` trees are staged, or checked for an escript.
+pub struct PrivBudget {
     entries: u64,
     bytes: u64,
 }
 
 impl PrivBudget {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self::with_limits(MAX_PRIV_ENTRIES, MAX_PRIV_BYTES)
     }
 
-    fn with_limits(entries: u64, bytes: u64) -> Self {
+    pub fn with_limits(entries: u64, bytes: u64) -> Self {
         Self { entries, bytes }
     }
 
-    fn take(&mut self, path: &std::path::Path, bytes: u64) -> Result<()> {
+    pub fn take(&mut self, path: &std::path::Path, bytes: u64) -> Result<()> {
         if self.entries == 0 {
             miette::bail!(
-                "priv/ staging stopped at '{}': more than {MAX_PRIV_ENTRIES} files and \
+                "reading priv/ stopped at '{}': more than {MAX_PRIV_ENTRIES} files and \
                  directories in total (a directory symlink to somewhere large?)",
                 path.display()
             );
         }
         if bytes > self.bytes {
             miette::bail!(
-                "priv/ staging stopped at '{}': more than {MAX_PRIV_BYTES} bytes in total \
+                "reading priv/ stopped at '{}': more than {MAX_PRIV_BYTES} bytes in total \
                  (a symlink to somewhere large?)",
                 path.display()
             );
@@ -755,13 +763,46 @@ impl PrivBudget {
 /// Who a `priv/` source belongs to, which decides where its own symlink (if
 /// it is one) may point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PrivSource {
+pub enum PrivSource {
     /// The project's own `<project_root>/priv/`: the user's, so it may be a
     /// link to any directory.
     Project,
     /// A staged app's sibling `priv/` (a dependency's, or the toolchain's):
     /// if a link, only to a directory itself named `priv`.
     Dependency,
+}
+
+/// The canonical directory of `priv_src`, and the package that owns it: the
+/// directory holding it, which a link inside `priv/` may not leave.
+///
+/// # Errors
+///
+/// Returns an error if there is no such package: `priv_src` is a filesystem
+/// root, or a dependency's link to a directory that is not itself named `priv`
+/// (see [`PrivSource`]).
+pub fn resolve_priv_dir(
+    priv_src: &Utf8Path,
+    kind: PrivSource,
+) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let canonical = std::fs::canonicalize(priv_src.as_std_path())
+        .into_diagnostic()
+        .wrap_err_with(|| format!("'{priv_src}' is a broken symlink or unreadable"))?;
+    let is_link = priv_src
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink());
+    if kind == PrivSource::Dependency
+        && is_link
+        && canonical.file_name().is_none_or(|n| n != "priv")
+    {
+        miette::bail!(
+            "'{priv_src}' is a symlink to '{}', which is not a package's priv/ directory.",
+            canonical.display()
+        );
+    }
+    let Some(root) = canonical.parent().map(std::path::Path::to_path_buf) else {
+        miette::bail!("'{priv_src}' resolves to a filesystem root.");
+    };
+    Ok((canonical, root))
 }
 
 /// Stage one `priv/` source directory into `dest` (BT-5134, BT-5187).
@@ -787,26 +828,14 @@ pub(super) fn stage_priv_dir(
     kind: PrivSource,
     budget: &mut PrivBudget,
 ) -> Result<()> {
-    let canonical = std::fs::canonicalize(priv_src.as_std_path())
-        .into_diagnostic()
-        .wrap_err_with(|| format!("'{priv_src}' is a broken symlink or unreadable"))?;
-    let is_link = priv_src
-        .symlink_metadata()
-        .is_ok_and(|m| m.file_type().is_symlink());
-    if kind == PrivSource::Dependency
-        && is_link
-        && canonical.file_name().is_none_or(|n| n != "priv")
-    {
-        miette::bail!(
-            "'{priv_src}' is a symlink to '{}', which is not a package's priv/ directory — \
-             refusing to stage it into the release.",
-            canonical.display()
-        );
-    }
-    let Some(root) = canonical.parent() else {
-        miette::bail!("'{priv_src}' resolves to a filesystem root — refusing to stage it.");
-    };
-    copy_priv_dir(&canonical, dest, root, budget, &mut vec![canonical.clone()])
+    let (canonical, root) = resolve_priv_dir(priv_src, kind)?;
+    copy_priv_dir(
+        &canonical,
+        dest,
+        &root,
+        budget,
+        &mut vec![canonical.clone()],
+    )
 }
 
 /// Copy the canonical directory `src` (the last entry of `stack`, the

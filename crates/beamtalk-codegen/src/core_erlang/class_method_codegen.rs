@@ -135,6 +135,7 @@ impl CoreErlangGenerator {
                 Some(guards) => guards.wrap(body_doc),
                 None => body_doc,
             };
+            let body_doc = frame.checked_class_method_body(class, &selector_name, body_doc);
             let doc = docvec![
                 "\n",
                 fname(safe_class_method_fn_name(&selector_name), arity),

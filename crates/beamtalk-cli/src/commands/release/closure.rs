@@ -105,6 +105,42 @@ pub fn is_runtime_app(app_name: &str) -> bool {
     RUNTIME_APP_NAMES.contains(&app_name)
 }
 
+/// Stage every locked native dependency in `names` that `closure` does not
+/// hold yet, with the dependencies those declare.
+///
+/// `beamtalk run` starts every native package in `beamtalk.lock`
+/// ([`BeamEnvironment::otp_apps`]), while [`compute_app_closure`] follows the
+/// `{applications, …}` lists. The two differ for a package that rebar3
+/// resolved but no `.app` declares as a dependency (an `included_applications`
+/// entry, say), so a caller that starts the same applications as `run` adds
+/// them here.
+///
+/// # Errors
+///
+/// Returns an error that names the package if it has no compiled `ebin`.
+///
+/// [`BeamEnvironment::otp_apps`]: crate::commands::beam_environment::BeamEnvironment::otp_apps
+pub fn stage_native_apps(
+    layout: &BuildLayout,
+    closure: &mut AppClosure,
+    names: &[String],
+) -> Result<()> {
+    for name in names {
+        if closure.staged_apps.iter().any(|a| &a.name == name) {
+            continue;
+        }
+        let ebin = native_dep_ebin(layout, name).ok_or_else(|| {
+            miette::miette!(
+                "Native dependency '{name}' is in beamtalk.lock, but it has no compiled ebin \
+                 at '{}'.",
+                layout.rebar_lib_dir().join(name).join("ebin")
+            )
+        })?;
+        closure.staged_apps.push(read_staged_app(name, &[ebin])?);
+    }
+    resolve_declared_deps(layout, &mut closure.staged_apps, &mut closure.host_apps)
+}
+
 /// Compute the release's app closure (ADR 0125 §1.2).
 ///
 /// `project_root` must already be built (`beamtalk build`) so the project's

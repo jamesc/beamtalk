@@ -282,7 +282,12 @@ activate_module(Module) ->
     activate_module(Module, #{}).
 
 -doc """
-Load a module, call `register_class/0`, and invoke the callback.
+Load a module, register its classes, and invoke the callback.
+
+Loading a compiled class module runs its `-on_load`, which is `register_class/0`.
+So `register_class/0` is called here only when this call did not load the module, or
+the load registered nothing (`load_registered/1`): a second registration is a whole
+reload of the class just loaded (BT-6701).
 
 Returns `ok` on success or `{error, Reason}` if the module could not
 be loaded or class registration failed.
@@ -290,9 +295,17 @@ be loaded or class registration failed.
 -spec activate_module(module(), opts()) -> ok | {error, term()}.
 activate_module(Module, Opts) ->
     Domain = maps:get(log_domain, Opts, [beamtalk, runtime]),
+    %% `false` while another process runs the module's first `-on_load` too:
+    %% `ensure_loaded/1` waits for that load.
+    WasLoaded = erlang:module_loaded(Module),
     case code:ensure_loaded(Module) of
         {module, Module} ->
-            case try_register_class(Module, Domain) of
+            Registered =
+                case not WasLoaded andalso load_registered(Module) of
+                    true -> ok;
+                    false -> try_register_class(Module, Domain)
+                end,
+            case Registered of
                 ok ->
                     SourcePath = extract_source_path(Module),
                     % elp:fixme W0032 maps:find with complex branch logic
@@ -519,6 +532,20 @@ load_single_app(AppName) ->
 %%% ============================================================================
 %%% Internal Helpers
 %%% ============================================================================
+
+%% Whether the load of `Module` registered every class it defines: each has a row that
+%% names the module. `false` for a module that defines no class (a protocol-only one).
+-spec load_registered(module()) -> boolean().
+load_registered(Module) ->
+    case extract_class_names(Module) of
+        [] ->
+            false;
+        ClassNames ->
+            lists:all(
+                fun(Name) -> beamtalk_class_metadata:lookup_module(Name) =:= {ok, Module} end,
+                ClassNames
+            )
+    end.
 
 -doc "Call register_class/0 on a module if it exports one.".
 -spec try_register_class(module(), [atom()]) -> ok | {error, term()}.

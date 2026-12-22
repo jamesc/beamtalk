@@ -19,6 +19,13 @@
 //!   whole environment: nothing is inherited from the port (BT-6730). It is a
 //!   command of its own so that an older binary, which ignores unknown fields,
 //!   refuses it rather than starting the child with everything.
+//! - `#{command => start, child_id => N, executable => Bin, args => [Bin],
+//!       env => #{Bin => Bin}, clean_env => bool, dir => Bin}` — as `spawn`
+//!   (or, with `clean_env => true`, `spawn_clean`), but answered with exactly
+//!   one `started` or `start_failed` before any other event for the child
+//!   (BT-6882). A `start` that fails gets no `error` and no `exit`. It is a
+//!   command of its own so that an older binary refuses it with `error`, and
+//!   so that the events of `spawn` stay as they were for older BEAM code.
 //! - `#{command => kill, child_id => N}`
 //! - `#{command => write_stdin, child_id => N, data => Bin}`
 //! - `#{command => close_stdin, child_id => N}`
@@ -29,6 +36,12 @@
 //! - `{stderr, ChildId, Data}`
 //! - `{spawn_accepted, ChildId}` — a `spawn_clean` was understood; sent before
 //!   any other event it causes, whether or not the child then starts.
+//! - `{started, ChildId}` — the program of a `start` is running.
+//! - `{start_failed, ChildId, Why, Reason}` — the program of a `start` was not
+//!   started. `Why` is `not_found`, `not_executable`, `bad_directory` or
+//!   `failed`; `Reason` is a binary with the operating system's message (or
+//!   what was wrong with the command). It never holds an argument or an
+//!   environment value.
 //! - `{stdin_queued, ChildId}` — a `write_stdin` for `ChildId` was accepted
 //!   into its stdin queue. Every well-formed `write_stdin` (one naming a
 //!   `child_id`) gets exactly one answer, this or an `error`, in command
@@ -198,6 +211,22 @@ fn spawn_accepted_event(child_id: u32) -> Term {
     Term::from(eetf::Tuple::from(vec![
         atom("spawn_accepted"),
         child_id_term(child_id),
+    ]))
+}
+
+fn started_event(child_id: u32) -> Term {
+    Term::from(eetf::Tuple::from(vec![
+        atom("started"),
+        child_id_term(child_id),
+    ]))
+}
+
+fn start_failed_event(child_id: u32, failure: &SpawnError) -> Term {
+    Term::from(eetf::Tuple::from(vec![
+        atom("start_failed"),
+        child_id_term(child_id),
+        atom(failure.why()),
+        binary_term(failure.to_string().as_bytes()),
     ]))
 }
 
@@ -478,6 +507,110 @@ struct SpawnRequest {
     clean_env: bool,
     /// `None` inherits the port's working directory.
     dir: Option<String>,
+    /// Send `started` once the child runs (`start`).
+    report_start: bool,
+}
+
+/// Why a child was not started.
+#[derive(Debug)]
+enum SpawnError {
+    /// The working directory cannot be used.
+    Directory(io::Error),
+    /// The operating system did not start the program.
+    Program(io::Error),
+    /// The program's file is there, so what was not found is what it names to
+    /// run it: a `#!` interpreter or the loader.
+    Interpreter,
+    /// The command was refused, or this port could not carry it out.
+    Refused(String),
+}
+
+impl SpawnError {
+    /// The `Why` atom of a `start_failed` event.
+    fn why(&self) -> &'static str {
+        match self {
+            Self::Directory(_) => "bad_directory",
+            Self::Program(e) => match e.kind() {
+                io::ErrorKind::NotFound => "not_found",
+                io::ErrorKind::PermissionDenied => "not_executable",
+                _ => "failed",
+            },
+            Self::Interpreter | Self::Refused(_) => "failed",
+        }
+    }
+
+    /// Classify the error of a spawn: the operating system reports a directory
+    /// it cannot enter, and an interpreter that is missing, the same way as a
+    /// program it cannot run, so both are looked at after the failure.
+    fn from_spawn(error: io::Error, request: &SpawnRequest) -> Self {
+        match request.dir.as_deref().map(directory_error) {
+            Some(Err(dir_error)) => Self::Directory(dir_error),
+            _ if error.kind() == io::ErrorKind::NotFound && program_file_exists(request) => {
+                Self::Interpreter
+            }
+            _ => Self::Program(error),
+        }
+    }
+}
+
+impl std::fmt::Display for SpawnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Directory(e) | Self::Program(e) => e.fmt(f),
+            Self::Interpreter => {
+                f.write_str("the file exists, but the interpreter or loader it names was not found")
+            }
+            Self::Refused(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl From<String> for SpawnError {
+    fn from(reason: String) -> Self {
+        Self::Refused(reason)
+    }
+}
+
+/// Whether the file the spawn of `request` would run is there: its path, or
+/// for a bare name a file of that name in the `PATH` the child is given.
+#[cfg(unix)]
+fn program_file_exists(request: &SpawnRequest) -> bool {
+    let base = std::path::Path::new(request.dir.as_deref().unwrap_or("."));
+    let program = &request.executable;
+    if program.contains('/') {
+        return base.join(program).is_file();
+    }
+    let path = match request.env.get("PATH") {
+        Some(path) => Some(path.into()),
+        None if request.clean_env => Some("/bin:/usr/bin".into()),
+        None => std::env::var_os("PATH"),
+    };
+    path.is_some_and(|path: std::ffi::OsString| {
+        std::env::split_paths(&path).any(|dir| base.join(dir).join(program).is_file())
+    })
+}
+
+/// Windows names no interpreter in a file, so `NotFound` is the program's.
+#[cfg(not(unix))]
+fn program_file_exists(_request: &SpawnRequest) -> bool {
+    false
+}
+
+/// Why `dir` cannot be a child's working directory, if it cannot.
+fn directory_error(dir: &str) -> io::Result<()> {
+    if !std::fs::metadata(dir)?.is_dir() {
+        return Err(io::Error::from(io::ErrorKind::NotADirectory));
+    }
+    #[cfg(unix)]
+    {
+        let path = std::ffi::CString::new(dir)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        // SAFETY: access(2) reads a NUL-terminated path.
+        if unsafe { libc::access(path.as_ptr(), libc::X_OK) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// Decode a `spawn` request. A field that is present but malformed is an
@@ -509,13 +642,44 @@ fn parse_spawn(request: &Map, clean_env: bool) -> Result<SpawnRequest, String> {
         env,
         clean_env,
         dir,
+        report_start: false,
     })
 }
 
 fn handle_spawn(request: &Map, port: &Port, clean_env: bool) -> Result<(), String> {
     let request = parse_spawn(request, clean_env)?;
     claim_child_id(request.child_id, port)?;
-    spawn_child(&request, port)
+    spawn_child(&request, port).map_err(|e| match e {
+        SpawnError::Refused(reason) => reason,
+        e => format!("spawn failed: {e}"),
+    })
+}
+
+/// A `start` command: `spawn`, answered with `started` or `start_failed`.
+/// Only a command that names no child is left to the caller to report.
+fn handle_start(request: &Map, port: &Port) -> Result<(), String> {
+    let child_id = map_get(request, "child_id")
+        .and_then(term_to_child_id)
+        .ok_or("missing or invalid child_id")?;
+    let start = || -> Result<(), SpawnError> {
+        let clean_env = match map_get(request, "clean_env") {
+            None => false,
+            Some(Term::Atom(a)) if a.name == "true" => true,
+            Some(Term::Atom(a)) if a.name == "false" => false,
+            Some(_) => return Err("clean_env must be a boolean".to_string().into()),
+        };
+        let request = SpawnRequest {
+            report_start: true,
+            ..parse_spawn(request, clean_env)?
+        };
+        claim_child_id(child_id, port)?;
+        spawn_child(&request, port)
+    };
+    if let Err(failure) = start() {
+        warn!("start failed: {failure}");
+        send_event(&port.writer, &start_failed_event(child_id, &failure));
+    }
+    Ok(())
 }
 
 /// Make `child_id` free for a new child.
@@ -543,7 +707,7 @@ fn claim_child_id(child_id: u32, port: &Port) -> Result<(), String> {
     }
 }
 
-fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), String> {
+fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), SpawnError> {
     let child_id = request.child_id;
     let mut cmd = Command::new(&request.executable);
     cmd.args(&request.args);
@@ -578,14 +742,16 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW | beamtalk_process::winjob::CREATE_SUSPENDED);
         beamtalk_process::winjob::spawn_in_job(&mut cmd)
-            .map_err(|e| format!("spawn failed: {e}"))?
+            .map_err(|e| SpawnError::from_spawn(e, request))?
     };
     // Unix: the watchdog runs before the first child does, so no child is
     // ever started without one to clean up after a dead port.
     #[cfg(unix)]
     let watchdog = port.watchdog_for_spawn();
     #[cfg(not(windows))]
-    let mut child = cmd.spawn().map_err(|e| format!("spawn failed: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| SpawnError::from_spawn(e, request))?;
 
     // After setsid(), the child's pgid equals its own pid.
     #[cfg(unix)]
@@ -594,7 +760,7 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), String> {
         // Unreachable with `Stdio::piped()`; do not leave the child running.
         let _ = child.kill();
         let _ = child.wait();
-        return Err("stdout/stderr not captured".to_string());
+        return Err("stdout/stderr not captured".to_string().into());
     };
     let gate = Arc::new(EventGate::default());
     let stdin = child
@@ -622,6 +788,12 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), String> {
         },
     );
     drop(map);
+
+    // Before the readers and the reaper exist, so no event of the child can
+    // precede it.
+    if request.report_start {
+        send_event(&port.writer, &started_event(child_id));
+    }
 
     let (reader_tx, reader_rx) = mpsc::channel();
     spawn_reader_thread(
@@ -1227,6 +1399,7 @@ fn handle_command(term: &Term, port: &Port) -> Result<(), String> {
             }
             handle_spawn(map, port, true)
         }
+        "start" => handle_start(map, port),
         "kill" => handle_kill(map, port),
         "write_stdin" => handle_write_stdin(map, port),
         "close_stdin" => handle_close_stdin(map, port),

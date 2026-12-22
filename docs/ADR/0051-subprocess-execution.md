@@ -399,8 +399,8 @@ ADR 0043 notes that `gen_server:call` defaults to a 5000ms timeout. For the bloc
 
 - **`stop.`** (inherited from Actor) — gracefully stops the gen_server, which triggers `terminate/2`. The `beamtalk_subprocess.erl` terminate callback (not inherited — Subprocess overrides it) closes the port (sends EOF to stdin), waits briefly for the subprocess to exit, then sends SIGTERM. If the subprocess still hasn't exited after a grace period, it sends SIGKILL.
 - **`close.`** — force-closes the port and sends SIGTERM followed by SIGKILL to the OS process. This is the explicit "shut down now" method for when `stop` is too gentle.
-- **`kill.`** (inherited from Actor) — sends `exit(Pid, kill)` to the actor's gen_server process. **Warning:** SIGKILL to the BEAM process bypasses `terminate/2`, which means `cleanup_port/1` does not run. The OS subprocess may become a zombie. However, the port is linked to the actor process, so port closure still sends EOF to the subprocess's stdin. Programs that monitor stdin for EOF will exit. Programs that don't will be orphaned. For this reason, prefer `close.` (which cleans up deterministically) over `kill.` for Subprocess actors. Document this prominently.
-- **BEAM process crash** — if the actor's gen_server crashes (not killed), `terminate/2` runs with `Reason =/= kill`, so cleanup runs normally. The port is also linked to the owning process, providing a backup EOF signal.
+- **`kill.`** (inherited from Actor) — sends `exit(Pid, kill)` to the actor's gen_server process. **Warning:** SIGKILL to the BEAM process bypasses `terminate/2`, which means `cleanup_port/1` does not run. The OS subprocess may become a zombie. However, the port closes when the actor process dies, so port closure still sends EOF to the subprocess's stdin. Programs that monitor stdin for EOF will exit. Programs that don't will be orphaned. For this reason, prefer `close.` (which cleans up deterministically) over `kill.` for Subprocess actors. Document this prominently.
+- **BEAM process crash** — if the actor's gen_server crashes (not killed), `terminate/2` runs with `Reason =/= kill`, so cleanup runs normally. The port also closes when the owning process dies, providing a backup EOF signal.
 - **Deferred readLine callers** — if the actor stops while a caller is blocked on `readLine`, the caller receives an exit signal from the gen_server (standard OTP behavior for `gen_server:call` when the server dies).
 
 ### Shared Security Model
@@ -490,7 +490,7 @@ Streams are value-side only (ADR 0021 revised). `System output:args:` is a valid
 
 1. **Stream finalizer** — `System output:args:` attaches a Stream finalizer that sends a shutdown command to the Rust helper. The finalizer runs when the stream is fully consumed or when a terminal operation completes.
 2. **Block-scoped cleanup** — `System output:args:do:` sends a shutdown command to the helper in an `ensure:` block when the block exits (normally or via exception). This is the deterministic alternative — use it for long-running commands where relying on the finalizer is insufficient.
-3. **Process linking** — the BEAM port to the Rust helper is linked to the calling process. If the caller crashes, the port closes, and the helper cleans up the subprocess.
+3. **Port ownership** — the BEAM port to the Rust helper is connected to the calling process and closes when that process dies, and the helper cleans up the subprocess. A small guard process holds the port's link (BT-6883), so that a helper which dies reaches the caller as a message and not as an `epipe` exit signal.
 
 **Tier 2 (Subprocess actor) — direct Streams do NOT work, but `lines` bridges the gap:**
 

@@ -294,8 +294,16 @@ expression_roundtrip(Command, Port, Source, ModuleName, KnownVars, Options) ->
 %%   protocol_sources / protocol_source_paths (ADR 0127 §10a) — the text and the
 %%     `.bt` path of each protocol, for the `uses:` of a class in another file;
 %%   known_type_aliases (ADR 0108 Phase 8) — aliases declared in earlier turns.
+%% `constructor_check' (ADR 0167 §4) comes from the application environment, not from
+%% `Options': a development workspace sets it for all its compiles
+%% (`beamtalk_workspace_sup:init/1').
 -spec add_compile_options(map(), map()) -> map().
-add_compile_options(Request, Options) ->
+add_compile_options(Request0, Options) ->
+    Request =
+        case application:get_env(beamtalk_compiler, constructor_check, false) of
+            true -> Request0#{constructor_check => true};
+            false -> Request0
+        end,
     lists:foldl(
         fun({Key, Empty}, Acc) ->
             case maps:get(Key, Options, Empty) of
