@@ -28,9 +28,10 @@ setup() ->
     %% still-running beamtalk_class_monitor watches) must not leak into this
     %% module. Stop them exactly as teardown does.
     beamtalk_test_class_teardown:stop_class_processes(),
-    ok.
+    %% Tests here send `new` and `new:` to classes.
+    beamtalk_test_boot:constructor_owners().
 
-teardown(_) ->
+teardown(StopOwners) ->
     %% Clean up ETS pending load errors table entries
     try
         ets:delete_all_objects(beamtalk_pending_load_errors)
@@ -141,7 +142,7 @@ teardown(_) ->
     catch
         _:_ -> ok
     end,
-    ok.
+    StopOwners().
 
 %%====================================================================
 %% Fixture wrapper
@@ -823,10 +824,11 @@ new_on_primitive_not_double_wrapped_group() ->
     %% Own fixture (differs from the shared per-test setup): kept as {setup, ...}.
     {setup,
         fun() ->
-            setup(),
+            StopOwners = setup(),
             %% Need stdlib loaded for primitive class modules
             beamtalk_test_boot:ensure_server(beamtalk_bootstrap),
-            beamtalk_test_boot:boot_real_stdlib('Integer')
+            ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+            StopOwners
         end,
         fun teardown/1, fun(_) ->
             [
@@ -1917,13 +1919,13 @@ bt1982_code_change_delegates_group() ->
 %% test. Mirrors beamtalk_xref_tests:setup/0 — uses the supervised server when
 %% present, else stands one up; clears all rows so each test starts empty.
 xref_setup() ->
-    PgPid = setup(),
+    StopOwners = setup(),
     ok = beamtalk_test_repl:ensure_xref(),
-    PgPid.
+    StopOwners.
 
-xref_teardown(PgPid) ->
+xref_teardown(StopOwners) ->
     beamtalk_test_repl:clear_xref(),
-    teardown(PgPid).
+    teardown(StopOwners).
 
 %% A class compiled with two instance methods, one class-side method, two sends
 %% across them, and one class reference — the fixture the AC calls for. This is

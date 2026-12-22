@@ -517,25 +517,25 @@ name_holder({global, Name}) ->
     {ok, pid()} | {error, term()}.
 
 start_native_trapped(Backing, Config, Registration, Link) ->
-    OldTrap = erlang:process_flag(trap_exit, true),
-    Result =
-        try Backing:start_link(Config) of
-            {ok, Pid} when is_pid(Pid) -> register_native_started(Registration, Pid);
-            {error, Reason} -> {error, start_failure(Backing, Reason)};
-            ignore -> {error, ignore};
-            Other -> {error, {bad_start_link_return, start_failure(Backing, Other)}}
-        catch
-            _:CrashReason -> {error, start_failure(Backing, CrashReason)}
+    trapping_exits(fun() ->
+        Result =
+            try Backing:start_link(Config) of
+                {ok, Pid} when is_pid(Pid) -> register_native_started(Registration, Pid);
+                {error, Reason} -> {error, start_failure(Backing, Reason)};
+                ignore -> {error, ignore};
+                Other -> {error, {bad_start_link_return, start_failure(Backing, Other)}}
+            catch
+                _:CrashReason -> {error, start_failure(Backing, CrashReason)}
+            end,
+        case Result of
+            {ok, Started} ->
+                ok = maybe_unlink_started(Link, Started),
+                ok = native_started(Started);
+            {error, _} ->
+                ok
         end,
-    case Result of
-        {ok, Started} ->
-            ok = maybe_unlink_started(Link, Started),
-            ok = native_started(Started);
-        {error, _} ->
-            ok
-    end,
-    erlang:process_flag(trap_exit, OldTrap),
-    Result.
+        Result
+    end).
 
 %% BT-6768: the reason is printed and logged, and can hold `Config`.
 -spec start_failure(module(), term()) -> term().
@@ -840,78 +840,84 @@ concurrently with the caller, and one that stops the actor
 ) ->
     {ok, pid()} | {error, term()}.
 start_link_and_await(StartFun, InitArgs, Link) ->
-    OldTrap = erlang:process_flag(trap_exit, true),
-    {AckArgs, AckRef} = with_init_ack(InitArgs),
-    Result = StartFun(AckArgs),
-    case Result of
-        {ok, Pid} ->
-            case await_initialize(Pid, erlang:monitor(process, Pid), AckRef) of
-                ok ->
-                    ok = maybe_unlink_started(Link, Pid),
-                    erlang:process_flag(trap_exit, OldTrap),
-                    {ok, Pid};
-                {error, Reason} ->
-                    %% Kill process if still alive (timeout case: initialize
-                    %% still running but we gave up waiting). Then flush EXIT
-                    %% BEFORE restoring trap_exit to avoid a fatal signal.
-                    exit(Pid, kill),
-                    %% Wait unconditionally — EXIT is guaranteed after kill
-                    receive
-                        {'EXIT', Pid, ExitReason} ->
-                            ok = flush_init_ack(AckRef),
-                            %% BT-3677: `noproc` means the actor died before
-                            %% await_initialize could monitor it, so the monitor
-                            %% lost the real reason. The link (established
-                            %% atomically by start_link) delivered it in the EXIT
-                            %% signal; prefer that. Any other Reason is already
-                            %% the genuine stop reason / timeout, keep it.
-                            erlang:process_flag(trap_exit, OldTrap),
-                            {error, prefer_exit_reason(Reason, ExitReason)}
-                    end
-            end;
-        {error, Reason} ->
-            erlang:process_flag(trap_exit, OldTrap),
-            {error, Reason};
-        ignore ->
-            erlang:process_flag(trap_exit, OldTrap),
-            {error, ignore}
-    end.
+    trapping_exits(fun() ->
+        {AckArgs, AckRef} = with_init_ack(InitArgs),
+        case StartFun(AckArgs) of
+            {ok, Pid} ->
+                case await_initialize(Pid, erlang:monitor(process, Pid), AckRef) of
+                    ok ->
+                        ok = maybe_unlink_started(Link, Pid),
+                        {ok, Pid};
+                    {error, Reason} ->
+                        %% Kill process if still alive (timeout case: initialize
+                        %% still running but we gave up waiting). Then flush EXIT
+                        %% BEFORE exits stop being trapped, to avoid a fatal signal.
+                        exit(Pid, kill),
+                        %% Wait unconditionally — EXIT is guaranteed after kill
+                        receive
+                            {'EXIT', Pid, ExitReason} ->
+                                ok = flush_init_ack(AckRef),
+                                %% BT-3677: `noproc` means the actor died before
+                                %% await_initialize could monitor it, so the monitor
+                                %% lost the real reason. The link (established
+                                %% atomically by start_link) delivered it in the EXIT
+                                %% signal; prefer that. Any other Reason is already
+                                %% the genuine stop reason / timeout, keep it.
+                                {error, prefer_exit_reason(Reason, ExitReason)}
+                        end
+                end;
+            {error, Reason} ->
+                {error, Reason};
+            ignore ->
+                {error, ignore}
+        end
+    end).
 
 -doc """
-Run `Start`, which starts an actor linked to this process and answers its object, and drop
-the link before exits stop being trapped, so neither the actor's exit nor its kill reaches
-the caller. Any other answer of `Start`, and an exception, passes through.
-
-The caller is any process that sends `spawn`, with links of its own. A process it was linked
-to that exits while `Start` runs has its effect when `Start` is over: a crash ends a caller
-that does not trap exits, a normal exit leaves nothing in its mailbox.
+Run `Start`, which starts a process linked to this one and answers its pid or its object, and
+drop the link before exits stop being trapped, so neither the new process's exit nor its kill
+reaches the caller. Any other answer of `Start`, and an exception, passes through. For an
+actor's dynamic spawn and for a top-level supervisor (ADR 0135 §1: unlinked, like `Actor
+spawn`; a failing `init/1` exits through the link, BT-3965).
 """.
--spec start_unlinked(fun(() -> {ok, #beamtalk_object{} | Other} | {error, term()})) ->
-    {ok, #beamtalk_object{} | Other} | {error, term()}.
+-spec start_unlinked(fun(() -> Result)) -> Result.
 start_unlinked(Start) ->
-    {links, Linked} = erlang:process_info(self(), links),
-    OldTrap = erlang:process_flag(trap_exit, true),
-    try
+    trapping_exits(fun() ->
         Result = Start(),
         case Result of
             {ok, #beamtalk_object{pid = Pid}} -> ok = maybe_unlink_started(unlinked, Pid);
+            {ok, Pid} when is_pid(Pid) -> ok = maybe_unlink_started(unlinked, Pid);
             _ -> ok
         end,
         Result
-    after
-        erlang:process_flag(trap_exit, OldTrap),
-        ok = deliver_trapped_exits(OldTrap, Linked)
+    end).
+
+%% Run `Fun`, a start, with exits trapped. The caller is any process that starts an actor or
+%% a supervisor, with links of its own. A process it was linked to that exits meanwhile has
+%% its effect when `Fun` is over: a crash ends a caller that does not trap exits, a normal
+%% exit leaves nothing in its mailbox.
+-spec trapping_exits(fun(() -> Result)) -> Result.
+trapping_exits(Fun) ->
+    case erlang:process_info(self(), trap_exit) of
+        {trap_exit, true} ->
+            %% A supervisor, or a start inside a start: the exits are the caller's messages.
+            Fun();
+        {trap_exit, false} ->
+            {links, Linked} = erlang:process_info(self(), links),
+            false = erlang:process_flag(trap_exit, true),
+            try
+                Fun()
+            after
+                erlang:process_flag(trap_exit, false),
+                ok = deliver_trapped_exits(maps:from_keys(Linked, true))
+            end
     end.
 
-%% Give the exits of the `Linked` processes that were trapped for a caller that does not
-%% trap the effect they would have had.
--spec deliver_trapped_exits(boolean(), [pid() | port()]) -> ok.
-deliver_trapped_exits(false, [_ | _] = Linked) ->
-    deliver_trapped_exits(maps:from_keys(Linked, true));
-deliver_trapped_exits(_Trapping, _Linked) ->
-    ok.
-
+%% Give the trapped exits of the `Linked` processes the effect they would have had.
 -spec deliver_trapped_exits(#{pid() | port() => true}) -> ok.
+deliver_trapped_exits(Linked) when map_size(Linked) =:= 0 ->
+    %% The `receive` below reads the whole mailbox.
+    ok;
 deliver_trapped_exits(Linked) ->
     receive
         {'EXIT', From, normal} when is_map_key(From, Linked) ->
