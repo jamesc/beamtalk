@@ -17,6 +17,8 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 %% process runs it, or a racing load left it), `?NOT_PURGED_RETRY_MS` apart.
 -define(NOT_PURGED_RETRIES, 25).
 -define(NOT_PURGED_RETRY_MS, 20).
+%% How many processes a message about old code names.
+-define(SHOWN_HOLDERS, 5).
 
 -export([
     not_purged_error/3,
@@ -190,14 +192,12 @@ install_protocol(
 -doc """
 The error for a load that failed with `Reason` (BT-3722): the structured refusal
 (e.g. `abi_mismatch`) parked for `Classes` during the module's `-on_load`, which
-this drains, else `Reason` itself when it is already structured (e.g.
-`old_code_in_use`), else `OnLoadError(Reason)`.
+this drains, else `OnLoadError(Reason)`.
 """.
 -spec load_failure([map()], term(), fun((term()) -> term())) -> term().
 load_failure(Classes, Reason, OnLoadError) ->
     case beamtalk_runtime_api:drain_pending_load_errors_by_names(class_name_atoms(Classes)) of
         [{_ClassName, StructuredError} | _] -> StructuredError;
-        [] when is_record(Reason, beamtalk_error) -> Reason;
         [] -> OnLoadError(Reason)
     end.
 
@@ -334,57 +334,55 @@ class_keys(Classes) ->
     [normalize_class_source_key(Name) || #{name := Name} <- Classes].
 
 %% BT-6765: `code:load_binary/3` purges the module's old code hard, which kills
-%% every process that still runs it. So the old code is purged softly first. The
-%% BEAM keeps two versions of a module: while a process runs the older one, no
-%% newer one can load without killing it, so the load is refused with an error
-%% naming those processes. The retries let a short call finish.
+%% every process that still runs it: the BEAM keeps two versions of a module, and
+%% the new one needs the place of the older. Hot code loading must always work, so
+%% that stays, but not silently. The old code is purged softly first, retried so
+%% that a process about to leave it survives, and `report_ended/3` names the ones
+%% that did not.
 %%
 %% BT-5415: `not_purged` means another load of the same module finished between
-%% the soft purge and this load (a module's `on_load` hook widens the window).
+%% that purge and this load (a module's `on_load` hook widens the window).
 %% Nothing was loaded (the `on_load` hook did not run), so try again. The loader
 %% paths run as edits of the single writer (`beamtalk_workspace_edit_executor`),
 %% so what is left is a load from outside them (module activation, the code
 %% server's autoload). If the race outlasts the retries, the load fails with an
 %% error naming the class (BT-5724).
+%%
+%% One budget of `Retries` covers both waits.
 -spec load_binary_retrying(atom(), string(), binary(), non_neg_integer(), [map()]) ->
     {module, atom()} | {error, term()}.
 load_binary_retrying(ModuleName, LoadPath, Binary, Retries, Classes) ->
-    case soft_purge(ModuleName, Retries) of
-        ok ->
-            case code:load_binary(ModuleName, LoadPath, Binary) of
-                {error, not_purged} when Retries =:= 0 ->
-                    {error, not_purged_error(ModuleName, Classes, old_code_holders(ModuleName))};
-                {error, not_purged} ->
-                    wait_before_retry(),
-                    load_binary_retrying(ModuleName, LoadPath, Binary, Retries - 1, Classes);
-                Result ->
-                    Result
-            end;
-        {in_use, Holders} ->
-            Error = old_code_in_use_error(ModuleName, Classes, Holders),
-            ?LOG_WARNING(
-                "Load refused: processes still run the module's old code",
-                #{module => ModuleName, holders => Holders, domain => [beamtalk, runtime]}
-            ),
-            {error, Error}
+    RetriesLeft = soft_purge(ModuleName, Retries),
+    %% Described now: a killed process answers nothing afterwards.
+    Holders =
+        case RetriesLeft of
+            0 -> describe_holders(ModuleName);
+            _ -> []
+        end,
+    Result = code:load_binary(ModuleName, LoadPath, Binary),
+    ok = report_ended(ModuleName, Classes, Holders),
+    case Result of
+        {error, not_purged} when RetriesLeft =:= 0 ->
+            {error, not_purged_error(ModuleName, Classes, old_code_holders(ModuleName))};
+        {error, not_purged} ->
+            wait_before_retry(),
+            load_binary_retrying(ModuleName, LoadPath, Binary, RetriesLeft - 1, Classes);
+        _ ->
+            Result
     end.
 
-%% Purge `ModuleName`'s old code without killing anyone, waiting up to `Retries`
-%% times for the processes that run it.
--spec soft_purge(atom(), non_neg_integer()) -> ok | {in_use, [pid(), ...]}.
+%% Purge `ModuleName`'s old code without killing anyone, waiting for the processes
+%% that run it. Answers the retries left: 0 when some may still run it.
+-spec soft_purge(atom(), non_neg_integer()) -> non_neg_integer().
+soft_purge(_ModuleName, 0) ->
+    0;
 soft_purge(ModuleName, Retries) ->
     case code:soft_purge(ModuleName) of
         true ->
-            ok;
-        false when Retries > 0 ->
-            wait_before_retry(),
-            soft_purge(ModuleName, Retries - 1);
+            Retries;
         false ->
-            case old_code_holders(ModuleName) of
-                %% The last one just left, and no process can enter old code.
-                [] -> ok;
-                Holders -> {in_use, Holders}
-            end
+            wait_before_retry(),
+            soft_purge(ModuleName, Retries - 1)
     end.
 
 -spec wait_before_retry() -> ok.
@@ -393,12 +391,91 @@ wait_before_retry() ->
     after ?NOT_PURGED_RETRY_MS -> ok
     end.
 
+%% A process that runs a module's old code: its actor class and registered name
+%% (`nil` if none), and the function it is in, as shown to a user.
+-type holder() :: #{pid := pid(), class := atom(), name := atom(), function := binary()}.
+
+-spec describe_holders(atom()) -> [holder()].
+describe_holders(ModuleName) ->
+    [
+        #{
+            pid => Pid,
+            class => beamtalk_actor_registry:pid_class_name(Pid),
+            name => beamtalk_actor_registry:registered_name_for_pid(Pid),
+            function => function_in(ModuleName, Pid)
+        }
+     || Pid <- old_code_holders(ModuleName)
+    ].
+
+%% The function `Pid` is in, and the innermost one of `ModuleName` that called it.
+%% Both, because the compiler inlines a small method into its class's `dispatch`.
+-spec function_in(atom(), pid()) -> binary().
+function_in(ModuleName, Pid) ->
+    case erlang:process_info(Pid, current_stacktrace) of
+        {current_stacktrace, [{M, F, A, _} | _] = Stack} ->
+            Current = beamtalk_stack_frame:render_mfa({M, F, A}),
+            case lists:keyfind(ModuleName, 1, Stack) of
+                {ModuleName, Function, Arity, _} when M =/= ModuleName ->
+                    Caller = beamtalk_stack_frame:render_mfa({ModuleName, Function, Arity}),
+                    <<Current/binary, ", called from ", Caller/binary>>;
+                _ ->
+                    Current
+            end;
+        _ ->
+            <<"an unknown function">>
+    end.
+
+%% Say which of `Holders` the load ended, in the log and in the reply of whoever
+%% asked for the load (the same queue as a ChangeLog warning, so every surface
+%% that loads a class shows it). One that left by itself at the last moment is
+%% still alive and not named.
+-spec report_ended(atom(), [map()], [holder()]) -> ok.
+report_ended(ModuleName, Classes, Holders) ->
+    case [Holder || #{pid := Pid} = Holder <- Holders, not is_process_alive(Pid)] of
+        [] ->
+            ok;
+        Ended ->
+            ?LOG_WARNING(
+                "Load ended processes that still ran the module's old code",
+                #{module => ModuleName, ended => Ended, domain => [beamtalk, runtime]}
+            ),
+            beamtalk_refactor_support:note_changelog_result(
+                {warning, ended_text(ModuleName, Classes, Ended)}
+            )
+    end.
+
+-spec ended_text(atom(), [map()], [holder(), ...]) -> binary().
+ended_text(ModuleName, Classes, Ended) ->
+    Shown = lists:sublist(Ended, ?SHOWN_HOLDERS),
+    More =
+        case length(Ended) - length(Shown) of
+            0 -> <<>>;
+            N -> [<<" and ">>, integer_to_binary(N), <<" more (all are in the log)">>]
+        end,
+    iolist_to_binary([
+        <<"Loading ">>,
+        classes_text(ModuleName, Classes),
+        <<" ended ">>,
+        integer_to_binary(length(Ended)),
+        <<" process(es) that still ran its code from before the previous load: ">>,
+        lists:join(<<", ">>, [holder_text(Holder) || Holder <- Shown]),
+        More
+    ]).
+
+-spec holder_text(holder()) -> binary().
+holder_text(#{pid := Pid, class := Class, name := Name, function := Function}) ->
+    Labels = [atom_to_binary(Label, utf8) || Label <- [Class, Name], Label =/= nil],
+    iolist_to_binary([
+        lists:join(<<" ">>, Labels ++ [pid_to_list(Pid)]), <<" in ">>, Function
+    ]).
+
 %% The processes still running `ModuleName`'s old code.
 -spec old_code_holders(atom()) -> [pid()].
 old_code_holders(ModuleName) ->
     [
         P
      || P <- processes(),
+        P =/= self(),
         try erlang:check_process_code(P, ModuleName) of
             Holds -> Holds
         catch
@@ -413,10 +490,19 @@ the processes still running the old code, if any.
 """.
 -spec not_purged_error(atom(), [map()], [pid()]) -> #beamtalk_error{}.
 not_purged_error(ModuleName, Classes, Holders) ->
+    Shown = lists:sublist(Holders, ?SHOWN_HOLDERS),
     HolderText =
-        case Holders of
-            [] -> <<>>;
-            _ -> iolist_to_binary([<<"; ">>, holders_text(Holders)])
+        case Shown of
+            [] ->
+                <<>>;
+            _ ->
+                iolist_to_binary([
+                    <<"; ">>,
+                    integer_to_binary(length(Holders)),
+                    <<" process(es) still run the old code (">>,
+                    lists:join(<<", ">>, [list_to_binary(pid_to_list(P)) || P <- Shown]),
+                    <<")">>
+                ])
         end,
     beamtalk_error:with_details(
         beamtalk_error:with_hint(
@@ -433,30 +519,7 @@ not_purged_error(ModuleName, Classes, Holders) ->
             ),
             <<"Another tool or session was loading the same class. Load it again.">>
         ),
-        #{module => ModuleName, holders => shown_holders(Holders)}
-    ).
-
--doc """
-The error for a load refused because processes still run `ModuleName`'s old code
-(BT-6765): loading over it would kill them. Names the classes and the processes.
-""".
--spec old_code_in_use_error(atom(), [map()], [pid(), ...]) -> #beamtalk_error{}.
-old_code_in_use_error(ModuleName, Classes, Holders) ->
-    beamtalk_error:with_details(
-        beamtalk_error:with_hint(
-            beamtalk_error:with_message(
-                beamtalk_error:new(old_code_in_use, 'Workspace'),
-                iolist_to_binary([
-                    <<"Cannot load ">>,
-                    classes_text(ModuleName, Classes),
-                    <<": ">>,
-                    holders_text(Holders),
-                    <<", from before the last load, and loading again would kill them">>
-                ])
-            ),
-            <<"Nothing was changed. Load again once they have finished, or stop them first.">>
-        ),
-        #{module => ModuleName, holders => shown_holders(Holders)}
+        #{module => ModuleName, holders => Shown}
     ).
 
 -spec classes_text(atom(), [map()]) -> binary().
@@ -465,19 +528,6 @@ classes_text(ModuleName, Classes) ->
         [] -> atom_to_binary(ModuleName, utf8);
         Names -> iolist_to_binary(lists:join(<<", ">>, Names))
     end.
-
--spec holders_text([pid()]) -> binary().
-holders_text(Holders) ->
-    iolist_to_binary([
-        integer_to_binary(length(Holders)),
-        <<" process(es) still run the old code (">>,
-        lists:join(<<", ">>, [list_to_binary(pid_to_list(P)) || P <- shown_holders(Holders)]),
-        <<")">>
-    ]).
-
--spec shown_holders([pid()]) -> [pid()].
-shown_holders(Holders) ->
-    lists:sublist(Holders, 5).
 
 -doc "Check if a file path refers to a stdlib file (under stdlib/src/ directory).".
 -spec is_stdlib_path(string()) -> boolean().

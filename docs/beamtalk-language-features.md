@@ -4644,7 +4644,6 @@ The `new`/`new:` direct-construction verdicts of `Value` classes are still baked
 | Error kind | Raised when |
 |---|---|
 | `abi_mismatch` | The loader refuses a compiled class module built for a different runtime ABI (every module compiled before ADR 0153 included): recompile. See below. |
-| `old_code_in_use` | A workspace load would have to kill processes that still run the class's code from before its last load. Nothing is loaded. See [Processes that run the old code](beamtalk-tooling.md#processes-that-run-the-old-code). |
 
 **Class-module ABI.** Every compiled class module records the runtime ABI it was built for as `module_abi` (currently `5`) in `__beamtalk_meta/0`. The loader (class registration, hot reload, and the release upgrade preflight) refuses a module whose `module_abi` is missing or differs from the running runtime's, with a structured `abi_mismatch` error that names the module and says to recompile. Every module compiled before ADR 0153 declares no `module_abi` (it declared `class_var_abi` instead) and is refused this way, not with an `undef` from a deleted runtime module. This gate is the backstop behind the build stamp: a normal build is invalidated when `BEAMTALK_VERSION` changes, so a stale BEAM rarely reaches it. Hot upgrades across a release that changed the ABI are not supported: restart the node and recompile every package.
 
