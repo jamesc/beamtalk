@@ -8,7 +8,12 @@ Actor subclass: Bt6664BlockSelectorUser
   state: n :: Integer = 0
 
   onDoWritingField: r =>
-    r on: "abc" do: [:k | self.n := self.n + 10. 1]
+    r
+      on: "abc"
+      do: [:k |
+        self.n := self.n + 10
+        1
+      ]
     self.n
 
   ensureWritingField: r =>

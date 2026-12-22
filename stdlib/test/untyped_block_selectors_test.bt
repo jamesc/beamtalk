@@ -8,7 +8,6 @@
 TestCase subclass: UntypedBlockSelectorsTest
 
   // --- the sends under test: every receiver below is untyped ---
-
   onDo: r => r on: "abc" do: [:n | 7]
 
   onError: r => r on: Error do: [:e | "caught"]
@@ -19,8 +18,8 @@ TestCase subclass: UntypedBlockSelectorsTest
 
   whileFalse: r => r whileFalse: [1]
 
+  // `Object` has no `ensure:`; the receiver may still be a Block.
   objectEnsuring: r :: Object =>
-    // `Object` has no `ensure:`; the receiver may still be a Block.
     @expect dnu
     r ensure: [1]
 
@@ -55,7 +54,6 @@ TestCase subclass: UntypedBlockSelectorsTest
     [left next not]
 
   // --- a user object that defines the selector ---
-
   testValueObjectRunsItsOwnMethod =>
     r := Bt6640Router new
     self assert: (self onDo: r) equals: 7
@@ -79,7 +77,6 @@ TestCase subclass: UntypedBlockSelectorsTest
     self assert: (self blockArgument: Bt6640Router new body: [5]) equals: 205
 
   // --- a Block still runs the intrinsic ---
-
   testBlockOnDo =>
     self assert: (self onError: [1 / 0]) equals: "caught"
     self assert: (self onError: [3]) equals: 3
@@ -94,7 +91,6 @@ TestCase subclass: UntypedBlockSelectorsTest
     self assert: (self returning: [true]) equals: 42
 
   // --- a block that writes an outer local ---
-
   testBlockLoopThreadsTheWrite =>
     self assert: (self writingWhileTrue: (self trueTimes: 3)) equals: 3
     self assert: (self writingWhileFalse: (self falseTimes: 4)) equals: 4
@@ -110,15 +106,10 @@ TestCase subclass: UntypedBlockSelectorsTest
     self assert: x equals: 2
 
   testUserMethodCannotReturnTheWrite =>
-    self
-      should: [self writingWhileTrue: Bt6640Router new]
-      raise: #stateful_block_dispatch
-    self
-      should: [self writingWhileFalse: Bt6640Registry spawn]
-      raise: #stateful_block_dispatch
+    self should: [self writingWhileTrue: Bt6640Router new] raise: #stateful_block_dispatch
+    self should: [self writingWhileFalse: Bt6640Registry spawn] raise: #stateful_block_dispatch
 
   // --- a receiver that is neither ---
-
   testReceiverWithoutTheMethod =>
     self should: [self onDo: nil] raise: #does_not_understand
     self should: [self ensuring: 3] raise: #does_not_understand
@@ -126,7 +117,6 @@ TestCase subclass: UntypedBlockSelectorsTest
     self should: [self writingWhileTrue: nil] raise: #does_not_understand
 
   // --- operands are evaluated once ---
-
   testReceiverExpressionIsEvaluatedOnce =>
     log := Bt6664Countdown spawnWith: #{#left => 100}
     x := 0
@@ -141,7 +131,6 @@ TestCase subclass: UntypedBlockSelectorsTest
     r
 
   // --- inside an actor ---
-
   testActorBlocksWriteFields =>
     a := Bt6664BlockSelectorUser spawn
     self assert: (a onDoWritingField: Bt6640Router new) equals: 10
@@ -156,6 +145,4 @@ TestCase subclass: UntypedBlockSelectorsTest
     self assert: (a loopWritingLocal: [false]) equals: 0
     self assert: (a nonLocalReturn: [true]) equals: 47
     self assert: (a nonLocalReturn: Bt6640Router new) equals: 47
-    self
-      should: [a loopWritingLocal: Bt6640Router new]
-      raise: #stateful_block_dispatch
+    self should: [a loopWritingLocal: Bt6640Router new] raise: #stateful_block_dispatch
