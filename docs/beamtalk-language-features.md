@@ -10636,7 +10636,13 @@ StackContractTest subclass: ListStackTest
   subject => ListStack
 ```
 
-Put the abstract class under `fixtures/` (fixtures are compiled for every test file, so the subclasses in other test files can name it as their superclass).
+A shared base class can sit in any file: another file under `test/` (subdirectories included), `test/fixtures/`, `src/`, or a dependency package. `beamtalk test` runs every subclass however many classes lie between it and `TestCase`, also when you ask for one file (`beamtalk test test/list_stack_test.bt` compiles the base it needs).
+
+Which classes run:
+
+- An inherited `test*` method runs once in **each** concrete class that inherits it. A base with its own `test*` methods therefore runs them itself too, unless it is marked `abstract`.
+- A class with no `test*` method, own or inherited, is not run, so a base that only holds `setUp` and helpers does not show up as an empty case.
+- Give a base class a name no other test file in the package declares.
 
 #### Parallel Test Execution
 

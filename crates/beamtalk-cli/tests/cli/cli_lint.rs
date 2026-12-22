@@ -1254,3 +1254,27 @@ fn lint_warns_on_assertion_comment_in_testcase_method() {
         .assert()
         .stdout(contains("is not checked inside a TestCase method").count(1));
 }
+
+/// A class is a test class through a base class in another file too, as test
+/// discovery has it.
+#[test]
+fn lint_warns_on_assertion_comment_under_a_base_class_in_another_file() {
+    let project = cli_common::fixture_project();
+    std::fs::create_dir_all(project.path().join("test")).expect("mkdir test");
+    std::fs::write(
+        project.path().join("test/z_base_test.bt"),
+        "TestCase subclass: ZBaseTest\n  helper => 7\n",
+    )
+    .expect("write base");
+    std::fs::write(
+        project.path().join("test/a_leaf_test.bt"),
+        "ZBaseTest subclass: ALeafTest\n  testLeaf => self helper // => 7\n",
+    )
+    .expect("write leaf");
+
+    cli_common::beamtalk()
+        .current_dir(project.path())
+        .args(["lint", "--format=json"])
+        .assert()
+        .stdout(contains("is not checked inside a TestCase method").count(1));
+}
