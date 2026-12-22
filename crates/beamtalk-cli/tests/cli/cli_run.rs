@@ -509,6 +509,25 @@ fn run_service_mode_returns_to_a_caller_that_reads_its_output_bt_5376() {
         stderr.contains("Started cli_subprocess_fixture v0.1.0"),
         "unexpected output: {stderr}"
     );
+
+    // BT-6934: the service logs to a file; the command shown works anywhere.
+    let logs = stderr
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Logs       : beamtalk "))
+        .unwrap_or_else(|| panic!("no Logs line: {stderr}"));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let shown = cli_common::beamtalk()
+        .current_dir(elsewhere.path())
+        .args(logs.split(' '))
+        .arg("--path")
+        .output()
+        .expect("run the Logs command");
+    let path = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.status.success(), "`beamtalk {logs}`: {shown:?}");
+    assert!(
+        std::path::Path::new(path.trim()).is_file(),
+        "no log file at {path}"
+    );
 }
 
 /// One `beamtalk <args>` in `project`, with its output piped, bounded like

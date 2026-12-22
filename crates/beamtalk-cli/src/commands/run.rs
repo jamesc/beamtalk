@@ -769,7 +769,7 @@ fn run_package_as_otp_application(
             // BT-5389: the environment is the running node's, fixed when it
             // started; say so, since a fresh `run .` passes the caller's.
             eprintln!(
-                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
+                "\nStarted {} v{} in existing workspace\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Logs       : beamtalk workspace logs {workspace_id}\n  Environment: the workspace's own; to pass this shell's, run `beamtalk workspace stop` first",
                 pkg.name, pkg.version, app_config.supervisor, node_info.port
             );
         }
@@ -777,7 +777,7 @@ fn run_package_as_otp_application(
     }
 
     eprintln!(
-        "\nStarted {} v{}\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)",
+        "\nStarted {} v{}\n  Supervisor : {}\n  REPL port  : {}   (connect with: beamtalk repl)\n  Logs       : beamtalk workspace logs {workspace_id}",
         pkg.name, pkg.version, app_config.supervisor, node_info.port
     );
 
