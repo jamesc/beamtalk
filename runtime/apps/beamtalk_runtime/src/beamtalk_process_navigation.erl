@@ -238,6 +238,8 @@ no deny-list, since the root is explicit). A `Root` that is the right type but a
 dead process yields `{error, #beamtalk_error{kind = stale_handle}}`; a wrong-type
 `Root` (defensive runtime fallback for untyped/FFI input — the type checker
 rejects it statically) yields `{error, #beamtalk_error{kind = type_error}}`. A
+`Root` on another node, alive or not, yields `{error, #beamtalk_error{kind =
+unsupported_operation}}` naming that node, without contacting it (BT-6868). A
 pid that is simply not a supervisor (a plain worker, or one that errors on
 `which_children`) is **not** an error — it returns `{ok, [SingleNode]}`.
 """.
@@ -253,6 +255,8 @@ high `N`. See `from/1`.
 -spec from(term(), non_neg_integer()) -> {ok, [node_map()]} | {error, #beamtalk_error{}}.
 from(Root, Limit) ->
     case root_pid(Root) of
+        {ok, Pid} when node(Pid) =/= node() ->
+            {error, remote_root_error(node(Pid))};
         {ok, Pid} ->
             case erlang:is_process_alive(Pid) of
                 true ->
@@ -1381,6 +1385,16 @@ root_pid(_) ->
 -spec from_error(atom(), binary()) -> #beamtalk_error{}.
 from_error(Kind, Hint) ->
     beamtalk_error:new(Kind, 'ProcessNavigation', 'from:', Hint).
+
+%% `from/1,2` walks this node's processes only: a root on `Node` is refused.
+-spec remote_root_error(node()) -> #beamtalk_error{}.
+remote_root_error(Node) ->
+    Hint = beamtalk_error:format_text(
+        "from: works on the local node only, and the root process is on ~ts; "
+        "use ProcessNavigation on: for that node's own tree",
+        [Node]
+    ),
+    beamtalk_error:with_details(from_error(unsupported_operation, Hint), #{node => Node}).
 
 %%% ============================================================================
 %%% Internal helpers
