@@ -126,9 +126,9 @@ See `docs/development/erlang-guidelines.md` § Approved Cross-Context API.
 %%% Hot Reload
 %%% ===================================================================
 -export([
-    trigger_code_change/2,
-    trigger_code_change/3,
-    failures_left_suspended/1
+    trigger_code_changes/1,
+    failures_left_suspended/1,
+    failures_still_busy/1
 ]).
 
 %%% ===================================================================
@@ -462,19 +462,18 @@ character_print_string(Codepoint) ->
 %%% Hot Reload Delegators
 %%% ====================================================================
 
--spec trigger_code_change(atom(), [pid()]) ->
-    {ok, non_neg_integer(), [{pid(), term()}]}.
-trigger_code_change(Mod, Pids) ->
-    beamtalk_hot_reload:trigger_code_change(Mod, Pids).
-
--spec trigger_code_change(atom(), [pid()], term()) ->
-    {ok, non_neg_integer(), [{pid(), term()}]}.
-trigger_code_change(Mod, Pids, Extra) ->
-    beamtalk_hot_reload:trigger_code_change(Mod, Pids, Extra).
+-spec trigger_code_changes([beamtalk_hot_reload:change()]) ->
+    [beamtalk_hot_reload:change_result()].
+trigger_code_changes(Changes) ->
+    beamtalk_hot_reload:trigger_code_changes(Changes).
 
 -spec failures_left_suspended([{pid(), term()}]) -> [{pid(), term()}].
 failures_left_suspended(Failures) ->
     beamtalk_hot_reload:failures_left_suspended(Failures).
+
+-spec failures_still_busy([{pid(), term()}]) -> [{pid(), term()}].
+failures_still_busy(Failures) ->
+    beamtalk_hot_reload:failures_still_busy(Failures).
 
 %%% ====================================================================
 %%% Future Delegators

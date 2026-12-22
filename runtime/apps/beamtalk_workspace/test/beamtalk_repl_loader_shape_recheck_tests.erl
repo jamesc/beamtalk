@@ -23,7 +23,11 @@ counterpart.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
+
+%% Called from the compiled `LoaderShapeBusy`.
+-export([waitFor/1]).
 
 -define(PREFIX, <<"LoaderShape">>).
 
@@ -601,8 +605,8 @@ row4_version_decreased_test_() ->
 %% Spawns a real live instance under generation 1, then reloads to a
 %% generation whose migrateFromV1: hook unconditionally raises
 %% `does_not_understand` (`old bogusPrecheckSelector`) — `beamtalk_shape_chain`
-%% catches it as a step failure, `try_change_code/3` leaves the instance
-%% suspended (BT-3534), and `hot_reload_class/2` publishes this
+%% catches it as a step failure, `beamtalk_hot_reload` leaves the instance
+%% suspended (BT-3534), and `hot_reload_instances/1` publishes this
 %% synchronously (not via the async shape-recheck worker the other four
 %% rows go through — see its doc).
 row5_instances_suspended_test_() ->
@@ -655,6 +659,87 @@ row5_instances_suspended_test_() ->
                 )
             end)
         ]}}.
+
+%% BT-6766: a busy instance does not hold the reload up, is reported as
+%% `instances_busy` next to how many were upgraded, and is upgraded once it is
+%% free, before it answers a message sent after the reload.
+instances_busy_test_() ->
+    {timeout, 30,
+        {foreach, fun shape_loader_setup/0, fun shape_loader_teardown/1, [
+            ?_test(begin
+                beamtalk_test_recheck_fixtures:subscribe_self_to_reload_check(),
+                Path = filename:join(
+                    beamtalk_test_fs:base_dir(),
+                    "loader_shape_busy_" ++ beamtalk_test_unique:id() ++ ".bt"
+                ),
+                Source = fun(Field) ->
+                    [
+                        "Actor subclass: LoaderShapeBusy\n",
+                        "  state: count = 1\n",
+                        Field,
+                        "\n",
+                        "  count => self.count\n",
+                        "  waitFor: test => Erlang ",
+                        atom_to_list(?MODULE),
+                        " waitFor: test\n"
+                    ]
+                end,
+                ok = file:write_file(Path, Source("")),
+                {ok, _, State1} = beamtalk_repl_loader:handle_load(
+                    Path, state0(), beamtalk_repl_compiler:build_class_indexes()
+                ),
+                Class = beamtalk_class_registry:whereis_class('LoaderShapeBusy'),
+                [Busy, Idle] = [
+                    beamtalk_class_dispatch:class_send(Class, spawn, [])
+                 || _ <- [1, 2]
+                ],
+                BusyPid = Busy#beamtalk_object.pid,
+                Test = self(),
+                {_, Waiter} = spawn_monitor(fun() ->
+                    exit({answered, beamtalk_message_dispatch:send(Busy, 'waitFor:', [Test])})
+                end),
+                ?awaitMessage({busy, BusyPid}, 5000),
+                %% A short deadline in place of the default 5 s.
+                ok = meck:new(beamtalk_runtime_api, [passthrough, no_link]),
+                try
+                    ok = meck:expect(beamtalk_runtime_api, trigger_code_changes, fun(Changes) ->
+                        beamtalk_hot_reload:trigger_code_changes(
+                            Changes, #{change_wait_ms => 300}
+                        )
+                    end),
+                    ok = file:write_file(Path, Source("  state: added = 7\n")),
+                    {ok, _, _State2} = beamtalk_repl_loader:handle_load(
+                        Path, State1, beamtalk_repl_compiler:build_class_indexes()
+                    )
+                after
+                    meck:unload(beamtalk_runtime_api)
+                end,
+                Event = receive_shape_reload_findings_announcement(),
+                Finding = find_finding(instances_busy, maps:get(findings, Event)),
+                ?assertEqual(1, maps:get(migrated, Finding)),
+                ?assertEqual([BusyPid], maps:get(pids, Finding)),
+                BusyPid ! {release, done},
+                ?awaitMessage({'DOWN', Waiter, process, _, {answered, done}}, 5000),
+                lists:foreach(
+                    fun(Actor) ->
+                        ?assertEqual(
+                            7, beamtalk_message_dispatch:send(Actor, 'fieldAt:', [added])
+                        ),
+                        ?assertEqual(1, beamtalk_message_dispatch:send(Actor, count, []))
+                    end,
+                    [Busy, Idle]
+                ),
+                [beamtalk_test_proc:stop(A#beamtalk_object.pid) || A <- [Busy, Idle]]
+            end)
+        ]}}.
+
+%% Called from the compiled `LoaderShapeBusy`: keeps the actor in its method until
+%% the test releases it.
+waitFor(Test) ->
+    Test ! {busy, self()},
+    receive
+        {release, Answer} -> Answer
+    end.
 
 %%====================================================================
 %% Pre-save advisory: precheck_class_shape/2 (ADR 0105 Phase 3, ADR 0123 §4,

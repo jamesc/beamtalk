@@ -27,6 +27,7 @@ Callers outside the class process call this module directly.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 -export([
+    await_name/2,
     class_name_or_undefined/1,
     live_name/1,
     class_doc_safe/1,
@@ -486,10 +487,14 @@ read_row(ClassPid, Lookup) ->
 %% in `beamtalk_interface` and `beamtalk_repl_ops_browse` catch. The calling process
 %% is never asked: it would call itself.
 -spec await_name(pid()) -> {ok, beamtalk_object_class:class_name()} | none.
-await_name(ClassPid) when ClassPid =:= self() ->
-    none;
 await_name(ClassPid) ->
-    {ok, gen_server:call(ClassPid, class_name)}.
+    await_name(ClassPid, 5000).
+
+-spec await_name(pid(), timeout()) -> {ok, beamtalk_object_class:class_name()} | none.
+await_name(ClassPid, _Timeout) when ClassPid =:= self() ->
+    none;
+await_name(ClassPid, Timeout) ->
+    {ok, gen_server:call(ClassPid, class_name, Timeout)}.
 
 %% `ClassPid` has no row to read even after `init/1`: it never published. Exits the
 %% way a `gen_server:call` to a gone process does, which the dead-class guards
