@@ -101,6 +101,8 @@ enforced — Beamtalk is a trusted developer tool (ADR 0058, 0063).
 
 %% Shared with beamtalk_file_handle for its error details (BT-4229).
 -export([text_detail/1]).
+%% Shared with the workspace's project-root check (BT-6823).
+-export([stored_link_target/1]).
 
 -type file_handle() :: beamtalk_file_handle:t().
 -export_type([file_handle/0]).
@@ -630,7 +632,7 @@ hard_link_error(Os, Selector, Path, Target, Reason) ->
         Path,
         Target,
         Reason,
-        Specific ++
+        windows_parent_failures(Os, Path, Reason) ++ Specific ++
             [
                 {eperm, permission_denied, <<
                     "The system refused the link: you may not link to that file, "
@@ -721,8 +723,23 @@ symlink_error(Os, Selector, Path, Target, Reason) ->
         Path,
         Target,
         Reason,
-        [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
+        windows_parent_failures(Os, Path, Reason) ++
+            [NotPermitted | [{R, unsupported, NoLinks} || R <- ?UNSUPPORTED_REASONS]]
     ).
+
+-doc """
+Windows answers the vague `einval` for a new name whose parent is a file; look
+at the parent, so that the error names it, as `enoent` does elsewhere there.
+""".
+-spec windows_parent_failures({atom(), atom()}, binary(), term()) ->
+    [{atom(), atom(), binary()}].
+windows_parent_failures({win32, _}, Path, einval) ->
+    case filelib:is_dir(filename:dirname(Path)) of
+        true -> [];
+        false -> [{einval, directory_not_found, <<"The parent is not a directory">>}]
+    end;
+windows_parent_failures(_Os, _Path, _Reason) ->
+    [].
 
 -doc "The error for a link that could not be created at `Path`.".
 -spec link_error(atom(), binary(), binary(), term(), [{atom(), atom(), binary()}]) ->
@@ -1582,10 +1599,7 @@ other path OTP answers there.
 link_target({win32, _}, Path) ->
     case file:read_link_info(Path) of
         {ok, #file_info{type = symlink}} ->
-            case beamtalk_exec_port:read_link(Path) of
-                {ok, Target} -> {ok, windows_target(Target)};
-                {error, _} = Error -> Error
-            end;
+            stored_link_target(Path);
         {ok, _} ->
             {error, einval};
         {error, _} = Error ->
@@ -1595,6 +1609,18 @@ link_target(_, Path) ->
     %% `read_link_all`, not `read_link`: the latter fails on a target that is
     %% not valid in the file name encoding.
     file:read_link_all(Path).
+
+-doc """
+The target stored in the Windows link `Path`, read by the `beamtalk-exec`
+helper, whether or not the target exists. Any error means that it could not be
+read; `Path` may then not be a link at all.
+""".
+-spec stored_link_target(binary()) -> {ok, binary()} | {error, enotsup | eio}.
+stored_link_target(Path) ->
+    case beamtalk_exec_port:read_link(Path) of
+        {ok, Target} -> {ok, windows_target(Target)};
+        {error, _} = Error -> Error
+    end.
 
 -doc """
 A target as Windows stores it, in the form OTP answers a path there: `/`
