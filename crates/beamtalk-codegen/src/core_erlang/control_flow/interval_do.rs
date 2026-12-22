@@ -43,7 +43,7 @@ pub(in crate::core_erlang) struct IntervalDo<'a> {
 /// The value of an Integer literal (a small one: a big literal is only tested
 /// at run time, like any other expression).
 fn integer_literal(expr: &Expression) -> Option<i64> {
-    match expr.unwrap_parens() {
+    match expr {
         Expression::Literal(Literal::Integer(n), _) => Some(*n),
         _ => None,
     }
@@ -84,7 +84,7 @@ impl CoreErlangGenerator {
             arguments,
             is_cast: false,
             ..
-        } = receiver.unwrap_parens()
+        } = receiver
         else {
             return None;
         };
@@ -92,8 +92,11 @@ impl CoreErlangGenerator {
             (selector.name().as_str(), arguments.len()),
             ("to:", 1) | ("to:by:", 2)
         ) || matches!(
-            start.unwrap_parens(),
-            Expression::Super(_) | Expression::ClassReference { .. }
+            // Operand parentheses are already peeled, except around `(super)`.
+            start.as_ref(),
+            Expression::Super(_)
+                | Expression::Parenthesized { .. }
+                | Expression::ClassReference { .. }
         ) || beamtalk_core::ffi_receiver::erlang_module_of_receiver(start).is_some()
         {
             return None;
@@ -277,7 +280,7 @@ impl CoreErlangGenerator {
         for (bound, var) in bounds.iter().zip(vars) {
             // A literal or variable is read again in place: it has no effect
             // to repeat, and a send may match a literal operand structurally.
-            if !Self::is_trivial_subexpr(bound.unwrap_parens()) {
+            if !Self::is_trivial_subexpr(bound) {
                 self.register_precompiled_subexpr(
                     &mut scope,
                     bound,
