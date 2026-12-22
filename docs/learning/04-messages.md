@@ -199,6 +199,18 @@ You can check if an object understands a message before sending it:
 42 respondsTo: #unknownMessage  // => false
 ```
 
+A class can answer unknown messages itself by overriding
+`doesNotUnderstand:args:`. It receives the selector and the list of arguments,
+and works on a `Value` and an `Actor` alike:
+
+```beamtalk
+Value subclass: Echo
+  doesNotUnderstand: selector args: arguments => #(selector, arguments)
+
+Echo new shout          // => #(#shout, #())
+Echo new say: "hi"      // => #(#say:, #("hi"))
+```
+
 ## Summary
 
 Three kinds of messages:

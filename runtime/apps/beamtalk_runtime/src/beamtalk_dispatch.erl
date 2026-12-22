@@ -84,6 +84,7 @@ never an `{error, _}` result: it propagates unchanged.
 
 -export([
     lookup/5,
+    value_not_understood/3,
     super/5,
     super_reply/5,
     super_value/4,
@@ -96,6 +97,8 @@ never an `{error, _}` result: it propagates unchanged.
 -include("beamtalk_class_derived_cache.hrl").
 
 -include_lib("kernel/include/logger.hrl").
+
+-define(DNU_SELECTOR, 'doesNotUnderstand:args:').
 
 %%% ============================================================================
 %%% Types
@@ -123,7 +126,11 @@ Core dispatch entry point - walks hierarchy from CurrentClass upward.
 This is the primary method lookup function. It:
 1. Checks CurrentClass's method table for Selector
 2. If not found, recursively checks superclass chain
-3. Returns structured #beamtalk_error{} if not found in entire chain
+3. If nothing in the chain defines it, calls the class's
+   `doesNotUnderstand:args:` override (own or inherited, BT-6727) when the
+   receiver runs in the caller: a value or a supervisor handle. An actor's
+   generated `dispatch/4` calls its own override.
+4. Otherwise returns a structured #beamtalk_error{}
 
 ## Example
 
@@ -144,7 +151,66 @@ lookup(unknownMethod, [], Self, State, 'Counter')
 """.
 -spec lookup(selector(), args(), bt_self(), state(), class_name()) -> dispatch_result().
 lookup(Selector, Args, Self, State, CurrentClass) ->
-    lookup_in_class_chain(Selector, Args, Self, State, CurrentClass).
+    case lookup_in_class_chain(Selector, Args, Self, State, CurrentClass) of
+        {error, #beamtalk_error{kind = does_not_understand}} = Miss ->
+            case
+                (not is_actor_instance(Self)) andalso
+                    dnu_override(CurrentClass) =/= none
+            of
+                true ->
+                    lookup_in_class_chain(
+                        ?DNU_SELECTOR, [Selector, Args], Self, State, CurrentClass
+                    );
+                false ->
+                    Miss
+            end;
+        Result ->
+            Result
+    end.
+
+-doc """
+BT-6727: the end of a value's `dispatch/3` chain. No class defines `Selector`,
+so `ProtoObject`'s generated default arm asks here: the receiver's
+`doesNotUnderstand:args:` override (own or inherited) answers the send, else it
+raises `does_not_understand`.
+
+Only the root asks, so a send whose method exists pays nothing, and no
+class's compiled code records whether an override exists. The override is
+resolved per send through the derived cache, which every class write
+invalidates, so adding or removing one by a reload takes effect on the next
+send, for already compiled callers and subclasses too.
+
+A `super` send never gets here (`super_value/4` walks to the owner and raises
+on a miss), so an override that sends `super` of the unknown selector cannot
+re-enter itself, as on the class side (BT-5270). An exception raised in the
+override propagates as from any other method.
+""".
+-spec value_not_understood(selector(), args(), bt_self()) -> term().
+value_not_understood(Selector, Args, Self) ->
+    Class = beamtalk_primitive:class_of(Self),
+    case dnu_override(Class) of
+        {owner, _Owner, Module} ->
+            Module:dispatch(?DNU_SELECTOR, [Selector, Args], Self);
+        none ->
+            beamtalk_error:raise(beamtalk_error:does_not_understand(Class, Selector));
+        {runtime_fun, _Owner, _ClassPid} ->
+            case lookup_in_class_chain(?DNU_SELECTOR, [Selector, Args], Self, #{}, Class) of
+                {reply, Result, _State} -> Result;
+                {error, Error} -> beamtalk_exception_handler:reraise(Error)
+            end
+    end.
+
+%% The definer of `ClassName`'s `doesNotUnderstand:args:`, or `none` when that
+%% is `ProtoObject`'s raising default (or the class is not registered).
+-spec dnu_override(class_name()) ->
+    {owner, class_name(), module()} | {runtime_fun, class_name(), pid()} | none.
+dnu_override(ClassName) ->
+    case resolve_owner(ClassName, ?DNU_SELECTOR) of
+        {owner, 'ProtoObject', _Module} -> none;
+        {owner, _, _} = Owner -> Owner;
+        {runtime_fun, _, _} = Fun -> Fun;
+        _ -> none
+    end.
 
 -doc """
 Super send dispatch - starts at immediate superclass.

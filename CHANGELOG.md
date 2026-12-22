@@ -22,6 +22,7 @@
 
 ### Standard Library
 
+- **Fix: a `doesNotUnderstand:args:` override on a `Value` is called (BT-6727).** An unknown message to an instance raised "does not understand" although the class, or a superclass, overrides `doesNotUnderstand:args:`; the override now answers a direct send, an untyped send and `perform:`, as it always did on an `Actor`. The same goes for `ClassBuilder` instances and supervisor handles.
 - **Fix: a subprocess sees the SIGTERM sent to close it.** Children of `Subprocess` and `ReactiveSubprocess` started with SIGTERM and SIGHUP blocked (and SIGFPE ignored), so `close` left them running until the SIGKILL 2 s later and their cleanup handlers never ran. They now start with an empty signal mask and default dispositions; a killed child's exit code is 143 (SIGTERM) instead of 137 (BT-6719).
 - **Fix: `x perform: #class` answers the class object (BT-6604).** On a primitive, a `Value` and an `Actor` it answered the bare class-name atom (`$A perform: #class` was `#Character`); it now answers the same class object as `x class`.
 - **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.

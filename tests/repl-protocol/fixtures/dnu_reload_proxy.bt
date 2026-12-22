@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: no `doesNotUnderstand:args:` override; `dnu_reload_proxy_v2.bt` adds one.
+
+Value subclass: DnuReloadProxy
+
+  known => "known"
