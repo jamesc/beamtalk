@@ -1,0 +1,56 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+# TEMPORARY (BT-6834 and BT-6823): a throwaway branch, never merged.
+name: tmp BT-6834 and BT-6823 probe
+on:
+  push:
+    branches: [claude/bt-6821-probe]
+permissions:
+  contents: read
+concurrency:
+  group: tmp-bt-6821
+  cancel-in-progress: true
+jobs:
+  changed-tests:
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+      - run: just build
+      - run: just build-bins
+      - name: What OTP answers for a junction and for broken links
+        shell: bash
+        run: |
+          erl -noshell -eval '
+            Show = fun(X) -> io:format("~p~n",[X]) end,
+            Info = fun(P) -> {ok, I} = file:read_link_info(P), element(3, I) end,
+            ok = file:make_dir("tgt"),
+            os:cmd("mklink /J junction tgt"), os:cmd("mklink /J gone_junction no_such"),
+            ok = file:make_symlink(filename:absname("no_such"), "gone_link"),
+            [Show({P, Info(P), file:read_link_all(P)}) || P <- ["junction", "gone_junction", "gone_link", "tgt"]],
+            halt().'
+      - name: BEFORE the root check fix (expected to fail)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          src=runtime/apps/beamtalk_workspace/src/beamtalk_workspace_file.erl
+          cp "$src" "$RUNNER_TEMP/fixed.erl"
+          cp .github/old_workspace_file.erl.txt "$src"
+          (cd runtime && rebar3 eunit --module=beamtalk_workspace_file_tests) || code=$?
+          cp "$RUNNER_TEMP/fixed.erl" "$src"; touch "$src"
+          exit ${code:-0}
+      - name: EUnit
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: runtime
+        run: rebar3 eunit --module=beamtalk_file_tree_tests,beamtalk_file_tests,beamtalk_workspace_meta_tests,beamtalk_workspace_file_tests,beamtalk_repl_paths_tests,beamtalk_source_path_tests
+      - name: FileSymlinkTest
+        if: ${{ !cancelled() }}
+        run: just run-test-bunit test/file_symlink_test.bt
+      - name: FileLinksTest
+        if: ${{ !cancelled() }}
+        run: just run-test-bunit test/file_links_test.bt
