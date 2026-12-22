@@ -25,8 +25,11 @@ Object subclass: InCallerProbe
 
   class call: aBlock => aBlock value
 
-  // `run:` is a process-bound selector (a TestCase run selector, ADR 0142 §1
-  // rule 3), whatever class defines it: it keeps the class process.
+  // `startLink:` is a process-bound selector (ADR 0142 §1 rule 3), whatever
+  // class defines it: it keeps the class process.
+  class startLink: aBlock => aBlock value
+
+  // `run:` was one until ADR 0167 §3.
   class run: aBlock => aBlock value
 
   class each: items :: List do: aBlock :: Block -> List =>

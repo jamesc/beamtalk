@@ -41,7 +41,8 @@ before the split.
     safe_spawn_named/5,
     safe_start_native/4,
     start_link_and_await/3,
-    start_monitor_and_await/3
+    start_monitor_and_await/3,
+    start_unlinked/1
 ]).
 
 -doc """
@@ -874,6 +875,52 @@ start_link_and_await(StartFun, InitArgs, Link) ->
         ignore ->
             erlang:process_flag(trap_exit, OldTrap),
             {error, ignore}
+    end.
+
+-doc """
+Run `Start`, which starts an actor linked to this process and answers its object, and drop
+the link before exits stop being trapped, so neither the actor's exit nor its kill reaches
+the caller. Any other answer of `Start`, and an exception, passes through.
+
+The caller is any process that sends `spawn`, with links of its own. A process it was linked
+to that exits while `Start` runs has its effect when `Start` is over: a crash ends a caller
+that does not trap exits, a normal exit leaves nothing in its mailbox.
+""".
+-spec start_unlinked(fun(() -> {ok, #beamtalk_object{} | Other} | {error, term()})) ->
+    {ok, #beamtalk_object{} | Other} | {error, term()}.
+start_unlinked(Start) ->
+    {links, Linked} = erlang:process_info(self(), links),
+    OldTrap = erlang:process_flag(trap_exit, true),
+    try
+        Result = Start(),
+        case Result of
+            {ok, #beamtalk_object{pid = Pid}} -> ok = maybe_unlink_started(unlinked, Pid);
+            _ -> ok
+        end,
+        Result
+    after
+        erlang:process_flag(trap_exit, OldTrap),
+        ok = deliver_trapped_exits(OldTrap, Linked)
+    end.
+
+%% Give the exits of the `Linked` processes that were trapped for a caller that does not
+%% trap the effect they would have had.
+-spec deliver_trapped_exits(boolean(), [pid() | port()]) -> ok.
+deliver_trapped_exits(false, [_ | _] = Linked) ->
+    deliver_trapped_exits(maps:from_keys(Linked, true));
+deliver_trapped_exits(_Trapping, _Linked) ->
+    ok.
+
+-spec deliver_trapped_exits(#{pid() | port() => true}) -> ok.
+deliver_trapped_exits(Linked) ->
+    receive
+        {'EXIT', From, normal} when is_map_key(From, Linked) ->
+            deliver_trapped_exits(Linked);
+        {'EXIT', From, Reason} when is_map_key(From, Linked) ->
+            %% A signal, as the link's own was: it ends this process here.
+            true = exit(self(), Reason),
+            ok
+    after 0 -> ok
     end.
 
 %% Unlink a just-started actor (BT-3992) while the caller still traps exits,
