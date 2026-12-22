@@ -195,6 +195,60 @@ shell_syntax_test_() ->
     ]).
 
 %%% ============================================================================
+%%% BT-6840 — `cmd.exe` gets the command line as written
+%%% ============================================================================
+
+windows_command_line_test_() ->
+    windows_only([
+        {Title, ?_assertEqual({beamtalk_string, Expected}, beamtalk_os:run(Cmd))}
+     || {Title, Cmd, Expected} <- [
+            {"quotes are kept", <<"echo \"two  words\"">>, <<"\"two  words\"">>},
+            {"several quoted parts", <<"echo \"a b\" c \"d e\"">>, <<"\"a b\" c \"d e\"">>},
+            {"quoted first and last", <<"\"cmd\" /c echo \"a b\"">>, <<"\"a b\"">>},
+            {"operators in quotes", <<"echo \"a & b | c > d\"">>, <<"\"a & b | c > d\"">>},
+            {"an unpaired quote", <<"echo a\"b">>, <<"a\"b">>},
+            {"backslash before a quote", <<"echo \"C:\\a b\\\"">>, <<"\"C:\\a b\\\"">>},
+            {"pipe", <<"(echo b& echo a) | findstr \"a\"">>, <<"a">>},
+            {"and list", <<"ver >nul && echo \"b c\"">>, <<"\"b c\"">>},
+            {"failing command", <<"echo \"a\"& exit 3">>, <<"\"a\"">>},
+            {"variable", <<"set \"X=a b\"& call echo %X%">>, <<"a b">>},
+            {"caret", <<"echo a^&b">>, <<"a&b">>},
+            {"no quotes", <<"echo two  words">>, <<"two  words">>},
+            {"non-ASCII", <<"chcp 65001 >nul& echo \"héllo ✓\""/utf8>>, <<"\"héllo ✓\""/utf8>>}
+        ]
+    ]).
+
+%% A quoted path with a space and a non-ASCII letter names the file, read and
+%% through a redirection.
+run_command_line_with_quoted_paths_test() ->
+    Dir = beamtalk_test_fs:tmp_dir("os run"),
+    try
+        In = filename:join(Dir, <<"in pût.txt"/utf8>>),
+        Out = filename:join(Dir, <<"out pût.txt"/utf8>>),
+        ok = file:write_file(In, <<"data">>),
+        {Type, Native} =
+            case os:type() of
+                {win32, _} -> {"type", fun filename:nativename/1};
+                _ -> {"cat", fun(P) -> P end}
+            end,
+        Quoted = fun(P) -> ["\"", Native(P), "\""] end,
+        Run = fun(Cmd) -> beamtalk_os:run(unicode:characters_to_binary(Cmd)) end,
+        Data = {beamtalk_string, <<"data">>},
+        ?assertEqual(Data, Run([Type, " ", Quoted(In)])),
+        ?assertEqual({beamtalk_string, <<>>}, Run([Type, " ", Quoted(In), " > ", Quoted(Out)])),
+        ?assertEqual({ok, <<"data">>}, file:read_file(Out)),
+        ?assertEqual(Data, Run([Type, " < ", Quoted(In), " ", Quoted(Out)]))
+    after
+        beamtalk_test_fs:rm_rf(Dir)
+    end.
+
+run_empty_command_test_() ->
+    [
+        ?_assertEqual({beamtalk_string, <<>>}, beamtalk_os:run(Cmd))
+     || Cmd <- [<<>>, <<" ">>]
+    ].
+
+%%% ============================================================================
 %%% BT-6771 — nothing is left running after `run:` gives up
 %%% ============================================================================
 
@@ -231,6 +285,12 @@ unix_only(Tests) ->
     case os:type() of
         {unix, _} -> Tests;
         {win32, _} -> []
+    end.
+
+windows_only(Tests) ->
+    case os:type() of
+        {win32, _} -> Tests;
+        {unix, _} -> []
     end.
 
 %% A `sleep` argument no other process on the machine has.
