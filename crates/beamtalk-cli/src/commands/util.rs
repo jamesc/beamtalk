@@ -1407,7 +1407,7 @@ pub(crate) mod tests {
             auto_ctors: _,
             handle_scope: _,
             surface_incomplete: _,
-            in_caller_new1: _,
+            in_caller_constructors: _,
             is_module_less: _,
             state: _,
             state_types: _,
@@ -1444,8 +1444,8 @@ pub(crate) mod tests {
             ("surface_incomplete", Signature, |c| {
                 c.surface_incomplete = !c.surface_incomplete;
             }),
-            ("in_caller_new1", Signature, |c| {
-                c.in_caller_new1 = !c.in_caller_new1
+            ("in_caller_constructors", Signature, |c| {
+                c.in_caller_constructors.push("new:".into());
             }),
             ("is_module_less", Signature, |c| {
                 c.is_module_less = !c.is_module_less

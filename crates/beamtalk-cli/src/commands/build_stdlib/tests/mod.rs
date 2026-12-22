@@ -47,7 +47,7 @@ impl ClassMeta {
             handle_scope: None,
             auto_kw: None,
             is_value_subclass: false,
-            in_caller_new1: false,
+            in_caller_constructors: Vec::new(),
         }
     }
 }
