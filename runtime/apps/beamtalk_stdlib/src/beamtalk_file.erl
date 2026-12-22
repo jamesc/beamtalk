@@ -813,6 +813,9 @@ Test if a path is itself a symbolic link, without following it.
 
 Returns false for anything else, including a missing path and a platform or
 file system with no symbolic links.
+
+A path that is not a String raises `type_error`. That differs on purpose from
+`isFile/1` and `isDirectory/1`, which answer false.
 """.
 -spec isSymlink(beamtalk_string:t() | binary()) -> boolean().
 isSymlink(Path0) ->
