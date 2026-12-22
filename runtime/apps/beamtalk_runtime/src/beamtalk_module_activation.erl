@@ -104,7 +104,7 @@ Activate all Beamtalk modules in an ebin directory with options.
 2. Loads any `.app` file found (so `beamtalk_package:all/0` sees it)
 3. Discovers `bt@*.beam` modules (excluding `bt@stdlib@*`)
 4. Topologically sorts by superclass dependency
-5. Loads each module and calls `register_class/0`
+5. Loads each module, and calls `register_class/0` if the load did not register it
 6. Invokes `on_activate` callback for each successfully activated module
 
 Returns `{ok, Errors}` where `Errors` is a (possibly empty) list of

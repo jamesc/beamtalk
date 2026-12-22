@@ -1138,16 +1138,25 @@ ensure_registry_tables() ->
     ok.
 
 %% The class's `__beamtalk_meta/0` map, preferring the one the compiler baked into
-%% `ClassInfo` (shared by init/1 and apply_class_info/2).
+%% `ClassInfo` (shared by init/1, apply_class_info/2 and call_update_class/2).
 %% ADR 0050 Phase 5: during on_load, erlang:function_exported/3 returns false,
 %% making Module:'__beamtalk_meta'() unavailable via read_meta/1; the meta map
 %% literal in BuilderState provides the same data without a function call.
 %% Falls back to read_meta/1 for hot reload outside on_load and dynamic classes.
 -spec class_meta(atom(), map()) -> map().
 class_meta(Module, ClassInfo) ->
+    case class_meta_detailed(Module, ClassInfo) of
+        {ok, Meta} -> Meta;
+        _ -> #{}
+    end.
+
+%% class_meta/2, keeping why there is no metadata
+%% (`beamtalk_class_metadata:read_meta_detailed/1`).
+-spec class_meta_detailed(atom(), map()) -> {ok, map()} | {invalid, term()} | none.
+class_meta_detailed(Module, ClassInfo) ->
     case maps:get(meta, ClassInfo, undefined) of
-        undefined -> read_meta(Module);
-        M when is_map(M) -> M
+        undefined -> beamtalk_class_metadata:read_meta_detailed(Module);
+        M when is_map(M) -> {ok, M}
     end.
 
 %% The one projection of a class's facts onto `#class_state{}`, shared by init/1
@@ -1602,9 +1611,11 @@ call_update_class(ClassInfo, #class_state{name = ClassName} = State) ->
             %% apply_class_info/2 publishes the whole row, reflection included.
             NewState = apply_class_info(State, ClassInfo),
             %% ADR 0050 Phase 3: Notify compiler server of class redefinition.
-            %% The new module is already loaded, so __beamtalk_meta/0 is fresh.
+            %% This can run inside the new module's first on_load (another package
+            %% already defines the class), where __beamtalk_meta/0 cannot be called
+            %% yet, so the metadata baked into ClassInfo comes first.
             NewModule = NewState#class_state.module,
-            NewMeta = beamtalk_class_metadata:read_meta_detailed(NewModule),
+            NewMeta = class_meta_detailed(NewModule, ClassInfo),
             case NewMeta of
                 {ok, Meta} ->
                     %% This `update_class` path is hit by ordinary
@@ -1791,19 +1802,6 @@ is_field_reflection_selector(_Selector) -> false.
 -spec caller_pid({pid(), term()} | term()) -> pid() | undefined.
 caller_pid({CallerPid, _Tag}) when is_pid(CallerPid) -> CallerPid;
 caller_pid(_) -> undefined.
-
--doc """
-Read __beamtalk_meta/0 from a compiled module.
-
-Returns the meta map or #{} if the function is not exported or fails.
-ADR 0050 Phase 5: Used by init/1 and apply_class_info/2 to read static metadata.
-""".
--spec read_meta(atom()) -> map().
-read_meta(Module) ->
-    case beamtalk_class_metadata:read_meta(Module) of
-        {ok, M} -> M;
-        not_available -> #{}
-    end.
 
 -doc """
 Convert a method_info map from __beamtalk_meta/0 to the internal format.
