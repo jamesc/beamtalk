@@ -1,0 +1,25 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+// TEMPORARY (BT-6821): the timings behind SuperSendRatioTest.
+
+TestCase subclass: SuperSendProbeTest
+
+  class serial -> Boolean => true
+
+  testNumbers =>
+    s := Bt6570SuperSub new
+    n := 300000
+    s timeSuper: n
+    s timeSelf: n
+    supers := List new
+    selfs := List new
+    empties := List new
+    1 to: 11 do: [:i |
+      supers := supers add: (s timeSuper: n)
+      selfs := selfs add: (s timeSelf: n)
+      t0 := Time monotonic: #microsecond
+      1 to: n do: [:j | j]
+      empties := empties add: (Time monotonic: #microsecond) - t0]
+    text := "PROBE super {supers sort} self {selfs sort} empty {empties sort}"
+    Erlang bt6821_probe run: s with: text
+    self assert: true

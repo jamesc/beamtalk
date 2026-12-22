@@ -1,0 +1,48 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+# TEMPORARY (BT-6821): platform facts for the fix. Removed before the pull request merges.
+name: tmp BT-6821 probe
+on:
+  push:
+    branches: [claude/bt-6821-nightly-red]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+        with:
+          rust: 'false'
+          rust-cache: 'false'
+          just: 'false'
+      - name: kqueue, poll and select on a FIFO
+        run: cd "$(mktemp -d)" && python3 -I "$GITHUB_WORKSPACE/scripts/tmp-6821/kq.py"
+      - name: The reader on a FIFO
+        if: ${{ !cancelled() }}
+        run: cd "$(mktemp -d)" && escript "$GITHUB_WORKSPACE/scripts/tmp-6821/fifo.escript" "$GITHUB_WORKSPACE/runtime/apps/beamtalk_stdlib/src/beamtalk_file_stream_reader.erl"
+      - name: Super-send timings
+        if: ${{ !cancelled() }}
+        run: |
+          sysctl -n machdep.cpu.brand_string
+          curl -fsSL https://beamtalk.dev/install.sh | sh -s -- --edge --prefix "$RUNNER_TEMP/bt"
+          bash scripts/tmp-6821/ratio.sh "$RUNNER_TEMP/bt/bin/beamtalk" 5
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-beamtalk
+        with:
+          rust: 'false'
+          rust-cache: 'false'
+          just: 'false'
+      - name: Symbolic links
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/p" && cd "$RUNNER_TEMP/p" && escript "$GITHUB_WORKSPACE/scripts/tmp-6821/win.escript"
