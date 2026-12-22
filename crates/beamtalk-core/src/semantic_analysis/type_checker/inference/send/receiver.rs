@@ -2736,7 +2736,7 @@ fn is_endless_loop(receiver: &Expression, selector: &MessageSelector) -> bool {
         Some(WellKnownSelector::WhileFalse) => "false",
         _ => return false,
     };
-    crate::ast::normalize::is_constant_condition_block(receiver.unwrap_parens(), condition)
+    crate::ast::normalize::is_constant_condition_block(receiver, condition)
 }
 
 /// What the checker knows of a number's representation.
