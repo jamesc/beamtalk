@@ -388,8 +388,10 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Windows: creating a link needs the "Create symbolic links" right
   /// (administrators have it), else `permission_denied`. The target must be
   /// absolute (`C:/dir/file` or a `//server/share` path); a relative one is
-  /// `unsupported`, since it would be stored as a different path. A link to a
-  /// directory must be made after the directory, to be a directory link.
+  /// `unsupported`, since it would be stored as a path from the current
+  /// directory, not from the link's. Join the link's folder and the relative
+  /// path yourself. A link to a directory must be made after the directory, to
+  /// be a directory link.
   ///
   /// ## Examples
   /// ```beamtalk

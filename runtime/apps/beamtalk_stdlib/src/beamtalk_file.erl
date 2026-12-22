@@ -662,7 +662,10 @@ make_symlink(Os, Selector, Path, Target) ->
                 Selector,
                 Path,
                 Target,
-                <<"Windows can only be given an absolute target here">>
+                <<
+                    "A relative target would be stored as a different path on Windows; give "
+                    "an absolute one, such as the link's folder plus the relative path"
+                >>
             );
         false ->
             case file:make_symlink(Target, Path) of
