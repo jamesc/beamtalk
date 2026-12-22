@@ -78,11 +78,14 @@ unknown_selector() ->
     hold_at(register_xref, 2, Name),
     Definer = define(Name, info(none, #{})),
     Class = held(),
-    Sender = send(Name, 'bt6781Unknown'),
+    Sender = run(fun() ->
+        ?assertBtError(does_not_understand, class_send(Name, 'bt6781Unknown')),
+        not_understood
+    end),
     settled(Sender),
     Class ! release,
     ?assertEqual({ok, Class}, answer(Definer)),
-    ?assertEqual({error, does_not_understand}, answer(Sender)),
+    ?assertEqual({value, not_understood}, answer(Sender)),
     beamtalk_test_class:stop(Name).
 
 inherited() ->
@@ -218,19 +221,14 @@ define(Name, Info) ->
 
 %% What generated code does for `Name selector`.
 send(Name, Selector) ->
-    run(fun() ->
-        Pid = erlang:whereis(beamtalk_class_registry:registry_name(Name)),
-        beamtalk_object_class:class_send(Pid, Selector, [])
-    end).
+    run(fun() -> class_send(Name, Selector) end).
+
+class_send(Name, Selector) ->
+    Pid = erlang:whereis(beamtalk_class_registry:registry_name(Name)),
+    beamtalk_object_class:class_send(Pid, Selector, []).
 
 run(Fun) ->
-    run_raw(fun() ->
-        try
-            {value, Fun()}
-        catch
-            error:#{error := #beamtalk_error{kind = Kind}} -> {error, Kind}
-        end
-    end).
+    run_raw(fun() -> {value, Fun()} end).
 
 run_raw(Fun) -> spawn_monitor(fun() -> exit({answer, Fun()}) end).
 
