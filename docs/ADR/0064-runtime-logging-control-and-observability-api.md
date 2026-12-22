@@ -3,6 +3,8 @@
 ## Status
 Implemented (2026-03-17)
 
+> **Correction (2026-12-22, BT-6873).** `beamtalk_actor_sup` is removed. No actor was ever started under it: `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start actors with no supervisor and no link to their creator ([ADR 0059](0059-supervision-tree-syntax.md)), so a crash is logged and the actor stays gone. A restart needs a `Supervisor` class. The `#supervisor` log group is now `beamtalk_supervisor` and `beamtalk_runtime_sup`; the `actor_sup` log lines below are illustrative only.
+
 **Pointer update (2026-11-21, BT-5089):** implementation moved after this ADR was written; the decision text is unchanged. Core Erlang codegen is in `crates/beamtalk-codegen/src/core_erlang/` (Logger recognition: `intrinsics/logger.rs`) rather than `beamtalk-core`; `stdlib/src/beamtalk_interface.bt` is now `stdlib/src/beamtalk.bt` and the Logger class is `stdlib/src/logger.bt`; `beamtalk_logger.erl` no longer exists; the runtime half is `runtime/apps/beamtalk_runtime/src/beamtalk_logging_config.erl`.
 
 ## Context

@@ -10,11 +10,9 @@
 Per-workspace supervisor
 
 This supervisor manages all components of a persistent workspace:
-- Actor registry (workspace-wide actor tracking)
 - REPL TCP server for client connections
 - Idle monitor for auto-cleanup
 - Workspace metadata tracking
-- Actor supervision (shared across sessions)
 - Session supervision (one per REPL connection)
 
 Architecture (from ADR 0004):
@@ -26,7 +24,6 @@ beamtalk_workspace_sup
   ├─ beamtalk_workspace_changelog % Append-only ChangeLog (ADR 0082)
   ├─ beamtalk_workspace_bootstrap % Class var bootstrap (ADR 0019)
   │     (also initialises sealed Object singletons: Workspace)
-  ├─ beamtalk_actor_sup           % Supervises user actors
   │   -- mode => workspace only below this line --
   ├─ beamtalk_workspace_signature_store % Signature-generation store (ADR 0105)
   ├─ beamtalk_workspace_shape_store % Shape-generation store (ADR 0105)
@@ -47,7 +44,7 @@ The config's required `mode` key selects the child set:
 
 | | `run` | `workspace` | `release` |
 |---|---|---|---|
-| bootstrap, `beamtalk_actor_sup` | ✓ | ✓ | ✓ |
+| bootstrap | ✓ | ✓ | ✓ |
 | `beamtalk_compiler` app | ✓ (unless `start_compiler => false`) | ✓ | only with `include_compiler => true` |
 | workspace file logger | ✗ | ✓ | ✗ |
 | ChangeLog | memory-only | on disk | memory-only |
@@ -332,17 +329,6 @@ init(Config) ->
                 shutdown => 5000,
                 type => worker,
                 modules => [beamtalk_repl_test_stops]
-            },
-
-            %% Actor supervisor (shared across all sessions)
-            #{
-                id => beamtalk_actor_sup,
-                start => {beamtalk_actor_sup, start_link, []},
-                restart => permanent,
-                % Give actors time to shut down gracefully
-                shutdown => infinity,
-                type => supervisor,
-                modules => [beamtalk_actor_sup]
             }
         ] ++
             repl_child_specs(Mode, #{
@@ -415,8 +401,8 @@ starts_compiler(_Mode, Config) -> maps:get(start_compiler, Config, true).
 %%% REPL Child Specs
 
 -doc """
-Return the mode-dependent child specs that follow `beamtalk_actor_sup`
-(ADR 0125 §1.4):
+Return the mode-dependent child specs that follow the children common to every
+mode (ADR 0125 §1.4):
 
 - `run` — none: no TCP listener, no idle monitor, no session supervisor, no
   ADR 0105 stores.
