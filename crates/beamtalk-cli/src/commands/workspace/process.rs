@@ -498,10 +498,13 @@ const FAILED_START_EXIT_WAIT: Duration = Duration::from_secs(2);
 /// record in `node.info` (BT-6894).
 ///
 /// Without it no command knows the process: `stop` said "not running" and the
-/// next start "already in use". With it `list` shows the workspace as
-/// unresponsive, the next start names the PID, and `stop --force` ends it. A
-/// node that comes up after all is found by its port as usual. Best-effort:
-/// the start's own error is the one to report.
+/// next start "already in use". With it, a node that does not answer is shown
+/// by `list` as unresponsive, named with its PID by the next start and ended by
+/// `stop --force`. One that comes up after all is found by its port
+/// ([`super::storage::get_node_info`] reads the port file while none is
+/// recorded). So is one that accepts connections but failed the health check:
+/// the next start reuses it, as it does any node that answers, and `stop` ends
+/// it. Best-effort: the start's own error is the one to report.
 fn record_unfinished_node(
     paths: &BeamtalkPaths,
     workspace_id: &str,
@@ -891,6 +894,18 @@ mod tests {
         std::fs::remove_file(&node_info_path).unwrap();
 
         record_unfinished_node(paths, &fixture.id, &info, &miette!("not ready in time"));
+        // The node reported no port in time, then came up after all.
+        let port_file = workspace_dir(paths, &fixture.id).unwrap().join("port");
+        std::fs::remove_file(&port_file).unwrap();
+        info.port = 0;
+        record_unfinished_node(paths, &fixture.id, &info, &miette!("no port in time"));
+        std::fs::write(&port_file, format!("{port}\nlate-nonce\n")).unwrap();
+        let found = super::super::storage::get_node_info(paths, &fixture.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!((found.port, found.pid), (port, pid));
+        assert_eq!(found.nonce.as_deref(), Some("late-nonce"));
+
         super::super::stop_workspace(env, paths, Some(&fixture.id), true)
             .expect("stop --force finds the node");
         assert!(!is_process_alive(pid), "the node was ended");

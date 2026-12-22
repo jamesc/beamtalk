@@ -319,6 +319,10 @@ pub fn read_workspace_cookie(paths: &BeamtalkPaths, workspace_id: &str) -> Resul
 }
 
 /// Get node info for a workspace.
+///
+/// A node whose start timed out before it reported its port is recorded with
+/// port 0 (BT-6894). Its port and nonce are then taken from the port file it
+/// writes once it is up, so a node that was only slow is found like any other.
 pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option<NodeInfo>> {
     let node_info_path = workspace_dir(paths, workspace_id)?.join("node.info");
     let content = match fs::read_to_string(&node_info_path) {
@@ -331,7 +335,13 @@ pub fn get_node_info(paths: &BeamtalkPaths, workspace_id: &str) -> Result<Option
             ));
         }
     };
-    let info: NodeInfo = serde_json::from_str(&content).into_diagnostic()?;
+    let mut info: NodeInfo = serde_json::from_str(&content).into_diagnostic()?;
+    if info.port == 0
+        && let Some((port, nonce)) = read_port_file(paths, workspace_id)?
+    {
+        info.port = port;
+        info.nonce = nonce;
+    }
     Ok(Some(info))
 }
 
