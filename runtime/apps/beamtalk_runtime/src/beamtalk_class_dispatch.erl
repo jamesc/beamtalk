@@ -120,12 +120,18 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
 %% 0142 §1 rule 3), or the class is unknown or unready: take the class process.
 %% `{test_run, ClassName}`: a run selector `TestCase` defines, answered by
 %% `beamtalk_class_dispatch_caller:run_tests/5` and never by its body.
+%% `{named_spawn, ClassName}`: `spawnAs:` or `spawnWith:as:` as `Actor` defines it, answered
+%% by `beamtalk_class_dispatch_caller:spawn_actor/4`, the start in the caller.
 %% `{class_chain, ClassName}`: no class in the chain defines it (the `Class`
 %% protocol, `Foo superclass`, `Foo name`, or a selector nothing understands), so
 %% the answer is the `Class` chain in the caller, and the class process need not
 %% be asked (BT-4073).
 -type verdict() ::
-    memo_owner() | {test_run, class_name()} | {class_chain, class_name()} | decline.
+    memo_owner()
+    | {test_run, class_name()}
+    | {named_spawn, class_name()}
+    | {class_chain, class_name()}
+    | decline.
 -export_type([owner/0]).
 %% What the class-side chain walk (`find_class_side_method/3`) finds first: a
 %% class method in a class's table (compiled or ADR 0084 runtime fun).
@@ -184,7 +190,7 @@ wait for a class that is still in its first start (BT-6781), which comes before 
 so can add one more `Timeout`; running out of it raises that the class is loading. A send
 that runs in the caller has no other wait to bound, except a `TestCase` run, bounded like
 a class method (`beamtalk_class_dispatch_caller:run_tests/5`). The instantiation selectors
-(`new`, `new:`, `spawn`, `spawnWith:`) honour an explicit `Timeout` and have their own
+(`new`, `new:`, `spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`) honour an explicit `Timeout` and have their own
 default (`instantiation_call_timeout/1`); supervisor starts (`supervise`, ...) keep their
 own route.
 """.
@@ -445,6 +451,8 @@ in_caller_or(ClassPid, Selector, Args, Alive, Timeout, Otherwise) ->
     via_process | fun(() -> term()),
     boolean() | verdict()
 ) -> term().
+in_caller_declined(ClassPid, Selector, Args, Timeout, via_process, {named_spawn, _}) ->
+    beamtalk_class_dispatch_caller:spawn_actor(ClassPid, Selector, Args, Timeout);
 in_caller_declined(ClassPid, Selector, Args, Timeout, via_process, Verdict) ->
     class_send_via_process(ClassPid, Selector, Args, Timeout, Verdict);
 in_caller_declined(_ClassPid, _Selector, _Args, _Timeout, Otherwise, _Verdict) ->
@@ -733,6 +741,9 @@ derive_class_method_owner(ClassName, Selector, ProcessBound) ->
                         ClassName, Selector, ProcessBound, DefiningClass, DefiningModule
                     )
             end;
+        {method, 'Actor', _} when Selector =:= 'spawnAs:'; Selector =:= 'spawnWith:as:' ->
+            %% Not asked of the list either, for the same reason.
+            {named_spawn, ClassName};
         {method, DefiningClass, DefiningModule} ->
             method_verdict(ClassName, Selector, ProcessBound, DefiningClass, DefiningModule);
         not_found ->
@@ -1242,7 +1253,8 @@ class method and no runtime-installed class-method fun for the selector, found
 by the one walk `derive_class_method_owner/3` makes and caches), the
 `Class`/`Behaviour` method runs in the caller straight away, exactly as it
 would after the gen_server replied `{error, not_found}`. A `{test_run, _}` verdict runs the
-tests for the caller, without the class process either (ADR 0167 §3).
+tests for the caller, and a `{named_spawn, _}` one starts the actor there, without the class
+process either (ADR 0167 §3).
 
 A class with no metadata row yet (still registering), a pid with no registered
 class, or a dead class process has no such verdict and takes the gen_server
@@ -1257,6 +1269,8 @@ class_send_dispatch(ClassPid, Selector, Args, Timeout, {test_run, ClassName}) ->
     class_reply(
         beamtalk_class_dispatch_caller:run_tests(ClassPid, ClassName, Selector, Args, Timeout)
     );
+class_send_dispatch(ClassPid, Selector, Args, Timeout, {named_spawn, _ClassName}) ->
+    beamtalk_class_dispatch_caller:spawn_actor(ClassPid, Selector, Args, Timeout);
 class_send_dispatch(ClassPid, Selector, Args, Timeout, _Verdict) ->
     case beamtalk_class_constructor:is_constructor(Selector) of
         true ->
@@ -1455,6 +1469,8 @@ raise_class_unavailable(ClassName, Selector, Reason) ->
                 <<"Class was killed again as fast as it restarted">>;
             {constructor_owner, _} ->
                 <<"The process that runs the class's constructors ended before it answered; the constructor may have run">>;
+            {constructor_owner_not_started, noproc} ->
+                <<"The process that runs the class's constructors could not be started (the runtime is not up, or is stopping); the constructor did not run">>;
             {constructor_owner_not_started, Why} ->
                 beamtalk_error:format_text(
                     "The process that runs the class's constructors could not be started (~tp); the constructor did not run",

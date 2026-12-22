@@ -27,6 +27,7 @@ holds only what a test puts there.
     class_process/0,
     constructor_owner/0,
     child_start/0,
+    named_spawn/0,
     native_observer/0,
     bounded_print/0,
     init/1,
@@ -54,6 +55,7 @@ process_limit_test_() ->
                         {"a constructor whose owner cannot start says that it did not run",
                             constructor_owner},
                         {"child_start_failed names the limit in its details", child_start},
+                        {"a named spawn names the limit in its details", named_spawn},
                         {"a native actor that has started stays started", native_observer},
                         {"a bounded print answers error at once", bounded_print}
                     ]
@@ -136,6 +138,20 @@ child_start() ->
     ),
     ?assertMatch({ok, _}, supervisor:start_child(Sup, [])),
     ok = gen_server:stop(Sup).
+
+named_spawn() ->
+    Spawn = fun(Name) ->
+        beamtalk_class_instantiation:named_spawn_result(
+            'Counter',
+            'spawnAs:',
+            beamtalk_class_instantiation:handle_named_spawn([Name], 'Counter', test_counter, false)
+        )
+    end,
+    Setup = fun() -> beamtalk_test_unique:atom("bt6884_named") end,
+    {Name, Error} = at_limit(0, Setup, fun(N) -> raised(Spawn, N) end),
+    ?assertMatch(#beamtalk_error{details = #{reason := system_limit}}, Error),
+    ?assertEqual(undefined, whereis(Name)),
+    ok.
 
 native_observer() ->
     ?assert(is_pid(whereis(beamtalk_announcements))),

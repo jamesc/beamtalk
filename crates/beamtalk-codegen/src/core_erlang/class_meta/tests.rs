@@ -851,8 +851,7 @@ fn test_meta_process_bound_class_selectors_emitted_from_the_rust_list() {
     .to_pretty_string();
     assert!(
         output.contains(
-            "'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:', \
-             'supervise', 'spawnAs:', 'spawnWith:as:']"
+            "'process_bound_class_selectors' => ['new', 'new:', 'startLink', 'startLink:']"
         ),
         "meta map should carry the process-bound selector list. Got: {output}"
     );

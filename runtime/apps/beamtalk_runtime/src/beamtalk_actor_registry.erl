@@ -381,7 +381,7 @@ spawn_named_scoped(Scope, Link, Name, Module, Args) ->
 -doc """
 BT-3992: spawn a named actor (`'spawnAs'/3` for `local`, `'spawnAsGlobal'/3`
 for `global`) for a caller that must not stay linked to it — a class
-method's `self spawnAs:` running in the class process, or a remote spawn's
+method's `self spawnAs:`, a dynamic `cls spawnAs:`, or a remote spawn's
 erpc worker. The link is removed inside the start (start_link_and_await/3),
 before the caller stops trapping exits; unlinking after this returned would
 leave a window in which a continuation requested by `initialize` that stops
