@@ -217,14 +217,17 @@ fn a_type_alias_difference_and_intersection_wrap_at_the_operator() {
 }
 
 #[test]
-fn annotations_outside_a_type_alias_stay_on_one_line() {
-    let union = "#aaaaaaaaaa | #bbbbbbbbbb | #cccccccccc | #dddddddddd | #eeeeeeeeee | #ffffffffff | #gggggggggg | #hhhhhhhhhh";
-    let src = format!("Object subclass: Foo\n\n  run: x :: {union} =>\n    x\n");
+fn a_parameter_union_over_the_limit_breaks_before_each_member() {
+    let union = "#aaaaaaaaaa | #bbbbbbbbbb | #cccccccccc | #dddddddddd | #eeeeeeeeee | #ffffffffff | #gggggggggg";
+    let over = format!("{union} | #hhhhhhhhhh");
+    let src = format!("Object subclass: Foo\n\n  run: x :: {over} =>\n    x\n");
+    let out = next(&src);
     assert!(
-        next(&src).contains(&format!("run: x :: {union} =>")),
-        "{}",
-        next(&src)
+        out.contains("  run: x :: #aaaaaaaaaa\n        | #bbbbbbbbbb\n"),
+        "{out}"
     );
+    assert!(out.ends_with("        | #hhhhhhhhhh =>\n    x\n"), "{out}");
+    assert_stable(&src);
 }
 
 #[test]
