@@ -124,6 +124,7 @@ mod bt6371_alias_block_param_pushdown;
 mod bt6526_protocol_receiver_return_types;
 mod bt6545_block_param_contravariance;
 mod bt6554_on_do_handler_param;
+mod bt6660_typing_gaps;
 mod bt6775_inherited_dnu;
 mod bt6789_super_self_return;
 mod bt6847_number_results;

@@ -94,6 +94,9 @@ main([]) ->
         %% BT-3542 - field_tier/1's cross-boundary sendability tier
         %% conformance corpus: the "bare Object" row (no handleScope:).
         "shape_plain_object",
+        %% BT-6839 - union-typed fields, graded by their weakest member.
+        "shape_union_handle_cart",
+        "shape_union_box",
         %% BT-3548 (ADR 0124 B2) - a defaultless `late state:` slot must be
         %% absent from init/1's state literal (not `nil`), so the actor
         %% spawns without UninitializedStateError and sys:get_state/1 shows

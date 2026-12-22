@@ -1710,7 +1710,7 @@
       {
         "selector": "repeat",
         "signature": "repeat",
-        "doc": "Evaluate the block repeatedly forever (until an exception is raised).\n\n## Examples\n```beamtalk\n[self processNextMessage] repeat\n```"
+        "doc": "Evaluate the block repeatedly forever. It never answers: the loop only\nends by an exception or a `^` inside the block, so its type is `Never`.\n\n## Examples\n```beamtalk\n[self processNextMessage] repeat\n```"
       },
       {
         "selector": "on:do:",

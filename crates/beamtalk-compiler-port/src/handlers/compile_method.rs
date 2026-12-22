@@ -136,7 +136,16 @@ fn with_synthesised_header(source: &str, selector: &str) -> String {
         Some(c) if !c.is_whitespace() => "\n",
         _ => "",
     };
-    format!("{prefix}{separator}{selector} => {body}")
+    // A body that opens with `@expect` needs its own line: on the `=>` line the
+    // directive reads as a declaration-level one (BT-6839).
+    let after_arrow = match tokens
+        .first()
+        .map(beamtalk_core::source_analysis::Token::kind)
+    {
+        Some(beamtalk_core::source_analysis::TokenKind::AtExpect) => "\n  ",
+        _ => " ",
+    };
+    format!("{prefix}{separator}{selector} =>{after_arrow}{body}")
 }
 
 /// Handle a `compile_method` request — the structured single-method compile that

@@ -292,7 +292,8 @@ parked_writes_are_answered_in_order_and_failed_on_close_test() ->
 %% write is acknowledged as queued after that raises at once, and the loss is
 %% sticky for later writes.
 queued_writes_wait_for_the_writer_and_all_fail_with_it_test() ->
-    [F1, F2, F3] = Froms = [{self(), make_ref()} || _ <- [1, 2, 3]],
+    [{_, R1} = F1, {_, R2} = F2, F3] = Froms = [{self(), make_ref()} || _ <- [1, 2, 3]],
+    {_, R3} = F3,
     S1 = lists:foldl(fun beamtalk_subprocess_port:await_write/2, #{}, Froms),
     S2 = beamtalk_subprocess_port:write_queued(
         'Subprocess', beamtalk_subprocess_port:write_queued('Subprocess', S1)
@@ -301,7 +302,7 @@ queued_writes_wait_for_the_writer_and_all_fail_with_it_test() ->
     ?assertEqual(
         none,
         receive
-            {_Ref, _} -> got_reply
+            {Ref, _} when Ref =:= R1; Ref =:= R2; Ref =:= R3 -> got_reply
         after 100 -> none
         end
     ),
@@ -323,7 +324,6 @@ queued_writes_wait_for_the_writer_and_all_fail_with_it_test() ->
     %% F3's write is acknowledged as queued after the writer failed: it can
     %% never be written, so it raises now.
     S4 = beamtalk_subprocess_port:write_queued('Subprocess', S3),
-    {_, R3} = F3,
     receive
         {R3, {error, #beamtalk_error{kind = runtime_error}}} -> ok
     after 1000 -> error(no_late_queued_reply)

@@ -1,0 +1,101 @@
+# Copyright 2026 James Casey
+# SPDX-License-Identifier: Apache-2.0
+"""One Rust cache rule for every workflow and composite action (BT-6862).
+
+The rule is written at `rust-cache-save-if` in .github/actions/setup-beamtalk.
+These tests read every step that restores a Rust cache and pin that:
+
+* the action's default saves on a push to main only;
+* each `shared-key` entry has the one owner listed in `OWNERS`, and every other
+  step with that key says `save-if: 'false'`;
+* a step without a `shared-key` (an entry of its own, saved on a push to main)
+  is listed in `OWN_ENTRY`, so a new cache is a decision, not a default;
+* nothing saves from a ref other than main.
+"""
+
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+GITHUB = ROOT / ".github"
+
+SETUP = "./.github/actions/setup-beamtalk"
+RUST_CACHE = "Swatinem/rust-cache@"
+DEFAULT_SAVE_IF = "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+
+# shared-key -> (file, job) that saves the entry.
+OWNERS = {
+    "linux-test": ("workflows/ci.yml", "build"),
+    "linux-release-check": ("workflows/ci.yml", "check-release-build"),
+    "linux-exec-windows-check": ("workflows/ci.yml", "check-exec-windows"),
+    "dist": ("workflows/edge.yml", "build"),
+    "platform-check": ("workflows/platform-checks.yml", "platform-check"),
+    "desktop-tauri": ("actions/test-desktop/action.yml", ""),
+}
+
+# (file, job) with an entry of its own, saved by the action's default.
+OWN_ENTRY = {
+    ("workflows/ci.yml", "lint"),
+    ("workflows/full-env.yml", "test-install"),
+    ("workflows/liveview-e2e.yml", "e2e"),
+}
+
+# Steps that may save on a schedule too: their entry has no, or a rare, push run.
+MAIN_REF_SAVES = {
+    ("workflows/platform-checks.yml", "platform-check"),
+    ("actions/test-desktop/action.yml", ""),
+}
+
+
+def cache_steps():
+    """Yield (file, job, shared_key, save_if) for every step that restores a Rust cache."""
+    for path in sorted(GITHUB.glob("workflows/*.yml")) + sorted(GITHUB.glob("actions/*/action.yml")):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        name = path.relative_to(GITHUB).as_posix()
+        jobs = doc.get("jobs") or {"": doc.get("runs", {})}
+        for job, body in jobs.items():
+            for step in body.get("steps", []):
+                uses = step.get("uses", "")
+                args = step.get("with") or {}
+                if name == "actions/setup-beamtalk/action.yml":
+                    continue  # the pass-through itself
+                if uses == SETUP:
+                    # A `from-build` expression turns the cache off where ci.yml calls it, not nightly.
+                    if args.get("rust-cache") == "false":
+                        continue
+                    yield name, job, args.get("rust-cache-shared-key"), args.get("rust-cache-save-if")
+                elif uses.startswith(RUST_CACHE):
+                    # rust-cache's own default is to save from any ref.
+                    yield name, job, args.get("shared-key"), args.get("save-if", "true")
+
+
+class RustCacheRule(unittest.TestCase):
+    def test_the_default_saves_on_a_push_to_main_only(self):
+        action = yaml.safe_load((GITHUB / "actions/setup-beamtalk/action.yml").read_text(encoding="utf-8"))
+        self.assertEqual(action["inputs"]["rust-cache-save-if"]["default"], DEFAULT_SAVE_IF)
+
+    def test_each_entry_has_one_owner(self):
+        saved = set()
+        for file, job, key, save_if in cache_steps():
+            if save_if == "false":
+                continue
+            where = (file, job)
+            if key is None:
+                self.assertIn(where, OWN_ENTRY, f"{where} saves an entry of its own: share one, or list it")
+            else:
+                self.assertEqual(where, OWNERS.get(key), f"{where} saves `{key}`: it needs save-if 'false'")
+            saved.add(key or where)
+        self.assertEqual(saved, set(OWNERS) | OWN_ENTRY, "a listed owner no longer saves")
+
+    def test_nothing_saves_from_another_ref(self):
+        for file, job, _key, save_if in cache_steps():
+            if save_if in (None, "false"):
+                continue
+            self.assertIn((file, job), MAIN_REF_SAVES, f"{file} {job}: save-if {save_if!r}")
+            self.assertIn("github.ref == 'refs/heads/main'", save_if)
+
+
+if __name__ == "__main__":
+    unittest.main()

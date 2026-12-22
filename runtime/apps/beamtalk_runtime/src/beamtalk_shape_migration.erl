@@ -567,6 +567,9 @@ pack_wire(Instance) when is_map(Instance) ->
 -spec max_pack_depth() -> pos_integer().
 max_pack_depth() -> ?MAX_PACK_DEPTH.
 
+%% A field's sendability tier, from its declared type (`field_tier/1`).
+-type tier() :: sendable_ref | handle_scoped | value_nested | passthrough.
+
 -spec pack(map(), pack_policy(), non_neg_integer()) ->
     {ok, envelope()} | {error, #beamtalk_error{}}.
 pack(Instance, _Policy, Depth) when Depth >= ?MAX_PACK_DEPTH ->
@@ -632,7 +635,7 @@ pack_fields(Class, [Field | Rest], Instance, FieldTypes, Policy, Depth, Acc) ->
 %% ADR 0126 §5.4 item 1: `SendableRef` is rejected under `persist` (a pid has
 %% no meaningful on-disk shape) but allowed under `wire` (pids are
 %% node-qualified natively). `HandleScoped` is rejected under both.
--spec reject_tier(sendable_ref | handle_scoped | value_nested | passthrough, pack_policy()) ->
+-spec reject_tier(tier(), pack_policy()) ->
     {true, binary()} | false.
 reject_tier(sendable_ref, persist) -> {true, <<"SendableRef">>};
 reject_tier(sendable_ref, wire) -> false;
@@ -648,14 +651,23 @@ reject_tier(_Tier, _Policy) -> false.
 %% call, so this can't drift from `beamtalk_wire`'s own rewrite. Every other
 %% tier (passthrough) carries the raw value through unchanged, including
 %% builtin Array/Dictionary/String maps (ADR 0090).
--spec pack_field_value(
-    sendable_ref | value_nested | passthrough, term(), pack_policy(), non_neg_integer()
-) ->
+-spec pack_field_value(tier(), term(), pack_policy(), non_neg_integer()) ->
     {ok, term()} | {error, #beamtalk_error{}}.
 pack_field_value(value_nested, Value, Policy, Depth) when is_map(Value) ->
     case beamtalk_tagged_map:is_tagged(Value) of
         true -> pack(Value, Policy, Depth + 1);
         false -> {ok, Value}
+    end;
+%% A union of a process reference and a Value (`Pid | Money`), under `wire`.
+pack_field_value(sendable_ref, Value, Policy, Depth) when is_map(Value) ->
+    case beamtalk_tagged_map:is_tagged(Value) of
+        true ->
+            case class_tier(beamtalk_tagged_map:class_of(Value)) of
+                value_nested -> pack(Value, Policy, Depth + 1);
+                _ -> {ok, Value}
+            end;
+        false ->
+            {ok, Value}
     end;
 pack_field_value(sendable_ref, #beamtalk_object{pid = Pid} = Value, _Policy, _Depth) ->
     {ok, Value#beamtalk_object{pid = beamtalk_pid:qualify_registered_ref(Pid)}};
@@ -698,18 +710,51 @@ comment, per BT-3542):
    (allowed through `pack/1` as an opaque unversioned term) — the
    corpus's `ShapePlainObject` entry.
 """.
--spec field_tier(beamtalk_meta_type:repr()) ->
-    sendable_ref | handle_scoped | value_nested | passthrough.
+-spec field_tier(beamtalk_meta_type:repr()) -> tier().
 field_tier(none) ->
     passthrough;
 field_tier(Type) ->
-    case beamtalk_meta_type:head_class(Type) of
-        {ok, BaseName} -> class_tier(BaseName);
-        error -> passthrough
+    %% A value may be any member, so the most restrictive one decides
+    %% (ADR 0103 composition).
+    lists:foldl(
+        fun(Class, Acc) -> join_tier(class_tier(Class), Acc) end,
+        passthrough,
+        beamtalk_meta_type:member_classes(Type)
+    ).
+
+-spec join_tier(tier(), tier()) -> tier().
+join_tier(A, B) ->
+    case tier_rank(A) >= tier_rank(B) of
+        true -> A;
+        false -> B
     end.
 
--spec class_tier(atom()) -> sendable_ref | handle_scoped | value_nested | passthrough.
+-spec tier_rank(tier()) -> 0..3.
+tier_rank(passthrough) -> 0;
+tier_rank(value_nested) -> 1;
+tier_rank(sendable_ref) -> 2;
+tier_rank(handle_scoped) -> 3.
+
+%% The checker's builtin table (`sendability.rs`, ADR 0103): classes whose kind
+%% (`Object`, no `handleScope:`) does not say what they hold. The shared
+%% conformance corpus pins the two together.
+-spec builtin_tier(atom()) -> tier() | undefined.
+builtin_tier('Pid') -> sendable_ref;
+builtin_tier('Port') -> handle_scoped;
+builtin_tier('FileHandle') -> handle_scoped;
+builtin_tier('Subscription') -> handle_scoped;
+builtin_tier('Reference') -> passthrough;
+builtin_tier(_) -> undefined.
+
+-spec class_tier(atom()) -> tier().
 class_tier(BaseName) ->
+    case builtin_tier(BaseName) of
+        undefined -> declared_class_tier(BaseName);
+        Tier -> Tier
+    end.
+
+-spec declared_class_tier(atom()) -> tier().
+declared_class_tier(BaseName) ->
     case is_builtin_passthrough(BaseName) of
         true ->
             passthrough;

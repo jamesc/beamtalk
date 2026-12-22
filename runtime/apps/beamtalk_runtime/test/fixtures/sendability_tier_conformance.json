@@ -26,5 +26,40 @@
     "rust_tier": "Unknown",
     "erlang_field_tier": "passthrough",
     "why": "DELIBERATE DIVERGENCE (BT-3542): an Object subclass declaring neither handleScope: nor any other classification. The compile-time checker is silent about it (Tier::Unknown, ADR 0100 advisory-only — nothing to warn about, since it has no compile-time opinion). The runtime walk conservatively ALLOWS it through pack/1 as an opaque, unversioned term (passthrough) since it carries no known hazard. This is an intentional asymmetry, not a bug: pack/1 must make a binary allow/reject decision at runtime, while the compile-time checker is free to abstain. See beamtalk_shape_migration.erl's field_tier/1 doc and beamtalk_shape_migration_tests.erl's sendability tier conformance test."
+  },
+  {
+    "class_name": "Pid",
+    "source_fixture": "stdlib/src/pid.bt",
+    "rust_tier": "SendableRef",
+    "erlang_field_tier": "sendable_ref",
+    "why": "Builtin table: a process reference, though Object-kind."
+  },
+  {
+    "class_name": "Port",
+    "source_fixture": "stdlib/src/port.bt",
+    "rust_tier": "HandleScoped",
+    "erlang_field_tier": "handle_scoped",
+    "why": "Builtin table (BT-6839): a port is bound to its owner process."
+  },
+  {
+    "class_name": "FileHandle",
+    "source_fixture": "stdlib/src/file_handle.bt",
+    "rust_tier": "HandleScoped",
+    "erlang_field_tier": "handle_scoped",
+    "why": "Builtin table (BT-6839): a file handle is bound to its owner process."
+  },
+  {
+    "class_name": "Subscription",
+    "source_fixture": "stdlib/src/subscription.bt",
+    "rust_tier": "HandleScoped",
+    "erlang_field_tier": "handle_scoped",
+    "why": "Builtin table (BT-6839): wraps a node-local ETS row."
+  },
+  {
+    "class_name": "Reference",
+    "source_fixture": "stdlib/src/reference.bt",
+    "rust_tier": "Sendable",
+    "erlang_field_tier": "passthrough",
+    "why": "Builtin table: an opaque token with no owner."
   }
 ]

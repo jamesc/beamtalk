@@ -90,7 +90,8 @@ jobs:
         with:
           erlang: 'false'
           just: 'false'
-          rust-cache-save-if: 'true'
+          # No cache: runs only after a failed fuzz run, on the nightly toolchain.
+          rust-cache: 'false'
 
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.1

@@ -111,7 +111,8 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-save-if: 'true'
+          # The one saved release build per OS; nightly.yml and release.yml restore it.
+          rust-cache-shared-key: dist
           erlang-cache: 'true'
           erlang-cache-infix: -edge
 

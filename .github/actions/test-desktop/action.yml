@@ -38,6 +38,9 @@ runs:
       with:
         workspaces: desktop/src-tauri -> target
         shared-key: desktop-tauri
+        # Main only (the Rust cache rule, setup-beamtalk). Not only on a push: the
+        # macOS and Windows entries have no push run, nightly saves them.
+        save-if: ${{ github.ref == 'refs/heads/main' }}
 
     # Tauri v2's documented Debian/Ubuntu prerequisites
     # (https://v2.tauri.app/start/prerequisites/) -- same list
