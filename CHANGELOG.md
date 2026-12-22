@@ -25,6 +25,7 @@
 
 ### Standard Library
 
+- **Fix: a `doesNotUnderstand:args:` override on a `Value` is called (BT-6727).** An unknown message to an instance raised "does not understand" although the class, or a superclass, overrides `doesNotUnderstand:args:`; the override now answers a direct send, an untyped send and `perform:`, as it always did on an `Actor`. The same goes for `ClassBuilder` instances and supervisor handles.
 - **`Subprocess` and `ReactiveSubprocess` can start a child with a clean environment.** `open:args:cleanEnv:dir:` (and `open:args:cleanEnv:dir:notify:`) give the child only the variables you pass; `env:` still adds to the inherited ones. What `writeLine:` writes is now redacted from their status and crash reports (BT-6730).
 - **Fix: the arguments of a failed actor send stay out of telemetry and traces.** The dispatch `exception` event, and a trace of the send, held OTP's exit reason with the whole request in it, so a secret argument showed there when the actor was dead or did not answer. The error the caller sees never held them. The runtime's own sends to an actor (`beamtalk_primitive:send/3`) now raise that same structured error, and answer the method's value (BT-6770).
 - **Fix: a `beamtalk-exec` that does not answer holds up only its own `ReactiveSubprocess open:args:cleanEnv:dir:notify:`.** Every other `ReactiveSubprocess` constructor used to wait behind it, for up to 5 s (BT-6770).

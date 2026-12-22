@@ -7202,7 +7202,7 @@ error: `String >> shout` adds a method to String, which is not defined in this f
 
 There is no deprecation period. What stays: a `>>` in the file that defines the class (above), a live `Foo >> sel => ...` / `Foo class >> sel => ...` at the REPL, IDE / MCP `save_method` and `Class compile:source:`, and the `Foo >> #sel` reflection operator, which answers a `CompiledMethod` and is not a definition.
 
-Lookup is therefore closed: the receiver's compiled method, then each ancestor's compiled method (on the class side, the class methods; ADR 0084 runtime class-method funs count as the class's own methods), then `doesNotUnderstand:args:`. There is no extension step on either side, so loading a package cannot change which method answers a send to an existing class.
+Lookup is therefore closed: the receiver's compiled method, then each ancestor's compiled method (on the class side, the class methods; ADR 0084 runtime class-method funs count as the class's own methods), then `doesNotUnderstand:args:`. There is no extension step on either side, so loading a package cannot change which method answers a send to an existing class. The `doesNotUnderstand:args:` step is the same for a `Value`, an `Actor` and a supervisor handle, for a direct send and for `perform:`, and an inherited override counts. A `super` send of a selector no superclass defines raises `does_not_understand` without consulting the override.
 
 Migration:
 

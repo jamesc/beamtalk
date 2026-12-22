@@ -1477,12 +1477,17 @@ the superclass of `Class`, the built class.
 """.
 -spec builder_super_send(atom(), list(), map(), atom()) -> term().
 builder_super_send(Selector, Args, Self, Class) ->
-    Start =
-        case beamtalk_class_metadata:lookup_superclass(Class) of
-            {ok, Super} when Super =/= none, Super =/= nil -> Super;
-            _ -> 'Object'
-        end,
-    module_less_inherited_send(Self, Class, Start, Selector, Args).
+    case beamtalk_class_metadata:lookup_superclass(Class) of
+        {ok, Super} when Super =/= none, Super =/= nil ->
+            module_less_inherited_send(Self, Class, Super, Selector, Args);
+        {ok, _NoSuperclass} ->
+            %% As `beamtalk_dispatch:super_walk/5`. `ClassBuilder` rejects a
+            %% nil superclass, so no built class reaches this today.
+            beamtalk_error:raise(beamtalk_error:new(does_not_understand, Class, Selector));
+        not_found ->
+            %% A removed class: as a compiled `super` send answers.
+            beamtalk_error:raise(beamtalk_error:new(class_not_found, Class, Selector))
+    end.
 
 -doc """
 A send to a module-less (builder-built) instance of `Class` that no fun of its
@@ -1500,8 +1505,10 @@ module_less_inherited_send(Self, Class, Start, Selector, Args) ->
         true ->
             module_less_chain_send(Self, Class, Start, Selector, Args);
         false when Selector =:= 'displayString', Args =:= [] ->
-            case beamtalk_dispatch:overrides_object(Class, 'printString') of
-                true -> value_type_send(Self, Class, Class, 'printString', []);
+            %% `self printString`: the receiver's class, which a `super` send
+            %% may hold a subclass of `Class`.
+            case beamtalk_dispatch:overrides_object(class_of(Self), 'printString') of
+                true -> send_map(Self, 'printString', []);
                 false -> module_less_object_send(Self, Class, Start, Selector, Args)
             end;
         false ->
@@ -1515,10 +1522,17 @@ module_less_object_send(Self, Class, Start, Selector, Args) ->
         false -> module_less_chain_send(Self, Class, Start, Selector, Args)
     end.
 
-%% A chain miss is the `does_not_understand` for the receiver's class.
+%% A chain miss is the `does_not_understand` for the receiver's class. A plain
+%% send (`Start` is `Class`) goes to a `doesNotUnderstand:args:` override first
+%% (`lookup/5`); a `super` send never does (BT-6727), so it walks with `super/5`.
 -spec module_less_chain_send(map(), atom(), atom(), atom(), list()) -> term().
 module_less_chain_send(Self, Class, Start, Selector, Args) ->
-    case beamtalk_dispatch:lookup(Selector, Args, Self, Self, Start) of
+    Outcome =
+        case Start of
+            Class -> beamtalk_dispatch:lookup(Selector, Args, Self, Self, Class);
+            _ -> beamtalk_dispatch:super(Selector, Args, Self, Self, Class)
+        end,
+    case Outcome of
         {reply, Result, _State} ->
             Result;
         {error, #beamtalk_error{}} ->

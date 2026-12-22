@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6727: compiled before the override exists and never reloaded.
+
+Object subclass: DnuReloadCaller
+
+  class typed: p :: DnuReloadProxy => p foo
+
+  class untyped: p => p foo
+
+  class performed: p => p perform: #foo
