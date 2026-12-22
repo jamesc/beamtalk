@@ -93,9 +93,8 @@ append_entry(Label, Meta, BuildFun) ->
     %% The append stays in the try body (not an `of` clause): a `noproc` exit
     %% while the ChangeLog server restarts must be caught too.
     try
-        Entry = BuildFun(),
-        case beamtalk_workspace_changelog:append(Entry) of
-            {ok, _Seq} ->
+        case append_or_cancel(BuildFun()) of
+            {ok, _SeqOrCancelled} ->
                 ok;
             {error, AppendReason} ->
                 ?LOG_ERROR(Label, Meta#{
@@ -114,6 +113,14 @@ append_entry(Label, Meta, BuildFun) ->
             }),
             {warning, unrecorded_warning(Meta)}
     end.
+
+%% Removing a method that never reached its file cancels the pending entries that
+%% added it; everything else is appended.
+-spec append_or_cancel(map()) -> {ok, term()} | {error, term()}.
+append_or_cancel(#{kind := 'remove-method', not_flushable_reason := <<"not_on_disk">>} = Entry) ->
+    beamtalk_workspace_changelog:retire_added_method_or_append(Entry);
+append_or_cancel(Entry) ->
+    beamtalk_workspace_changelog:append(Entry).
 
 %% BT-5136: a timed-out append is unconfirmed, not failed: the server still
 %% completes every append it received, so the entry may be recorded after all.
@@ -177,12 +184,10 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, PreReadFun, ResolveFun) 
             Base#{flushable => false, not_flushable_reason => no_source_reason(ClassNameBin)};
         SourceFile when is_binary(SourceFile) ->
             case classify_source_file(SourceFile) of
-                {flushable, AbsPath} ->
+                {flushable, _AbsPath} ->
                     case PreReadFun(SourceFile) of
                         continue ->
-                            read_and_resolve(
-                                Base, SourceFile, AbsPath, ReadFailedMsg, ResolveFun
-                            );
+                            read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun);
                         Entry when is_map(Entry) ->
                             Entry
                     end;
@@ -192,11 +197,13 @@ resolve_flushability(Base, ClassNameBin, ReadFailedMsg, PreReadFun, ResolveFun) 
     end.
 
 %% Read the current on-disk file and hand it to the entry kind's span
-%% resolver. An unreadable file downgrades to memory-only rather than
-%% blocking the install that already happened.
--spec read_and_resolve(map(), binary(), string(), string(), span_resolver()) -> map().
-read_and_resolve(Base, SourceFile, AbsPath, ReadFailedMsg, ResolveFun) ->
-    case file:read_file(AbsPath) of
+%% resolver. For a new class that is not flushed yet there is no file: its
+%% pending source stands in, because a flush writes that first and splices the
+%% later edits into it. Any other unreadable file downgrades to memory-only
+%% rather than blocking the install that already happened.
+-spec read_and_resolve(map(), binary(), string(), span_resolver()) -> map().
+read_and_resolve(Base, SourceFile, ReadFailedMsg, ResolveFun) ->
+    case beamtalk_workspace_changelog:current_source(SourceFile) of
         {ok, DiskSource} ->
             ResolveFun(SourceFile, DiskSource);
         {error, ReadReason} ->
@@ -1034,7 +1041,8 @@ memory — since that is the byte span a future flush-excise step will
 need. A selector already absent from disk (the method being removed was
 itself a live, never-flushed addition) has nothing to excise there either, so
 the entry downgrades to `flushable: false, not_flushable_reason: "not_on_disk"`
-rather than inventing a span. `source_ref` is always absent — a removal has
+rather than inventing a span, and `append_entry/3` then retires the pending
+entries that added the method instead of logging the removal. `source_ref` is always absent — a removal has
 no new body to store (ADR 0112 § ChangeLog interaction: `source_ref: null`);
 the append input map below simply carries no `source` key, which
 `beamtalk_workspace_changelog:do_append/2` treats as "no source_ref".

@@ -6650,10 +6650,15 @@ audit trail is exhaustive on purpose.
 `Workspace flush` returns a `FlushResult` summary with `#flushed`, `#files`,
 `#newClasses`, `#removedClasses`, `#skipped`, and `#conflicts`. A non-empty
 `#conflicts` list means the listed entries remain pending and require manual
-reconciliation; a non-empty `#skipped` list means a pending destructive
-(Tier 2) entry was withheld — see
+reconciliation. A non-empty `#skipped` list names durable work that is still only
+in memory, each entry with its `#reason`: `"destructive"` for a pending
+destructive (Tier 2) entry — see
 [Destructive flush](#destructive-flush--flushincludingdestructive-and-confirmdestructive-adr-0113)
-below.
+below — or `"not flushable (…)"` for an edit that has no file to go to (see
+[Flushability](#flushability--what-flush-writes)).
+
+Edits made to a class from `newClass:at:` before its first flush are written with
+it: the file gets the class as you last left it.
 
 #### Targeted flush
 
@@ -6898,8 +6903,10 @@ Ephemeral patches via `tryCompile:source:` are never autoflushed.
 
 A class is **flushable** iff its `sourceFile` is non-nil **and** lies inside the
 current project's source tree. `Workspace flush` writes only entries where
-`intent = durable AND flushable = true`. Other entries are reported under
-`#conflicts` (for external-edit / target-exists errors) or simply skipped:
+`intent = durable AND flushable = true`. Other entries are reported: under
+`#conflicts` for external-edit / target-exists errors, or, for a durable edit
+that cannot be written, under `#skipped` with the reason in brackets
+(`"not flushable (dynamic)"`):
 
 - **Stdlib classes** (`Integer`, `String`, ...) — read-only in the workspace.
   `compile:source:`, `tryCompile:source:` and `>>` on a stdlib class raise
