@@ -983,6 +983,9 @@ impl CoreErlangGenerator {
         // class-method funs (see `generate_class_methods_map_arg`).
         let builder_ctx: Option<String> =
             super::class_builder_source::builder_class_method_context(receiver, messages);
+        // Its `methods:` / `addMethod:body:` block literals get `super`
+        // retargeted at the built class (`builder_instance_super`).
+        self.register_builder_instance_blocks(receiver, messages)?;
 
         let receiver_var = self.fresh_temp_var("Receiver");
         // Splice any receiver preamble into `docs` first (mirroring how

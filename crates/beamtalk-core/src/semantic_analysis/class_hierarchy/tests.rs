@@ -877,7 +877,7 @@ fn user_class_param_types_propagated() {
                 crate::ast::MessageSelector::Keyword(vec![crate::ast::KeywordPart {
                     keyword: "add:".into(),
                     span: test_span(),
-                    receiver_not_block: false,
+                    block_receiver: crate::ast::BlockReceiver::default(),
                 }]),
                 vec![ParameterDefinition::with_type(
                     Identifier::new("amount", test_span()),

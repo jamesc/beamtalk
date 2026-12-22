@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6700: the compiled subclass a ClassBuilder subclass must match.
+Bt6700Base subclass: Bt6700Sub

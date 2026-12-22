@@ -30,36 +30,13 @@
 
 use beamtalk_core::ast::normalize::{PeelScope, PeeledParens};
 use beamtalk_core::ast::{
-    Block, CascadeMessage, Expression, Identifier, KeywordPart, Literal, LiteralComments, MapPair,
-    MessageSelector, MethodDefinition, ParameterDefinition, PipelineSends,
+    Block, BuilderCascade, CascadeMessage, Expression, Identifier, KeywordPart, Literal,
+    LiteralComments, MapPair, MessageSelector, MethodDefinition, ParameterDefinition,
+    PipelineSends,
 };
-use beamtalk_core::source_analysis::{Span, is_binary_selector};
+use beamtalk_core::source_analysis::Span;
 
 use super::generator::as_written_method_source;
-
-/// Parses a selector symbol string into a [`MessageSelector`].
-///
-/// Returns `None` for malformed selectors (e.g. `at:put` — an interior colon
-/// without a trailing one), which are left unindexed rather than guessed at.
-pub(super) fn selector_from_symbol(sym: &str) -> Option<MessageSelector> {
-    if sym.is_empty() {
-        return None;
-    }
-    if sym.contains(':') {
-        if !sym.ends_with(':') {
-            return None;
-        }
-        let parts: Vec<KeywordPart> = sym
-            .split_inclusive(':')
-            .map(|part| KeywordPart::new(part, Span::new(0, 0)))
-            .collect();
-        Some(MessageSelector::Keyword(parts))
-    } else if is_binary_selector(sym) {
-        Some(MessageSelector::Binary(sym.into()))
-    } else {
-        Some(MessageSelector::Unary(sym.into()))
-    }
-}
 
 /// Reconstructs method source for a `#selector => [block]` entry by
 /// rebuilding a [`MethodDefinition`] and unparsing it — yielding source
@@ -87,7 +64,7 @@ fn block_method_source(
     pipeline_sends: &PipelineSends,
     literal_comments: &LiteralComments,
 ) -> Option<String> {
-    let selector = selector_from_symbol(selector_sym)?;
+    let selector = MessageSelector::from_symbol(selector_sym)?;
     // A method fun receives `self` plus one argument per selector slot, so the
     // block must declare exactly `arity + 1` parameters.
     if block.parameters.len() != selector.arity() + 1 {
@@ -301,57 +278,9 @@ pub(super) fn builder_class_method_context(
     receiver: &Expression,
     messages: &[CascadeMessage],
 ) -> Option<String> {
-    let (underlying, first_msg): (&Expression, Option<(&MessageSelector, &[Expression])>) =
-        match receiver {
-            Expression::MessageSend {
-                receiver: inner,
-                selector,
-                arguments,
-                ..
-            } => (inner.as_ref(), Some((selector, arguments.as_slice()))),
-            other => (other, None),
-        };
-
-    if !underlying.is_class_builder_construction() {
-        return None;
-    }
-
-    let mut class_name: Option<String> = None;
-    let mut has_class_methods = false;
-    let mut last_is_register = false;
-
-    let all = first_msg.into_iter().chain(
-        messages
-            .iter()
-            .map(|m| (&m.selector, m.arguments.as_slice())),
-    );
-    for (selector, args) in all {
-        let name = selector.name();
-        last_is_register = name.as_str() == "register";
-        match name.as_str() {
-            // Later setters win in a cascade — keep the last value, and a later
-            // non-literal setter clears an earlier literal one (the effective
-            // setter is non-literal, so it must not enable lowering with a stale
-            // class name).
-            "name:" => {
-                if let [Expression::Literal(Literal::Symbol(sym), _)] = args {
-                    class_name = Some(sym.to_string());
-                } else {
-                    class_name = None;
-                }
-            }
-            // `addClassMethod:body:` is the incremental counterpart of
-            // `classMethods:` — its block argument is lowered as a class-method
-            // fun, so the cascade must enter the class-method lowering context.
-            "classMethods:" | "addClassMethod:body:" => has_class_methods = true,
-            _ => {}
-        }
-    }
-
-    if !last_is_register || !has_class_methods {
-        return None;
-    }
-    class_name
+    BuilderCascade::read(receiver, messages)
+        .filter(|c| c.has_class_methods)
+        .and_then(|c| c.class_name)
 }
 
 #[cfg(test)]
@@ -395,24 +324,6 @@ mod tests {
                 .collect(),
             other => panic!("expected map literal, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn selector_from_symbol_classifies_each_kind() {
-        assert!(matches!(
-            selector_from_symbol("inc"),
-            Some(MessageSelector::Unary(_))
-        ));
-        assert!(matches!(
-            selector_from_symbol("+"),
-            Some(MessageSelector::Binary(_))
-        ));
-        match selector_from_symbol("at:put:") {
-            Some(MessageSelector::Keyword(parts)) => assert_eq!(parts.len(), 2),
-            other => panic!("expected keyword, got {other:?}"),
-        }
-        assert!(selector_from_symbol("at:put").is_none());
-        assert!(selector_from_symbol("").is_none());
     }
 
     #[test]
