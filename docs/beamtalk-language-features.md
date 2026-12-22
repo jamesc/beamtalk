@@ -646,6 +646,8 @@ p1 == p3    // => false
 
 This compares the **representation**, and cannot be changed: the equality operators are not overridable (see [Equality operators cannot be overridden](#equality-operators-cannot-be-overridden)). A value type whose logical value differs from its stored form — one that is not canonicalised, or that carries a field outside its identity — should override `equals:` and say so in its class documentation.
 
+A `Value` built before a [hot reload](beamtalk-tooling.md#values-built-before-a-reload) changed its class's fields is read in the new shape, but compares and hashes by the fields it was built with.
+
 #### Value objects in collections
 
 Value objects work seamlessly with all collection methods:
@@ -3383,7 +3385,7 @@ An Actor class may override `printString`, and the REPL, MCP `evaluate` and a re
 
 Value forms carry `field:` **labels** while process forms are **positional**; the process heads (`Actor` / `Supervisor` / `DynamicSupervisor`) are **reserved kind words** no user Value class may shadow, so the two shapes are unambiguous. Raw platform primitives (`Pid`, `Port`, `Reference`, `Tuple`) keep their Erlang-native `#Pid<…>` / `#Port<…>` rendering — they *are* Erlang terms.
 
-Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps with a cycle guard; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
+Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
 ### Printable Protocol and Display Methods
 
@@ -6117,6 +6119,11 @@ path
   the whole arm pattern or the whole destructuring target. In a map nested
   inside a tuple, list or `Result ok:` pattern it is a compile error.
 - A key cannot be both required and optional in one pattern.
+
+A whole-arm map pattern with only required keys, and a destructure, also accept
+a `Value` that has those fields. A field added by a
+[hot reload](beamtalk-tooling.md#values-built-before-a-reload) after the
+instance was built has its default.
 
 **Types.** An optional binding has the type a required binding would have,
 joined with `Nil`, or with the default's type when there is one. Over

@@ -1016,69 +1016,66 @@ impl ClassHierarchy {
         // superclass and method-override checks so ancestor lookups are
         // deterministic regardless of class definition order within the module.
         for class in &module.classes {
-            self.check_sealed_rules(class, stdlib_mode, &mut diagnostics);
+            diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
         }
         diagnostics
     }
-    /// The sealed-class and sealed-method checks again, for the classes of
-    /// `module` that had an ancestor in another file (BT-6769).
+    /// The classes of `module` with an ancestor in a file this hierarchy does
+    /// not know yet, each with the sealed-rule errors reported so far.
     ///
     /// [`Self::build_with_options`] sees one module, so there the superclass
     /// chain of such a class ends at the first ancestor defined elsewhere and
-    /// only `Object`'s sealed methods count. Call this once the other files'
-    /// classes are in the hierarchy. `rechecked` names the classes whose chain
-    /// was incomplete before that ([`Self::classes_with_cross_file_ancestor`]);
-    /// `reported` is what the build already said, and is not said twice.
-    ///
-    /// An ancestor that is still unknown, or whose name more than one package
-    /// declares (the runtime decides which one is loaded), is no error: the
-    /// walk treats it as it treats an unknown one.
-    pub(in crate::semantic_analysis) fn check_sealed_rules_across_files(
+    /// only `Object`'s sealed methods count. Take this list before the other
+    /// files' classes go into the hierarchy, and give it to
+    /// [`Self::recheck_sealed_rules`] after.
+    pub(in crate::semantic_analysis) fn incomplete_sealed_checks<'m>(
         &self,
-        module: &Module,
-        rechecked: &HashSet<EcoString>,
+        module: &'m Module,
         stdlib_mode: bool,
-        reported: &[Diagnostic],
-    ) -> Vec<Diagnostic> {
-        let mut diagnostics = Vec::new();
-        for class in &module.classes {
-            if rechecked.contains(&class.name.name) && !self.has_shadowed_ancestor(class) {
-                self.check_sealed_rules(class, stdlib_mode, &mut diagnostics);
-            }
-        }
-        diagnostics.retain(|new| {
-            !reported
-                .iter()
-                .any(|old| old.span == new.span && old.message == new.message)
-        });
-        diagnostics
-    }
-    /// The classes of `module` with an ancestor this hierarchy does not know.
-    pub(in crate::semantic_analysis) fn classes_with_cross_file_ancestor(
-        &self,
-        module: &Module,
-    ) -> HashSet<EcoString> {
+    ) -> Vec<(&'m ClassDefinition, Vec<Diagnostic>)> {
         module
             .classes
             .iter()
-            .map(|class| &class.name.name)
-            .filter(|name| self.has_cross_file_parent(name))
-            .cloned()
+            .filter(|class| self.has_cross_file_parent(&class.name.name))
+            .map(|class| (class, self.sealed_rule_errors(class, stdlib_mode)))
             .collect()
+    }
+    /// The sealed-class and sealed-method checks again, now that the other
+    /// files' classes are known (BT-6769). In `diagnostics`, the errors of this
+    /// check replace those of the first one, which may say less, or repeat for a
+    /// method what is now one error about the superclass.
+    ///
+    /// An ancestor that is still unknown is no error: the walk ends there. A
+    /// class with an ancestor whose name more than one package declares keeps
+    /// its first errors (the runtime decides which one is loaded).
+    pub(in crate::semantic_analysis) fn recheck_sealed_rules(
+        &self,
+        incomplete: Vec<(&ClassDefinition, Vec<Diagnostic>)>,
+        stdlib_mode: bool,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        for (class, first) in incomplete {
+            if !self.has_shadowed_ancestor(class) {
+                // By place and message: the hint of `first` may name a package
+                // that was not known when the error was reported.
+                diagnostics.retain(|reported| {
+                    !first
+                        .iter()
+                        .any(|old| old.span == reported.span && old.message == reported.message)
+                });
+                diagnostics.extend(self.sealed_rule_errors(class, stdlib_mode));
+            }
+        }
     }
     fn has_shadowed_ancestor(&self, class: &ClassDefinition) -> bool {
         self.superclass_chain(&class.name.name)
             .iter()
             .any(|ancestor| self.is_shadowed_class(ancestor))
     }
-    /// Reports `class` extending a sealed class, or overriding a sealed method
-    /// of an ancestor.
-    fn check_sealed_rules(
-        &self,
-        class: &ClassDefinition,
-        stdlib_mode: bool,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
+    /// The errors for `class` extending a sealed class, or overriding a sealed
+    /// method of an ancestor.
+    fn sealed_rule_errors(&self, class: &ClassDefinition, stdlib_mode: bool) -> Vec<Diagnostic> {
+        let mut diagnostics = Vec::new();
         // The class is still registered, so downstream passes (codegen routing,
         // completions) can reason about it despite the error.
         //
@@ -1086,16 +1083,15 @@ impl ClassHierarchy {
         // the superclass is itself sealed, a per-method override error would
         // repeat the same mistake once per method.
         if let Some(diag) = self.check_sealed_superclass(class, stdlib_mode) {
-            diagnostics.push(diag);
-            return;
+            return vec![diag];
         }
         let Some(ref superclass) = class.superclass else {
-            return;
+            return diagnostics;
         };
         // Built-in stdlib classes (e.g. Metaclass) may override sealed methods
         // when compiling in stdlib mode.
         if stdlib_mode && Self::is_builtin_class(class.name.name.as_str()) {
-            return;
+            return diagnostics;
         }
         // Abstract stdlib classes (e.g. Behaviour) provide class-side dispatch
         // methods whose selectors coincide with sealed instance-side methods on
@@ -1123,6 +1119,7 @@ impl ClassHierarchy {
                 diagnostics.push(self.sealed_override_error(&selector, &owner, true, method));
             }
         }
+        diagnostics
     }
     /// The error for `method` overriding `owner`'s sealed `selector`.
     fn sealed_override_error(

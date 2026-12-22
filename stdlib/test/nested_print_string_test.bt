@@ -136,6 +136,33 @@ TestCase subclass: NestedPrintStringTest
     text := (NpsHolder item: (NpsRecursing new withGrows: true)) printString
     self assert: (text includesSubstring: "NpsRecursing(...)")
 
+  // === Inspector ===
+  // An Inspector is for looking inside, so a value opened in one shows the
+  // fields its own printString hides. What stays hidden is a slot its class
+  // declares secret, which only an actor can (actor_secret_redaction_test.bt).
+  testInspectorOnAValueShowsTheFieldsItsPrintStringHides =>
+    self
+      assert: NpsHidden new inspect printString
+      equals: "Inspector(NpsHidden)\n  secret: ""s3cret"""
+
+  testInspectorExpandsIntoANestedValue =>
+    anInspector := (NpsHolder item: NpsHidden new) inspect
+    self assert: anInspector printString equals: "Inspector(NpsHolder)\n  item: NpsHidden(hidden)"
+    self assert: ((anInspector printStringExpanded: 2) includesSubstring: "s3cret")
+
+  testInspectorHidesASecretSlotOfAnActorInAValue =>
+    vault := SecretVault spawn
+    text := (NpsHolder item: vault) inspect printStringExpanded: 3
+    self deny: (text includesSubstring: "zqxv-verifier-marker")
+    self assert: (text includesSubstring: "[redacted]")
+    vault stop
+
+  // === Equal values side by side ===
+  testEqualSiblingsBothPrintInFull =>
+    self
+      assert: (InspectPair new: #{#left => ValuePoint new, #right => ValuePoint new}) printString
+      equals: "InspectPair(left: ValuePoint(x: 0, y: 0), right: ValuePoint(x: 0, y: 0))"
+
   // === Unchanged ===
   testValueWithoutAnOverridePrintsItsFields =>
     self assertNested: (NpsDisplayOnly new withN: 3) printsAs: "NpsDisplayOnly(n: 3)"

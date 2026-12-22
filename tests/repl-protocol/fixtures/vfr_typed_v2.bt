@@ -1,0 +1,20 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: with the fields its reload adds.
+typed Value subclass: VfrTyped
+  field: a :: Integer = 1
+  field: opt :: Integer | Nil
+  field: req :: Integer
+
+  readA -> Integer => self.a
+
+  readOpt -> Integer | Nil => self.opt
+
+  readReq -> Integer => self.req
+
+  bumpThenReq: holder :: VfrHolder -> Integer =>
+    holder bump
+    [self.req] value
+
+  reqIf: flag :: Boolean -> Integer => flag ifTrue: [self.req] ifFalse: [0]

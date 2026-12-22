@@ -87,17 +87,16 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     {inline, [
         in_caller_owner/2,
         in_caller_declined/6,
-        class_method_owner/2,
-        class_method_owner_nowait/2,
+        class_method_owner/3,
         in_caller_or/6,
-        send_in_caller_or/4
+        send_in_caller_or/5
     ]}
 ).
 %% ADR 0142 §2 (BT-4300): a class method the caller may run itself: the
 %% receiving class, its metaclass tag and module, the defining class and
-%% module, and the compiled function name (`class_method_owner/2`).
+%% module, and the compiled function name (`class_method_owner/3`).
 -type owner() :: {owner, class_name(), atom(), module(), class_name(), module(), atom()}.
-%% What the class-method memo records (`class_method_owner/2`): `owner()`'s
+%% What the class-method memo records (`class_method_owner/3`): `owner()`'s
 %% fields plus the defining class's metaclass tag, the key of its derived flag
 %% (`beamtalk_class_shadow_flags:direct_call_ok/2`, read per send, BT-5267).
 %% One flat tuple: the memo hit copies it out of ETS on every send.
@@ -162,10 +161,12 @@ class_send(ClassPid, Selector, Args) ->
 (ADR 0142 declined to run it in the caller), `Timeout` replaces the default
 `class_method_call` timeout (`class_method_call_timeout/1`: 60 s, 5 min for
 test execution); `default` keeps it. The bound is per attempt: a send that meets a kill or a removal and is
-retried (`class_send/3`) can wait up to twice `Timeout` plus the restart. A send that runs in the caller has no
-wait to bound, so `Timeout` does not apply to it; neither does it apply to the
-instantiation and supervisor-start selectors (`new`, `new:`, `spawn`,
-`spawnWith:`, `supervise`, ...), which keep their own routes.
+retried (`class_send/3`) can wait up to twice `Timeout` plus the restart. It also bounds the
+wait for a class that is still in its first start (BT-6781), which comes before the call and
+so can add one more `Timeout`; running out of it raises that the class is loading. A send
+that runs in the caller has no other wait to bound. The instantiation selectors (`new`,
+`new:`, `spawn`, `spawnWith:`) honour an explicit `Timeout` and have their own default
+(`instantiation_call/4`); supervisor starts (`supervise`, ...) keep their own route.
 """.
 -spec class_send(pid() | atom(), atom(), list(), call_timeout()) -> term().
 class_send(undefined, Selector, _Args, _Timeout) ->
@@ -287,7 +288,7 @@ class_send_plain(ClassPid, 'new:', [Arg], Timeout) ->
         {ok, Module} ->
             erlang:apply(Module, new, [Arg]);
         error ->
-            send_in_caller_or(ClassPid, 'new:', [Arg], fun() ->
+            send_in_caller_or(ClassPid, 'new:', [Arg], Timeout, fun() ->
                 class_send_with_recovery(ClassPid, 'new:', fun(P) ->
                     unwrap_class_call(instantiation_call(P, {new, [Arg]}, 'new:', Timeout))
                 end)
@@ -347,9 +348,9 @@ local_class_alive(ClassPid) ->
 %% Run `Selector` in the caller when `in_caller_owner/2` names its owner
 %% (ADR 0142 §2-§3), else `Otherwise()`: the one in-caller step of both the
 %% general class-method clause and the `new:` clause (BT-4475).
--spec send_in_caller_or(pid(), selector(), list(), fun(() -> term())) -> term().
-send_in_caller_or(ClassPid, Selector, Args, Otherwise) ->
-    in_caller_or(ClassPid, Selector, Args, local_class_alive(ClassPid), default, Otherwise).
+-spec send_in_caller_or(pid(), selector(), list(), call_timeout(), fun(() -> term())) -> term().
+send_in_caller_or(ClassPid, Selector, Args, Timeout, Otherwise) ->
+    in_caller_or(ClassPid, Selector, Args, local_class_alive(ClassPid), Timeout, Otherwise).
 
 %% The one in-caller rule of a class send (ADR 0142 §2-§3, ADR 0153 §5): the
 %% owner memo names a class method the caller may run and the defining class's
@@ -365,7 +366,7 @@ send_in_caller_or(ClassPid, Selector, Args, Otherwise) ->
 in_caller_or(ClassPid, Selector, Args, Alive, Timeout, Otherwise) ->
     %% Alive before the memo is consulted: a send to a dead incarnation takes
     %% the crash recovery path and never derives a memo from a class mid-init.
-    case Verdict = Alive andalso class_method_owner(ClassPid, Selector) of
+    case Verdict = Alive andalso class_method_owner(ClassPid, Selector, Timeout) of
         {owner, ClassName, _Tag, _Module, DefiningClass, DefiningModule, FunName, DefiningTag} ->
             case beamtalk_class_shadow_flags:body_route(DefiningTag, DefiningClass) of
                 not_ready ->
@@ -460,7 +461,7 @@ class_send_via_process(ClassPid, Selector, Args, Timeout, Verdict) ->
         PVerdict =
             case P =:= ClassPid of
                 true -> Verdict;
-                false -> local_class_alive(P) andalso class_method_owner(P, Selector)
+                false -> local_class_alive(P) andalso class_method_owner(P, Selector, Timeout)
             end,
         class_send_dispatch(P, Selector, Args, Timeout, PVerdict)
     end).
@@ -472,7 +473,7 @@ DefiningModule, FunName}` when all of these hold, else `decline` (take
 `class_send_via_process/5`):
 
 - the class is local and alive;
-- `class_method_owner/2` (memoised) resolves the defining class: the
+- `class_method_owner/3` (memoised) resolves the defining class: the
   selector is not process-bound (the generated list, ADR 0153 §5) and the
   class-process lookup would answer it with a class method;
 - the runtime is ready (`beamtalk_class_shadow_flags:is_ready/0`).
@@ -502,7 +503,7 @@ in_caller_owner(ClassPid, Selector) ->
     %% lock in `static_call_ref/4`, and must take no lock itself. Nor may it wait for
     %% a class that is starting (BT-6781): `init/1` takes that lock to publish the row.
     %% It declines, and the dynamic send waits with no lock held.
-    case local_class_alive(ClassPid) andalso class_method_owner_nowait(ClassPid, Selector) of
+    case local_class_alive(ClassPid) andalso class_method_owner(ClassPid, Selector, nowait) of
         {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName, _DefiningTag} ->
             case beamtalk_class_shadow_flags:is_ready() of
                 true -> {owner, ClassName, Tag, Module, DefiningClass, DefiningModule, FunName};
@@ -539,35 +540,27 @@ A class is registered by name before its `init/1` runs, so a send can reach one 
 first start has not returned (BT-6781). Its chain walk would find nothing, since readers
 by name do not see that class yet (`beamtalk_class_metadata:is_acknowledged/1`), and the
 send would answer `does_not_understand` for a method the class has. So on a memo miss the
-caller first waits for the start (`started_class_name/3`); a hit costs nothing more. In
-`class_method_owner_nowait/2` such a class answers `decline`, for a caller that holds a
-lock the start needs.
+caller first waits for the start (`started_class_name/3`), for at most `Wait`, the send's
+timeout; a hit costs nothing more. With `nowait` such a class answers `decline`, for a
+caller that holds a lock the start needs.
 """.
--spec class_method_owner(pid(), selector()) -> verdict().
-class_method_owner(ClassPid, Selector) ->
+-spec class_method_owner(pid(), selector(), call_timeout() | nowait) -> verdict().
+class_method_owner(ClassPid, Selector, Wait) ->
     %% BT-5987: `fetch_cold/2` keeps this send path's read budget at the
-    %% generation plus the definer's flag (BT-5267). The send path is this function
-    %% alone: a call to a shared `Wait` variant would cost every send one more call.
+    %% generation plus the definer's flag (BT-5267).
     beamtalk_class_derived_cache:fetch_cold(
         {ClassPid, Selector},
-        fun() -> compute_class_method_owner(ClassPid, Selector, wait) end
+        fun() -> compute_class_method_owner(ClassPid, Selector, Wait) end
     ).
 
-%% `class_method_owner/2` for a caller that must not wait for a class's start.
--spec class_method_owner_nowait(pid(), selector()) -> verdict().
-class_method_owner_nowait(ClassPid, Selector) ->
-    beamtalk_class_derived_cache:fetch_cold(
-        {ClassPid, Selector},
-        fun() -> compute_class_method_owner(ClassPid, Selector, nowait) end
-    ).
-
--spec compute_class_method_owner(pid(), selector(), wait | nowait) ->
+-spec compute_class_method_owner(pid(), selector(), call_timeout() | nowait) ->
     {cache | nocache, verdict()}.
 compute_class_method_owner(ClassPid, Selector, Wait) ->
     Started =
         case Wait of
-            wait -> started_class_name(ClassPid, Selector, class_method_call_timeout(Selector));
-            nowait -> acknowledged_class_name(ClassPid)
+            nowait -> acknowledged_class_name(ClassPid);
+            default -> started_class_name(ClassPid, Selector, class_method_call_timeout(Selector));
+            Timeout -> started_class_name(ClassPid, Selector, Timeout)
         end,
     case Started of
         {ok, ClassName} -> compute_class_method_owner_of(ClassName, Selector);
@@ -1478,6 +1471,29 @@ not answer within `Timeout` milliseconds (BT-4556).
 """.
 -spec raise_class_timeout(pid(), selector(), timeout()) -> no_return().
 raise_class_timeout(ClassPid, Selector, Timeout) ->
+    case is_loading(ClassPid) of
+        true -> raise_class_loading(ClassPid, Selector, Timeout);
+        false -> raise_class_busy(ClassPid, Selector, Timeout)
+    end.
+
+%% Whether the class is in its first start, or its module's code is not loaded yet
+%% (BT-6804): the class process then puts a request that runs that code off.
+-spec is_loading(pid()) -> boolean().
+is_loading(ClassPid) ->
+    case acknowledged_class_name(ClassPid) of
+        {ok, ClassName} ->
+            case beamtalk_class_metadata:lookup_module(ClassName) of
+                {ok, Module} ->
+                    not beamtalk_class_metadata:is_code_loaded(ClassName, Module);
+                not_found ->
+                    false
+            end;
+        not_found ->
+            is_starting(ClassPid)
+    end.
+
+-spec raise_class_busy(pid(), selector(), timeout()) -> no_return().
+raise_class_busy(ClassPid, Selector, Timeout) ->
     %% The registry's pid index only: `class_name_safe/1` falls back to a
     %% `gen_server:call` into the class process, which has just shown it is
     %% busy.

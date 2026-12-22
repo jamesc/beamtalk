@@ -15,6 +15,9 @@ loaded subclass overrides.
 -include_lib("kernel/include/logger.hrl").
 -include("beamtalk.hrl").
 
+%% Stub workspace callback, see `builder_checks_under_the_registration_lock/0`.
+-export([with_free_class_edit_lock/3]).
+
 -define(BASE, 'BT6769Base').
 -define(MID, 'BT6769Mid').
 -define(SUB, 'BT6769Sub').
@@ -31,6 +34,8 @@ sealed_methods_test_() ->
         {"builder: Value new", fun builder_refuses_new_on_a_value/0},
         {"builder: hash", fun builder_refuses_hash/0},
         {"builder: allowed definitions", fun builder_accepts_what_is_not_sealed/0},
+        {"builder: a reload just before the lock",
+            fun builder_checks_under_the_registration_lock/0},
         {"compiled class is not refused", fun a_compiled_class_still_loads/0},
         {"compiled class with its own hash", fun a_compiled_class_with_hash_still_loads/0},
         {"reload names the subclass", fun a_reload_that_seals_warns/0},
@@ -119,6 +124,24 @@ builder_accepts_what_is_not_sealed() ->
         ),
         beamtalk_test_proc:stop(Pid)
     end).
+
+%% A reload that seals `foo` runs after `register/1` was called and before the
+%% registration has the lock.
+builder_checks_under_the_registration_lock() ->
+    Base = beamtalk_test_class:start(?BASE, base_info(#{foo => method(false)}, #{})),
+    beamtalk_test_class:with_class([Base], fun() ->
+        beamtalk_workspace_callback:install(?MODULE),
+        try
+            State = builder(?BASE, #{foo => fun(_Self) -> 2 end}, #{}),
+            assert_refused(foo, ?BASE, State#{builderPid => self()})
+        after
+            beamtalk_workspace_callback:uninstall()
+        end
+    end).
+
+with_free_class_edit_lock([?SUB], Register, _StartedAt) ->
+    reload(#{foo => method(true)}),
+    Register().
 
 a_compiled_class_still_loads() ->
     with_chain(fun() ->

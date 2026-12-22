@@ -1,0 +1,13 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6773, value_field_reload.btscript: with the fields its reload adds.
+Value subclass: VfrParent
+  field: p = 1
+  field: q = 10
+
+  readP => self.p
+
+  readQ => self.q
+
+  pq => self.p + self.q

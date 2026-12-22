@@ -682,6 +682,47 @@ info_drops_session_author_test() ->
     end.
 
 %%% ============================================================================
+%%% BT-6788: the caller of `open` dies while it waits
+%%% ============================================================================
+
+%% `Subprocess` starts its server linked to the caller, so killing the caller
+%% ends the server and with it the program. The stand-in holds the helper's
+%% answer back, so the caller is still waiting when it is killed.
+caller_killed_while_waiting_leaves_no_program_test_() ->
+    case os:type() of
+        {unix, _} -> fun caller_killed_while_waiting_leaves_no_program/0;
+        {win32, _} -> []
+    end.
+
+caller_killed_while_waiting_leaves_no_program() ->
+    Dir = beamtalk_test_fs:tmp_dir("bt6788"),
+    Gate = filename:join(Dir, "gate"),
+    PidFile = filename:join(Dir, "pids"),
+    Helper = beamtalk_subprocess_test_helpers:gated_helper(Gate),
+    try
+        beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+            {Exe, Args} = shell_cmd(
+                beamtalk_subprocess_test_helpers:program_recording_pids(PidFile)
+            ),
+            {Caller, CallerRef} = spawn_monitor(fun() ->
+                beamtalk_subprocess:openClean(Exe, Args, #{}, <<"/">>)
+            end),
+            Programs = beamtalk_test_wait:value(
+                fun() -> beamtalk_subprocess_test_helpers:recorded_pids(PidFile) end, 5000
+            ),
+            exit(Caller, kill),
+            ?awaitMessage({'DOWN', CallerRef, process, Caller, killed}),
+            ok = file:write_file(Gate, <<>>),
+            beamtalk_test_wait:until(fun() ->
+                not lists:any(fun beamtalk_subprocess_test_helpers:os_alive/1, Programs)
+            end)
+        end)
+    after
+        _ = file:write_file(Gate, <<>>),
+        file:del_dir_r(Dir)
+    end.
+
+%%% ============================================================================
 %%% BT-6730: the answer to a clean-environment spawn
 %%% ============================================================================
 

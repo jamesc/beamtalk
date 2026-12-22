@@ -62,6 +62,7 @@ eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_hot_relo
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_leaf_change_recheck_tests.erl	7 raises: baseline; compiles Beamtalk source through the compiler port
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_precheck_tests.erl	6 raises: baseline; starts the runtime or workspace application tree in setup
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_recheck_tests.erl	14 raises: baseline; starts the runtime or workspace application tree in setup
+eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_project_load_wait_tests.erl	1 raise: loads a project of ten classes three times through the compiler port and waits out one half-second purge wait
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_shape_recheck_tests.erl	17 raises: baseline; compiles Beamtalk source through the compiler port; one BT-6766 reload with a busy instance; one shared by the failed-migration tests
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_loader_tests.erl	28 raises: baseline; compiles Beamtalk source through the compiler port
 eunit-timeout	runtime/apps/beamtalk_workspace/test/beamtalk_repl_op_term_contract_tests.erl	1 raise: baseline; setup starts runtime servers and waits on them
@@ -78,5 +79,6 @@ eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_interface_tests.erl	1 r
 eunit-timeout	runtime/apps/beamtalk_test_support/test/beamtalk_test_model.erl	1 raise: the nightly model soak runs thousands of PropEr cases per property; the soak step has its own, shorter, timeout in nightly.yml (BT-6423)
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_class_registry_model_tests.erl	1 raise: BT-6442 waits for the restart-limit window (3 s, shrunk through the application variable) to pass; the code under test has no shorter bound
 eunit-timeout	runtime/apps/beamtalk_stdlib/test/beamtalk_file_tests.erl	1 raises: boots a peer node per file name encoding (BT-6752)
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_value_print_tests.erl	1 raises: boots a one-scheduler peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_source_path_tests.erl	2 raises: each boots a +fnl peer node, which can exceed 5 s on a loaded runner
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_actor_call_arguments_tests.erl	3 raises: boots a peer BEAM node and waits on distributed calls and a partition (BT-6770)

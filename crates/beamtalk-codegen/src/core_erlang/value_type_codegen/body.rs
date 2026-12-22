@@ -906,6 +906,7 @@ impl CoreErlangGenerator {
         let guards = frame.argument_guards_for(class_def, method, &user_params, false);
         let mut params = vec!["Self".to_string()];
         params.extend(user_params);
+        let slots = frame.method_slot_vars(class_def, method);
 
         // ADR 0101: On a `native:` Object, a `self delegate` body lowers
         // through the unified FFI boundary (`beamtalk_erlang_proxy:
@@ -965,6 +966,7 @@ impl CoreErlangGenerator {
         // syntactically invalid (e.g., `fun (...) ->\n\n`).
         // Capture the result so cleanup runs unconditionally before the `?`
         // below propagates an error, same as on the success path.
+        let outer_slots = std::mem::replace(&mut frame.method_slots, slots.clone());
         let (body_result, nlr_token_var) = frame.with_nlr_scope(needs_nlr, |g| {
             if body.is_empty() {
                 Ok(Self::generate_vt_empty_body())
@@ -972,6 +974,7 @@ impl CoreErlangGenerator {
                 g.generate_vt_body_exprs(&body)
             }
         });
+        frame.method_slots = outer_slots;
         // Resolve the method-level line + file while `frame` still has a
         // flattened provision's protocol source swapped in (ADR 0127 §3);
         // after the drop below, `self` maps through this module's own source.
@@ -1002,6 +1005,8 @@ impl CoreErlangGenerator {
             Some(g) => g.wrap(body_doc),
             None => body_doc,
         };
+        // BT-6773: outermost, so a miss runs none of the method before it retries.
+        let body_doc = self.with_slot_head(&mangled, &params, &slots, body_doc);
         let params_doc = join(params.into_iter().map(leaf::var), &Document::Str(", "));
         let fun_doc = docvec!["fun (", params_doc, ") ->\n", body_doc];
         let fun_doc = if let Some(line_num) = line_annotation {

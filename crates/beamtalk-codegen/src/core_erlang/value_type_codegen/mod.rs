@@ -17,6 +17,7 @@
 //!   and the "open" threading layer
 //! - [`conditionals`]: value-type conditional (`ifTrue:` family) lowering
 //! - [`dispatch`]: `dispatch/3`, `dispatch/4`, reflection arms and `has_method`
+//! - [`slot_reads`]: field reads, and the fallback for a field an instance lacks
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -1132,6 +1133,7 @@ mod body;
 mod conditionals;
 mod dispatch;
 mod open_chains;
+pub(in crate::core_erlang) mod slot_reads;
 
 #[cfg(test)]
 mod tests;

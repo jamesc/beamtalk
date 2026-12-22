@@ -140,17 +140,33 @@ do_sync_project(AbsPath, IncludeTests, Force0, SessionPid, PackageName) ->
     ProvenanceStale = beamtalk_workspace_build_provenance:project_provenance_stale(AbsPath),
     case beamtalk_workspace_build_provenance:collect_stale_dep_provenance(AbsPath) of
         [] ->
-            do_sync_project_clean(
-                AbsPath, IncludeTests, Force0 orelse ProvenanceStale, SessionPid, PackageName
-            );
+            %% One wait for processes in old code, whatever this load loads (BT-6801).
+            LoadWait = beamtalk_repl_loader_support:new_load_wait(),
+            try
+                do_sync_project_clean(
+                    AbsPath,
+                    IncludeTests,
+                    Force0 orelse ProvenanceStale,
+                    SessionPid,
+                    PackageName,
+                    LoadWait
+                )
+            after
+                beamtalk_repl_loader_support:end_load_wait(LoadWait)
+            end;
         StaleDeps ->
             beamtalk_workspace_build_provenance:fail_stale_dep_attach(StaleDeps)
     end.
 
 -spec do_sync_project_clean(
-    string(), boolean(), boolean(), pid() | undefined, binary() | undefined
+    string(),
+    boolean(),
+    boolean(),
+    pid() | undefined,
+    binary() | undefined,
+    beamtalk_repl_loader_support:load_wait()
 ) -> {ok, map()}.
-do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
+do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName, LoadWait) ->
     %% Activate pre-compiled dependency modules before loading project files,
     %% so that project classes can reference dependency classes (e.g. HTTPClient).
     DepErrors = beamtalk_workspace_bootstrap:activate_dependency_modules(AbsPath),
@@ -300,7 +316,9 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
         end,
     ErlPreLoadMtimes = snapshot_file_mtimes(NativeToCompile),
     {NativeErrors, _NativeCompiledCount} =
-        beamtalk_workspace_native_build:compile_native_erl_files(NativeToCompile, AbsPath),
+        beamtalk_repl_loader_support:with_load_wait(LoadWait, fun() ->
+            beamtalk_workspace_native_build:compile_native_erl_files(NativeToCompile, AbsPath)
+        end),
     %% Only record mtimes for .erl files that compiled successfully (no error entry).
     ErlErrorPaths = sets:from_list([
         beamtalk_native_text:to_native(maps:get(<<"path">>, E))
@@ -319,10 +337,10 @@ do_sync_project_clean(AbsPath, IncludeTests, Force, SessionPid, PackageName) ->
             undefined ->
                 %% No session: the loads run in this process, so their
                 %% warnings are queued for its caller (an eval) to report.
-                {Cs, Es} = load_files_stateless(SortedChanged),
+                {Cs, Es} = load_files_stateless(SortedChanged, LoadWait),
                 {Cs, Es, []};
             _ ->
-                load_files_sequential(SortedChanged, SessionPid)
+                load_files_sequential(SortedChanged, SessionPid, LoadWait)
         end,
     %% Only record mtimes for .bt files that compiled successfully (no error entry).
     BtErrorPaths = sets:from_list([
@@ -525,12 +543,13 @@ files referencing fixture classes). The original optimisation of
 building indexes once caused "Undefined function" errors when test files
 were compiled before their fixture dependencies were visible in the index.
 """.
--spec load_files_sequential([string()], pid()) -> {[map()], [map()], [binary()]}.
-load_files_sequential(Files, SessionPid) ->
+-spec load_files_sequential([string()], pid(), beamtalk_repl_loader_support:load_wait()) ->
+    {[map()], [map()], [binary()]}.
+load_files_sequential(Files, SessionPid, LoadWait) ->
     %% BT-4378: every compile of this batch carries the same `project_batch'
     %% token (merged into the compile options with the indexes), so the
     %% compiler port verifies the project scope once per load, not per file.
-    Batch = new_project_batch(),
+    Batch = new_project_batch(LoadWait),
     Indexes0 = maps:merge(beamtalk_repl_compiler:build_class_indexes(), Batch),
     {RevClasses, RevErrors, RevWarnings, _} =
         lists:foldl(
@@ -567,9 +586,10 @@ and any protocol-reload fan-out recompile it triggers — carries one
 `project_batch' token (BT-4394), so the compiler port verifies the project
 scope once per load rather than after every fan-out.
 """.
--spec load_files_stateless([string()]) -> {[map()], [map()]}.
-load_files_stateless(Files) ->
-    Batch = new_project_batch(),
+-spec load_files_stateless([string()], beamtalk_repl_loader_support:load_wait()) ->
+    {[map()], [map()]}.
+load_files_stateless(Files, LoadWait) ->
+    Batch = new_project_batch(LoadWait),
     {RevClasses, RevErrors} =
         lists:foldl(
             fun(Path, {ClassesAcc, ErrorsAcc}) ->
@@ -589,9 +609,15 @@ load_files_stateless(Files) ->
 %% A fresh `project_batch' compile option for one `load_project' (BT-4378):
 %% the compiler port verifies a project's scope on the first compile tagged
 %% with a given token and reuses it for the rest of that batch.
--spec new_project_batch() -> #{project_batch := binary()}.
-new_project_batch() ->
-    #{project_batch => integer_to_binary(erlang:unique_integer([positive]))}.
+%% `load_wait' is the loaders' (`beamtalk_repl_loader_support:take_load_wait/1'),
+%% not a compile option.
+-spec new_project_batch(beamtalk_repl_loader_support:load_wait()) ->
+    #{project_batch := binary(), load_wait := beamtalk_repl_loader_support:load_wait()}.
+new_project_batch(LoadWait) ->
+    #{
+        project_batch => integer_to_binary(erlang:unique_integer([positive])),
+        load_wait => LoadWait
+    }.
 
 -doc """
 Build structured error maps for a per-file load failure.

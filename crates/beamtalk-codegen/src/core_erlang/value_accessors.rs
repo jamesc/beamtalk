@@ -168,22 +168,6 @@ struct SyntheticAccessorEntries {
 }
 
 impl CoreErlangGenerator {
-    /// Generates an auto-getter function for a single slot.
-    ///
-    /// ```erlang
-    /// 'x'/1 = fun (Self) -> call 'maps':'get'('x', Self)
-    /// ```
-    pub(in crate::core_erlang) fn generate_slot_getter(field_name: &str) -> Document<'static> {
-        docvec![
-            leaf::fname(field_name.to_string(), 1),
-            " = fun (Self) ->\n",
-            "    call 'maps':'get'(",
-            leaf::atom(field_name.to_string()),
-            ", Self)\n",
-            "\n",
-        ]
-    }
-
     /// BT-4279: `'__is_slot'/1`: `'true'` exactly for the selectors whose
     /// `dispatch/3` clause in this module is an auto-generated slot getter
     /// (`getters`, [`compute_auto_slot_methods`]), `'false'` for every other

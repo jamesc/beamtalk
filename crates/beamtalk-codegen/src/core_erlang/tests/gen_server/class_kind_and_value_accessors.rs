@@ -281,7 +281,8 @@ fn test_value_subclass_auto_getter_exported() {
 
 #[test]
 fn test_value_subclass_auto_getter_function() {
-    // Getter body uses maps:get to read the slot from Self.
+    // The getter matches the slot in Self; a miss (an instance older than the
+    // field, BT-6773) is left to the runtime.
     let module = make_value_subclass_point();
     let result = generate_module(&module, CodegenOptions::new("bt@point"));
     let code = result.unwrap();
@@ -291,9 +292,12 @@ fn test_value_subclass_auto_getter_function() {
         &["'x'/1 = fun (Self) ->"],
     );
     assert_has(
-        "x getter should use maps:get",
+        "x getter should match its key",
         &code,
-        &["call 'maps':'get'('x', Self)"],
+        &[
+            "<~{'x' := SlotValue}~> when 'true' ->",
+            "call 'beamtalk_value_shape':'missing_field'('x', Self)",
+        ],
     );
     assert_has(
         "Should generate y/1 getter",
