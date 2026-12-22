@@ -30,7 +30,19 @@ TestCase subclass: ActorPerformIdentityTest
     self assert: (x perform: #class) equals: x class
     self assert: (x perform: #isNil) equals: x isNil
     self assert: (x perform: #notNil) equals: x notNil
-    self assert: (x perform: #'=:=' withArguments: #(x)) equals: x =:= x
-    self assert: (x perform: #'=/=' withArguments: #(x)) equals: x =/= x
-    self assert: (x perform: #'==' withArguments: #(x)) equals: x == x
-    self assert: (x perform: #'/=' withArguments: #(x)) equals: x /= x
+    self assert: (x perform: #ifNil: withArguments: #([nil])) =:= x
+    self
+      assert: (x perform: #respondsTo: withArguments: #(#increment))
+      equals: (x respondsTo: #increment)
+    self
+      assert: (x perform: #'=:=' withArguments: #(x))
+      equals: x =:= x
+    self
+      assert: (x perform: #'=/=' withArguments: #(x))
+      equals: x =/= x
+    self
+      assert: (x perform: #'==' withArguments: #(x))
+      equals: x == x
+    self
+      assert: (x perform: #'/=' withArguments: #(x))
+      equals: x /= x

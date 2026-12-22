@@ -608,3 +608,34 @@ perform_inlined_selector_asks_no_actor_test() ->
     ?assertEqual(true, Perform('==', [Ref])),
     ?assertEqual(false, Perform('/=', [Ref])),
     ?assertEqual(Ref, beamtalk_message_dispatch:send(Ref, 'perform:', [yourself], 100)).
+
+%% The Rust half, `actor_reference_selectors_drift.rs`, checks the same fixture
+%% against what the compiler inlines.
+every_answered_selector_in_the_fixture_asks_no_actor_test() ->
+    #{<<"answered">> := Rows} = beamtalk_test_corpus:load_json_fixture([
+        "runtime",
+        "apps",
+        "beamtalk_runtime",
+        "test",
+        "fixtures",
+        "actor_reference_selectors_conformance.json"
+    ]),
+    Ref = #beamtalk_object{
+        class = 'Counter',
+        class_mod = test_counter,
+        pid = beamtalk_dist_test_helper:unreachable_pid(bt6774_fixture)
+    },
+    lists:foreach(
+        fun(#{<<"selector">> := Name, <<"argument">> := Kind}) ->
+            Args =
+                case Kind of
+                    <<"none">> -> [];
+                    <<"receiver">> -> [Ref];
+                    <<"symbol">> -> [increment];
+                    <<"block">> -> [fun() -> nil end]
+                end,
+            %% Asking the unreachable actor would raise.
+            beamtalk_message_dispatch:send(Ref, binary_to_atom(Name), Args)
+        end,
+        Rows
+    ).

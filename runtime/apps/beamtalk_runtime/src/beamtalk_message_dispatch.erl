@@ -183,8 +183,9 @@ send(Receiver, Selector, Args) ->
 %% itself or through `perform:` (BT-6774). Asking the actor gives another
 %% answer, because a named reference differs from the actor's own `self`, and a
 %% stopped or unreachable actor cannot answer at all. A class's own `isNil` is
-%% skipped, as at a direct send. The `ifNil:` family is not here: its blocks
-%% are run by whoever answers.
+%% skipped, as at a direct send. The `ifNotNil:` forms are not here: their
+%% blocks are run by whoever answers. The list is pinned to the compiler by
+%% `actor_reference_selectors_conformance.json`.
 -spec from_reference(term(), atom(), list()) -> {answer, term()} | ask_actor.
 from_reference(Ref, yourself, []) ->
     {answer, Ref};
@@ -196,6 +197,10 @@ from_reference(_Ref, isNil, []) ->
     {answer, false};
 from_reference(_Ref, notNil, []) ->
     {answer, true};
+from_reference(Ref, 'respondsTo:', [Selector]) when is_atom(Selector) ->
+    {answer, beamtalk_primitive:responds_to(Ref, Selector)};
+from_reference(Ref, 'ifNil:', [_Block]) ->
+    {answer, Ref};
 from_reference(Ref, '=:=', [Other]) ->
     {answer, Ref =:= Other};
 from_reference(Ref, '=/=', [Other]) ->
