@@ -27,7 +27,7 @@
 use beamtalk_cli::env::Env;
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -45,7 +45,7 @@ use beamtalk_package::manifest::{self, ParsedManifest, ReleaseConfig};
 use crate::beam_compiler::escape_erlang_string;
 
 use super::beam_environment::BeamEnvironment;
-use super::release::assembly::{ebin_files, priv_dirs};
+use super::release::assembly::{ebin_files, priv_dirs, resolve_priv_dir};
 use super::release::closure::{
     AppClosure, StagedApp, compute_app_closure, is_runtime_app, stage_native_apps,
 };
@@ -256,8 +256,11 @@ fn check_priv_dirs(apps: &[StagedApp], options: &beamtalk_core::CompilerOptions)
     for app in apps {
         let mut files = Vec::new();
         let mut seen = HashSet::new();
-        for (dir, _) in priv_dirs(app) {
-            collect_files(&dir, &mut files, &mut seen)?;
+        for (dir, kind) in priv_dirs(app) {
+            match resolve_priv_dir(&dir, kind)? {
+                (_, Some(package)) => collect_files(&dir, &package, &mut files, &mut seen)?,
+                (_, None) => files.push(dir),
+            }
         }
         files.sort();
         let (native, rest): (Vec<_>, Vec<_>) =
@@ -315,19 +318,25 @@ fn list_files(out: &mut String, app: &str, files: &[Utf8PathBuf]) {
     }
 }
 
-/// Add every file under `dir` to `files`, following directory links as a
-/// release does when it copies `priv/`. `seen` holds the canonical directories
+/// Add every file under `dir` to `files`, following links to directories of
+/// the same `package` (a canonical path), as a release does when it copies
+/// `priv/`. A link that leaves the package is listed itself, not followed: it
+/// can lead to any part of the disk. `seen` holds the canonical directories
 /// already walked, so a link back to one ends there.
 fn collect_files(
     dir: &Utf8Path,
+    package: &Path,
     files: &mut Vec<Utf8PathBuf>,
-    seen: &mut HashSet<Utf8PathBuf>,
+    seen: &mut HashSet<PathBuf>,
 ) -> Result<()> {
     let context = || format!("Failed to read '{dir}'");
-    let canonical = dir
-        .canonicalize_utf8()
+    let canonical = std::fs::canonicalize(dir)
         .into_diagnostic()
         .wrap_err_with(context)?;
+    if !canonical.starts_with(package) {
+        files.push(dir.to_path_buf());
+        return Ok(());
+    }
     if !seen.insert(canonical) {
         return Ok(());
     }
@@ -339,7 +348,7 @@ fn collect_files(
         let path = entry.into_diagnostic()?.into_path();
         // `is_dir` follows links; a dangling one is listed as a file.
         if path.is_dir() {
-            collect_files(&path, files, seen)?;
+            collect_files(&path, package, files, seen)?;
         } else {
             files.push(path);
         }
@@ -931,6 +940,33 @@ mod tests {
         let options = beamtalk_core::CompilerOptions::default();
         let err = check_priv_dirs(&[app], &options).unwrap_err().to_string();
         assert!(err.contains("priv/lib/nif.so"), "got: {err}");
+    }
+
+    /// A link that leaves the package is named, and nothing behind it is read:
+    /// one inside `priv/`, and a dependency's `priv` itself.
+    #[cfg(unix)]
+    #[test]
+    fn test_priv_link_out_of_the_package_is_listed_not_followed() {
+        use std::os::unix::fs::symlink;
+
+        let dir = ScratchDir::new("priv-outside");
+        let strict = beamtalk_core::CompilerOptions {
+            warnings_as_errors: true,
+            ..Default::default()
+        };
+        std::fs::create_dir_all(dir.path.join("outside")).expect("mkdir outside");
+        std::fs::write(dir.path.join("outside/secret.txt"), b"").expect("write secret.txt");
+        let inner = app_with(&dir.path, "inner", &[]);
+        std::fs::create_dir_all(dir.path.join("inner/priv")).expect("mkdir priv");
+        symlink("../../outside", dir.path.join("inner/priv/data")).expect("link data");
+        let whole = app_with(&dir.path, "whole", &[]);
+        symlink("../outside", dir.path.join("whole/priv")).expect("link priv");
+
+        for (app, link) in [(inner, "inner/priv/data\n"), (whole, "whole/priv\n")] {
+            let err = check_priv_dirs(&[app], &strict).unwrap_err().to_string();
+            assert!(err.contains(link), "got: {err}");
+            assert!(!err.contains("secret.txt"), "got: {err}");
+        }
     }
 
     #[test]

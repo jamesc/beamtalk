@@ -772,6 +772,32 @@ pub enum PrivSource {
     Dependency,
 }
 
+/// The canonical directory of `priv_src`, and the package that owns it: the
+/// directory holding it, which a link inside `priv/` may not leave.
+///
+/// The owner is `None` when there is no such package: `priv_src` is a
+/// filesystem root, or a dependency's link to a directory that is not itself
+/// named `priv` (see [`PrivSource`]).
+pub fn resolve_priv_dir(
+    priv_src: &Utf8Path,
+    kind: PrivSource,
+) -> Result<(std::path::PathBuf, Option<std::path::PathBuf>)> {
+    let canonical = std::fs::canonicalize(priv_src.as_std_path())
+        .into_diagnostic()
+        .wrap_err_with(|| format!("'{priv_src}' is a broken symlink or unreadable"))?;
+    let is_link = priv_src
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink());
+    let foreign = kind == PrivSource::Dependency
+        && is_link
+        && canonical.file_name().is_none_or(|n| n != "priv");
+    let root = canonical
+        .parent()
+        .filter(|_| !foreign)
+        .map(std::path::Path::to_path_buf);
+    Ok((canonical, root))
+}
+
 /// Stage one `priv/` source directory into `dest` (BT-5134, BT-5187).
 ///
 /// A release's `priv/` must be self-contained, so symlinks are *resolved*
@@ -795,26 +821,21 @@ pub(super) fn stage_priv_dir(
     kind: PrivSource,
     budget: &mut PrivBudget,
 ) -> Result<()> {
-    let canonical = std::fs::canonicalize(priv_src.as_std_path())
-        .into_diagnostic()
-        .wrap_err_with(|| format!("'{priv_src}' is a broken symlink or unreadable"))?;
-    let is_link = priv_src
-        .symlink_metadata()
-        .is_ok_and(|m| m.file_type().is_symlink());
-    if kind == PrivSource::Dependency
-        && is_link
-        && canonical.file_name().is_none_or(|n| n != "priv")
-    {
+    let (canonical, root) = resolve_priv_dir(priv_src, kind)?;
+    let Some(root) = root else {
         miette::bail!(
             "'{priv_src}' is a symlink to '{}', which is not a package's priv/ directory — \
              refusing to stage it into the release.",
             canonical.display()
         );
-    }
-    let Some(root) = canonical.parent() else {
-        miette::bail!("'{priv_src}' resolves to a filesystem root — refusing to stage it.");
     };
-    copy_priv_dir(&canonical, dest, root, budget, &mut vec![canonical.clone()])
+    copy_priv_dir(
+        &canonical,
+        dest,
+        &root,
+        budget,
+        &mut vec![canonical.clone()],
+    )
 }
 
 /// Copy the canonical directory `src` (the last entry of `stack`, the
