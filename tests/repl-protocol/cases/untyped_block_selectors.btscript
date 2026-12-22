@@ -42,9 +42,21 @@ more whileTrue: [n := n + 1]
 n
 // => 3
 
+countup := Bt6664Countdown spawnWith: #{#left => 2}
+// => _
+
+done := [countup next not]
+// => _
+
+done whileFalse: [n := n + 1]
+// => nil
+
+n
+// => 5
+
 // The user's own method cannot hand the write back.
 r whileTrue: [n := n + 1]
 // => ERROR: Bt6640Router answers 'whileTrue:' with a method outside the stdlib
 
 n
-// => 3
+// => 5

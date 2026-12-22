@@ -38,6 +38,11 @@ TestCase subclass: UntypedBlockSelectorsTest
     r whileTrue: [x := x + 1]
     x
 
+  typedWritingWhileFalse: r :: Block(Boolean) =>
+    x := 0
+    r whileFalse: [x := x + 1]
+    x
+
   returning: r =>
     r whileTrue: [^42]
     0
@@ -98,12 +103,30 @@ TestCase subclass: UntypedBlockSelectorsTest
 
   testBlockTypedLoopThreadsTheWrite =>
     self assert: (self typedWritingWhileTrue: (self trueTimes: 3)) equals: 3
+    self assert: (self typedWritingWhileFalse: (self falseTimes: 3)) equals: 3
 
   testStoredBlockLoopThreadsTheWrite =>
     more := self trueTimes: 2
     x := 0
     more whileTrue: [x := x + 1]
     self assert: x equals: 2
+    done := self falseTimes: 3
+    done whileFalse: [x := x + 1]
+    self assert: x equals: 5
+
+  // A stored block captured `x` when it was made, so the loop's writes do not
+  // reach it. The condition stays true and only the `^` leaves the loop.
+  testStoredConditionKeepsTheValueItCaptured =>
+    self assert: self loopOnCapturedLocal equals: 10
+
+  loopOnCapturedLocal =>
+    x := 0
+    below := [x < 3]
+    below whileTrue: [
+      x := x + 1
+      x =:= 10 ifTrue: [^x]
+    ]
+    x
 
   testUserMethodCannotReturnTheWrite =>
     self should: [self writingWhileTrue: Bt6640Router new] raise: #stateful_block_dispatch
