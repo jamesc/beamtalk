@@ -1053,6 +1053,8 @@ A load always goes through. It first waits up to half a second for such processe
 Loading Cart ended 1 process(es) that still ran its code from before the previous load: Cart <0.312.0> in gen:do_call/4, called from Cart>>waitForPayment:
 ```
 
+Loading a whole project (`:sync`, or the IDE's sync) waits once for all its classes and native modules together, not once for each. The half second starts at the first one whose old version is still in use. By the time a later one is loaded, its processes have had the same half second to leave.
+
 A supervised actor that is ended this way is restarted by its supervisor, on the new code. The rule is the same for every way to load a class into a workspace: `reload`, `Workspace load:`, `:sync`, a saved method or an inline redefinition. It also holds for the native `.erl` modules of a project. Saving one in the LiveView IDE loads it once, like a `reload`.
 
 Most waiting processes are not affected, because a method whose last act is a send leaves nothing of itself behind. A process that waits in `core resultOf: id`, where the method is only `resultOf: id => self store waitFor: id`, survives any number of reloads of `core`'s class. That holds for supervisor methods, `Value` methods and class methods, which run in the process that calls them, and for a process that waits for an actor's reply.
