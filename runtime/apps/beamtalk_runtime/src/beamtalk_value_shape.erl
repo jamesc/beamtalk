@@ -19,7 +19,8 @@ fields it was built with, and is read as a migrated actor would be:
 - without a default it answers `nil`, or, on a `typed` class whose field type
   does not admit `nil`, raises `shape_migration_failed`, the error an actor's
   migration fails with (`beamtalk_shape_migration`);
-- a field the instance still holds but the class no longer declares is ignored.
+- a field the instance still holds but the class no longer declares is not read;
+  the instance and its completed copy keep it.
 
 The default is evaluated at each access and never written back: a `Value` is
 immutable, and other holders have their own copy.
@@ -31,8 +32,10 @@ map pattern's does (`patterns/old_values.rs`); `view/1` serves reflection and pr
 
 The declared fields come from each level's `__beamtalk_meta/0`, so they always
 belong to the code that is loaded; a ClassBuilder class has no module and
-answers from its class row. Every read is message-free, so a class process or
-an actor in the middle of a reload can use this module.
+answers from its class row. Finding a default sends no message, so a class
+process or an actor in the middle of a reload can use this module. The default
+expression itself is user code and may do anything: `new/0` evaluates every
+default of its level, also when one field is asked for, and also for printing.
 """.
 
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
@@ -44,6 +47,7 @@ an actor in the middle of a reload can use this module.
     current/1,
     pattern_key/2,
     view/1,
+    current_fields/1,
     raise_unset/2
 ]).
 
@@ -85,7 +89,7 @@ missing_field(_Field, NotAMap) ->
     erlang:error({badmap, NotAMap}).
 
 -doc """
-`Self` in its class's current shape. The slow arm of a method head that reads
+`Self` with the fields of its class's current shape added. The slow arm of a method head that reads
 `Required`: the answer holds every one of them, or this raises, so the method
 can be called again with it.
 """.
@@ -104,7 +108,7 @@ complete(Self, [First | _] = Required) when is_map(Self) ->
         end,
         Required
     ),
-    maps:merge(internal_keys(Self), with_values(Held, Found));
+    with_values(Self, Found);
 complete(NotAMap, _Required) ->
     erlang:error({badmap, NotAMap}).
 
@@ -153,6 +157,28 @@ not loaded.
 """.
 -spec view(map()) -> current | view().
 view(State) ->
+    case stale_levels(State) of
+        current -> current;
+        {Class, Levels} -> view(State, Class, Levels)
+    end.
+
+-doc """
+The names of the fields that `State`'s class declares now, sorted, or `current`
+as `view/1`. Evaluates no default.
+""".
+-spec current_fields(map()) -> current | [atom()].
+current_fields(State) ->
+    case stale_levels(State) of
+        current -> current;
+        {_Class, Levels} -> declared(Levels)
+    end.
+
+%% The class and levels of a `Value` whose fields are not the declared ones.
+-spec stale_levels(map()) -> current | {atom(), [level()]}.
+stale_levels(#{?BT_CLASS_MOD_KEY := _}) ->
+    %% An actor's state is migrated. It may lack an unassigned `late` field.
+    current;
+stale_levels(State) ->
     case beamtalk_tagged_map:class_of(State) of
         undefined ->
             current;
@@ -161,7 +187,7 @@ view(State) ->
             %% The memoised set, so a current instance costs no hierarchy walk.
             case is_permutation(Keys, beamtalk_class_instantiation:declared_fields(Class, State)) of
                 true -> current;
-                false -> stale_view(State, Class, Keys)
+                false -> stale_levels(Class, Keys)
             end
     end.
 
@@ -171,17 +197,17 @@ is_permutation(Keys, Declared) ->
     length(Keys) =:= length(Declared) andalso
         lists:all(fun(Key) -> lists:member(Key, Declared) end, Keys).
 
-%% An actor's state lacks its unassigned `late` fields, and a subclass may
-%% redeclare a field, so the levels decide.
--spec stale_view(map(), atom(), [term()]) -> current | view().
-stale_view(State, Class, Keys) ->
+%% The class may not be a `Value`, and a subclass may redeclare a field, so the
+%% levels decide.
+-spec stale_levels(atom(), [term()]) -> current | {atom(), [level()]}.
+stale_levels(Class, Keys) ->
     case value_levels(Class) of
         [] ->
             current;
         Levels ->
             case lists:sort(Keys) =:= declared(Levels) of
                 true -> current;
-                false -> view(State, Class, Levels)
+                false -> {Class, Levels}
             end
     end.
 
@@ -219,10 +245,6 @@ with_values(Held, Found) ->
 -spec is_value(lookup()) -> boolean().
 is_value({value, _}) -> true;
 is_value(_) -> false.
-
--spec internal_keys(map()) -> map().
-internal_keys(Self) ->
-    maps:with(beamtalk_tagged_map:internal_fields(), Self).
 
 -spec declared([level()]) -> [atom()].
 declared(Levels) ->

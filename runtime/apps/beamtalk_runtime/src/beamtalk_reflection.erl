@@ -55,9 +55,9 @@ fields the class declares now (BT-6773, `beamtalk_value_shape`).
 """.
 -spec field_names(term()) -> [atom()].
 field_names(State) when is_map(State) ->
-    case beamtalk_value_shape:view(State) of
+    case beamtalk_value_shape:current_fields(State) of
         current -> beamtalk_tagged_map:user_field_keys(State);
-        #{fields := Fields, unset := Unset} -> lists:sort(maps:keys(Fields) ++ Unset)
+        Fields -> Fields
     end;
 field_names(_NotAMap) ->
     [].

@@ -14,6 +14,7 @@ Reloads of real classes are in
 """.
 -include_lib("eunit/include/eunit.hrl").
 -include("beamtalk.hrl").
+-include("beamtalk_sentinel_tags.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
 value_shape_test_() ->
@@ -22,7 +23,7 @@ value_shape_test_() ->
      || {Name, Test} <- [
             {missing_field_answers_the_default, fun missing_field_answers_the_default/0},
             {missing_required_field_raises, fun missing_required_field_raises/0},
-            {complete_adds_and_drops_fields, fun complete_adds_and_drops_fields/0},
+            {complete_adds_and_keeps_fields, fun complete_adds_and_keeps_fields/0},
             {complete_raises_only_for_a_field_asked_for,
                 fun complete_raises_only_for_a_field_asked_for/0},
             {undeclared_field_raises, fun undeclared_field_raises/0},
@@ -58,9 +59,11 @@ missing_required_field_raises() ->
         beamtalk_value_shape:missing_field(node, old_node_down())
     ).
 
-complete_adds_and_drops_fields() ->
+%% The copy is the method's `self`, and may be answered and stored, so it keeps
+%% what the instance held.
+complete_adds_and_keeps_fields() ->
     Old = (old_policy())#{removed => 1},
-    ?assertEqual(policy(), beamtalk_value_shape:complete(Old, [initialInterval])).
+    ?assertEqual((policy())#{removed => 1}, beamtalk_value_shape:complete(Old, [initialInterval])).
 
 complete_raises_only_for_a_field_asked_for() ->
     ?assertMatch(
@@ -123,7 +126,9 @@ view_of_other_terms_is_current() ->
             #{x => 1},
             #{'$beamtalk_class' => 'NoSuchValueShapeClass', x => 1},
             policy(),
-            'bt@stdlib@set':new()
+            'bt@stdlib@set':new(),
+            %% An actor's state: migrated, and may lack an unassigned `late` field.
+            (old_policy())#{?BT_CLASS_MOD_KEY => 'bt@stdlib@retry_policy'}
         ]
     ].
 
@@ -131,7 +136,9 @@ view_lists_unset_fields() ->
     ?assertEqual(
         #{fields => #{reason => unknown}, unset => [node]},
         beamtalk_value_shape:view(old_node_down())
-    ).
+    ),
+    ?assertEqual([node, reason], beamtalk_value_shape:current_fields(old_node_down())),
+    ?assertEqual(current, beamtalk_value_shape:current_fields(node_down())).
 
 pattern_key_raises_as_map_get() ->
     ?assertEqual(1000, beamtalk_value_shape:pattern_key(initialInterval, old_policy())),
