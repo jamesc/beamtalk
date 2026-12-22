@@ -49,6 +49,7 @@
 
 ### Tooling
 
+- **`beamtalk run .` says why the node ended during startup.** It used to point at `startup.log`, and could report `Started` for a service that stopped a moment later. It now waits for the start to finish and prints what the application logged and the error. A `Program exit: N` during the start makes the command exit `N` (BT-6761).
 - **Fix: `beamtalk fmt` formats a file with a comment inside a `match:` arm.** A comment between the pattern and `when:`, before the `->` or between the `->` and the body stays where it is; `fmt` used to refuse the file (BT-6739).
 - **Fix: `beamtalk fmt` wraps a declaration that is too long, so it no longer disagrees with the `long-line` lint.** A return type that does not fit moves below the last parameter, led by `->` (before, a unary or one-keyword signature could not be wrapped and a hand-written break was joined again), and a parameter, return, field or local type that is too long by itself breaks inside its type arguments or before each `|` (BT-6668, BT-6748).
 - **A `// =>` comment inside a `TestCase` method now warns (BT-6699).** It was silently ignored, so a test written with it asserted nothing and passed. Use `self assert: actual equals: expected`; `// =>` asserts only in `.btscript` files and doc examples.
