@@ -42,6 +42,10 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
   - a `'rename-class'`/`'rename-method'` — restores every rewritten site
     (ADR 0114).
 
+A `'class-def'` entry (a whole class redefined) is not supported and raises
+`unsupported_revert_kind`. As the newest class-level entry it also hides an
+earlier `'new-class'` one.
+
 Returns the class object, or `nil` when a `'new-class'` entry is reverted.
 
 Once flushed, an entry drops out of the active view (`is_active/1`) and

@@ -142,19 +142,24 @@ sealed typed Value subclass: ChangeLog
   /// target; what is undone is the most recent active change to that target:
   ///   - a changed or removed method: its prior body is re-installed, as a
   ///     durable patch with a ChangeEntry of its own
-  ///   - an added method: the method is removed
+  ///   - an added method: the method is removed; the class's source file must
+  ///     be on disk to tell that the method was added
   ///   - a `#'new-class'` creation: the class is removed (ADR 0113)
   ///   - a `#'remove-class'` removal: the class is re-installed (ADR 0113)
   ///   - a `#'rename-class'` or `#'rename-method'`: every rewritten site is
   ///     restored (ADR 0114)
   ///
+  /// A `#'class-def'` entry (a whole class redefined) cannot be undone, and
+  /// while it is active neither can an earlier change to the class itself, such
+  /// as its creation.
+  ///
   /// Only the first emits a new ChangeEntry. The original entry stays in
   /// `allEntries`, so the audit history is intact.
   ///
-  /// Raises a structured error when the target has no active entry (a flushed
-  /// change is undone with git), when the prior source cannot be recovered or no
-  /// longer compiles, when a removed or renamed class's source has changed since,
-  /// and in a release.
+  /// Raises a structured error for a `#'class-def'` entry, when the target has
+  /// no active entry (a flushed change is undone with git), when the prior source
+  /// cannot be recovered or no longer compiles, when a removed or renamed class's
+  /// source has changed since, and in a release.
   ///
   /// Returns the class object, or `nil` when undoing a `#'new-class'` creation.
   ///
