@@ -707,6 +707,7 @@ pub fn analyse_full(module: &Module, ctx: AnalysisContext<'_>) -> AnalysedModule
         cross_file_classes,
         package.protocols(),
         current_package,
+        stdlib_mode,
     );
     register_protocols_and_check_traits(
         module,
@@ -1042,6 +1043,7 @@ fn inject_cross_file_classes(
     cross_file_classes: Vec<&Arc<class_hierarchy::ClassInfo>>,
     pre_loaded_protocols: &[Arc<ProtocolInfo>],
     current_package: Option<&str>,
+    stdlib_mode: bool,
 ) {
     // Filter out pre-loaded class entries whose names match a protocol
     // definition in the current module. The compiler server's class cache
@@ -1092,9 +1094,21 @@ fn inject_cross_file_classes(
 
     // ADR 0050 Phase 4: inject REPL-session class metadata before TypeChecking
     if !pre_loaded_classes.is_empty() {
+        let incomplete = result
+            .class_hierarchy
+            .classes_with_cross_file_ancestor(module);
         result
             .class_hierarchy
             .add_shared_classes(pre_loaded_classes);
+        // BT-6769: a sealed class or method of an ancestor in another file is
+        // known only now.
+        let sealed = result.class_hierarchy.check_sealed_rules_across_files(
+            module,
+            &incomplete,
+            stdlib_mode,
+            &result.diagnostics,
+        );
+        result.diagnostics.extend(sealed);
         // Re-propagate class kind after cross-file classes are injected.
         // Both module-local classes (whose superclass is in another file) and
         // cross-file classes (whose is_value wasn't set at extraction time) may
@@ -1745,6 +1759,8 @@ fn run_class_aware_validators(
     validators::check_redundant_assignment(module, &mut result.diagnostics);
     // Warn on literal boolean conditions (always true / always false)
     validators::check_literal_boolean_condition(module, &mut result.diagnostics);
+    // BT-6751: a stored loop condition that reads a local the body assigns
+    validators::check_stored_loop_condition(module, &mut result.diagnostics);
     // Warn on redundant `super initialize` in Actor initialize methods (ADR 0078 Phase 2)
     validators::check_redundant_super_initialize(
         module,

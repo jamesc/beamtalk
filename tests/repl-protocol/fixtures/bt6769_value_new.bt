@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6769: `Value` seals its class-side `new`.
+Value subclass: Bt6769ValueNew
+  field: a :: Integer = 1
+
+  class new => 5
