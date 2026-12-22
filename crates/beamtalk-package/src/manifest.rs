@@ -434,7 +434,8 @@ pub struct PackageManifest {
     pub strict_deps: bool,
     /// Optional minimum `beamtalk` toolchain this package release supports,
     /// exactly `major.minor.patch` (ADR 0154 § 10). `beamtalk publish` copies
-    /// it into the registry index entry; the resolver does not enforce it yet.
+    /// it into the registry index entry; `beamtalk_project::min_beamtalk`
+    /// checks it against the running toolchain.
     #[serde(default, rename = "min-beamtalk")]
     pub min_beamtalk: Option<String>,
 }
@@ -510,11 +511,11 @@ fn validate_package_identity(package: &PackageManifest) -> Result<()> {
     Ok(())
 }
 
-/// Validate `[package] min-beamtalk` (informational, ADR 0154 § 10).
+/// Validate the format of `[package] min-beamtalk` (ADR 0154 § 10).
 ///
-/// Only the package's *own* manifest is checked: a dependency's manifest is
-/// read leniently (BT-5186) and the key is not enforced, so a malformed value
-/// there must not break its consumers.
+/// Only the package's *own* manifest is validated: a dependency's manifest is
+/// read leniently (BT-5186), so a malformed value there is no requirement and
+/// must not break its consumers.
 fn validate_min_beamtalk(package: &PackageManifest) -> Result<()> {
     if let Some(min) = &package.min_beamtalk
         && let Err(reason) = validate_exact_version(min)

@@ -603,6 +603,13 @@ assert_command_recognized(<<"project_alias_declarations">>) ->
     after
         file:del_dir_r(Root)
     end;
+assert_command_recognized(<<"check_min_beamtalk">>) ->
+    %% No manifest in the directory: nothing to require a newer toolchain.
+    {ok, Cwd} = file:get_cwd(),
+    Root = filename:join(Cwd, "bt6837_no_project"),
+    ?assertEqual(
+        supported, beamtalk_compiler:check_min_beamtalk(unicode:characters_to_binary(Root))
+    );
 assert_command_recognized(Command) ->
     %% A corpus entry with no dispatch clause is a test-authoring gap, not a
     %% vocabulary mismatch — fail loudly rather than silently skipping it.

@@ -31,3 +31,9 @@ pub use environment::Env;
 pub use home::{beamtalk_root_dir, beamtalk_root_dir_from, home_dir, home_dir_from};
 pub use sibling::{binary_file_name, binary_in, sibling_binary};
 pub use sysroot::{current_sysroot, sysroot_from_exe_path};
+
+/// Environment variable that turns the `min-beamtalk` check's error into a
+/// warning when set to `1` (BT-6837). It lives here because the check
+/// (`beamtalk_project::min_beamtalk`) reads it and `beamtalk-process` forwards
+/// it to a detached workspace node, whose compiler port runs the same check.
+pub const ALLOW_OLDER_TOOLCHAIN_ENV: &str = "BEAMTALK_ALLOW_OLDER_TOOLCHAIN";
