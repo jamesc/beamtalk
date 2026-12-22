@@ -1,0 +1,175 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+//! BT-6789: `super` runs with the live receiver, so `Self` in the return type
+//! of the method a `super` send finds denotes the *sending* class, not the
+//! superclass the method was looked up in.
+
+use super::common::*;
+
+fn assert_clean(source: &str) {
+    let found = diags(source);
+    assert!(found.is_empty(), "expected no diagnostics, got: {found:#?}");
+}
+
+/// The one diagnostic `source` raises, which must say the body returns `body`.
+fn assert_body_returns(source: &str, body: &str) {
+    let found = diags(source);
+    assert_eq!(found.len(), 1, "got: {found:#?}");
+    assert!(
+        found[0]
+            .message
+            .ends_with(&format!("but body returns {body}")),
+        "got: {found:#?}"
+    );
+}
+
+#[test]
+fn instance_side_super_self_through_one_and_two_levels() {
+    assert_clean(
+        "typed Value subclass: PsBase
+  me -> Self => self
+
+typed PsBase subclass: PsSub
+  me -> Self => super me
+
+typed PsSub subclass: PsLeaf
+  me -> Self => super me
+  again -> PsLeaf => super me
+",
+    );
+}
+
+#[test]
+fn class_side_super_self_through_one_and_two_levels() {
+    assert_clean(
+        "typed Object subclass: PsBase
+  class make -> Self => self basicNew
+
+typed PsBase subclass: PsSub
+  class make -> Self => super make
+
+typed PsSub subclass: PsLeaf
+  class make -> Self => super make
+  class again -> PsLeaf => super make
+",
+    );
+}
+
+#[test]
+fn super_keyword_constructor_through_one_and_two_levels() {
+    assert_clean(
+        "typed Value subclass: PsBase
+  field: a :: Integer = 0
+
+typed PsBase subclass: PsSub
+  class of: v :: Integer -> Self => super a: v
+
+typed PsSub subclass: PsLeaf
+  class of: v :: Integer -> Self => super a: v
+  class again: v :: Integer -> PsLeaf => super a: v
+",
+    );
+}
+
+#[test]
+fn super_new_answers_the_sending_class() {
+    assert_clean(
+        "typed Value subclass: PsBase
+  field: a :: Integer = 0
+
+typed PsBase subclass: PsSub
+  class fresh -> Self => super new
+  class of: v :: Integer -> Self => super new: #{#a => v}
+",
+    );
+}
+
+#[test]
+fn generic_classes_instance_class_and_keyword_constructor() {
+    assert_clean(
+        "typed Value subclass: PsBase(E)
+  field: item :: E | Nil = nil
+  me -> Self => self
+  class empty -> Self => self new
+
+typed PsBase(R) subclass: PsSub(R)
+  me -> Self => super me
+  class empty -> Self => super empty
+  class of: v :: R -> Self => super item: v
+
+typed PsSub(T) subclass: PsLeaf(T)
+  me -> Self => super me
+  class empty -> Self => super empty
+  class of: v :: T -> Self => super item: v
+
+typed PsBase(Integer) subclass: PsInts
+  me -> Self => super me
+  class empty -> Self => super empty
+",
+    );
+}
+
+#[test]
+fn self_nested_in_a_generic_and_self_class() {
+    assert_clean(
+        "typed Value subclass: PsBase
+  wrapped -> Result(Self, Error) => Result ok: self
+  kind -> Self class => self class
+  class wrapped -> Result(Self, Error) => Result ok: self new
+
+typed PsBase subclass: PsSub
+  wrapped -> Result(Self, Error) => super wrapped
+  again -> Result(PsSub, Error) => super wrapped
+  kind -> Self class => super kind
+  class wrapped -> Result(Self, Error) => super wrapped
+  class again -> Result(PsSub, Error) => super wrapped
+",
+    );
+}
+
+#[test]
+fn super_send_to_a_fixed_return_type_is_unchanged() {
+    assert_clean(
+        "typed Value subclass: PsBase
+  count -> Integer => 1
+  base -> PsBase => self
+
+typed PsBase subclass: PsSub
+  count -> Integer => super count
+  base -> PsBase => super base
+",
+    );
+    // `-> PsBase` promises no more than a `PsBase`.
+    assert_body_returns(
+        "typed Value subclass: PsBase
+  base -> PsBase => self
+
+typed PsBase subclass: PsSub
+  me -> Self => super base
+",
+        "PsBase",
+    );
+}
+
+#[test]
+fn a_wrong_return_type_over_super_still_warns() {
+    assert_body_returns(
+        "typed Value subclass: PsBase
+  me -> Self => self
+
+typed PsBase subclass: PsSub
+  name -> String => super me
+",
+        "PsSub",
+    );
+    assert_body_returns(
+        "typed Object subclass: PsBase
+  class make -> Self => self basicNew
+
+typed PsBase subclass: PsSub
+  class name -> String => super make
+",
+        "PsSub",
+    );
+}

@@ -43,6 +43,7 @@ impl TypeChecker {
     pub(in super::super) fn check_class_side_send(
         &mut self,
         class_name: &EcoString,
+        self_class: &EcoString,
         selector: &str,
         span: Span,
         hierarchy: &ClassHierarchy,
@@ -107,7 +108,8 @@ impl TypeChecker {
             // abstract-class guard inside `infer_constructor_type`).
             _ if ConstructorSelectors::Constructing.contains(selector) => {
                 Self::infer_constructor_type(
-                    class_name,
+                    self_class,
+                    hierarchy.find_class_method(class_name, selector),
                     hierarchy,
                     selector,
                     arg_types,
@@ -118,11 +120,13 @@ impl TypeChecker {
                 if let Some(method) = hierarchy.find_class_method(class_name, selector)
                     && let Some(ref ret_ty) = method.return_type
                 {
-                    // `Self` resolves to the static receiver class —
+                    // `Self` resolves to `self_class` (the static receiver
+                    // class; the sending class for a `super` send) —
                     // with constructor inference for generic classes (ADR 0068 Phase 1c)
                     if matches!(ret_ty, DeclaredType::SelfType) {
                         return Self::infer_constructor_type(
-                            class_name,
+                            self_class,
+                            Some(method),
                             hierarchy,
                             selector,
                             arg_types,
@@ -168,13 +172,20 @@ impl TypeChecker {
                     // resolves to `Result(Box(Integer), Error)` rather
                     // than the erased `Result(Box, Error)`. CodeRabbit
                     // on PR #2065.
+                    let self_subst = Self::class_method_substitution(
+                        self_class,
+                        hierarchy,
+                        method,
+                        arg_types,
+                        &self.structural_cx(),
+                    );
                     let self_type_args: Vec<InferredType> = hierarchy
-                        .get_class(class_name)
+                        .get_class(self_class)
                         .map(|info| {
                             info.type_params
                                 .iter()
                                 .map(|param| {
-                                    class_subst
+                                    self_subst
                                         .get(param)
                                         .cloned()
                                         .unwrap_or_else(|| InferredType::known(param.clone()))
@@ -183,10 +194,10 @@ impl TypeChecker {
                         })
                         .unwrap_or_default();
                     let self_type = if self_type_args.is_empty() {
-                        InferredType::known(class_name.clone())
+                        InferredType::known(self_class.clone())
                     } else {
                         InferredType::Known {
-                            class_name: class_name.clone(),
+                            class_name: self_class.clone(),
                             type_args: self_type_args,
                             provenance: crate::semantic_analysis::TypeProvenance::Inferred(
                                 crate::source_analysis::Span::default(),
@@ -449,6 +460,7 @@ impl TypeChecker {
     /// not checked against the abstract class's instance protocol.
     fn infer_constructor_type(
         class_name: &EcoString,
+        method: Option<&crate::semantic_analysis::class_hierarchy::MethodInfo>,
         hierarchy: &ClassHierarchy,
         selector: &str,
         arg_types: &[InferredType],
@@ -471,7 +483,7 @@ impl TypeChecker {
 
         // Build inference map from class method param types → argument types
         // (shared with non-`Self` returns via `class_method_substitution`).
-        let mut inferred = if let Some(method) = hierarchy.find_class_method(class_name, selector) {
+        let mut inferred = if let Some(method) = method {
             Self::class_method_substitution(class_name, hierarchy, method, arg_types, cx)
         } else {
             HashMap::new()

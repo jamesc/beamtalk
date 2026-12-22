@@ -1105,7 +1105,37 @@ impl TypeChecker {
             span,
             hierarchy,
         );
-        self.check_class_side_send(class_name, selector_name, span, hierarchy, arg_types)
+        // `super` runs with the live receiver: the method is looked up on the
+        // superclass (`class_name`), but `Self` is still the sending class.
+        let self_class =
+            Self::super_sender(ctx.receiver, env).map_or_else(|| class_name.clone(), |me| me.0);
+        self.check_class_side_send(
+            class_name,
+            &self_class,
+            selector_name,
+            span,
+            hierarchy,
+            arg_types,
+        )
+    }
+
+    /// For a `super` send, the class and type arguments of the `self` that
+    /// sends it — what `Self` denotes in the answer of the inherited method.
+    fn super_sender(
+        receiver: &Expression,
+        env: &TypeEnv,
+    ) -> Option<(EcoString, Vec<InferredType>)> {
+        if !receiver.is_super() {
+            return None;
+        }
+        match env.get_local("self") {
+            Some(InferredType::Known {
+                class_name,
+                type_args,
+                ..
+            }) => Some((class_name, type_args)),
+            _ => None,
+        }
     }
 
     /// ADR 0083: a send to a receiver whose inferred type is the metatype
@@ -1353,6 +1383,7 @@ impl TypeChecker {
                 resolve_class: &resolve_class,
                 via_object,
             },
+            Self::super_sender(receiver, env).as_ref(),
             arg_types,
         )
     }
@@ -1481,6 +1512,7 @@ impl TypeChecker {
         &self,
         ctx: &SendCtx<'_>,
         recv: &KnownRecv<'_>,
+        super_sender: Option<&(EcoString, Vec<InferredType>)>,
         arg_types: &[InferredType],
     ) -> ControlFlow<InferredType, bool> {
         let SendCtx {
@@ -1499,9 +1531,36 @@ impl TypeChecker {
         let mut known_method_unannotated_return = false;
         if let Some(method) = hierarchy.find_method(resolve_class, selector_name) {
             if let Some(ref ret_ty) = method.return_type {
-                return ControlFlow::Break(
-                    self.declared_return_type(ctx, recv, method, ret_ty, arg_types),
-                );
+                let Some((me, me_args)) = super_sender else {
+                    return ControlFlow::Break(
+                        self.declared_return_type(ctx, recv, method, ret_ty, arg_types),
+                    );
+                };
+                // A `super` send found `method` on the superclass, but the
+                // value it runs on is the sender's `self`: resolve the return
+                // type as for an inherited method on that receiver.
+                let me_ty = InferredType::Known {
+                    class_name: me.clone(),
+                    type_args: me_args.clone(),
+                    provenance: crate::semantic_analysis::type_checker::TypeProvenance::Inferred(
+                        ctx.span,
+                    ),
+                };
+                return ControlFlow::Break(self.declared_return_type(
+                    &SendCtx {
+                        receiver_ty: &me_ty,
+                        ..*ctx
+                    },
+                    &KnownRecv {
+                        class_name: me,
+                        type_args: me_args,
+                        resolve_class: me,
+                        via_object: false,
+                    },
+                    method,
+                    ret_ty,
+                    arg_types,
+                ));
             }
 
             // `ret_ty` is None — the method exists but declares
