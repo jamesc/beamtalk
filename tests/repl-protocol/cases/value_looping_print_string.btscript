@@ -30,11 +30,10 @@ LoopingPrintValue new
 3 + 4
 // => 7
 
-// A value holding a looping value in a collection field: its own printString
-// and the structural fallback both reach the looping override, so it renders
-// as the bare class name, still bounded.
+// A value holding a looping value in a collection field: the looping override
+// is elided within the holder's own bound, so the holder still prints (BT-6787).
 LoopingPrintHolder new
-// => LoopingPrintHolder
+// => LoopingPrintHolder(items: #(LoopingPrintValue(...)))
 
 3 + 4
 // => 7

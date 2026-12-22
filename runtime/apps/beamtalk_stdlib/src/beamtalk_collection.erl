@@ -655,6 +655,19 @@ counted loop calls it on a receiver that is not an Integer (BT-5215, BT-5190),
 so it raises what the pure send of that selector to the receiver raises.
 """.
 -spec guard_writing_fold(term(), atom()) -> ok.
+guard_writing_fold(Recv, Selector) when
+    is_function(Recv), (Selector =:= 'whileTrue:' orelse Selector =:= 'whileFalse:')
+->
+    %% BT-6751: a `Block` reaches this only when it takes arguments (a stored
+    %% block that assigns a local cannot exist, ADR 0133).
+    refuse_writing(
+        'Block',
+        Selector,
+        <<
+            "the loop's receiver is a block that takes arguments, which a loop cannot "
+            "run as its condition"
+        >>
+    );
 guard_writing_fold(Recv, Selector) ->
     {Class, Provider} = selector_provider(Recv, Selector),
     case Provider of
@@ -781,25 +794,45 @@ guard_species_dependent(Class, Selector) ->
 
 -spec refuse_writing_fold(atom(), atom(), iodata()) -> no_return().
 refuse_writing_fold(Class, Selector, Reason) ->
+    refuse_writing(Class, Selector, [atom_to_binary(Class, utf8), Reason]).
+
+-spec refuse_writing(atom(), atom(), iodata()) -> no_return().
+refuse_writing(Class, Selector, Detail) ->
+    {Subject, Hint} = writing_refusal_wording(Selector),
     Error0 = beamtalk_error:new(stateful_block_dispatch, Class, Selector),
     Error1 = beamtalk_error:with_message(
         Error0,
         iolist_to_binary([
-            <<"The block assigns a variable of the enclosing method, but ">>,
-            atom_to_binary(Class, utf8),
-            Reason,
-            <<".">>
+            Subject, <<" assigns a variable of the enclosing method, but ">>, Detail, <<".">>
         ])
     ),
-    beamtalk_error:raise(
-        beamtalk_error:with_hint(
-            Error1,
-            <<
-                "Compute the value without assigning from the block, or send "
-                "'do:' and accumulate there"
-            >>
-        )
-    ).
+    beamtalk_error:raise(beamtalk_error:with_hint(Error1, Hint)).
+
+%% BT-6751: what a refusal calls the block that writes, and what it suggests. A
+%% loop (`whileTrue:` and the counted loops) is named as one.
+-spec writing_refusal_wording(atom()) -> {iodata(), binary()}.
+writing_refusal_wording(Selector) when
+    Selector =:= 'whileTrue:';
+    Selector =:= 'whileFalse:';
+    Selector =:= 'to:do:';
+    Selector =:= 'to:by:do:';
+    Selector =:= 'timesRepeat:'
+->
+    {
+        [<<"The body of the '">>, atom_to_binary(Selector, utf8), <<"' loop">>],
+        <<
+            "Compute the value without assigning from the loop body, or write the loop "
+            "on a receiver the compiler can run in place"
+        >>
+    };
+writing_refusal_wording(_Selector) ->
+    {
+        <<"The block">>,
+        <<
+            "Compute the value without assigning from the block, or send "
+            "'do:' and accumulate there"
+        >>
+    }.
 
 %% Who answers `Selector` for `Recv`, with the class name to report. A class
 %% object answers from its class side: whatever the class defines there is a

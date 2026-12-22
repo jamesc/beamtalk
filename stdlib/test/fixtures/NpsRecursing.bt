@@ -1,0 +1,12 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6787 fixture for nested_print_string_test.bt: a `printString` that prints a
+// holder of the value itself, or of a new value each time (`grows`).
+Value subclass: NpsRecursing
+  field: n :: Integer = 0
+  field: grows :: Boolean = false
+
+  printString -> String =>
+    inner := self.grows ifTrue: [self withN: self.n + 1] ifFalse: [self]
+    "in " ++ (NpsHolder item: inner) printString

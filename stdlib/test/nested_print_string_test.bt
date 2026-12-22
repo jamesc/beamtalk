@@ -1,0 +1,155 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6787: a value nested in another value prints through its own `printString`
+// (ADR 0094 §3), so text a class hides stays hidden, at any depth and in every
+// container. An override that fails is elided: it neither breaks the text around
+// it nor falls back to the fields it may be hiding.
+
+TestCase subclass: NestedPrintStringTest
+
+  // `value` in a field, and in a field of a field, prints as `text` by every
+  // route to the holder's text.
+  assertNested: value :: Object printsAs: text :: String =>
+    one := NpsHolder item: value
+    two := NpsHolder item: one
+    oneText := "NpsHolder(item: " ++ text ++ ")"
+    twoText := "NpsHolder(item: " ++ oneText ++ ")"
+    self assert: one printString equals: oneText
+    self assert: two printString equals: twoText
+    self assert: one displayString equals: oneText
+    self assert: two displayString equals: twoText
+    self assert: "{one}" equals: oneText
+    self assert: "{two}" equals: twoText
+    self assert: #(two) printString equals: "#(" ++ twoText ++ ")"
+    self assert: one inspect printString equals: "Inspector(NpsHolder)\n  item: " ++ text
+    self assert: two inspect printString equals: "Inspector(NpsHolder)\n  item: " ++ oneText
+
+  // === Containers, two levels deep ===
+  testDirectField =>
+    self assertNested: NpsHidden new printsAs: "NpsHidden(hidden)"
+
+  testList =>
+    self assertNested: #(NpsHidden new) printsAs: "#(NpsHidden(hidden))"
+
+  testArray =>
+    self assertNested: #[NpsHidden new] printsAs: "#[NpsHidden(hidden)]"
+
+  testDictionary =>
+    self assertNested: #{#a => NpsHidden new} printsAs: "#\{#a => NpsHidden(hidden)}"
+
+  testSet =>
+    self assertNested: (Set withAll: #(NpsHidden new)) printsAs: "Set(NpsHidden(hidden))"
+
+  testBag =>
+    self assertNested: (Bag withAll: #(NpsHidden new)) printsAs: "Bag(NpsHidden(hidden))"
+
+  testTuple =>
+    self assertNested: (Tuple withAll: #(#a, NpsHidden new)) printsAs: "\{#a, NpsHidden(hidden)}"
+
+  testResult =>
+    self assertNested: (Result ok: NpsHidden new) printsAs: "Result ok: NpsHidden(hidden)"
+    self assertNested: (Result error: NpsHidden new) printsAs: "Result error: NpsHidden(hidden)"
+
+  testHolderInAList =>
+    self
+      assertNested: #(NpsHolder item: #(NpsHidden new))
+      printsAs: "#(NpsHolder(item: #(NpsHidden(hidden))))"
+
+  // Two equal values with an override both print; the cycle guard is only for
+  // values that are expanded.
+  testEqualSiblings =>
+    self
+      assertNested: #(NpsHidden new, NpsHidden new)
+      printsAs: "#(NpsHidden(hidden), NpsHidden(hidden))"
+
+  testStdlibValuesPrintAsThemselves =>
+    self assertNested: (Duration seconds: 3) printsAs: "3s"
+
+  testActorState =>
+    anActor := NpsActor spawnWith: #{#item => NpsHolder item: NpsHidden new}
+    text := anActor inspect printString
+    self assert: (text includesSubstring: "NpsHolder(item: NpsHidden(hidden))")
+    self deny: (text includesSubstring: "s3cret")
+    anActor stop
+
+  testDisplayOfADictionaryInAList =>
+    self assert: #(#{#a => NpsHidden new}) displayString equals: "#(#\{#a => NpsHidden(hidden)})"
+
+  // === Errors ===
+  testErrorReason =>
+    self
+      assertReason: (NpsHolder item: NpsHidden new)
+      printsAs: "NpsHolder(item: NpsHidden(hidden))"
+    self
+      assertReason: #{#a => #[Result ok: NpsHidden new]}
+      printsAs: "#\{#a => #[Result ok: NpsHidden(hidden)]}"
+    self
+      assertReason: (Set withAll: #(NpsHidden new))
+      printsAs: "Set(NpsHidden(hidden))"
+    self
+      assertReason: NpsRaising new
+      printsAs: "NpsRaising(...)"
+
+  assertReason: reason :: Object printsAs: text :: String =>
+    caught := [Exception signal: "failed" reason: reason] on: Exception do: [:e | e]
+    self assert: caught printString equals: "failed\nReason: " ++ text
+
+  testUnwrapOfAnErrorHoldingAValue =>
+    message := [
+      (Result error: (NpsHolder item: NpsHidden new)) unwrap
+      "no error"
+    ] on: Exception do: [:e | e message]
+    self deny: (message includesSubstring: "s3cret")
+    self assert: (message includesSubstring: "NpsHolder(item: NpsHidden(hidden))")
+
+  // === Overrides that fail ===
+  testRaisingOverrideIsElided =>
+    self
+      assertNested: NpsRaising new
+      printsAs: "NpsRaising(...)"
+    self
+      assertNested: #(NpsRaising new, NpsHidden new)
+      printsAs: "#(NpsRaising(...), NpsHidden(hidden))"
+    self
+      assertNested: (Result ok: NpsRaising new)
+      printsAs: "Result(...)"
+
+  testRaisingOverrideInADisplayedCollection =>
+    self assert: #(NpsRaising new) displayString equals: "#(NpsRaising(...))"
+
+  // A send to the value itself still raises: nothing is around it to protect.
+  testRaisingOverrideSentDirectlyRaises =>
+    self should: [NpsRaising new printString] raise: #user_error
+
+  testLoopingOverrideIsElided =>
+    self
+      assert: (NpsHolder item: NpsLooping new) printString
+      equals: "NpsHolder(item: NpsLooping(...))"
+
+  testOverrideThatPrintsItsHolder =>
+    self
+      assert: (NpsHolder item: NpsRecursing new) printString
+      equals: "NpsHolder(item: in NpsHolder(item: NpsRecursing(...)))"
+
+  testOverrideThatPrintsANewHolderEachTimeIsBounded =>
+    text := (NpsHolder item: (NpsRecursing new withGrows: true)) printString
+    self assert: (text includesSubstring: "NpsRecursing(...)")
+
+  // === Unchanged ===
+  testValueWithoutAnOverridePrintsItsFields =>
+    self assertNested: (NpsDisplayOnly new withN: 3) printsAs: "NpsDisplayOnly(n: 3)"
+
+  testPrintingInsideAnActor =>
+    anActor := NpsActor spawn
+    self assert: (anActor textOf: NpsHidden new) equals: "NpsHolder(item: NpsHidden(hidden))"
+    self assert: (anActor textOfSelf startsWith: "NpsHolder(item: Actor(NpsActor, ")
+    anActor stop
+
+  testBuilderClassOverride =>
+    built := Value classBuilder name: #NpsBuilt;
+      superclass: Value;
+      fields: #{#secret => "s3cret"};
+      methods: #{#printString => [:me | "built"]};
+      register
+    self assert: (NpsHolder item: built new) printString equals: "NpsHolder(item: built)"

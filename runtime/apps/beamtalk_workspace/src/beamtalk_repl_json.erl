@@ -17,14 +17,10 @@ Uses OTP `json` module (OTP 27+) for encoding/decoding.
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 
-%% BT-5906: heap cap (words) for a value object's printString worker (~64 MB).
--define(VALUE_PRINT_MAX_HEAP_WORDS, 8_000_000).
 %% Minimum time the structural fallback label gets once the budget is spent.
 -define(VALUE_LABEL_FLOOR_MS, 50).
 %% Largest magnitude an f64 holds exactly (2^53); see render_term/1.
 -define(MAX_SAFE_JSON_INT, 9007199254740992).
-%% Backstop before the watchdog kills a worker whose caller never answered.
--define(VALUE_PRINT_WATCHDOG_GRACE_MS, 1000).
 
 -export([
     term_to_json/1,
@@ -424,7 +420,7 @@ Render a tagged value object through its `printString` under the result's
 print budget (BT-5906).
 
 Every step that can run user code runs in a throwaway, heap-capped worker
-(`run_bounded/2`) that is killed on timeout, so a `printString` that loops,
+(`beamtalk_value_print:run_bounded/2`) that is killed on timeout, so a `printString` that loops,
 allocates without bound or crashes can neither wedge the caller (the WebSocket
 handler, or a dist client's `render/2`) nor outlive it. Two bounded steps:
 
@@ -463,7 +459,7 @@ value_object_label_with_fallback(Value, ClassName) ->
                 end
             end,
             Start = erlang:monotonic_time(millisecond),
-            case run_bounded(Dispatch, Timeout) of
+            case beamtalk_value_print:run_bounded(Dispatch, Timeout) of
                 {ok, {ok, Text}} ->
                     %% It answered: not a wedge, so it does not spend the
                     %% budget that bounds the ones that never do.
@@ -540,7 +536,11 @@ bounded_print_string(Term, Fallback) ->
             Fallback;
         Base ->
             Timeout = Base + erlang:external_size(Term) div 4096,
-            case run_bounded(fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout) of
+            case
+                beamtalk_value_print:run_bounded(
+                    fun() -> beamtalk_runtime_api:print_string(Term) end, Timeout
+                )
+            of
                 {ok, Text} when is_binary(Text) -> Text;
                 _ -> Fallback
             end
@@ -559,7 +559,7 @@ value_object_label(Value) ->
             bare_class_label(Value);
         Timeout ->
             case
-                run_bounded(
+                beamtalk_value_print:run_bounded(
                     fun() -> beamtalk_object_printer:structural_from_state(Value) end, Timeout
                 )
             of
@@ -575,82 +575,6 @@ bare_class_label(Value) ->
             atom_to_binary(ClassName, utf8);
         _ ->
             <<"Object">>
-    end.
-
--doc """
-Run `Fun` in a heap-capped worker and wait at most `Timeout` ms for its
-answer: `{ok, Result}`, or `error` if it raised, was heap-killed or timed out.
-
-The worker never outlives the call or the caller: the caller kills it on
-timeout, and a watchdog process (which spawns the worker, and monitors the
-caller and the worker, with a backstop timer) kills it if the caller dies at any
-point, e.g. on a client disconnect. A plain link would not do: a heap-kill would propagate to the
-caller.
-""".
--spec run_bounded(fun(() -> term()), pos_integer()) -> {ok, term()} | error.
-run_bounded(Fun, Timeout) ->
-    Caller = self(),
-    Tag = make_ref(),
-    %% The watchdog is spawned first and itself spawns the worker, so there is
-    %% no instant at which a live worker has no watchdog: if the caller dies at
-    %% any point, the watchdog (monitoring it from its first action; a monitor
-    %% on an already dead process fires at once) kills the worker.
-    _Watchdog = spawn(fun() ->
-        CallerRef = erlang:monitor(process, Caller),
-        {Worker, WorkerRef} = spawn_opt(
-            fun() ->
-                Result =
-                    try
-                        {ok, Fun()}
-                    catch
-                        _:_ -> error
-                    end,
-                Caller ! {Tag, Result}
-            end,
-            [
-                monitor,
-                {max_heap_size, #{
-                    size => ?VALUE_PRINT_MAX_HEAP_WORDS, kill => true, error_logger => false
-                }}
-            ]
-        ),
-        Caller ! {Tag, worker, Worker},
-        receive
-            {'DOWN', CallerRef, process, _, _} -> ok;
-            {'DOWN', WorkerRef, process, _, _} -> ok
-        after Timeout + ?VALUE_PRINT_WATCHDOG_GRACE_MS -> ok
-        end,
-        exit(Worker, kill)
-    end),
-    receive
-        {Tag, worker, Pid} ->
-            await_bounded(Pid, Tag, Timeout)
-    after ?VALUE_PRINT_WATCHDOG_GRACE_MS * 5 ->
-        error
-    end.
-
--spec await_bounded(pid(), reference(), pos_integer()) -> {ok, term()} | error.
-await_bounded(Pid, Tag, Timeout) ->
-    Ref = erlang:monitor(process, Pid),
-    receive
-        {Tag, Result} ->
-            erlang:demonitor(Ref, [flush]),
-            Result;
-        {'DOWN', Ref, process, Pid, _Reason} ->
-            %% Heap-killed or crashed before replying.
-            error
-    after Timeout ->
-        exit(Pid, kill),
-        %% Once the worker's 'DOWN' arrives it can send nothing more, so the
-        %% flush below leaves no stray reply in the caller's mailbox.
-        receive
-            {'DOWN', Ref, process, Pid, _} -> ok
-        end,
-        receive
-            {Tag, _} -> ok
-        after 0 -> ok
-        end,
-        error
     end.
 
 -doc """

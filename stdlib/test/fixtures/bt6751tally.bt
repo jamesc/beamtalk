@@ -1,0 +1,11 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6751: counts how often a loop evaluates an expression.
+
+Actor subclass: Bt6751Tally
+  state: count :: Integer = 0
+
+  note => self.count := self.count + 1
+
+  count -> Integer => self.count
