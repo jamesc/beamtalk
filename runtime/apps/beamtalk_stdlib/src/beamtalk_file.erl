@@ -1808,6 +1808,10 @@ deleteAll(Path0) ->
                 path_detail(Path),
                 Reason,
                 [
+                    {follows_link, io_error, <<
+                        "A link with a trailing / names the directory it points at; nothing was "
+                        "deleted. Write it without the / to delete the link"
+                    >>},
                     {enoent, file_not_found, <<"Path does not exist">>},
                     {eacces, permission_denied, <<"Check permissions">>}
                 ],

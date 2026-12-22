@@ -27,9 +27,54 @@ Answers what `file:del_dir_r/1` answers. An entry that cannot be deleted is
 skipped and the rest still goes; the error is then that of the directory at
 `Path`, which is not empty. A link is removed and what it points to is left
 alone.
+
+On Windows a directory that cannot be removed for another reason than its
+contents (it is in use, or read-only) is such an entry: it keeps what is in it,
+where `file:del_dir_r/1` empties it and answers the same error. It cannot be
+told apart from a junction, whose target must not be emptied.
+
+Another exception (BT-6813): a link written with a trailing `/` or `/.` names the
+directory it points at. `file:del_dir_r/1` empties that directory and then
+fails; this answers `{error, follows_link}` and deletes nothing.
 """.
--spec delete(file:name_all()) -> result().
+-spec delete(file:name_all()) -> result() | {error, follows_link}.
 delete(Path) ->
+    case follows_link(Path) of
+        true -> {error, follows_link};
+        false -> delete_entry(Path)
+    end.
+
+-spec follows_link(file:name_all()) -> boolean().
+follows_link(Path) ->
+    [Last | Parents] = lists:reverse(split(Path)),
+    case lists:member(Last, [<<>>, <<".">>]) of
+        true ->
+            Named = lists:dropwhile(fun(Seg) -> lists:member(Seg, [<<>>, <<".">>]) end, Parents),
+            Named =/= [] andalso is_link(lists:join(<<"/">>, lists:reverse(Named)));
+        false ->
+            false
+    end.
+
+%% The parts between separators; the last is empty after a trailing one, which
+%% `filename:split/1` drops.
+-spec split(file:name_all()) -> [binary()].
+split(Path) ->
+    Separators =
+        case os:type() of
+            {win32, _} -> [<<"/">>, <<"\\">>];
+            _ -> [<<"/">>]
+        end,
+    binary:split(beamtalk_native_text:from_native(filename:flatten(Path)), Separators, [global]).
+
+-spec is_link(iolist()) -> boolean().
+is_link(Path) ->
+    case file:read_link_info(iolist_to_binary(Path)) of
+        {ok, #file_info{type = symlink}} -> true;
+        _ -> false
+    end.
+
+-spec delete_entry(file:name_all()) -> result().
+delete_entry(Path) ->
     case file:read_link_info(Path) of
         {ok, #file_info{type = directory}} -> delete_directory(os:type(), Path);
         {error, _} = Error -> Error;
@@ -55,8 +100,10 @@ delete_directory(_, Dir) ->
 -spec delete_entries(file:name_all()) -> ok.
 delete_entries(Dir) ->
     case file:list_dir_all(Dir) of
-        {ok, Names} -> lists:foreach(fun(Name) -> delete(filename:join(Dir, Name)) end, Names);
-        {error, _} -> ok
+        {ok, Names} ->
+            lists:foreach(fun(Name) -> delete_entry(filename:join(Dir, Name)) end, Names);
+        {error, _} ->
+            ok
     end.
 
 -doc """

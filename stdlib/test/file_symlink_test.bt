@@ -168,6 +168,23 @@ TestCase subclass: FileSymlinkTest
     self deny: (File isSymlink: "target/bt-test-tmp/fsl/all_dir")
     self assert: (File readAll: "target/bt-test-tmp/fsl/dir/keep.txt") unwrap equals: "kept"
 
+  testDeleteAllRefusesALinkWithATrailingSlash =>
+    // BT-6813: this emptied the directory and then answered an error
+    (File writeAll: "target/bt-test-tmp/fsl/dir/keep.txt" contents: "kept") unwrap
+    self link: "slash" to: "dir"
+    #("/", "//", "/.", "/./") do: [:end |
+      result := File deleteAll: "target/bt-test-tmp/fsl/slash" ++ end
+      self assert: result error kind equals: #io_error
+      self assert: result error reason equals: #follows_link
+    ]
+    self assert: (File isSymlink: "target/bt-test-tmp/fsl/slash")
+    self assert: (File readAll: "target/bt-test-tmp/fsl/dir/keep.txt") unwrap equals: "kept"
+
+  testDeleteAllOfADirectoryWithATrailingSlash =>
+    (File writeAll: "target/bt-test-tmp/fsl/dir/a.txt" contents: "a") unwrap
+    self assert: (File deleteAll: "target/bt-test-tmp/fsl/dir/") isOk
+    self deny: (File exists: "target/bt-test-tmp/fsl/dir")
+
   testDeletePlainDirectory =>
     self assert: (File delete: "target/bt-test-tmp/fsl/dir") isOk
     self deny: (File exists: "target/bt-test-tmp/fsl/dir")

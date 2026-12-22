@@ -48,6 +48,24 @@ link_itself_test_() ->
      || {Title, Kind, LinkTo} <- link_cases()
     ].
 
+%% A link written with a trailing separator names its target (BT-6813).
+link_with_a_trailing_separator_test_() ->
+    [
+        {Title ++ " " ++ End, fun() ->
+            with_target(fun(Root, Target) ->
+                Link = filename:join(Root, "link"),
+                ok = make_link(symlink, filename:join(Root, Name), Link),
+                Path = As(Link ++ End),
+                ?assertEqual({error, follows_link}, beamtalk_file_tree:delete(Path)),
+                ?assertMatch({ok, _}, file:read_link_info(Link)),
+                assert_untouched(Target)
+            end)
+        end}
+     || {Title, Name} <- [{"directory", "target"}, {"file", "target/file.txt"}, {"nothing", "no"}],
+        As <- [fun(Path) -> Path end, fun unicode:characters_to_binary/1],
+        End <- ["/", "//", "/."] ++ ["\\" || element(1, os:type()) =:= win32]
+    ].
+
 %% Every target is absolute: OTP stores a relative one wrongly on Windows.
 link_cases() ->
     In = fun(Name) -> fun(Root) -> filename:join(Root, Name) end end,
@@ -123,6 +141,7 @@ same_as_del_dir_r_test_() ->
             {"single file", fun(Dir) -> file(Dir, "a") end},
             {"empty directory", fun(Dir) -> Dir end},
             {"nested directories", fun nested/1},
+            {"trailing separator", fun(Dir) -> nested(Dir) ++ "/" end},
             {"binary path", fun(Dir) -> unicode:characters_to_binary(nested(Dir)) end},
             {"read-only file", fun(Dir) -> read_only(file(Dir, "a")) end},
             {"read-only file in a tree", fun(Dir) ->

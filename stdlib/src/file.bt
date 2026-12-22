@@ -570,14 +570,14 @@ sealed typed Object subclass: File native: beamtalk_file
   /// Recursively delete a directory tree (class method).
   ///
   /// Symbolic links are removed, not followed: the path itself, or a link
-  /// inside the tree, goes, and what it points at stays. The exception is a
-  /// link written with a trailing `/`: it names the directory it points at, so
-  /// that directory's contents are deleted (and the answer is an error, with
-  /// the link and the emptied directory still there).
+  /// inside the tree, goes, and what it points at stays. A link written with a
+  /// trailing `/` names the directory it points at: that is refused with an
+  /// `io_error`, and nothing is deleted.
   ///
   /// An entry that cannot be deleted is left, with the directories above it,
   /// and the rest still goes; the answer is then an error. On Windows a
-  /// read-only file is such an entry. On Linux and macOS a file's own mode does
+  /// read-only file is such an entry, and so is a directory that is in use or
+  /// read-only, with everything in it. On Linux and macOS a file's own mode does
   /// not matter, only that of the directory it is in.
   ///
   /// Returns `Result ok: nil` on success, or `Result error: err` on failure.
