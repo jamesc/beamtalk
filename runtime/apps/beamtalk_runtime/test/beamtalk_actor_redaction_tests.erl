@@ -74,6 +74,7 @@ init({supervise, Strategy, Start, MaxChildren}) ->
     {ok, {#{strategy => Strategy, intensity => 1, period => 60}, [Wrapped]}};
 init({pool, Class, Module, Start}) ->
     %% As `beamtalk_supervisor:dynamic_init/3` records the child class.
+    %% White-box: the crash filter reads the child class from this entry of the report.
     put(?CHILD_CLASS_KEY, {Class, Module, actor}),
     init({supervise, simple_one_for_one, Start, infinity});
 init(#{token := _, mode := fail} = Args) ->
