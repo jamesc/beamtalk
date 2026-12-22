@@ -698,11 +698,18 @@ comment, per BT-3542):
    (allowed through `pack/1` as an opaque unversioned term) — the
    corpus's `ShapePlainObject` entry.
 """.
--spec field_tier(atom()) -> sendable_ref | handle_scoped | value_nested | passthrough.
+-spec field_tier(beamtalk_meta_type:repr()) ->
+    sendable_ref | handle_scoped | value_nested | passthrough.
 field_tier(none) ->
     passthrough;
-field_tier(TypeAtom) when is_atom(TypeAtom) ->
-    BaseName = base_type_name(TypeAtom),
+field_tier(Type) ->
+    case beamtalk_meta_type:head_class(Type) of
+        {ok, BaseName} -> class_tier(BaseName);
+        error -> passthrough
+    end.
+
+-spec class_tier(atom()) -> sendable_ref | handle_scoped | value_nested | passthrough.
+class_tier(BaseName) ->
     case is_builtin_passthrough(BaseName) of
         true ->
             passthrough;
@@ -726,16 +733,6 @@ field_tier(TypeAtom) when is_atom(TypeAtom) ->
                 not_found ->
                     passthrough
             end
-    end.
-
-%% A generic annotation ("List(Port)") is stored as one atom carrying the
-%% whole rendered type string (class_meta.rs's `meta_field_types_map`); the
-%% base class name is everything before the first `(`.
--spec base_type_name(atom()) -> atom().
-base_type_name(TypeAtom) ->
-    case string:split(atom_to_list(TypeAtom), "(") of
-        [Base, _Rest] -> list_to_atom(Base);
-        [Base] -> list_to_atom(Base)
     end.
 
 %% ADR 0123 § Envelope: builtin tagged maps that are not user classes pass

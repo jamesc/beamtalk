@@ -372,8 +372,8 @@ raise_uninitialized_state(Name, State) ->
     FieldTypes = beamtalk_behaviour_intrinsics:classAllFieldTypesByName(ClassName),
     TypeName =
         case maps:get(Name, FieldTypes, none) of
-            none -> 'Unknown';
-            DeclaredType -> DeclaredType
+            none -> <<"Unknown">>;
+            DeclaredType -> beamtalk_meta_type:to_binary(DeclaredType)
         end,
     Hint = beamtalk_error:chars_to_binary(
         io_lib:format(

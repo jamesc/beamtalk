@@ -229,7 +229,7 @@ override_method_signature_splices_pending_type_test() ->
         AmbientMeta, instance, size, #{return_type => <<"String">>, param_types => []}
     ),
     #{method_info := #{size := Entry}} = NewMeta,
-    ?assertEqual('String', maps:get(return_type, Entry)),
+    ?assertEqual(<<"String">>, maps:get(return_type, Entry)),
     %% arity is preserved from the existing entry, not clobbered.
     ?assertEqual(0, maps:get(arity, Entry)),
     %% Every other field of the ambient meta is untouched.
@@ -246,9 +246,9 @@ override_method_signature_dynamic_becomes_none_test() ->
     ?assertEqual(none, maps:get(return_type, Entry)),
     ?assertEqual([none], maps:get(param_types, Entry)).
 
-override_method_signature_unknown_type_name_falls_back_to_none_test() ->
-    %% A type name with no existing atom (never loaded this session) must not
-    %% mint a fresh atom — falls back to `none` (Dynamic) instead.
+override_method_signature_keeps_a_type_with_no_atom_as_text_test() ->
+    %% A type with no existing atom (never loaded this session) must not mint
+    %% one, and must not be dropped to `none` (Dynamic) either.
     AmbientMeta = #{
         method_info => #{foo => #{arity => 0, param_types => [], return_type => 'Integer'}}
     },
@@ -256,10 +256,12 @@ override_method_signature_unknown_type_name_falls_back_to_none_test() ->
         AmbientMeta,
         instance,
         foo,
-        #{return_type => <<"ThisAtomSurelyDoesNotExistYet12345">>, param_types => []}
+        #{return_type => <<"ThisAtomSurelyDoesNotExistYet12345">>, param_types => [<<"Self(R)">>]}
     ),
     #{method_info := #{foo := Entry}} = NewMeta,
-    ?assertEqual(none, maps:get(return_type, Entry)).
+    ?assertEqual(<<"ThisAtomSurelyDoesNotExistYet12345">>, maps:get(return_type, Entry)),
+    ?assertEqual([<<"Self(R)">>], maps:get(param_types, Entry)),
+    ?assertEqual(error, beamtalk_text:to_existing_atom(maps:get(return_type, Entry))).
 
 override_method_signature_class_side_uses_class_method_info_test() ->
     AmbientMeta = #{
@@ -269,7 +271,7 @@ override_method_signature_class_side_uses_class_method_info_test() ->
         AmbientMeta, class, new, #{return_type => <<"String">>, param_types => []}
     ),
     #{class_method_info := #{new := Entry}} = NewMeta,
-    ?assertEqual('String', maps:get(return_type, Entry)),
+    ?assertEqual(<<"String">>, maps:get(return_type, Entry)),
     %% instance-side method_info is untouched (absent, in this fixture).
     ?assertEqual(error, maps:find(method_info, NewMeta)).
 
@@ -282,7 +284,7 @@ override_method_signature_brand_new_selector_gets_bare_entry_test() ->
         AmbientMeta, instance, brandNew, #{return_type => <<"Integer">>, param_types => []}
     ),
     #{method_info := #{brandNew := Entry}} = NewMeta,
-    ?assertEqual('Integer', maps:get(return_type, Entry)),
+    ?assertEqual(<<"Integer">>, maps:get(return_type, Entry)),
     ?assertEqual(error, maps:find(arity, Entry)).
 
 %%====================================================================
@@ -1532,8 +1534,37 @@ trigger_pending_finds_stale_dependent_without_installing_test_() ->
                 #{'ReCheckCounter' := RestoredMeta} = beamtalk_compiler_server:get_classes(),
                 #{method_info := #{size := RestoredEntry}} = RestoredMeta,
                 ?assertEqual('Integer', maps:get(return_type, RestoredEntry))
-            end)
+            end),
+            ?_test(trigger_pending_checks_type_that_has_no_atom(<<"Self(R)">>)),
+            ?_test(
+                trigger_pending_checks_type_that_has_no_atom(<<"List(ReCheckNeverLoadedClass)">>)
+            )
         ]}}.
+
+%% BT-6772: a pending type whose text is no existing atom, `Self(R)` or a
+%% generic over a class that is not loaded, used to be checked as untyped, so
+%% `(c size) + 1` in the dependent was reported for neither.
+trigger_pending_checks_type_that_has_no_atom(Type) ->
+    Hierarchy = counter_hierarchy(#{
+        size => #{arity => 0, param_types => [], return_type => 'Integer'}
+    }),
+    beamtalk_compiler_server:register_class('ReCheckCounter', Hierarchy#{type_params => ['E']}),
+    ok = beamtalk_xref:register_class(
+        'ReCheckDashboard', beamtalk_test_recheck_fixtures:dashboard_xref(?PREFIX)
+    ),
+    ok = beamtalk_workspace_meta:set_class_source(
+        <<"ReCheckDashboard">>, beamtalk_test_recheck_fixtures:dashboard_source(?PREFIX)
+    ),
+    ?assertEqual(error, beamtalk_text:to_existing_atom(Type)),
+    #{findings := Findings} = beamtalk_recheck:trigger_pending(
+        <<"ReCheckCounter">>,
+        <<"size">>,
+        instance,
+        signature_change,
+        #{return_type => Type, param_types => []}
+    ),
+    ?assertMatch([#{owner := <<"ReCheckDashboard">>}], Findings),
+    ?assertEqual(error, beamtalk_text:to_existing_atom(Type)).
 
 trigger_pending_no_ambient_meta_is_empty_result_test_() ->
     {timeout, 30,

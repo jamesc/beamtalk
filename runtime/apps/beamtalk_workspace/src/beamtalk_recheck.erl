@@ -782,8 +782,8 @@ override_method_signature(
     MethodInfoMap = maps:get(InfoKey, AmbientMeta, #{}),
     ExistingEntry = maps:get(SelectorAtom, MethodInfoMap, #{}),
     NewEntry = ExistingEntry#{
-        return_type => meta_type_from_binary(ReturnTypeBin),
-        param_types => [meta_type_from_binary(P) || P <- ParamTypeBins]
+        return_type => pending_type(ReturnTypeBin),
+        param_types => [pending_type(P) || P <- ParamTypeBins]
     },
     AmbientMeta#{InfoKey => MethodInfoMap#{SelectorAtom => NewEntry}}.
 
@@ -792,23 +792,15 @@ method_info_key(instance) -> method_info;
 method_info_key(class) -> class_method_info.
 
 -doc """
-Inverse of `beamtalk_workspace_signature_store`'s `meta_type_to_binary/1`:
-`<<"Dynamic">>` is the un-annotated sentinel (`none` in `__beamtalk_meta/0`
-terms); anything else round-trips through `binary_to_existing_atom/2` — the
-type name is always either a builtin type atom or an already-loaded class
-name, both already atoms by the time a method compiles clean against them.
-Falls back to `none` on a name with no existing atom rather than mint one
-from patch-source-derived text (same atom-table-safety reasoning as
-`do_trigger/3`'s selector conversion).
+The type of a pending signature as the compiler port reads it: `<<"Dynamic">>`,
+the un-annotated sentinel, is `none` (as in `__beamtalk_meta/0`); any other type
+stays text, which the port parses (`term_to_declared_type` in
+`beamtalk-compiler-port`). A type such as `Self(R)`, or a class that is not
+loaded yet, usually has no atom, and patch source must not create one.
 """.
--spec meta_type_from_binary(binary()) -> atom().
-meta_type_from_binary(<<"Dynamic">>) ->
-    none;
-meta_type_from_binary(Bin) ->
-    case beamtalk_text:to_existing_atom(Bin) of
-        {ok, Atom} -> Atom;
-        error -> none
-    end.
+-spec pending_type(binary()) -> none | binary().
+pending_type(<<"Dynamic">>) -> none;
+pending_type(Bin) -> Bin.
 
 -spec do_trigger_image() -> image_result().
 do_trigger_image() ->

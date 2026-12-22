@@ -50,7 +50,7 @@ test-only: it gives tests an explicit full reset without a restart.
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 -ifdef(TEST).
--export([seed_from_meta/3, meta_type_to_binary/1]).
+-export([seed_from_meta/3]).
 -endif.
 
 -export_type([side/0, signature/0, maybe_signature/0]).
@@ -263,40 +263,12 @@ signature_from_meta(Meta, Selector, Side) ->
     case maps:find(SelectorAtom, MethodInfoMap) of
         {ok, Entry} ->
             #{
-                return_type => meta_type_to_binary(maps:get(return_type, Entry, none)),
+                return_type => beamtalk_meta_type:to_binary(maps:get(return_type, Entry, none)),
                 param_types => [
-                    meta_type_to_binary(T)
+                    beamtalk_meta_type:to_binary(T)
                  || T <- maps:get(param_types, Entry, [])
                 ]
             };
         error ->
             undefined
     end.
-
--doc """
-Render a `meta_type_repr()` (ADR 0068 — atom, `{type_param, Name, Index}`,
-`{generic, Base, Params}`, `{union, Members}` or `{singleton, Name}`) as the same type-name string the compiler emits via
-`TypeAnnotation:type_name/0`, so a `__beamtalk_meta`-seeded signature compares
-equal to a freshly-compiled one when nothing actually changed.
-""".
--spec meta_type_to_binary(term()) -> binary().
-meta_type_to_binary(none) ->
-    <<"Dynamic">>;
-meta_type_to_binary(Atom) when is_atom(Atom) ->
-    atom_to_binary(Atom, utf8);
-meta_type_to_binary({type_param, Name, _Index}) when is_atom(Name) ->
-    atom_to_binary(Name, utf8);
-meta_type_to_binary({generic, Base, Params}) when is_atom(Base), is_list(Params) ->
-    ParamBins = [meta_type_to_binary(P) || P <- Params],
-    iolist_to_binary([
-        atom_to_binary(Base, utf8), "(", lists:join(<<", ">>, ParamBins), ")"
-    ]);
-meta_type_to_binary({union, Members}) when is_list(Members) ->
-    MemberBins = [meta_type_to_binary(M) || M <- Members],
-    iolist_to_binary(lists:join(<<" | ">>, MemberBins));
-meta_type_to_binary({singleton, Name}) when is_atom(Name) ->
-    <<"#", (atom_to_binary(Name, utf8))/binary>>;
-meta_type_to_binary(Other) ->
-    %% Defensive fallback for a shape this module doesn't recognise — never
-    %% crash the capture hook over a cosmetic rendering gap.
-    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other])).

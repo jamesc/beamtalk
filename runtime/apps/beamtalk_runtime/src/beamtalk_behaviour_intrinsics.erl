@@ -32,7 +32,7 @@ that the Behaviour/Class libraries can rely on.
 | classFieldNames/1           | Field names from class gen_server state                   |
 | classAllFieldNames/1        | Combined field names via superclass chain                 |
 | classAllFieldNamesByName/1  | Same as classAllFieldNames/1, by ClassName (no instance needed) |
-| classAllFieldTypesByName/1  | Flattened field name -> declared type atom (ADR 0123 Phase 2) |
+| classAllFieldTypesByName/1  | Flattened field name -> declared type (ADR 0123 Phase 2) |
 | classAllFieldHasDefaultByName/1 | Flattened field name -> has-default boolean (ADR 0123 Phase 2) |
 | classFieldKinds/1            | Field name -> eager/late kind, local only (ADR 0124 §9/B5b) |
 | classAllFieldKinds/1         | Combined field name -> eager/late kind via superclass chain (ADR 0124 §9/B5b) |
@@ -624,7 +624,7 @@ collect_fields(_CN, CPid, Acc) ->
     {cont, row_fact(fields, CPid) ++ Acc}.
 
 -doc """
-Return the flattened field name → declared type atom map, including
+Return the flattened field name → declared type map, including
 inherited fields (ADR 0123 Phase 2, BT-3536).
 
 Reuses `walk_hierarchy/3` — the same superclass-chain walk
@@ -641,7 +641,7 @@ precedence in `maps:merge/2`. Dynamic classes with no `__beamtalk_meta/0`
 contribute no entries at their level (same `not_available` degrade as
 `classFieldNames/1`); returns `#{}` for an unregistered class.
 """.
--spec classAllFieldTypesByName(atom()) -> #{atom() => atom()}.
+-spec classAllFieldTypesByName(atom()) -> #{atom() => beamtalk_meta_type:repr()}.
 classAllFieldTypesByName(ClassName) ->
     flattened_meta_map(ClassName, field_types, fun(_Pid) -> #{} end).
 

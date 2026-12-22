@@ -489,43 +489,6 @@ impl DeclaredType {
         DeclaredType::Shape { fields, open }
     }
 
-    /// This type with every map shape (ADR 0147), at any depth, replaced by
-    /// the bare `Dictionary` it erases to at runtime.
-    ///
-    /// For the flat, atom-valued encodings that cannot carry a shape's field
-    /// list — class metadata (a shape lists every key, so its text can exceed
-    /// Erlang's 255-byte atom limit). The checker never erases: it resolves
-    /// the structured [`DeclaredType::Shape`]. Metadata therefore does not
-    /// preserve a shape across a compiled-artifact boundary (the reader gets
-    /// `Dictionary`); carrying it needs a structured metadata encoding.
-    #[must_use]
-    pub fn erase_shapes(&self) -> DeclaredType {
-        match self {
-            Self::Shape { .. } => Self::Simple("Dictionary".into()),
-            Self::Simple(_)
-            | Self::Singleton(_)
-            | Self::SelfType
-            | Self::SelfClass
-            | Self::ClassOf(_) => self.clone(),
-            Self::Union(members) => Self::Union(members.iter().map(Self::erase_shapes).collect()),
-            Self::SelfApplied(arguments) => {
-                Self::SelfApplied(arguments.iter().map(Self::erase_shapes).collect())
-            }
-            Self::Generic { base, parameters } => Self::Generic {
-                base: base.clone(),
-                parameters: parameters.iter().map(Self::erase_shapes).collect(),
-            },
-            Self::Difference { base, excluded } => Self::Difference {
-                base: Box::new(base.erase_shapes()),
-                excluded: Box::new(excluded.erase_shapes()),
-            },
-            Self::Intersection { left, right } => Self::Intersection {
-                left: Box::new(left.erase_shapes()),
-                right: Box::new(right.erase_shapes()),
-            },
-        }
-    }
-
     /// Replaces every bare [`Simple`](Self::Simple) name bound in `bindings`
     /// with its bound type, simultaneously: a bound type is never itself
     /// rewritten, so a replacement that happens to mention a bound name is
@@ -1114,18 +1077,6 @@ mod tests {
                 "{s:?} must not parse as a shape, got {parsed:?}"
             );
         }
-    }
-
-    #[test]
-    fn erase_shapes_replaces_shapes_at_any_depth_with_dictionary() {
-        let dt = DeclaredType::parse("List(#{#a => Integer}) | #{#b => #{#c => String}} | Nil");
-        assert_eq!(
-            dt.erase_shapes().to_string(),
-            "List(Dictionary) | Dictionary | Nil"
-        );
-        // A shape-free type is returned unchanged.
-        let plain = DeclaredType::parse("Result(Integer, String) | Nil");
-        assert_eq!(plain.erase_shapes(), plain);
     }
 
     #[test]
