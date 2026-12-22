@@ -14,8 +14,6 @@ hardcoded `/tmp`) and named with `beamtalk_test_unique:id/0`, so separate
 `rebar3 eunit` invocations cannot collide on a path.
 """.
 
--include_lib("kernel/include/file.hrl").
-
 -export([
     with_tmp_home/1,
     tmp_dir/1,
@@ -122,15 +120,5 @@ restore_home(Old) -> os:putenv("HOME", Old).
 -doc "Recursively delete a file or directory tree. Missing paths are ignored.".
 -spec rm_rf(file:filename_all()) -> ok.
 rm_rf(Path) ->
-    case file:read_link_info(Path) of
-        {ok, #file_info{type = directory}} ->
-            {ok, Entries} = file:list_dir(Path),
-            [rm_rf(filename:join(Path, E)) || E <- Entries],
-            _ = file:del_dir(Path),
-            ok;
-        {ok, _} ->
-            _ = file:delete(Path),
-            ok;
-        {error, _} ->
-            ok
-    end.
+    _ = beamtalk_file_tree:delete(Path),
+    ok.

@@ -1578,7 +1578,7 @@ delete(Path0) ->
             end;
         Info ->
             %% A file, a link, or a non-existent path
-            case delete_non_directory(Path, Info) of
+            case beamtalk_file_tree:delete_non_directory(Path, Info) of
                 ok ->
                     beamtalk_result:from_tagged_tuple({ok, nil});
                 {error, Reason} ->
@@ -1595,25 +1595,6 @@ delete(Path0) ->
             end
     end.
 
-%% Windows removes a link to a directory with `del_dir` only (`file:delete/1`
-%% answers `eperm` or `eacces`), and that removes the link, never its target.
-%% Elsewhere `del_dir` refuses every link, so the first error stands. A link
-%% swapped for an empty directory between the two calls would be removed.
--spec delete_non_directory(binary(), {ok, file:file_info()} | {error, term()}) ->
-    ok | {error, file:posix() | badarg}.
-delete_non_directory(Path, {ok, #file_info{type = symlink}}) ->
-    case file:delete(Path) of
-        {error, Reason} = Error when Reason =:= eperm; Reason =:= eacces ->
-            case file:del_dir(Path) of
-                ok -> ok;
-                {error, _} -> Error
-            end;
-        Result ->
-            Result
-    end;
-delete_non_directory(Path, _Info) ->
-    file:delete(Path).
-
 -doc """
 Recursively delete a directory tree.
 
@@ -1622,7 +1603,7 @@ Returns a Result ok map on success, Result error map on failure.
 -spec deleteAll(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 deleteAll(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'deleteAll:', ?PATH_HINT),
-    case file:del_dir_r(Path) of
+    case beamtalk_file_tree:delete(Path) of
         ok ->
             beamtalk_result:from_tagged_tuple({ok, nil});
         {error, Reason} ->
