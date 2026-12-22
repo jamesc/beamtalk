@@ -16,6 +16,25 @@
 /// agent close.
 /// ```
 ///
+/// ## Arguments are not shell syntax
+///
+/// No shell reads the arguments: each element of the list reaches the program
+/// as one argument, whatever it contains.
+///
+/// ```beamtalk
+/// agent := (Subprocess open: "echo" args: #("a & b", "$HOME")) unwrap
+/// agent readLine.   // => "a & b $HOME"
+/// agent close.
+/// ```
+///
+/// On Windows this also holds for a `.cmd` or `.bat` file (give the name with
+/// its extension): spaces, `"`, `&`, `|`, `^` and `%VAR%` in an argument stay
+/// text. An argument with a line break cannot be passed to a batch file, so the
+/// program is not started. Starting a shell yourself (`sh -c`, `cmd /c`) gives
+/// this up: its command line is shell syntax. Use `OS run:` for that on
+/// Windows, since `cmd` does not understand how a quote in an argument is
+/// escaped.
+///
 /// ## Environment and working directory
 ///
 /// ```beamtalk

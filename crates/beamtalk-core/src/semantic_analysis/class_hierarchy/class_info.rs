@@ -518,30 +518,22 @@ pub struct InitializeAssignsSummary {
 /// - `new`, `new:`, `startLink`, `startLink:`: process-state constructors
 ///   (ADR 0129); `basicNew`/`basicNewWith` pass the class name and
 ///   module their compiled bodies captured.
-/// - `spawn`, `spawnWith:`: actor instantiation, with dedicated
-///   `beamtalk_class_dispatch:class_send_plain/3` clauses.
-/// - `supervise`, `spawnAs:`, `spawnWith:as:` (with `spawn`, `spawnWith:`
-///   above): the `Supervisor`/`DynamicSupervisor` routing selectors, started in
-///   the caller before `class_send_plain/3` (ADR 0135 §1).
-/// - `runAll`, `run:`, `run:replay:`: the `TestCase` run selectors, which answer `test_spawn`
-///   and need the class `gen_server`'s `noreply`.
-/// - `runAll:`, `run:method:`: `TestRunner`'s class methods (`TestCase`
-///   defines neither); they stay process-bound with the long test timeout.
+/// - `supervise`, `spawnAs:`, `spawnWith:as:`: `Supervisor`/`DynamicSupervisor`
+///   routing selectors, started in the caller before `class_send_plain/4`
+///   (ADR 0135 §1).
+///
+/// Not here since ADR 0167 §3: `spawn` and `spawnWith:`, which have a
+/// dedicated route too but start the actor in the caller, and the test run
+/// selectors (`runAll`, `run:`, `run:replay:` of `TestCase`; `runAll:`,
+/// `run:method:` and the rest of `TestRunner`).
 const PROCESS_BOUND_CLASS_SELECTORS: &[&str] = &[
     "new",
     "new:",
     "startLink",
     "startLink:",
-    "spawn",
-    "spawnWith:",
     "supervise",
     "spawnAs:",
     "spawnWith:as:",
-    "runAll",
-    "runAll:",
-    "run:",
-    "run:replay:",
-    "run:method:",
 ];
 
 impl ClassInfo {

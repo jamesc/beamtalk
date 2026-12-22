@@ -127,8 +127,8 @@ Stop monitoring `ClassName` ahead of deliberate removal.
 
 `classRemoveFromSystemByName/1` kills the class's live actors before
 stopping the class gen_server itself (`gen_server:stop/1`, reason
-`normal`/`shutdown`). An actor is never linked to the class process it was
-spawned through: dynamic-dispatch `{spawn, _}` and `self spawn`/`self
+`normal`/`shutdown`). An actor is never linked to the class process: a
+dynamic `spawn` runs in its sender, `self spawn`/`self
 spawnWith:` spawn unlinked (`beamtalk_actor:safe_spawn/2` uses
 `gen_server:start/3`, not `start_link/3`), and `self spawnAs:`/`self
 spawnWith:as:` unlink
