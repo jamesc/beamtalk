@@ -19,8 +19,7 @@ Covers:
 - read_shape_from_meta/1's degrade-to-undefined paths (no meta exported,
   class not registered) and the real read path via
   beamtalk_shape_store_fixture
-- field_type_to_binary/1's Dynamic-sentinel normalisation (exercised
-  indirectly through read_shape_from_meta/1, since it is not exported)
+- the Dynamic sentinel of an untyped field (`beamtalk_meta_type:to_binary/1`)
 - BT-3538: read_shape_from_meta/1 flattens a two-level hierarchy (a
   subclass's own field plus its superclass's, via
   beamtalk_shape_store_superclass_fixture/beamtalk_shape_store_subclass_fixture)
