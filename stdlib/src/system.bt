@@ -143,6 +143,18 @@ sealed typed Object subclass: System native: beamtalk_system
   /// ```
   class uniqueId -> Integer => self delegate
 
+  /// How long the node has been up.
+  ///
+  /// Measured on the monotonic clock from the start of the runtime system, so
+  /// a change to the wall clock does not move it. To millisecond precision.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// System uptime isNegative
+  /// // => false
+  /// ```
+  class uptime -> Duration => self delegate
+
   // === Halting the VM ===
 
   /// Halt the whole VM with status 0 — the nuclear, whole-node option.

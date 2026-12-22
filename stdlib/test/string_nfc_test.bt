@@ -1,0 +1,35 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Tests String asNFC (Unicode normal form C).
+
+TestCase subclass: StringNfcTest
+
+  // "é" as one code point, and as "e" with a combining acute accent.
+  composed -> String => String fromCodePoint: 233
+
+  decomposed -> String => String fromCodePoints: #(101, 769)
+
+  testComposedAndDecomposedBecomeEqual =>
+    self deny: self composed =:= self decomposed
+    self assert: self decomposed asNFC equals: self composed asNFC
+    self assert: self decomposed asNFC equals: self composed
+
+  testTextAlreadyInNfcIsUnchanged =>
+    self assert: self composed asNFC equals: self composed
+    self assert: "plain ASCII\r\n" asNFC equals: "plain ASCII\r\n"
+    self assert: "" asNFC equals: ""
+
+  testIsIdempotent =>
+    once := ("a" ++ self decomposed ++ "b") asNFC
+    self assert: once asNFC equals: once
+
+  testAnswersAString => self assert: self decomposed asNFC class equals: String
+
+  testInvalidUtf8Raises =>
+    bad := (Binary fromBytes: #(97, 255)) asStringUnchecked
+    self should: [bad asNFC] raise: #type_error
+
+  testTruncatedUtf8Raises =>
+    bad := (Binary fromBytes: #(97, 195)) asStringUnchecked
+    self should: [bad asNFC] raise: #type_error

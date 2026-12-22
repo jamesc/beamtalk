@@ -3073,6 +3073,26 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Uuid class `v7After:`, parameter `previous` :: `Uuid`, passed Integer 42.
+  testUuidClassV7AfterP1 =>
+    recv := self id: Uuid
+    x0 := self id: 42
+    call := [recv v7After: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
+  /// Uuid class `fromBinary:`, parameter `bytes` :: `Binary`, passed Integer 42.
+  testUuidClassFromBinaryP1 =>
+    recv := self id: Uuid
+    x0 := self id: 42
+    call := [recv fromBinary: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Uuid class `fromString:`, parameter `str` :: `String | Binary`, passed Integer 42.
   testUuidClassFromStringP1 =>
     recv := self id: Uuid
