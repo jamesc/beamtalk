@@ -4896,8 +4896,8 @@ Server subclass: Connection
 
 - **A value:** `ReplyTo` can be stored in state (a field, a `Dictionary`, a `List`). Many callers can be parked at once and answered in any order. `reply: value` makes the caller's send return `value`; `replyError: anError` makes it raise. Both answer `#ok`.
 - **Return value ignored:** after deferring, the method's return value is neither encoded nor delivered. A `typed` class needs no `@expect`: the checker skips the return-type check of a method whose body sends `self deferReply` (a conditional deferral also skips it for the non-deferred path).
-- **Raise after deferring:** the caller gets that error instead of hanging, and the method's state change is rolled back as for any failed sync call.
-- **Silent no-ops:** replying to a caller that already timed out or died, or a second reply to the same caller (the first wins), does nothing.
+- **Raise after deferring:** the caller gets that error instead of hanging, unless the method had already answered its `ReplyTo` (then the caller keeps that answer). Either way the method's state change is rolled back as for any failed sync call.
+- **Silent no-ops:** replying to a caller that already timed out or died does nothing. So does a second reply to the same caller (the first wins): it is never sent, so nothing reaches the caller's mailbox or `handleInfo:`, and it answers `#ok` like the first. This is counted on the actor's own node only: a `reply:` made on another node, with a handle passed to it, is always sent, and does not count against a later one.
 - **Stopping:** if the actor stops (`stopWith:`, `kill`, a crash) with callers parked, they raise `actor_dead`. `terminate:` may still `reply:` to rescue them.
 - **`continueWith:`:** composes; defer in the method and reply from the step.
 - **Only on `self`, in a call:** `actor deferReply` from another process (sync, async, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.

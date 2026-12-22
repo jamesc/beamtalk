@@ -112,6 +112,11 @@ compiled_actor_wire_test_() ->
                     "BT-4090: a deferred reply to a remote caller is wire-encoded "
                     "exactly like the handle_call arms",
                     fun() -> deferred_reply_to_remote_caller_is_wire_encoded(PeerNode) end
+                },
+                {
+                    "BT-6793: a ReplyTo carried to another node still answers there, "
+                    "and keeps its flag when it comes back",
+                    fun() -> reply_to_carried_to_another_node(PeerNode) end
                 }
             ]
         end}}.
@@ -248,6 +253,25 @@ deferred_reply_to_remote_caller_is_wire_encoded(PeerNode) ->
     after
         exit(Remote, kill)
     end.
+
+%% BT-6793: the flag of a handle is an `atomics` array, which only its own node
+%% can read. A `reply:` on another node is sent as before, without the flag, so
+%% one from the flag's node afterwards is sent too.
+reply_to_carried_to_another_node(PeerNode) ->
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+    true = beamtalk_actor:uninstall_call_from(),
+
+    ?assertEqual(ok, rpc:call(PeerNode, beamtalk_actor, replyToDeferred, [Handle, 1])),
+    ?awaitMessage({Tag, {ok, 1}}, 1000),
+
+    %% There and back: the flag is still the same one.
+    Returned = rpc:call(PeerNode, erlang, hd, [[Handle]]),
+    ?assertEqual(ok, beamtalk_actor:replyToDeferred(Returned, 2)),
+    ?awaitMessage({Tag, {ok, 2}}, 1000),
+    ?assertEqual(ok, beamtalk_actor:replyToDeferred(Handle, 3)),
+    ?assertNoMessage({Tag, _}, 0).
 
 remote_messages(PeerNode, Pid, Count) ->
     Fetch = fun() -> rpc:call(PeerNode, erlang, process_info, [Pid, messages]) end,
