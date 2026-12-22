@@ -152,8 +152,10 @@ pub(in crate::core_erlang) fn class_has_catch_all_dnu(class: &ClassDefinition) -
 /// `beamtalk_primitive`, which keep the module's own `has_method/1` and
 /// `dispatch/3` (and so error attribution) for every other receiver.
 ///
-/// `Character` is the one class whose instances carry no runtime trace of it
-/// (they are plain integers), so its `class` arm names itself.
+/// So the `class` arm reports what the receiver's runtime representation says
+/// it is, whichever module it runs in. `Character` is the only class whose arm
+/// is exempt: its instances are plain integers and carry no trace of it, so it
+/// names itself.
 pub(in crate::core_erlang) fn value_core_reflection_arms(
     class_name: &str,
     mod_name: &str,
