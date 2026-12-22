@@ -1398,14 +1398,22 @@ when_module_loaded(Request, From, #class_state{name = ClassName, module = Module
             handle_call(Request, From, State#class_state{module_loaded = true});
         false ->
             Class = self(),
-            _ = put(?WAITING_FOR_CODE_KEY, true),
-            %% Not linked or supervised on purpose: it ends when the code server ends the load.
-            _ = spawn(fun() ->
+            Load = fun() ->
                 %% A load that fails is answered by the request itself, as it always was.
                 _ = code:ensure_loaded(Module),
                 Class ! {module_load_done, Module, Request, From}
-            end),
-            {noreply, State}
+            end,
+            %% Not linked or supervised on purpose: it ends when the code server ends the load.
+            try spawn(Load) of
+                _Helper ->
+                    _ = put(?WAITING_FOR_CODE_KEY, true),
+                    {noreply, State}
+            catch
+                %% The node is at its process limit (BT-6884). Only this request needs the
+                %% helper, so only its sender gets the error (a `resource_error`); the
+                %% class process goes on, and the next request tries again.
+                error:system_limit -> {reply, {error, system_limit}, State}
+            end
     end.
 
 -doc """

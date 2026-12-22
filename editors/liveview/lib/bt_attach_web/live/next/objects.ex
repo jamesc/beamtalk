@@ -286,7 +286,12 @@ defmodule BtAttachWeb.Live.Next.Objects do
 
   def changed(socket, _pid), do: socket
 
-  @doc "Read the names, the actors and the object on the page again."
+  @doc """
+  Read the names, the actors and the object on the page again. News can still come
+  in after the session died; then there is nothing to read.
+  """
+  def refresh(%{assigns: %{session_pid: nil}} = socket), do: assign(socket, :object_stale, false)
+
   def refresh(socket) do
     socket = socket |> assign(:object_stale, false) |> load()
 

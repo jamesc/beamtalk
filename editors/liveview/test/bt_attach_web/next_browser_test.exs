@@ -63,6 +63,23 @@ defmodule BtAttachWeb.NextBrowserTest do
     )
   end
 
+  test "a filter that hides the open editor does not lose what was typed", %{conn: conn} do
+    conn
+    |> visit(@method)
+    |> assert_has(".phx-connected #open-method button", text: "Edit")
+    |> click("#open-method button", "Edit")
+    |> type("#open-method .cm-content", "// typed ")
+    |> assert_has("#open-method .cm-content", text: "// typed")
+    |> type("#method-filter input", "zzz")
+    |> refute_has(".cm-content")
+    |> evaluate("""
+    const filter = document.querySelector("#method-filter input")
+    filter.value = ""
+    filter.dispatchEvent(new Event("input", { bubbles: true }))
+    """)
+    |> assert_has("#open-method .cm-content", text: "// typed")
+  end
+
   test "the arrow keys walk the results of Go to anything", %{conn: conn} do
     conn
     |> visit("/next")

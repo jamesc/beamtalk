@@ -22,6 +22,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
               # current *image* body, which after a `>>` compile is the compiled
               # body — so the stub serves this over the hardcoded on-disk body.
               compiled_sources: %{},
+              # `{class, selector}` of methods taken out of the image, so a test can
+              # remove one that a page shows (`remove_method/2`).
+              removed_methods: MapSet.new(),
               # BT-2655: an in-image class-definition skeleton override per class,
               # recorded so a test can make the image's `browse_class_definition`
               # body diverge from the hardcoded on-disk skeleton (modelling a `>>`
@@ -289,7 +292,7 @@ defmodule BtAttachWeb.StubWorkspaceClient do
   """
   def clear_defined_classes, do: put(:defined_classes, MapSet.new())
 
-  def list_bindings(_pid) do
+  def list_bindings(pid) when is_pid(pid) do
     if get(:fail_bindings), do: {:error, :unreachable}, else: get(:bindings) || []
   end
 
@@ -659,6 +662,10 @@ defmodule BtAttachWeb.StubWorkspaceClient do
     update(:compiled_sources, &Map.put(&1, {class, selector}, source))
   end
 
+  @doc "Test helper: take a method out of the image, as an edit elsewhere would."
+  def remove_method(class, selector),
+    do: update(:removed_methods, &MapSet.put(&1, {class, selector}))
+
   # `src/git_gate3.bt` -> "GitGate3": strip dir + extension, then CamelCase from the
   # snake_case basename the LiveView derives a path from (`Macro.underscore`).
   defp class_name_for_path(path) do
@@ -994,6 +1001,9 @@ defmodule BtAttachWeb.StubWorkspaceClient do
         true ->
           []
       end
+
+    removed = get(:removed_methods)
+    selectors = Enum.reject(selectors, &MapSet.member?(removed, {class, &1["selector"]}))
 
     {:value, %{"protocols" => [%{"name" => "all", "selectors" => selectors}]}}
   end

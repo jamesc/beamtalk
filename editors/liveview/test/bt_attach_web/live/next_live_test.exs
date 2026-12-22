@@ -123,6 +123,16 @@ defmodule BtAttachWeb.NextLiveTest do
       assert has_element?(view, ".banner", "went away")
       refute has_element?(view, "#print-form")
     end
+
+    test "news of a dead session's objects does not take the page down", %{conn: conn} do
+      view = open(conn, "/next/objects")
+      Process.exit(:sys.get_state(view.pid).socket.assigns.session_pid, :kill)
+      assert has_element?(view, ".banner", "went away")
+
+      send(view.pid, :next_object)
+      send(view.pid, {:beamtalk_announcement, nil, :BindingChanged, nil, %{}})
+      assert has_element?(view, ".banner", "went away")
+    end
   end
 
   describe "Code" do
@@ -292,6 +302,59 @@ defmodule BtAttachWeb.NextLiveTest do
       send(view.pid, :next_code)
       assert has_element?(view, "form.edit", "changed while you were typing")
       assert has_element?(view, "textarea[name=source]", "self.value + 1")
+    end
+
+    test "typed text survives a method filter that hides the editor", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      view |> form("#method-filter", q: "zzz") |> render_change()
+      refute has_element?(view, "form.edit")
+      view |> form("#method-filter", q: "") |> render_change()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+    end
+
+    test "an edit in which nothing was typed starts again from the running code", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> element(".list .item", "Ledger") |> render_click()
+      Stub.update_compiled_source("Counter", "increment", "increment => 7")
+      send(view.pid, :next_code)
+
+      view |> element(~s(.list .item[style][href="/next/code/Counter"])) |> render_click()
+      view |> element(".sel", "increment") |> render_click()
+      view |> element("#open-method button", "Edit") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 7")
+      refute has_element?(view, "form.edit", "changed while you were typing")
+    end
+
+    test "text typed for a method that is gone can still be reached", %{conn: conn} do
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_change(%{source: "increment => 42"})
+      Stub.remove_method("Counter", "increment")
+      send(view.pid, :next_code)
+      assert has_element?(view, ".trouble", "Counter has no method increment")
+      # The same editor, moved: a browser keeps what is in it (`phx-update="ignore"`).
+      assert has_element?(view, "form.edit")
+
+      view |> element(".list .item", "Ledger") |> render_click()
+      view |> element(".tab", "Changes") |> render_click()
+      view |> element(".block a", "Counter » increment") |> render_click()
+      view |> element("button", "Go on editing") |> render_click()
+      assert has_element?(view, "textarea[name=source]", "increment => 42")
+    end
+
+    test "the compiler's warnings stay with the method they are about", %{conn: conn} do
+      Stub.put_save_warnings(["Unused variable x."])
+      view = open(conn, @increment)
+      view |> element("#open-method button", "Edit") |> render_click()
+      view |> form("#open-method form.edit") |> render_submit(%{source: "increment => 1"})
+      assert has_element?(view, "#open-method .amber", "Unused variable x.")
+
+      view |> element(".sel", "value") |> render_click()
+      assert has_element?(view, "#open-method")
+      refute has_element?(view, "#open-method .amber")
     end
 
     test "a new method is saved under the name its text gives", %{conn: conn} do
@@ -468,6 +531,31 @@ defmodule BtAttachWeb.NextLiveTest do
       render_click(delete)
       assert Stub.last_flush_opts()[:confirm_destructive]
       assert Stub.last_flush_opts()[:class] == "Old"
+    end
+
+    test "confirming one change names every change it applies", %{conn: conn} do
+      Stub.seed_change_row(row(kind: "rename-method", selector: "bump"))
+      Stub.seed_change_row(row(kind: "rename-method", selector: "clear"))
+      Stub.seed_change_row(row(kind: "rename-class", selector: "(class)"))
+      view = open(conn, "/next/changes")
+
+      confirm = fn key ->
+        element(view, ~s(.change button[data-confirm][phx-value-key="#{key}"]))
+      end
+
+      bump = confirm.("Counter instance bump")
+      refute render(bump) =~ "clear"
+      render_click(bump)
+
+      assert %{class: "Counter", selector: "bump", confirm_destructive: true} =
+               Map.new(Stub.last_flush_opts())
+
+      # A renamed class is saved with everything else that waits in it.
+      class = confirm.("Counter instance (class)")
+      assert render(class) =~ "Counter » bump"
+      assert render(class) =~ "Counter » clear"
+      render_click(class)
+      refute Stub.last_flush_opts()[:selector]
     end
 
     test "files are ticked into a commit, which needs a message", %{conn: conn} do

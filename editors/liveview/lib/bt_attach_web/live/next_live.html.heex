@@ -233,6 +233,18 @@
           <.trouble :if={@method && not Code.listed?(@page, @method)}>
             {@page.name} has no method {@method.selector}. It may have been removed or renamed.
           </.trouble>
+          <div
+            :if={@method && not Code.listed?(@page, @method) && Code.draft?(@drafts, @method)}
+            class="open"
+          >
+            <.editor :if={@editing} editing={@editing} error={@edit_error} moved={false} />
+            <div :if={!@editing and @role == :owner} class="line">
+              <button type="button" class="btn" phx-click="edit" phx-value-what="method">
+                Go on editing
+              </button>
+              <span class="amber small">You typed something for it and did not accept it.</span>
+            </div>
+          </div>
 
           <div :for={section <- Code.visible_sections(@page, @method_filter)} class="sec">
             <h2>{section.title}</h2>
@@ -257,7 +269,7 @@
                 method={@method}
                 editing={match?(%{key: {_, _, s}} when is_binary(s), @editing) && @editing}
                 error={@edit_error}
-                note={@edit_note}
+                note={Code.note(@edit_note, @method)}
                 moved={Code.moved_on?(assigns)}
                 draft={Code.draft?(@drafts, @method)}
                 owner={@role == :owner}
@@ -502,7 +514,7 @@
                 class="link"
                 phx-click="save_confirmed"
                 phx-value-key={change.key}
-                data-confirm={"#{change.confirm}: #{change.name}? This changes files on disk."}
+                data-confirm={"#{change.confirm}: #{Enum.join(change.applies, ", ")}? This changes files on disk."}
               >
                 {change.confirm}
               </button>
