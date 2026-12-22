@@ -12,7 +12,8 @@
 ///
 /// Answering a caller that has already timed out or died is a silent no-op
 /// (OTP drops the reply), and so is a second answer to the same caller: the
-/// first one wins. If the actor stops while callers are parked, they raise
+/// first one wins and the second is never sent. A method that answers its
+/// `ReplyTo` and then raises has answered. If the actor stops while callers are parked, they raise
 /// `actor_dead` as for any sync call to a dead actor.
 ///
 /// `ReplyTo` is a `sealed typed Object subclass`: a runtime-minted handle

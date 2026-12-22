@@ -1,0 +1,23 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6793 fixture: an actor that parks on a DeferredReplyServer and records
+// what reaches its handleInfo:. A second answer to its call would end up
+// there. See stdlib/test/server_deferred_reply_test.bt.
+
+Server subclass: ReplyCallerServer
+  state: result = nil
+  state: strays = 0
+
+  ask: server =>
+    self.result := [server wait: #k] on: Error do: [:e | e message]
+
+  askAnswerThenFail: server =>
+    self.result := [server answerThenFail: (Erlang erlang) self] on: Error do: [:e |
+      e message
+    ]
+
+  handleInfo: _msg => self.strays := self.strays + 1
+
+  result => self.result
+  strays => self.strays

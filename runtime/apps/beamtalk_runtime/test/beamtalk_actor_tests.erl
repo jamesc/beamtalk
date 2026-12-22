@@ -4559,6 +4559,39 @@ bt4090_reply_to_deferred_answers_tagged_test() ->
     ?awaitMessage({Tag, {ok, 42}}, 1000),
     ?awaitMessage({Tag, {error, boom}}, 1000).
 
+%% BT-6793: a handle from `deferReply` sends one answer, and every copy of it
+%% shares that. (The hand-made handle above has no flag, like one made before a
+%% hot reload, and sends both.)
+bt6793_deferred_handle_answers_once_test() ->
+    bt4090_clean(),
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    First = beamtalk_actor:takeDeferredCall(self_placeholder),
+    Second = beamtalk_actor:takeDeferredCall(self_placeholder),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    ok = beamtalk_actor:replyToDeferred(First, 1),
+    ok = beamtalk_actor:replyToDeferred(Second, 2),
+    ok = beamtalk_actor:replyErrorToDeferred(First, boom),
+    ?awaitMessage({Tag, {ok, 1}}, 1000),
+    ?assertNoMessage({Tag, _}, 0),
+    %% The method raised after it had answered: no second reply.
+    ?assertEqual({noreply, state}, beamtalk_actor:error_reply(true, {error, boom}, state)).
+
+%% A raise after deferring, without an answer, replies the error and spends
+%% the handle.
+bt6793_error_reply_spends_an_unanswered_handle_test() ->
+    bt4090_clean(),
+    Tag = make_ref(),
+    ok = beamtalk_actor:install_call_from({self(), Tag}),
+    Handle = beamtalk_actor:takeDeferredCall(self_placeholder),
+    ?assert(beamtalk_actor:uninstall_call_from()),
+    ?assertEqual(
+        {reply, {error, boom}, state},
+        beamtalk_actor:error_reply(true, {error, boom}, state)
+    ),
+    ok = beamtalk_actor:replyToDeferred(Handle, 1),
+    ?assertNoMessage({Tag, _}, 0).
+
 bt4090_reply_to_dead_caller_is_silent_test() ->
     Dead = spawn(fun() -> ok end),
     Ref = monitor(process, Dead),

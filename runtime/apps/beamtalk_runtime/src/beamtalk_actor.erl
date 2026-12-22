@@ -181,7 +181,12 @@ decode/encode helpers and the pending-action helpers.
 -include_lib("kernel/include/logger.hrl").
 
 %% BT-4090: the `ReplyTo` handle (runtime-minted, `'$beamtalk_class'`-tagged).
--type reply_to() :: #{?BT_CLASS_TAG_KEY := 'ReplyTo', from := term()}.
+%% `answered` is a one-shot flag shared by every copy of the handle for one call
+%% (BT-6793). It is garbage-collected with the handles. A handle made before a
+%% hot reload has none.
+-type reply_to() :: #{
+    ?BT_CLASS_TAG_KEY := 'ReplyTo', from := term(), answered => atomics:atomics_ref()
+}.
 
 %% BT-3967: process-dictionary key holding a deferred self-stop request
 %% (`self stopWith: Reason` from inside a method), consumed by
@@ -196,10 +201,14 @@ decode/encode helpers and the pending-action helpers.
 %% BT-4090: process-dictionary key holding the `From` of the sync call being
 %% dispatched (installed around dispatch by handle_call, see
 %% install_call_from/1). `self deferReply` (takeDeferredCall/1) rewrites it to
-%% `{deferred, From}`; uninstall_call_from/0 reports that to the success arm,
-%% which then answers `{noreply, State}` instead of replying. One put/erase
-%% per sync call, nothing otherwise.
+%% `{deferred, From, Answered}`; uninstall_call_from/0 reports that to the
+%% success arm, which then answers `{noreply, State}` instead of replying. One
+%% put/erase per sync call, nothing otherwise.
 -define(CALL_FROM_KEY, '$bt_call_from').
+
+%% BT-6793: the `answered` flag of a call that deferred, kept from
+%% uninstall_call_from/0 to the error arm's error_reply/3.
+-define(DEFERRED_ANSWERED_KEY, '$bt_deferred_answered').
 
 %% BT-3992: `?BT_INIT_ACK_KEY` (beamtalk_sentinel_tags.hrl, generated) is the
 %% start-args key carrying the starter's `{StarterPid, AckRef, Author}`
@@ -308,6 +317,7 @@ decode/encode helpers and the pending-action helpers.
 -export([
     install_call_from/1,
     uninstall_call_from/0,
+    error_reply/3,
     clear_pending_actions/0,
     apply_pending_actions/1,
     seed_pending_continuations/1,
@@ -1022,6 +1032,7 @@ clear_pending_actions() ->
             ok
     end,
     _ = erase(?CALL_FROM_KEY),
+    _ = erase(?DEFERRED_ANSWERED_KEY),
     ok.
 
 -doc """
@@ -1038,14 +1049,34 @@ install_call_from(From) ->
 BT-4090: remove the call-`From` cell after dispatch. Returns `true` when the
 dispatched method deferred its reply (`self deferReply`), in which case the
 `handle_call` success arm must answer `{noreply, State}` without encoding
-the (ignored) return value. Error arms ignore the result, so a method that
-raises after deferring replies the error to its caller instead of hanging it.
+the (ignored) return value. Error arms pass the result to error_reply/3, so a
+method that raises after deferring replies the error to its caller instead of
+hanging it.
 """.
 -spec uninstall_call_from() -> boolean().
 uninstall_call_from() ->
     case erase(?CALL_FROM_KEY) of
-        {deferred, _From} -> true;
-        _ -> false
+        {deferred, _From, Answered} ->
+            put(?DEFERRED_ANSWERED_KEY, Answered),
+            true;
+        _ ->
+            false
+    end.
+
+-doc """
+BT-6793: the `handle_call` return of the error arm. `Deferred` is what
+uninstall_call_from/0 answered. A method that had already answered its
+`ReplyTo` before it raised sends no second reply; one that had not sends the
+error, and the handle is spent, so a later `reply:` sends nothing.
+""".
+-spec error_reply(boolean(), {error, term()}, State) ->
+    {reply, {error, term()}, State} | {noreply, State}.
+error_reply(false, Reply, State) ->
+    {reply, Reply, State};
+error_reply(true, Reply, State) ->
+    case claim_answer(erase(?DEFERRED_ANSWERED_KEY)) of
+        true -> {reply, Reply, State};
+        false -> {noreply, State}
     end.
 
 -doc """
@@ -2158,30 +2189,56 @@ takeDeferredCall(_Self) ->
     case get(?CALL_FROM_KEY) of
         undefined ->
             beamtalk_exception_handler:reraise(invalid_defer_error(no_call));
-        {deferred, From} ->
-            reply_to_handle(From);
+        {deferred, From, Answered} ->
+            reply_to_handle(From, Answered);
         From ->
-            put(?CALL_FROM_KEY, {deferred, From}),
-            reply_to_handle(From)
+            Answered = atomics:new(1, []),
+            put(?CALL_FROM_KEY, {deferred, From, Answered}),
+            reply_to_handle(From, Answered)
     end.
 
--spec reply_to_handle(term()) -> reply_to().
-reply_to_handle(From) ->
-    #{?BT_CLASS_TAG_KEY => 'ReplyTo', from => From}.
+-spec reply_to_handle(term(), atomics:atomics_ref()) -> reply_to().
+reply_to_handle(From, Answered) ->
+    #{?BT_CLASS_TAG_KEY => 'ReplyTo', from => From, answered => Answered}.
+
+%% `true` for the first claim of a flag, `false` after that. A flag that cannot
+%% be read here (none, or a handle carried to another node) does not stop the
+%% reply.
+-spec claim_answer(term()) -> boolean().
+claim_answer(undefined) ->
+    true;
+claim_answer(Answered) ->
+    try
+        atomics:exchange(Answered, 1, 1) =:= 0
+    catch
+        error:badarg -> true
+    end.
+
+%% The first answer of a handle is sent, any later one dropped. OTP drops a
+%% late reply only once the caller has taken the first, so a second one sent
+%% before that would stay in its mailbox (BT-6793).
+-spec reply_once(reply_to(), {ok, term()} | {error, term()}) -> ok.
+reply_once(#{from := From} = Handle, Reply) ->
+    case claim_answer(maps:get(answered, Handle, undefined)) of
+        true ->
+            gen_server:reply(From, Reply),
+            ok;
+        false ->
+            ok
+    end.
 
 -doc """
 FFI shim for `ReplyTo>>reply:` (BT-4090): answer a parked caller with
 `Value`. Mirrors the `handle_call` success arm exactly — wire-encoded for a
 remote caller, an encode failure replies `{error, EncErr}` — and answers
 `gen_server:reply(From, {ok, Encoded})`. Replying to a caller that already
-timed out or died, or a second reply to the same caller, is a silent no-op
-(OTP drops it). Answers `ok`.
+timed out or died is a silent no-op (OTP drops it), and so is a second reply
+to the same caller, which is never sent. Answers `ok`.
 """.
 -spec replyToDeferred(reply_to(), term()) -> ok.
-replyToDeferred(#{?BT_CLASS_TAG_KEY := 'ReplyTo', from := From}, Value) ->
+replyToDeferred(#{?BT_CLASS_TAG_KEY := 'ReplyTo', from := From} = Handle, Value) ->
     Reply = encode_reply_for_tagged(From, 'reply:', Value),
-    gen_server:reply(From, Reply),
-    ok.
+    reply_once(Handle, Reply).
 
 -doc """
 FFI shim for `ReplyTo>>replyError:` (BT-4090): answer a parked caller with an
@@ -2190,15 +2247,14 @@ the `handle_call` error arm (`{error, Encoded}`, wire-encoded when remote).
 Same silent no-op rules as `replyToDeferred/2`. Answers `ok`.
 """.
 -spec replyErrorToDeferred(reply_to(), term()) -> ok.
-replyErrorToDeferred(#{?BT_CLASS_TAG_KEY := 'ReplyTo', from := From}, Error) ->
+replyErrorToDeferred(#{?BT_CLASS_TAG_KEY := 'ReplyTo', from := From} = Handle, Error) ->
     Reply =
         case encode_reply_for_tagged(From, 'replyError:', Error) of
             {ok, EncodedError} -> {error, EncodedError};
             %% Keep the flat `{error, EncErr}` shape, as the handle_call error arm does.
             {error, EncErr} -> {error, EncErr}
         end,
-    gen_server:reply(From, Reply),
-    ok.
+    reply_once(Handle, Reply).
 
 %% BT-5047: `native_started/1` is called by the generated `native:` facade, so
 %% it keeps this module's name; the body is in `beamtalk_actor_start`.
