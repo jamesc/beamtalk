@@ -1,0 +1,167 @@
+%% Copyright 2026 James Casey
+%% SPDX-License-Identifier: Apache-2.0
+
+-module(beamtalk_sealed_methods_tests).
+
+%%% **DDD Context:** Object System
+
+-moduledoc """
+BT-6769: the runtime half of "a sealed method cannot be overridden": the
+`ClassBuilder` refusal, and the warning when a reload seals a method that a
+loaded subclass overrides.
+""".
+
+-include_lib("eunit/include/eunit.hrl").
+-include_lib("kernel/include/logger.hrl").
+-include("beamtalk.hrl").
+
+-define(BASE, 'BT6769Base').
+-define(MID, 'BT6769Mid').
+-define(SUB, 'BT6769Sub').
+
+setup() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    ok = beamtalk_test_boot:boot_real_stdlib('Integer'),
+    ok.
+
+sealed_methods_test_() ->
+    {setup, fun setup/0, fun(_) -> ok end, [
+        {"builder: instance method", fun builder_refuses_an_instance_override/0},
+        {"builder: class method", fun builder_refuses_a_class_side_override/0},
+        {"builder: Value new", fun builder_refuses_new_on_a_value/0},
+        {"builder: allowed definitions", fun builder_accepts_what_is_not_sealed/0},
+        {"compiled class is not refused", fun a_compiled_class_still_loads/0},
+        {"reload names the subclass", fun a_reload_that_seals_warns/0},
+        {"reload stays quiet", fun a_reload_that_seals_nothing_new_is_quiet/0}
+    ]}.
+
+method(Sealed) ->
+    #{arity => 0, is_sealed => Sealed}.
+
+base_info(InstanceMethods, ClassMethods) ->
+    #{
+        superclass => 'Object',
+        module => ?BASE,
+        meta => #{
+            superclass => 'Object',
+            method_info => InstanceMethods,
+            class_method_info => ClassMethods
+        }
+    }.
+
+sub_info(Super, InstanceMethods) ->
+    #{
+        superclass => Super,
+        module => ?SUB,
+        meta => #{superclass => Super, method_info => InstanceMethods, class_method_info => #{}}
+    }.
+
+%% `Mid`, which seals nothing, sits between the sealed methods and the builder.
+with_chain(Fun) ->
+    Base = beamtalk_test_class:start(
+        ?BASE, base_info(#{foo => method(true), bar => method(false)}, #{make => method(true)})
+    ),
+    Mid = beamtalk_test_class:start(?MID, (sub_info(?BASE, #{}))#{module => ?MID}),
+    beamtalk_test_class:with_class([Mid, Base], Fun).
+
+builder(Super, Methods, ClassMethods) ->
+    #{
+        className => ?SUB,
+        superclassRef => Super,
+        methodSpecs => Methods,
+        classMethods => ClassMethods
+    }.
+
+assert_refused(Selector, Owner, State) ->
+    {error, #beamtalk_error{
+        kind = instantiation_error, hint = {beamtalk_string, Hint}, details = Details
+    }} =
+        beamtalk_class_builder:register(State),
+    ?assertMatch(#{class := ?SUB, selector := Selector, sealed_in := Owner}, Details),
+    ?assertNotEqual(nomatch, binary:match(Hint, atom_to_binary(Owner))),
+    ?assertEqual(undefined, beamtalk_class_registry:whereis_class(?SUB)).
+
+builder_refuses_an_instance_override() ->
+    with_chain(fun() ->
+        assert_refused(foo, ?BASE, builder(?BASE, #{foo => fun(_Self) -> 2 end}, #{})),
+        assert_refused(foo, ?BASE, builder(?MID, #{foo => fun(_Self) -> 2 end}, #{}))
+    end).
+
+builder_refuses_a_class_side_override() ->
+    with_chain(fun() ->
+        assert_refused(make, ?BASE, builder(?MID, #{}, #{make => fun(_ClassSelf) -> 2 end}))
+    end).
+
+builder_refuses_new_on_a_value() ->
+    assert_refused(new, 'Value', builder('Value', #{}, #{new => fun(_ClassSelf) -> 2 end})).
+
+builder_accepts_what_is_not_sealed() ->
+    with_chain(fun() ->
+        %% `make` is sealed on the class side only, `foo` on the instance side only.
+        {ok, Pid} = beamtalk_class_builder:register(
+            builder(?MID, #{bar => fun(_Self) -> 2 end, make => fun(_Self) -> 2 end}, #{
+                foo => fun(_ClassSelf) -> 2 end
+            })
+        ),
+        beamtalk_test_proc:stop(Pid)
+    end).
+
+a_compiled_class_still_loads() ->
+    with_chain(fun() ->
+        State = builder(?BASE, #{foo => #{arity => 0}}, #{}),
+        {ok, Pid} = beamtalk_class_builder:register(State#{moduleName => ?SUB}),
+        beamtalk_test_proc:stop(Pid)
+    end).
+
+a_reload_that_seals_warns() ->
+    with_reloadable(fun() ->
+        reload(#{foo => method(true), bar => method(false)}),
+        ?assertEqual(
+            {ok, {?BASE, foo, instance, [?SUB]}},
+            next_warning()
+        ),
+        %% The override is untouched.
+        ?assertMatch(
+            {ok, #{info := #{arity := 0}}},
+            beamtalk_class_metadata:lookup_method_record(?SUB, instance, foo)
+        )
+    end).
+
+a_reload_that_seals_nothing_new_is_quiet() ->
+    with_reloadable(fun() ->
+        %% Sealed, but not overridden.
+        reload(#{foo => method(false), bar => method(true)}),
+        reload(#{foo => method(true), bar => method(true)}),
+        ?assertMatch({ok, {?BASE, foo, instance, [?SUB]}}, next_warning()),
+        %% Sealed before this reload too. The marker shows nothing came before it.
+        reload(#{foo => method(true), bar => method(true)}),
+        ?LOG_WARNING("marker", #{overridden_in => marker}),
+        ?assertEqual({ok, marker}, next_warning())
+    end).
+
+with_reloadable(Fun) ->
+    Base = beamtalk_test_class:start(
+        ?BASE, base_info(#{foo => method(false), bar => method(false)}, #{})
+    ),
+    Sub = beamtalk_test_class:start(?SUB, sub_info(?BASE, #{foo => method(false)})),
+    beamtalk_test_class:with_class([Sub, Base], fun() ->
+        beamtalk_test_log:with_capture(all, Fun)
+    end).
+
+reload(InstanceMethods) ->
+    {ok, _} = beamtalk_object_class:update_class(?BASE, base_info(InstanceMethods, #{})).
+
+%% The next captured warning about overridden sealed methods.
+next_warning() ->
+    IsOurs = fun
+        (#{level := warning, meta := #{overridden_in := _}}) -> true;
+        (_) -> false
+    end,
+    case beamtalk_test_log:await(IsOurs, 1000) of
+        {ok, #{meta := #{overridden_in := marker}}} ->
+            {ok, marker};
+        {ok, #{meta := #{class := C, selector := S, side := Side, overridden_in := Subs}}} ->
+            {ok, {C, S, Side, Subs}};
+        timeout ->
+            timeout
+    end.

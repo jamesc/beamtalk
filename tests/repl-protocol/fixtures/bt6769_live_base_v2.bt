@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6769: version 2, which seals `answer`.
+Value subclass: Bt6769LiveBase
+
+  sealed answer => 10
+
+  open => 10
