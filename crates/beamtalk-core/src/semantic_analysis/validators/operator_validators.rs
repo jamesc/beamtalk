@@ -82,7 +82,7 @@ pub(crate) fn check_hash_methods(
 ) {
     for protocol in &module.protocols {
         for method in protocol.provided_methods.iter().filter(|m| is_hash(m)) {
-            diagnostics.push(hash_error(method.head_span()));
+            diagnostics.push(hash_error(method.head_span(), Some(&protocol.name.name)));
         }
     }
     for class in &module.classes {
@@ -92,7 +92,7 @@ pub(crate) fn check_hash_methods(
             .and_then(|m| m.origin.as_ref());
         for method in class.methods.iter().filter(|m| is_hash(m)) {
             let Some(origin) = trait_of_hash else {
-                diagnostics.push(hash_error(method.head_span()));
+                diagnostics.push(hash_error(method.head_span(), None));
                 continue;
             };
             if module.protocols.iter().any(|p| p.name.name == *origin) {
@@ -103,15 +103,15 @@ pub(crate) fn check_hash_methods(
                 .iter()
                 .find(|u| u.protocol.name == *origin)
                 .map_or(class.name.span, |u| u.span);
-            diagnostics.push(hash_error(span));
+            diagnostics.push(hash_error(span, Some(origin)));
         }
         for method in class.class_methods.iter().filter(|m| is_hash(m)) {
-            diagnostics.push(hash_error(method.head_span()));
+            diagnostics.push(hash_error(method.head_span(), None));
         }
     }
     for standalone in &module.method_definitions {
         if is_hash(&standalone.method) {
-            diagnostics.push(hash_error(standalone.method.head_span()));
+            diagnostics.push(hash_error(standalone.method.head_span(), None));
         }
     }
 }
@@ -123,11 +123,18 @@ fn is_hash(method: &MethodDefinition) -> bool {
         && !is_primitive_declaration(method)
 }
 
-fn hash_error(span: Span) -> Diagnostic {
+/// `provider` is the protocol whose provided method this is, so that the error
+/// names the method to change and not only the class that takes it.
+fn hash_error(span: Span, provider: Option<&str>) -> Diagnostic {
+    let provided = provider
+        .map(|protocol| format!(" (provided by `{protocol} >> hash`)"))
+        .unwrap_or_default();
     Diagnostic::error(
-        "`hash` cannot be defined — `x hash` is compiled to Erlang's own `phash2`, \
-         and `Dictionary`, `Set` and `List>>unique` compare values inside the VM, \
-         so this method would never be used",
+        format!(
+            "`hash` cannot be defined{provided} — `x hash` is compiled to Erlang's own \
+             `phash2`, and `Dictionary`, `Set` and `List>>unique` compare values inside \
+             the VM, so this method would never be used"
+        ),
         span,
     )
     .with_hint(

@@ -86,6 +86,33 @@ const HASHED: &str = "Protocol define: Hashed\n  hash -> Integer => 1\n";
 #[test]
 fn a_protocol_that_provides_hash_is_refused() {
     assert_refused(HASHED);
+    let message = &errors(HASHED, "")[0].message;
+    assert!(message.contains("`Hashed >> hash`"), "{message}");
+}
+
+#[test]
+fn a_protocol_that_only_requires_hash_is_valid() {
+    // `Object` provides it.
+    let protocol = "Protocol define: Keyed\n  hash -> Integer\n";
+    assert!(
+        errors(protocol, "").is_empty(),
+        "{:?}",
+        errors(protocol, "")
+    );
+    let defs = parsed(protocol).protocols;
+    let package = PackageContext::new().with_protocol_defs(defs);
+    let result = analyse_full(
+        &parsed("Object subclass: Tag\n  uses: Keyed\n"),
+        AnalysisContext::default().with_package(&package),
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error),
+        "{:?}",
+        result.diagnostics
+    );
 }
 
 #[test]
@@ -108,6 +135,11 @@ fn a_class_that_takes_hash_from_another_file_s_protocol_is_refused_at_uses() {
         };
         assert!(
             error.message.starts_with("`hash` cannot be defined"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("`Hashed >> hash`"),
             "{}",
             error.message
         );
