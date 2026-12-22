@@ -49,8 +49,11 @@ handle_term(<<"inspect">>, Params, _Msg, _SessionPid) ->
                     %% than crashing the op handler.
                     try
                         %% BT-6762: never show a slot declared secret.
-                        State = beamtalk_runtime_api:redact_process_state(
-                            Pid, sys:get_state(Pid, 5000)
+                        %% BT-6812: nor a secret field of a value in one.
+                        State = beamtalk_value_redaction:redact(
+                            beamtalk_runtime_api:redact_process_state(
+                                Pid, sys:get_state(Pid, 5000)
+                            )
                         ),
                         case State of
                             M when is_map(M) ->
@@ -64,8 +67,7 @@ handle_term(<<"inspect">>, Params, _Msg, _SessionPid) ->
                                         {inspect, M}
                                 end;
                             _ ->
-                                {inspect,
-                                    beamtalk_error:chars_to_binary(io_lib:format("~tp", [State]))}
+                                {inspect, beamtalk_error:term_text(State)}
                         end
                     catch
                         _:_ ->

@@ -116,7 +116,7 @@ The comparison and the gate are `scripts/ci/vs_elixir_nightly.py` (tests:
 
 ## Benchee for the concurrent rows (BT-4935 spike)
 
-`benchee.sh` (`just bench-vs-elixir-benchee`) runs rows 16a-16d under
+`benchee.sh` (`just bench-vs-elixir-benchee`) runs rows 16a-16e under
 [Benchee](https://github.com/bencheeorg/benchee) in a node set up as `run.sh`
 sets it up (same build, same code path, `vs_bench:boot/0`). Each row is one
 Benchee job whose scenarios call the same `VbBench` class method and the same
@@ -186,6 +186,13 @@ table.
   13.4 to 56.2 µs). Throughput gains about 2x for 16a and none for 16c, so
   this measures contention in the start path, a different question from the
   single-caller cost.
+- **Dynamic spawn (16e).** 16c with the class in a variable. 16c's literal
+  `VbCounter spawn` is a direct call in the caller and never entered the class
+  process, so it cannot show a queue there; 16e can. Compare the two at
+  `BENCHEE_PARALLEL=4` or more: 16e should stay close to 16c. When dynamic
+  spawns ran in the class process, 4 callers together got no more than about
+  51 K a second, against 167 K after BT-6706 (4 cores). The nightly does not
+  run 16e: it has one caller, where a queue does not show.
 - **Measurement overhead.** An empty Benchee function costs 29-30 ns
   (median) / 31-34 ns (mean). A no-op Beamtalk class call (`asyncStartRun: 0`)
   and a typed `a + 1` row (11b) have a median of 32-33 ns, 3 ns over empty,

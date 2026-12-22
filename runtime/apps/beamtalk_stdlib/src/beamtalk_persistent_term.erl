@@ -184,7 +184,7 @@ refuse(Key, What) ->
         <<"Cannot store ">>,
         What,
         <<" under key ">>,
-        io_lib:format("~tp", [Key]),
+        io_lib:format("~tp", [beamtalk_value_redaction:redact(Key)]),
         <<": a process or actor reference (a registered one included) is refused. ">>,
         <<"Store the registered name as a Symbol and look the process up instead.">>
     ]),

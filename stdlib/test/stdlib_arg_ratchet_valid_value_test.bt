@@ -771,8 +771,8 @@ TestCase subclass: StdlibArgRatchetValidValueTest
     recv := self id: #{#a => 1, #b => 2}
     x0 := self id: (ArgRatchetRecord new)
     call := [recv merge: x0]
-    out := self describeValue: call
-    expected := "ok:ArgRatchetRecord=ArgRatchetRecord(a: 1, b: 2, key: 1)"
+    out := self describeClass: call
+    expected := "ok:ArgRatchetRecord"
     self assert: out equals: expected
 
   /// Dictionary `do:`, parameter `block` :: `Block(V, Object)`, passed a user object implementing

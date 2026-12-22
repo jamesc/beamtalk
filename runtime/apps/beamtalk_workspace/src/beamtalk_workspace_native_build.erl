@@ -185,9 +185,7 @@ format_erl_compile_errors(ErlPath, CompileErrors) ->
                         #{
                             <<"path">> => PathBin,
                             <<"kind">> => <<"compile_error">>,
-                            <<"message">> => beamtalk_error:chars_to_binary(
-                                io_lib:format("~tp", [Other])
-                            )
+                            <<"message">> => beamtalk_error:term_text(Other)
                         }
                 end,
                 FileErrors

@@ -89,7 +89,7 @@ abstract nil subclass: ProtoObject
   ///
   /// Sent to a class, the class method runs in the caller's process, exactly
   /// as the same send written out would, for every selector that is not
-  /// process-bound (`new`, `spawn`, `startLink`, ...; ADR 0142, ADR 0153).
+  /// process-bound (`new`, `startLink`, ...; ADR 0142, ADR 0153).
   ///
   /// ## Examples
   /// ```beamtalk
