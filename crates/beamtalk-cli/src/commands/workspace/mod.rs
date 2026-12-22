@@ -2037,7 +2037,18 @@ mod tests {
     #[ignore = "integration test — requires Erlang/OTP runtime"]
     #[serial(workspace_integration)]
     fn test_node_with_output_stuck_in_a_port_exits_by_itself_integration() {
-        let env = &beamtalk_cli::env::Env::from_process();
+        // This test evaluates code, so its node needs the compiler. The node runs
+        // outside the checkout and CI runs this binary from an archive, so
+        // neither finds it: name it, one directory above this test binary.
+        let test_exe = std::env::current_exe().unwrap();
+        let compiler_port = beamtalk_cli::compiler_port::compiler_port_in(
+            test_exe.parent().and_then(|deps| deps.parent()).unwrap(),
+        )
+        .expect("beamtalk-compiler-port is built");
+        let env = &beamtalk_cli::env::Env::from_process().with(
+            beamtalk_cli::compiler_port::COMPILER_PORT_BIN_ENV,
+            compiler_port,
+        );
         let home = crate::commands::test_support::TestHome::new();
         let paths = home.paths();
         // BT-6894: a child that does not read its stdin, with output queued
