@@ -32,7 +32,8 @@ Nested values expand recursively, bounded by:
 - **depth cap** (default `?DEFAULT_DEPTH_CAP`): guards pathological nesting
 - **width cap** (default `?DEFAULT_WIDTH_CAP`): max fields per level
 - **total-length cap** (default `?DEFAULT_LENGTH_CAP`): guards wide-and-shallow;
-  fields past it are not rendered at all
+  fields past it are not rendered at all, nor are the elements of a collection
+  held in a field
 
 When any bound is hit, the truncated position renders as `...`.
 
@@ -50,7 +51,8 @@ See also: ADR 0094 sections 3, 4, 6; Critical Risks #1, #4
 -export([
     structural/2,
     structural/3,
-    structural_from_state/1
+    structural_from_state/1,
+    structural_from_state/2
 ]).
 
 -include("beamtalk.hrl").
@@ -68,13 +70,17 @@ See also: ADR 0094 sections 3, 4, 6; Critical Risks #1, #4
 %% Maximum total byte length of the rendered output.
 -define(DEFAULT_LENGTH_CAP, 10000).
 
+%% A text cut to N bytes keeps whole characters, so it can be up to 3 bytes short.
+%% Cut to N plus this, it still overruns N, and is right up to there.
+-define(CUT_SLACK, 4).
+
 %% Elision marker emitted when a bound is exceeded.
 -define(ELISION, <<"...">>).
 
 %% Sentinel placed in a field list for a declared-`late` slot that has not
 %% been assigned (ADR 0124 §9/B8). Never a real field value — `render_value/4`
 %% special-cases this exact atom before it would otherwise fall through to
-%% `beamtalk_primitive:print_string/1`. Reserved-name style matches
+%% `beamtalk_primitive:print_string/2`. Reserved-name style matches
 %% `beamtalk_tagged_map:class_key/0` and `internal_fields/0`.
 -define(LATE_UNASSIGNED, '$beamtalk_late_unassigned').
 
@@ -128,8 +134,18 @@ inspector's `#notAssigned` vocabulary (B7, not implemented by this module).
 """.
 -spec structural_from_state(map()) -> binary().
 structural_from_state(State) when is_map(State) ->
+    structural_from_state(State, ?DEFAULT_LENGTH_CAP).
+
+-doc """
+`structural_from_state/1` under the contract of `beamtalk_primitive:print_string/2`:
+if the text has more than `Max` bytes, only its first `Max` bytes are right, and
+no field or nested value past them is rendered.
+""".
+-spec structural_from_state(map(), non_neg_integer()) -> binary().
+structural_from_state(State, Max) when is_map(State) ->
     ClassName = beamtalk_tagged_map:class_of(State, 'Object'),
-    structural(ClassName, fields_for_state(ClassName, State)).
+    Length = min(?DEFAULT_LENGTH_CAP, Max + ?CUT_SLACK),
+    structural(ClassName, fields_for_state(ClassName, State), #{length => Length}).
 
 %%% ============================================================================
 %%% Internal rendering
@@ -171,9 +187,8 @@ render_fields(_Fields, _Depth, _MaxWidth, Remaining, Left) when Remaining =:= 0;
 render_fields([{Name, Value} | Rest], Depth, MaxWidth, Remaining, Left) ->
     Label = <<(atom_to_binary(Name, utf8))/binary, ": ">>,
     %% Nested values get the full MaxWidth budget, not the parent's remaining
-    %% count, and enough length that one cut short still overruns `Left`: the
-    %% cut keeps whole characters, so it can be up to 3 bytes short.
-    ValueLength = max(0, Left - byte_size(Label)) + 4,
+    %% count, and enough length that one cut short still overruns `Left`.
+    ValueLength = max(0, Left - byte_size(Label)) + ?CUT_SLACK,
     Text = render_value(Value, Depth, MaxWidth, ValueLength),
     Field = <<Label/binary, Text/binary>>,
     Separator = 2,
@@ -186,7 +201,7 @@ render_value(Value, Depth, Width, Length) when is_map(Value) ->
     case beamtalk_tagged_map:class_of(Value) of
         undefined ->
             %% Plain map — use printString.
-            beamtalk_primitive:print_string(Value);
+            beamtalk_primitive:print_string(Value, Length);
         ClassName when Depth =:= 0 ->
             beamtalk_value_print:elided(ClassName);
         ClassName ->
@@ -199,16 +214,17 @@ render_value(Value, Depth, Width, Length) when is_map(Value) ->
                 _ ->
                     %% The class overrides `printString`, possibly to hide a
                     %% field, so its fields are never read here (BT-6787).
-                    beamtalk_primitive:print_string(Value)
+                    beamtalk_primitive:print_string(Value, Length)
             end
     end;
 render_value(?LATE_UNASSIGNED, _Depth, _Width, _Length) ->
     %% Declared-`late`, unassigned field (ADR 0124 §9/B8) — never a real
     %% field value, only ever injected by `unassigned_late_fields/2`.
     <<"<unassigned>">>;
-render_value(Value, _Depth, _Width, _Length) ->
-    %% Primitives, and actor/object references (opaque, no field access).
-    beamtalk_primitive:print_string(Value).
+render_value(Value, _Depth, _Width, Length) ->
+    %% Collections, primitives, and actor/object references (opaque, no field
+    %% access).
+    beamtalk_primitive:print_string(Value, Length).
 
 -doc """
 Build the `{Name, Value}` field list for a tagged map's structural render:

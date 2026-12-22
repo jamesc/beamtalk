@@ -34,6 +34,7 @@ See also: docs/internal/design-self-as-object.md Section 3.3
     runtime_instance_method/2,
     builder_super_send/4,
     print_string/1,
+    print_string/2,
     print_collection/2,
     symbol_literal/1,
     display_string/1,
@@ -519,8 +520,14 @@ sym_keyword_tail(_) ->
 -doc "Render `Name(e1, e2, ...)` with each element's `printString`.".
 -spec print_collection(binary(), [term()]) -> binary().
 print_collection(Name, Elems) ->
-    Parts = [print_string(E) || E <- Elems],
-    iolist_to_binary([Name, <<"(">>, lists:join(<<", ">>, Parts), <<")">>]).
+    print_enclosed(<<Name/binary, "(">>, Elems, <<")">>, infinity).
+
+-spec print_enclosed(binary(), [term()], binary(), beamtalk_list_shape:limit()) -> binary().
+print_enclosed(Open, Elems, Close, Max) ->
+    Left = beamtalk_list_shape:shrink(Max, byte_size(Open)),
+    iolist_to_binary([
+        Open, beamtalk_list_shape:render_elements(Elems, fun print_string/2, Left), Close
+    ]).
 
 -doc """
 Return the printString representation of any value.
@@ -530,11 +537,23 @@ are quoted (`#'foo bar'`) when the bare spelling would not read back as the
 same symbol, so the display pastes back as a literal (BT-6247).
 """.
 -spec print_string(term()) -> binary().
-print_string(X) when is_integer(X) -> erlang:integer_to_binary(X);
-print_string(X) when is_float(X) -> erlang:float_to_binary(X, [short]);
-print_string({beamtalk_string, Bin}) when is_binary(Bin) ->
+print_string(X) ->
+    print_string(X, infinity).
+
+-doc """
+`print_string/1` for a caller that shows only the first `Max` bytes: the whole
+text if it has at most `Max` bytes, else a longer text with the same first `Max`
+bytes, which the caller has to cut. A collection renders no more elements once
+`Max` is spent, so the caller's length cap bounds the work too (BT-6818).
+
+A class's own `printString` runs in full; it does not know the limit.
+""".
+-spec print_string(term(), beamtalk_list_shape:limit()) -> binary().
+print_string(X, _Max) when is_integer(X) -> erlang:integer_to_binary(X);
+print_string(X, _Max) when is_float(X) -> erlang:float_to_binary(X, [short]);
+print_string({beamtalk_string, Bin}, _Max) when is_binary(Bin) ->
     iolist_to_binary([$", escape_string_content(Bin), $"]);
-print_string(X) when is_binary(X) ->
+print_string(X, _Max) when is_binary(X) ->
     %% A bare binary is a Binary (BT-4170): render it the way `Binary
     %% printString` does — quoted when the bytes happen to be valid UTF-8,
     %% hex otherwise. The content check stays (rendering is inherently
@@ -548,36 +567,36 @@ print_string(X) when is_binary(X) ->
             %% (json:encode/1, logger, …).
             binary_hex_print_string(X)
     end;
-print_string(X) when is_bitstring(X) ->
+print_string(X, _Max) when is_bitstring(X) ->
     bitstring_print_string(X);
-print_string(true) ->
+print_string(true, _Max) ->
     <<"true">>;
-print_string(false) ->
+print_string(false, _Max) ->
     <<"false">>;
-print_string(nil) ->
+print_string(nil, _Max) ->
     <<"nil">>;
-print_string(X) when is_atom(X) ->
+print_string(X, _Max) when is_atom(X) ->
     symbol_literal(erlang:atom_to_binary(X, utf8));
-print_string(X) when is_list(X) ->
+print_string(X, Max) when is_list(X) ->
     %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
     beamtalk_value_print:with_scope(fun() ->
-        iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/1))
+        iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/2, Max))
     end);
-print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
+print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}, _Max) ->
     %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
-print_string({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
+print_string({?BT_CLASS_OBJECT_TAG, Name, _Pid}, _Max) ->
     %% Class object — bare class name (ADR 0094).
     atom_to_binary(Name, utf8);
-print_string(#beamtalk_object{} = Obj) ->
+print_string(#beamtalk_object{} = Obj, _Max) ->
     %% ADR 0094: live actor instances render kind-headed and positional,
     %% e.g. `Actor(Counter, 0.123.0)`. Derived directly from the tuple.
     process_label(Obj);
-print_string(X) when is_map(X) ->
-    beamtalk_value_print:with_scope(fun() -> print_string_map(X) end);
-print_string(#beamtalk_error{} = Error) ->
+print_string(X, Max) when is_map(X) ->
+    beamtalk_value_print:with_scope(fun() -> print_string_map(X, Max) end);
+print_string(#beamtalk_error{} = Error, _Max) ->
     iolist_to_binary(beamtalk_error:format(Error));
-print_string({beamtalk_supervisor, _, _, _} = Sup) ->
+print_string({beamtalk_supervisor, _, _, _} = Sup, _Max) ->
     %% Supervisors have no #beamtalk_object{} wrapper, so without this
     %% clause they fell into the generic is_tuple/1 clause below and printed as
     %% a raw Erlang tuple instead of the ADR 0094 kind-headed label — e.g. when
@@ -585,37 +604,36 @@ print_string({beamtalk_supervisor, _, _, _} = Sup) ->
     %% dispatch on the supervisor itself is handled separately, in
     %% beamtalk_dispatch:invoke_runtime_fun/6).
     process_label(Sup);
-print_string({beamtalk_future, Pid}) when is_pid(Pid) ->
+print_string({beamtalk_future, Pid}, _Max) when is_pid(Pid) ->
     %% BT-5973: an FFI future handle prints as a Future, not a raw tuple.
     <<"#Future<", (identity_inner(Pid))/binary, ">">>;
-print_string(X) when is_function(X) ->
+print_string(X, _Max) when is_function(X) ->
     %% Without this clause, a Block nested inside a collection (whose
     %% elements are printed via direct recursion, not message dispatch — see
-    %% print_string/1's is_list/1 and print_string_map/1's 'Array' clauses)
+    %% print_string/2's is_list/1 and print_string_map/2's 'Array' clauses)
     %% fell into the ~p catch-all and rendered as a raw `#Fun<...>`, diverging
     %% from block_label/1's `Block/N` convention.
     block_label(X);
-print_string(X) when is_tuple(X) ->
+print_string(X, Max) when is_tuple(X) ->
     beamtalk_value_print:with_scope(fun() ->
-        Parts = [print_string(E) || E <- tuple_to_list(X)],
-        iolist_to_binary([<<"{">>, lists:join(<<", ">>, Parts), <<"}">>])
+        print_enclosed(<<"{">>, tuple_to_list(X), <<"}">>, Max)
     end);
-print_string(X) when is_pid(X) -> beamtalk_opaque_ops:pid_to_string(X);
-print_string(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
-print_string(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
-print_string(X) ->
+print_string(X, _Max) when is_pid(X) -> beamtalk_opaque_ops:pid_to_string(X);
+print_string(X, _Max) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
+print_string(X, _Max) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
+print_string(X, _Max) ->
     beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
 
--doc "Format tagged maps for display.".
--spec print_string_map(map()) -> binary().
-print_string_map(X) ->
+-doc """
+Format tagged maps for display, under the contract of `print_string/2`.
+""".
+-spec print_string_map(map(), beamtalk_list_shape:limit()) -> binary().
+print_string_map(X, Max) ->
     case beamtalk_tagged_map:class_of(X) of
         'Set' ->
-            print_collection(<<"Set">>, maps:get(elements, X, []));
+            print_enclosed(<<"Set(">>, maps:get(elements, X, []), <<")">>, Max);
         'Array' ->
-            Elements = beamtalk_tagged_map:array_to_list(X),
-            Parts = [print_string(E) || E <- Elements],
-            iolist_to_binary(["#[", lists:join(<<", ">>, Parts), "]"]);
+            print_enclosed(<<"#[">>, beamtalk_tagged_map:array_to_list(X), <<"]">>, Max);
         'Stream' ->
             maps:get(description, X);
         'CompiledMethod' ->
@@ -628,27 +646,61 @@ print_string_map(X) ->
             beamtalk_text:to_binary(beamtalk_erlang_proxy:dispatch('printString', [], X));
         undefined ->
             PlainMap = maps:remove(?BT_CLASS_TAG_KEY, X),
-            Pairs = maps:fold(
-                fun(K, V, Acc) ->
-                    KeyStr = print_string(K),
-                    ValStr = print_string(V),
-                    [iolist_to_binary([KeyStr, <<" => ">>, ValStr]) | Acc]
-                end,
-                [],
-                PlainMap
-            ),
-            SortedPairs = lists:sort(Pairs),
-            iolist_to_binary([<<"#{">>, lists:join(<<", ">>, SortedPairs), <<"}">>]);
+            Left = beamtalk_list_shape:shrink(Max, 2),
+            iolist_to_binary([<<"#{">>, print_pairs(PlainMap, Left), <<"}">>]);
         Class ->
             case beamtalk_value_print:override(Class) of
                 none ->
-                    beamtalk_text:to_binary(send_map(X, 'printString', []));
+                    print_default(X, Class, Max);
                 _ ->
                     %% An override (e.g. Package>>printString, or an Error
                     %% subclass's, BT-6571) is honoured, bounded, and never
                     %% raises into the text around it (BT-6787).
                     beamtalk_value_print:render(X, Class)
             end
+    end.
+
+%% `Value`'s own `printString` is the structural renderer, called here with what
+%% is left; its own cap would let every nested collection start afresh. Any other
+%% default (`Object`'s, or that of a class that is not registered) is sent.
+-spec print_default(map(), atom(), beamtalk_list_shape:limit()) -> binary().
+print_default(X, Class, Max) ->
+    case beamtalk_dispatch:method_owner(Class, 'printString') of
+        {ok, 'Value', _Module} when Max =/= infinity ->
+            beamtalk_object_printer:structural_from_state(X, Max);
+        _ ->
+            beamtalk_text:to_binary(send_map(X, 'printString', []))
+    end.
+
+%% The `key => value` pairs of a Dictionary, in the order of their texts. The
+%% keys decide that order, so each key is rendered, but a value only when its
+%% turn comes and there is room for it.
+-spec print_pairs(map(), beamtalk_list_shape:limit()) -> iodata().
+print_pairs(_Map, Max) when Max < 0 ->
+    [];
+print_pairs(Map, Max) ->
+    Labels = [{<<(print_string(K, Max))/binary, " => ">>, V} || K := V <- Map],
+    Sorted = lists:sort(fun({A, _}, {B, _}) -> A =< B end, Labels),
+    print_sorted_pairs(Sorted, Max).
+
+-spec print_sorted_pairs([{binary(), term()}], beamtalk_list_shape:limit()) -> iodata().
+print_sorted_pairs(Pairs, Max) when Pairs =:= []; Max < 0 ->
+    [];
+print_sorted_pairs([{Label, _} | _] = Pairs, Max) ->
+    %% Keys that print alike, such as a String and a Binary of the same bytes,
+    %% leave the order to the values.
+    Size = byte_size(Label),
+    {Alike, Rest} = lists:splitwith(
+        fun({Other, _}) -> binary:longest_common_prefix([Label, Other]) =:= Size end, Pairs
+    ),
+    Texts = lists:sort([
+        <<L/binary, (print_string(V, max(0, beamtalk_list_shape:shrink(Max, byte_size(L)))))/binary>>
+     || {L, V} <- Alike
+    ]),
+    Left = beamtalk_list_shape:shrink(Max, iolist_size(Texts) + 2 * length(Texts)),
+    case Rest of
+        [] -> lists:join(<<", ">>, Texts);
+        _ -> [lists:join(<<", ">>, Texts), <<", ">> | print_sorted_pairs(Rest, Left)]
     end.
 
 -doc """
