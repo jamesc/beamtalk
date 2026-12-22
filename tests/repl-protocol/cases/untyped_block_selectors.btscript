@@ -1,0 +1,62 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6664: on:do: / ensure: / whileTrue: at the REPL, sent to a binding, whose
+// type the compiler does not know. A Block runs the intrinsic; any other object
+// answers with its own method.
+
+// @load stdlib/test/fixtures/Bt6640Router.bt
+// @load stdlib/test/fixtures/bt6664countdown.bt
+
+r := Bt6640Router new
+// => _
+
+r on: "abc" do: [:n | n * 2]
+// => 6
+
+r ensure: [1]
+// => 101
+
+r whileTrue: [1]
+// => 201
+
+b := [1 / 0]
+// => _
+
+b on: Error do: [:e | "caught"]
+// => "caught"
+
+// A loop held in a binding threads the bindings its body writes.
+n := 0
+// => 0
+
+countdown := Bt6664Countdown spawnWith: #{#left => 3}
+// => _
+
+more := [countdown next]
+// => _
+
+more whileTrue: [n := n + 1]
+// => nil
+
+n
+// => 3
+
+countup := Bt6664Countdown spawnWith: #{#left => 2}
+// => _
+
+done := [countup next not]
+// => _
+
+done whileFalse: [n := n + 1]
+// => nil
+
+n
+// => 5
+
+// The user's own method cannot hand the write back.
+r whileTrue: [n := n + 1]
+// => ERROR: Bt6640Router answers 'whileTrue:' with a method outside the stdlib
+
+n
+// => 5
