@@ -15,6 +15,7 @@ Shared leaf helpers for the loader modules: class-name atom extraction, scoped b
 
 %% How often a load is retried while the module's old code is still there (a
 %% process runs it, or a racing load left it), `?NOT_PURGED_RETRY_MS` apart.
+-define(SOFT_PURGE_RETRIES, 25).
 -define(NOT_PURGED_RETRIES, 25).
 -define(NOT_PURGED_RETRY_MS, 20).
 %% How many processes a message about old code names.
@@ -224,7 +225,9 @@ load_binary_scoped(ModuleName, LoadPath, Binary, Classes) ->
             ok = beamtalk_runtime_api:clear_pending_load_errors_by_names(class_name_atoms(Classes)),
             %% BT-5928: past this claim an interrupt can no longer stop the install.
             ok = beamtalk_workspace_install_job:claim_commit(),
-            load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, Classes)
+            load_binary_retrying(
+                ModuleName, LoadPath, Binary, ?SOFT_PURGE_RETRIES, ?NOT_PURGED_RETRIES, Classes
+            )
         end,
         fun(Busy) -> {error, Busy} end
     ).
@@ -236,7 +239,9 @@ naming those the load ended, as for a class (BT-6784).
 """.
 -spec load_module_binary(atom(), string(), binary()) -> {module, atom()} | {error, term()}.
 load_module_binary(ModuleName, LoadPath, Binary) ->
-    load_binary_retrying(ModuleName, LoadPath, Binary, ?NOT_PURGED_RETRIES, []).
+    load_binary_retrying(
+        ModuleName, LoadPath, Binary, ?SOFT_PURGE_RETRIES, ?NOT_PURGED_RETRIES, []
+    ).
 
 -doc """
 The error for an edit refused while another edit is running (`no_wait`, or a
@@ -373,11 +378,15 @@ class_keys(Classes) ->
 %% server's autoload). If the race outlasts the retries, the load fails with an
 %% error naming the class (BT-5724).
 %%
-%% One budget of `Retries` covers both waits.
--spec load_binary_retrying(atom(), string(), binary(), non_neg_integer(), [map()]) ->
+%% The two waits have a budget each, `Waits` and `Retries`: a process that uses up
+%% the first must not leave the load to fail at the first race. `Waits` is shared
+%% by all the attempts, so a load waits half a second at most for each cause.
+-spec load_binary_retrying(
+    atom(), string(), binary(), non_neg_integer(), non_neg_integer(), [map()]
+) ->
     {module, atom()} | {error, term()}.
-load_binary_retrying(ModuleName, LoadPath, Binary, Retries, Classes) ->
-    RetriesLeft = soft_purge(ModuleName, Retries),
+load_binary_retrying(ModuleName, LoadPath, Binary, Waits, Retries, Classes) ->
+    WaitsLeft = soft_purge(ModuleName, Waits),
     %% Described now: a killed process answers nothing afterwards.
     %% Also after a clean purge: a load from outside the single writer may have
     %% finished since, and left old code of its own.
@@ -389,17 +398,17 @@ load_binary_retrying(ModuleName, LoadPath, Binary, Retries, Classes) ->
     Result = code:load_binary(ModuleName, LoadPath, Binary),
     ok = report_ended(ModuleName, Classes, Holders),
     case Result of
-        {error, not_purged} when RetriesLeft =:= 0 ->
+        {error, not_purged} when Retries =:= 0 ->
             {error, not_purged_error(ModuleName, Classes, old_code_holders(ModuleName))};
         {error, not_purged} ->
             wait_before_retry(),
-            load_binary_retrying(ModuleName, LoadPath, Binary, RetriesLeft - 1, Classes);
+            load_binary_retrying(ModuleName, LoadPath, Binary, WaitsLeft, Retries - 1, Classes);
         _ ->
             Result
     end.
 
 %% Purge `ModuleName`'s old code without killing anyone, waiting for the processes
-%% that run it. Answers the retries left: 0 when some may still run it.
+%% that run it. Answers the waits left: 0 when some may still run it.
 -spec soft_purge(atom(), non_neg_integer()) -> non_neg_integer().
 soft_purge(_ModuleName, 0) ->
     0;
