@@ -50,11 +50,11 @@ supervisor_intensity_test() ->
 children_count_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
 
-    %% Should have 14 children: workspace_capability_guard, workspace_meta, workspace_changelog,
+    %% Should have 17 children: workspace_capability_guard, workspace_meta, workspace_changelog,
     %% workspace_signature_store, workspace_shape_store,
     %% workspace_shape_recheck_worker, workspace_findings_store,
     %% transcript_stream, workspace_bootstrap, repl_server,
-    %% idle_monitor, actor_sup, session_sup.
+    %% idle_monitor, session_sup.
     %% Workspace is a class-side facade (no gen_server).
     %% the class_events / bindings_events / flush_events pub/sub
     %% gen_servers were retired — those push streams now ride the SystemAnnouncer
@@ -72,7 +72,7 @@ children_count_test() ->
     %% BT-5826: repl_test_stops added.
     %% BT-5923: workspace_install_job_sup added.
     %% BT-5952: workspace_edit_executor added.
-    ?assertEqual(18, length(ChildSpecs)).
+    ?assertEqual(17, length(ChildSpecs)).
 
 children_ids_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -100,7 +100,6 @@ children_ids_test() ->
     ?assertNot(lists:member(beamtalk_flush_events, Ids)),
     ?assert(lists:member(beamtalk_repl_server, Ids)),
     ?assert(lists:member(beamtalk_idle_monitor, Ids)),
-    ?assert(lists:member(beamtalk_actor_sup, Ids)),
     ?assert(lists:member(beamtalk_session_sup, Ids)),
     ?assert(lists:member(beamtalk_workspace_bootstrap, Ids)),
     %% BT-5826: the stops recorded for stoppable test runs.
@@ -158,17 +157,6 @@ idle_monitor_spec_test() ->
     [MonitorSpec] = MonitorSpecs,
     ?assertEqual(worker, maps:get(type, MonitorSpec)),
     ?assertEqual(permanent, maps:get(restart, MonitorSpec)).
-
-actor_sup_spec_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
-
-    %% Find actor_sup child spec
-    [ActorSupSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_actor_sup],
-
-    %% Should be a supervisor, permanent
-    ?assertEqual(supervisor, maps:get(type, ActorSupSpec)),
-    ?assertEqual(permanent, maps:get(restart, ActorSupSpec)),
-    ?assertEqual({beamtalk_actor_sup, start_link, []}, maps:get(start, ActorSupSpec)).
 
 session_sup_spec_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -338,7 +326,6 @@ all_children_alive_test() ->
             beamtalk_repl_test_stops,
             beamtalk_repl_server,
             beamtalk_idle_monitor,
-            beamtalk_actor_sup,
             beamtalk_session_sup
         ],
         ActualIds = [Id || {Id, _Pid, _Type, _Modules} <- Children],
@@ -407,12 +394,6 @@ idle_monitor_config_propagation_test() ->
     ?assertEqual(1800, maps:get(max_idle_seconds, MonitorConfig)).
 
 %%% Shutdown configuration tests
-
-actor_sup_shutdown_infinity_test() ->
-    {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
-
-    [ActorSupSpec] = [S || S <- ChildSpecs, maps:get(id, S) == beamtalk_actor_sup],
-    ?assertEqual(infinity, maps:get(shutdown, ActorSupSpec)).
 
 session_sup_shutdown_infinity_test() ->
     {ok, {_SupFlags, ChildSpecs}} = beamtalk_workspace_sup:init(test_config()),
@@ -533,13 +514,13 @@ workspace_meta_config_test() ->
 %%% from) a mode shows up here.
 
 %% Ids common to every mode, in start order: capability guard, staging,
-%% install-job supervisor (BT-5923), edit executor (BT-5952), meta, changelog, bootstrap, test-run stops (BT-5826), actor_sup.
+%% install-job supervisor (BT-5923), edit executor (BT-5952), meta, changelog, bootstrap, test-run stops (BT-5826).
 base_child_ids() ->
     [beamtalk_workspace_capability_guard, beamtalk_workspace_staging] ++
         [beamtalk_workspace_install_job_sup] ++
         [beamtalk_workspace_edit_executor] ++
         [beamtalk_workspace_meta, beamtalk_workspace_changelog] ++
-        [beamtalk_workspace_bootstrap, beamtalk_repl_test_stops, beamtalk_actor_sup].
+        [beamtalk_workspace_bootstrap, beamtalk_repl_test_stops].
 
 live_development_child_ids() ->
     [
@@ -875,8 +856,7 @@ run_mode_no_tcp_port_required_test() ->
 run_mode_required_children_present_test() ->
     Ids = child_ids(run_mode_config()),
     ?assert(lists:member(beamtalk_workspace_meta, Ids)),
-    ?assert(lists:member(beamtalk_workspace_bootstrap, Ids)),
-    ?assert(lists:member(beamtalk_actor_sup, Ids)).
+    ?assert(lists:member(beamtalk_workspace_bootstrap, Ids)).
 
 %%% Mode passed to workspace_meta
 

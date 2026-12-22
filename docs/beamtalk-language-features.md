@@ -249,6 +249,13 @@ Actor subclass: Counter
   incrementBy: delta => self.value := self.value + delta
 ```
 
+### A Spawned Actor Has No Supervisor
+
+`spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` start an actor that has no supervisor and isn't linked to its creator. If it crashes, the crash is logged and the actor stays gone: nothing restarts it, and the process that created it carries on. A later synchronous send to it raises an `actor_dead` error.
+
+- **To have it restarted**, make it a child of a supervisor: list it in a `Supervisor subclass:`'s `childSpecs` and start the tree with `supervise`, or start it under a `DynamicSupervisor` (see [Supervision Trees](#supervision-trees-adr-0059)).
+- **To be told when it stops**, use `monitor` on the actor, or `spawnMonitored` / `spawnMonitoredWith:` to create the monitor together with the process. The `spawnMonitored` forms are described under [Actor Lifecycle Hooks](#actor-lifecycle-hooks).
+
 ### Actor Lifecycle Hooks
 
 Actors support two optional lifecycle hooks:
@@ -295,7 +302,7 @@ Server subclass: Connection
 ```
 
 - Sent to `self` from inside one of the actor's own methods, the stop takes effect **after the current message has been handled** — a pending caller still gets its reply — then the actor terminates. (The same applies to `self stop`.) From another process it is `gen_server:stop/3`: the call returns once the actor has terminated (default timeout 5 seconds), and stopping an already-stopped actor succeeds silently.
-- `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, or the spawner of a `spawnAs:` actor — plain `spawn`/`spawnWith:` do not link) receives the exit signal, as with any OTP process exit.
+- `#normal`, `#shutdown` and `{shutdown, term}` tuples are **clean** stops: no crash report, and a `#transient` supervised child is not restarted. Any other reason — a Symbol like `#boom`, an exception — is a **crash**: it is logged, a `#transient` child is restarted, and any process linked to the actor (its supervisor, for a supervised child — `spawn`, `spawnWith:`, `spawnAs:` and `spawnWith:as:` do not link the actor to its creator) receives the exit signal, as with any OTP process exit.
 - Stopping itself from `initialize` (`self stop` or `self stopWith:`) makes the `spawn` fail, since the actor is gone before it is handed back.
 - A stop requested earlier in a method still happens if the method then raises: the caller gets the error, then the actor stops.
 
@@ -5487,7 +5494,7 @@ This matters in practice: you can call `WebApp supervise` at every entry point o
 
 `Error` is reserved for outcomes the caller cannot trivially ignore:
 - `#supervisor_start_failed` — `start_link` returned a non-`already_started` reason (init crash, config error, resource exhaustion).
-- `#child_start_failed` — child's `init/1` raised, or the supervisor rejected the spec.
+- `#child_start_failed` — child's `init/1` raised, or the supervisor rejected the spec. As for `#supervisor_start_failed`, `details` carries the child's own error as `cause`, or, when there is none, the `reason`: `#system_limit` when the node is at its process limit.
 - `#terminate_failed` — `supervisor:terminate_child/2` returned a reason other than `not_found`.
 - `#stale_handle` — the supervisor is not running, or exited while the call was under way (killed, stopped, or out of restarts). `details` carries `reason` (`#noproc` for one already gone). No handle call leaks the raw exit.
 - `#node_down` — the handle names a supervisor on another node that cannot be reached (down, partitioned, or too slow to answer). The supervisor may still be running, so this is not a stale handle; `details` carries `node` and `reason` (`#nodedown`, `#noconnection` or `#timeout`). Every supervisor handle call (`args`, `count`, `stop`, the child calls above) reports it the same way, where a local handle would report `#stale_handle`.
@@ -6683,7 +6690,7 @@ Workspace changes clear                           // drop the pending ChangeLog 
                                                   //   (already-installed patches stay in memory
                                                   //    until workspace restart — use `revert:` to
                                                   //    actually re-install the prior method body)
-Workspace changes revert: anEntry                 // undo one patch (re-install prior body)
+Workspace changes revert: anEntry                 // undo one change (e.g. re-install the prior body)
 // or open the file, reconcile by hand, then:
 Workspace flush                                   // retry once disk matches expectations
 ```
@@ -6918,7 +6925,7 @@ current project's source tree. `Workspace flush` writes only entries where
 | `do: block` | `Nil` | Iterate active entries |
 | `select: block` | `List` | Filter **all** entries (reaches orphans, prior-epoch, and shadowed entries too) |
 | `dirtyMethods` | `Dictionary` | `#{Class => Set(selectors)}` for the active set |
-| `revert: anEntry` | class | Re-install `prev_source` for that entry (itself a durable patch) |
+| `revert: anEntry` | class, or `nil` for a new class | Undo the most recent active change to that entry's method or class: re-install the prior body (itself a durable patch), remove what was added, or restore what was removed or renamed |
 | `clear` | `ChangeLog` | Discard every pending entry without writing to disk (memory keeps the patches until restart) |
 | `flushKinds: kinds` | `FlushResult` | Flush only entries matching a Set of `#instance` / `#class` / `#'new-class'` / `#'remove-method'` / `#'remove-class'` / `#'rename-class'` / `#'rename-method'` / `#'class-def'` / `#human` / `#agent` symbols (both dimensions AND together) |
 | `allEntries` | `List(ChangeEntry)` | Every logged entry, including prior-epoch, orphan, shadowed, and clean entries |

@@ -354,7 +354,9 @@ raise_owner_gone(ClassName, Selector, Reason) ->
     no_return().
 raise_owner_not_started(ClassName, Selector, Reason) ->
     beamtalk_class_dispatch:raise_class_unavailable(
-        ClassName, Selector, {constructor_owner_not_started, Reason}
+        ClassName,
+        Selector,
+        {constructor_owner_not_started, beamtalk_supervisor_errors:start_reason(Reason)}
     ).
 
 %%====================================================================

@@ -240,7 +240,8 @@ runs_user_code(_) ->
 
 -doc """
 Run `Fun` in a heap-capped worker and wait at most `Timeout` ms for its
-answer: `{ok, Result}`, or `error` if it raised, was heap-killed or timed out.
+answer: `{ok, Result}`, or `error` if it raised, was heap-killed, timed out or could not
+be started (the node is at its process limit, BT-6884).
 
 The worker never outlives the call or the caller: the caller kills it on
 timeout, and a watchdog process (which spawns the worker, and monitors the
@@ -264,23 +265,49 @@ run_bounded(Fun, Timeout) ->
     %% no instant at which a live worker has no watchdog: if the caller dies at
     %% any point, the watchdog (monitoring it from its first action; a monitor
     %% on an already dead process fires at once) kills the worker.
-    Watchdog = spawn(fun() -> watchdog(Caller, Alias, Fun, Deadline, Timeout) end),
     Result =
-        receive
-            {Alias, worker, Worker} ->
-                await_bounded(Worker, Alias, Deadline)
-        after Timeout ->
-            Watchdog ! {Alias, stop},
-            error
+        try spawn(fun() -> watchdog(Caller, Alias, Fun, Deadline, Timeout) end) of
+            Watchdog ->
+                receive
+                    {Alias, worker, Worker} ->
+                        await_bounded(Worker, Alias, Deadline);
+                    {Alias, no_worker} ->
+                        error
+                after Timeout ->
+                    Watchdog ! {Alias, stop},
+                    error
+                end
+        catch
+            error:system_limit -> error
         end,
     _ = erlang:unalias(Alias),
     ok = flush(Alias),
     Result.
 
--spec watchdog(pid(), reference(), fun(() -> term()), integer(), pos_integer()) -> true.
+-spec watchdog(pid(), reference(), fun(() -> term()), integer(), pos_integer()) -> ok.
 watchdog(Caller, Alias, Fun, Deadline, Timeout) ->
     CallerRef = erlang:monitor(process, Caller),
-    {Worker, WorkerRef} = spawn_opt(
+    try spawn_worker(Alias, Fun, Deadline) of
+        {Worker, WorkerRef} ->
+            Alias ! {Alias, worker, Worker},
+            receive
+                {'DOWN', CallerRef, process, _, _} -> ok;
+                {'DOWN', WorkerRef, process, _, _} -> ok;
+                %% The caller gave up before it knew the worker.
+                {Alias, stop} -> ok
+            after Timeout + ?WATCHDOG_GRACE_MS -> ok
+            end,
+            true = exit(Worker, kill),
+            ok
+    catch
+        error:system_limit ->
+            Alias ! {Alias, no_worker},
+            ok
+    end.
+
+-spec spawn_worker(reference(), fun(() -> term()), integer()) -> {pid(), reference()}.
+spawn_worker(Alias, Fun, Deadline) ->
+    spawn_opt(
         fun() ->
             _ = erlang:put(?DEADLINE_KEY, Deadline),
             Result =
@@ -297,16 +324,7 @@ watchdog(Caller, Alias, Fun, Deadline, Timeout) ->
                 size => ?WORKER_MAX_HEAP_WORDS, kill => true, error_logger => false
             }}
         ]
-    ),
-    Alias ! {Alias, worker, Worker},
-    receive
-        {'DOWN', CallerRef, process, _, _} -> ok;
-        {'DOWN', WorkerRef, process, _, _} -> ok;
-        %% The caller gave up before it knew the worker.
-        {Alias, stop} -> ok
-    after Timeout + ?WATCHDOG_GRACE_MS -> ok
-    end,
-    exit(Worker, kill).
+    ).
 
 -spec await_bounded(pid(), reference(), integer()) -> {ok, term()} | error.
 await_bounded(Worker, Alias, Deadline) ->

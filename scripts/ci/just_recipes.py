@@ -106,6 +106,13 @@ def capture(cmd, env=None, cwd=None):
     return proc.returncode, proc.stdout
 
 
+def utf8_stdio():
+    """Print UTF-8 whatever the console's code page is (cp1252 on a Windows runner)."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def have(program):
     return shutil.which(program) is not None
 
@@ -240,46 +247,6 @@ def cmd_runtime_paths(_args):
         return 1
     env = {**os.environ, "BEAMTALK_NO_FILE_LOG": "1", "BEAMTALK_NO_FOREGROUND_PRUNE": "1"}
     return run(["rebar3", "eunit", "--cover=false", "--module=" + ",".join(selected)], env=env)
-
-
-# ── test-os-dependent ──────────────────────────────────────────────────────────
-
-
-def cmd_os_tests(args):
-    """`test-os-dependent` (BT-6871): every stage runs, so one run names every failure.
-
-    BUnit runs whole: every `beamtalk test <file>` compiles all the fixtures again, so
-    the OS-dependent files one at a time took many times as long as the suite.
-    """
-    if not require_build("run-test-bunit"):
-        return 1
-    env = {**os.environ, "BEAMTALK_NO_FILE_LOG": "1", "BEAMTALK_NO_FOREGROUND_PRUNE": "1",
-           "ERL_EPMD_PORT": os.environ.get("ERL_EPMD_PORT") or args.epmd_port}
-    failed = []
-
-    def stage(name, rc_of):
-        out(f"── {name} ──")
-        start = time.monotonic()
-        rc = rc_of()
-        out(f"── {name}: {'ok' if rc == 0 else f'FAILED (exit {rc})'} in {time.monotonic() - start:.0f}s ──")
-        if rc != 0:
-            failed.append(name)
-
-    stdlib_dir = "apps/beamtalk_stdlib/test"
-    stage("EUnit stdlib", lambda: subprocess.call(
-        resolve(["rebar3", "eunit", "--cover=false", f"--dir={stdlib_dir}"]), env=env, cwd=RUNTIME))
-    # The path-sensitive modules outside stdlib (BT-5746), and the exec helper's port tests.
-    in_stdlib = {f.stem for f in (RUNTIME / stdlib_dir).glob("*.erl")}
-    modules = [m for m in path_modules()[0] if m not in in_stdlib] + ["beamtalk_exec_port_io_tests"]
-    stage("EUnit paths and exec port", lambda: subprocess.call(
-        resolve(["rebar3", "eunit", "--cover=false", "--module=" + ",".join(modules)]), env=env, cwd=RUNTIME))
-    stage("BUnit", lambda: cmd_run_lang(argparse.Namespace(what="bunit", extra="")))
-    stage("cargo test -p beamtalk-exec", lambda: run(["cargo", "test", "-p", "beamtalk-exec", "--quiet"]))
-    if failed:
-        out(f"❌ failed: {', '.join(failed)}")
-        return 1
-    out("✅ OS-dependent tests complete")
-    return 0
 
 
 # ── nextest / cargo recipes ────────────────────────────────────────────────────
@@ -1329,9 +1296,7 @@ def cmd_git_bash(args):
 
 
 def main(argv=None):
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+    utf8_stdio()
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("runtime")
@@ -1343,9 +1308,6 @@ def main(argv=None):
     s.add_argument("isolation_args", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_isolation)
     sub.add_parser("runtime-paths").set_defaults(fn=cmd_runtime_paths)
-    os_tests = sub.add_parser("os-tests")
-    os_tests.add_argument("--epmd-port", required=True)
-    os_tests.set_defaults(fn=cmd_os_tests)
     sub.add_parser("check-path-modules").set_defaults(fn=cmd_check_path_modules)
     s = sub.add_parser("slow-cli")
     s.add_argument("--filterset", required=True)
