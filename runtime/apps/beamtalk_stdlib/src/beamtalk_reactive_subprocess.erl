@@ -431,12 +431,13 @@ format_status(Status) ->
 
 -doc """
 The `{Slots, Selectors}` metadata a compiled actor bakes in. Exported for the
-runtime's `proc_lib` crash report filter, which looks it up by this module.
-No state slot is secret: the child's environment is not kept.
+runtime's crash and supervisor report filter, which looks it up by this module.
+The slots are the start config keys that hold the child's environment, which
+a supervisor's reports would print (BT-6768). The state does not keep it.
 """.
 -spec '__beamtalk_secrets'() -> beamtalk_actor_redaction:secrets().
 '__beamtalk_secrets'() ->
-    {[], ['writeLine:']}.
+    {[env, cleanEnv, clean_env], ['writeLine:']}.
 
 -doc "No-op hot reload.".
 -spec code_change(term(), map(), term()) -> {ok, map()}.
