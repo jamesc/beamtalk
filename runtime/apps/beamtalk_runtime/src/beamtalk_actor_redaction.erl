@@ -172,8 +172,7 @@ or, for a `native:` actor, in its backing module. Yes if that cannot be read.
 -spec declares_secrets(module()) -> boolean().
 declares_secrets(Module) ->
     try
-        {module, Module} = code:ensure_loaded(Module),
-        module_slots(Module) =/= []
+        loaded_module_slots(Module) =/= []
     catch
         _:_ -> true
     end.
@@ -537,10 +536,17 @@ redact_supervisor_info(Info) ->
 pool_child_slots(Info) ->
     {dictionary, Dict} = lists:keyfind(dictionary, 1, Info),
     case lists:keyfind(?CHILD_CLASS_KEY, 1, Dict) of
-        {_, {_Class, Module}} -> module_slots(Module);
-        {_, {_Class, Module, _Kind}} -> module_slots(Module);
+        {_, {_Class, Module}} -> loaded_module_slots(Module);
+        {_, {_Class, Module, _Kind}} -> loaded_module_slots(Module);
         false -> []
     end.
+
+%% As `module_slots/1`, but an unloaded module is loaded first, and one that can't
+%% be is an error instead of "no secrets".
+-spec loaded_module_slots(module()) -> [atom()].
+loaded_module_slots(Module) ->
+    {module, Module} = code:ensure_loaded(Module),
+    module_slots(Module).
 
 %% The secret slots of every class whose module is named by an MFA or a stack
 %% frame anywhere in `Term`.

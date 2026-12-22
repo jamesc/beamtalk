@@ -1636,6 +1636,23 @@ bs_fail_hides_the_fields_of_a_value_with_its_own_print_test_() ->
             ]
         ]}.
 
+%% BT-6798: only the part of a wide term that the message can show is walked.
+bs_fail_walks_only_what_the_message_shows_test_() ->
+    Wide = lists:duplicate(1000, #{x => 1}),
+    [
+        {Title, fun() ->
+            Hidden = beamtalk_exception_handler:bs_fail_hide(Term, 20),
+            ?assert(erts_debug:flat_size(Hidden) < 1000),
+            Format = fun(T) -> lists:flatten(io_lib:format("~0tP", [T, 20])) end,
+            ?assertEqual(Format(Term), Format(Hidden))
+        end}
+     || {Title, Term} <- [
+            {"list", Wide},
+            {"tuple", list_to_tuple(Wide)},
+            {"tuple in a tuple", {a, list_to_tuple(Wide)}}
+        ]
+    ].
+
 %% A future nested in a container is never awaited by the formatter: the
 %% container is rendered with the bounded Erlang term format, so the error
 %% path cannot block (EUnit's 5 s default timeout would fail this test).

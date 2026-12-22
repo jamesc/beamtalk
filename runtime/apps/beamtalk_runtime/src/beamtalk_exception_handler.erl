@@ -80,6 +80,9 @@ helpers called by that generated code: `wrap/1` and `matches_class/2`.
     contains_calling_self/1,
     is_exception_class/1
 ]).
+-ifdef(TEST).
+-export([bs_fail_hide/2]).
+-endif.
 
 %% Small helpers of the caught-raise path (BT-6688).
 -compile(
@@ -778,7 +781,7 @@ bs_fail_term(Value) ->
 
 %% `Term` with each value whose class overrides `printString` replaced by
 %% `{ClassName, '...'}`. `Depth` counts as `~P` does, one level per nesting and
-%% per list element, and nothing is kept past it, so the cost has the same bound
+%% per list or tuple element, and nothing is kept past it, so the cost has the same bound
 %% as the message.
 -spec bs_fail_hide(term(), integer()) -> term().
 bs_fail_hide(Term, Depth) when
@@ -788,7 +791,8 @@ bs_fail_hide(Term, Depth) when
 bs_fail_hide([Head | Tail], Depth) ->
     [bs_fail_hide(Head, Depth - 1) | bs_fail_hide(Tail, Depth - 1)];
 bs_fail_hide(Tuple, Depth) when is_tuple(Tuple) ->
-    list_to_tuple([bs_fail_hide(Element, Depth - 1) || Element <- tuple_to_list(Tuple)]);
+    %% Each element uses up a level, as in a list; `'...'` marks the cut.
+    list_to_tuple(bs_fail_hide_elements(tuple_to_list(Tuple), Depth - 1));
 bs_fail_hide(Map, Depth) when is_map(Map) ->
     case bs_fail_own_print(Map) of
         {true, ClassName} -> {ClassName, '...'};
@@ -796,6 +800,14 @@ bs_fail_hide(Map, Depth) when is_map(Map) ->
     end;
 bs_fail_hide(Term, _Depth) ->
     Term.
+
+-spec bs_fail_hide_elements([term()], integer()) -> [term()].
+bs_fail_hide_elements([_ | _], Depth) when Depth < 0 ->
+    ['...'];
+bs_fail_hide_elements([Element | Rest], Depth) ->
+    [bs_fail_hide(Element, Depth) | bs_fail_hide_elements(Rest, Depth - 1)];
+bs_fail_hide_elements([], _Depth) ->
+    [].
 
 %% The first `Left` entries only: `?BS_FAIL_VALUE_DEPTH` of them fill the message.
 -spec bs_fail_hide_entries(

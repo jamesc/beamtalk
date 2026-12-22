@@ -1083,6 +1083,29 @@ crashed_pool_hides_queued_start_args_test_() ->
      || {Kind, Module, Args} <- secret_children()
     ].
 
+%% The child class is loaded to read its secrets; one that can't be hides everything.
+crashed_pool_of_an_unloaded_child_class_hides_queued_start_args_test_() ->
+    Args = #{value => ?START_ARG},
+    [
+        {"loadable", fun() ->
+            Module = 'bt@secret_vault_actor',
+            {module, Module} = code:ensure_loaded(Module),
+            [Slot | _] = beamtalk_actor_redaction:secret_slots(Module),
+            _ = code:purge(Module),
+            true = code:delete(Module),
+            Events = crash_pool_with_queued_start(Module, #{Slot => ?START_ARG}),
+            ?assertMatch(
+                [{'$gen_call', _, {start_child, [#{Slot := ?R}]}} | _], queued_messages(Events)
+            ),
+            assert_no_start_arg(Events)
+        end},
+        {"missing", fun() ->
+            Events = crash_pool_with_queued_start(bt_no_such_module, Args),
+            ?assertEqual(?R, queued_messages(Events)),
+            assert_no_start_arg(Events)
+        end}
+    ].
+
 crashed_pool_without_secrets_shows_queued_start_args_test() ->
     Args = #{value => ?START_ARG},
     ?assertMatch(
