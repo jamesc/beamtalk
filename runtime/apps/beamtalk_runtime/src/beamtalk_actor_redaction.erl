@@ -444,7 +444,10 @@ redact_supervisor_crash(#{state := State} = Report) ->
             Report
         )
     catch
-        _:_ -> maps:merge(Report, #{state => ?REDACTED, last_message => ?REDACTED, log => []})
+        _:_ ->
+            maps:merge(Report, #{
+                state => ?REDACTED, last_message => ?REDACTED, reason => ?REDACTED, log => []
+            })
     end.
 
 %% The secret slots of every class whose module is named by an MFA or a stack

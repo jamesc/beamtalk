@@ -872,3 +872,21 @@ supervisor_crash_report_keeps_its_own_keys_test() ->
         {Format, FormatArgs} = gen_server:format_log(Out),
         ?assertNotEqual(nomatch, string:find(io_lib:format(Format, FormatArgs), "terminating"))
     end).
+
+supervisor_crash_report_fails_closed_test() ->
+    with_secrets_override({raise, boom}, fun() ->
+        Args = #{token => ?START_ARG},
+        Report = #{
+            label => {gen_server, terminate},
+            name => s,
+            last_message => Args,
+            state => {state, s, [{beamtalk_supervisor, start_actor_child, [?MODULE, Args]}]},
+            log => [Args],
+            reason => {crash, Args}
+        },
+        Event = #{level => error, msg => {report, Report}, meta => #{}},
+        #{msg := {report, Out}} = beamtalk_actor_redaction:crash_report_filter(Event, []),
+        ?assertEqual(
+            Report#{last_message := ?R, state := ?R, log := [], reason := ?R}, Out
+        )
+    end).
