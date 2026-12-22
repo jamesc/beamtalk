@@ -394,9 +394,9 @@ remove_local_method(ClassName, Selector, Side, Author) ->
             beamtalk_error:raise(Structured);
         {error, Reason} ->
             Error0 = beamtalk_error:new(runtime_error, ClassName, Selector),
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Could not remove method: ~tp", [Reason])
-            ),
+            Msg = beamtalk_error:format_text("Could not remove method: ~tp", [
+                Reason
+            ]),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end.
 
@@ -778,13 +778,11 @@ rename_rewrite_failed_error(OldName, Reason) ->
 -spec rename_partial_failure_error(atom(), atom(), term()) -> #beamtalk_error{}.
 rename_partial_failure_error(OldName, NewName, Reason) ->
     Error0 = beamtalk_error:new(runtime_error, OldName),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "Renamed ~tp to ~tp, but rewriting its reference sites failed after "
-            "validation passed (partial state — the class's own identity has "
-            "already moved; investigate before retrying): ~ts",
-            [OldName, NewName, reason_text(Reason)]
-        )
+    Msg = beamtalk_error:format_text(
+        "Renamed ~tp to ~tp, but rewriting its reference sites failed after "
+        "validation passed (partial state — the class's own identity has "
+        "already moved; investigate before retrying): ~ts",
+        [OldName, NewName, reason_text(Reason)]
     ),
     beamtalk_error:with_message(Error0, Msg).
 
@@ -794,7 +792,7 @@ rename_partial_failure_error(OldName, NewName, Reason) ->
 reason_text(#beamtalk_error{message = {beamtalk_string, Message}}) when is_binary(Message) ->
     Message;
 reason_text(Reason) ->
-    io_lib:format("~tp", [Reason]).
+    io_lib:format("~tp", [beamtalk_value_redaction:redact(Reason)]).
 
 %% Full site list: the union of `referencesTo:`/`direct_subclasses/1`
 %% translated into `rewrite_site()` maps, plus the class's own declaration
@@ -1043,12 +1041,10 @@ raise_references_unresolved(ClassNameBin, {OwnerBin, Side, SelectorBin}, Reason,
             beamtalk_error:new(
                 runtime_error, binary_to_atom(ClassNameBin, utf8), 'renameTo:'
             ),
-            beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "Cannot rename: the references to ~ts in ~ts~ts>>~ts could not be "
-                    "found (~tp: ~ts). Nothing was changed.",
-                    [ClassNameBin, OwnerBin, SideText, SelectorBin, Reason, Message]
-                )
+            beamtalk_error:format_text(
+                "Cannot rename: the references to ~ts in ~ts~ts>>~ts could not be "
+                "found (~tp: ~ts). Nothing was changed.",
+                [ClassNameBin, OwnerBin, SideText, SelectorBin, Reason, Message]
             )
         )
     ).
@@ -1216,13 +1212,11 @@ install_class_rename(OldName, NewName, #{not_flushable_reason := <<"dynamic">>})
             Pid;
         {error, Reason} ->
             Error0 = beamtalk_error:new(runtime_error, OldName),
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format(
-                    "The dynamic class's own registration could not move, so no reference sites were rewritten: ~tp",
-                    [
-                        Reason
-                    ]
-                )
+            Msg = beamtalk_error:format_text(
+                "The dynamic class's own registration could not move, so no reference sites were rewritten: ~tp",
+                [
+                    Reason
+                ]
             ),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end;
@@ -1254,12 +1248,10 @@ install_class_rename(OldName, NewName, _Classification) ->
 -spec rename_install_incomplete_error(atom(), atom()) -> #beamtalk_error{}.
 rename_install_incomplete_error(OldName, NewName) ->
     Error0 = beamtalk_error:new(runtime_error, OldName),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format(
-            "renameTo: reported success but '~tp' was never installed under '~tp'; "
-            "the old class was left untouched",
-            [OldName, NewName]
-        )
+    Msg = beamtalk_error:format_text(
+        "renameTo: reported success but '~tp' was never installed under '~tp'; "
+        "the old class was left untouched",
+        [OldName, NewName]
     ),
     beamtalk_error:with_message(Error0, Msg).
 
@@ -1389,9 +1381,9 @@ do_compile_source(Self, Selector, Source, Intent) ->
             );
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Could not compile method: ~tp", [Reason])
-            ),
+            Msg = beamtalk_error:format_text("Could not compile method: ~tp", [
+                Reason
+            ]),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end.
 
@@ -1442,9 +1434,9 @@ classPrecheckCompileSource(Self, Selector, Source) ->
             );
         {error, Reason} ->
             Error0 = beamtalk_error:new(compile_failed, ClassName),
-            Msg = beamtalk_error:chars_to_binary(
-                io_lib:format("Could not precheck method: ~tp", [Reason])
-            ),
+            Msg = beamtalk_error:format_text("Could not precheck method: ~tp", [
+                Reason
+            ]),
             beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg))
     end.
 
@@ -1460,9 +1452,9 @@ ensure_precheck_source_binary(Source, _ClassName) when is_binary(Source) ->
     Source;
 ensure_precheck_source_binary(Source, ClassName) ->
     Error0 = beamtalk_error:new(type_error, ClassName),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("precheckCompile:source: expects a String body, got: ~tp", [Source])
-    ),
+    Msg = beamtalk_error:format_text("precheckCompile:source: expects a String body, got: ~tp", [
+        Source
+    ]),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg)).
 
 %% Encode a `beamtalk_recheck:result()' as a Beamtalk-facing Dictionary,
@@ -1550,9 +1542,9 @@ ensure_source_binary(_Selector, Source, _Intent, _ClassName) when is_binary(Sour
 ensure_source_binary(_Selector, Source, Intent, ClassName) ->
     Error0 = beamtalk_error:new(type_error, ClassName),
     SelectorName = intent_selector(Intent),
-    Msg = beamtalk_error:chars_to_binary(
-        io_lib:format("~ts expects a String body, got: ~tp", [SelectorName, Source])
-    ),
+    Msg = beamtalk_error:format_text("~ts expects a String body, got: ~tp", [
+        SelectorName, Source
+    ]),
     beamtalk_error:raise(beamtalk_error:with_message(Error0, Msg)).
 
 %% Surface selector for the public message: `compile:source:' is durable,

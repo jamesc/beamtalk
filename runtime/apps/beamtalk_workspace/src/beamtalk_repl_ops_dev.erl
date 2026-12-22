@@ -475,9 +475,9 @@ handle_list_classes(Params) ->
                         beamtalk_repl_errors:make(
                             runtime_error,
                             'Object',
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format("Failed to list classes: ~tp", [AllClassesErr])
-                            ),
+                            beamtalk_error:format_text("Failed to list classes: ~tp", [
+                                AllClassesErr
+                            ]),
                             <<"Is the runtime started?">>
                         )}
             end
@@ -591,7 +591,7 @@ property_overrides([{Option, Key, {ok, Value}, Valid, Expected} | Rest], Acc) ->
                         <<"' must be ">>,
                         Expected,
                         <<", got: ">>,
-                        io_lib:format("~tp", [Value])
+                        io_lib:format("~tp", [beamtalk_value_redaction:redact(Value)])
                     ])
                 )}
     end.
@@ -619,7 +619,7 @@ profiled(Params, Run) ->
                     'TestRunner',
                     iolist_to_binary([
                         <<"'profile' must be true or false, got: ">>,
-                        io_lib:format("~tp", [Other])
+                        io_lib:format("~tp", [beamtalk_value_redaction:redact(Other)])
                     ])
                 )}
     end.
@@ -818,9 +818,9 @@ compile_class_source(ClassBin, ClassAtom, ClassPid) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     ClassAtom,
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Cannot read source file ~ts: ~tp", [SourcePath, Reason])
-                    )
+                    beamtalk_error:format_text("Cannot read source file ~ts: ~tp", [
+                        SourcePath, Reason
+                    ])
                 )}
     end.
 
@@ -883,7 +883,9 @@ run_test_op(undefined) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(io_lib:format("Test run failed: ~tp", [Reason]))
+                    beamtalk_error:format_text("Test run failed: ~tp", [
+                        Reason
+                    ])
                 )}
     end;
 run_test_op(ClassName) when is_binary(ClassName) ->
@@ -905,9 +907,9 @@ run_test_op(ClassName) when is_binary(ClassName) ->
                         beamtalk_repl_errors:make(
                             runtime_error,
                             'TestRunner',
-                            beamtalk_error:chars_to_binary(
-                                io_lib:format("Test run failed for ~ts: ~tp", [ClassName, Reason])
-                            )
+                            beamtalk_error:format_text("Test run failed for ~ts: ~tp", [
+                                ClassName, Reason
+                            ])
                         )}
             end
     end.
@@ -929,9 +931,9 @@ run_replay_op(Token) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Test replay failed: ~tp", [Reason])
-                    )
+                    beamtalk_error:format_text("Test replay failed: ~tp", [
+                        Reason
+                    ])
                 )}
     end.
 
@@ -966,9 +968,9 @@ run_test_op_file(FilePath) ->
                 beamtalk_repl_errors:make(
                     runtime_error,
                     'TestRunner',
-                    beamtalk_error:chars_to_binary(
-                        io_lib:format("Test run failed for file ~ts: ~tp", [FilePath, Reason])
-                    )
+                    beamtalk_error:format_text("Test run failed for file ~ts: ~tp", [
+                        FilePath, Reason
+                    ])
                 )}
     end.
 
@@ -1384,7 +1386,7 @@ validate_list_classes_filter(FilterBin) when is_binary(FilterBin) ->
         {error, badarg} -> {error, FilterBin}
     end;
 validate_list_classes_filter(Other) ->
-    {error, beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other]))}.
+    {error, beamtalk_error:term_text(Other)}.
 
 -doc """
 Filter predicate for list-classes op.

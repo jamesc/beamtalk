@@ -25,28 +25,20 @@ fifo_path(Name) ->
     filename:join(beamtalk_test_fs:base_dir(), "bt_fifo_" ++ os:getpid() ++ "_" ++ Name).
 
 -doc """
-Run `Fun(Fifo)` against a fresh FIFO, or skip where there is none (Windows, or
-no `mkfifo`).
+Run `Fun(Fifo)` against a fresh FIFO on Linux; elsewhere do nothing.
+
+`File` uses the reader on Linux only (`wants_stream_reader/1`), and it only
+works there. Windows has no `mkfifo`. On macOS the VM polls the port's
+descriptor with `kqueue`, which does not report the end of file of a FIFO, so
+a read that waits for it never answers (BT-6821).
 """.
 with_fifo(Name, Fun) ->
     case os:type() of
-        {unix, _} ->
-            with_fifo_unix(Name, Fun);
-        _ ->
-            ok
-    end.
-
--doc """
-`with_fifo/2` for the `File` entry points, which stream only on Linux (see
-`beamtalk_file_stream_reader:wants_stream_reader/1`).
-""".
-with_linux_fifo(Name, Fun) ->
-    case os:type() of
-        {unix, linux} -> with_fifo_unix(Name, Fun);
+        {unix, linux} -> with_fifo_linux(Name, Fun);
         _ -> ok
     end.
 
-with_fifo_unix(Name, Fun) ->
+with_fifo_linux(Name, Fun) ->
     Fifo = fifo_path(Name),
     _ = file:delete(Fifo),
     _ = os:cmd("mkfifo " ++ Fifo),
@@ -96,7 +88,7 @@ line_strings(Lines) ->
 %%% ============================================================================
 
 open_do_answers_fifo_lines_as_they_arrive_test() ->
-    with_linux_fifo("open_do", fun(Fifo) ->
+    with_fifo("open_do", fun(Fifo) ->
         Writer = start_writer(Fifo, <<"a\n">>, <<"b\nc">>),
         Result = beamtalk_file:'open:do:'(list_to_binary(Fifo), fun(Handle) ->
             Stream = beamtalk_file:handleLines(Handle),
@@ -112,7 +104,7 @@ open_do_answers_fifo_lines_as_they_arrive_test() ->
     end).
 
 lines_answers_fifo_lines_as_they_arrive_test() ->
-    with_linux_fifo("lines", fun(Fifo) ->
+    with_fifo("lines", fun(Fifo) ->
         Writer = start_writer(Fifo, <<"first\n">>, <<"second\n">>),
         #{'isOk' := true, 'okValue' := Stream} = beamtalk_file:lines(list_to_binary(Fifo)),
         beamtalk_stream:do(Stream, fun(Line) ->

@@ -1,0 +1,21 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// Version 2 of pending_reload_waiter.bt: the same state, another `handleInfo:`.
+
+typed Server subclass: PendingReloadWaiter
+  state: call :: PendingCall | Nil = nil
+  state: got :: Dynamic = nil
+
+  start: worker :: Actor -> Nil =>
+    self.call := PendingCall send: #park to: worker
+    nil
+
+  got -> Dynamic => self.got
+
+  version -> Integer => 2
+
+  handleInfo: msg :: Object -> Nil =>
+    self.call isNil
+      ifFalse: [(self.call answerIn: msg) ifNotNil: [:answer | self.got := {#v2, answer unwrap}]]
+    nil

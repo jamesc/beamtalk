@@ -668,6 +668,11 @@ diagnostic_categories! {
     /// `_ -> nil` arm. No `@expect` category suppresses this one by design
     /// (the catch-all arm is the fix); `@expect all` still covers it.
     HandleInfoNoCatchAll, config: Some("handleinfo-no-catch-all"), expect: None;
+    /// A `PendingCall send:to:` in an actor that never sees the answer (ADR
+    /// 0168 § 5): a plain `Actor`, or a `Server` with no `handleInfo:`. No
+    /// `@expect` category of its own (a `handleInfo:` is the fix); `@expect
+    /// all` still covers it.
+    PendingCallUnanswered, config: Some("pending-call-unanswered"), expect: None;
     /// A local annotation narrower than its right-hand side, such as
     /// `n :: Integer := opts at: #max` (BT-4719): nothing checks the claim at
     /// runtime, so it is an unchecked cast. Opt-in: dropped unless the

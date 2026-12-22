@@ -142,6 +142,9 @@ kind_to_class(future_expired) -> 'RuntimeError';
 %% BT-3968: `continueWith:` outside the actor's own dispatching callback.
 kind_to_class(invalid_continuation) -> 'RuntimeError';
 kind_to_class(invalid_defer) -> 'RuntimeError';
+%% ADR 0168: a PendingCall made to its own sender, used by another process, or
+%% answered by a `^` whose method has returned.
+kind_to_class(invalid_pending_call) -> 'RuntimeError';
 kind_to_class(future_not_awaited) -> 'RuntimeError';
 kind_to_class(internal_error) -> 'RuntimeError';
 %% Classified raw-error kinds (bucket A user-input, bucket C resource/env).
@@ -491,7 +494,7 @@ wrap_raw({?BT_ORDERING_TYPE_ERROR_TAG, Left, Op, Right} = Reason, _Context) ->
     );
 wrap_raw({badkey, Key}, Context) ->
     {Sel, Cls} = breadcrumb(Context),
-    Core = beamtalk_error:chars_to_binary(io_lib:format("key not found: ~tp", [Key])),
+    Core = beamtalk_error:format_text("key not found: ~tp", [Key]),
     Message = located(Sel, Cls, Core),
     Hint = <<"Use 'includesKey:' to test first, or 'at:ifAbsent:' to supply a default.">>,
     wrap_classified(classify_kind({badkey, Key}), Cls, Sel, Message, Hint, #{
@@ -571,7 +574,7 @@ wrap_raw(Other, Context) ->
         classify_kind(Other),
         Cls,
         Sel,
-        beamtalk_error:chars_to_binary(io_lib:format("~tp", [Other])),
+        beamtalk_error:term_text(Other),
         undefined,
         #{reason => Other}
     ).
@@ -776,13 +779,14 @@ bs_fail_term(Value) ->
             beamtalk_value_print:elided(ClassName);
         false ->
             Shown = bs_fail_hide(Value, ?BS_FAIL_VALUE_DEPTH),
-            beamtalk_error:chars_to_binary(io_lib:format("~0tP", [Shown, ?BS_FAIL_VALUE_DEPTH]))
+            beamtalk_error:format_text("~0tP", [Shown, ?BS_FAIL_VALUE_DEPTH])
     end.
 
 %% `Term` with each value whose class overrides `printString` replaced by
-%% `{ClassName, '...'}`. `Depth` counts as `~P` does, one level per nesting and
-%% per list or tuple element, and nothing is kept past it, so the cost has the same bound
-%% as the message.
+%% `{ClassName, '...'}`, and the secret fields of the others replaced (BT-6812).
+%% `Depth` counts as `~P` does, one level per nesting and per list or tuple
+%% element, and nothing is kept past it, so the cost has the same bound as the
+%% message.
 -spec bs_fail_hide(term(), integer()) -> term().
 bs_fail_hide(Term, Depth) when
     Depth < 0, (is_list(Term) orelse is_map(Term) orelse is_tuple(Term))
@@ -795,8 +799,11 @@ bs_fail_hide(Tuple, Depth) when is_tuple(Tuple) ->
     list_to_tuple(bs_fail_hide_elements(tuple_to_list(Tuple), Depth - 1));
 bs_fail_hide(Map, Depth) when is_map(Map) ->
     case bs_fail_own_print(Map) of
-        {true, ClassName} -> {ClassName, '...'};
-        false -> bs_fail_hide_entries(maps:next(maps:iterator(Map)), Depth, ?BS_FAIL_VALUE_DEPTH)
+        {true, ClassName} ->
+            {ClassName, '...'};
+        false ->
+            Shown = beamtalk_value_redaction:redact_fields(Map),
+            bs_fail_hide_entries(maps:next(maps:iterator(Shown)), Depth, ?BS_FAIL_VALUE_DEPTH)
     end;
 bs_fail_hide(Term, _Depth) ->
     Term.
@@ -980,7 +987,7 @@ ensure_wrapped(exit, Reason, Stacktrace) ->
         class = undefined,
         selector = undefined,
         message = beamtalk_primitive:string_from_binary(
-            beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason]))
+            beamtalk_error:term_text(Reason)
         ),
         hint = undefined,
         details = #{reason => Reason}
@@ -1011,7 +1018,7 @@ ensure_wrapped(throw, Reason, Stacktrace) ->
                 class = undefined,
                 selector = undefined,
                 message = beamtalk_primitive:string_from_binary(
-                    beamtalk_error:chars_to_binary(io_lib:format("~tp", [Reason]))
+                    beamtalk_error:term_text(Reason)
                 ),
                 hint = undefined,
                 details = #{reason => Reason}
@@ -1438,7 +1445,7 @@ signal_message(Message) when is_atom(Message) ->
     signal_message(atom_to_binary(Message, utf8));
 signal_message(Message) ->
     %% Convert other types to binary for robustness
-    signal_message(beamtalk_error:chars_to_binary(io_lib:format("~tp", [Message]))).
+    signal_message(beamtalk_error:term_text(Message)).
 
 -doc """
 Raise a new exception with a message, preserving the exception class.
@@ -1475,7 +1482,7 @@ to_message(Message) when is_binary(Message) ->
 to_message(Message) when is_atom(Message) ->
     to_message(atom_to_binary(Message, utf8));
 to_message(Message) ->
-    to_message(beamtalk_error:chars_to_binary(io_lib:format("~tp", [Message]))).
+    to_message(beamtalk_error:term_text(Message)).
 
 -doc """
 Re-signal a caught exception with a new message (`e signal: msg`, BT-6198).

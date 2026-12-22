@@ -84,7 +84,8 @@ Returns `{ok, ResultMap}` where ResultMap contains:
   - `deleted_count` — number of deleted files
   - `total_files` — total file count including deleted
 
-Returns `{error, #beamtalk_error{}}` if no beamtalk.toml found.
+Returns `{error, #beamtalk_error{}}` if no beamtalk.toml found, or if the
+project or a dependency needs a newer Beamtalk (`min-beamtalk`, BT-6837).
 """.
 -spec sync_project(string(), map()) ->
     {ok, map()} | {error, #beamtalk_error{}}.
@@ -107,7 +108,16 @@ sync_project(Path, Options) ->
                     <<"Provide a directory path containing beamtalk.toml">>
                 )};
         true ->
-            Result = do_sync_project(AbsPath, IncludeTests, Force, SessionPid, PackageName),
+            Result =
+                case check_min_beamtalk(AbsPath) of
+                    {ok, ToolchainWarnings} ->
+                        add_warnings(
+                            ToolchainWarnings,
+                            do_sync_project(AbsPath, IncludeTests, Force, SessionPid, PackageName)
+                        );
+                    {error, _} = Unsupported ->
+                        Unsupported
+                end,
             %% BT-6625: a node started outside a project learns its root from
             %% the first project it loads, so `:help <ProjectAlias>` finds the
             %% project's aliases. Every caller (the `load-project` op, the
@@ -122,6 +132,47 @@ sync_project(Path, Options) ->
             end,
             Result
     end.
+
+%% Whether this toolchain is new enough for the project and its dependencies
+%% (BT-6837). The compiler port reads the manifests (no TOML parsing in Erlang)
+%% and writes the message, the one `beamtalk build` gives. Runs before anything
+%% is loaded. A port that cannot answer is not a reason to refuse the load: the
+%% compiles that follow report it.
+-spec check_min_beamtalk(string()) -> {ok, [binary()]} | {error, #beamtalk_error{}}.
+check_min_beamtalk(AbsPath) ->
+    case beamtalk_compiler:check_min_beamtalk(beamtalk_native_text:from_native(AbsPath)) of
+        supported ->
+            {ok, []};
+        {allowed, Message} ->
+            ?LOG_WARNING("~ts", [Message], #{domain => [beamtalk, runtime]}),
+            {ok, [Message]};
+        {refused, Message} ->
+            {error,
+                beamtalk_repl_errors:make(
+                    unsupported_toolchain,
+                    'Workspace',
+                    Message,
+                    <<
+                        "`beamtalk doctor` also names the newest package versions that support "
+                        "this Beamtalk. After changing beamtalk.toml, run `beamtalk build`. The "
+                        "variable is read when the workspace starts"
+                    >>
+                )};
+        {error, Reason, Detail} ->
+            ?LOG_DEBUG(
+                "min-beamtalk not checked: ~p ~ts",
+                [Reason, Detail],
+                #{domain => [beamtalk, runtime]}
+            ),
+            {ok, []}
+    end.
+
+-spec add_warnings([binary()], {ok, map()} | {error, #beamtalk_error{}}) ->
+    {ok, map()} | {error, #beamtalk_error{}}.
+add_warnings(New, {ok, #{warnings := Warnings} = Result}) ->
+    {ok, Result#{warnings := New ++ Warnings}};
+add_warnings(_New, {error, _} = Error) ->
+    Error.
 
 -doc "Core sync logic, called after validating beamtalk.toml exists.".
 -spec do_sync_project(string(), boolean(), boolean(), pid() | undefined, binary() | undefined) ->
@@ -406,8 +457,8 @@ format_dep_error(Mod, Reason) ->
     #{
         <<"path">> => atom_to_binary(Mod, utf8),
         <<"kind">> => <<"dep_activation_error">>,
-        <<"message">> => beamtalk_error:chars_to_binary(
-            io_lib:format("Failed to activate dependency module ~tp: ~tp", [Mod, Reason])
+        <<"message">> => beamtalk_error:format_text(
+            "Failed to activate dependency module ~tp: ~tp", [Mod, Reason]
         )
     }.
 

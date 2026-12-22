@@ -412,15 +412,12 @@ test_spawn_with_arg() ->
     gen_server:stop(Obj#beamtalk_object.pid).
 
 test_kill_actor_spawned_via_class_survives_class() ->
-    %% handle_spawn/4 runs *inside* the class gen_server process
-    %% when reached via the {spawn, Args} dynamic-dispatch handler — the
-    %% exact scenario the bug report describes. Before the fix, safe_spawn
-    %% used gen_server:start_link, linking the new actor to the class
-    %% process; exit(ActorPid, kill) then propagated over that link and
-    %% killed the class gen_server too (losing hot patches).
+    %% A dynamic spawn links the new actor to neither its sender nor the class
+    %% process, so killing the actor stops neither.
     ok = beamtalk_test_class:ensure_counter_loaded(),
     CounterPid = beamtalk_class_registry:whereis_class('Counter'),
-    {ok, #beamtalk_object{pid = ActorPid} = Obj} = gen_server:call(CounterPid, {spawn, []}),
+    #beamtalk_object{pid = ActorPid} =
+        Obj = beamtalk_class_dispatch:class_send(CounterPid, spawn, []),
     ?assertEqual('Counter', Obj#beamtalk_object.class),
     ?assert(is_process_alive(ActorPid)),
     ?assert(is_process_alive(CounterPid)),

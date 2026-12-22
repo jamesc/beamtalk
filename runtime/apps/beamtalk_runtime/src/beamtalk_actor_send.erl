@@ -42,12 +42,15 @@ reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
     sealed_self_reply/2
 ]).
 
+%% ADR 0168: the request and the answer of a sync send, for a caller that does
+%% not wait in between (`beamtalk_pending_call`). The format stays in this module.
+-export([call_request/4, read_reply/4, raise_receiver_down/4, needs_resolved_pid/1]).
+
 %% Driven directly on a `$bt_nlr` result by the unit tests.
 -ifdef(TEST).
 -export([
     unwrap_dispatch_result/2,
     spawn_future_watcher/3,
-    needs_resolved_pid/1,
     cast_needs_resolved_pid/1
 ]).
 -endif.
@@ -65,6 +68,7 @@ reaches them (`examples/cluster/src/demo.bt` does, to probe ADR 0126).
         get_otel_ctx/0,
         check_call_stack/2,
         wire_sync_call/5,
+        local_request/3,
         unwrap_call_reply/3,
         local_call/3
     ]}
@@ -667,12 +671,9 @@ raise_call_exit(Reason, Stack, Selector, Dest, NoProc) ->
         timeout ->
             raise_timeout(Dest, Selector);
         {unreachable, _Why} ->
-            Node =
-                case Dest of
-                    {_, NameNode} -> NameNode;
-                    Pid -> node(Pid)
-                end,
-            raise_node_down(beamtalk_call_failure:unreachable_node(Reason, Node), Selector);
+            raise_node_down(
+                beamtalk_call_failure:unreachable_node(Reason, dest_node(Dest)), Selector
+            );
         other when is_tuple(Reason), tuple_size(Reason) =:= 2 ->
             %% `{normal, _}`, `{shutdown, _}`, `{killed, _}`, custom stop
             %% reasons: the actor died mid-call, so it is unavailable.
@@ -698,8 +699,66 @@ wire_sync_call(ActorPid, Selector, Args, PropCtx, CallTimeout) ->
         true ->
             remote_wire_call(ActorPid, Selector, Args, PropCtx, CallTimeout);
         false ->
-            local_call(ActorPid, {Selector, Args, PropCtx}, CallTimeout)
+            local_call(ActorPid, local_request(Selector, Args, PropCtx), CallTimeout)
     end.
+
+-doc """
+The request a sync send of `Selector` puts to `Dest`, without sending it (ADR
+0168). For a `Dest` on another node it is wire-encoded, and an argument that
+can't be encoded raises here, as for the sync send.
+""".
+-spec call_request(pid() | {atom(), node()}, atom(), list(), map()) -> term().
+call_request(Dest, Selector, Args, PropCtx) ->
+    case dest_node(Dest) =:= node() of
+        true -> local_request(Selector, Args, PropCtx);
+        false -> remote_request(Selector, Args, PropCtx)
+    end.
+
+-spec local_request(atom(), list(), map()) -> term().
+local_request(Selector, Args, PropCtx) ->
+    {Selector, Args, PropCtx}.
+
+-spec remote_request(atom(), list(), map()) -> term().
+remote_request(Selector, Args, PropCtx) ->
+    case beamtalk_wire:encode(Args) of
+        {ok, WireArgs} ->
+            {?BT_WIRE_TAG, ?BT_WIRE_VERSION, call, Selector, WireArgs, PropCtx};
+        {error, EncErr} ->
+            beamtalk_exception_handler:reraise(EncErr#beamtalk_error{selector = Selector})
+    end.
+
+-doc """
+The value in the reply `Reply` to a `call_request/4` made to `Dest`, or the
+raise a sync send would end in (ADR 0168).
+""".
+-spec read_reply(pid() | {atom(), node()}, term(), atom(), atom()) -> term().
+read_reply(Dest, Reply, Selector, Class) ->
+    Decoded =
+        case dest_node(Dest) =:= node() of
+            true -> Reply;
+            false -> decode_call_result(Reply, Selector)
+        end,
+    unwrap_call_reply(Decoded, Selector, Class).
+
+-doc """
+Raise what a sync send to `Dest` raises when the receiver ends with `Reason`
+before it has answered (ADR 0168). `NoProc` is as in `raise_call_exit/5`.
+
+A receiver whose own exit reason is `timeout` is dead. In a sync send that reason
+can't be told from the call's own timeout, but a pending call has none.
+""".
+-spec raise_receiver_down(
+    term(), pid() | {atom(), node()}, atom(), actor_dead | {no_such_process, atom()}
+) -> no_return().
+raise_receiver_down(timeout, _Dest, Selector, _NoProc) ->
+    raise_actor_dead(Selector);
+raise_receiver_down(Reason, Dest, Selector, NoProc) ->
+    %% The shape `gen_server:call` exits with.
+    raise_call_exit({Reason, {gen_server, call, [Dest]}}, [], Selector, Dest, NoProc).
+
+-spec dest_node(pid() | {atom(), node()}) -> node().
+dest_node({_Name, Node}) -> Node;
+dest_node(Pid) -> node(Pid).
 
 -doc """
 A `gen_server:call` to an actor on another node (ADR 0126 §5.1), addressed
@@ -716,14 +775,8 @@ promises.
     pid() | {atom(), node()}, atom(), list(), map(), default | timeout()
 ) -> term().
 remote_wire_call(Dest, Selector, Args, PropCtx, CallTimeout) ->
-    case beamtalk_wire:encode(Args) of
-        {ok, WireArgs} ->
-            Msg = {?BT_WIRE_TAG, ?BT_WIRE_VERSION, call, Selector, WireArgs, PropCtx},
-            RawResult = local_call(Dest, Msg, CallTimeout),
-            decode_call_result(RawResult, Selector);
-        {error, EncErr} ->
-            beamtalk_exception_handler:reraise(EncErr#beamtalk_error{selector = Selector})
-    end.
+    Msg = remote_request(Selector, Args, PropCtx),
+    decode_call_result(local_call(Dest, Msg, CallTimeout), Selector).
 
 -spec local_call(pid() | {atom(), node()}, term(), default | timeout()) -> term().
 
@@ -1294,7 +1347,8 @@ direct_registered_send(_Ref, _Selector, _SendTimeout) ->
 %% the caller (see direct_registered_send/3). Matched by name only, whatever
 %% the arity, so a wrong-arity send also keeps today's path.
 %% beamtalk_actor_send_selector_tests checks that every selector the sync pid
-%% send paths (`sync_send_pid/4,5`) special-case is listed here.
+%% send paths (`sync_send_pid/4,5`) special-case is listed here. A pending call
+%% refuses these selectors, since no message would be sent (ADR 0168 §2).
 -spec needs_resolved_pid(atom()) -> boolean().
 needs_resolved_pid(isAlive) -> true;
 needs_resolved_pid(isRegistered) -> true;
@@ -1383,10 +1437,10 @@ no_such_process_error_record(Name, Selector) ->
         no_such_process,
         unknown,
         Selector,
-        beamtalk_error:chars_to_binary(
-            io_lib:format(
-                "No process is currently registered under name '~tp'", [Name]
-            )
+        beamtalk_error:format_text(
+            "No process is currently registered under name '~tp'", [
+                Name
+            ]
         )
     ),
     beamtalk_error:with_details(Error, #{name => Name}).

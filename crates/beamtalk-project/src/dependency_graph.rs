@@ -350,7 +350,7 @@ pub fn walk_dependencies<P: WalkPolicy>(
 
 /// The offline policy: skip what is not on disk, tolerate an unreadable
 /// manifest, never fail.
-struct OfflinePolicy;
+pub(crate) struct OfflinePolicy;
 
 impl WalkPolicy for OfflinePolicy {
     type Error = std::convert::Infallible;

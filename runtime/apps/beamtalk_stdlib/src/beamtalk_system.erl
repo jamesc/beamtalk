@@ -26,6 +26,7 @@ detecting the operating system and architecture, and querying process info.
 | `erlangVersion`     | OTP version string                       |
 | `pid`               | OS process ID                            |
 | `uniqueId`          | Unique positive monotonic integer         |
+| `uptime`            | How long the node has been up             |
 """.
 
 %% `halt/0,1` shadow the auto-imported `erlang:halt/0,1` BIFs; we always call the
@@ -35,7 +36,7 @@ detecting the operating system and architecture, and querying process info.
 -export([getEnv/1, getEnv/2]).
 -export([setEnv/2, unsetEnv/1]).
 -export([osPlatform/0, osFamily/0, architecture/0, hostname/0]).
--export([erlangVersion/0, pid/0, uniqueId/0]).
+-export([erlangVersion/0, pid/0, uniqueId/0, uptime/0]).
 -export([halt/0, halt/1]).
 %% Shared with beamtalk_program (`Program exit:` has the same range check).
 -export([raise_exit_status_range/3]).
@@ -49,6 +50,12 @@ detecting the operating system and architecture, and querying process info.
 %%% ============================================================================
 %%% Public API
 %%% ============================================================================
+
+-doc "How long the node has been up, from the monotonic clock.".
+-spec uptime() -> beamtalk_duration:t().
+uptime() ->
+    Native = erlang:monotonic_time() - erlang:system_info(start_time),
+    beamtalk_duration:milliseconds(erlang:convert_time_unit(Native, native, millisecond)).
 
 -doc "Read an environment variable. Returns nil if not set.".
 -spec getEnv(beamtalk_string:t() | binary()) -> beamtalk_string:t() | 'nil'.

@@ -92,8 +92,8 @@
 %%     index_out_of_bounds | empty_collection | empty_queue | not_found |
 %%     class_not_found | class_unavailable | no_superclass | class_already_exists |
 %%     selector_not_found | dispatch_error | callback_failed | actor_dead |
-%%     invalid_continuation | invalid_defer | future_not_awaited |
-%%     future_expired |
+%%     invalid_continuation | invalid_defer | invalid_pending_call |
+%%     future_not_awaited | future_expired |
 %%     internal_error | key_error | pattern_mismatch | unknown_field |
 %%     argument_error | resource_error | process_not_found | timeout_error |
 %%     type_error | instantiation_error | erlang_exit | erlang_throw | signal |
@@ -195,6 +195,10 @@
 %% `beamtalk_actor_redaction`, which redacts secret-selector entries in a
 %% crash report's process dictionary (BT-4666).
 -define(PENDING_CONTINUE_KEY, '$bt_pending_continue').
+
+%% @doc What a view, a log or a printed text shows in place of a secret
+%% (`beamtalk_actor_redaction`, `beamtalk_value_redaction`).
+-define(BT_REDACTED, <<"[redacted]">>).
 
 %% @doc ADR 0126 §3 timeout (ms) for a bounded `erpc:call/5` to a peer node —
 %% remote spawn/lookup (`beamtalk_actor`), `Node>>shapeManifest`, and

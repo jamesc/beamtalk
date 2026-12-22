@@ -1995,15 +1995,11 @@ meta_fast_path_reflection_test_() ->
         %%% classRemoveFromSystemByName with a real class-spawned live actor
         %%% ============================================================================
         %% Unlike stop_class_actors_with_registry_test_ above (a bare `spawn/1` fun,
-        %% never linked to anything), this spawns the actor *through* the class
-        %% gen_server's real `{spawn, _}` handler — `erlang:apply(Module, spawn, [])`
-        %% inside `handle_call({spawn, _}, ...)` — which is exactly how the now-removed
-        %% link used to form (`beamtalk_actor:safe_spawn/2` ran with the class
-        %% gen_server as `self()`, and `gen_server:start_link` linked it to the new
-        %% actor). Before the fix, `stop_class_actors/1`'s kill below would take the
-        %% class process down too, and the unconditional `gen_server:stop(ClassPid)`
-        %% a few lines later in `classRemoveFromSystemByName/1` would then crash
-        %% this test with `noproc` instead of returning cleanly.
+        %% never linked to anything), this spawns the actor through a dynamic class
+        %% send. The actor is linked to nothing: `stop_class_actors/1`'s kill must take
+        %% neither the sender nor the class process down, or the
+        %% `gen_server:stop(ClassPid)` that follows would exit `noproc` out of
+        %% `classRemoveFromSystemByName/1`.
         ?_test(begin
             %% A disposable class module whose own `spawn/0` delegates to
             %% the stable `test_class_actor` fixture as the actor's
@@ -2029,9 +2025,8 @@ meta_fast_path_reflection_test_() ->
             },
             {ok, ClassPid} = beamtalk_object_class:start(ClassName, ClassInfo),
 
-            %% Real spawn through the class gen_server's own process.
-            {ok, #beamtalk_object{pid = ActorPid}} =
-                gen_server:call(ClassPid, {spawn, []}),
+            #beamtalk_object{pid = ActorPid} =
+                beamtalk_class_dispatch:class_send(ClassPid, spawn, []),
             ?assert(is_process_alive(ActorPid)),
 
             try

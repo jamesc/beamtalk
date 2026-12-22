@@ -37,6 +37,8 @@ beamtalk-process = { workspace = true }
 [dev-dependencies]
 # why: BT-5028 — serialises the unit tests that spawn children.
 serial_test.workspace = true
+# why: BT-6821 — a directory for the links `--read-link` reads.
+tempfile = { workspace = true }
 
 [build-dependencies]
 beamtalk-build.workspace = true

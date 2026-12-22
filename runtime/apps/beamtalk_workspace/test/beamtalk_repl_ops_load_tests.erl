@@ -3200,6 +3200,32 @@ stamp_matches_current_version_check_survives_a_throwing_port_test() ->
         meck:unload(beamtalk_compiler_server)
     end.
 
+%% BT-6837: a project that needs a newer Beamtalk is refused with the port's
+%% message, before anything is loaded; with the escape the message is a warning;
+%% a compiler that cannot answer does not stop the load.
+sync_project_checks_min_beamtalk_test() ->
+    Dir = filename:absname(make_temp_dir()),
+    Message = <<"This project needs a newer Beamtalk">>,
+    meck:new(beamtalk_compiler, [passthrough]),
+    try
+        write_temp_file(Dir, "beamtalk.toml", <<"[package]\nname = \"toonew\"\n">>),
+        ok = file:make_dir(filename:join(Dir, "src")),
+        Answer = fun(Verdict) ->
+            meck:expect(beamtalk_compiler, check_min_beamtalk, fun(_Root) -> Verdict end),
+            beamtalk_workspace_project_sync:sync_project(Dir, #{})
+        end,
+        Refused = Answer({refused, Message}),
+        ?assertMatch({error, #beamtalk_error{kind = unsupported_toolchain}}, Refused),
+        {error, #beamtalk_error{message = {beamtalk_string, Text}}} = Refused,
+        ?assertEqual(Message, Text),
+        ?assertMatch({ok, #{warnings := [Message]}}, Answer({allowed, Message})),
+        ?assertMatch({ok, #{warnings := []}}, Answer(supported)),
+        ?assertMatch({ok, #{warnings := []}}, Answer({error, port_error, <<"down">>}))
+    after
+        meck:unload(beamtalk_compiler),
+        rm_temp_dir(Dir)
+    end.
+
 %% fail_stale_dep_attach/1's ?LOG_ERROR + directed-error path, driven end to
 %% end via sync_project/2 with TWO stale deps (the existing
 %% provenance_stale_dep_fails_attach_test only exercises one) so the

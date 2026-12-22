@@ -593,6 +593,75 @@ crashed_actor_logs_no_planted_value_test() ->
         beamtalk_test_log:stop_capture(Capture)
     end.
 
+%%% ----------------------------------------------------------------------
+%%% Answers of pending calls (ADR 0168)
+%%% ----------------------------------------------------------------------
+
+%% Hidden with no secrets declared, with some, and with `#handleInfo:` listed.
+pending_answer_hidden_in_every_status_test_() ->
+    Tag = [alias | make_ref()],
+    Answer = {Tag, {ok, <<"hunter2">>}},
+    Down = {'DOWN', make_ref(), process, self(), noproc},
+    [
+        {lists:flatten(io_lib:format("~p", [Secrets])), fun() ->
+            Status = #{
+                state => #{count => 1}, message => Answer, log => [{in, Answer}, {in, Down}]
+            },
+            with_secrets_override(Secrets, fun() ->
+                ?assertMatch(
+                    #{
+                        state := #{count := 1},
+                        message := {Tag, ?R},
+                        log := [{in, {Tag, ?R}}, {in, _}]
+                    },
+                    beamtalk_actor_redaction:format_status(?MODULE, Status)
+                )
+            end)
+        end}
+     || Secrets <- [{[], []}, {[token], ['login:']}, {[], ['handleInfo:']}]
+    ].
+
+%% Without secrets nothing else changes.
+only_the_answer_is_hidden_without_secrets_test() ->
+    Down = {'DOWN', make_ref(), process, self(), noproc},
+    Send = {'$gen_call', {self(), make_ref()}, {'login:', [<<"pw">>], #{}}},
+    Reply = {out, {ok, 1}, {self(), make_ref()}, #{count => 1}},
+    Status = #{
+        state => #{token => <<"t">>}, message => Send, log => [{in, Down}, {in, Send}, Reply]
+    },
+    with_secrets_override({[], []}, fun() ->
+        ?assertEqual(Status, beamtalk_actor_redaction:format_status(?MODULE, Status)),
+        Event = crash_event({?MODULE, init, ['Argument__1']}, [Down, Send], [{key, value}]),
+        ?assertEqual(ignore, beamtalk_actor_redaction:crash_report_filter(Event, []))
+    end).
+
+%% A compiled actor that declares nothing: the answer is in its log, and still in
+%% its mailbox when it crashes.
+pending_answer_hidden_in_a_compiled_actors_reports_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Capture = beamtalk_test_log:start_capture(error),
+    Pid = element(4, 'bt@arithmetic_actor':spawn()),
+    MRef = monitor(process, Pid),
+    try
+        Answer = {[alias | make_ref()], {ok, {beamtalk_string, <<?PLANTED_PLAIN>>}}},
+        ok = sys:log(Pid, true),
+        Pid ! Answer,
+        {status, Pid, _, [_PDict, _SysState, _Parent, _Debug, Misc]} = sys:get_status(Pid),
+        assert_nothing_planted([Misc]),
+        true = erlang:suspend_process(Pid),
+        gen_server:cast(Pid, {cast, 'divide:', [0], #{}}),
+        Pid ! Answer,
+        true = erlang:resume_process(Pid),
+        ?awaitMessage({'DOWN', MRef, process, Pid, _}),
+        #{log := Log} = Terminate = await_terminate_report(Pid),
+        ?assertMatch([{in, {[alias | _], ?R}} | _], Log),
+        ProcLib = await_proc_lib_report(Pid),
+        ?assertMatch([{[alias | _], ?R}], proplists:get_value(messages, ProcLib)),
+        assert_nothing_planted([Terminate, ProcLib, beamtalk_test_log:drain()])
+    after
+        beamtalk_test_log:stop_capture(Capture)
+    end.
+
 %% An actor that declares no secrets shows its log and its slots as they are.
 actor_without_secrets_shows_everything_test() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
@@ -1142,9 +1211,10 @@ crashed_pool_without_secrets_shows_queued_start_args_test() ->
         queued_messages(crash_pool_with_queued_start('bt@arithmetic_actor', Args))
     ).
 
-%% What a crash log shows of a value: its fields, whatever its `printString`
-%% answers. A slot declared secret hides the value it holds.
-crash_log_hides_a_value_only_in_a_secret_slot_test() ->
+%% A slot declared secret hides the value it holds; in another slot, the value's
+%% own secret fields are hidden. Here all of them: its class is not known, so its
+%% declaration cannot be read (BT-6812).
+crash_log_hides_a_value_in_a_secret_slot_and_its_secret_fields_test() ->
     Value = fun(Text) -> #{?BT_CLASS_TAG_KEY => 'BtTok', secret => Text} end,
     Events = logged(fun() ->
         {ok, Pid} = gen_server:start(
@@ -1156,8 +1226,9 @@ crash_log_hides_a_value_only_in_a_secret_slot_test() ->
     end),
     [Report] = [R || #{msg := {report, #{label := {gen_server, terminate}} = R}} <- Events],
     ?assertEqual(
-        #{token => ?R, count => Value(<<"in-open-slot">>)}, maps:get(state, Report)
+        #{token => ?R, count => Value(?R)}, maps:get(state, Report)
     ),
     Text = lists:flatten(io_lib:format("~p", [Events])),
     ?assertEqual(nomatch, string:find(Text, "in-secret-slot")),
+    ?assertEqual(nomatch, string:find(Text, "in-open-slot")),
     ?assertEqual(nomatch, string:find(Text, "in-secret-send")).

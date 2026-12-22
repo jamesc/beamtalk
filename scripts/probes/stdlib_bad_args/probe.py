@@ -35,7 +35,7 @@ SKIP_CLASS = {
     "SupervisionNode": "supervision tree", "Parallel": "starts processes", "Pid": "process messaging",
     "Port": "ports / external programs", "Subprocess": "starts OS processes",
     "ReactiveSubprocess": "starts OS processes", "Node": "distribution", "Session": "workspace session",
-    "ReplyTo": "process messaging", "TimeoutProxy": "process messaging", "Timer": "timers / processes",
+    "ReplyTo": "process messaging", "PendingCall": "process messaging", "TimeoutProxy": "process messaging", "Timer": "timers / processes",
     "ProcessDictionary": "mutates the process dictionary", "PersistentTerm": "mutates global VM state",
     "AtomicCounter": "VM-global resource", "Ets": "VM-global tables", "EtsTid": "VM-global tables",
     # I/O, file system, network, OS

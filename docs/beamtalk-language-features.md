@@ -339,18 +339,51 @@ Every actor has a compiled `format_status/1` that applies the declarations:
 | `inspect` (the Inspector), and the REPL, MCP and workspace views of an actor's state | each `secretState` slot's value becomes `"[redacted]"`; for a `native:` actor, each slot its backing module exports (see below) |
 | the separate `proc_lib` crash report a crashing actor also writes | secret sends still queued in its mailbox (`messages`), and in its process dictionary (`dictionary`) secret-selector entries in the pending `continueWith:` queue and secret slots in any actor state still held there, redacted as above by a logger filter the runtime installs |
 | a supervisor's reports about a child (start, crash, restart, failed start), the report of a supervisor that itself crashes, and the Inspector's view of a supervisor | in the child's start arguments (`withArgs:`, `startChild:`), the value given for each `secretState` slot becomes `"[redacted]"`, by the same filter (BT-6768). This includes `startChild:` requests still queued when a dynamic supervisor crashes |
+| the same logged events, last message and mailbox, for the answer of a `PendingCall` | nothing needs declaring: the answer becomes `"[redacted]"` in every actor, because the message does not say which selector it answers ([ADR 0168](ADR/0168-pending-calls.md)) |
 | the caller of a send that fails (dead actor, timeout, unreachable node) | nothing needs declaring: the `actor_dead`, `timeout` or `node_down` error names the selector and holds no arguments, for any selector, and the dispatch telemetry events and traces of that send leave the request out. If the actor crashed, its own crash reason is still in those events and traces, with any value that reason carries (see below). Erlang code that uses `gen_server:call` on the actor's pid itself gets OTP's exit reason, which holds the whole request |
 
-- Both methods default to `#()` on `Actor`, which leaves status output exactly as before. A subclass's lists **add to** its superclass's.
+- Both methods default to `#()` on `Actor`, which leaves status output as it is, except for the answers of pending calls. A subclass's lists **add to** its superclass's.
 - The body must be a **literal list of symbols**: the compiler reads it at compile time and bakes it into the actor module, so no user code runs while OTP formats a status or crash report. Anything else is a compile error. A `secretState` name that is not a state slot, or a `secretSelectors` name the class does not understand, is a compile warning. Calling `SessionStore secretState` still answers the class's own list.
 - **Plain messages (BT-6762).** A message sent with `aServer pid send: msg`, a timer or a monitor has no selector to list. List `#handleInfo:` in `secretSelectors` to redact all of them for that server: `{#loaded, definition}` shows as `{#loaded, "[redacted]"}`, a Value shows its class name in the same form, a message that is a bare symbol (`#tick`) is unchanged, and anything else (a String, a List, a tuple that does not start with a symbol) shows only `"[redacted]"`. It applies to every plain message, so one nobody thought to list is covered too.
 - **This protects logs and views; it is not an access control.** Anyone with Erlang access to the node (a remote shell, `observer`, or FFI calls such as `Erlang sys get_state:`) can read an actor's memory. `sys:get_state`, `sys:log(Pid, get)`, `sys:log(Pid, print)`, `sys:log_to_file`, `sys:trace`, and the raw process dictionary and debug terms that `sys:get_status` returns beside the formatted status all show raw values, and with `sys:log` on that debug term holds the whole raw log. Don't print or log those results for an actor with secrets.
-- The crash **reason** and its stacktrace are not redacted in the actor's own `gen_server` crash report, or in the dispatch telemetry and trace of the send that failed. The `proc_lib` report and a supervisor's reports redact only a value stored under a secret slot's name in a Dictionary there. Don't raise an error whose message or value carries a secret. A raw Erlang error inside a method (a failed match, a `function_clause`) can also carry slot values in its reason or stacktrace.
+- The crash **reason** and its stacktrace are not redacted by these declarations in the actor's own `gen_server` crash report, or in the dispatch telemetry and trace of the send that failed. The `proc_lib` report and a supervisor's reports redact only a value stored under a secret slot's name in a Dictionary there. Don't raise an error whose message or value carries a secret. A raw Erlang error inside a method (a failed match, a `function_clause`) can also carry slot values in its reason or stacktrace.
 - Native actors (`native:`, ADR 0056) are not covered: their backing gen_server is hand-written, so declaring either method on one is a warning. Implement `format_status/1` in the backing module instead. To redact its state in the Inspector and the `inspect` views, and its start arguments in a supervisor's reports, export `'__beamtalk_secrets'/0` from the backing module. Only values under a listed key of a Dictionary are found, so a state kept in an Erlang record is shown as it is; see [Native Erlang Integration](beamtalk-native-erlang.md#key-rules).
-- **A `printString` that hides a field does not protect a crash log.** A crash log writes a value as its raw Erlang term, with every field: in a slot that is not in `secretState`, in the arguments of a send that is not in `secretSelectors`, and in the crash reason. Keep a secret in a slot that `secretState` names, and list each message that takes it as an argument in `secretSelectors`. (The message of a failed binary construction shows the value as `Tok(...)`, but the error's `details` keep the value itself.)
+- **A `printString` that hides a field does not protect a crash log.** A crash log writes a value as its raw Erlang term, not its `printString`. Declare the field in the value's `class secretFields`: it is then redacted wherever the value is, also in a slot, a message or a crash reason that these two lists do not name (see [Secret Fields of a Value](#secret-fields-of-a-value-bt-6812)).
 - A supervisor class declares no secrets, so its own start arguments (`superviseWith:`) are not covered. Don't log or inspect a supervisor that is started with a secret under a name no child's `secretState` lists.
 - Declare both methods in the class's own file (in the class body, or as a same-file `SessionStore class >> secretState => ...`). The compiler bakes the list in from that file; a `class >> secretState` in another file is a compile error (cross-file extension methods were removed, ADR 0152).
 - `fieldAt:` and an actor's own accessors answer the real value.
+
+### Secret Fields of a Value (BT-6812)
+
+A `Value` that carries a secret names the field in `class secretFields`. The field's value then shows as `"[redacted]"` wherever an instance is shown:
+
+```beamtalk
+typed Value subclass: ApiKey
+  field: owner :: String
+  field: key :: String
+
+  class secretFields -> List(Symbol) => #(#key)
+
+apiKey := ApiKey owner: "ann" key: "s3cret"
+apiKey printString
+// => "ApiKey(key: ""[redacted]"", owner: ""ann"")"
+apiKey key
+// => "s3cret"
+```
+
+| Where | What is redacted |
+|-------|------------------|
+| the default `printString`, and with it `displayString`, string interpolation, `Transcript show:` and the REPL, MCP and workspace display | the secret fields, also of a value inside another value or a collection |
+| error messages that quote a value (a type error, a failed match or binary construction, an unknown key, the reason of a failed spawn) | the same |
+| every log event: crash reports of actors, supervisors and plain processes, and whatever else is logged | the secret fields of each value in the message, its arguments and its metadata, at any depth and as a dictionary key too |
+| `sys:get_status` of an actor | the same, in its state, its last messages and its log, also when the actor declares no secrets itself |
+| the Inspector, and the `inspect` op of the REPL, MCP and workspace | the field is listed, with `"[redacted]"` as its value |
+
+- **Nothing else changes.** Reading the field, `fieldAt:`, `==`, `=:=`, `hash`, `match:`, `withKey:`, `asJson` and what is sent to another node all use the real value. Building a value, reading a field and sending a message cost what they did before: the list is read only when a value is shown.
+- The body must be a **literal list of symbols**, since the compiler reads it. Anything else is a compile error, and so is a name that is not a field of the class or a superclass. A subclass's list **adds to** its superclass's. On an Actor it is a compile error that points to `class secretState`, and on any other class that is not a `Value` it is an error too.
+- **What cannot be known is hidden.** The class is looked up when the value is shown, so a hot reload that changes the list applies at once, also to values built before it. If the class was removed, its code is not loaded, or it exists only on another node, every field shows as `"[redacted]"`. So does a field the class no longer declares: it may be the secret one under its old name. A class that `ClassBuilder` gives a `secretFields` method hides all its fields, because the compiler never read that list. Past one million terms the rest of a logged term is replaced as well.
+- **A class that overrides `printString` decides its own text.** The override can read the real field, so a `printString` that includes it shows the secret in the REPL, in interpolated strings and in anything that logs that text. The declaration still protects crash logs and the Inspector, which do not use `printString`.
+- **This protects logs and views; it is not an access control.** Any code that holds the value can read the field. A secret that code puts into a String of its own (`"key is {k key}"`), or passes to a function by itself, is an ordinary String and is not redacted. OTP's raw views (`sys:get_state`, `sys:log(Pid, get)`, `sys:trace`, and the process dictionary and debug terms that `sys:get_status` answers beside the formatted status) show raw values, as for an actor's secrets, and so does the `sys:get_status` of a hand-written gen_server or an OTP supervisor. Their crash reports are redacted.
 
 ### Three Class Kinds (ADR 0067)
 
@@ -1368,6 +1401,8 @@ Both containers use `=:=` for identity, so they agree with each other and with `
 
 For the same reason, **declaring `hash` is a compile error**, on either side of a class, in a `>>` method or extension, in a protocol, and in a `ClassBuilder` (which refuses it at `register`). `x hash` is compiled to Erlang's `phash2` of the value, and `Set`, `Dictionary` and `List>>unique` never ask an object for one. `Object>>hash` is `sealed`, and `x perform: #hash` answers the same as `x hash`. A class that wants a key of its own gives the method another name, such as `cacheKey`, or stores its data in one normal form. A class compiled before this rule still loads. A value class compiled that way still runs its own `hash` for `perform: #hash` until it is recompiled.
 
+Several selectors are compiled inline, so a direct send never asks an actor: `yourself`, `class`, `hash`, `isNil`, `notNil`, `ifNil:`, `respondsTo:`, `=:=`, `=/=`, `==` and `/=`. Sent to an actor through `perform:`, they are answered the same way, from the reference you hold. This works for a stopped or unreachable actor too.
+
 <!-- btskip: does not run as written: `hash` cannot be defined -->
 ```beamtalk
 Value subclass: Money
@@ -1563,7 +1598,7 @@ Common uses:
 - **Factory methods:** `Counter spawn`, `Point x: 3 y: 4` (auto-generated from `field:` declarations)
 - **FFI namespaces:** `File readAll: path`, `Json parse: str` — class methods wrapping Erlang modules
   **Where a class method runs (ADR 0142, ADR 0153).** A class has no state of its own, so a class method runs in the *caller's* process, like a function in an Erlang module. The class's gen_server (the class process) runs it only when the selector is process-bound. A class method installed as a runtime fun (ADR 0084, such as one from `ClassBuilder classMethods:`) follows the same rule: it runs in the caller too, and only installing it goes through the class process:
-  - `new`, `new:`, `startLink`, `startLink:`, `spawn`, `spawnWith:`, `supervise`, `spawnAs:`, `spawnWith:as:`, and the `TestCase` run selectors `runAll`, `runAll:`, `run:` and `run:method:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. A `Value`'s synthesized `new`/`new:` builds in the caller anyway. So does a class-side `new`, `new:`, `startLink` or `startLink:` that the compiler can prove creates nothing tied to the process that runs it (ADR 0167 §4). All of these must hold:
+  - `new`, `new:`, `startLink`, `startLink:`, `supervise`, `spawnAs:` and `spawnWith:as:`. These keep their routing whatever the class declares, even when a class defines a class method of that name. (`spawn` and `spawnWith:` start the actor in the caller, not linked to it, whether the class is written literally or held in a variable. The `TestCase` run selectors `runAll`, `run:` and `run:replay:` run the tests in a process of their own, which the caller waits for: up to 5 minutes by default, then a `timeout` error. ADR 0167.) A `Value`'s synthesized `new`/`new:` builds in the caller anyway. So does a class-side `new`, `new:`, `startLink` or `startLink:` that the compiler can prove creates nothing tied to the process that runs it (ADR 0167 §4). All of these must hold:
     - The class is concrete, is not an actor, and its whole superclass chain is known to the compiler.
     - The whole body is one FFI call with only literals or the method's own parameters as arguments (`class new => (Erlang erlang) make_ref`), or `self delegate` on a `native:` class. For `new:`, `startLink` and `startLink:` it can also forward to one of the class's own class methods, whose body is such a call or its selector primitive (`class new: elements => self withAll: elements`).
     - The Erlang function is on the compiler's list of functions known to create nothing (`make_ref`, some of `lists` and `maps`, and the functions behind the stdlib constructors below). An Erlang function that is not on the list, one of your own included, keeps the constructor in the class process.
@@ -1573,7 +1608,7 @@ Common uses:
   `sealed` and `class sealed` play no part. The rule is decided once, in the compiler (`ClassHierarchy::runs_class_method_in_caller`), and re-checked at run time against the class's published process-bound list (memoised per class and selector), so it holds however the method is reached: a literal send, a class in a variable, `perform:`, `Beamtalk classNamed:`, a class passed as an argument, or an Erlang caller of `class_send`. A class that needs a serialising home, or state, delegates to an Actor. For a pure wrapper the difference is invisible; it matters for FFI that depends on which process runs it, and for resources the method creates, which now belong to the caller and die with it. One lint warns at a direct `(Erlang mod) fn …` call in a class method that runs in the caller:
   - **`class-method-process-resource`** — the method runs in the caller, and the call creates a resource tied to the calling process (`ets:new`, `erlang:open_port`, `spawn_link`, `link`, `monitor`, `register`, `erlang:send_after`/`start_timer`, `timer:send_after`/`send_interval`/`apply_interval`/`apply_repeatedly`) or acts on the calling process itself (`self()`, the process dictionary, `process_flag`, `unlink`, `demonitor`). The resource is the caller's, not the class process's. The fix is to move ownership to an Actor (create the resource in its `initialize`). Suppress with `@expect class_method_process_resource`, or package-wide with `class-method-process-resource = "off"`.
 
-  v1 limits: one curated table of `erlang`/`ets`/`timer` functions (the `Ets` constructors are not flagged: a table the caller owns is what they are for), direct calls only (a helper that does the FFI is not followed), process-bound selectors (`new`, `startLink`, `spawn`, …) are not inspected, and `ClassBuilder classMethods:` blocks are not inspected.
+  v1 limits: one curated table of `erlang`/`ets`/`timer` functions (the `Ets` constructors are not flagged: a table the caller owns is what they are for), direct calls only (a helper that does the FFI is not followed), process-bound selectors (`new`, `startLink`, …) are not inspected, and `ClassBuilder classMethods:` blocks are not inspected.
 - **Supervisor lifecycle:** `class supervise`, `class current` (configuration such as `childSpecs` and `strategy` is instance-side, ADR 0135)
 - **Singleton access:** `class current` — ask the runtime for the named Actor that is the singleton (see [A class has no state](#a-class-has-no-state-adr-0153) below)
 
@@ -3411,7 +3446,7 @@ Value forms carry `field:` **labels** while process forms are **positional**; th
 
 Nested `Value` fields expand recursively (so `Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))` shows in full), each rendered via its own `printString` (Debug form — strings stay quoted), bounded by depth (default 5), width, and total-length caps; truncated positions render as `...`. A nested value whose class overrides `printString` shows the override's text at any depth, so an override can hide a field; one that raises, does not answer in time or prints its own holder shows as `ClassName(...)`, never as its fields. The override runs in a process of its own.
 
-**An override hides a field from printed text only.** The Inspector shows every field of a value, and a crash log writes the raw value, not its `printString`. Keep a secret in an actor slot that `class secretState` names, and list the messages that take it as an argument in `class secretSelectors` (see [Secret State and Selectors](#secret-state-and-selectors-bt-4567)).
+**An override hides a field from printed text only.** The Inspector lists every field of a value, and a crash log writes the raw value, not its `printString`. To hide a field in all of them, name it in `class secretFields` (see [Secret Fields of a Value](#secret-fields-of-a-value-bt-6812)).
 
 ### Printable Protocol and Display Methods
 
@@ -4450,7 +4485,7 @@ c increment             // => 2
 c getValue              // => 2
 ```
 
-The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply).
+The method's return value is the reply. A sync method can instead **defer** its reply with `self deferReply` (OTP `{noreply, State}` + `gen_server:reply/2`) and answer the caller later; see [Deferred Replies](#deferred-replies-deferreply). A `Server` that must not wait for an answer sends a [Pending Call](#pending-calls-pendingcall).
 
 ### REPL and Compiled Code
 
@@ -4677,7 +4712,7 @@ Collection subclass: Batch
   printString -> String => "Batch"
 ```
 
-**When there is a hop.** Only a process-bound selector (`new`, `new:`, `spawn`, `startLink`, ...) runs in the class object's gen_server process; a class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
+**When there is a hop.** Only a process-bound selector (`new`, `new:`, `startLink`, ...) runs in the class object's gen_server process; a class method installed as a runtime fun runs in the caller like any other. A block passed *into* such a method runs there too, not where it was written ([BT-3022](https://linear.app/beamtalk/issue/BT-3022)). Arguments and return values cross that boundary as copies, so blocks that compute answers work normally. Two things do *not* survive the hop:
 
 - **Process-local side effects.** A block that writes to the process dictionary (`Erlang erlang put:value:`), reads `self()`, or otherwise depends on running in a particular process affects the *class* process. The caller sees none of it.
 - **Re-entrant class sends.** If the block messages the same class whose method is driving it, the class process would have to `gen_server:call` itself. That raises a structured `dispatch_error` naming the selector rather than deadlocking. Read what you need before the call, or hold the resource yourself instead of using the block form. The exception is the class-object protocol that only reads the class: a selector the class itself does not define as a class method (`name`, `superclass`, `doc`, `printString`, `includesSelector:`, ...) answers in place, the same as `self name` in a class method does ([BT-4262](https://linear.app/beamtalk/issue/BT-4262)). Every protocol method that changes or messages the class still raises `dispatch_error` from inside the class's own class method: `removeFromSystem`, `renameTo:`, `reload`, `removeSelector:`, `renameSelector:to:`, `compile:source:`, `tryCompile:source:`, `doc:` and `setDocForMethod:to:`. These are refused before they do anything. From a block running in another class's class method while this class waits on it, they cannot reach the class either: `removeFromSystem` and `renameTo:` see that the class is waiting on the caller, directly or through other classes and actors, and raise a structured `timeout` after 5 seconds, before changing anything (a class that is only busy is waited for, as before, unless its own wait chain passes a process that monitors the caller and it stays busy for more than 5 seconds), and the others fail when their call to the class times out ([BT-4290](https://linear.app/beamtalk/issue/BT-4290)). Change a class from outside it.
@@ -4941,12 +4976,55 @@ Server subclass: Connection
 - **Only on `self`, in a call:** `actor deferReply` from another process (sync, async, `!` or `perform:`) raises `invalid_defer`, as does `self deferReply` from a cast, `handleInfo:`, a continuation, or any code with no sync call in flight. A helper that a sync method calls may defer the outer caller.
 - **Cost:** one process-dictionary put/erase per sync call; nothing otherwise.
 
+### Pending Calls (`PendingCall`)
+
+An ordinary send keeps the sender inside its method until the answer comes. When that takes minutes, the sender serves nobody else meanwhile, and it is killed if its class is reloaded twice. `PendingCall` ([ADR 0168](ADR/0168-pending-calls.md)) sends the same request and returns at once; the answer arrives in `handleInfo:`. It is the caller's side of what `deferReply` is for the receiver, and OTP's `gen_server:send_request/2`.
+
+```beamtalk
+typed Server subclass: Asker
+  state: call :: PendingCall | Nil = nil
+  state: outcome :: String = "none"
+
+  ask: worker :: Actor -> Nil =>
+    call := PendingCall send: #add:to: to: worker withArguments: #(3, 4)
+    Timer send: {#tooSlow, call} to: self after: (Duration seconds: 600)
+    self.call := call
+    nil
+
+  handleInfo: msg :: Object -> Nil =>
+    call := self.call
+    call isNil ifTrue: [^nil]
+    (call answerIn: msg) match: [
+      Result ok: value -> self finish: "done: {value}";
+      Result error: e -> self finish: "failed: {e message}";
+      _ -> msg =:= {#tooSlow, call} ifTrue: [
+        call cancel
+        self finish: "gave up: {call timeoutError hint}"
+      ]
+    ]
+    nil
+
+  finish: outcome :: String -> Nil =>
+    self.call := nil
+    self.outcome := outcome
+    nil
+```
+
+- **`send:to:` and `send:to:withArguments:`** take the selector, the actor and a `List`. The receiver is any actor: compiled or `native:`, named, on another node, or behind `withTimeout:`. They raise only for a mistake in the call itself: something that is not an actor (`type_error`), the sender itself (`invalid_pending_call`), an argument that can't go to another node (`not_serialisable`), or a selector that is answered in the caller, such as `stop` or `pid` (`unsupported_operation`).
+- **`answerIn: msg`** answers `nil` when `msg` is about something else, so one `handleInfo:` can hold many calls. Otherwise it answers `Result ok:` with the value, or `Result error:` with the exception the ordinary send would have raised, also when the receiver was already dead.
+- **No timeout of its own.** Use a `Timer`, as above. `cancel` guarantees that no answer reaches `handleInfo:` afterwards; the receiver is not told and may still do the work. `timeoutError` is the error an ordinary send would raise now, and its `hint` says so if a failed migration has suspended the receiver.
+- **Reloads:** the call goes on across any number of reloads and a state migration of the sender's class, and the newest code gets the answer. Pass data, not blocks: a block is code of the sender's class.
+- **Only the process that made a call can use it.** `answerIn:` and `cancel` raise `invalid_pending_call` in another process, and a call can't be sent to another node.
+- **Only a `Server` gets the answer.** The lint `pending-call-unanswered` warns about a `PendingCall send:` in a class that is no `Server`, or that has no `handleInfo:`.
+- **Hidden in crash logs:** the answer of a pending call is redacted in every actor's status and crash reports, with nothing to declare.
+
 ### BEAM Mapping
 
 | Beamtalk | BEAM |
 |----------|------|
 | `Server subclass:` | gen_server with `handle_info/2` dispatch |
 | `self deferReply` / `replyTo reply:` | `{noreply, State}` / `gen_server:reply(From, _)` |
+| `PendingCall send:to:` / `answerIn:` / `cancel` | `gen_server:send_request/2` / `check_response/2` / `receive_response(_, 0)` |
 | `handleInfo: msg` | `handle_info(Msg, State)` callback |
 | `self continueWith: #sel` | `{noreply, State, {continue, _}}` + `handle_continue/2` |
 | `Actor subclass:` | gen_server with `handle_info/2` ignore stub |
@@ -7449,7 +7527,7 @@ Node current actors unwrap size
 
 ### Text and bytes (`Console`)
 
-Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size` and `isExecutable`). `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:`, `entryType:` and `info:` look at the link itself (`info:` answers a `FileInfo` with `type`, `size`, `isExecutable`, `mode`, `inode` and `device`). `File makeLink:to:` (hard) and `makeSymlink:to:` create links; the first argument is the new name. `File delete:`, `deleteAll:` and `rename:to:` act on a link itself and never on its target, unless the path is written with a trailing `/`, which names what the link points at (`deleteAll: "link/"` then deletes the target's contents). A path names the file whose name is the UTF-8 bytes of the `String`, whatever the locale, so non-ASCII names work under `LANG=C`.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
@@ -9951,12 +10029,14 @@ File open: "data.csv" do: [:handle |
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `File exists: path` | `Boolean` | Test if a file exists |
+| `File exists: path` | `Boolean` | A file (not a directory) is at the path; `entryType:` answers for any entry |
 | `File readAll: path` | `Result(String, Error)` | Read entire file contents |
 | `File writeAll: path contents: text` | `Result(Nil, Error)` | Write text to file (create/overwrite) |
 | `File writeNew: path contents: text` | `Result(Nil, Error)` | Create a file only if nothing is at the path (`already_exists` otherwise); `writeNewBinary:contents:` for bytes |
 | `File writeNew: path contents: text mode: 8r600` | `Result(Nil, Error)` | The same, with the given permissions from the start; `writeNewBinary:contents:mode:` for bytes |
-| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable` and `mode`, links not followed |
+| `File info: path` | `Result(FileInfo, Error)` | `type`, `size`, `isExecutable`, `mode`, `inode` and `device`, links not followed |
+| `File makeLink: newPath to: existingPath` | `Result(Nil, Error)` | Hard link: a second name for a file |
+| `File makeSymlink: linkPath to: target` | `Result(Nil, Error)` | Symbolic link holding `target` as given |
 | `File setMode: path mode: 8r600` | `Result(Nil, Error)` | Set the permissions |
 | `File isFile: path` | `Boolean` | Test if path is a regular file |
 | `File isDirectory: path` | `Boolean` | Test if path is a directory |
@@ -10136,7 +10216,7 @@ Rules (BT-5191):
 - **Built once per class.** `asJson` encodes with `JsonMapping forClass: self class`: `class jsonMapping` runs once, is validated, and is cached until any class is loaded, reloaded or removed. It must answer the same mapping every time.
 - **nil.** A nil (converted) value is emitted as `null`. `|> omittingNil` answers a mapping that leaves such keys out.
 - **Inheritance.** A subclass inherits `asJson` and the parent's `class jsonMapping`. If it declares fields of its own, `asJson` raises a `user_error` naming them; override `class jsonMapping` (`super jsonMapping |> mapField: #extra`, or `super jsonMapping` to keep them off on purpose).
-- **Secrets.** On an Actor, a mapped `secretState` slot (inherited ones included) is emitted as `"[redacted]"`, as in `sys:get_status`. A converter on that entry is the explicit opt-out: it receives the real value, so *any* converter on a secret slot (even `[:v | v asString]`) puts the secret on the wire. If the secret metadata cannot be read, `encode:` raises a `runtime_error`.
+- **Secrets.** On an Actor, a mapped `secretState` slot (inherited ones included) is emitted as `"[redacted]"`, as in `sys:get_status`. A `Value`'s `secretFields` are not redacted in JSON: leave the field out of `class jsonMapping` to keep it off the wire. A converter on a secret slot's entry is the explicit opt-out: it receives the real value, so *any* converter on a secret slot (even `[:v | v asString]`) puts the secret on the wire. If the secret metadata cannot be read, `encode:` raises a `runtime_error`.
 - **Validation.** `encode:` validates the entries however they were built (`withEntries:` included): each needs a Symbol `#field`, a String or Symbol `#key` and a Block or nil `#using`, with no repeated key.
 - **Errors and cycles.** A converter's error is re-signalled as the same exception (class and kind kept) with a message naming the field and key. `encode:` is shallow; `Json generate:` encodes converter results and nested `asJson` objects, and raises a `type_error` on a cycle.
 

@@ -31,7 +31,7 @@ licenses = ["Apache-2.0"]
 | `version` | Yes | Semantic version (`major.minor.patch`). |
 | `description` | No | Short human-readable description. |
 | `licenses` | No | SPDX license identifiers (e.g. `["Apache-2.0"]`). |
-| `min-beamtalk` | No | Minimum `beamtalk` toolchain this release supports, exactly `major.minor.patch` (e.g. `"0.7.0"`). `beamtalk publish` writes it into the release's registry index entry as `min-beamtalk`. A malformed value is a diagnostic. **The resolver does not enforce it yet** — an older toolchain still resolves and builds the release; whether to refuse is a separate, follow-up decision ([ADR 0154](ADR/0154-uat-external-acceptance-gate-for-full-environments.md) § 10). The J9 downstream canaries read it to skip a tag newer than the toolchain under test. |
+| `min-beamtalk` | No | Minimum `beamtalk` toolchain this release supports, exactly `major.minor.patch` (e.g. `"0.7.0"`). `beamtalk publish` writes it into the release's registry index entry as `min-beamtalk`. A malformed value is a diagnostic. An older toolchain refuses to build the package or anything that depends on it: see [Minimum Beamtalk version](#minimum-beamtalk-version). |
 | `strict-deps` | No | When `true`, using a class from a transitive dependency is a compile error instead of a warning. Defaults to `false`. Recommended for libraries. |
 
 **Reserved names:** `beamtalk`, `stdlib`, `kernel`, `runtime`, `workspace`, `compiler`, and Erlang standard application names (`crypto`, `ssl`, `inets`, `mnesia`, `observer`, etc.) cannot be used as package names.
@@ -122,7 +122,7 @@ arity-mismatch = "warn"
 type = "hint"
 ```
 
-Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `discarded-update`, `handleinfo-no-catch-all`, `long-line`, `narrowing-cast`). `narrowing-cast` is off unless the table enables it (for example `narrowing-cast = "lint"`); every other category is on by default. Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
+Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`, `lint`, `dead-assignment`, `actor-new`, `visibility`, `unresolved-class`, `unresolved-ffi`, `arity-mismatch`, `type-annotation`, `inheritance`, `sendability`, `native-declaration-location`, `file-class-name-mismatch`, `definite-assignment`, `unguarded-late-read`, `match-arm-block`, `class-method-process-resource`, `actor-state-abroad`, `ffi-nested-string`, `binary-string-compare`, `cascade-drops-update`, `discarded-update`, `handleinfo-no-catch-all`, `pending-call-unanswered`, `long-line`, `narrowing-cast`). `narrowing-cast` is off unless the table enables it (for example `narrowing-cast = "lint"`); every other category is on by default. Values are one of `"off"` (drop the diagnostic entirely), `"lint"`, `"hint"`, `"warn"`, or `"error"` (fails the build unconditionally, independent of `--warnings-as-errors`).
 
 `definite-assignment` ([ADR 0124](ADR/0124-slots-late-assignment-definite-assignment.md) §6) is the construction-site check that a declared, typed, no-default, non-nilable, non-`late` slot is actually supplied — see [Definite Assignment](beamtalk-language-features.md#definite-assignment-adr-0124) in the language reference. It has no site-level `@expect` category by design (the exemption is the `late` declaration, not an annotation), so this table is the only way to change its severity per project. Because a Value's `Warning` has no runtime backstop the way an Actor's does, `definite-assignment = "error"` is a more attractive escalation for a Value-heavy package than for most other categories here.
 
@@ -133,6 +133,8 @@ Keys are kebab-case diagnostic categories (`dnu`, `type`, `unused`, `empty-body`
 `cascade-drops-update` ([ADR 0145](ADR/0145-cascade-pipeline-semantics.md) § 3) warns at a non-final cascade message whose receiver is statically a value (a `Value subclass:`, or a built-in such as `Integer`, `String`, `List` or `Dictionary`) and which answers an updated copy (its method is defined on a value class and returns `Self` or that class): `p withX: 5; withY: 10` sends `withY:` to `p`, so the copy `withX:` answered is thrown away. The help suggests the nested form, `(p withX: 5) withY: 10`. It is silent on `Dynamic` and union-typed receivers, actors, and methods inherited from `Object` (`yourself`, `show:`). Suppress an intended fan-out with `@expect cascade_drops_update`.
 
 `handleinfo-no-catch-all` ([ADR 0134](ADR/0134-errors-in-no-reply-handlers-crash-the-actor.md)) warns when a `Server` subclass's `handleInfo:` body is a `match:` with no catch-all arm (an unguarded `_` or bare-variable pattern): `match:` with no matching arm raises `#pattern_mismatch`, so any message no arm names would crash the server. The fix is a `_ -> nil` last arm. Like `unguarded-late-read`, it has no site-level `@expect` category by design — the catch-all arm is the fix, not an annotation.
+
+`pending-call-unanswered` ([ADR 0168](ADR/0168-pending-calls.md)) warns on a `PendingCall send:to:` in an instance method of an actor that never sees the answer: a plain `Actor`, or a `Server` with no `handleInfo:` in it or an ancestor. The answer arrives as a message, which only a `Server`'s `handleInfo:` receives. It has no site-level `@expect` category of its own; `@expect all` covers a deliberate site.
 
 **Precedence (most-specific wins):**
 
@@ -288,6 +290,26 @@ jobs:
 
 The caller must grant `contents: write` and `pull-requests: write`. Inputs: `base-branch` (default: the repository's default branch), `project-dir` (default `.`), `otp-version` (default `29`) and `dry-run` (print the PRs that would be opened). GitHub does not start workflows for pull requests opened with the default `GITHUB_TOKEN`, so if the package's CI must run on bump PRs, pass a fine-grained token or GitHub App token as the optional `token` secret (`secrets: { token: ${{ secrets.BUMP_TOKEN }} }`). The logic lives in `scripts/ci/package_deps_bump.py` in the Beamtalk repository.
 
+### Minimum Beamtalk version
+
+A package that declares `min-beamtalk` in its `[package]` section is not built by an older Beamtalk. `beamtalk build`, `test`, `run`, `deps add` and `deps update` compare the key of the project itself and of every dependency, direct or indirect, from the registry, git or a path, with the running toolchain. They stop before anything is compiled or locked, with one error that names every package that is too new:
+
+```text
+This project needs a newer Beamtalk than the one running (0.9.0):
+
+  exdura 0.3.0 (required by my_app) needs Beamtalk 0.10.0 or newer
+    the newest version that supports Beamtalk 0.9.0 is 0.2.1
+
+Update Beamtalk, or depend on versions that support this one. To continue anyway, set BEAMTALK_ALLOW_OLDER_TOOLCHAIN=1; the code may then fail to compile, or crash while it runs.
+```
+
+- A development build counts as its release: `0.10.0-dev+…`, `0.10.0-edge+…` and `0.10.0-nightly+…` all satisfy `min-beamtalk = "0.10.0"`.
+- A package without the key is not checked, and neither is a dependency whose value is malformed.
+- The check needs no network. The suggested version comes from the registry index already on the machine, and is left out when there is none.
+- `BEAMTALK_ALLOW_OLDER_TOOLCHAIN=1` turns the error into a warning with the same text.
+- `beamtalk doctor`, run inside a project, reports the same for the dependencies already fetched.
+- Loading a project into a workspace (`:sync` in the REPL, `load_project` over MCP, `Workspace sync`) fails with the same message, without the suggested version. The workspace reads `BEAMTALK_ALLOW_OLDER_TOOLCHAIN` when it starts, so restart it after setting the variable.
+
 ### Manual Editing
 
 You can always edit `beamtalk.toml` directly instead of using `beamtalk deps add`. The CLI commands are convenience wrappers — the manifest file is the source of truth.
@@ -386,7 +408,7 @@ tag = "v0.3.0"
 min-beamtalk = "0.7.0"   # optional — this release needs toolchain >= 0.7.0
 ```
 
-Entries without the key remain valid, and older `beamtalk` binaries ignore it. **The resolver does not enforce `min-beamtalk` yet** (a follow-up decision, ADR 0154 § 10); `beamtalk registry site` shows it, and the J9 canaries use it to skip a tag newer than the candidate toolchain.
+Entries without the key remain valid, and older `beamtalk` binaries ignore it. The check itself reads the package's own `beamtalk.toml` ([Minimum Beamtalk version](#minimum-beamtalk-version)); the index key tells it which published version to suggest instead. `beamtalk registry site` shows it, and the J9 canaries use it to skip a tag newer than the candidate toolchain.
 
 Unknown top-level or per-version keys are accepted (not rejected) — the index is a separately versioned artifact served to clients this binary doesn't control, so a future index format can add fields like `yanked` or `licenses` without breaking older `beamtalk` binaries reading it.
 
