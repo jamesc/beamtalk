@@ -31,7 +31,7 @@ Meanwhile more code is written by asking an agent. Most agents work on text file
 - **Operations have an access class.** `beamtalk_repl_op_table` marks each one `read`, `execute` or `admin`. 34 operations are `execute`, from `eval` to `git-commit`.
 - **A connection chooses its own access.** It may ask for less in the `access` field of its `auth` message (BT-5727). Without the field it has everything, which is what `beamtalk-mcp` gets. `docs/repl-protocol.md` is plain that this does not contain anyone: whoever holds the cookie "could always reconnect with full access anyway".
 - **Agent edits are marked, partly.** The structured MCP tools send `author_kind: agent` and a fixed name such as `mcp:save_method`. The client supplies both. An edit an agent makes through `evaluate` or `try_method` is recorded as `repl` / `human`.
-- **Undo is per method.** `Workspace changes revert:` undoes the *most recent* active edit of that method, whoever made it, and removes a class if the edit created it. It does not work after a save (Git's job from then on) or in a release.
+- **Undo is per method.** `Workspace changes revert:` undoes the *most recent* active edit of that method, whoever made it, and removes a class if the edit created it. It does not work after a save (Git's job from then on) or in a release. Undoing an *added* method has a bug: the method goes, but its entry stays pending, so the next flush still writes it to disk (BT-6898).
 - **LiveView sessions are private.** They are left out of the session table on purpose, so no other client can join one.
 - **Git stops at the commit.** There is no push operation.
 
@@ -69,9 +69,9 @@ browser ──HTTPS──▶ front (LiveView) ──distribution──▶ worksp
 ```
 
 - **Who runs it.** Each conversation is a supervised process in the front that owns the agent's OS process. It never runs in the workspace node, so a crash in the person's program does not end the conversation and a crash in the agent does not touch the program.
-- **How it is started.** Through `beamtalk-exec`, which already solves the two hard parts: `spawn_clean` gives the child only the environment it is handed, and its watchdog kills the whole process group if the front dies. The agent must not inherit the front's environment, which holds `SECRET_KEY_BASE`, the workspace cookie and the OIDC client secret. What it is handed is an operator's allow-list, `HOME` and `PATH` by default, since the agent's own sign-in usually lives there. The front takes the existing Erlang port client as a dependency, not a second copy. A child that starts its own session escapes the watchdog; the trial checks whether agents do.
+- **How it is started.** Through `beamtalk-exec`, which already solves the two hard parts: `spawn_clean` gives the child only the environment it is handed, and its watchdog kills the whole process group if the front dies. The agent must not inherit the front's environment, which holds `SECRET_KEY_BASE`, the workspace cookie and the OIDC client secret. What it is handed is an operator's allow-list, `HOME` and `PATH` by default, since the agent's own sign-in usually lives there. The front takes the existing Erlang port client as a dependency, not a second copy. A child that starts its own session escapes the watchdog. The trial showed that a shell command an agent runs in the background does exactly that ([evidence](0169-agent-trial-evidence.md) §6), so an agent that keeps its shell needs more than a process group to clean up after.
 - **Which command it runs is operator configuration**, never something a browser can send. On a shared front it would be code execution as the server's account.
-- **Its tools** are `beamtalk-mcp`, connected with a token the front registers with the workspace for that conversation (Decision 3). There is no second tool vocabulary.
+- **Its tools** are `beamtalk-mcp`, connected with a token the front registers with the workspace for that conversation (Decision 3). There is no second tool vocabulary. The front starts the agent with an allow-list of its own tools (reading files, no writing and no shell) and **without the MCP servers the agent is configured with**. Otherwise a project's `.mcp.json`, which `beamtalk new` writes, can give it a second `beamtalk-mcp` that uses the cookie, holds every class and never asks. The trial saw an agent use such a server. How both are set differs per agent, so an agent that cannot be started this way is not offered.
 - **Its working directory** is the project directory. ACP requires an absolute path and treats it as the agent's file root.
 - **Its sign-in is its own.** The IDE never reads or stores the agent's credentials.
 - **Lifetime.** Closing a browser tab does not stop it. Restarting the front does, and so does closing a desktop window, which ends that front (ADR 0097); the desktop app asks first if a turn is running. The written conversation survives; whether the agent can resume it depends on the agent, because ACP makes that optional. An idle limit and a maximum number of conversations are set by the operator.
@@ -91,12 +91,12 @@ browser ──HTTPS──▶ front (LiveView) ──distribution──▶ worksp
 
 - **Why not separate "edit code" and "run code"?** An edited method runs when the next message arrives, and `load-source` does both. A setting that allows one and not the other would promise a difference that does not exist. The *question* still says which it is: "change `Account withdraw:`?" or "run `alice withdraw: 50`?"
 - **`execute` stays valid** in a grant and means `change` and `save`, so existing clients and ADR 0091's Owner role are unchanged. The facade in `BtAttach.Facade` adopts the new classes; `facade_parity_test.exs` already fails if it differs from the table.
-- **Autoflush writes only the edits of connections that hold `save`.** Today it is one setting for the workspace and flushes *every* pending entry whenever any edit lands, so a person's edit would write the agent's unsaved ones. An entry made without `save` waits for an explicit save.
+- **Autoflush writes only the edits of connections that hold `save`.** Today it is one setting for the workspace and flushes *every* pending entry whenever any edit lands, so a person's edit would write the agent's unsaved ones. An entry made without `save` waits for an explicit save, and so does any later entry that builds on it: an edit of the same method, or of a class that such an entry created or renamed. Writing the later one alone would write the waiting one with it, or could not be written at all. The Changes view says what it waits for. This holds back a hosted agent, whose token never has `save`. An agent in another program connects with everything unless its owner sets the new option of `beamtalk-mcp`, so with autoflush on its edits are written as they are today.
 - **MCP tools that read or edit through `eval` move to structured operations** (`list_changes`, `dirty_methods`, `try_method`, the package and documentation tools, and others). Until they do, a read would raise a question and an edit would be recorded as a person's.
 
 **The front fixes the agent's grant, not the agent.** *(provisional)* The front registers a token with the workspace over distribution, bound to a grant, a person and the current turn. `beamtalk-mcp` presents the token in place of the cookie. The workspace takes author, person and turn from the token, never from parameters. Between turns the token allows `read` only. The workspace forgets tokens when it restarts, and the front registers them again.
 
-**Asking.** *(provisional)* An operation the token does not allow is refused at once with a structured error saying the person's approval is needed. The IDE shows the question; the person answers *allow for this turn*, *allow just this one* or *don't*; the front widens the token's grant, and the agent tries again. Nothing waits on a person, so neither `beamtalk-mcp`'s 30-second limit nor the agent's own matters, and an unanswered question never blocks the workspace's one edit owner (ADR 0157). ACP's own permission messages are shown as well, but not relied on: ACP says only that an agent *may* ask.
+**Asking.** *(provisional)* An operation the token does not allow is refused at once with a structured error saying the person's approval is needed. The IDE shows the question; the person answers *allow for this turn*, *allow just this one* or *don't*; the front widens the token's grant and sends the agent a message saying so, and the agent tries again. The message is needed: in the trial the agent ended its turn after a refusal every time, and continued when told ([evidence](0169-agent-trial-evidence.md) §2). To the person it is still one turn. Nothing waits on a person, so neither `beamtalk-mcp`'s 30-second limit nor the agent's own matters, and an unanswered question never blocks the workspace's one edit owner (ADR 0157). ACP's own permission messages are shown as well, but not relied on: ACP says only that an agent *may* ask.
 
 An approval for one operation is tied to that operation and its target, is used up by the first matching call, and ends with the turn. A retry that differs asks again. A person may also choose *always* for `change`. `Workspace flush` evaluated on a connection without `save` is refused too; this stops accidents, not intent, as the next paragraph says.
 
@@ -118,7 +118,9 @@ For a connection that uses a token, the hint says that the person has been asked
 
 ### 4. Every edit belongs to someone and to a turn, and stays off disk until saved
 
-**Edits stay in the running system until the person saves, whoever made them.** This revises ADR 0082 Amendment 1, which made the LiveView cockpit "git-first": a person's edit goes straight to the file, the list of changes shrinks to an indicator, and only agents work with unsaved edits. The amendment split the two by surface. In this design they share one, and one list in which some rows are already on disk and others are not would be hard to trust. The code never made git-first the default: autoflush is one workspace setting, off unless someone turns it on, and the cockpit has a Changes list with a save control. So this brings the record in line with the code more than it changes behaviour. `Workspace autoflush: true` remains; it then writes the person's edits and leaves an agent's unsaved. MCP from other programs is unchanged.
+**Edits stay in the running system until the person saves, whoever made them.** This revises ADR 0082 Amendment 1, which made the LiveView cockpit "git-first": a person's edit goes straight to the file, the list of changes shrinks to an indicator, and only agents work with unsaved edits. The amendment split the two by surface. In this design they share one, and one list in which some rows are already on disk and others are not would be hard to trust. The code never made git-first the default: autoflush is one workspace setting, off unless someone turns it on, and the cockpit has a Changes list with a save control. So this brings the record in line with the code more than it changes behaviour. `Workspace autoflush: true` remains; it then writes the person's edits and leaves a hosted agent's unsaved. MCP from other programs is unchanged.
+
+Three operations are not ChangeLog edits and write at once: `save-native-source`, `save-section` and `git-revert-file`. They are all `save`, so a hosted agent cannot use them, which also means it cannot change native Erlang. For the person, they appear under Git and not in Changes, and undoing a set does not touch them.
 
 A ChangeLog entry gains the **turn** it was made in and the **person who asked** *(provisional: both come from the token)*. What works today, from any surface:
 
@@ -134,14 +136,14 @@ What is added is undoing a **set of entries** in one step: a Beamtalk message fi
 | The agent edited a method several times | Restores the body from before the first of them |
 | Someone edited the method after the agent | Leaves that method alone and says so |
 | The set created, removed or renamed something | Reverses that too, unless someone has edited inside it since; then leaves it and says so |
-| The edits were saved | Refuses, and points to Git |
+| The edits were saved, all or some | Refuses the whole set, names the saved ones and points to Git; the unsaved ones can still be undone one by one |
 | The turn is still running | Refuses until it is stopped |
 | The workspace restarted | Unsaved edits are already gone; nothing to undo |
 | The undo itself | Recorded as the person's edits, with no turn |
 
 - **Undo restores code, not state.** Money moved between accounts stays moved, and the screen says so.
 - **An edit made from an out-of-date copy is refused.** With two editors side by side this becomes routine, and `save-method` overwrites silently today. It gains an optional version of the method the edit started from, a value that every read and every save returns. The IDE always sends it, and a hosted agent's connection must. A mismatch is refused, and the screen shows what changed.
-- **An agent working through MCP from another program** has no turns. Its edits are marked as an agent's and can be undone as a set by where they start in the ChangeLog.
+- **An agent working through MCP from another program** has no turns. Its edits are marked as an agent's and can be undone as a set by where they start in the ChangeLog. The exception is an edit it makes by evaluating code, such as `Account compile:source:`: that is recorded as a person's, and such a set misses it. Phase 2a lets `beamtalk-mcp` mark its whole connection as an agent's, which closes this.
 - **A large change is sorted by how much thought it needs, not by file:** what to read first, identical edits shown once with a check that nothing else changed, and tests. Only what the IDE has verified is shown as "checked". What the agent says it looked at and left alone is shown as the agent's statement.
 
 ### 5. Three places to connect
@@ -196,13 +198,13 @@ Then it moves to `/`, and the old screens, their tests and their styles are dele
 
 ### What the trial must answer
 
-A first run with one agent is in [the evidence file](0169-agent-trial-evidence.md). It has not been worked into the decisions yet; two results there contradict provisional text.
+A first run with one agent is in [the evidence file](0169-agent-trial-evidence.md). Decisions 2 and 3 above include its results. They stay provisional, because the answers hold for that agent only and signing in is untested (BT-6903).
 
-1. **Can the agent be kept from editing files itself?** Most agents have file and shell tools of their own, which bypass the ChangeLog. ACP does not say how to turn them off. Candidates: the agent's own settings (`ex_mcp`'s Claude adapter accepts `disallowed_tools`), or a read-only view of the project. If neither holds up, the IDE must detect and show edits made outside it.
-2. **Do agents try again** after a refusal that says approval is needed, or must the IDE send a follow-up message?
-3. **Can an agent be signed in on a server from a browser?**
-4. **Do agents accept `beamtalk-mcp` from the host?** ACP passes servers in `session/new`, but `ex_mcp`'s Claude adapter takes them only as launch options.
-5. **How should the agent and the person share names like `alice`?** The agent cannot join a LiveView session today. Either the workspace lets the token's owner share theirs, or a turn carries references to objects.
+1. **Can the agent be kept from editing files itself?** *(First agent: yes, with an allow-list.)* Most agents have file and shell tools of their own, which bypass the ChangeLog. ACP does not say how to turn them off. Candidates: the agent's own settings (`ex_mcp`'s Claude adapter accepts `disallowed_tools`), or a read-only view of the project. If neither holds up, the IDE must detect and show edits made outside it.
+2. **Do agents try again** after a refusal that says approval is needed, or must the IDE send a follow-up message? *(First agent: it needs the message.)*
+3. **Can an agent be signed in on a server from a browser?** *(Open. The first agent signs in through a terminal.)*
+4. **Do agents accept `beamtalk-mcp` from the host, and only that one?** *(First agent: yes, if started without its own server configuration.)* ACP passes servers in `session/new`, but `ex_mcp`'s Claude adapter takes them only as launch options.
+5. **How should the agent and the person share names like `alice`?** *(`Workspace bind:as:` works for this.)* The agent cannot join a LiveView session today. Either the workspace lets the token's owner share theirs, or a turn carries references to objects.
 
 **When to stop.** If question 1 has no good answer for the agents people use, Decision 2 is reconsidered against alternatives B and D before Phase 3 starts.
 
@@ -293,7 +295,7 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 - The front's packages grow: `beamtalk-exec` and `beamtalk-mcp` are not in its Docker image today, and neither is any agent.
 - Two screens exist until the switch. If the list in Decision 8 is not kept to, both stay.
 - Fewer things are visible at once than today.
-- People who turned autoflush on will find that an agent's edits still wait for a save.
+- People who turned autoflush on will find that a hosted agent's edits still wait for a save, and so do their own edits on top of them.
 
 ### Neutral
 - ADR 0091's roles stay.
@@ -305,9 +307,9 @@ Simpler, and as honest about containment. Rejected because withholding saving is
 | Phase | What | Components | Tests | Size |
 |---|---|---|---|---|
 | **0. Trial** | One agent, one conversation, `beamtalk-mcp`, the bank example. Answers the five questions. On a branch, never merged; findings go in the evidence file. | LiveView | None kept | M |
-| **1. Code view** | `/next` with Code, Objects and Changes, no agent. Decision 7. | LiveView, colour fixture | LiveView suite, grammar tests | L |
-| **2a. Access and edits** | Split `execute`; an access option in `beamtalk-mcp`; MCP tools off `eval`; refuse out-of-date edits; no autoflush of entries made without `save`. | Op table, workspace, MCP, facade, protocol and parity docs | EUnit, facade parity, MCP, REPL protocol | L |
-| **2b. Undo a set** | Undo a set of ChangeLog entries by the rules in Decision 4. | Workspace, stdlib, facade | EUnit, BUnit, MCP | M |
+| **1. Code view** | `/next` with Code, Objects and Changes, no agent. Decision 7. Undo in Changes waits for BT-6898. | LiveView, colour fixture | LiveView suite, grammar tests | L |
+| **2a. Access and edits** | Split `execute`; an access option in `beamtalk-mcp`, and its whole connection marked as an agent's; MCP tools off `eval`; refuse out-of-date edits; no autoflush of entries made without `save`. | Op table, workspace, MCP, facade, protocol and parity docs | EUnit, facade parity, MCP, REPL protocol | L |
+| **2b. Undo a set** | Undo a set of ChangeLog entries by the rules in Decision 4. BT-6898 is fixed first. | Workspace, stdlib, facade | EUnit, BUnit, MCP | M |
 | **2c. Turns** | Token, asking, turn and person on ChangeLog entries, undo a turn. | Workspace, MCP, facade | EUnit, BUnit, MCP | L |
 | **3a. Hosting** | The agent process, approval questions, conversation store, threat model. | LiveView, desktop, `beamtalk-exec`, packaging | LiveView suite with a fake agent | L |
 | **3b. Review** | A large change sorted by thought needed. | LiveView | LiveView suite | M |
@@ -318,7 +320,7 @@ Phases 1, 2a and 2b do not depend on the trial. **Phase 2c does**, because the t
 
 ## Migration Path
 
-- **People using the IDE:** nothing changes until the switch. `/next` is opt-in. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk and an agent's no longer do.
+- **People using the IDE:** nothing changes until the switch. `/next` is opt-in. Nothing changes for a workspace that never turned autoflush on, which is the default. Where it is on, a person's edits still go to disk, as do those of an agent in another program. A hosted agent's wait.
 - **Protocol clients:** a grant of `execute` keeps its meaning. A client that reads access classes from the operation table must accept `change` and `save`; the protocol documentation and its generated table change in the same commit.
 - **ChangeLogs on disk:** entries without a turn or person stay valid and show as "unknown".
 

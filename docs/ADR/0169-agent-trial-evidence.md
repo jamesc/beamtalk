@@ -6,14 +6,14 @@ The trial drove one agent (Claude Code) over the Agent Client Protocol against c
 
 ## Summary
 
-Hosting works, and the agent can be limited to Beamtalk's own tools. **One result contradicts a provisional sentence in Decision 3:** the agent did not try again by itself after a refusal. **One contradicts an assumption in Decision 2:** a background command outlives the agent's process group.
+Hosting works, and the agent can be limited to Beamtalk's own tools. Three results changed the provisional text of Decisions 2 and 3: the agent did not try again by itself after a refusal, a background command outlives the agent's process group, and a server in the project's own configuration bypasses the approval step.
 
 | Question in the ADR | Result | State |
 |---|---|---|
 | 1. Can the agent be kept from editing files itself? | Yes for this agent, with an allow-list of tools given at session start. Not with its defaults. `evaluate` can still write files | Answered for one agent |
 | 2. Does it try again after a refusal? | No. In 3 of 3 runs it ended its turn. A follow-up message made it continue, in 2 of 2 | Answered for one agent |
 | 3. Can it be signed in on a server from a browser? | Only through a terminal: its sign-in methods are commands to run | Open, needs a person |
-| 4. Does it accept `beamtalk-mcp` from the host? | Yes, in `session/new`, also through `ex_mcp` | Answered for one agent |
+| 4. Does it accept `beamtalk-mcp` from the host? | Yes, in `session/new`, also through `ex_mcp`. It also starts the servers in the project's `.mcp.json`, unless told not to | Answered for one agent |
 | 5. How are names like `alice` shared? | `Workspace bind:as:` makes a name visible to every connection. An ID alone is a poor substitute | Answered |
 | Does a child process escape the watchdog? | Yes: a background shell command runs in its own session | Answered |
 
@@ -55,7 +55,17 @@ A browser-only sign-in thus needs a small terminal in the page, or a key stored 
 
 `beamtalk-mcp`, passed in `mcpServers`, was used in every run of the request. The ADR's concern was `ex_mcp`'s own Claude adapter; starting the standard ACP adapter through `ex_mcp`'s ordinary client avoids it.
 
-In 5 of the 6 runs that saved a method, the first `save_method` call failed. The tool's description asks for "the right-hand side of '=>'", but a keyword method such as `withdraw:` needs its header, which names the parameter.
+**A second server gets around the approval step.** With a second relay named `project_beamtalk`, without a gate, in the project's `.mcp.json`:
+
+| Started with | Servers the agent had | `3 + 4` |
+|---|---|---|
+| Its normal settings | The front's and the project's | Refused by the first, answered by the second, with no question to the person |
+| `strictMcpConfig: true` | The front's only | Refused |
+| `settingSources: []` | The front's only | Refused |
+
+One run each. In the other runs the project's file named its server `beamtalk`, as `beamtalk new` writes it. That is the name the host used too, and no call got past the relay.
+
+In 5 of the 6 runs that saved a method, the first `save_method` call failed. The tool's description asks for "the right-hand side of '=>'", but a keyword method such as `withdraw:` needs its header, which names the parameter (BT-6902).
 
 ## 5. Sharing `alice`
 
@@ -68,7 +78,7 @@ So the front can bind the object a turn refers to, and give the agent that name.
 
 The agent, its CLI, the relay and `beamtalk-mcp` share one process group, so killing the group ends them. A background shell command does not: it runs in a session of its own and was still running after the group was killed, in 3 of 3 tries. With the allow-list above the agent has no shell, so the case does not arise. For an agent that keeps its shell, the watchdog is not enough. The workspace also keeps running, as intended.
 
-## Not covered
+## Not covered (BT-6903)
 
 - Any other agent (Codex, Gemini and so on). Questions 1, 2 and 4 have to be asked again for each.
 - Signing in on an ordinary machine, and on a server from a browser.
