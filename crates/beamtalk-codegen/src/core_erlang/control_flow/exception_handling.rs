@@ -666,9 +666,9 @@ impl CoreErlangGenerator {
         ]))
     }
 
-    /// BT-6664: the lowering of a Block-intrinsic send whose receiver may or
-    /// may not be a `Block` ([`MessageSelector::needs_block_guard`]):
-    /// `intrinsic` when the value bound to `receiver.1` is a block of no
+    /// BT-6664: `intrinsic`, the lowering of a Block-intrinsic send, guarded
+    /// when its receiver may or may not be a `Block`
+    /// ([`MessageSelector::needs_block_guard`]): `intrinsic` when the value bound to `receiver.1` is a block of no
     /// arguments, else the ordinary message with the bound `args`. Every
     /// operand is bound ahead of the guard, so each is evaluated once whichever
     /// arm runs.
@@ -679,6 +679,9 @@ impl CoreErlangGenerator {
         args: Vec<Document<'static>>,
         intrinsic: Document<'static>,
     ) -> Document<'static> {
+        if !selector.needs_block_guard() {
+            return intrinsic;
+        }
         let (receiver, receiver_var) = receiver;
         self.report_block_value_fallback(receiver, selector);
         let send = self.dynamic_send_doc(

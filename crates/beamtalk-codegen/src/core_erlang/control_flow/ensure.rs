@@ -58,34 +58,8 @@ impl CoreErlangGenerator {
         let receiver_code = self.expression_doc(receiver)?;
         let cleanup_code = self.expression_doc(cleanup)?;
 
-        // BT-4312: the cleanup closure threads no version; what it writes it
-        // writes in place, through the actor-state cell. Where the state a
-        // `^` of this scope carries is the cell, or an actor method's `State`
-        // (which the `^` stored to the cell before it threw), the throw resumes
-        // with the carried state under the cell as the cleanup left it
-        // (`ensure_nlr_relay`). The REPL's bindings and a value type's `Self`
-        // are not in the cell, and no closure can write them. A cleanup that
-        // is a block literal touching neither the actor's state nor user code
-        // writes nothing.
         let carry = self.nlr_slot().carry();
-        let writes_cell = Self::extract_block_literal(cleanup)
-            .is_none_or(|block| self.block_touches_actor_state(block));
-        let relays = writes_cell
-            && matches!(carry, Some(NlrCarry::Live | NlrCarry::ActorState))
-            && self.scope_nlr_token().is_some();
-        let relay = relays.then(|| {
-            let cleanup_apply = self.annotate_current_send_call(docvec![
-                "apply ",
-                leaf::var(cleanup_var.clone()),
-                " ()"
-            ]);
-            EnsureNlrRelay {
-                seed: Document::Nil,
-                cleanup: form::let_header(leaf::var("_"), cleanup_apply),
-                cell_store: false,
-                rethrow: RethrowSlot::CellOverCarried,
-            }
-        });
+        let (writes_cell, relay) = self.closure_cleanup_relay(cleanup, &cleanup_var, carry);
         let cleanup_apply = self.annotate_current_send_call(docvec![
             "apply ",
             leaf::var(cleanup_var.clone()),
@@ -150,21 +124,53 @@ impl CoreErlangGenerator {
         } else {
             protected
         };
-        let protected = if selector.needs_block_guard() {
-            self.block_or_ordinary_send_doc(
-                (receiver, &block_var),
-                selector,
-                vec![leaf::var(cleanup_var.clone())],
-                protected,
-            )
-        } else {
-            protected
-        };
+        let args = vec![leaf::var(cleanup_var.clone())];
+        let protected =
+            self.block_or_ordinary_send_doc((receiver, &block_var), selector, args, protected);
         Ok(Lowered::Value(docvec![
             form::let_prefix(leaf::var(block_var), receiver_code),
             form::let_prefix(leaf::var(cleanup_var.clone()), cleanup_code),
             protected,
         ]))
+    }
+
+    /// BT-4312: the cleanup closure threads no version; what it writes it
+    /// writes in place, through the actor-state cell. Where the state a
+    /// `^` of this scope carries is the cell, or an actor method's `State`
+    /// (which the `^` stored to the cell before it threw), the throw resumes
+    /// with the carried state under the cell as the cleanup left it
+    /// (`ensure_nlr_relay`). The REPL's bindings and a value type's `Self`
+    /// are not in the cell, and no closure can write them. A cleanup that
+    /// is a block literal touching neither the actor's state nor user code
+    /// writes nothing.
+    ///
+    /// Answers whether the cleanup may write the cell, and the relay when the
+    /// throw needs one.
+    fn closure_cleanup_relay(
+        &mut self,
+        cleanup: &Expression,
+        cleanup_var: &str,
+        carry: Option<NlrCarry>,
+    ) -> (bool, Option<EnsureNlrRelay>) {
+        let writes_cell = Self::extract_block_literal(cleanup)
+            .is_none_or(|block| self.block_touches_actor_state(block));
+        let relays = writes_cell
+            && matches!(carry, Some(NlrCarry::Live | NlrCarry::ActorState))
+            && self.scope_nlr_token().is_some();
+        let relay = relays.then(|| {
+            let cleanup_apply = self.annotate_current_send_call(docvec![
+                "apply ",
+                leaf::var(cleanup_var.to_string()),
+                " ()"
+            ]);
+            EnsureNlrRelay {
+                seed: Document::Nil,
+                cleanup: form::let_header(leaf::var("_"), cleanup_apply),
+                cell_store: false,
+                rethrow: RethrowSlot::CellOverCarried,
+            }
+        });
+        (writes_cell, relay)
     }
 
     /// The success path of `ensure:`'s `try ... of`: the cleanup runs after the
