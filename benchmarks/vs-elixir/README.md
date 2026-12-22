@@ -112,7 +112,8 @@ all of it is noise:
   73%. A rise in **both** stayed at or below +32%.
 * **35%** is just above that. The old 45% was set just above the worst rise of a
   single layout across nightly runners (+39%, BT-4853), and later `main`
-  nightlies went past it (7c +70% from one night to the next).
+  reports move more than that (7c: BT/EX 2.17 to 3.70 from one report to the
+  next, with the same reductions).
 * The measurement above is on one machine. Between two nightlies the runners
   also differ; the confirming job covers a row that a runner pushes over, and
   the nightly table shows both rises and both times for every row, so the

@@ -1,7 +1,7 @@
 # Copyright 2026 James Casey
 # SPDX-License-Identifier: Apache-2.0
-#
 # shellcheck shell=bash
+#
 # Code layouts for a benchmark run, sourced by the run.sh scripts beside it
 # (BT-6669). Where the JIT happens to place a module's machine code moves a
 # timing by tens of percent with no change to the code (BT-6661), and repeating
