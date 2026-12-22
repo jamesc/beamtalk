@@ -89,6 +89,7 @@ never an `{error, _}` result: it propagates unchanged.
     super_value/4,
     inherited_target/2,
     invoke_resolved/6,
+    invoke_stateless/5,
     responds_to/2,
     overrides_object/2
 ]).
@@ -975,6 +976,38 @@ invoke_resolved(MethodOwner, ModuleName, Selector, Args, Self, State) ->
                 Self,
                 State
             )
+    end.
+
+-doc """
+The body of a generated value-context `dispatch/4` (Value and supervisor
+classes): call the class's state-less `dispatch/3` and answer
+`{reply, Result, State}`, or `{error, Wrapped, State}` for an `error` the method
+raised. The raised term is wrapped (with its stacktrace, unless it already
+carries one) as an exception map, so the walk reads it as "the invoked method
+raised", never as a lookup miss, even when it is a `does_not_understand` from
+inside the method body (BT-4593).
+
+Only `error` is caught. A `throw` (a `^` non-local return in flight, ADR 0041, or
+a `Program exit:`, ADR 0099 section 3) and an `exit` pass through unchanged.
+
+The `try` lives here, not in the generated module (BT-6765): these methods run
+in the caller, so a frame of the class's module would stay on the stack of every
+process that waits in one, and loading the class twice would kill it.
+
+`Dispatch` is the external fun `Module:dispatch/3`, not the module name: calling
+it saves the export lookup of a dynamic `Module:dispatch(...)` on every send, and
+like a remote call it always runs the current version of the module.
+""".
+-spec invoke_stateless(
+    selector(), args(), bt_self(), state(), fun((selector(), args(), bt_self()) -> term())
+) ->
+    {reply, term(), state()} | {error, map(), state()}.
+invoke_stateless(Selector, Args, Self, State, Dispatch) ->
+    try Dispatch(Selector, Args, Self) of
+        Result -> {reply, Result, State}
+    catch
+        error:Reason:Stack ->
+            {error, beamtalk_exception_handler:ensure_wrapped(error, Reason, Stack, #{}), State}
     end.
 
 -doc """

@@ -8,6 +8,9 @@
 -include_lib("beamtalk_runtime/include/beamtalk.hrl").
 -include_lib("beamtalk_test_support/include/beamtalk_test_assert.hrl").
 
+%% Called from a class compiled by `t_load_over_running_old_code_is_refused/0`.
+-export([await/1]).
+
 %%====================================================================
 %% Helpers
 %%====================================================================
@@ -1287,6 +1290,69 @@ t_two_protocol_reloads(Proj) ->
     [Version] = [V || V <- [<<"v1">>, <<"v2">>], binary:match(UserGreet, V) =/= nomatch],
     ?assertNotEqual(nomatch, binary:match(unicode:characters_to_binary(Tracked), Version)).
 
+%% BT-6765: an actor waits inside its own method, so it runs the code of the
+%% class it started with. One reload leaves it on the old code; a second would
+%% have to kill it, so it is refused, naming the actor, and changes nothing. Once
+%% the actor is done, the class loads again.
+t_load_over_running_old_code_is_refused() ->
+    Name = "OldCodeWaiter",
+    Source = fun(Answer) ->
+        iolist_to_binary([
+            "Actor subclass: ",
+            Name,
+            "\n\n  wait: test => (Erlang beamtalk_repl_loader_tests await: test) + 0\n"
+            "\n  answer => ",
+            Answer,
+            "\n"
+        ])
+    end,
+    Path = write_bt_under(live_project_dir(), "src", Name ++ ".bt", Source("1")),
+    Reload = fun(Answer) ->
+        ok = file:write_file(Path, Source(Answer)),
+        beamtalk_repl_loader_reload:reload_class_file(Path)
+    end,
+    ?assertMatch({ok, _}, Reload("1")),
+    ClassPid = beamtalk_class_registry:whereis_class('OldCodeWaiter'),
+    Actor = beamtalk_object_class:class_send(ClassPid, spawn, []),
+    ActorPid = Actor#beamtalk_object.pid,
+    Test = self(),
+    {Caller, Mon} = spawn_monitor(fun() ->
+        exit({answered, beamtalk_message_dispatch:send(Actor, 'wait:', [Test], infinity)})
+    end),
+    receive
+        {waiting, ActorPid} -> ok
+    end,
+    %% The first reload, without its wait for the busy actor (5 s).
+    {ok, compiled, Binary, _, Module} =
+        beamtalk_repl_loader_reload:compile_reload_source_by_path(
+            binary_to_list(Source("1")), Path, 'OldCodeWaiter'
+        ),
+    {module, Module} = code:load_binary(Module, Path, Binary),
+    {error, Error} = Reload("3"),
+    ?assertMatch(
+        #beamtalk_error{
+            kind = old_code_in_use, details = #{module := Module, holders := [ActorPid]}
+        },
+        Error
+    ),
+    Text = beamtalk_text:to_binary(Error#beamtalk_error.message),
+    ?assertNotEqual(nomatch, binary:match(Text, <<"OldCodeWaiter">>)),
+    ?assertNotEqual(nomatch, binary:match(Text, list_to_binary(pid_to_list(ActorPid)))),
+    ActorPid ! {release, 42},
+    receive
+        {'DOWN', Mon, process, Caller, Reason} -> ?assertEqual({answered, 42}, Reason)
+    end,
+    ?assertEqual(1, beamtalk_message_dispatch:send(Actor, answer, [])),
+    ?assertMatch({ok, _}, Reload("3")),
+    ?assertEqual(3, beamtalk_message_dispatch:send(Actor, answer, [])),
+    beamtalk_test_proc:stop(ActorPid).
+
+await(Test) ->
+    Test ! {waiting, self()},
+    receive
+        {release, Answer} -> Answer
+    end.
+
 %% A load that keeps finding old code (another load of its module racing it,
 %% past every retry) fails with an error naming the class, the module and any
 %% process still running the old code, not a bare `not_purged`; the user sees
@@ -2086,6 +2152,9 @@ loader_integration_test_() ->
                 {timeout, 180, fun() -> t_rewrite_vs_save_method() end}},
             {"two protocol reloads leave users matching the protocol (BT-5724)",
                 {timeout, 180, fun() -> t_two_protocol_reloads(Proj) end}},
+            {"a load over old code in use is refused and kills nobody (BT-6765)", fun() ->
+                t_load_over_running_old_code_is_refused()
+            end},
             {"a load that keeps finding old code names the class (BT-5724)",
                 {timeout, 30, fun() -> t_not_purged_names_holders() end}},
             %% BT-5743: the paths BT-5724 left outside the single writer.
