@@ -913,7 +913,11 @@ readLink(Path0) ->
                 Reason,
                 [
                     {einval, io_error, <<"Path is not a symbolic link">>},
-                    {enotsup, io_error, <<"The beamtalk-exec helper was not found">>}
+                    {enotsup, io_error, <<
+                        "The beamtalk-exec helper, which reads links on Windows, was not found; "
+                        "put it on PATH or set BEAMTALK_EXEC_PORT_BIN"
+                    >>},
+                    {eio, io_error, <<"The link could not be read">>}
                     | entry_failures()
                 ],
                 undefined

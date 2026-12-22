@@ -47,8 +47,11 @@ TestCase subclass: SuperSendRatioTest
     supers := supers sort
     reads := reads sort
     ratio := (supers at: 4) / ((reads at: 4) max: 1)
-    // Measured: 1.1-1.6x on Linux x86-64 and on macOS arm64; 4.0-9.1x without
-    // the memoised owner (the full walk).
+    // The limit sits between the two measured ranges (macOS: 20 runs each):
+    //
+    //                                  Linux x86-64   macOS arm64
+    //   healthy                        1.35-1.56x     1.07-1.44x
+    //   full walk, no memoised owner   4.0-9.1x       4.03-5.26x
     ratio < 3 ifFalse: [
       self fail: "a super send took {ratio}x a cached read (limit 3x): median {supers at: 4} us against {reads at: 4} us for {n} sends; all rounds, sorted: super {supers}, read {reads}"
     ]

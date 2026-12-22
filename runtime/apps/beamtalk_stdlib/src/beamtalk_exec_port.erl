@@ -183,20 +183,22 @@ The target stored in the symbolic link `Path`, not followed: the bytes the
 helper's `--read-link` mode writes (UTF-8 on Windows). No port stays open.
 
 Answers `{error, enotsup}` when the helper is not installed, and
-`{error, eio}` when it cannot read the link (or is too old to know the mode).
+`{error, eio}` when it cannot be started, cannot read the link or is too old
+to know the mode.
 """.
 -spec read_link(binary()) -> {ok, binary()} | {error, enotsup | eio}.
 read_link(Path) ->
-    try find_exec_binary() of
-        Binary ->
-            Port = open_port({spawn_executable, Binary}, [
-                %% `=`: a path that starts with `-` is not an option.
-                {args, [beamtalk_native_text:to_native(<<"--read-link=", Path/binary>>)]},
-                binary,
-                exit_status,
-                hide,
-                use_stdio
-            ]),
+    try
+        open_port({spawn_executable, find_exec_binary()}, [
+            %% `=`: a path that starts with `-` is not an option.
+            {args, [beamtalk_native_text:to_native(<<"--read-link=", Path/binary>>)]},
+            binary,
+            exit_status,
+            hide,
+            use_stdio
+        ])
+    of
+        Port ->
             Result = collect_output(Port, []),
             %% The port is linked: a caller that traps exits must not find its
             %% `'EXIT'`. `unlink/1` first, so none can arrive after the receive.
@@ -206,7 +208,9 @@ read_link(Path) ->
             after 0 -> Result
             end
     catch
-        error:{exec_not_found, _} -> {error, enotsup}
+        error:{exec_not_found, _} -> {error, enotsup};
+        %% `open_port/2` raises the posix reason, e.g. `eacces`.
+        error:Reason when is_atom(Reason) -> {error, eio}
     end.
 
 %%% Internal helpers

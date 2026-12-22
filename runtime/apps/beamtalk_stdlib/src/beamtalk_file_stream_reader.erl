@@ -49,7 +49,9 @@ Like a `file_io_server`, it monitors the process that opened it and closes
 when that process exits.
 
 `wants_stream_reader/1` says which paths should come here, and why only on
-Linux.
+Linux. On macOS, the BSDs and Windows a program that reads a pipe gets the
+`file:open/2` behaviour above: every line and the end of file, but in chunks,
+once the writer has filled one or closed the pipe.
 """.
 
 -include_lib("kernel/include/logger.hrl").

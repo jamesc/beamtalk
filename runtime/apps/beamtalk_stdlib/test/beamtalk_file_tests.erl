@@ -2569,7 +2569,7 @@ windows_link_target_is_the_stored_text_test() ->
     with_link_dir(fun(Dir) ->
         [
             begin
-                Link = <<Dir/binary, "/link", (integer_to_binary(N))/binary>>,
+                Link = <<Dir/binary, "/the link ", ?NIHON, (integer_to_binary(N))/binary>>,
                 ok = file:make_symlink(Target, Link),
                 ?assertEqual({ok, Expected}, beamtalk_file:link_target({win32, nt}, Link))
             end
@@ -2577,7 +2577,8 @@ windows_link_target_is_the_stored_text_test() ->
                 {<<"file.txt">>, <<"file.txt">>},
                 {<<"dir">>, <<"dir">>},
                 {<<"no_such_target">>, <<"no_such_target">>},
-                {<<"..\\up\\", ?NIHON>>, <<"../up/", ?NIHON>>}
+                {<<"..\\up\\", ?NIHON>>, <<"../up/", ?NIHON>>},
+                {<<"a \"quoted\" name/", ?NIHON, " x">>, <<"a \"quoted\" name/", ?NIHON, " x">>}
             ])
         ]
     end).
@@ -2588,6 +2589,29 @@ windows_link_target_of_a_non_link_or_missing_path_test() ->
         Missing = <<Dir/binary, "/missing">>,
         ?assertEqual({error, einval}, beamtalk_file:link_target({win32, nt}, File)),
         ?assertEqual({error, enoent}, beamtalk_file:link_target({win32, nt}, Missing))
+    end).
+
+%% A helper that cannot run or fails is an error, never a target.
+windows_link_target_when_the_helper_fails_test() ->
+    with_link_dir(fun(Dir) ->
+        Link = <<Dir/binary, "/link">>,
+        ok = file:make_symlink(<<"file.txt">>, Link),
+        Helper = binary_to_list(Dir) ++ "/helper",
+        Old = os:getenv("BEAMTALK_EXEC_PORT_BIN"),
+        true = os:putenv("BEAMTALK_EXEC_PORT_BIN", Helper),
+        try
+            %% Like an older helper, which does not know the mode.
+            ok = file:write_file(Helper, <<"#!/bin/sh\necho wrong\nexit 2\n">>),
+            ok = file:change_mode(Helper, 8#755),
+            ?assertEqual({error, eio}, beamtalk_file:link_target({win32, nt}, Link)),
+            ok = file:change_mode(Helper, 8#644),
+            ?assertEqual({error, eio}, beamtalk_file:link_target({win32, nt}, Link))
+        after
+            case Old of
+                false -> os:unsetenv("BEAMTALK_EXEC_PORT_BIN");
+                _ -> os:putenv("BEAMTALK_EXEC_PORT_BIN", Old)
+            end
+        end
     end).
 
 with_link_dir(Fun) ->

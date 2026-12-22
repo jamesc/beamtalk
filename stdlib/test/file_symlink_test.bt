@@ -30,9 +30,13 @@ TestCase subclass: FileSymlinkTest
         kind := (File isDirectory: "target/bt-test-tmp/fsl/" ++ target)
           ifTrue: ["/D "]
           ifFalse: [""]
-        names := (path ++ " " ++ target) replaceAll: "/" with: "\\"
-        OS run: "mklink " ++ kind ++ names
-        (File isSymlink: path) ifFalse: [self skip: "cannot create symlinks here"]
+        names := "\"{path}\" \"{target}\"" replaceAll: "/" with: "\\"
+        // Only stderr: the success message has the names in the console's code page.
+        out := OS run: "mklink {kind}{names} 2>&1 >nul"
+        (File isSymlink: path) ifFalse: [
+          (out includesSubstring: "privilege") ifTrue: [self skip: "cannot create symlinks here"]
+          self fail: "mklink failed: {out}"
+        ]
       ]
       ifFalse: [
         result := Erlang file make_symlink: target with: path
@@ -70,6 +74,12 @@ TestCase subclass: FileSymlinkTest
     path := "target/bt-test-tmp/fsl/to_up"
     self assert: (File readLink: path) unwrap equals: "../fsl/file.txt"
     self assert: (File readAll: path) unwrap equals: "data"
+
+  testLinkWithSpacesAndNonAsciiCharacters =>
+    self link: "a café link 日本" to: "no such/dir é 日本.txt"
+    path := "target/bt-test-tmp/fsl/a café link 日本"
+    self assert: (File isSymlink: path)
+    self assert: (File readLink: path) unwrap equals: "no such/dir é 日本.txt"
 
   testInfoOfFile =>
     info := (File info: "target/bt-test-tmp/fsl/file.txt") unwrap
