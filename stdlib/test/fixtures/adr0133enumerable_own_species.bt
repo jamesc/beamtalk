@@ -19,6 +19,6 @@ Collection subclass: Adr0133EnumerableOwnSpecies
     self.items do: block
     nil
 
-  species -> Self class => List
+  species -> List class => List
 
   printString -> String => "Adr0133EnumerableOwnSpecies"

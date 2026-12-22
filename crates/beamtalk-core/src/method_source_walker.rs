@@ -1084,7 +1084,10 @@ pub(crate) fn for_each_type_annotation_class_ref<'a>(
                 for_each_type_annotation_class_ref(param, f);
             }
         }
-        TypeAnnotation::Union { types, .. } => {
+        TypeAnnotation::Union { types, .. }
+        | TypeAnnotation::SelfApplied {
+            arguments: types, ..
+        } => {
             for ty in types {
                 for_each_type_annotation_class_ref(ty, f);
             }

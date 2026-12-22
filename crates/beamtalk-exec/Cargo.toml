@@ -35,8 +35,7 @@ libc = { workspace = true }
 beamtalk-process = { workspace = true }
 
 [dev-dependencies]
-# why: BT-5028 — tests that spawn children are serialised against the one that
-# temporarily ignores SIGTERM process-wide, so none inherits that disposition.
+# why: BT-5028 — serialises the unit tests that spawn children.
 serial_test.workspace = true
 
 [build-dependencies]
