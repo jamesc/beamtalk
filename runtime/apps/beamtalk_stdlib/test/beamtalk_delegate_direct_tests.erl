@@ -63,6 +63,8 @@ rows() ->
         {'bt@stdlib@file', 'class_isFile:', beamtalk_file, isFile, 'File', 'isFile:', class, [
             [<<"no_such_file_bt4765">>], [42]
         ]},
+        {'bt@stdlib@file', 'class_isSymlink:', beamtalk_file, isSymlink, 'File', 'isSymlink:',
+            class, [[<<".">>], [<<"no_such_file_bt6703">>], [42]]},
         {'bt@stdlib@system', class_osFamily, beamtalk_system, osFamily, 'System', osFamily, class, [
                 []
             ]},
