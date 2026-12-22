@@ -206,11 +206,15 @@ render_term(Value) when is_bitstring(Value) ->
     %% (`<<10:5>>`) on one line, as its printString does — not the `~p`
     %% fallback below, which breaks a long value across lines.
     beamtalk_runtime_api:print_string(Value);
-render_term(Value) when is_list(Value) ->
+render_term(Value) when is_list(Value), length(Value) >= 0 ->
     %% BT-6223: an Erlang list reaching here is a Beamtalk List, always. Only a
     %% Beamtalk String (a binary) renders as text, so a List of small Integers
     %% (`#(72, 105)`) must not be guessed to be a charlist.
     [element_to_json(E) || E <- Value];
+render_term(Value) when is_list(Value) ->
+    %% An improper list has no JSON array form, so it travels as its printed
+    %% text, `#(1 | 2)` (BT-6740).
+    print_composite(Value, <<"List">>);
 render_term({beamtalk_future, Pid}) when is_pid(Pid) ->
     %% Tagged future — display based on the underlying process state.
     term_to_json_future_pid(Pid);

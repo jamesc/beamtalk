@@ -266,7 +266,7 @@ sides_problem([], _Seen) ->
 sides_problem([{Side, List} | Rest], Seen) when
     (Side =:= server orelse Side =:= client) andalso is_list(List)
 ->
-    case {lists:member(Side, Seen), is_proper_list(List)} of
+    case {lists:member(Side, Seen), beamtalk_list_shape:is_proper(List)} of
         {true, _} -> {duplicate_side, Side};
         {false, false} -> {improper_options, Side};
         {false, true} -> sides_problem(Rest, [Side | Seen])
@@ -276,10 +276,6 @@ sides_problem([Other | _], _Seen) ->
 sides_problem(Tail, _Seen) ->
     %% The tail of an improper list.
     {not_a_list, Tail}.
-
-is_proper_list([_ | Tail]) -> is_proper_list(Tail);
-is_proper_list([]) -> true;
-is_proper_list(_) -> false.
 
 problem_fix(server_verify_peer) ->
     "add {verify, verify_peer} to the server list";
