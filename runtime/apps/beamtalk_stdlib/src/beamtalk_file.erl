@@ -1043,18 +1043,19 @@ list_result(Path, Names) ->
     end.
 
 -doc """
-Delete a file or empty directory.
+Delete a file or empty directory. A symbolic link is removed itself, whatever
+it points at, and its target is left alone.
 
 Returns a Result ok map on success, Result error map on failure.
-Uses filelib:is_dir/1 to distinguish directories from files, because
-file:delete/1 returns {error, eperm} for directories on Linux
-(not {error, eisdir} as documented in some OTP versions).
+The entry type comes from `file:read_link_info/1`, which does not follow a
+link (BT-6783), because file:delete/1 returns {error, eperm} for directories
+on Linux (not {error, eisdir} as documented in some OTP versions).
 """.
 -spec delete(beamtalk_string:t() | binary()) -> beamtalk_result:t().
 delete(Path0) ->
     Path = beamtalk_text:unwrap_or_raise(Path0, 'File', 'delete:', ?PATH_HINT),
-    case filelib:is_dir(Path) of
-        true ->
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = directory}} ->
             %% It's a directory — del_dir only succeeds if empty
             case file:del_dir(Path) of
                 ok ->
@@ -1074,8 +1075,8 @@ delete(Path0) ->
                         undefined
                     )
             end;
-        false ->
-            %% Treat as a file (or non-existent path)
+        _ ->
+            %% A file, a link, or a non-existent path
             case file:delete(Path) of
                 ok ->
                     beamtalk_result:from_tagged_tuple({ok, nil});
