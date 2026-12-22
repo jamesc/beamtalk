@@ -1,0 +1,15 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// ADR 0167 §4: class-side constructors the compiler can prove create nothing
+// tied to the process that runs them. Fixture for constructor_process_test.bt.
+
+Object subclass: ProvenConstructorProbe
+
+  class new: items => self wrap: items
+
+  class wrap: items => (Erlang lists) reverse: items
+
+  class startLink => (Erlang erlang) make_ref
+
+  class startLink: items => (Erlang lists) reverse: items
