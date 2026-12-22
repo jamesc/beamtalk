@@ -79,8 +79,10 @@ the selector is known at the call site. The rest of the shape is kept, so
 
 `Why` is cleaned too: it is itself such a reason when the callee died of a
 failed call of its own, and `{Error, Stacktrace}` when it crashed, where a
-`function_clause` frame holds the arguments of the failing function. A reason
-that is not a failed `gen_server:call`'s is left as it is.
+`function_clause` frame holds the arguments of the failing function. Any
+non-empty list in that second place is taken for a stacktrace. Other values in
+the callee's own reason stay, so `{badmatch, Value}` still shows `Value`. A
+reason that is not a failed `gen_server:call`'s is left as it is.
 """.
 -spec without_arguments(term()) -> term().
 without_arguments({Why, {gen_server, call, [Dest, _Request | Timeout]}}) ->
