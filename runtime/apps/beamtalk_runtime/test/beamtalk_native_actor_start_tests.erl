@@ -136,6 +136,47 @@ unlinked_named_start_test() ->
     end,
     beamtalk_test_proc:kill_and_wait(Pid).
 
+%% BT-6743: a failing backing `init/1` is `{error, Reason}`, whether or not the
+%% caller traps exits, and leaves the caller's flag, links and mailbox alone.
+%% This is the start the facade's own `spawn/1` makes.
+failing_init_is_answered_test_() ->
+    [
+        {
+            lists:flatten(io_lib:format("~p, trapping ~p", [Failure, Trapping])),
+            fun() -> failing_init(Failure, Trapping) end
+        }
+     || Failure <- [stop, crash, ignore], Trapping <- [false, true]
+    ].
+
+failing_init(Failure, Trapping) ->
+    OldTrap = process_flag(trap_exit, Trapping),
+    try
+        self() ! bt6743_marker,
+        Before = caller_state(),
+        {error, Reason} = beamtalk_actor:safe_spawn_linked(?FACADE, #{initFailure => Failure}),
+        assert_reason(Failure, Reason),
+        ?assertEqual(Before, caller_state()),
+        ?awaitMessage(bt6743_marker)
+    after
+        process_flag(trap_exit, OldTrap)
+    end.
+
+%% The order of the links list is not stable, so it is compared sorted.
+caller_state() ->
+    {links, Links} = process_info(self(), links),
+    [
+        process_info(self(), trap_exit),
+        lists:sort(Links),
+        process_info(self(), messages)
+    ].
+
+assert_reason(stop, Reason) ->
+    ?assertMatch(#beamtalk_error{kind = type_error}, Reason);
+assert_reason(crash, Reason) ->
+    ?assertMatch({init_failure_requested, _}, Reason);
+assert_reason(ignore, Reason) ->
+    ?assertEqual(ignore, Reason).
+
 non_map_config_is_type_error_test() ->
     ?assertMatch(
         {error, #beamtalk_error{kind = type_error}},
