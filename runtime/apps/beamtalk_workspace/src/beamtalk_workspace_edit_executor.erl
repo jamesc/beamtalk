@@ -76,11 +76,13 @@ process-dictionary queue, as with `beamtalk_workspace_install_job`. The ADR's
 -type wait() :: infinity | {deadline, pos_integer()} | no_wait.
 -type edit() :: #{
     keys := [binary() | atom() | string()],
+    subject => binary(),
     wait => wait()
 }.
 %% The edit as the executor holds it: `keys` normalised and `wait` filled in.
 -type edit_ctx() :: #{
     keys := [binary()],
+    subject => binary(),
     wait := wait()
 }.
 
@@ -122,7 +124,8 @@ whether the edit started is not known, and a started edit still finishes.
 
 `Edit.keys` names the classes the edit touches (class names as atoms, binaries
 or strings). They are for the queue's refusal message, for logging and for the
-own-class rule above; they lock nothing.
+own-class rule above; they lock nothing. An edit that finds its classes only as
+it runs has no keys, and says in `Edit.subject` what a failure message calls it.
 """.
 -spec run(edit(), fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
 run(Edit, Fun) ->
@@ -178,9 +181,13 @@ context(#{keys := Keys} = Edit) ->
         wait => maps:get(wait, Edit, infinity)
     }.
 
+-spec subject(edit_ctx()) -> [binary()].
+subject(#{subject := Subject}) -> [Subject];
+subject(#{keys := Keys}) -> Keys.
+
 -spec submit(pid(), edit_ctx(), fun(() -> T)) -> {ok, T} | {error, #beamtalk_error{}}.
 submit(Executor, Ctx, Fun) ->
-    Job = beamtalk_workspace_install_job:new_job(Fun),
+    Job = beamtalk_workspace_install_job:new_job(subject(Ctx), Fun),
     %% Before the executor hears of it, so an interrupt that arrives while the
     %% edit waits already finds it and cancels it.
     ok = beamtalk_workspace_install_job:track_caller(self()),

@@ -60,3 +60,7 @@ TestCase subclass: OSTest
     @expect type
     kind := [OS run: "echo hi" timeout: "soon"] on: Error do: [:e | e kind]
     self assert: kind equals: #type_error
+
+  testRunRunsEveryCommandOfTheLine =>
+    // BT-6771: `echo a; echo b` used to run `echo a` only, and say nothing
+    self.isUnix ifTrue: [self assert: (OS run: "echo a && echo b; echo c") equals: "a\nb\nc"]

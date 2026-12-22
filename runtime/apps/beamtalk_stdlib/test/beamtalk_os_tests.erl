@@ -167,3 +167,92 @@ run_non_ascii_command_is_sent_as_utf8_test() ->
         {win32, _} ->
             {skip, "Unix-only: relies on printf"}
     end.
+
+%%% ============================================================================
+%%% BT-6771 — the whole command line runs in a shell
+%%% ============================================================================
+
+shell_syntax_test_() ->
+    Cases = [
+        {"semicolon", <<"echo a; echo b">>, <<"a\nb">>},
+        {"and list", <<"true && echo b">>, <<"b">>},
+        {"or list", <<"false || echo b">>, <<"b">>},
+        {"pipe", <<"printf 'b\\na\\n' | sort">>, <<"a\nb">>},
+        {"leading assignment", <<"X=1; echo $X">>, <<"1">>},
+        {"assignment prefix", <<"X=1 sh -c 'echo $X'">>, <<"1">>},
+        {"cd and pwd", <<"cd / && pwd">>, <<"/">>},
+        {"for loop", <<"for i in 1 2 3; do echo $i; done">>, <<"1\n2\n3">>},
+        {"subshell", <<"(echo a; echo b)">>, <<"a\nb">>},
+        {"quotes", <<"echo \"two  words\" 'and $HOME'">>, <<"two  words and $HOME">>},
+        {"non-ASCII", <<"echo héllo && echo '✓ ok'"/utf8>>, <<"héllo\n✓ ok"/utf8>>},
+        {"leading dash", <<"-no-such-command 2>/dev/null; echo ran">>, <<"ran">>},
+        %% The exit status is not an error: `run:` answers stdout.
+        {"failing command", <<"echo a; exit 3">>, <<"a">>}
+    ],
+    unix_only([
+        {Title, ?_assertEqual({beamtalk_string, Expected}, beamtalk_os:run(Cmd))}
+     || {Title, Cmd, Expected} <- Cases
+    ]).
+
+%%% ============================================================================
+%%% BT-6771 — nothing is left running after `run:` gives up
+%%% ============================================================================
+
+timeout_kills_command_test_() ->
+    Cases = [
+        {"alone", fun(Sleep) -> Sleep end},
+        {"second command", fun(Sleep) -> "echo a; " ++ Sleep end},
+        {"in a pipe", fun(Sleep) -> Sleep ++ " | cat" end},
+        {"in the background", fun(Sleep) -> Sleep ++ " & echo a" end}
+    ],
+    unix_only([
+        {Title, fun() ->
+            Seconds = unique_seconds(),
+            Cmd = list_to_binary(Command("sleep " ++ Seconds)),
+            ?assertBtError(timeout, 'OS', beamtalk_os:run(Cmd, 300)),
+            assert_not_running("sleep " ++ Seconds)
+        end}
+     || {Title, Command} <- Cases
+    ]).
+
+output_too_large_kills_command_test_() ->
+    unix_only([
+        fun() ->
+            Seconds = unique_seconds(),
+            Cmd = list_to_binary(
+                "dd if=/dev/zero bs=1048576 count=11 2>/dev/null; sleep " ++ Seconds
+            ),
+            ?assertBtError(output_too_large, 'OS', beamtalk_os:run(Cmd)),
+            assert_not_running("sleep " ++ Seconds)
+        end
+    ]).
+
+unix_only(Tests) ->
+    case os:type() of
+        {unix, _} -> Tests;
+        {win32, _} -> []
+    end.
+
+%% A `sleep` argument no other process on the machine has.
+unique_seconds() ->
+    %% Fixed widths, so that no node's argument is a prefix of another's.
+    lists:flatten(
+        io_lib:format("471.~10..0B~20..0B", [
+            list_to_integer(os:getpid()), erlang:abs(beamtalk_test_unique:sequence())
+        ])
+    ).
+
+%% The kill is sent before `run:` raises, but the process exits a moment later.
+assert_not_running(Command) ->
+    Gone = fun() ->
+        Lines = string:split(os:cmd("ps -A -o stat=,args="), "\n", all),
+        not lists:any(
+            fun(Line) ->
+                %% A zombie (state Z) has exited and only awaits its parent.
+                not lists:prefix("Z", Line) andalso string:find(Line, Command) =/= nomatch
+            end,
+            Lines
+        )
+    end,
+    %% Under EUnit's 5 s limit, so that a failure says what it waited for.
+    beamtalk_test_wait:until(Gone, 3000, 50).

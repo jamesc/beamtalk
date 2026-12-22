@@ -21,6 +21,7 @@ other while keeping both DRY.
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
+* `unknown_call_meta/1` — the log metadata of a call the server does not know
 * `handle_write_line/4` — the `writeLine:` call: unwrap, sticky drop, closed check, submit
 * `handle_stdin_event/3` — answer parked callers from an exec-port event
 * `kill_and_close/2`, `cleanup_port/1` — tear the child and port down, best effort
@@ -44,6 +45,7 @@ other while keeping both DRY.
     confirm_spawn/4,
     confirm_spawn/5,
     enter_call/1,
+    unknown_call_meta/1,
     handle_write_line/4,
     handle_stdin_event/3,
     kill_and_close/2,
@@ -218,6 +220,16 @@ strip_ctx({Selector, Args, PropCtx}) when is_map(PropCtx) ->
     {Selector, Args};
 strip_ctx(Msg) ->
     Msg.
+
+-doc """
+The log metadata of a call neither server knows: its selector and arity, never
+its arguments (`perform:withArguments:` can carry a `writeLine:` line).
+""".
+-spec unknown_call_meta(term()) -> map().
+unknown_call_meta({Selector, Args}) when is_atom(Selector), length(Args) >= 0 ->
+    #{selector => Selector, arity => length(Args), domain => [beamtalk, stdlib]};
+unknown_call_meta(_Msg) ->
+    #{message_kind => unknown_call, domain => [beamtalk, stdlib]}.
 
 -doc """
 Write `Data` plus a newline to the child's stdin for the caller `From`.
