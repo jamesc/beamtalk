@@ -891,3 +891,37 @@ with_exec_binary(Path, Fun) ->
         end,
         file:del_dir_r(filename:dirname(Path))
     end.
+
+%%% ============================================================================
+%%% BT-6768: the supervisor's reports do not hold the environment's values
+%%% ============================================================================
+
+supervisor_reports_hide_the_environment_test_() ->
+    [
+        {atom_to_list(Open), fun() -> supervisor_reports_hide_the_environment(Open, Key) end}
+     || {Open, Key} <- [{open, env}, {openClean, clean_env}]
+    ].
+
+supervisor_reports_hide_the_environment(Open, Key) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Notify, Collector} = make_collector(),
+    {Exe, Args} = sleep_cmd(),
+    Env = #{<<"TOKEN">> => <<"zqxv-planted-env">>},
+    {Events, Failed} = beamtalk_test_log:with_capture(debug, fun() ->
+        #{'okValue' := #beamtalk_object{pid = Child}} =
+            beamtalk_reactive_subprocess:Open(Exe, Args, Env, <<"/">>, Notify),
+        exit(Child, deliberate_crash),
+        %% No `notify`, so `init/1` raises with the config in its stacktrace.
+        {error, Reason} = beamtalk_reactive_subprocess_sup:start_child(#{
+            executable => Exe, args => Args, Key => Env
+        }),
+        {beamtalk_test_log:collect(50), Reason}
+    end),
+    Collector ! stop,
+    ?assertMatch({{badkey, notify}, _}, Failed),
+    Labels = [L || #{msg := {report, #{label := {supervisor, L}}}} <- Events],
+    ?assertEqual([], [child_terminated] -- Labels),
+    Text = fun(Term) -> lists:flatten(io_lib:format("~p", [Term])) end,
+    Leaks = [M || #{msg := M} <- Events, string:find(Text(M), "zqxv-planted-env") =/= nomatch],
+    ?assertEqual([], [L || {report, #{label := L}} <- Leaks]),
+    ?assertEqual([], Leaks).

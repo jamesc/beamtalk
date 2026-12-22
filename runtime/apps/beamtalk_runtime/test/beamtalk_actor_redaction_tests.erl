@@ -23,6 +23,8 @@ capture crash reports.
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, format_status/1]).
 -export(['__beamtalk_secrets'/0]).
+%% BT-6768: the backing module of the SecretNativeActor fixture.
+-export([start_link/1]).
 
 -define(R, <<"[redacted]">>).
 -define(SECRETS_OVERRIDE, bt5334_secrets_override).
@@ -62,8 +64,23 @@ with_secrets_override(Override, Fun) ->
 format_status(Status) ->
     beamtalk_actor_redaction:format_status(?MODULE, Status).
 
+%% BT-6768: this module is also the callback module of the supervisors whose
+%% reports are searched.
+init({supervise, Strategy, Start, MaxChildren}) ->
+    Spec = #{id => child, start => Start, restart => permanent},
+    Capacity = beamtalk_supervisor_capacity:init_child_capacity(MaxChildren),
+    Wrapped = beamtalk_supervisor_capacity:wrap_capped_child_spec(Spec, MaxChildren, Capacity),
+    {ok, {#{strategy => Strategy, intensity => 1, period => 60}, [Wrapped]}};
+init(#{token := _, mode := fail} = Args) ->
+    %% The start arguments are in the failing stack frame.
+    fail_without_clause(Args);
 init(State) ->
     {ok, State}.
+
+fail_without_clause(no_such_args) -> ok.
+
+start_link(Config) ->
+    gen_server:start_link(?MODULE, Config, []).
 
 handle_call({'login:', [Pw], _Ctx}, _From, State) ->
     {reply, {ok, <<"session-for-", Pw/binary>>}, State#{token := Pw}};
@@ -424,3 +441,541 @@ secret_slots_fails_closed_for_unloadable_module_test() ->
 
 secret_slots_empty_without_metadata_test() ->
     ?assertEqual([], beamtalk_actor_redaction:secret_slots(lists)).
+
+%%% ----------------------------------------------------------------------
+%%% Plain messages, and Beamtalk's own views (BT-6762)
+%%% ----------------------------------------------------------------------
+
+plain_message_test_() ->
+    Str = {beamtalk_string, <<"tok">>},
+    Cases = [
+        %% kept: a bare atom, and the tag of a tuple or a Value
+        {tick, tick},
+        {{loaded, Str}, {loaded, ?R}},
+        {{'DOWN', make_ref(), process, self(), Str}, {'DOWN', ?R}},
+        {#{'$beamtalk_class' => 'Definition', body => Str}, {'Definition', ?R}},
+        %% has the shape of a request, but came without an envelope
+        {{loaded, [Str]}, {loaded, ?R}},
+        {{loaded, [Str], #{}}, {loaded, ?R}},
+        %% nothing kept
+        {{Str, x}, ?R},
+        {Str, ?R},
+        {<<"tok">>, ?R},
+        {[loaded, Str], ?R},
+        {{tok}, ?R},
+        {{}, ?R},
+        {#{key => Str}, ?R},
+        {42, ?R}
+    ],
+    [
+        ?_assertEqual(
+            {Want, [{in, Want}]},
+            with_secrets_override({[], ['handleInfo:']}, fun() ->
+                #{message := Msg, log := Log} = beamtalk_actor_redaction:format_status(
+                    ?MODULE, #{message => In, log => [{in, In}]}
+                ),
+                {Msg, Log}
+            end)
+        )
+     || {In, Want} <- Cases
+    ].
+
+plain_message_kept_unless_listed_test() ->
+    Status = #{message => {loaded, <<"x">>}, log => [{in, {loaded, <<"x">>}}]},
+    ?assertEqual(Status, beamtalk_actor_redaction:format_status(?MODULE, Status)).
+
+enveloped_requests_stay_readable_with_handle_info_listed_test() ->
+    Call = {'$gen_call', {self(), tag}, {count, [], #{}}},
+    Cast = {'$gen_cast', {cast, bump, [1], #{}}},
+    Log = [{in, Call}, {in, Cast}],
+    with_secrets_override({[], ['handleInfo:']}, fun() ->
+        ?assertEqual(
+            #{log => Log},
+            beamtalk_actor_redaction:format_status(?MODULE, #{log => Log})
+        )
+    end).
+
+redact_actor_state_test() ->
+    State = #{'__class_mod__' => ?MODULE, token => <<"tok">>, count => 1},
+    ?assertEqual(State#{token := ?R}, beamtalk_actor_redaction:redact_actor_state(State)).
+
+redact_actor_state_leaves_others_unchanged_test_() ->
+    [
+        ?_assertEqual(S, beamtalk_actor_redaction:redact_actor_state(S))
+     || S <- [#{token => 1}, #{'__class_mod__' => lists, token => 1}, {state, token}]
+    ].
+
+redact_actor_state_fails_closed_test() ->
+    State = #{'__class_mod__' => bt6762_no_such_module, token => <<"tok">>, count => 1},
+    ?assertEqual(
+        State#{token := ?R, count := ?R}, beamtalk_actor_redaction:redact_actor_state(State)
+    ).
+
+-define(PLANTED_PLAIN, "zqxv-plain-message-marker").
+
+assert_nothing_planted(Term) ->
+    Text = lists:flatten(io_lib:format("~p", [Term])),
+    [
+        ?assertEqual({Marker, nomatch}, {Marker, string:find(Text, Marker)})
+     || Marker <- [?PLANTED_PLAIN, ?UNLOCK_ARG_STR]
+    ],
+    Text.
+
+%% A SecretInboxServer with `sys:log` on that holds a planted value in its
+%% secret slot, and logged one as a secret argument and in plain messages.
+start_planted_inbox() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    %% `inspect` is inherited, so it is resolved through the class. The module's
+    %% `on_load` registered it once; an earlier suite may have cleared it.
+    {module, _} = code:ensure_loaded('bt@secret_inbox_server'),
+    case beamtalk_class_registry:whereis_class('SecretInboxServer') of
+        undefined -> ok = 'bt@secret_inbox_server':register_class();
+        _ -> ok
+    end,
+    Pid = element(4, 'bt@secret_inbox_server':spawn()),
+    ok = sys:log(Pid, true),
+    {ok, ?UNLOCK_REPLY} = gen_server:call(Pid, {'unlock:', [?UNLOCK_ARG], #{}}),
+    Pid ! {beamtalk_string, <<?PLANTED_PLAIN>>},
+    Pid ! {{beamtalk_string, <<?PLANTED_PLAIN>>}, x},
+    Pid ! {loaded, {beamtalk_string, <<?PLANTED_PLAIN>>}},
+    {ok, 7} = gen_server:call(Pid, {count, [], #{}}),
+    Pid.
+
+running_actor_shows_no_planted_value_test() ->
+    Pid = start_planted_inbox(),
+    try
+        {status, Pid, {module, gen_server}, [_PDict, _SysState, _Parent, _Debug, Misc]} =
+            sys:get_status(Pid),
+        Text = assert_nothing_planted(Misc),
+        ?assertNotEqual(nomatch, string:find(Text, "loaded")),
+        ?assertNotEqual(nomatch, string:find(Text, "{ok,7}")),
+        Cursor = beamtalk_inspector:on(Pid),
+        _ = assert_nothing_planted(Cursor),
+        _ = assert_nothing_planted(beamtalk_inspector:refresh(Cursor)),
+        Fields = beamtalk_inspector:fieldsOf(Cursor),
+        ?assertEqual([7, ?R], [V || #{value := V} <- Fields]),
+        %% an actor inspecting itself seeds the cursor from the state in hand
+        {ok, Own} = gen_server:call(Pid, {inspect, [], #{}}),
+        _ = assert_nothing_planted(Own),
+        assert_nothing_planted(beamtalk_process_navigation:status(Pid))
+    after
+        gen_server:stop(Pid)
+    end.
+
+crashed_actor_logs_no_planted_value_test() ->
+    Capture = beamtalk_test_log:start_capture(debug),
+    Pid = start_planted_inbox(),
+    MRef = monitor(process, Pid),
+    try
+        %% The second message is still in the mailbox when the first crashes it.
+        true = erlang:suspend_process(Pid),
+        Pid ! {crash, {beamtalk_string, <<?PLANTED_PLAIN>>}},
+        Pid ! {queued, {beamtalk_string, <<?PLANTED_PLAIN>>}},
+        true = erlang:resume_process(Pid),
+        ?awaitMessage({'DOWN', MRef, process, Pid, _}),
+        #{last_message := Last, log := Log} = Terminate = await_terminate_report(Pid),
+        ?assertEqual({crash, ?R}, Last),
+        ?assert(lists:member({in, {loaded, ?R}}, Log)),
+        ProcLib = await_proc_lib_report(Pid),
+        ?assertEqual([{queued, ?R}], proplists:get_value(messages, ProcLib)),
+        assert_nothing_planted([Terminate, ProcLib, beamtalk_test_log:drain()])
+    after
+        beamtalk_test_log:stop_capture(Capture)
+    end.
+
+%% An actor that declares no secrets shows its log and its slots as they are.
+actor_without_secrets_shows_everything_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Pid = element(4, 'bt@arithmetic_actor':spawn()),
+    try
+        ok = sys:log(Pid, true),
+        Pid ! {loaded, <<?PLANTED_PLAIN>>},
+        %% White-box: the raw state is what the views must show unchanged
+        State = sys:get_state(Pid),
+        {ok, Raw} = sys:log(Pid, get),
+        ?assertMatch([{in, {loaded, <<?PLANTED_PLAIN>>}} | _], Raw),
+        {status, Pid, _, [_PDict, _SysState, _Parent, _Debug, Misc]} = sys:get_status(Pid),
+        ?assertEqual(
+            [Raw], [L || {data, Items} <- Misc, {"Logged events", L} <- Items]
+        ),
+        ?assertEqual(State, beamtalk_inspector:subjectOf(beamtalk_inspector:on(Pid)))
+    after
+        gen_server:stop(Pid)
+    end.
+
+%%% ----------------------------------------------------------------------
+%%% Supervisor and progress reports (BT-6768)
+%%% ----------------------------------------------------------------------
+
+-define(START_ARG_STR, "zqxv-start-arg-marker").
+-define(START_ARG, {beamtalk_string, <<?START_ARG_STR>>}).
+
+%% Every shape of child start MFA `beamtalk_supervisor` builds, as
+%% `{Name, Strategy, Start, ExtraArgs, MaxChildren}`. `Args` fills the secret.
+child_starts(Module, Args) ->
+    Sup = beamtalk_supervisor,
+    Dynamic = {Sup, start_dynamic_child, [Module, #{}]},
+    [
+        {"static", one_for_one, {Sup, start_actor_child, [Module, Args]}, none, infinity},
+        {"static, named", one_for_one,
+            {Sup, start_actor_child, [Module, Args, {local, bt6768_child}]}, none, infinity},
+        {"static, global", one_for_one,
+            {Sup, start_global_child, [Module, Args, bt6768_global, child]}, none, infinity},
+        {"dynamic, template args", simple_one_for_one, {Sup, start_dynamic_child, [Module, Args]},
+            [], infinity},
+        {"dynamic, startChild:", simple_one_for_one, Dynamic, [Args], infinity},
+        {"dynamic, startChild:name:", simple_one_for_one, Dynamic, [Args, bt6768_child], infinity},
+        {"dynamic, capped", simple_one_for_one, Dynamic, [Args], 5},
+        {"dynamic, capped, template args", simple_one_for_one,
+            {Sup, start_dynamic_child, [Module, Args]}, [], 5},
+        {"plain OTP spec", one_for_one, {beamtalk_actor, safe_spawn_linked, [Module, Args]}, none,
+            infinity}
+    ].
+
+secret_children() ->
+    [
+        {"compiled", 'bt@secret_worker', #{verifier => ?START_ARG}},
+        {"native", 'bt@secret_native_actor', #{token => ?START_ARG, count => 1}}
+    ].
+
+start_reported_sup({_Name, Strategy, Start, Extra, Max}) ->
+    process_flag(trap_exit, true),
+    case supervisor:start_link(?MODULE, {supervise, Strategy, Start, Max}) of
+        {ok, Sup} when is_list(Extra) -> {Sup, supervisor:start_child(Sup, Extra)};
+        {ok, Sup} -> {Sup, {ok, only_child(Sup)}};
+        {error, Reason} -> {none, {error, Reason}}
+    end.
+
+only_child(Sup) ->
+    [{_, Pid, _, _}] = supervisor:which_children(Sup),
+    Pid.
+
+stop_reported_sup(none) ->
+    ok;
+stop_reported_sup(Sup) ->
+    MRef = monitor(process, Sup),
+    exit(Sup, shutdown),
+    ?awaitMessage({'DOWN', MRef, process, Sup, _}).
+
+%% Runs `Fun` with every log event captured at debug level; answers the events.
+%% In a process of its own: `Fun` traps exits, and EUnit runs later tests in
+%% the process that runs this one.
+logged(Fun) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    {Pid, MRef} = spawn_monitor(fun() ->
+        Result =
+            try
+                {ok,
+                    beamtalk_test_log:with_capture(debug, fun() ->
+                        Fun(),
+                        beamtalk_test_log:collect(50)
+                    end)}
+            catch
+                Class:Reason:Stack -> {raised, Class, Reason, Stack}
+            end,
+        exit({logged, Result})
+    end),
+    receive
+        {'DOWN', MRef, process, Pid, {logged, {ok, Events}}} ->
+            Events;
+        {'DOWN', MRef, process, Pid, {logged, {raised, Class, Reason, Stack}}} ->
+            erlang:raise(Class, Reason, Stack);
+        {'DOWN', MRef, process, Pid, Other} ->
+            error({logged_helper_died, Other})
+    end.
+
+supervisor_reports(Events) ->
+    [R || #{msg := {report, #{label := {supervisor, _}} = R}} <- Events].
+
+report_labels(Events) ->
+    lists:usort([Kind || #{label := {supervisor, Kind}} <- supervisor_reports(Events)]).
+
+assert_no_start_arg(Term) ->
+    ?assertEqual(
+        nomatch, string:find(lists:flatten(io_lib:format("~p", [Term])), ?START_ARG_STR)
+    ).
+
+%% Starts a child, crashes it so the supervisor restarts it, then stops.
+start_crash_restart(ChildStart) ->
+    {Sup, {ok, Child}} = start_reported_sup(ChildStart),
+    try
+        exit(Child, {deliberate, crash}),
+        beamtalk_test_wait:until(fun() ->
+            case supervisor:which_children(Sup) of
+                [{_, New, _, _}] when is_pid(New) -> New =/= Child;
+                _ -> false
+            end
+        end)
+    after
+        stop_reported_sup(Sup)
+    end.
+
+supervisor_reports_hide_start_args_test_() ->
+    [
+        {Kind ++ ", " ++ element(1, ChildStart), fun() ->
+            Events = logged(fun() -> start_crash_restart(ChildStart) end),
+            %% OTP writes no progress report for a dynamic child.
+            Expected =
+                case element(2, ChildStart) of
+                    one_for_one -> [child_terminated, progress];
+                    simple_one_for_one -> [child_terminated]
+                end,
+            ?assertEqual(Expected, report_labels(Events)),
+            assert_no_start_arg(Events),
+            %% only the value is replaced: the report still names the class
+            ?assertNotEqual(
+                nomatch,
+                string:find(io_lib:format("~p", [supervisor_reports(Events)]), atom_to_list(Module))
+            )
+        end}
+     || {Kind, Module, Args} <- secret_children(),
+        ChildStart <- child_starts(Module, Args)
+    ].
+
+failed_start_hides_start_args_test_() ->
+    [
+        {Kind ++ ", " ++ element(1, ChildStart), fun() ->
+            Events = logged(fun() ->
+                {Sup, {error, Reason}} = start_reported_sup(ChildStart),
+                Error = beamtalk_supervisor_errors:start_failed_error(
+                    child_start_failed, 'Sup', startChild, Reason
+                ),
+                assert_no_start_arg(Error),
+                stop_reported_sup(Sup)
+            end),
+            ?assertNotEqual([], Events),
+            assert_no_start_arg(Events)
+        end}
+     || {Kind, Module, Args} <- secret_children(),
+        ChildStart <- child_starts(Module, Args#{mode => fail})
+    ].
+
+%% These tests must not change the process that EUnit runs later tests in.
+supervisor_tests_leave_nothing_behind_test() ->
+    Before = process_info(self(), [trap_exit, messages]),
+    [ChildStart | _] = child_starts('bt@secret_worker', #{verifier => ?START_ARG}),
+    _ = logged(fun() -> start_crash_restart(ChildStart) end),
+    ?assertEqual(Before, process_info(self(), [trap_exit, messages])).
+
+%% A report about a class without secrets is not touched at all.
+supervisor_reports_without_secrets_unchanged_test_() ->
+    [
+        {element(1, ChildStart), fun() ->
+            Events = logged(fun() -> start_crash_restart(ChildStart) end),
+            Reports = supervisor_reports(Events),
+            ?assertNotEqual([], Reports),
+            Text = lists:flatten(io_lib:format("~p", [Reports])),
+            ?assertNotEqual(nomatch, string:find(Text, ?START_ARG_STR)),
+            ?assertEqual(nomatch, string:find(Text, "[redacted]"))
+        end}
+     || ChildStart <- child_starts('bt@arithmetic_actor', #{value => ?START_ARG})
+    ].
+
+%% A supervisor that crashes reports its own state, which holds the child
+%% specs, and the Inspector shows that state too.
+supervisor_state_hides_start_args_test_() ->
+    [
+        {Kind ++ ", " ++ element(1, ChildStart), fun() ->
+            Events = logged(fun() ->
+                {Sup, {ok, _}} = start_reported_sup(ChildStart),
+                Cursor = beamtalk_inspector:on(Sup),
+                assert_no_start_arg(beamtalk_inspector:fieldsOf(Cursor)),
+                MRef = monitor(process, Sup),
+                exit(Sup, abnormal_parent_exit),
+                ?awaitMessage({'DOWN', MRef, process, Sup, _})
+            end),
+            ?assertMatch(
+                [_ | _], [
+                    R
+                 || #{msg := {report, #{label := {gen_server, terminate}} = R}} <- Events
+                ]
+            ),
+            assert_no_start_arg(Events)
+        end}
+     || {Kind, Module, Args} <- secret_children(),
+        ChildStart <- child_starts(Module, Args)
+    ].
+
+sup_event(Kind, Items) ->
+    #{
+        level => error,
+        msg => {report, #{label => {supervisor, Kind}, report => Items}},
+        meta => #{}
+    }.
+
+filtered_items(Kind, Items) ->
+    #{msg := {report, #{report := Out}}} =
+        beamtalk_actor_redaction:crash_report_filter(sup_event(Kind, Items), []),
+    Out.
+
+%% A nested supervisor that fails to start: the outer report's child is the
+%% supervisor, and the arguments are in the reason's stack frame.
+nested_start_failure_redacts_reason_test() ->
+    Frames = [{?MODULE, init, [#{token => ?START_ARG, count => 1}], []} | improper],
+    Reason = {shutdown, {failed_to_start_child, inner, {function_clause, Frames}}},
+    Child = [{pid, undefined}, {id, sup}, {mfargs, {bt6768_no_such_sup, start_link, []}}],
+    [_, {reason, Redacted}, {offender, Offender}] =
+        filtered_items(start_error, [
+            {errorContext, start_error}, {reason, Reason}, {offender, Child}
+        ]),
+    ?assertEqual(
+        {shutdown,
+            {failed_to_start_child, inner,
+                {function_clause, [
+                    {?MODULE, init, [#{token => ?R, count => 1}], []} | improper
+                ]}}},
+        Redacted
+    ),
+    ?assertEqual(Child, Offender).
+
+supervisor_filter_ignores_other_shapes_test_() ->
+    [
+        ?_assertEqual(
+            ignore, beamtalk_actor_redaction:crash_report_filter(sup_event(Kind, Items), [])
+        )
+     || {Kind, Items} <- [
+            {progress, []},
+            {progress, [{supervisor, s}, {started, []}]},
+            {progress, [{started, [{mfargs, {lists, seq, [1, 2]}}]}]},
+            %% a temporary child's arguments are not kept
+            {child_terminated, [{offender, [{mfargs, {beamtalk_supervisor, f, undefined}}]}]},
+            {child_terminated, [{offender, [{mfargs, {beamtalk_supervisor, f, [a | b]}}]}]},
+            {something_new, [not_a_pair, {reason, <<"text">>}]}
+        ]
+    ].
+
+supervisor_filter_fails_closed_test() ->
+    with_secrets_override({raise, boom}, fun() ->
+        Child = [{id, c}, {mfargs, {beamtalk_supervisor, f, [?MODULE, #{token => ?START_ARG}]}}],
+        ?assertEqual(
+            [{supervisor, s}, {reason, ?R}, {offender, [{id, c}, {mfargs, ?R}]}],
+            filtered_items(child_terminated, [
+                {supervisor, s}, {reason, #{token => ?START_ARG}}, {offender, Child}
+            ])
+        ),
+        State = {state, s, [{beamtalk_supervisor, f, [?MODULE, #{token => ?START_ARG}]}]},
+        ?assertEqual(?R, beamtalk_actor_redaction:redact_supervisor_state(State))
+    end).
+
+redact_supervisor_state_leaves_others_unchanged_test_() ->
+    [
+        ?_assertEqual(State, beamtalk_actor_redaction:redact_supervisor_state(State))
+     || State <- [#{token => 1}, {}, [state], {other, {?MODULE, init, [#{token => 1}]}}]
+    ].
+
+%% The reason a failed `native:` start answers its caller is printed too.
+native_start_failure_hides_start_args_test() ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Args = #{token => ?START_ARG, count => 1, mode => fail},
+    {error, Reason} = beamtalk_test_log:quietly(fun() ->
+        beamtalk_actor:safe_spawn('bt@secret_native_actor', Args)
+    end),
+    ?assertMatch({function_clause, [{?MODULE, _, [#{token := ?R, count := 1}], _} | _]}, Reason).
+
+%% A secret slot named like a key of the report does not replace that key, which
+%% would leave the report unprintable.
+supervisor_crash_report_keeps_its_own_keys_test() ->
+    with_secrets_override({[label, state, reason, token], []}, fun() ->
+        Args = #{label => ?START_ARG, state => ?START_ARG, token => ?START_ARG, count => 1},
+        State = {state, s, [{beamtalk_supervisor, start_actor_child, [?MODULE, Args]}]},
+        Report = #{
+            label => {gen_server, terminate},
+            name => s,
+            last_message => {'EXIT', self(), Args},
+            state => State,
+            log => [],
+            reason => {crash, Args},
+            client_info => undefined,
+            process_label => undefined
+        },
+        Event = #{level => error, msg => {report, Report}, meta => #{}},
+        #{msg := {report, Out}} = beamtalk_actor_redaction:crash_report_filter(Event, []),
+        ?assertMatch(
+            #{label := {gen_server, terminate}, state := {state, s, [_]}, reason := {crash, _}},
+            Out
+        ),
+        assert_no_start_arg(Out),
+        {Format, FormatArgs} = gen_server:format_log(Out),
+        ?assertNotEqual(nomatch, string:find(io_lib:format(Format, FormatArgs), "terminating"))
+    end).
+
+supervisor_crash_report_fails_closed_test() ->
+    with_secrets_override({raise, boom}, fun() ->
+        Args = #{token => ?START_ARG},
+        Report = #{
+            label => {gen_server, terminate},
+            name => s,
+            last_message => Args,
+            state => {state, s, [{beamtalk_supervisor, start_actor_child, [?MODULE, Args]}]},
+            log => [Args],
+            reason => {crash, Args}
+        },
+        Event = #{level => error, msg => {report, Report}, meta => #{}},
+        #{msg := {report, Out}} = beamtalk_actor_redaction:crash_report_filter(Event, []),
+        ?assertEqual(
+            Report#{last_message := ?R, state := ?R, log := [], reason := ?R}, Out
+        )
+    end).
+
+%% A child still being started is named only by the request, not by the state.
+supervisor_crash_report_redacts_a_child_named_only_in_the_request_test() ->
+    Start = {beamtalk_supervisor, start_actor_child, [?MODULE, #{token => ?START_ARG}]},
+    Request = {'$gen_call', {self(), make_ref()}, {start_child, #{id => c, start => Start}}},
+    Report = #{
+        label => {gen_server, terminate},
+        name => s,
+        last_message => Request,
+        state => {state, s, []},
+        log => [],
+        reason => {crash, Start}
+    },
+    Event = #{level => error, msg => {report, Report}, meta => #{}},
+    #{msg := {report, Out}} = beamtalk_actor_redaction:crash_report_filter(Event, []),
+    assert_no_start_arg(Out),
+    ?assertMatch({'$gen_call', _, {start_child, #{id := c}}}, maps:get(last_message, Out)).
+
+supervisor_proc_lib_event(Start) ->
+    Info = [
+        {initial_call, {supervisor, some_sup, ['Argument__1']}},
+        {error_info, {exit, {crash, Start}, []}},
+        {messages, [{'$gen_call', from, {start_child, #{id => c, start => Start}}}]},
+        {dictionary, []}
+    ],
+    Report = #{label => {proc_lib, crash}, report => [Info, []]},
+    #{level => error, msg => {report, Report}, meta => #{}}.
+
+supervisor_proc_lib_report_redacts_start_args_test() ->
+    Start = {beamtalk_supervisor, start_actor_child, [?MODULE, #{token => ?START_ARG}]},
+    Out = crash_info(
+        beamtalk_actor_redaction:crash_report_filter(supervisor_proc_lib_event(Start), [])
+    ),
+    assert_no_start_arg(Out),
+    ?assertMatch({exit, {crash, {_, _, [?MODULE, _]}}, []}, proplists:get_value(error_info, Out)),
+    ?assertMatch([{'$gen_call', from, _}], proplists:get_value(messages, Out)).
+
+supervisor_proc_lib_report_without_secrets_ignored_test() ->
+    Event = supervisor_proc_lib_event({lists, seq, [1, 2]}),
+    ?assertEqual(ignore, beamtalk_actor_redaction:crash_report_filter(Event, [])).
+
+supervisor_proc_lib_report_fails_closed_test() ->
+    with_secrets_override({raise, boom}, fun() ->
+        Start = {beamtalk_supervisor, start_actor_child, [?MODULE, #{token => ?START_ARG}]},
+        Event = supervisor_proc_lib_event(Start),
+        Info = crash_info(beamtalk_actor_redaction:crash_report_filter(Event, [])),
+        ?assertEqual(?R, proplists:get_value(messages, Info)),
+        ?assertEqual({exit, ?R, []}, proplists:get_value(error_info, Info))
+    end).
+
+%% The class is named only by the queued request, the arguments also by the reason.
+supervisor_proc_lib_report_uses_one_slot_set_test() ->
+    Args = #{token => ?START_ARG},
+    Start = {beamtalk_supervisor, start_actor_child, [?MODULE, Args]},
+    #{msg := {report, #{report := [Info, Linked]} = Report}} =
+        Event = supervisor_proc_lib_event(Start),
+    Info1 = lists:keyreplace(error_info, 1, Info, {error_info, {exit, {crash, Args}, []}}),
+    Out = crash_info(
+        beamtalk_actor_redaction:crash_report_filter(
+            Event#{msg := {report, Report#{report := [Info1, Linked]}}}, []
+        )
+    ),
+    ?assertEqual({exit, {crash, #{token => ?R}}, []}, proplists:get_value(error_info, Out)).
