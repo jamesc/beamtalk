@@ -5362,3 +5362,11 @@ fn a_nested_builders_class_method_super_is_not_the_computed_name_builders() {
                classMethods: #{ #b => [:s | super b] }; register] }; register";
     try_codegen(src).expect("the inner `super` is the nested class method's");
 }
+
+#[test]
+fn a_nested_builders_added_class_method_super_is_not_the_computed_name_builders() {
+    let src = "Object classBuilder name: aName; superclass: Object; methods: #{ #a => [:inst | \
+               Object classBuilder name: #Inner; superclass: Object; \
+               addClassMethod: #b body: [:s | super b]; register] }; register";
+    try_codegen(src).expect("the inner `super` is the nested class method's");
+}

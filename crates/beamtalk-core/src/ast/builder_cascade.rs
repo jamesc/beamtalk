@@ -51,7 +51,8 @@ pub struct BuilderCascade<'a> {
     /// whose parameter count fits their selector (the receiver plus one per
     /// argument).
     pub instance_method_blocks: Vec<&'a Block>,
-    /// The block literals of its `classMethods:` maps.
+    /// The block literals of its `classMethods:` maps and
+    /// `addClassMethod:body:` setters.
     pub class_method_blocks: Vec<&'a Block>,
 }
 
@@ -112,7 +113,16 @@ impl<'a> BuilderCascade<'a> {
                             }));
                     }
                 }
-                "addClassMethod:body:" => cascade.has_class_methods = true,
+                "addClassMethod:body:" => {
+                    cascade.has_class_methods = true;
+                    if let [
+                        Expression::Literal(Literal::Symbol(_), _),
+                        Expression::Block(block),
+                    ] = args
+                    {
+                        cascade.class_method_blocks.push(block);
+                    }
+                }
                 "methods:" => {
                     if let [Expression::MapLiteral { pairs, .. }] = args {
                         for pair in pairs {
