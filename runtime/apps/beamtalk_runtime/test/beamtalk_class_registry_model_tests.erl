@@ -1122,7 +1122,7 @@ held_reads_agree_during_a_removal_test_() ->
 held_read_when_a_rename_moves_the_class_off_the_resolved_name_test_() ->
     [
         {Title,
-            down_case(fun() ->
+            down_case([beamtalk_class_removal], fun() ->
                 ok = define('BT0162RegE', [alpha, beta]),
                 Held = resolve('BT0162RegE'),
                 ?assertNotEqual(undefined, Held),
@@ -1148,7 +1148,8 @@ with_rename_after_resolve(Resolved, Moved, Read) ->
     with_rename_inside(beamtalk_class_removal, generation, Resolved, Moved, Read).
 
 %% Run `Read` in this process with a rename of `Resolved` to `Moved` made inside its first call
-%% of `Mod:Fun(Resolved)` (an arity-1 function the read calls by name), made once.
+%% of `Mod:Fun(Resolved)` (an arity-1 function the read calls by name), made once. The case
+%% mocks `Mod` (`down_case/2`).
 with_rename_inside(Mod, Fun, Resolved, Moved, Read) ->
     with_rename_inside(before_call, Mod, Fun, Resolved, Moved, Read).
 
@@ -1158,7 +1159,6 @@ with_rename_inside(Mod, Fun, Resolved, Moved, Read) ->
 with_rename_inside(When, Mod, Fun, Resolved, Moved, Read) ->
     Reader = self(),
     Armed = atomics:new(1, []),
-    ok = meck:new(Mod, [passthrough, no_link]),
     try
         ok = meck:expect(Mod, Fun, fun(Name) ->
             Arm =
@@ -1180,17 +1180,16 @@ with_rename_inside(When, Mod, Fun, Resolved, Moved, Read) ->
         ?assertEqual(1, atomics:get(Armed, 1)),
         Answer
     after
-        meck:unload(Mod)
+        unmock(Mod, Fun, 1)
     end.
 
 %% Run `Read` in this process with a rename of `Resolved` to `Moved` made right after the
 %% first resolve of the held name `Held` (`beamtalk_class_registry:current_name/1`), which
 %% answers the name it resolved before the rename: the read has the name and has read nothing
-%% by it. Made once.
+%% by it. Made once. The case mocks `beamtalk_class_registry` (`down_case/2`).
 with_rename_after_resolving(Held, Resolved, Moved, Read) ->
     Reader = self(),
     Armed = atomics:new(1, []),
-    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
     try
         ok = meck:expect(beamtalk_class_registry, current_name, fun(Name) ->
             Answer = meck:passthrough([Name]),
@@ -1207,7 +1206,7 @@ with_rename_after_resolving(Held, Resolved, Moved, Read) ->
         ?assertEqual(1, atomics:get(Armed, 1)),
         Answer
     after
-        meck:unload(beamtalk_class_registry)
+        unmock(beamtalk_class_registry, current_name, 1)
     end.
 
 %% BT-6519: every read through a class object follows a rename that moves the class off the
@@ -1222,7 +1221,7 @@ with_rename_after_resolving(Held, Resolved, Moved, Read) ->
 held_reads_follow_a_rename_after_the_resolve_test_() ->
     [
         {Title,
-            down_case(fun() ->
+            down_case([beamtalk_class_registry], fun() ->
                 {Held, Meta} = define_renamed_reads_class(),
                 ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held, Meta) end)),
                 ?assertEqual(
@@ -1322,10 +1321,9 @@ renamed_reads() ->
 %% `record_class_pid/2`, between the publish and the drop of the old row) while every read
 %% runs; each answers as before the rename. The rename is then let finish.
 held_reads_during_an_in_flight_rename_test_() ->
-    down_case(fun() ->
+    down_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_renamed_reads_class(),
         Test = self(),
-        ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
         try
             ok = meck:expect(beamtalk_class_registry, record_class_pid, fun(Pid, Name) ->
                 case Name of
@@ -1361,7 +1359,7 @@ held_reads_during_an_in_flight_rename_test_() ->
                 [{Title, {ok, Expected}} || {Title, _, Expected} <- renamed_reads()], Answers
             )
         after
-            meck:unload(beamtalk_class_registry)
+            unmock(beamtalk_class_registry, record_class_pid, 2)
         end
     end).
 
@@ -1374,12 +1372,11 @@ held_reads_during_an_in_flight_rename_test_() ->
 %% by its registered name, found no class there (during the rename and after it) and ended
 %% at `C`: no inherited fields, selectors or superclasses.
 walks_follow_a_rename_of_an_ancestor_test_() ->
-    down_case(fun() ->
+    down_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_ancestor_walks_classes(),
         Before = ancestor_walks(Held, Meta),
         ?assertEqual(ancestor_walks_answer('BT0162RegE'), Before),
         Test = self(),
-        ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
         During =
             try
                 ok = meck:expect(beamtalk_class_registry, record_class_pid, fun(Pid, Name) ->
@@ -1411,7 +1408,7 @@ walks_follow_a_rename_of_an_ancestor_test_() ->
                 end,
                 Answers
             after
-                meck:unload(beamtalk_class_registry)
+                unmock(beamtalk_class_registry, record_class_pid, 2)
             end,
         ?assertEqual(Before, During),
         ?assertEqual(ancestor_walks_answer('BT0162RegD'), ancestor_walks(Held, Meta)),
@@ -1434,7 +1431,7 @@ walks_follow_a_rename_of_an_ancestor_test_() ->
 %% `C`'s selectors without `E`'s. Each read answers the full chain, still under `E` (the name
 %% the walk resolved). The class is renamed back to `E` after each read.
 walks_follow_a_rename_of_an_ancestor_after_its_resolve_test_() ->
-    down_case(fun() ->
+    down_case([beamtalk_class_registry], fun() ->
         {Held, Meta} = define_ancestor_walks_classes(),
         Expected = ancestor_walks_answer('BT0162RegE'),
         Answers = lists:map(
@@ -1525,7 +1522,7 @@ ancestor_walks_answer(Super) ->
 held_reads_started_during_an_in_flight_rename_test_() ->
     [
         {Title,
-            down_case(fun() ->
+            down_case([beamtalk_class_registry], fun() ->
                 Held = define_class_facts(),
                 try
                     ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
@@ -1548,7 +1545,6 @@ held_reads_started_during_an_in_flight_rename_test_() ->
 %% is waiting for the rename (`beamtalk_class_removal:await_mark/3`).
 read_during_in_flight_rename(Held, Read) ->
     Test = self(),
-    ok = meck:new(beamtalk_class_registry, [passthrough, no_link]),
     try
         ok = meck:expect(beamtalk_class_registry, record_class_pid, fun(Pid, Name) ->
             case Name of
@@ -1592,7 +1588,7 @@ read_during_in_flight_rename(Held, Read) ->
         after 5000 -> erlang:error({read_not_finished, Reader})
         end
     after
-        meck:unload(beamtalk_class_registry)
+        unmock(beamtalk_class_registry, record_class_pid, 2)
     end.
 
 waiting_for_rename(Reader) ->
@@ -1619,7 +1615,7 @@ class_names(Objs) -> [element(2, Obj) || Obj <- Objs].
 held_reads_of_class_facts_follow_a_rename_after_the_resolve_test_() ->
     [
         {Title,
-            down_case(fun() ->
+            down_case([mocked_by(Where)], fun() ->
                 Held = define_class_facts(),
                 try
                     ?assertEqual({ok, Expected}, held_read(fun() -> Read(Held) end)),
@@ -1657,6 +1653,10 @@ rename_inside({Mod, Fun}, Resolved, Moved, Read) ->
     with_rename_inside(Mod, Fun, Resolved, Moved, Read);
 rename_inside(resolve, Resolved, Moved, Read) ->
     with_rename_after_resolving('BT0162RegE', Resolved, Moved, Read).
+
+%% The module `rename_inside/4` sets an expectation on.
+mocked_by({Mod, _Fun}) -> Mod;
+mocked_by(resolve) -> beamtalk_class_registry.
 
 -define(FACTS_PROTOCOL, 'BT0162RegProto').
 -define(FACTS_PROTOCOL_MODULE, bt0162_reg_proto).
@@ -1765,12 +1765,10 @@ load_source_module() ->
 %% generation and before it reads the row. The read used to count the removal's unmark as a
 %% finished removal and raise `class_not_found` for a class that was still there.
 held_read_survives_a_removal_that_raised_after_its_mark_test_() ->
-    down_case(fun() ->
+    down_case([beamtalk_class_removal, beamtalk_object_class_read], fun() ->
         ok = define('BT0162RegC', [alpha, beta, gamma]),
         Held = resolve('BT0162RegC'),
         ?assertNotEqual(undefined, Held),
-        ok = meck:new(beamtalk_class_removal, [passthrough]),
-        ok = meck:new(beamtalk_object_class_read, [passthrough]),
         try
             ok = meck:expect(beamtalk_class_removal, await_restarts, fun(_) ->
                 error(injected_after_mark)
@@ -1787,8 +1785,8 @@ held_read_survives_a_removal_that_raised_after_its_mark_test_() ->
             ?assertEqual(undefined, erlang:get(fail_a_removal)),
             ?assertEqual({ok, true}, class_includes(Held, beta))
         after
-            ok = meck:unload(beamtalk_object_class_read),
-            ok = meck:unload(beamtalk_class_removal)
+            unmock(beamtalk_object_class_read, lookup_named_selectors, 2),
+            unmock(beamtalk_class_removal, await_restarts, 1)
         end
     end).
 
@@ -1880,7 +1878,7 @@ held_object_follows_a_rename_past_a_killed_define_test_() ->
 %% `down`. The limit is checked again, and the attempt recorded, where the starts are
 %% serialised (`beamtalk_class_sup`).
 restart_checked_before_the_class_went_down_starts_nothing_test_() ->
-    down_case(fun() ->
+    down_case([beamtalk_class_removal], fun() ->
         Name = 'BT0162RegA',
         ok = define(Name, [alpha]),
         %% Only the callers here restart the class, until the first restart watches it again.
@@ -1888,7 +1886,6 @@ restart_checked_before_the_class_went_down_starts_nothing_test_() ->
         ok = beamtalk_class_restart_limit:record(Name),
         ok = beamtalk_class_restart_limit:record(Name),
         ok = beamtalk_test_proc:kill_and_wait(beamtalk_class_registry:whereis_class(Name)),
-        ok = meck:new(beamtalk_class_removal, [passthrough]),
         try
             ok = meck:expect(beamtalk_class_removal, with_restart_lock, fun(N, Fun) ->
                 case erlang:erase(park_restart) of
@@ -1922,15 +1919,36 @@ restart_checked_before_the_class_went_down_starts_nothing_test_() ->
             ?assertEqual(undefined, beamtalk_class_registry:whereis_class(Name)),
             ?assertEqual(down, redefine(Name, [alpha]))
         after
-            ok = meck:unload(beamtalk_class_removal)
+            unmock(beamtalk_class_removal, with_restart_lock, 2)
         end
     end).
 
 recovery_window_case(Fun) ->
     {setup, fun() -> setup(recovery_window) end, fun teardown/1, fun() -> around_case(Fun) end}.
 
-down_case(Fun) ->
-    {setup, fun() -> setup(settled) end, fun teardown/1, fun() -> around_case(Fun) end}.
+down_case(Fun) -> down_case([], Fun).
+
+%% `down_case/1` with `Mods` mocked, passing through, for the whole case. Installing and
+%% removing a mock of `beamtalk_class_registry` recompiles 2,100 lines each time (0.7 s in all),
+%% so it is done here, outside the 5 s limit of a case, and never in one (BT-6810). A case
+%% sets its expectations and takes them back with `unmock/3`. The mocks are removed also when
+%% the case was killed at its limit: one left behind fails every later case that mocks it.
+down_case(Mods, Fun) ->
+    {setup,
+        fun() ->
+            Fixture = setup(settled),
+            lists:foreach(fun(Mod) -> ok = meck:new(Mod, [passthrough, no_link]) end, Mods),
+            Fixture
+        end,
+        fun(Fixture) ->
+            lists:foreach(fun meck:unload/1, Mods),
+            teardown(Fixture)
+        end,
+        fun() -> around_case(Fun) end}.
+
+%% `Mod:Fun/Arity` runs the original again.
+unmock(Mod, Fun, Arity) ->
+    ok = meck:expect(Mod, Fun, Arity, meck:passthrough()).
 
 %% The fixture's mock of `beamtalk_class_publish` keeps no call history (BT-6507): a soak
 %% runs 20,000 cases per property on one fixture, and a history that grows with every
