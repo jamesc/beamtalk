@@ -172,23 +172,29 @@ impl TypeChecker {
                     // resolves to `Result(Box(Integer), Error)` rather
                     // than the erased `Result(Box, Error)`. CodeRabbit
                     // on PR #2065.
-                    let self_subst = Self::class_method_substitution(
+                    let self_subst = Self::self_class_substitution(
                         self_class,
                         hierarchy,
                         method,
                         arg_types,
                         &self.structural_cx(),
                     );
+                    // An unbound parameter of a class that inherits `method`
+                    // is unknown: the method's own names say nothing of it.
+                    let inherited = *self_class != method.defined_in;
                     let self_type_args: Vec<InferredType> = hierarchy
                         .get_class(self_class)
                         .map(|info| {
                             info.type_params
                                 .iter()
                                 .map(|param| {
-                                    self_subst
-                                        .get(param)
-                                        .cloned()
-                                        .unwrap_or_else(|| InferredType::known(param.clone()))
+                                    self_subst.get(param).cloned().unwrap_or_else(|| {
+                                        if inherited {
+                                            InferredType::Dynamic(DynamicReason::Unknown)
+                                        } else {
+                                            InferredType::known(param.clone())
+                                        }
+                                    })
                                 })
                                 .collect()
                         })
@@ -310,6 +316,45 @@ impl TypeChecker {
         (!is_field_reflection && hierarchy.resolves_selector("Class", selector))
             || is_implicit_constructor
             || (is_factory_selector && hierarchy.resolves_selector(class_name, selector))
+    }
+
+    /// The bindings of `self_class`'s own type parameters that the arguments
+    /// of the class method `method` give. `method`'s parameter types name the
+    /// type parameters of the class that defines it, so for an inherited
+    /// method (a `super` send included) they are bound there and carried to
+    /// `self_class` through its superclass type arguments, never by name alone.
+    fn self_class_substitution(
+        self_class: &EcoString,
+        hierarchy: &ClassHierarchy,
+        method: &crate::semantic_analysis::class_hierarchy::MethodInfo,
+        arg_types: &[InferredType],
+        cx: &TypeCx<'_>,
+    ) -> HashMap<EcoString, InferredType> {
+        let declared =
+            Self::class_method_substitution(&method.defined_in, hierarchy, method, arg_types, cx);
+        if *self_class == method.defined_in {
+            return declared;
+        }
+        let Some(info) = hierarchy.get_class(self_class) else {
+            return HashMap::new();
+        };
+        let own: Vec<InferredType> = info
+            .type_params
+            .iter()
+            .map(|param| InferredType::TypeVar {
+                name: param.clone(),
+                provenance: super::super::TypeProvenance::Inferred(Span::default()),
+            })
+            .collect();
+        Self::build_inherited_substitution_map(hierarchy, self_class, &own, &method.defined_in)
+            .into_iter()
+            .filter_map(|(theirs, ty)| match ty {
+                InferredType::TypeVar { name, .. } => {
+                    declared.get(&theirs).map(|bound| (name, bound.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Build the class-level substitution map for a class-method call.
@@ -484,7 +529,7 @@ impl TypeChecker {
         // Build inference map from class method param types → argument types
         // (shared with non-`Self` returns via `class_method_substitution`).
         let mut inferred = if let Some(method) = method {
-            Self::class_method_substitution(class_name, hierarchy, method, arg_types, cx)
+            Self::self_class_substitution(class_name, hierarchy, method, arg_types, cx)
         } else {
             HashMap::new()
         };

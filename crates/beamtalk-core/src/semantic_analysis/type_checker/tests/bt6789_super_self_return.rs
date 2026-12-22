@@ -173,3 +173,51 @@ typed PsBase subclass: PsSub
         "PsSub",
     );
 }
+
+/// The superclass method's type-parameter names are not the subclass's: a
+/// binding reaches the subclass through its `superclass_type_args`.
+#[test]
+fn class_side_type_arguments_follow_the_superclass_mapping_not_names() {
+    // `PsSub`'s `E` is unrelated to `PsBase`'s `E`, which it fixes to
+    // `Integer`, so `wrap:` says nothing about it.
+    assert_clean(
+        "typed Value subclass: PsBase(E)
+  class wrap: v :: E -> Self => self new
+
+typed PsBase(Integer) subclass: PsSub(E)
+  class wrapInt: n :: Integer -> PsSub(String) => super wrap: n
+",
+    );
+    // `PsSub`'s `R` is `PsBase`'s `E`, so the argument binds it.
+    assert_body_returns(
+        "typed Value subclass: PsBase(E)
+  class wrap: v :: E -> Self => self new
+
+typed PsBase(R) subclass: PsSub(R)
+  class wrapInt -> PsSub(String) => super wrap: 1
+",
+        "PsSub(Integer)",
+    );
+}
+
+/// The same through a generated keyword constructor.
+#[test]
+fn keyword_constructor_type_arguments_follow_the_superclass_mapping() {
+    assert_clean(
+        "typed Value subclass: PsBase(E)
+  field: item :: E = nil
+
+typed PsBase(Integer) subclass: PsSub(E)
+  class of: n :: Integer -> PsSub(String) => super item: n
+",
+    );
+    assert_body_returns(
+        "typed Value subclass: PsBase(E)
+  field: item :: E = nil
+
+typed PsBase(R) subclass: PsSub(R)
+  class of -> PsSub(String) => super item: 1
+",
+        "PsSub(Integer)",
+    );
+}
