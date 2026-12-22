@@ -200,8 +200,17 @@ has taken the answer (`await_confirmed/2`).
 -spec start_subprocess(map(), atom()) -> beamtalk_result:t().
 start_subprocess(Config, Selector) ->
     Ref = make_ref(),
+    %% `noproc`: the supervisor is not running, before the runtime application
+    %% has started it or while it stops.
+    Child0 = beamtalk_call_failure:tolerate_gone(
+        fun() ->
+            beamtalk_reactive_subprocess_sup:start_child(Config#{opener => {self(), Ref}})
+        end,
+        {error, supervisor_not_running},
+        #{stopping => true}
+    ),
     Started =
-        case beamtalk_reactive_subprocess_sup:start_child(Config#{opener => {self(), Ref}}) of
+        case Child0 of
             {ok, Child} -> await_confirmed(Child, Ref);
             {error, _} = StartError -> StartError
         end,
@@ -217,6 +226,15 @@ start_subprocess(Config, Selector) ->
         {error, #beamtalk_error{} = Err} ->
             %% A failed start names `spawnWith:`; name what the caller sent.
             beamtalk_result:from_tagged_tuple({error, Err#beamtalk_error{selector = Selector}});
+        {error, supervisor_not_running} ->
+            Err0 = beamtalk_error:new(runtime_error, 'ReactiveSubprocess', Selector),
+            Err1 = beamtalk_error:with_message(
+                Err0,
+                <<"cannot start a subprocess: the runtime is not up, or is stopping">>
+            ),
+            beamtalk_result:from_tagged_tuple(
+                {error, beamtalk_error:with_details(Err1, #{reason => supervisor_not_running})}
+            );
         {error, Reason0} ->
             %% A stack frame of the failed start can hold the environment (BT-6798).
             Reason = beamtalk_actor_redaction:redact_start_failure(?MODULE, Reason0),

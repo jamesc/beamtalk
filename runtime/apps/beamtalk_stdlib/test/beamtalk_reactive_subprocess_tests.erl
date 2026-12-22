@@ -612,6 +612,37 @@ open_start_failure_keeps_reason_test() ->
         meck:unload(beamtalk_reactive_subprocess_sup)
     end.
 
+%% Before the runtime has started the supervisor, or once it is stopping, the
+%% start is a structured error, not a bare `noproc`.
+open_without_its_supervisor_is_an_error_result_test() ->
+    meck:new(beamtalk_reactive_subprocess_sup, [passthrough]),
+    %% The real `noproc` of a supervisor that is not there.
+    meck:expect(beamtalk_reactive_subprocess_sup, start_child, fun(Config) ->
+        supervisor:start_child(bt6882_no_such_supervisor, [Config])
+    end),
+    try
+        R = beamtalk_reactive_subprocess:open(
+            <<"echo">>,
+            [],
+            #beamtalk_object{class = 'MockNotify', class_mod = 'mock', pid = self()}
+        ),
+        ?assertMatch(
+            #{
+                'isOk' := false,
+                'errReason' := #{
+                    error := #beamtalk_error{
+                        kind = runtime_error,
+                        selector = 'open:args:notify:',
+                        details = #{reason := supervisor_not_running}
+                    }
+                }
+            },
+            R
+        )
+    after
+        meck:unload(beamtalk_reactive_subprocess_sup)
+    end.
+
 %%% ============================================================================
 %%% Additional coverage — handle_call/3 DNU path
 %%% ============================================================================
