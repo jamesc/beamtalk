@@ -18,16 +18,14 @@ EmrBase subclass: EmrErr
 // => "EmrErr"
 
 Object subclass: EmrCaller
-  class run => [[EmrErr signal: "boom"] on: EmrBase do: [:e | #base]] on: Error do: [:e | #missed]
-  class runOther => [[EmrErr signal: "boom"] on: EmrOther do: [:e | #other]] on: Error do: [:e | #missed]
-  class warm => 1 to: 50 do: [:i | self run. self runOther]
+  class run => #([[EmrErr signal: "boom"] on: EmrBase do: [:e | #base]] on: Error do: [:e | #missed], [[EmrErr signal: "boom"] on: EmrOther do: [:e | #other]] on: Error do: [:e | #missed])
 // => "EmrCaller"
 
-EmrCaller warm
+1 to: 50 do: [:i | EmrCaller run]
 // => nil
 
-#(EmrCaller run, EmrCaller runOther)
-// => #(#base, #missed)
+EmrCaller run
+// => ["#base","#missed"]
 
 // ===========================================================================
 // THE SIGNALLED CLASS REDEFINED UNDER ANOTHER SUPERCLASS
@@ -36,10 +34,10 @@ EmrCaller warm
 EmrOther subclass: EmrErr
 // => "EmrErr"
 
-#(EmrCaller run, EmrCaller runOther)
-// => #(#missed, #other)
+EmrCaller run
+// => ["#missed","#other"]
 
-EmrCaller warm
+1 to: 50 do: [:i | EmrCaller run]
 // => nil
 
 // ===========================================================================
@@ -49,10 +47,10 @@ EmrCaller warm
 EmrBase subclass: EmrOther
 // => "EmrOther"
 
-#(EmrCaller run, EmrCaller runOther)
-// => #(#base, #other)
+EmrCaller run
+// => ["#base","#other"]
 
-EmrCaller warm
+1 to: 50 do: [:i | EmrCaller run]
 // => nil
 
 // ===========================================================================
