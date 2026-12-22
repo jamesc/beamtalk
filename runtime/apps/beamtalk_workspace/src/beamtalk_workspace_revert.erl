@@ -637,6 +637,10 @@ retire_reverted_rename_entry(RevertedClassBin, Entry) ->
 %%
 %% The entries are collected before the removal: a patch of the same method that
 %% another caller installs after it is live, so its entry must stay pending.
+%%
+%% A method that is already gone from the class (an earlier undo whose retire
+%% step failed, or a reload of the class from disk) only has its entries left to
+%% retire, so undoing again finishes the job.
 -spec remove_reverted_method(
     binary(), atom(), instance | class, beamtalk_workspace_changelog:entry()
 ) -> term().
@@ -644,22 +648,28 @@ remove_reverted_method(ClassNameBin, SelectorAtom, Side, Entry) ->
     Seqs = pending_target_seqs(Entry),
     case beamtalk_repl_eval:remove_method(ClassNameBin, SelectorAtom, Side) of
         {ok, _ClassName} ->
-            retire_reverted_entries(
-                ClassNameBin,
-                fun beamtalk_workspace_changelog:retire_entries/1,
-                Seqs,
-                iolist_to_binary([
-                    revert_target_suffix(SelectorAtom),
-                    <<
-                        " was removed, but its ChangeLog entries could not be "
-                        "retired (ChangeLog unreachable); if they still show as "
-                        "pending, a flush writes the method to disk"
-                    >>
-                ])
-            );
+            retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
+        {error, {method_span_unresolved, selector_not_found, _Message}} ->
+            retire_undone_add(ClassNameBin, SelectorAtom, Seqs);
         {error, Reason} ->
             beamtalk_error:raise(ensure_revert_error(Reason, ClassNameBin, SelectorAtom))
     end.
+
+-spec retire_undone_add(binary(), atom(), [non_neg_integer()]) -> term().
+retire_undone_add(ClassNameBin, SelectorAtom, Seqs) ->
+    retire_reverted_entries(
+        ClassNameBin,
+        fun beamtalk_workspace_changelog:retire_entries/1,
+        Seqs,
+        iolist_to_binary([
+            revert_target_suffix(SelectorAtom),
+            <<
+                " was removed, but its ChangeLog entries could not be "
+                "retired (ChangeLog unreachable), so a flush would write it to "
+                "disk; revert the entry again to retry"
+            >>
+        ])
+    ).
 
 %% The seqs of every active entry for the `(class, selector, side)` target of
 %% `Entry`, not only its own: a method that was added and then patched again has
