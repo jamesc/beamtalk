@@ -703,13 +703,13 @@ state_slots(ClassPid, Meta) ->
 
 %% A field's declared type from `field_types`: `null` when untyped (the
 %% generator's own `'none'` sentinel, see `meta_field_types_map` in
-%% `crates/beamtalk-core/src/codegen/core_erlang/gen_server/methods.rs`) or
+%% `crates/beamtalk-codegen/src/core_erlang/class_meta.rs`) or
 %% absent from the map (no `__beamtalk_meta/0`, e.g. a file-less ClassBuilder
 %% class), else the type name as text.
--spec field_type_text(atom() | undefined) -> binary() | null.
+-spec field_type_text(beamtalk_meta_type:repr() | undefined) -> binary() | null.
 field_type_text(none) -> null;
 field_type_text(undefined) -> null;
-field_type_text(Type) when is_atom(Type) -> atom_to_binary(Type, utf8).
+field_type_text(Type) -> beamtalk_meta_type:to_binary(Type).
 
 -spec default_text(term()) -> binary() | null.
 default_text(undefined) ->

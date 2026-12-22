@@ -12,6 +12,7 @@ beamtalk_agg_pid_keys
 beamtalk_announcement_by_class
 beamtalk_announcement_delivery
 beamtalk_announcement_subs
+beamtalk_atomic_counters
 beamtalk_backing_module_index
 beamtalk_class_derived_cache
 beamtalk_class_metadata

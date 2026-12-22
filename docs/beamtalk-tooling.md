@@ -320,6 +320,10 @@ Module:'__beamtalk_meta'() ->
         superclass_type_args  => [],
         uses                  => [],
         fields                => [value],
+        %% A type is an atom, or a tagged tuple when it is composite:
+        %% `List(Integer)` is {generic, 'List', ['Integer']}. `return_type`
+        %% and `param_types` below use the same form. A module from an older
+        %% compiler has a composite field type as one atom, 'List(Integer)'.
         field_types           => #{value => 'Integer'},
         field_has_default     => #{value => true},
         %% ADR 0124 §1/B5a: per-field slot kind (`eager` | `late`),
