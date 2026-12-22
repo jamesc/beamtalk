@@ -31,7 +31,8 @@ must call through this module to guarantee byte-identical output.
 Nested values expand recursively, bounded by:
 - **depth cap** (default `?DEFAULT_DEPTH_CAP`): guards pathological nesting
 - **width cap** (default `?DEFAULT_WIDTH_CAP`): max fields per level
-- **total-length cap** (default `?DEFAULT_LENGTH_CAP`): guards wide-and-shallow
+- **total-length cap** (default `?DEFAULT_LENGTH_CAP`): guards wide-and-shallow;
+  fields past it are not rendered at all
 
 When any bound is hit, the truncated position renders as `...`.
 
@@ -146,28 +147,38 @@ render_structural(ClassName, _Fields, 0, _Width, _Length) ->
     beamtalk_value_print:elided(ClassName);
 render_structural(ClassName, Fields, Depth, Width, Length) ->
     %% Each nested level gets a fresh width budget (Width is the per-level cap).
-    Rendered = render_fields(lists:sort(Fields), Depth - 1, Width, Width, Length),
-    Result = iolist_to_binary([
-        atom_to_binary(ClassName, utf8), <<"(">>, lists:join(<<", ">>, Rendered), <<")">>
-    ]),
+    Open = <<(atom_to_binary(ClassName, utf8))/binary, "(">>,
+    Left = Length - byte_size(Open),
+    Rendered = render_fields(lists:sort(Fields), Depth - 1, Width, Width, Left),
+    Result = iolist_to_binary([Open, lists:join(<<", ">>, Rendered), <<")">>]),
     maybe_truncate(Result, Length).
 
+%% `Left` is how many bytes the enclosing level can still show. Once it is spent
+%% the fields after it are not rendered, so the length cap bounds the time too:
+%% a value held many times over would otherwise be rendered at every place.
 -spec render_fields(
     [{atom(), term()}],
     non_neg_integer(),
     non_neg_integer(),
     non_neg_integer(),
-    non_neg_integer()
+    integer()
 ) -> [iodata()].
-render_fields([], _Depth, _MaxWidth, _Remaining, _Length) ->
+render_fields([], _Depth, _MaxWidth, _Remaining, _Left) ->
     [];
-render_fields(_Fields, _Depth, _MaxWidth, 0, _Length) ->
-    %% Width exhausted: append elision marker.
+render_fields(_Fields, _Depth, _MaxWidth, Remaining, Left) when Remaining =:= 0; Left < 0 ->
+    %% Width or length exhausted: append elision marker.
     [?ELISION];
-render_fields([{Name, Value} | Rest], Depth, MaxWidth, Remaining, Length) ->
-    %% Nested values get the full MaxWidth budget, not the parent's remaining count.
-    Field = [atom_to_binary(Name, utf8), <<": ">>, render_value(Value, Depth, MaxWidth, Length)],
-    [Field | render_fields(Rest, Depth, MaxWidth, Remaining - 1, Length)].
+render_fields([{Name, Value} | Rest], Depth, MaxWidth, Remaining, Left) ->
+    Label = <<(atom_to_binary(Name, utf8))/binary, ": ">>,
+    %% Nested values get the full MaxWidth budget, not the parent's remaining
+    %% count, and enough length that one cut short still overruns `Left`: the
+    %% cut keeps whole characters, so it can be up to 3 bytes short.
+    ValueLength = max(0, Left - byte_size(Label)) + 4,
+    Text = render_value(Value, Depth, MaxWidth, ValueLength),
+    Field = <<Label/binary, Text/binary>>,
+    Separator = 2,
+    Left1 = Left - byte_size(Field) - Separator,
+    [Field | render_fields(Rest, Depth, MaxWidth, Remaining - 1, Left1)].
 
 -spec render_value(term(), non_neg_integer(), non_neg_integer(), non_neg_integer()) -> binary().
 render_value(Value, Depth, Width, Length) when is_map(Value) ->

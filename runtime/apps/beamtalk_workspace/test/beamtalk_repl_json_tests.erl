@@ -1199,7 +1199,8 @@ failed_override_shows_no_field_test_() ->
              || {Name, Print} <- [
                     {'BtJsonRaises', fun(_) -> error(boom) end},
                     {'BtJsonLoops', fun(_) -> spin() end},
-                    {'BtJsonNotText', fun(_) -> 42 end}
+                    {'BtJsonNotText', fun(_) -> 42 end},
+                    {'BtJsonFine', fun(_) -> {beamtalk_string, <<"fine">>} end}
                 ]
             ]
         end,
@@ -1226,7 +1227,21 @@ failed_override_shows_no_field_test_() ->
                 ]
             end}
          || Class <- ['BtJsonRaises', 'BtJsonLoops', 'BtJsonNotText']
-        ]}.
+        ] ++
+            [
+                {"a printString that got no time is not said to have failed", fun() ->
+                    Loops = #{'$beamtalk_class' => 'BtJsonLoops'},
+                    Fine = #{'$beamtalk_class' => 'BtJsonFine'},
+                    %% Each one that loops spends half of what is left of the budget.
+                    Result = lists:duplicate(20, Loops) ++ [Fine],
+                    {Json, Warnings} = beamtalk_repl_json:term_to_json_with_warnings(Result),
+                    ?assertEqual(<<"BtJsonFine(...)">>, lists:last(Json)),
+                    ?assertMatch(
+                        [<<"printString of BtJsonFine was not run", _/binary>>],
+                        [W || W <- Warnings, binary:match(W, <<"BtJsonFine">>) =/= nomatch]
+                    )
+                end}
+            ]}.
 
 notify_spinner_worker() ->
     case whereis(spinner_collector) of
