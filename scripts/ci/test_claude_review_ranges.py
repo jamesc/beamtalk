@@ -377,6 +377,12 @@ class Workflow(unittest.TestCase):
                 self.assertEqual((Path(tmp) / name).read_text(), want)
                 self.assertFalse((Path(tmp) / "pwned").exists())
 
+    def test_the_retry_runs_with_the_same_arguments(self):
+        first, retry = (self.steps[n]["with"] for n in (
+            "Run Claude review", "Retry Claude review (no verdict from first attempt)"))
+        self.assertEqual(first, retry)
+        self.assertIn("--effort medium", first["claude_args"])
+
     def test_no_retry_without_a_prompt(self):
         for name in ("Wait before retry",
                      "Retry Claude review (no verdict from first attempt)"):

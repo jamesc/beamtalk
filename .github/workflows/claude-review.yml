@@ -169,7 +169,8 @@ jobs:
           # mcp__github_inline_comment tool posts one separate review per comment and
           # never worked in this automation-mode setup; batched reviews are an open
           # feature request — anthropics/claude-code-action#1049.)
-          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
+          # --effort is explicit because Claude Code runs a model it doesn't know yet at high.
+          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --effort medium --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
           prompt: ${{ steps.load_prompt.outputs.prompt }}
 
       # No verdict after the first attempt usually means the agent step died early
@@ -191,7 +192,7 @@ jobs:
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
+          claude_args: '--max-turns 50 --model ${{ steps.model.outputs.model }} --effort medium --allowedTools "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(cat:*),Bash(ls:*),Bash(find:*)"'
           prompt: ${{ steps.load_prompt.outputs.prompt }}
 
       # Post the agent's line-anchored findings as ONE batched PR review (inline
