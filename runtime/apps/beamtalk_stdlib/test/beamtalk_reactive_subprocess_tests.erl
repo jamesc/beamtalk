@@ -1048,14 +1048,15 @@ supervisor_reports_hide_the_environment(Open, Key) ->
         #{'okValue' := #beamtalk_object{pid = Child}} =
             beamtalk_reactive_subprocess:Open(Exe, Args, Env, <<"/">>, Notify),
         exit(Child, deliberate_crash),
-        %% No `notify`, so `init/1` raises with the config in its stacktrace.
-        {error, Reason} = beamtalk_reactive_subprocess_sup:start_child(#{
-            executable => Exe, args => Args, Key => Env
-        }),
+        {error, Reason} = with_crashing_start(fun() ->
+            beamtalk_reactive_subprocess_sup:start_child(#{
+                executable => Exe, args => Args, notify => Notify, Key => Env
+            })
+        end),
         {beamtalk_test_log:collect(50), Reason}
     end),
     Collector ! stop,
-    ?assertMatch({{badkey, notify}, _}, Failed),
+    ?assertMatch({deliberate_start_crash, _}, Failed),
     Labels = [L || #{msg := {report, #{label := {supervisor, L}}}} <- Events],
     ?assertEqual([], [child_terminated] -- Labels),
     Text = fun(Term) -> lists:flatten(io_lib:format("~p", [Term])) end,
@@ -1063,18 +1064,36 @@ supervisor_reports_hide_the_environment(Open, Key) ->
     ?assertEqual([], [L || {report, #{label := L}} <- Leaks]),
     ?assertEqual([], Leaks).
 
-%% BT-6798: the error of a start that fails in `init/1` does not show the
-%% environment. `open...` always passes `notify`; without it the start fails with
-%% the config in its stack frame.
+%% Runs `Fun` while a start raises inside `init/1`, with the child's options,
+%% which hold the environment, in the stack frame.
+with_crashing_start(Fun) ->
+    ok = meck:new(beamtalk_exec_port, [passthrough]),
+    try
+        ok = meck:expect(beamtalk_exec_port, start_child, fun(Port, Id, Exe, Args, Options) ->
+            Frame = {beamtalk_exec_port, start_child, [Port, Id, Exe, Args, Options], []},
+            erlang:raise(error, deliberate_start_crash, [Frame])
+        end),
+        Fun()
+    after
+        meck:unload(beamtalk_exec_port)
+    end.
+
+%% BT-6798: the error of a start that crashes in `init/1` does not show the
+%% environment.
 failed_start_error_hides_the_environment_test_() ->
     [
         {atom_to_list(Key), fun() ->
             {ok, _} = application:ensure_all_started(beamtalk_runtime),
             Config = #{
-                executable => <<"/bin/true">>, Key => #{<<"TOKEN">> => <<"zqxv-env-marker">>}
+                executable => <<"/bin/true">>,
+                args => [],
+                notify => self(),
+                Key => #{<<"TOKEN">> => <<"zqxv-env-marker">>}
             },
             Result = beamtalk_test_log:quietly(fun() ->
-                beamtalk_reactive_subprocess:start_subprocess(Config, 'open:args:notify:')
+                with_crashing_start(fun() ->
+                    beamtalk_reactive_subprocess:start_subprocess(Config, 'open:args:notify:')
+                end)
             end),
             Text = lists:flatten(io_lib:format("~p", [Result])),
             ?assertNotEqual(nomatch, string:find(Text, "Failed to start reactive subprocess")),

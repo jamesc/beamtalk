@@ -207,7 +207,10 @@ guard_loop(Port, {Owner, OwnerMRef} = Watched) ->
             ok;
         {'EXIT', Port, Reason} ->
             Owner ! {Port, {exit_status, Reason}},
-            ok
+            ok;
+        _Stray ->
+            %% Left in the mailbox it would wake every hibernate at once.
+            guard_loop(Port, Watched)
     after 0 ->
         erlang:hibernate(?MODULE, guard_loop, [Port, Watched])
     end.

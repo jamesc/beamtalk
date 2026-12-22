@@ -876,6 +876,33 @@ helper_dies_before_a_write(Mod) ->
         file:del_dir_r(Dir)
     end.
 
+%% `spawnWith:` hands both servers Beamtalk values as they are.
+spawn_with_config_is_validated_test_() ->
+    case os:type() of
+        {unix, _} ->
+            [
+                {atom_to_list(Mod), fun() -> spawn_with_config_is_validated(Mod) end}
+             || Mod <- [beamtalk_subprocess, beamtalk_reactive_subprocess]
+            ];
+        {win32, _} ->
+            []
+    end.
+
+spawn_with_config_is_validated(Mod) ->
+    {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
+    Nobody = #beamtalk_object{class = 'Nobody', class_mod = nobody, pid = self()},
+    String = beamtalk_primitive:string_from_binary(<<"/bin/cat">>),
+    {ok, Pid} = Mod:start(#{executable => String, notify => Nobody}),
+    beamtalk_test_proc:stop(Pid),
+    [
+        ?assertMatch({error, #beamtalk_error{kind = type_error}}, Mod:start(Config))
+     || Config <- [
+            #{notify => Nobody},
+            #{executable => 42, notify => Nobody},
+            #{executable => String, dir => 42, notify => Nobody}
+        ]
+    ].
+
 clean_env_with_env_is_refused_test() ->
     Config = #{executable => <<"env">>, env => #{}, cleanEnv => #{}},
     ?assertMatch(

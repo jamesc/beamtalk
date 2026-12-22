@@ -518,6 +518,9 @@ enum SpawnError {
     Directory(io::Error),
     /// The operating system did not start the program.
     Program(io::Error),
+    /// The program's file is there, so what was not found is what it names to
+    /// run it: a `#!` interpreter or the loader.
+    Interpreter,
     /// The command was refused, or this port could not carry it out.
     Refused(String),
 }
@@ -532,16 +535,19 @@ impl SpawnError {
                 io::ErrorKind::PermissionDenied => "not_executable",
                 _ => "failed",
             },
-            Self::Refused(_) => "failed",
+            Self::Interpreter | Self::Refused(_) => "failed",
         }
     }
 
-    /// Classify the error of a spawn in `dir`: the operating system reports a
-    /// directory it cannot enter the same way as a program it cannot run, so
-    /// the directory is looked at after the failure.
-    fn from_spawn(error: io::Error, dir: Option<&str>) -> Self {
-        match dir.map(directory_error) {
+    /// Classify the error of a spawn: the operating system reports a directory
+    /// it cannot enter, and an interpreter that is missing, the same way as a
+    /// program it cannot run, so both are looked at after the failure.
+    fn from_spawn(error: io::Error, request: &SpawnRequest) -> Self {
+        match request.dir.as_deref().map(directory_error) {
             Some(Err(dir_error)) => Self::Directory(dir_error),
+            _ if error.kind() == io::ErrorKind::NotFound && program_file_exists(request) => {
+                Self::Interpreter
+            }
             _ => Self::Program(error),
         }
     }
@@ -551,6 +557,9 @@ impl std::fmt::Display for SpawnError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Directory(e) | Self::Program(e) => e.fmt(f),
+            Self::Interpreter => {
+                f.write_str("the file exists, but the interpreter or loader it names was not found")
+            }
             Self::Refused(reason) => f.write_str(reason),
         }
     }
@@ -560,6 +569,31 @@ impl From<String> for SpawnError {
     fn from(reason: String) -> Self {
         Self::Refused(reason)
     }
+}
+
+/// Whether the file the spawn of `request` would run is there: its path, or
+/// for a bare name a file of that name in the `PATH` the child is given.
+#[cfg(unix)]
+fn program_file_exists(request: &SpawnRequest) -> bool {
+    let base = std::path::Path::new(request.dir.as_deref().unwrap_or("."));
+    let program = &request.executable;
+    if program.contains('/') {
+        return base.join(program).is_file();
+    }
+    let path = match request.env.get("PATH") {
+        Some(path) => Some(path.into()),
+        None if request.clean_env => Some("/bin:/usr/bin".into()),
+        None => std::env::var_os("PATH"),
+    };
+    path.is_some_and(|path: std::ffi::OsString| {
+        std::env::split_paths(&path).any(|dir| base.join(dir).join(program).is_file())
+    })
+}
+
+/// Windows names no interpreter in a file, so `NotFound` is the program's.
+#[cfg(not(unix))]
+fn program_file_exists(_request: &SpawnRequest) -> bool {
+    false
 }
 
 /// Why `dir` cannot be a child's working directory, if it cannot.
@@ -708,7 +742,7 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), SpawnError> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW | beamtalk_process::winjob::CREATE_SUSPENDED);
         beamtalk_process::winjob::spawn_in_job(&mut cmd)
-            .map_err(|e| SpawnError::from_spawn(e, request.dir.as_deref()))?
+            .map_err(|e| SpawnError::from_spawn(e, request))?
     };
     // Unix: the watchdog runs before the first child does, so no child is
     // ever started without one to clean up after a dead port.
@@ -717,7 +751,7 @@ fn spawn_child(request: &SpawnRequest, port: &Port) -> Result<(), SpawnError> {
     #[cfg(not(windows))]
     let mut child = cmd
         .spawn()
-        .map_err(|e| SpawnError::from_spawn(e, request.dir.as_deref()))?;
+        .map_err(|e| SpawnError::from_spawn(e, request))?;
 
     // After setsid(), the child's pgid equals its own pid.
     #[cfg(unix)]

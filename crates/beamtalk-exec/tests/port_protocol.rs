@@ -725,3 +725,25 @@ fn a_refused_start_does_not_repeat_arguments() {
     assert_eq!(why, atom("failed"));
     assert_eq!(reason, "args element 0 is not a UTF-8 string");
 }
+
+/// The `ENOENT` of a missing `#!` interpreter is not the program's: by path,
+/// and by a name found in the `PATH` given.
+#[test]
+#[cfg(unix)]
+fn a_start_of_a_script_without_its_interpreter_says_so() {
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let by_path = format!("{fixtures}/missing-interpreter");
+    let env = Term::from(eetf::Map::from(std::collections::HashMap::from([(
+        beamtalk_etf::binary(b"PATH"),
+        beamtalk_etf::binary(fixtures.as_bytes()),
+    )])));
+    for command in [
+        start(1, &by_path, &[], Vec::new()),
+        start(1, "missing-interpreter", &[], vec![(atom("env"), env)]),
+    ] {
+        let mut port = PortProcess::start();
+        let (why, reason) = start_failure(&mut port, &command);
+        assert_eq!(why, atom("failed"));
+        assert!(reason.contains("interpreter"), "{reason}");
+    }
+}

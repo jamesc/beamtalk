@@ -18,6 +18,7 @@ other while keeping both DRY.
 * `split_lines/1` — split binary on newlines, return {Lines, Remainder}
 * `flush_and_collect/2` — prepend pending fragment, split on newlines
 * `bt_array_to_list/4` — coerce Beamtalk Array to Erlang list
+* `validate_config/2` — validate a `spawnWith:` config (both classes)
 * `normalize_args/4`, `normalize_env/4` — validate text args/env and unwrap to bytes
   (the raising form both classes use; `Hint` is the error hint, or `undefined`)
 * `enter_call/1` — the `handle_call` prelude (clear the author, restore the context)
@@ -39,9 +40,19 @@ other while keeping both DRY.
 
 -type start() :: #{executable := binary(), dir => binary(), _ => _}.
 
+-type config() :: #{
+    executable := binary(),
+    args := [binary()],
+    env => #{binary() => binary()},
+    clean_env => #{binary() => binary()},
+    dir => binary()
+}.
+-export_type([config/0]).
+
 -export([
     flush_and_collect/2,
     bt_array_to_list/4,
+    validate_config/2,
     normalize_args/4,
     normalize_env/4,
     confirm_start/4,
@@ -154,6 +165,75 @@ normalize_env(Class, Env, Selector, Hint) when is_map(Env) ->
         }
      || {K, V} <- maps:to_list(Env)
     ]).
+
+%%% ============================================================================
+%%% Config validation
+%%% ============================================================================
+
+-doc """
+Validate and normalize a `spawnWith:` config map, for both subprocess classes.
+
+Coerces Beamtalk Arrays to Erlang lists, strips $beamtalk_class from env,
+unwraps text to bytes and answers only `executable`, `args`, `env` or
+`clean_env` (from `cleanEnv`), and `dir`. A missing or ill-typed key raises a
+`type_error` whose hint names it.
+""".
+-spec validate_config(atom(), term()) -> config() | no_return().
+validate_config(Class, Config) when is_map(Config) ->
+    Executable =
+        case maps:get(executable, Config, undefined) of
+            undefined -> config_error(Class, <<"Missing required config key: executable">>);
+            Exe -> config_text(Class, Exe, executable, <<"must be a String">>)
+        end,
+    RawArgs = bt_array_to_list(
+        Class,
+        maps:get(args, Config, []),
+        'spawnWith:',
+        config_hint(args, <<"must be a List or Array">>)
+    ),
+    Args = normalize_args(
+        Class, RawArgs, 'spawnWith:', config_hint(args, <<"must be a List of Strings">>)
+    ),
+    Base = #{executable => Executable, args => Args},
+    WithEnv =
+        case Config of
+            #{env := _, cleanEnv := _} ->
+                config_error(Class, <<"Give config key env or cleanEnv, not both">>);
+            #{cleanEnv := CleanEnv} ->
+                Base#{clean_env => config_env(Class, CleanEnv, cleanEnv)};
+            #{env := Env} ->
+                Base#{env => config_env(Class, Env, env)};
+            _ ->
+                Base
+        end,
+    case maps:get(dir, Config, undefined) of
+        undefined -> WithEnv;
+        Dir -> WithEnv#{dir => config_text(Class, Dir, dir, <<"must be a String">>)}
+    end;
+validate_config(Class, _Other) ->
+    config_error(Class, config_hint(config, <<"must be a Dictionary">>)).
+
+config_env(Class, Env, Key) when is_map(Env) ->
+    normalize_env(
+        Class,
+        maps:without([?BT_CLASS_TAG_KEY], Env),
+        'spawnWith:',
+        config_hint(Key, <<"must be a Dictionary of Strings">>)
+    );
+config_env(Class, _Other, Key) ->
+    config_error(Class, config_hint(Key, <<"must be a Dictionary">>)).
+
+%% BT-4173: paths arrive tagged from Beamtalk — unwrap to bytes.
+config_text(Class, Value, Key, Expectation) ->
+    beamtalk_text:unwrap_or_raise(Value, Class, 'spawnWith:', config_hint(Key, Expectation)).
+
+-spec config_hint(atom(), binary()) -> binary().
+config_hint(Key, Expectation) ->
+    <<"Config key ", (atom_to_binary(Key, utf8))/binary, " ", Expectation/binary>>.
+
+-spec config_error(atom(), binary()) -> no_return().
+config_error(Class, Hint) ->
+    beamtalk_error:raise_type_error(Class, 'spawnWith:', Hint).
 
 %%% ============================================================================
 %%% Shared gen_server steps

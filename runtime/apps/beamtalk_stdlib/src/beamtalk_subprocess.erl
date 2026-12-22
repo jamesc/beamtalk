@@ -184,7 +184,7 @@ field has its `$beamtalk_class` key stripped if present.
 -spec init(config()) -> {ok, map()} | {stop, term()}.
 init(Config) ->
     ok = beamtalk_logging_config:set_domain(stdlib),
-    try validate_config(Config) of
+    try beamtalk_subprocess_port:validate_config('Subprocess', Config) of
         #{executable := Executable, args := Args} = ValidConfig ->
             Options = maps:with([env, clean_env, dir], ValidConfig),
             Port = beamtalk_exec_port:open(),
@@ -345,76 +345,6 @@ code_change(_OldVsn, State, _Extra) ->
 -spec terminate(term(), map()) -> ok.
 terminate(_Reason, State) ->
     beamtalk_subprocess_port:cleanup_port(State).
-
-%%% ============================================================================
-%%% Config validation
-%%% ============================================================================
-
--doc """
-Validate and normalize the config map from spawnWith:.
-
-Coerces Beamtalk Arrays to Erlang lists, strips $beamtalk_class from env,
-and unwraps text to bytes with the raising normalisers `ReactiveSubprocess`
-shares (`beamtalk_subprocess_port`). A bad value raises a `type_error` whose
-hint names the config key. A missing or ill-typed key is a `type_error`, like
-every other `Subprocess` argument problem.
-""".
--spec validate_config(term()) -> config() | no_return().
-validate_config(Config) when is_map(Config) ->
-    Executable =
-        case maps:get(executable, Config, undefined) of
-            undefined -> config_error(<<"Missing required config key: executable">>);
-            Exe -> config_text(Exe, executable, <<"must be a String">>)
-        end,
-    RawArgs = beamtalk_subprocess_port:bt_array_to_list(
-        'Subprocess',
-        maps:get(args, Config, []),
-        'spawnWith:',
-        config_hint(args, <<"must be a List or Array">>)
-    ),
-    Args = beamtalk_subprocess_port:normalize_args(
-        'Subprocess', RawArgs, 'spawnWith:', config_hint(args, <<"must be a List of Strings">>)
-    ),
-    Base = #{executable => Executable, args => Args},
-    WithEnv =
-        case Config of
-            #{env := _, cleanEnv := _} ->
-                config_error(<<"Give config key env or cleanEnv, not both">>);
-            #{cleanEnv := CleanEnv} ->
-                Base#{clean_env => config_env(CleanEnv, cleanEnv)};
-            #{env := Env} ->
-                Base#{env => config_env(Env, env)};
-            _ ->
-                Base
-        end,
-    case maps:get(dir, Config, undefined) of
-        undefined -> WithEnv;
-        Dir -> WithEnv#{dir => config_text(Dir, dir, <<"must be a String">>)}
-    end;
-validate_config(_Other) ->
-    config_error(config_hint(config, <<"must be a Dictionary">>)).
-
-config_env(Env, Key) when is_map(Env) ->
-    beamtalk_subprocess_port:normalize_env(
-        'Subprocess',
-        maps:without([?BT_CLASS_TAG_KEY], Env),
-        'spawnWith:',
-        config_hint(Key, <<"must be a Dictionary of Strings">>)
-    );
-config_env(_Other, Key) ->
-    config_error(config_hint(Key, <<"must be a Dictionary">>)).
-
-%% BT-4173: paths arrive tagged from Beamtalk — unwrap to bytes.
-config_text(Value, Key, Expectation) ->
-    beamtalk_text:unwrap_or_raise(Value, 'Subprocess', 'spawnWith:', config_hint(Key, Expectation)).
-
--spec config_hint(atom(), binary()) -> binary().
-config_hint(Key, Expectation) ->
-    <<"Config key ", (atom_to_binary(Key, utf8))/binary, " ", Expectation/binary>>.
-
--spec config_error(binary()) -> no_return().
-config_error(Hint) ->
-    beamtalk_error:raise_type_error('Subprocess', 'spawnWith:', Hint).
 
 %%% ============================================================================
 %%% Internal handlers

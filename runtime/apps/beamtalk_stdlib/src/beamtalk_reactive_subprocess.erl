@@ -311,10 +311,40 @@ init(#{cleanEnv := _}) ->
     {stop, beamtalk_error:with_hint(Err0, <<"Use open:args:cleanEnv:dir:notify: for cleanEnv">>)};
 init(Config) ->
     beamtalk_logging_config:set_domain(stdlib),
-    Executable = maps:get(executable, Config),
-    Args = maps:get(args, Config, []),
-    Options = maps:with([env, clean_env, dir], Config),
-    Notify = maps:get(notify, Config),
+    try validated_config(Config) of
+        {Valid, Notify} -> open_port_and_start(Valid, Notify, Config)
+    catch
+        %% A bad `spawnWith:` config reaches the caller as a structured error.
+        error:#{error := #beamtalk_error{} = Err} -> {stop, Err}
+    end.
+
+%% `open…` has already validated its arguments; `spawnWith:` has not. Its
+%% `clean_env` is `open:args:cleanEnv:dir:notify:`'s (`cleanEnv` is refused
+%% above).
+validated_config(Config) ->
+    Class = 'ReactiveSubprocess',
+    Valid = beamtalk_subprocess_port:validate_config(Class, Config),
+    Notify =
+        case Config of
+            #{notify := Given} ->
+                Given;
+            _ ->
+                beamtalk_error:raise_type_error(
+                    Class, 'spawnWith:', <<"Missing required config key: notify">>
+                )
+        end,
+    case Config of
+        #{clean_env := CleanEnv} ->
+            Clean = beamtalk_subprocess_port:normalize_env(
+                Class, CleanEnv, 'spawnWith:', <<"Config key clean_env must hold Strings">>
+            ),
+            {Valid#{clean_env => Clean}, Notify};
+        _ ->
+            {Valid, Notify}
+    end.
+
+open_port_and_start(#{executable := Executable, args := Args} = Valid, Notify, Config) ->
+    Options = maps:with([env, clean_env, dir], Valid),
     Port = beamtalk_exec_port:open(),
     ChildId = 0,
     beamtalk_exec_port:start_child(Port, ChildId, Executable, Args, Options),
@@ -335,7 +365,7 @@ init(Config) ->
     },
     %% A crash report prints this term, so it holds no argument and no
     %% variable's value.
-    Start = maps:with([executable, dir], Config),
+    Start = maps:with([executable, dir], Valid),
     case Config of
         #{opener := {OpenerPid, Ref} = Opener} ->
             Watch = {Ref, erlang:monitor(process, OpenerPid)},

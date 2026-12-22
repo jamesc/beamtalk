@@ -173,6 +173,23 @@ the_owner_is_not_linked_to_the_port_test() ->
             end)
     end.
 
+a_stray_message_does_not_stay_in_the_guards_mailbox_test() ->
+    case os:type() of
+        {win32, _} ->
+            ok;
+        _ ->
+            Helper = beamtalk_subprocess_test_helpers:script("exec cat >/dev/null"),
+            beamtalk_subprocess_test_helpers:with_exec_binary(Helper, fun() ->
+                Port = beamtalk_exec_port:open(),
+                {links, [Guard]} = erlang:port_info(Port, links),
+                Guard ! stray,
+                beamtalk_test_wait:until(fun() ->
+                    erlang:process_info(Guard, message_queue_len) =:= {message_queue_len, 0}
+                end),
+                true = beamtalk_exec_port:close(Port)
+            end)
+    end.
+
 the_port_closes_when_its_owner_dies_test() ->
     case os:type() of
         {win32, _} ->
