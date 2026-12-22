@@ -784,7 +784,7 @@ busy_actors_share_one_deadline_test() ->
             Requests
         )
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        stop_actors(Pids)
     end.
 
 %% A busy actor takes no place among those that migrate, so with one place the idle
@@ -796,14 +796,14 @@ busy_actor_does_not_hold_up_idle_ones_test() ->
         ?assertEqual(
             {ok, 3, [{Busy, timeout}]},
             beamtalk_hot_reload:trigger_code_change(
-                ?MODULE, Pids, {mark, new}, ?SHORT_WAIT#{max_concurrent => 1}
+                ?MODULE, Pids, {mark, new}, maps:put(max_concurrent, 1, ?SHORT_WAIT)
             )
         ),
         ?assertEqual([new, new, new], [gen_server:call(Pid, migrated) || Pid <- Idle]),
         Busy ! release,
         ?assertEqual(new, gen_server:call(Busy, migrated))
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        stop_actors(Pids)
     end.
 
 at_most_max_concurrent_migrations_run_at_once_test() ->
@@ -819,7 +819,7 @@ at_most_max_concurrent_migrations_run_at_once_test() ->
         ),
         ?assertEqual(3, atomics:get(Max, 1))
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        stop_actors(Pids)
     end.
 
 %% The reloading process dies while one actor migrates and another, already
@@ -835,7 +835,7 @@ reloader_killed_with_an_actor_waiting_for_its_turn_test() ->
     try
         First =
             receive
-                {changing, Pid} -> Pid
+                {changing, Changing} -> Changing
             end,
         [Second] = Pids -- [First],
         ?assertEqual(suspended, sys_state(Second)),
@@ -844,7 +844,7 @@ reloader_killed_with_an_actor_waiting_for_its_turn_test() ->
         lists:foreach(fun(Pid) -> Pid ! release end, Pids),
         ?assertEqual([new, new], [gen_server:call(Pid, migrated) || Pid <- Pids])
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        stop_actors(Pids)
     end.
 
 %% One reload covers several modules: one result per entry, in order.
@@ -865,8 +865,7 @@ each_change_gets_its_own_result_test() ->
         ),
         ?assertEqual([first, last], [gen_server:call(Pid, migrated) || Pid <- [A, B]])
     after
-        Busy ! release,
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        stop_actors(Pids)
     end.
 
 %% The reloading process keeps nothing of the exchange in its mailbox.
@@ -874,13 +873,17 @@ late_results_leave_no_message_behind_test() ->
     [Busy] = Pids = start_actors(1),
     try
         gen_server:cast(Busy, wait_for_release),
-        {ok, 0, [{Busy, timeout}]} =
-            beamtalk_hot_reload:trigger_code_change(?MODULE, Pids, {mark, new}, ?SHORT_WAIT),
-        Busy ! release,
-        ?assertEqual(new, gen_server:call(Busy, migrated)),
-        ?assertEqual({messages, []}, process_info(self(), messages))
+        %% A process of its own: other tests' log handlers write to this one.
+        {_, Mon} = spawn_monitor(fun() ->
+            {ok, 0, [{Busy, timeout}]} =
+                beamtalk_hot_reload:trigger_code_change(?MODULE, Pids, {mark, new}, ?SHORT_WAIT),
+            Busy ! release,
+            new = gen_server:call(Busy, migrated),
+            exit(process_info(self(), messages))
+        end),
+        ?awaitMessage({'DOWN', Mon, process, _, {messages, []}}, 4000)
     after
-        lists:foreach(fun beamtalk_test_proc:stop/1, Pids)
+        stop_actors(Pids)
     end.
 
 start_actors(N) ->
@@ -891,6 +894,11 @@ start_actors(N) ->
         end
      || _ <- lists:seq(1, N)
     ].
+
+%% The release is for an actor a failed assertion left waiting.
+stop_actors(Pids) ->
+    lists:foreach(fun(Pid) -> Pid ! release end, Pids),
+    lists:foreach(fun beamtalk_test_proc:stop/1, Pids).
 
 record_max(Max, Value) ->
     case atomics:get(Max, 1) of
