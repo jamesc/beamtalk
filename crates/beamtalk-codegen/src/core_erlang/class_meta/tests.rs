@@ -1042,3 +1042,33 @@ fn module_abi_matches_the_runtime_header() {
         "beamtalk_module_abi.hrl must contain `{expected}`"
     );
 }
+
+// ─── BT-6644: 'has_dynamic_field_writer' meta emission ────────────────────
+
+#[test]
+fn test_meta_map_emits_has_dynamic_field_writer() {
+    let emit = |src: &str| {
+        let module = parse_single_class_module(src);
+        let class = module.classes.first().unwrap();
+        CoreErlangGenerator::build_meta_map_doc(
+            class,
+            &module,
+            false,
+            false,
+            None,
+            MetaProvenance::default(),
+        )
+        .to_pretty_string()
+    };
+    let dynamic =
+        emit("Actor subclass: Dyn\n  state: n = 0\n  setup => self fieldAt: #extra put: 1\n");
+    assert!(
+        dynamic.contains("'has_dynamic_field_writer' => 'true'"),
+        "a fieldAt:put: sender must be flagged. Got: {dynamic}"
+    );
+    let plain = emit("Actor subclass: Plain\n  state: n = 0\n  bump => self.n := self.n + 1\n");
+    assert!(
+        plain.contains("'has_dynamic_field_writer' => 'false'"),
+        "a class with no dynamic writer must say false. Got: {plain}"
+    );
+}
