@@ -221,10 +221,8 @@ pub(crate) fn check_native_subclass_declares_native(
             continue;
         }
         // A subclass of a sealed class that already has the seal error (same
-        // span, emitted when the hierarchy was built) gets no second error: the
-        // "declare your own `native:`" hint would suggest a form the seal
-        // forbids (BT-4964 review). If no seal error was emitted (a sealed
-        // parent from a dependency), this check still reports.
+        // span) gets no second error: the "declare your own `native:`" hint
+        // would suggest a form the seal forbids (BT-4964 review).
         if let Some(superclass) = class.superclass.as_ref()
             && diagnostics.iter().any(|d| {
                 d.severity == crate::source_analysis::Severity::Error

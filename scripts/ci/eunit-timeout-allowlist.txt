@@ -31,7 +31,7 @@ eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_local_pg_tests.er
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_partition_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_registered_send_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_remote_spawn_tests.erl	2 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
-eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_shape_skew_tests.erl	25 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
+eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_shape_skew_tests.erl	27 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_test_helper_tests.erl	4 raises: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_wire_compiled_actor_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls
 eunit-timeout	runtime/apps/beamtalk_runtime/test/beamtalk_dist_wire_tests.erl	1 raise: baseline; boots peer BEAM node(s) and waits on distributed calls

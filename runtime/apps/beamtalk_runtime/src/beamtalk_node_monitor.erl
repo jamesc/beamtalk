@@ -149,7 +149,9 @@ is in place.
 
 A connection therefore gets two connect-time shape checks on each side:
 one at `nodeup` and one at the peer's `hello`. A peer too old to say
-`hello` (0.6.0) still gets the first. Every shape check, at connect or
+`hello` (0.6.0) still gets the first. A check that the peer does not answer
+in time is run again, a few times, while the peer stays connected
+(BT-6792). Every shape check, at connect or
 reload, announces only a result that differs from the one the tally holds
 (`should_announce/3`), so a skew is announced once whichever check finds it
 first.
@@ -270,6 +272,12 @@ is never refused.
 %% retried again.
 -define(RELOAD_RETRIES, 3).
 -define(RELOAD_RETRY_MS, 100).
+
+%% How many more times a connect-time check fetches the manifest of a peer
+%% that did not answer in time (BT-6792, see `check_shape_skew_on_connect/3`).
+%% Each fetch already waits out the remote-call timeout, so no pause is
+%% added between them.
+-define(CONNECT_RETRIES, 3).
 
 %% The most classes one reload round reads from a peer in one `erpc`, so a
 %% timeout loses (and retries) at most this many (BT-5729).
@@ -858,7 +866,7 @@ announced. A later change is. A reload in that window is not told apart
 from skew that was already there, so its first result is not announced
 either; it is still counted. If no connect check on the connection ever
 reads the peer (a 0.6.0 peer, which never answers the `hello`, whose one
-read failed, say), the baseline stays `pending` until the peer reconnects:
+check failed, say), the baseline stays `pending` until the peer reconnects:
 classes that first skew in that time are counted but not announced. That
 is accepted: announcements are best-effort, and taking the baseline from
 any other check would announce skew the connection already had.
@@ -1235,6 +1243,13 @@ was restarting. Once the comparison has run, it tells the monitor
 (`connect_check_done`), which takes the connection's baseline as in place;
 a check that could not read the peer does not.
 
+A peer that does not answer within the remote-call timeout is asked again,
+up to `?CONNECT_RETRIES` times while it stays connected (BT-6792): no later
+event would re-check the classes, so one slow answer would hide a skew until
+the peer reconnects. Both manifests are read afresh. The stamp stays the
+check's own, so a result from any check dispatched since is still kept over
+the retry's.
+
 Best-effort and fault-isolated like `announce/2` above: an unreachable peer
 (already gone by the time this runs, a `connect_policy` mismatch — should
 not occur since `nodeup` implies an established connection — or any other
@@ -1243,6 +1258,10 @@ blocking the `NodeUp` announcement this runs alongside.
 """.
 -spec check_shape_skew_on_connect(node(), reference(), integer()) -> ok.
 check_shape_skew_on_connect(PeerNode, Gen, Stamp) ->
+    check_shape_skew_on_connect(PeerNode, Gen, Stamp, ?CONNECT_RETRIES).
+
+-spec check_shape_skew_on_connect(node(), reference(), integer(), non_neg_integer()) -> ok.
+check_shape_skew_on_connect(PeerNode, Gen, Stamp, Retries) ->
     try
         LocalManifest = beamtalk_release:shape_manifest(),
         case beamtalk_node:remote_shape_manifest(PeerNode) of
@@ -1272,6 +1291,18 @@ check_shape_skew_on_connect(PeerNode, Gen, Stamp) ->
                 %% After its results, from the same process, so they are
                 %% in place first.
                 gen_server:cast(?MODULE, {connect_check_done, PeerNode, Gen});
+            {error, #beamtalk_error{kind = timeout} = FetchReason} when Retries > 0 ->
+                ?LOG_WARNING("Peer shape manifest fetch on connect timed out", #{
+                    domain => [beamtalk, runtime],
+                    node => PeerNode,
+                    reason => FetchReason,
+                    retries_left => Retries
+                }),
+                %% Never re-dial a peer that has gone meanwhile.
+                case lists:member(PeerNode, nodes()) of
+                    true -> check_shape_skew_on_connect(PeerNode, Gen, Stamp, Retries - 1);
+                    false -> ok
+                end;
             {error, FetchReason} ->
                 ?LOG_WARNING("Could not fetch peer shape manifest on connect", #{
                     domain => [beamtalk, runtime],

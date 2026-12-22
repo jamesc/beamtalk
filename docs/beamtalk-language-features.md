@@ -532,7 +532,7 @@ Modifiers can be combined: `sealed typed Collection subclass: Array`.
 
 Most stdlib classes are `sealed` — this prevents user code from subclassing built-in types like `Integer`, `String`, `Array`, `Result`, and `Stream`. If you need custom behaviour, compose with these types rather than subclassing them.
 
-**Method-level `sealed`.** A `sealed` method cannot be overridden in a subclass. Write it only in a class that can be subclassed (an open or `abstract` class), where it protects one method of an otherwise extensible class: `sealed area => ...` or `class sealed make => ...`. In a `sealed` class that is not `abstract` it is redundant: the class cannot be subclassed, so none of its methods can be overridden. Every method of such a class counts as sealed whether or not it carries the keyword (class metadata, `beamtalk doc` and hover report it as sealed), and `beamtalk lint` reports the keyword as ``redundant `sealed` `` (suppress with `@expect lint`). An `abstract sealed` class (the stdlib's `Boolean`, which has the internal subclasses `True` and `False`) is exempt from both rules: only the methods that carry the keyword are sealed, and the lint stays quiet.
+**Method-level `sealed`.** A `sealed` method cannot be overridden in a subclass. Write it only in a class that can be subclassed (an open or `abstract` class), where it protects one method of an otherwise extensible class: `sealed area => ...` or `class sealed make => ...`. Overriding one is a compile error wherever the superclass is defined: the same file, another file, or a package you depend on. The error names the class that seals the method. A `ClassBuilder` refuses it when the class is registered. If you reload a superclass with a newly sealed method while a loaded subclass overrides it, the reload succeeds, the running override keeps answering, and a warning names the subclass; the subclass does not compile again until the method is renamed or removed. In a `sealed` class that is not `abstract` it is redundant: the class cannot be subclassed, so none of its methods can be overridden. Every method of such a class counts as sealed whether or not it carries the keyword (class metadata, `beamtalk doc` and hover report it as sealed), and `beamtalk lint` reports the keyword as ``redundant `sealed` `` (suppress with `@expect lint`). An `abstract sealed` class (the stdlib's `Boolean`, which has the internal subclasses `True` and `False`) is exempt from both rules: only the methods that carry the keyword are sealed, and the lint stays quiet.
 
 **Performance:** Sealed actor classes benefit from a direct-call optimization — self-sends within the class emit direct function calls instead of dynamic dispatch, since the compiler knows no subclass can override the method. This is automatic and requires no user intervention.
 
@@ -8860,7 +8860,10 @@ SystemAnnouncer current when: NodeVersionSkew do: [:e |
   guard: when a node connects, and again whenever a class reloads while
   peers stay connected, this node compares its own `Beamtalk shapeManifest`
   against each connected peer's and announces one event per class whose
-  version differs. A skew is announced once per connection: again only if
+  version differs. A peer too slow to answer is asked again a few times
+  while it stays connected. Only handlers already subscribed get an event,
+  so subscribe before connecting; `aNode shapeSkew` answers the count at any
+  time. A skew is announced once per connection: again only if
   the class matches and then skews again, its versions change, or the peer
   reconnects. It **never refuses the connection** — doing so would make
   ADR 0125's rolling-upgrade procedure impossible — it only makes skew
