@@ -141,6 +141,9 @@ sealed typed Value subclass: ChangeLog
   ///
   /// The re-install is itself a durable patch that emits a fresh ChangeEntry —
   /// the original entry is preserved in the log so the audit history is intact.
+  /// Undoing the *addition* of a method removes the method and retires its
+  /// pending entries instead, so a later `Workspace flush` does not write it;
+  /// they stay in `allEntries`.
   /// `anEntry` is a ChangeEntry obtained from `do:` / `select:`. Raises a
   /// structured error when the entry's method has no active prior body to
   /// restore, when the entry is a `#'new-class'` creation (destructive — out of
