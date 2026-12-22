@@ -25,6 +25,8 @@
 ### Standard Library
 
 - **`Subprocess` and `ReactiveSubprocess` can start a child with a clean environment.** `open:args:cleanEnv:dir:` (and `open:args:cleanEnv:dir:notify:`) give the child only the variables you pass; `env:` still adds to the inherited ones (BT-6730).
+- **`File isSymlink:`, `File readLink:` and `File entryType:`** look at a symbolic link itself instead of following it, and **`Binary split:`** splits bytes at every match of a separator, answering `List(Binary)` (BT-6703).
+- **Fix: `File listDirectory:` no longer drops names that are not valid UTF-8.** It now answers a `parse_error` carrying them in `#invalidNames`, with the other names in `#entries` (BT-6703).
 - **Fix: a subprocess sees the SIGTERM sent to close it.** Children of `Subprocess` and `ReactiveSubprocess` started with SIGTERM and SIGHUP blocked (and SIGFPE ignored), so `close` left them running until the SIGKILL 2 s later and their cleanup handlers never ran. They now start with an empty signal mask and default dispositions; a killed child's exit code is 143 (SIGTERM) instead of 137 (BT-6719).
 - **Fix: `x perform: #class` answers the class object (BT-6604).** On a primitive, a `Value` and an `Actor` it answered the bare class-name atom (`$A perform: #class` was `#Character`); it now answers the same class object as `x class`.
 - **Fix: `ProcessDictionary` keeps a stored `String` a `String` (#6794).** `at:put:` used to hand the value through the FFI boundary, so it read back as a `Binary`; `at:`, `at:ifAbsent:` and `erase:` now answer the original value.

@@ -1345,6 +1345,7 @@
       "concat:",
       "includesSubstring:",
       "indexOf:",
+      "split:",
       "toBytes",
       "asString",
       "asStringUnchecked",
@@ -1413,6 +1414,11 @@
         "selector": "indexOf:",
         "signature": "indexOf: needle",
         "doc": "Return the 1-based byte index of the first occurrence of `needle`, or\n`nil` if it does not occur.\n\nCompares raw bytes, so it works on non-UTF-8 haystacks. The index is\n1-based, like `at:` and `String>>indexOf:`. An empty needle answers\n`nil` (as `String>>indexOf:` does). A `String` receiver dispatches to\n`String>>indexOf:` (a grapheme index) instead; the two agree for ASCII.\n\n## Examples\n```beamtalk\n((Binary fromBytes: #(255, 13, 10)) indexOf: (Binary fromBytes: #(13, 10))) // => 2\n((Binary fromBytes: #(255, 1)) indexOf: (Binary fromBytes: #(2)))           // => nil\n```"
+      },
+      {
+        "selector": "split:",
+        "signature": "split: separator",
+        "doc": "Split at every occurrence of `separator`, comparing raw bytes, so it\nworks on a receiver that is not valid UTF-8.\n\nA separator at the start or the end, or two in a row, gives an empty\nBinary. If the separator does not occur, or is empty, the answer holds\njust the receiver. A `String` separator is used as its UTF-8 bytes.\n\nA `String` receiver dispatches to `String>>split:` instead, which answers\nStrings and needs a separator that is valid UTF-8.\n\n## Examples\n```beamtalk\n((Binary fromBytes: #(255, 0, 254)) split: (Binary fromBytes: #(0))) size   // => 2\n((Binary fromBytes: #(0, 1, 0)) split: (Binary fromBytes: #(0))) size       // => 3\n```"
       },
       {
         "selector": "toBytes",
@@ -3857,6 +3863,9 @@
       "lastModified:",
       "isDirectory:",
       "isFile:",
+      "isSymlink:",
+      "readLink:",
+      "entryType:",
       "mkdir:",
       "mkdirAll:",
       "listDirectory:",
@@ -3948,6 +3957,24 @@
         "class_side": true
       },
       {
+        "selector": "isSymlink:",
+        "signature": "isSymlink: path",
+        "doc": "Test if a path is itself a symbolic link (class method).\n\nOnly the last part of the path is examined: links in the parent\ndirectories are followed, and so is a link written with a trailing `/`.\nAnswers `false` for a missing path, and where the platform or file system\nhas no symbolic links.\n\n## Examples\n```beamtalk\nFile isSymlink: \"no/such/path\"   // => false\n```",
+        "class_side": true
+      },
+      {
+        "selector": "readLink:",
+        "signature": "readLink: path",
+        "doc": "Return the target of a symbolic link (class method).\n\nThe target is answered as stored in the link: it may be relative (to the\nlink's directory), and it need not exist.\n\nReturns `Result error: err` if the path is missing (`file_not_found`) or\nis not a link (`io_error`, reason `#einval`), so always the latter for an\nexisting path where there are no symbolic links. A target that is not\nvalid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.\n\n## Examples\n```beamtalk\n(File readLink: \"no/such/path\") isError   // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "entryType:",
+        "signature": "entryType: path",
+        "doc": "Return what kind of entry is at a path, without following a symbolic\nlink (class method).\n\nReturns `Result ok:` with `#file`, `#directory`, `#symlink` or `#other`\n(a device, socket or named pipe), or `Result error: err` if the path is\nmissing or cannot be examined. A link answers `#symlink` whether it\npoints at a file, a directory or nothing. Where there are no symbolic\nlinks, `#symlink` is never answered.\n\n## Examples\n```beamtalk\n(File entryType: \".\") unwrap        // => #directory\n(File entryType: \"no/such/path\") isError   // => true\n```",
+        "class_side": true
+      },
+      {
         "selector": "mkdir:",
         "signature": "mkdir: path",
         "doc": "Create a directory (class method). Error if the parent does not exist.\n\nReturns `Result ok: nil` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile mkdir: \"target/mydir\"\n```",
@@ -3962,7 +3989,7 @@
       {
         "selector": "listDirectory:",
         "signature": "listDirectory: path",
-        "doc": "List entries in a directory as a List of Strings (class method).\n\nReturns `Result ok: list` on success, or `Result error: err` on failure.\n\n## Examples\n```beamtalk\nFile listDirectory: \"target\"\n```",
+        "doc": "List entries in a directory as a List of Strings (class method).\n\nReturns `Result ok: list` on success, or `Result error: err` on failure.\n\nA name that is not valid UTF-8 is never left out: the call answers a\n`parse_error` whose `#invalidNames` detail holds those names as Binaries\nand whose `#entries` detail holds the other names.\n\n## Examples\n```beamtalk\nFile listDirectory: \"target\"\n```",
         "class_side": true
       },
       {

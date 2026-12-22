@@ -303,6 +303,16 @@ TestCase subclass: StdlibArgRatchetWrongValueTest
     msg := self messageOf: call
     self assert: (msg startsWith: "Argument ") equals: true
 
+  /// Binary `split:`, parameter `separator` :: `Binary`, passed Integer 42.
+  testBinarySplitP1 =>
+    recv := self id: (Binary fromBytes: #(1, 2))
+    x0 := self id: 42
+    call := [recv split: x0]
+    out := self kindOf: call
+    self assert: out equals: #type_error
+    msg := self messageOf: call
+    self assert: (msg startsWith: "Argument ") equals: true
+
   /// Block `whileTrue:`, parameter `bodyBlock` :: `Block(R)`, passed Integer 42.
   testBlockWhileTrueP1 =>
     recv := self id: [1]

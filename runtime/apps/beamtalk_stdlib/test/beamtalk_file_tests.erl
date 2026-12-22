@@ -2372,3 +2372,20 @@ open_mode_close_releases_holder_test() ->
             file:delete(Path)
         end
     end).
+
+%%% ============================================================================
+%%% File names under either file name encoding (BT-6703)
+%%% ============================================================================
+
+%% Under `LANG=C` the VM runs in `latin1` mode and answers a name as one
+%% character per byte on disk; encoding those as UTF-8 would double-encode a
+%% UTF-8 name and turn invalid bytes into valid ones.
+name_bytes_latin1_keeps_the_bytes_on_disk_test() ->
+    ?assertEqual(<<"caf", 16#C3, 16#A9>>, beamtalk_file:name_bytes("caf\xC3\xA9", latin1)),
+    ?assertEqual(<<"bad", 255>>, beamtalk_file:name_bytes("bad\xFF", latin1)).
+
+name_bytes_utf8_encodes_the_characters_test() ->
+    ?assertEqual(<<"caf", 16#C3, 16#A9>>, beamtalk_file:name_bytes("caf\x{E9}", utf8)).
+
+name_bytes_keeps_a_raw_name_test() ->
+    ?assertEqual(<<"bad", 255>>, beamtalk_file:name_bytes(<<"bad", 255>>, utf8)).
