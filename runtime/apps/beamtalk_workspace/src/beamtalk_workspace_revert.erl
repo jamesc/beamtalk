@@ -39,7 +39,15 @@ plain map shaped the same way) carrying at least `className` (Symbol) and
   - an *add* (`'new-class'`, or a brand-new method) — removes what was added and
     retires its pending entries, so a later flush does not write it;
   - a `'remove-class'` removal — recompiles and reinstalls the whole class
-    from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113).
+    from `prev_source_ref`, reusing the `newClass:at:` install path (ADR 0113);
+  - a `'rename-class'`/`'rename-method'` — restores every rewritten site
+    (ADR 0114).
+
+A `'class-def'` entry (a whole class redefined) is not supported and raises
+`unsupported_revert_kind`. As the newest class-level entry it also hides an
+earlier `'new-class'` one.
+
+Returns the class object, or `nil` when a `'new-class'` entry is reverted.
 
 Once flushed, an entry drops out of the active view (`is_active/1`) and
 `find_revert_target/3` reports `{error, no_entry}` for it — post-flush revert
@@ -90,8 +98,9 @@ The message-send entry point `changeLogRevert/1` `error/1`-raises a wrapped
 needs the same clean `{ok, _} | {error, #beamtalk_error{}}` contract that
 `beamtalk_repl_eval:compile_method/6` and `new_class/2` already offer, so this
 wrapper catches the wrapped error and returns it directly. The `Selector` is
-the method-name binary carried by a `Workspace changes` row; a new-class entry
-(no selector) is rejected the same way as `changeLogRevert/1`, via `do_revert`.
+the method-name binary carried by a `Workspace changes` row; for a class-level
+entry (which has no selector) pass the `<<"new-class">>` placeholder, which
+`find_revert_target/3` resolves to the class's own entry.
 
 `Side` disambiguates a same-selector instance-side entry from a class-side one
 (e.g. an unflushed instance-side patch to `#foo` and a later class-side
