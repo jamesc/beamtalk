@@ -1,0 +1,105 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6806: a String is never equal to a Binary holding the same bytes, and the
+// answer does not depend on what the compiler knows about the operands' types.
+// The rule is written in docs/beamtalk-language-features.md, section
+// "Binary — Byte-Level Data".
+
+TestCase subclass: BinaryStringEqualityTest
+
+  // --- Every equality operator, one method per pair of declared types ---
+  class binary: a :: Binary string: b :: String -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class string: a :: String binary: b :: Binary -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class binary: a :: Binary binary: b :: Binary -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class string: a :: String string: b :: String -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class untyped: a untyped: b -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class binary: a :: Binary untyped: b -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class untyped: a binary: b :: Binary -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class string: a :: String untyped: b -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  class untyped: a string: b :: String -> List =>
+    #(a =:= b, a == b, a =/= b, a /= b, a equals: b)
+
+  // One byte read through a FileHandle, as in the original report.
+  class newlineByte -> Binary =>
+    path := "target/bt-test-tmp/binary_string_equality.txt"
+    File writeAll: path contents: "\nabc"
+    (File open: path mode: #read do: [:h | (h read: 1) unwrap]) unwrap
+
+  equalAnswers => #(true, true, false, false, true)
+
+  unequalAnswers => #(false, false, true, true, false)
+
+  testClassFollowsConstruction =>
+    self assert: BinaryStringEqualityTest newlineByte class equals: Binary
+    self assert: (String fromCodePoint: 10) class equals: String
+
+  testTypedOperandsAreUnequal =>
+    bytes := BinaryStringEqualityTest newlineByte
+    text := String fromCodePoint: 10
+    self assert: (BinaryStringEqualityTest binary: bytes string: text) equals: self unequalAnswers
+    self assert: (BinaryStringEqualityTest string: text binary: bytes) equals: self unequalAnswers
+    // A String is a Binary, so both operands may be declared Binary.
+    self assert: (BinaryStringEqualityTest binary: bytes binary: text) equals: self unequalAnswers
+    self assert: (BinaryStringEqualityTest binary: text binary: bytes) equals: self unequalAnswers
+
+  testUntypedOperandsAreUnequal =>
+    bytes := BinaryStringEqualityTest newlineByte
+    text := String fromCodePoint: 10
+    self assert: (BinaryStringEqualityTest untyped: bytes untyped: text) equals: self unequalAnswers
+    self assert: (BinaryStringEqualityTest untyped: text untyped: bytes) equals: self unequalAnswers
+
+  testMixedOperandsAreUnequal =>
+    bytes := BinaryStringEqualityTest newlineByte
+    text := String fromCodePoint: 10
+    self assert: (BinaryStringEqualityTest binary: bytes untyped: text) equals: self unequalAnswers
+    self assert: (BinaryStringEqualityTest untyped: text binary: bytes) equals: self unequalAnswers
+    self assert: (BinaryStringEqualityTest string: text untyped: bytes) equals: self unequalAnswers
+    self assert: (BinaryStringEqualityTest untyped: bytes string: text) equals: self unequalAnswers
+
+  testConvertedBytesAreEqualUnderEveryDeclaration =>
+    text := String fromCodePoint: 10
+    converted := BinaryStringEqualityTest newlineByte asStringUnchecked
+    self
+      assert: (BinaryStringEqualityTest string: converted string: text)
+      equals: self equalAnswers
+    self
+      assert: (BinaryStringEqualityTest binary: converted binary: text)
+      equals: self equalAnswers
+    self
+      assert: (BinaryStringEqualityTest binary: converted string: text)
+      equals: self equalAnswers
+    self
+      assert: (BinaryStringEqualityTest string: text binary: converted)
+      equals: self equalAnswers
+    self
+      assert: (BinaryStringEqualityTest untyped: converted untyped: text)
+      equals: self equalAnswers
+
+  testCollectionsTellThemApart =>
+    bytes := BinaryStringEqualityTest newlineByte
+    text := String fromCodePoint: 10
+    self assert: (Set withAll: #(bytes, text)) size equals: 2
+    self deny: ((Set withAll: #(bytes)) includes: text)
+    self deny: ((Set withAll: #(text)) includes: bytes)
+    self deny: ((#{} at: bytes put: 1) includesKey: text)
+    self deny: ((#{} at: text put: 1) includesKey: bytes)
+    self deny: (#(bytes) includes: text)
+    self deny: (#(text) includes: bytes)
+    self deny: bytes hash =:= text hash
