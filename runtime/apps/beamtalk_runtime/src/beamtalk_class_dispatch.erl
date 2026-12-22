@@ -190,7 +190,7 @@ wait for a class that is still in its first start (BT-6781), which comes before 
 so can add one more `Timeout`; running out of it raises that the class is loading. A send
 that runs in the caller has no other wait to bound, except a `TestCase` run, bounded like
 a class method (`beamtalk_class_dispatch_caller:run_tests/5`). The instantiation selectors
-(`new`, `new:`, `spawn`, `spawnWith:`) honour an explicit `Timeout` and have their own
+(`new`, `new:`, `spawn`, `spawnWith:`, `spawnAs:`, `spawnWith:as:`) honour an explicit `Timeout` and have their own
 default (`instantiation_call_timeout/1`); supervisor starts (`supervise`, ...) keep their
 own route.
 """.
