@@ -125,3 +125,10 @@ TestCase subclass: SystemTest
 
   testHaltUnaryInSharedWorkspaceRefuses =>
     self should: [System halt] raise: #unsupported
+
+  testUptimeIsADurationThatGrows =>
+    first := System uptime
+    self assert: first class equals: Duration
+    self deny: first isNegative
+    Timer sleep: 20  // sleep: the uptime must move
+    self assert: (System uptime - first) asMilliseconds >= 20

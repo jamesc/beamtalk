@@ -738,6 +738,13 @@ min-beamtalk = "0.7.0"   # this release needs toolchain ≥ 0.7.0
   toolchain is a separate, follow-up decision. This ADR needs only the J9
   behaviour.
 
+> **Note (2026-12-22, BT-6837):** decided. A toolchain older than a package's
+> `min-beamtalk` now refuses to build it, or to load it into a workspace, with
+> one error naming every such package; `BEAMTALK_ALLOW_OLDER_TOOLCHAIN=1` turns
+> it into a warning. The check reads the package's own `beamtalk.toml`, and a
+> development build counts as its release. The index format and the J9 behaviour
+> are unchanged. See `docs/beamtalk-packages.md` § Minimum Beamtalk version.
+
 **What never blocks:**
 
 - incubating reds;

@@ -37,6 +37,7 @@ mod cli_lint;
 mod cli_logs;
 mod cli_long_class_selector;
 mod cli_mcp_start;
+mod cli_min_beamtalk;
 mod cli_native_deps;
 mod cli_new;
 mod cli_otp_matrix;

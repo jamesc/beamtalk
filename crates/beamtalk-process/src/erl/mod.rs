@@ -185,6 +185,8 @@ impl ErlCommand {
         for var in ["TMPDIR", "TEMP", "TMP"] {
             forward_var(&mut cmd, env, var);
         }
+        // The workspace checks `min-beamtalk` on every project load (BT-6837).
+        forward_var(&mut cmd, env, beamtalk_env::ALLOW_OLDER_TOOLCHAIN_ENV);
         // Windows system variables required for reliable BEAM startup.
         // USERPROFILE is the Windows equivalent of HOME; SystemRoot, COMSPEC,
         // PATHEXT and APPDATA are needed by Erlang and its child processes.
@@ -599,6 +601,7 @@ mod tests {
             "TMPDIR",
             "TEMP",
             "TMP",
+            "BEAMTALK_ALLOW_OLDER_TOOLCHAIN",
             "USERPROFILE",
             "SystemRoot",
             "COMSPEC",

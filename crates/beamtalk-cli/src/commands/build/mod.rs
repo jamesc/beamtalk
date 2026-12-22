@@ -30,6 +30,7 @@ use miette::Result;
 use tracing::{debug, error, info, instrument};
 
 use crate::beam_compiler::{ClassHierarchyContext, CompileContext};
+use crate::commands::deps::toolchain::explain_manifest_error;
 use compile_loop::{
     CompileSession, SourceUnit, UnitCompiled, UnitPlan, UnitSink, compile_package_sources,
 };
@@ -58,7 +59,7 @@ pub(crate) use class_index::{
     scan_source_file,
 };
 pub(crate) use environment::{
-    BuildEnvironment, DependencyContext, lock_check_build, package_identity,
+    BuildEnvironment, DependencyContext, lock_check_build, package_identity, project_root_of,
     resolve_and_validate_dependencies, setup_build_environment, setup_check_environment,
 };
 pub(crate) use native::{
@@ -146,7 +147,8 @@ pub fn build(
     // Held to the end of `build`; released on every exit path.
     let _project_lock = environment::lock_package_build(env, path)?;
 
-    let build_env = setup_build_environment(path)?;
+    let build_env = setup_build_environment(path)
+        .map_err(|e| explain_manifest_error(env, &project_root_of(path), e))?;
     crate::diagnostic::collect_fact("output_dir", build_env.build_dir.as_str().into());
 
     let options = prepare_options(&build_env, path, options);

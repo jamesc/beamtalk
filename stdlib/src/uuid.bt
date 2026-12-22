@@ -7,7 +7,8 @@
 /// values from different milliseconds sort chronologically by creation time
 /// — the right default for event-sourced identifiers (event/activity/session
 /// IDs). There is no sub-millisecond counter, so ordering within the same
-/// millisecond is unspecified. UUID v4 is fully random and has no ordering
+/// millisecond is unspecified — use `v7After:` where each id must sort after
+/// the one before. UUID v4 is fully random and has no ordering
 /// guarantee at all.
 ///
 /// A Uuid's 16-byte binary representation is its entire identity: equal
@@ -62,6 +63,44 @@ sealed typed Value subclass: Uuid native: beamtalk_uuid
   /// Uuid v7 version                             // => 7
   /// ```
   class v7 -> Uuid => self delegate
+
+  /// A version 7 Uuid that sorts after `previous`.
+  ///
+  /// The result sorts after `previous` also within the same millisecond, and
+  /// if the clock has gone back since `previous` was made (or `previous` is
+  /// otherwise in the future). Its 74 non-time bits are a counter ("Monotonic
+  /// Random", RFC 9562 §6.2): when the current millisecond is later than that
+  /// of `previous`, the counter starts again at a random value; otherwise the
+  /// time of `previous` is kept and the counter goes up by a random step. A
+  /// counter that runs out moves on to the next millisecond.
+  ///
+  /// The order holds along a chain of calls only: keep the last Uuid and hand
+  /// it to the next call. After a restart, hand in the greatest one stored.
+  ///
+  /// `previous` must be a version 7 Uuid with the RFC 9562 variant (as `v7`
+  /// makes). Any other Uuid raises `invalid_argument`, as does the largest
+  /// version 7 Uuid (`ffffffff-ffff-7fff-bfff-ffffffffffff`), which nothing
+  /// sorts after.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// previous := Uuid v7
+  /// previous < (Uuid v7After: previous)          // => true
+  /// ```
+  class v7After: previous :: Uuid -> Uuid => self delegate
+
+  /// A Uuid from its 16 raw bytes, the inverse of `asBinary`.
+  ///
+  /// Any 16 bytes are accepted, whatever their version and variant bits.
+  /// Returns `Result error:` (`invalid_argument`) for any other size.
+  ///
+  /// ## Examples
+  /// ```beamtalk
+  /// id := Uuid v4
+  /// (Uuid fromBinary: id asBinary) unwrap =:= id             // => true
+  /// (Uuid fromBinary: (Binary fromBytes: #(1, 2))) isError   // => true
+  /// ```
+  class fromBinary: bytes :: Binary -> Result(Uuid, Error) => self delegate
 
   /// Parse the canonical `8-4-4-4-12` hyphenated hex string form.
   ///

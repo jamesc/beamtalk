@@ -3948,13 +3948,13 @@
       {
         "selector": "lines:",
         "signature": "lines: path",
-        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream reads one line at a time\nand closes the handle automatically when exhausted. Constant memory —\nsafe for large files.\n\nCross-process constraint: file-backed Streams must be consumed\nby the same process that created them.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643).\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
+        "doc": "Return a lazy Stream of lines from a file (class method).\n\nOpens the file and returns `Result ok: stream` on success, or\n`Result error: err` on failure. The Stream reads one line at a time\nand closes the handle automatically when exhausted. Constant memory —\nsafe for large files.\n\nCross-process constraint: file-backed Streams must be consumed\nby the same process that created them.\n\nAn I/O error part-way through ends the Stream as if the file were\nexhausted and logs a warning; it is not raised (a line that is not\nvalid UTF-8 does raise `parse_error`). Intended: a lazy `Stream` has no channel for\na late error. Use `File readAll:` when a failure must be seen\n(BT-5030).\n\nOn Linux, a FIFO or a terminal (`/dev/stdin` under a pipe or at a\nprompt) answers each line as soon as it arrives, not at end of input.\nThe same holds for `open:do:` (BT-6643). On macOS and Windows the lines\nare the same, but come in chunks: once the writer has filled a read\nbuffer or closed the pipe.\n\n## Examples\n```beamtalk\n(File lines: \"data.csv\") unwrap take: 5\n(File lines: \"log.txt\") unwrap select: [:l | l includesSubstring: \"ERROR\"]\n```",
         "class_side": true
       },
       {
         "selector": "open:do:",
         "signature": "open: path do: block",
-        "doc": "Block-scoped file handle with automatic cleanup (class method).\n\nOpens the file, passes a FileHandle to the block, and ensures\nthe handle is closed when the block exits (normally or via exception).\nReturns `Result ok: blockResult` on success, or `Result error: err`\non failure.\n\nThe handle responds to `lines` which returns a Stream of lines.\nBoth the handle and any Streams derived from it must be consumed\nwithin the block — they must not escape, as the file descriptor\nis closed when the block returns.\n\nThe block runs in your own process (ADR 0109), so it may call `File`\nagain.\n\nOn Linux, on a FIFO or a terminal, such as `/dev/stdin` under a\npipe, `handle lines` answers each line as it arrives, so a program can\nact on input while the writer is still sending it.\n\n## Examples\n```beamtalk\n(File open: \"data.csv\" do: [:handle |\n  handle lines take: 10\n]) unwrap\n```",
+        "doc": "Block-scoped file handle with automatic cleanup (class method).\n\nOpens the file, passes a FileHandle to the block, and ensures\nthe handle is closed when the block exits (normally or via exception).\nReturns `Result ok: blockResult` on success, or `Result error: err`\non failure.\n\nThe handle responds to `lines` which returns a Stream of lines.\nBoth the handle and any Streams derived from it must be consumed\nwithin the block — they must not escape, as the file descriptor\nis closed when the block returns.\n\nThe block runs in your own process (ADR 0109), so it may call `File`\nagain.\n\nOn Linux, on a FIFO or a terminal, such as `/dev/stdin` under a\npipe, `handle lines` answers each line as it arrives, so a program can\nact on input while the writer is still sending it. On macOS and Windows\nthe lines come in chunks, once the writer has filled a read buffer or\nclosed the pipe.\n\n## Examples\n```beamtalk\n(File open: \"data.csv\" do: [:handle |\n  handle lines take: 10\n]) unwrap\n```",
         "class_side": true
       },
       {
@@ -3996,7 +3996,7 @@
       {
         "selector": "readLink:",
         "signature": "readLink: path",
-        "doc": "Return the target of a symbolic link (class method).\n\nThe target is answered as stored in the link: it may be relative (to the\nlink's directory), and it need not exist.\n\nReturns `Result error: err` if the path is missing (`file_not_found`) or\nis not a link (`io_error`, reason `#einval`), so always the latter for an\nexisting path where there are no symbolic links. A target that is not\nvalid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.\n\n## Examples\n```beamtalk\n(File readLink: \"no/such/path\") isError   // => true\n```",
+        "doc": "Return the target of a symbolic link (class method).\n\nThe target is answered as stored in the link: it may be relative (to the\nlink's directory), and it need not exist.\n\nReturns `Result error: err` if the path is missing (`file_not_found`) or\nis not a link (`io_error`, reason `#einval`), so always the latter for an\nexisting path where there are no symbolic links. A target that is not\nvalid UTF-8 is a `parse_error` whose `#target` detail holds its bytes.\n\nOn Windows the separator in the answer is `/`, a leading `\\\\?\\` in front of\na drive or a network share is left out, and the link is read by the\n`beamtalk-exec` helper that every Beamtalk install has. A `beamtalk\nrelease` or an escript does not contain it: there, put it on `PATH` or\nname it in `BEAMTALK_EXEC_PORT_BIN`, or the answer is an `io_error` with\nreason `#enotsup`.\n\n## Examples\n```beamtalk\n(File readLink: \"no/such/path\") isError   // => true\n```",
         "class_side": true
       },
       {
@@ -7528,6 +7528,7 @@
       "uppercase",
       "lowercase",
       "asciiLowercase",
+      "asNFC",
       "capitalize",
       "trim",
       "trimLeft",
@@ -7649,6 +7650,11 @@
         "selector": "asciiLowercase",
         "signature": "asciiLowercase",
         "doc": "Convert only the ASCII letters A-Z to lowercase.\n\nUnlike `lowercase`, every other character (including non-ASCII letters\nsuch as \"É\" or \"İ\") passes through unchanged. Use for protocol tokens\nsuch as HTTP header names. Single O(n) pass.\n\n## Examples\n```beamtalk\n\"Content-TYPE\" asciiLowercase    // => \"content-type\"\n\"ÉA\" asciiLowercase              // => \"Éa\"\n```"
+      },
+      {
+        "selector": "asNFC",
+        "signature": "asNFC",
+        "doc": "The receiver in Unicode Normalization Form C (composed).\n\nText that looks the same can be spelled with different code points: \"é\"\nis one (U+00E9) or two (\"e\" and U+0301). Such Strings are not equal until\nboth are normalised. Text already in NFC is answered unchanged. Raises\n`type_error` if the receiver is not valid UTF-8 (only possible after\n`asStringUnchecked`).\n\n## Examples\n```beamtalk\n(String fromCodePoints: #(101, 769)) asNFC =:= (String fromCodePoint: 233)\n// => true\n\"hello\" asNFC    // => \"hello\"\n```"
       },
       {
         "selector": "capitalize",
@@ -8596,6 +8602,7 @@
       "erlangVersion",
       "pid",
       "uniqueId",
+      "uptime",
       "halt",
       "halt:"
     ],
@@ -8664,6 +8671,12 @@
         "selector": "uniqueId",
         "signature": "uniqueId",
         "doc": "Return a unique positive monotonic integer.\n\nEach call returns a value strictly greater than any previous call\nwithin this VM instance. Useful for generating unique IDs.\n\n## Examples\n```beamtalk\nSystem uniqueId\n// => _\n```",
+        "class_side": true
+      },
+      {
+        "selector": "uptime",
+        "signature": "uptime",
+        "doc": "How long the node has been up.\n\nMeasured on the monotonic clock from the start of the runtime system, so\na change to the wall clock does not move it. To millisecond precision.\n\n## Examples\n```beamtalk\nSystem uptime isNegative\n// => false\n```",
         "class_side": true
       },
       {
@@ -9972,7 +9985,7 @@
   {
     "name": "Uuid",
     "superclass": "Value",
-    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
+    "doc": "Uuid — RFC 9562 universally unique identifiers (v4 random, v7 time-ordered).\n\nUUID v7 embeds a 48-bit millisecond Unix timestamp in its high bits, so\nvalues from different milliseconds sort chronologically by creation time\n— the right default for event-sourced identifiers (event/activity/session\nIDs). There is no sub-millisecond counter, so ordering within the same\nmillisecond is unspecified — use `v7After:` where each id must sort after\nthe one before. UUID v4 is fully random and has no ordering\nguarantee at all.\n\nA Uuid's 16-byte binary representation is its entire identity: equal\nUuids are always structurally equal maps, so `=:=` and the inherited\n`hash` from Value already do the right thing — no per-class override needed.\n\n`uses: Comparable` (ADR 0127 §9) adds `between:and:`, `min:`, `max:` on\ntop of Uuid's own `<` (`>`, `<=`, `>=` derive from it).\n\n## Examples\n```beamtalk\nid := Uuid v7\nid version                                  // => 7\nid asString                                 // => \"018f...-....-7...-....-............\"\n\nparsed := (Uuid fromString: id asString) unwrap\nparsed =:= id                                // => true\n\nUuid isValid: \"not-a-uuid\"                  // => false\n```",
     "methods": [
       "asString",
       "asBinary",
@@ -9982,6 +9995,8 @@
       "new:",
       "v4",
       "v7",
+      "v7After:",
+      "fromBinary:",
       "fromString:",
       "isValid:"
     ],
@@ -10027,6 +10042,18 @@
         "selector": "v7",
         "signature": "v7",
         "doc": "Generate a time-ordered (version 7) Uuid.\n\nEmbeds the current Unix time in milliseconds in the high 48 bits, so\nUuids from different milliseconds sort chronologically. There is no\nsub-millisecond counter, so Uuids generated within the same millisecond\nsort in an unspecified relative order.\n\n## Examples\n```beamtalk\nUuid v7 version                             // => 7\n```",
+        "class_side": true
+      },
+      {
+        "selector": "v7After:",
+        "signature": "v7After: previous",
+        "doc": "A version 7 Uuid that sorts after `previous`.\n\nThe result sorts after `previous` also within the same millisecond, and\nif the clock has gone back since `previous` was made (or `previous` is\notherwise in the future). Its 74 non-time bits are a counter (\"Monotonic\nRandom\", RFC 9562 §6.2): when the current millisecond is later than that\nof `previous`, the counter starts again at a random value; otherwise the\ntime of `previous` is kept and the counter goes up by a random step. A\ncounter that runs out moves on to the next millisecond.\n\nThe order holds along a chain of calls only: keep the last Uuid and hand\nit to the next call. After a restart, hand in the greatest one stored.\n\n`previous` must be a version 7 Uuid with the RFC 9562 variant (as `v7`\nmakes). Any other Uuid raises `invalid_argument`, as does the largest\nversion 7 Uuid (`ffffffff-ffff-7fff-bfff-ffffffffffff`), which nothing\nsorts after.\n\n## Examples\n```beamtalk\nprevious := Uuid v7\nprevious < (Uuid v7After: previous)          // => true\n```",
+        "class_side": true
+      },
+      {
+        "selector": "fromBinary:",
+        "signature": "fromBinary: bytes",
+        "doc": "A Uuid from its 16 raw bytes, the inverse of `asBinary`.\n\nAny 16 bytes are accepted, whatever their version and variant bits.\nReturns `Result error:` (`invalid_argument`) for any other size.\n\n## Examples\n```beamtalk\nid := Uuid v4\n(Uuid fromBinary: id asBinary) unwrap =:= id             // => true\n(Uuid fromBinary: (Binary fromBytes: #(1, 2))) isError   // => true\n```",
         "class_side": true
       },
       {

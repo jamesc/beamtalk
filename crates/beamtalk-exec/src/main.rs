@@ -82,6 +82,7 @@
 //!   Job Object, assigned before they run.
 
 mod cat;
+mod read_link;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 mod test_support;
@@ -1444,6 +1445,11 @@ struct Cli {
     #[arg(long = "cat", hide = true)]
     cat_mode: bool,
 
+    /// Write the target stored in the symbolic link PATH to stdout, without
+    /// following it. Used on Windows, where OTP can only resolve a link.
+    #[arg(long = "read-link", value_name = "PATH", hide = true)]
+    read_link: Option<std::path::PathBuf>,
+
     /// Run as the port's watchdog (Unix): kill the process groups named on
     /// stdin once stdin closes. Started by the port itself.
     #[arg(long = "watchdog", hide = true)]
@@ -1463,6 +1469,9 @@ fn main() {
 
     if cli.cat_mode {
         cat::run();
+    }
+    if let Some(path) = &cli.read_link {
+        read_link::run(path);
     }
     #[cfg(unix)]
     if cli.watchdog_mode {

@@ -42,6 +42,7 @@ verification that BEAM can invoke the Rust compiler via a port.
     module_name_for_path/4,
     scan_source_dependencies/2,
     project_alias_declarations/2,
+    check_min_beamtalk/2,
     close/1,
     port_roundtrip/6,
     add_compile_options/2
@@ -1088,6 +1089,42 @@ handle_project_alias_declarations_response(Other) ->
     unexpected_port_response("Unexpected project-alias-declarations response", Other).
 
 -doc """
+Whether this toolchain supports the project at `ProjectRoot` and its
+dependencies on disk, by their `min-beamtalk` (BT-6837).
+
+`{refused, Message}' names every package that needs a newer Beamtalk;
+`{allowed, Message}' is the same when `BEAMTALK_ALLOW_OLDER_TOOLCHAIN=1' is set
+in this node's environment. Transport failures return
+`{error, port_error, Message}'.
+""".
+-spec check_min_beamtalk(port(), binary()) ->
+    supported | {refused | allowed, binary()} | {error, atom(), binary()}.
+check_min_beamtalk(Port, ProjectRoot) when is_binary(ProjectRoot) ->
+    port_roundtrip(
+        Port,
+        #{command => check_min_beamtalk, project_root => ProjectRoot},
+        check_min_beamtalk,
+        ?PORT_TIMEOUT_MS,
+        fun handle_check_min_beamtalk_response/1,
+        port
+    );
+check_min_beamtalk(_Port, _ProjectRoot) ->
+    {error, bad_argument, <<"check_min_beamtalk: project root must be a binary">>}.
+
+-spec handle_check_min_beamtalk_response(term()) ->
+    supported | {refused | allowed, binary()} | {error, atom(), binary()}.
+handle_check_min_beamtalk_response(#{status := ok, verdict := supported}) ->
+    supported;
+handle_check_min_beamtalk_response(#{status := ok, verdict := Verdict, message := Message}) when
+    Verdict =:= refused orelse Verdict =:= allowed, is_binary(Message)
+->
+    {Verdict, Message};
+handle_check_min_beamtalk_response(#{status := error, reason := _} = Resp) ->
+    reason_error(Resp);
+handle_check_min_beamtalk_response(Other) ->
+    unexpected_port_response("Unexpected check-min-beamtalk response", Other).
+
+-doc """
 Build the class→module-name index for a single `src/**/*.bt` file.
 
 Backs the REPL/workspace cold-load fallback for `class_module_index' (ADR
@@ -1222,6 +1259,7 @@ reply_atoms() ->
     [
         alias_name,
         aliases,
+        allowed,
         ambiguous,
         announcement_class,
         assigned_var,
@@ -1280,6 +1318,7 @@ reply_atoms() ->
         recursive,
         recv,
         referenced_aliases,
+        refused,
         reserved_test_directory,
         return_type,
         selector,
@@ -1301,6 +1340,7 @@ reply_atoms() ->
         subject,
         super,
         superclass,
+        supported,
         target_module,
         trailing_core_erlang,
         'true',
@@ -1308,6 +1348,7 @@ reply_atoms() ->
         undefined,
         unknown_selector,
         unresolved_class,
+        verdict,
         version,
         warnings
     ].
