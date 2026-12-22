@@ -94,6 +94,16 @@ revert_e2e_test_() ->
             fun revert_added_instance_method_removes_it/1,
             fun revert_modified_instance_method_restores_prior_body/1,
             fun revert_added_class_side_method_removes_it/1,
+            %% Undoing an add retires its ChangeLog entries, so a later flush
+            %% does not write the undone method to disk.
+            fun revert_added_instance_method_retires_its_entry/1,
+            fun revert_added_class_side_method_retires_its_entry/1,
+            fun revert_added_then_patched_instance_method_retires_every_entry/1,
+            fun revert_added_then_patched_class_side_method_retires_every_entry/1,
+            fun revert_added_method_keeps_other_pending_entries/1,
+            fun revert_patch_of_a_renamed_selector_keeps_the_rename_entry/1,
+            fun revert_added_method_that_is_already_gone_retires_its_entry/1,
+            fun revert_of_a_trial_edit_goes_back_to_the_disk_state/1,
             fun revert_modified_class_side_method_restores_prior_body/1,
             fun revert_new_class_removes_the_class/1,
             %% BT-5942: an edit issued from inside a class process.
@@ -279,6 +289,199 @@ revert_added_class_side_method_removes_it(#{tmp := Tmp, unique := U}) ->
         ?_assert(lists:member(make, AfterAdd)),
         ?_assertMatch({ok, _}, RevertResult),
         ?_assertNot(lists:member(make, AfterRevert))
+    ].
+
+%%====================================================================
+%% Undoing an add retires its ChangeLog entries
+%%====================================================================
+
+revert_added_instance_method_retires_its_entry(Ctx) ->
+    assert_undone_add_is_not_flushed(Ctx, "RevRetInst", instance, [<<"^ 42">>]).
+
+revert_added_class_side_method_retires_its_entry(Ctx) ->
+    assert_undone_add_is_not_flushed(Ctx, "RevRetCls", class, [<<"^ 42">>]).
+
+%% Added, then patched again before the undo. The method is still not on disk,
+%% so the pre-patch state of the newest entry is "absent" too, and one undo
+%% removes the method. The older, shadowed add must be retired with it: left
+%% active, it would become the entry a flush applies and write the first body.
+revert_added_then_patched_instance_method_retires_every_entry(Ctx) ->
+    assert_undone_add_is_not_flushed(Ctx, "RevRetInst2", instance, [<<"^ 42">>, <<"^ 43">>]).
+
+revert_added_then_patched_class_side_method_retires_every_entry(Ctx) ->
+    assert_undone_add_is_not_flushed(Ctx, "RevRetCls2", class, [<<"^ 42">>, <<"^ 43">>]).
+
+%% Add `added` on `Side`, patching it once per element of `Bodies`, and undo it
+%% once: the method is gone, none of its entries is active, all of them stay in
+%% the log as cancelled (never as flushed), and a flush leaves the file alone.
+assert_undone_add_is_not_flushed(#{tmp := Tmp, unique := U}, Prefix, Side, Bodies) ->
+    ClassName = list_to_binary(Prefix ++ U),
+    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    Path = project_class_path(Tmp, ClassName),
+    {ok, DiskBefore} = file:read_file(Path),
+    [patch_method(ClassName, <<"added">>, Body, Side) || Body <- Bodies],
+    ActiveBefore = active_entries_for(ClassName),
+    RevertResult = beamtalk_workspace_interface_primitives:revert_method(
+        ClassName, <<"added">>, Side
+    ),
+    MethodsAfter = local_methods(Pid, Side),
+    ActiveAfter = active_entries_for(ClassName),
+    Logged = [
+        E
+     || E <- beamtalk_workspace_changelog:entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassName
+    ],
+    %% The `allEntries` view of the same log.
+    ShownAsFlushed = [
+        maps:get(flushed, V)
+     || V <- maps:get(entries, beamtalk_workspace_changelog_views:changeLog()),
+        maps:get(className, V) =:= binary_to_atom(ClassName, utf8)
+    ],
+    SecondUndo = beamtalk_workspace_interface_primitives:revert_method(
+        ClassName, <<"added">>, Side
+    ),
+    FlushResult = beamtalk_workspace_flush:flush(),
+    {ok, DiskAfter} = file:read_file(Path),
+    [
+        ?_assertEqual(length(Bodies), length(ActiveBefore)),
+        ?_assertMatch({ok, _}, RevertResult),
+        ?_assertNot(lists:member(added, MethodsAfter)),
+        ?_assertEqual([], ActiveAfter),
+        ?_assertEqual(length(Bodies), length(Logged)),
+        ?_assert(lists:all(fun beamtalk_workspace_changelog:entry_cancelled/1, Logged)),
+        ?_assertEqual([false || _ <- Bodies], ShownAsFlushed),
+        ?_assertMatch({error, #beamtalk_error{kind = revert_not_possible}}, SecondUndo),
+        ?_assertMatch({ok, _}, FlushResult),
+        ?_assertEqual(DiskBefore, DiskAfter)
+    ].
+
+%% Only the undone `(class, selector, side)` target is retired: the same
+%% selector added on the other side and a patch of another method stay pending
+%% and are flushed.
+revert_added_method_keeps_other_pending_entries(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("RevRetOther" ++ U),
+    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    patch_method(ClassName, <<"added">>, <<"^ #undoneAdd">>, instance),
+    patch_method(ClassName, <<"added">>, <<"^ #keptAdd">>, class),
+    patch_method(ClassName, <<"base">>, <<"^ 2">>, instance),
+    RevertResult = beamtalk_workspace_interface_primitives:revert_method(
+        ClassName, <<"added">>, instance
+    ),
+    Pending = [
+        {
+            beamtalk_workspace_changelog:entry_selector(E),
+            beamtalk_workspace_changelog:entry_side(E)
+        }
+     || E <- active_entries_for(ClassName)
+    ],
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    {ok, Disk} = file:read_file(project_class_path(Tmp, ClassName)),
+    [
+        ?_assertMatch({ok, _}, RevertResult),
+        ?_assertEqual([{<<"added">>, class}, {<<"base">>, instance}], lists:sort(Pending)),
+        ?_assertEqual(nomatch, binary:match(Disk, <<"undoneAdd">>)),
+        ?_assertMatch({_, _}, binary:match(Disk, <<"keptAdd">>)),
+        ?_assertEqual(nomatch, binary:match(Disk, <<"base => 1">>))
+    ].
+
+%% A pending rename to the undone selector has the same target, but it records
+%% rewrites at other sites too, so undoing a patch must not drop it.
+revert_patch_of_a_renamed_selector_keeps_the_rename_entry(#{tmp := Tmp, unique := U}) ->
+    with_edit_servers(fun() ->
+        ClassName = list_to_binary("RevRetRename" ++ U),
+        {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n", "  greet => 2\n"]),
+        _ = beamtalk_selector_refactor:classRenameSelector(
+            instance_self(ClassName, Pid), greet, renamedGreet
+        ),
+        patch_method(ClassName, <<"renamedGreet">>, <<"^ 3">>, instance),
+        KindsBefore = [
+            beamtalk_workspace_changelog:entry_kind(E)
+         || E <- active_entries_for(ClassName)
+        ],
+        RevertResult = beamtalk_workspace_interface_primitives:revert_method(
+            ClassName, <<"renamedGreet">>, instance
+        ),
+        KindsAfter = [
+            beamtalk_workspace_changelog:entry_kind(E)
+         || E <- active_entries_for(ClassName)
+        ],
+        [
+            ?_assertEqual([instance, 'rename-method'], lists:sort(KindsBefore)),
+            ?_assertMatch({ok, _}, RevertResult),
+            ?_assertEqual(['rename-method'], KindsAfter)
+        ]
+    end).
+
+%% The state after an undo whose retire step failed: the method is gone and its
+%% entry is still pending. Undoing again must finish the job.
+revert_added_method_that_is_already_gone_retires_its_entry(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("RevRetGone" ++ U),
+    {ok, _Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    Path = project_class_path(Tmp, ClassName),
+    {ok, DiskBefore} = file:read_file(Path),
+    [
+        begin
+            patch_method(ClassName, <<"added">>, <<"^ 42">>, Side),
+            {ok, _} = beamtalk_repl_eval:remove_method(ClassName, <<"added">>, Side)
+        end
+     || Side <- [instance, class]
+    ],
+    ActiveBefore = active_entries_for(ClassName),
+    Results = [
+        beamtalk_workspace_interface_primitives:revert_method(ClassName, <<"added">>, Side)
+     || Side <- [instance, class]
+    ],
+    ActiveAfter = active_entries_for(ClassName),
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    {ok, DiskAfter} = file:read_file(Path),
+    [
+        ?_assertEqual(2, length(ActiveBefore)),
+        ?_assertMatch([{ok, _}, {ok, _}], Results),
+        ?_assertEqual([], ActiveAfter),
+        ?_assertEqual(DiskBefore, DiskAfter)
+    ].
+
+%% Undo goes back to what is on disk, not to the previous edit, so undoing a
+%% `tryCompile:source:` made over an unflushed `compile:source:` undoes both.
+%% The rule is the same for a method that is new and for one that is on disk.
+revert_of_a_trial_edit_goes_back_to_the_disk_state(#{tmp := Tmp, unique := U}) ->
+    ClassName = list_to_binary("RevRetTrial" ++ U),
+    {ok, Pid} = define_project_class(Tmp, ClassName, ["  base => 1\n"]),
+    Path = project_class_path(Tmp, ClassName),
+    {ok, DiskBefore} = file:read_file(Path),
+    Results = [
+        begin
+            patch_method(ClassName, Selector, <<"2">>, instance, durable),
+            patch_method(ClassName, Selector, <<"3">>, instance, ephemeral),
+            beamtalk_workspace_interface_primitives:revert_method(ClassName, Selector, instance)
+        end
+     || Selector <- [<<"added">>, <<"base">>]
+    ],
+    {ok, _} = beamtalk_workspace_flush:flush(),
+    {ok, DiskAfter} = file:read_file(Path),
+    [
+        ?_assertMatch([{ok, _}, {ok, _}], Results),
+        ?_assertNot(lists:member(added, local_methods(Pid, instance))),
+        ?_assert(lists:member(base, local_methods(Pid, instance))),
+        ?_assertEqual(DiskBefore, DiskAfter)
+    ].
+
+patch_method(ClassName, Selector, Body, Side) ->
+    patch_method(ClassName, Selector, Body, Side, durable).
+
+patch_method(ClassName, Selector, Body, Side, Intent) ->
+    {ok, _} = beamtalk_repl_eval:compile_method(
+        ClassName, Selector, Body, Intent, <<"sess">>, human, Side
+    ).
+
+local_methods(Pid, instance) -> beamtalk_runtime_api:local_instance_methods(Pid);
+local_methods(Pid, class) -> beamtalk_runtime_api:local_class_methods(Pid).
+
+active_entries_for(ClassName) ->
+    [
+        E
+     || E <- beamtalk_workspace_changelog:active_entries(),
+        beamtalk_workspace_changelog:entry_class(E) =:= ClassName
     ].
 
 %%====================================================================
