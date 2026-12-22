@@ -178,6 +178,9 @@ fn comments_in_a_match_arm_stay_where_they_were_written() {
         "      n when: [n > 0]\n        // c\n        -> 2;\n      _ -> 3",
         // Between two arms.
         "      1 -> 2;\n      // c\n      _ -> 3",
+        // First thing after the last arm's `->`, also after a blank line.
+        "      1 -> 1;\n      _ ->\n        // c\n        2",
+        "      1 -> 1;\n      _ ->\n\n        // c\n        2",
     ] {
         let source = arm(written);
         assert_eq!(format_source(&source).as_deref(), Ok(source.as_str()));
