@@ -119,10 +119,8 @@ pub(crate) fn check_hash_methods(
 /// Whether `method` defines `hash`. A pragma body declares the built-in
 /// (`Object>>hash`) and is exempt, as for the operators.
 fn is_hash(method: &MethodDefinition) -> bool {
-    matches!(
-        method.selector.well_known(),
-        Some(WellKnownSelector::Hash)
-    ) && !is_primitive_declaration(method)
+    matches!(method.selector.well_known(), Some(WellKnownSelector::Hash))
+        && !is_primitive_declaration(method)
 }
 
 fn hash_error(span: Span) -> Diagnostic {

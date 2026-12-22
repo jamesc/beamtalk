@@ -183,7 +183,8 @@ send(Receiver, Selector, Args) ->
 %% which for a named actor differs from the actor's own `self` (BT-6774). No
 %% class can define `hash`, so nothing is skipped.
 -spec asks_hash(atom(), list()) -> boolean().
-asks_hash(hash, []) -> true;
+asks_hash(hash, []) ->
+    true;
 asks_hash('perform:', [Target]) when is_atom(Target) -> asks_hash(Target, []);
 asks_hash('perform:withArguments:', [Target, Args]) when is_atom(Target), is_list(Args) ->
     asks_hash(Target, Args);
@@ -191,7 +192,8 @@ asks_hash('perform:withArguments:timeout:', [Target, Args, _]) when
     is_atom(Target), is_list(Args)
 ->
     asks_hash(Target, Args);
-asks_hash(_, _) -> false.
+asks_hash(_, _) ->
+    false.
 
 -spec dead_send(term(), atom(), atom(), list()) -> term().
 dead_send(Receiver, ClassName, Selector, Args) ->

@@ -106,7 +106,11 @@ fn a_class_that_takes_hash_from_another_file_s_protocol_is_refused_at_uses() {
         let [error] = found.as_slice() else {
             panic!("{src}: one error expected: {found:?}");
         };
-        assert!(error.message.starts_with("`hash` cannot be defined"), "{}", error.message);
+        assert!(
+            error.message.starts_with("`hash` cannot be defined"),
+            "{}",
+            error.message
+        );
         assert_eq!(
             error.span.start() as usize,
             src.find("uses:").unwrap(),
@@ -120,7 +124,10 @@ fn a_class_that_takes_hash_from_another_file_s_protocol_is_refused_at_uses() {
         AnalysisContext::default().with_package(&package),
     );
     assert!(
-        !result.diagnostics.iter().any(|d| d.severity == Severity::Error),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error),
         "{:?}",
         result.diagnostics
     );
@@ -133,7 +140,10 @@ fn a_protocol_that_provides_only_equals_is_not_told_to_add_hash() {
         AnalysisContext::default(),
     );
     assert!(
-        !result.diagnostics.iter().any(|d| d.message.contains("hash")),
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("hash")),
         "{:?}",
         result.diagnostics
     );

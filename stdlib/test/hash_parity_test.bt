@@ -57,12 +57,8 @@ TestCase subclass: HashParityTest
     c := (Counter spawnAs: #bt6774Named) unwrap
     self check: c
     self check: (Counter named: #bt6774Named) unwrap
-    self
-      assert: (c perform: #perform: withArguments: #(#hash))
-      equals: c hash
-    self
-      assert: (c perform: #hash withArguments: #() timeout: 1000)
-      equals: c hash
+    self assert: (c perform: #perform: withArguments: #(#hash)) equals: c hash
+    self assert: (c perform: #hash withArguments: #() timeout: 1000) equals: c hash
     c stop
     // `x hash` asks the reference, not the actor, so it answers after the stop.
     self check: c
@@ -81,6 +77,4 @@ TestCase subclass: HashParityTest
 
   check: x =>
     self assert: (x perform: #hash) equals: x hash
-    self
-      assert: (x perform: #hash withArguments: #())
-      equals: x hash
+    self assert: (x perform: #hash withArguments: #()) equals: x hash
