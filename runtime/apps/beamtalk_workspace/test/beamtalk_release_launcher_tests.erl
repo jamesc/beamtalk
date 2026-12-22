@@ -444,8 +444,11 @@ collect_port(Port, Acc) ->
 
 %% The port may already be closed if erl exited first (`badarg`), or erl may
 %% exit between the answer and this write (`epipe`, seen when several test
-%% nodes load one machine, BT-6078); either way it is done.
+%% nodes load one machine, BT-6078); either way it is done. A failed write
+%% also ends the port with an `epipe` exit signal, which `try` does not catch,
+%% so the port is unlinked first.
 end_key_wait(Port) ->
+    true = unlink(Port),
     try
         port_command(Port, <<"\n">>),
         port_close(Port)
@@ -514,6 +517,30 @@ collect_port_ends_a_wait_for_a_key_test_() ->
                         ?assertEqual("[a].", collect_port(Port, []))
                     end)
                 end};
+        _ ->
+            []
+    end.
+
+%% A child that no longer reads stdin fails the newline write. The linked port
+%% then ends with an `epipe` exit signal, which no `try` catches. Needs `/bin/sh`.
+collect_port_survives_a_child_that_closed_stdin_test_() ->
+    case {os:type(), os:find_executable("sh")} of
+        {{unix, _}, Sh} when is_list(Sh) ->
+            ?_test(begin
+                Mark = binary_to_list(?ERL_ANSWER_MARK),
+                Script = "exec 0<&-; printf '%s[a].%s' '" ++ Mark ++ "' '" ++ Mark ++ "'; sleep 1",
+                {_, Ref} = spawn_monitor(fun() ->
+                    Port = open_port(
+                        {spawn_executable, Sh},
+                        [{args, ["-c", Script]}, exit_status, stderr_to_stdout]
+                    ),
+                    exit({answered, collect_port(Port, [])})
+                end),
+                receive
+                    {'DOWN', Ref, process, _, Reason} ->
+                        ?assertEqual({answered, "[a]."}, Reason)
+                end
+            end);
         _ ->
             []
     end.

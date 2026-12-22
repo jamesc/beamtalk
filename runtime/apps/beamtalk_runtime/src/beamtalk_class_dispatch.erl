@@ -1469,8 +1469,13 @@ raise_class_unavailable(ClassName, Selector, Reason) ->
                 <<"Class was killed again as fast as it restarted">>;
             {constructor_owner, _} ->
                 <<"The process that runs the class's constructors ended before it answered; the constructor may have run">>;
-            {constructor_owner_not_started, _} ->
-                <<"The process that runs the class's constructors could not be started (the runtime is not up, or is stopping); the constructor did not run">>
+            {constructor_owner_not_started, noproc} ->
+                <<"The process that runs the class's constructors could not be started (the runtime is not up, or is stopping); the constructor did not run">>;
+            {constructor_owner_not_started, Why} ->
+                beamtalk_error:format_text(
+                    "The process that runs the class's constructors could not be started (~tp); the constructor did not run",
+                    [Why]
+                )
         end,
     Error0 = beamtalk_error:with_message(
         beamtalk_error:new(class_unavailable, ClassName, Selector), Message
