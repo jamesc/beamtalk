@@ -408,6 +408,9 @@ fn execute_build_passes(
     let mut index = build_class_index(build_env, dep_ctx, options, force)?;
     let force = if index.force_pass2 { true } else { force };
 
+    if force {
+        crate::commands::build_cache::discard_native_beam_records(&build_env.layout.native_dir());
+    }
     let native_result = compile_native_sources(env, build_env, dep_ctx, &index.class_module_index)?;
 
     // BT-4022: resolve the Pass 2 inputs *after* native compilation, so a

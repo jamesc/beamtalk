@@ -1350,3 +1350,89 @@ fn build_resolves_requirements_only_protocol_from_another_file_bt_5881() {
             .stderr(contains("unknown protocol").not());
     }
 }
+
+/// BT-6808: a build that changes nothing leaves the native beams of the package and
+/// its dependencies alone, and a node running from the same `_build` can load them at
+/// every moment of a build, also of one that writes them again.
+#[test]
+fn a_node_can_load_a_dependencys_native_module_while_builds_run() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write_native_package(
+        root.path(),
+        "dep",
+        "",
+        &[("Bt6808Dep", "Object subclass: Bt6808Dep\n")],
+    );
+    let app = write_native_package(
+        root.path(),
+        "app",
+        "dep = { path = \"../dep\" }\n",
+        &[("Bt6808App", "Object subclass: Bt6808App\n")],
+    );
+    let native = root.path().join("dep/native");
+    std::fs::create_dir_all(native.join("include")).expect("mkdir native");
+    let header = native.join("include/bt6808.hrl");
+    std::fs::write(&header, "-define(VALUE, 1).\n").expect("write header");
+    std::fs::write(
+        native.join("bt6808_native.erl"),
+        "-module(bt6808_native).\n-include(\"bt6808.hrl\").\n\
+         -export([value/0]).\nvalue() -> ?VALUE.\n",
+    )
+    .expect("write native module");
+    let build = || {
+        cli_common::beamtalk()
+            .current_dir(&app)
+            .arg("build")
+            .assert()
+            .success();
+    };
+    build();
+
+    let ebin = app.join("_build/dev/native/ebin");
+    let beam = ebin.join("bt6808_native.beam");
+    let first = std::fs::read(&beam).expect("read beam");
+    let stop = root.path().join("stop");
+    let node = std::process::Command::new("erl")
+        .args(["-noshell", "-pa"])
+        .arg(&ebin)
+        .args([
+            "-eval",
+            "Stop = os:getenv(\"BT6808_STOP\"), \
+             Loop = fun(Self) -> \
+                 code:purge(bt6808_native), \
+                 case code:load_file(bt6808_native) of \
+                     {module, _} -> \
+                         case filelib:is_file(Stop) of \
+                             true -> halt(0); \
+                             false -> Self(Self) \
+                         end; \
+                     Error -> io:format(\"~p\", [Error]), halt(1) \
+                 end \
+             end, \
+             Loop(Loop).",
+        ])
+        .env("BT6808_STOP", &stop)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("start erl");
+
+    let written = || std::fs::metadata(&beam).and_then(|m| m.modified()).unwrap();
+    let before = written();
+    build();
+    assert_eq!(
+        written(),
+        before,
+        "an unchanged native beam was written again"
+    );
+    std::fs::write(&header, "-define(VALUE, 2).\n").expect("write header");
+    build();
+    assert_ne!(std::fs::read(&beam).expect("read beam"), first);
+
+    std::fs::write(&stop, "").expect("write stop file");
+    let output = node.wait_with_output().expect("wait for erl");
+    assert!(
+        output.status.success(),
+        "the node could not load the module: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

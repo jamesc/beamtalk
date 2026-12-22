@@ -19,6 +19,7 @@ pub struct ErlcInvocation {
     output_dir: Utf8PathBuf,
     debug_info: bool,
     docs: bool,
+    dependency_files: bool,
     erl_libs: Option<Utf8PathBuf>,
     include_dirs: Vec<Utf8PathBuf>,
     code_paths: Vec<Utf8PathBuf>,
@@ -33,6 +34,7 @@ impl ErlcInvocation {
             output_dir: output_dir.into(),
             debug_info: false,
             docs: false,
+            dependency_files: false,
             erl_libs: None,
             include_dirs: Vec::new(),
             code_paths: Vec::new(),
@@ -59,6 +61,41 @@ impl ErlcInvocation {
     pub fn docs(mut self) -> Self {
         self.docs = true;
         self
+    }
+
+    /// Write a Makefile rule next to each beam (`<module>.Pbeam`) that names every
+    /// file the module was compiled from (`-MMD`).
+    #[must_use]
+    pub fn dependency_files(mut self) -> Self {
+        self.dependency_files = true;
+        self
+    }
+
+    /// Write the beams to `dir` instead.
+    #[must_use]
+    pub fn output_dir(mut self, dir: impl Into<Utf8PathBuf>) -> Self {
+        self.output_dir = dir.into();
+        self
+    }
+
+    /// Everything about this invocation that can change a beam, apart from the
+    /// sources: the options and the search paths, spelled the same however the
+    /// project root was given. The output directory is left out, since `erlc`
+    /// does not store it.
+    #[must_use]
+    pub fn fingerprint(&self) -> String {
+        let spelled = |dir: &Utf8PathBuf| {
+            beamtalk_core::paths::canonicalize_utf8(dir).unwrap_or_else(|_| dir.clone())
+        };
+        let include_dirs: Vec<_> = self.include_dirs.iter().map(spelled).collect();
+        let code_paths: Vec<_> = self.code_paths.iter().map(spelled).collect();
+        let erl_libs = self.erl_libs.as_ref().map(spelled);
+        let env = beamtalk_process::erl::Env::from_process();
+        let options = env.var_os("ERL_COMPILER_OPTIONS");
+        format!(
+            "{} {} {include_dirs:?} {code_paths:?} {erl_libs:?} {options:?}",
+            self.debug_info, self.docs
+        )
     }
 
     /// Set `ERL_LIBS` environment variable (only applied if the directory exists).
@@ -139,6 +176,10 @@ impl ErlcInvocation {
 
         if self.docs {
             cmd.arg("+warn_missing_doc");
+        }
+
+        if self.dependency_files {
+            cmd.arg("-MMD");
         }
 
         cmd.arg("-o").arg(self.output_dir.as_str());
