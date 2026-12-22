@@ -338,6 +338,41 @@ seed_reads_dynamic_for_unannotated_meta_entry_test() ->
         beamtalk_test_class_row:delete('FixtureClass')
     end.
 
+%% BT-6839: metadata renders a map shape as `Dictionary`, a pending signature
+%% as the shape text. Re-saving the same annotations is not a change; a later
+%% edit of the shape is.
+seed_from_meta_compares_a_map_shape_at_metadata_precision_test() ->
+    beamtalk_class_metadata:new(),
+    ok = beamtalk_test_class_row:insert(
+        'FixtureClass', beamtalk_signature_store_fixture, ['shaped:'], 'Object', undefined
+    ),
+    try
+        {ok, Pid} = beamtalk_workspace_signature_store:start_link(),
+        try
+            Same = sig(<<"#{x :: Integer}">>, [<<"List(#{name :: String, at :: #{y :: Integer}})">>]),
+            Edited = sig(<<"#{x :: String}">>, [<<"List(#{})">>]),
+            Capture = fun(New) ->
+                beamtalk_workspace_signature_store:capture(
+                    <<"FixtureClass">>, <<"shaped:">>, instance, New
+                )
+            end,
+            Prev = beamtalk_workspace_signature_store:previous(
+                <<"FixtureClass">>, <<"shaped:">>, instance
+            ),
+            ?assertEqual(no_op, beamtalk_signature_diff:diff(Prev, Same)),
+            ?assertEqual(
+                signature_change,
+                beamtalk_signature_diff:diff(Prev, sig(<<"Integer">>, [<<"List(Integer)">>]))
+            ),
+            ?assertMatch({_, no_op}, Capture(Same)),
+            ?assertEqual({Same, signature_change}, Capture(Edited))
+        after
+            cleanup(Pid)
+        end
+    after
+        beamtalk_test_class_row:delete('FixtureClass')
+    end.
+
 %% Class-side selectors seed from `class_method_info`, not `method_info`.
 seed_reads_class_side_from_class_method_info_test() ->
     beamtalk_class_metadata:new(),

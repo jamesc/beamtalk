@@ -1,0 +1,9 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6839 regression fixture: a union with a builtin handle member
+// (`port :: Port | Nil`) is graded by its weakest member, so
+// beamtalk_shape_migration:pack/1 rejects it.
+
+typed Value subclass: ShapeUnionHandleCart
+  field: port :: Port | Nil = nil
