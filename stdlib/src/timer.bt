@@ -16,7 +16,7 @@
 ///
 /// ## Examples
 /// ```beamtalk
-/// t := Timer after: 100 do: [Transcript showCr: "hello"]  // fire once after 100ms
+/// t := Timer after: 10000 do: [Transcript showCr: "hello"]  // fire once after 10s
 /// t cancel                                       // => true
 /// Timer sleep: 50                                // sleep 50ms
 /// Timer sleep: (Duration milliseconds: 50)       // sleep 50ms
@@ -42,7 +42,7 @@ sealed typed Object subclass: Timer native: beamtalk_timer
   /// ```beamtalk
   /// t := Timer after: 100 do: [Transcript showCr: "fired"]
   /// t class    // => Timer
-  /// t2 := Timer after: (Duration seconds: 1) do: [Transcript showCr: "fired"]
+  /// t2 := Timer after: (Duration seconds: 10) do: [Transcript showCr: "fired"]
   /// t2 cancel  // => true
   /// ```
   class after: ms :: Integer | Duration do: block :: Block(R) -> Timer =>

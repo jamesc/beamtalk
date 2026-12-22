@@ -1858,41 +1858,27 @@ fn compile_native_test_erlang(
     native_test_dir: &Utf8Path,
     ebin_dirs: &[Utf8PathBuf],
 ) -> Result<Utf8PathBuf> {
-    use std::fs;
-
     // Sorted by the lister, for deterministic compilation order across platforms.
     let erl_files = beamtalk_cli::path_util::erl_files_in(native_test_dir)?;
 
     let test_layout = BuildLayout::new(pkg_root);
     let ebin_dir = test_layout.native_test_ebin_dir();
-    let keep: HashSet<String> = erl_files
-        .iter()
-        .filter_map(|f| f.file_stem().map(str::to_owned))
-        .collect();
-    beamtalk_cli::path_util::remove_beams_not_in(&ebin_dir, &keep)?;
-
-    if erl_files.is_empty() {
-        return Ok(ebin_dir);
-    }
-
-    fs::create_dir_all(&ebin_dir)
-        .into_diagnostic()
-        .wrap_err("Failed to create the native test helper ebin dir")?;
-
-    debug!(
-        count = erl_files.len(),
-        "Compiling native test Erlang helpers"
-    );
-
-    beamtalk_cli::erlc::ErlcInvocation::new(&ebin_dir)
+    let include_dir = pkg_root.join("native").join("include");
+    let invocation = beamtalk_cli::erlc::ErlcInvocation::new(&ebin_dir)
         .debug_info()
         .docs()
         .erl_libs(&test_layout.rebar_lib_dir())
         .code_paths(ebin_dirs)
         .runtime_include()
-        .include_dir(pkg_root.join("native").join("include"))
-        .source_files(&erl_files)
-        .run("Native test Erlang compilation")?;
+        .include_dir(&include_dir);
+    let compiled = super::native_beams::compile_native_beams(
+        &ebin_dir,
+        &erl_files,
+        &[include_dir],
+        invocation,
+        "Native test Erlang compilation",
+    )?;
+    debug!(compiled, "Compiled native test Erlang helpers");
 
     Ok(ebin_dir)
 }

@@ -266,6 +266,7 @@ All build output goes under `_build/` in the project root. The `BuildLayout` str
         .beamtalk-beam-hashes.json — Pass 2 .beam staleness sidecar (BT-3120)
       native/
         ebin/                      — compiled .beam files from native .erl sources
+        .beamtalk-native-beams.json — what each of those was built from (BT-6808)
         include/                   — generated headers (e.g. beamtalk_classes.hrl)
         default/lib/               — rebar3 hex dependency libs (ERL_LIBS)
         rebar.config               — generated rebar3 config (when hex deps exist)
@@ -292,6 +293,8 @@ Subdirectories within `src/` are reflected in the module name: `src/models/user.
 When a project has dependencies (declared in `beamtalk.toml`), the build resolves and compiles the full transitive dependency graph in topological order before compiling the project's own sources. Each dependency's class-module index is merged into the project's index so cross-package class references resolve during codegen.
 
 Native Erlang dependencies (`.erl` files under `native/` or hex packages) are compiled after Pass 1 but before Pass 2. This ordering ensures the generated `beamtalk_classes.hrl` header (which maps Beamtalk class names to BEAM module names) is available for native `.erl` files to include.
+
+A `native/*.erl` module is compiled again only when its source, a file it includes, the compiler options, the include paths or the OTP version changed. A new `.beam` replaces the old one in one step, so a node that runs from the same `_build` can load the module at any time during a build. A module that uses a parse transform is compiled on every build, because `erlc` doesn't report the transform's code as an input; its file changes only when the result does. `beamtalk build --force` compiles every module.
 
 ### `__beamtalk_meta/0` Protocol
 

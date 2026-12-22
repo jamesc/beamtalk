@@ -776,10 +776,27 @@ failed_migration_is_named_test_() ->
 failed_migration_of_a_class_with_secrets_test_() ->
     migration_test("LoaderShapeHookSecret", fun(Reload, Spawn) ->
         Actor = Spawn(),
-        _ = beamtalk_message_dispatch:send(Actor, 'peer:', [<<"hunter2">>]),
-        Reload(
-            "\n  class secretState -> List(Symbol) => #(#peer)\n",
-            "    self error: (old at: #peer)\n"
+        _ = beamtalk_message_dispatch:send(Actor, 'peer:', [{beamtalk_string, <<"hunter2">>}]),
+        %% The log is written before the reload answers.
+        Logged = beamtalk_test_log:with_capture(debug, fun() ->
+            Reload(
+                "\n  class secretState -> List(Symbol) => #(#peer)\n",
+                "    self error: (old at: #peer)\n"
+            ),
+            [Msg || #{msg := Msg} <- beamtalk_test_log:drain()]
+        end),
+        ?assertEqual(
+            nomatch, string:find(lists:flatten(io_lib:format("~p", [Logged])), "hunter2")
+        ),
+        ?assertEqual(
+            [
+                #{
+                    class => 'LoaderShapeHookSecret',
+                    selector => 'migrateFromV1:',
+                    error => user_error
+                }
+            ],
+            [Why || {report, #{msg := <<"code change failed", _/binary>>, reason := Why}} <- Logged]
         ),
         Event = receive_shape_reload_findings_announcement(),
         #{message := Message} = find_finding(instances_suspended, maps:get(findings, Event)),

@@ -6852,7 +6852,7 @@
   {
     "name": "ReplyTo",
     "superclass": "Object",
-    "doc": "ReplyTo — a parked sync caller, answered later (BT-4090).\n\nReturned by `Actor>>deferReply`. It is the OTP `From` of the sync call\nbeing handled, wrapped as a value: store it in state (a field, a\n`Dictionary` keyed by request id, a `List`) and answer it from any later\nmethod of the same actor — `handleInfo:`, another sync method, a\n`continueWith:` step — with `reply:` or `replyError:`. Each calls\n`gen_server:reply/2`, so the caller unblocks at that moment.\n\nAnswering a caller that has already timed out or died is a silent no-op\n(OTP drops the reply), and so is a second answer to the same caller: the\nfirst one wins. If the actor stops while callers are parked, they raise\n`actor_dead` as for any sync call to a dead actor.\n\n`ReplyTo` is a `sealed typed Object subclass`: a runtime-minted handle\n(ADR 0067: an `Object` subclass declares no `field:` slots), like\n`Inspector`. It is only meaningful in the actor that took it.\n\nSee `Actor>>deferReply` for a complete example.",
+    "doc": "ReplyTo — a parked sync caller, answered later (BT-4090).\n\nReturned by `Actor>>deferReply`. It is the OTP `From` of the sync call\nbeing handled, wrapped as a value: store it in state (a field, a\n`Dictionary` keyed by request id, a `List`) and answer it from any later\nmethod of the same actor — `handleInfo:`, another sync method, a\n`continueWith:` step — with `reply:` or `replyError:`. Each calls\n`gen_server:reply/2`, so the caller unblocks at that moment.\n\nAnswering a caller that has already timed out or died is a silent no-op\n(OTP drops the reply), and so is a second answer to the same caller: the\nfirst one wins and the second is never sent. A method that answers its\n`ReplyTo` and then raises has answered. If the actor stops while callers\nare parked, they raise `actor_dead` as for any sync call to a dead actor.\n\nAnswers are counted on the actor's own node only: a `reply:` made on\nanother node, with a handle passed to it, is always sent, and does not\ncount against a later one.\n\n`ReplyTo` is a `sealed typed Object subclass`: a runtime-minted handle\n(ADR 0067: an `Object` subclass declares no `field:` slots), like\n`Inspector`. It is only meaningful in the actor that took it.\n\nSee `Actor>>deferReply` for a complete example.",
     "methods": [
       "reply:",
       "replyError:"
@@ -8965,7 +8965,7 @@
       {
         "selector": "assert:equals:",
         "signature": "assert: actual equals: expected",
-        "doc": "Assert that `actual` equals `expected`, failing the test if they differ.\n\nCompares with `equals:` (BT-2997), so a class that overrides it is\nasserted by value rather than by representation. `equals:` defaults to\nstrict `=:=`, so a class that does not override it is unaffected — and\n`self assert: 1 equals: 1.0` still fails, since strict comparison does\nnot coerce across numeric types.\n\n## Examples\n```beamtalk\nself assert: (1 + 1) equals: 2   // passes\nself assert: (1 + 1) equals: 3   // fails\n```"
+        "doc": "Assert that `actual` equals `expected`, failing the test if they differ.\n\nCompares with `equals:` (BT-2997), so a class that overrides it is\nasserted by value rather than by representation. `equals:` defaults to\nstrict `=:=`, so a class that does not override it is unaffected — and\n`self assert: 1 equals: 1.0` still fails, since strict comparison does\nnot coerce across numeric types.\n\nThe failure names both classes when they differ, or when the two values\nprint the same: a String and a Binary with the same bytes are not equal.\n\n## Examples\n```beamtalk\nself assert: (1 + 1) equals: 2   // passes\nself assert: (1 + 1) equals: 3   // fails\n```"
       },
       {
         "selector": "should:raise:",
@@ -9292,7 +9292,7 @@
   {
     "name": "Timer",
     "superclass": "Object",
-    "doc": "Timer — schedule delayed and repeating work via Erlang timer primitives.\n\nProvides one-shot delays, repeating intervals, message timers and process\nsleep. Timer instances are cancellable value objects.\n\nBlock timers (`after:do:`, `every:do:`) run their block in a separate\nprocess, so the block cannot touch an actor's state. Message timers\n(`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,\nwhich a Server receives in `handleInfo:` — the shape for periodic work.\n\nDelays and intervals are Integer milliseconds or a Duration, at most\n4294967295 ms (about 49.7 days); a longer one raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 100 do: [Transcript showCr: \"hello\"]  // fire once after 100ms\nt cancel                                       // => true\nTimer sleep: 50                                // sleep 50ms\nTimer sleep: (Duration milliseconds: 50)       // sleep 50ms\n```",
+    "doc": "Timer — schedule delayed and repeating work via Erlang timer primitives.\n\nProvides one-shot delays, repeating intervals, message timers and process\nsleep. Timer instances are cancellable value objects.\n\nBlock timers (`after:do:`, `every:do:`) run their block in a separate\nprocess, so the block cannot touch an actor's state. Message timers\n(`send:to:after:`, `send:to:every:`) instead deliver a message to an actor,\nwhich a Server receives in `handleInfo:` — the shape for periodic work.\n\nDelays and intervals are Integer milliseconds or a Duration, at most\n4294967295 ms (about 49.7 days); a longer one raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 10000 do: [Transcript showCr: \"hello\"]  // fire once after 10s\nt cancel                                       // => true\nTimer sleep: 50                                // sleep 50ms\nTimer sleep: (Duration milliseconds: 50)       // sleep 50ms\n```",
     "methods": [
       "cancel",
       "isActive",
@@ -9322,7 +9322,7 @@
       {
         "selector": "after:do:",
         "signature": "after: ms do: block",
-        "doc": "Evaluate `block` once after `ms` (Integer milliseconds or a Duration).\nReturns a cancellable Timer. `ms` is at most 4294967295 ms; a longer\ndelay raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 100 do: [Transcript showCr: \"fired\"]\nt class    // => Timer\nt2 := Timer after: (Duration seconds: 1) do: [Transcript showCr: \"fired\"]\nt2 cancel  // => true\n```",
+        "doc": "Evaluate `block` once after `ms` (Integer milliseconds or a Duration).\nReturns a cancellable Timer. `ms` is at most 4294967295 ms; a longer\ndelay raises a `type_error`.\n\n## Examples\n```beamtalk\nt := Timer after: 100 do: [Transcript showCr: \"fired\"]\nt class    // => Timer\nt2 := Timer after: (Duration seconds: 10) do: [Transcript showCr: \"fired\"]\nt2 cancel  // => true\n```",
         "class_side": true
       },
       {
