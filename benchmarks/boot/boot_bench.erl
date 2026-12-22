@@ -83,6 +83,6 @@ load_dirs(Spec) ->
      || D <- Dirs, B <- filelib:wildcard(filename:join(D, "bt@*.beam"))
     ],
     T0 = erlang:monotonic_time(nanosecond),
-    Results = [catch code:ensure_loaded(M) || M <- Mods],
+    Results = [code:ensure_loaded(M) || M <- Mods],
     T1 = erlang:monotonic_time(nanosecond),
     {T1 - T0, length([ok || {module, _} <- Results])}.
