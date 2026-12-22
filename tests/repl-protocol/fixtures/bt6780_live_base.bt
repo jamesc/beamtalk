@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: see self_send_keyword_constructor.btscript.
+Value subclass: Bt6780LiveBase
+  field: a = 0
+
+  class make: n -> Self => self a: n

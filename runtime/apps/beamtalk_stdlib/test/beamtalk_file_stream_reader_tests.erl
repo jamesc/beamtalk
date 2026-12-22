@@ -170,8 +170,13 @@ unsupported_operations_answer_errors_test() ->
         ?assertEqual({ok, <<"z\n">>}, file:read_line(Fd)),
         Writer ! ack,
         ?assertEqual(true, writer_result()),
+        %% The reader answers `close` before it exits, so wait for its exit.
+        ReaderMon = erlang:monitor(process, Fd),
         ?assertEqual(ok, file:close(Fd)),
-        ?assertNot(is_process_alive(Fd))
+        receive
+            {'DOWN', ReaderMon, process, Fd, Reason} -> ?assertEqual(normal, Reason)
+        after 2000 -> error(reader_outlived_close)
+        end
     end).
 
 reader_closes_when_its_owner_exits_test() ->
@@ -183,7 +188,13 @@ reader_closes_when_its_owner_exits_test() ->
             %% Read the writer's first line before exiting, so the writer
             %% has written it before the reader closes.
             {ok, <<"q\n">>} = file:read_line(Fd),
-            Test ! {reader, Fd}
+            Test ! {reader, Fd},
+            %% The reader closes as soon as this process exits, so stay alive
+            %% until the test monitors it: a later monitor answers `noproc`.
+            receive
+                reader_monitored -> ok
+            after 2000 -> error(reader_never_monitored)
+            end
         end),
         Reader =
             receive
@@ -191,8 +202,9 @@ reader_closes_when_its_owner_exits_test() ->
             after 2000 -> error(no_reader)
             end,
         ReaderMon = erlang:monitor(process, Reader),
+        Owner ! reader_monitored,
         receive
-            {'DOWN', OwnerMon, process, Owner, _} -> ok
+            {'DOWN', OwnerMon, process, Owner, OwnerReason} -> ?assertEqual(normal, OwnerReason)
         end,
         receive
             {'DOWN', ReaderMon, process, Reader, Reason} -> ?assertEqual(normal, Reason)

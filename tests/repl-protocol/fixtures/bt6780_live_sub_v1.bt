@@ -1,0 +1,5 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6780: no `class a:` of its own yet.
+Bt6780LiveBase subclass: Bt6780LiveSub
