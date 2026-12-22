@@ -707,7 +707,7 @@ actor_pid_registered_drillable_when_found_test_() ->
             end,
             gen_server:stop(InnerPid),
             gen_server:stop(OuterPid),
-            lists:foreach(fun beamtalk_test_class:stop/1, Known)
+            beamtalk_test_class:stop_known(Known)
         end,
         fun({_InnerPid, OuterPid, _Known}) ->
             I = beamtalk_inspector:on(OuterPid),
@@ -761,7 +761,7 @@ actor_pid_node_qualified_drillable_when_found_test_() ->
             end,
             gen_server:stop(InnerPid),
             gen_server:stop(OuterPid),
-            lists:foreach(fun beamtalk_test_class:stop/1, Known)
+            beamtalk_test_class:stop_known(Known)
         end,
         fun({_InnerPid, OuterPid, _Known}) ->
             I = beamtalk_inspector:on(OuterPid),

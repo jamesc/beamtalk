@@ -365,7 +365,7 @@ typed Value subclass: ApiKey
 
 apiKey := ApiKey owner: "ann" key: "s3cret"
 apiKey printString
-// => "ApiKey(key: \"[redacted]\", owner: \"ann\")"
+// => "ApiKey(key: ""[redacted]"", owner: ""ann"")"
 apiKey key
 // => "s3cret"
 ```

@@ -1120,7 +1120,7 @@ looping_value_object_print_string_is_bounded_test_() ->
         fun(Known) ->
             meck:unload(beamtalk_object_printer),
             meck:unload(beamtalk_runtime_api),
-            lists:foreach(fun beamtalk_test_class:stop/1, Known)
+            beamtalk_test_class:stop_known(Known)
         end,
         fun(_) ->
             [
@@ -1367,7 +1367,7 @@ oracle_path_formats_slow_value_in_full_test_() ->
         end,
         fun(Known) ->
             meck:unload(beamtalk_runtime_api),
-            lists:foreach(fun beamtalk_test_class:stop/1, Known)
+            beamtalk_test_class:stop_known(Known)
         end,
         fun(_) ->
             [

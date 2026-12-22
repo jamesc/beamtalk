@@ -332,7 +332,7 @@ old sum
 // Printing lists all that the instance stores. The value of a field that the class
 // no longer declares is hidden: it may have been a secret one (BT-6812).
 old printString
-// => "VfrPoint(x: \"[redacted]\", y: 2, z: 7)"
+// => "VfrPoint(x: ""[redacted]"", y: 2, z: 7)"
 
 old fieldNames
 // => ["#y","#z"]

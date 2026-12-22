@@ -18,6 +18,7 @@ module on demand. Replaces the per-file `start_class/N`, `stop_class/1`,
     stop/1,
     with_class/2,
     start_known/2,
+    stop_known/1,
     with_known/3,
     ensure_fixture_loaded/2,
     ensure_counter_loaded/0,
@@ -86,33 +87,51 @@ with_class(Pids, Fun) when is_list(Pids) ->
 
 -doc """
 Register each of `Names` as a class without fields or methods of its own, backed
-by the loaded `Module` (the test module), and return the pids for `stop/1`. A
-hand-built tagged map then shows its fields when printed or inspected: those of
+by the loaded `Module` (the test module), and return `Names` for `stop_known/1`.
+A hand-built tagged map then shows its fields when printed or inspected: those of
 a class that is not registered, or whose code is not loaded, are all hidden
 (`beamtalk_value_redaction`, BT-6812).
 """.
--spec start_known([atom()], module()) -> [pid()].
+-spec start_known([atom()], module()) -> [atom()].
 start_known(Names, Module) ->
     _ = beamtalk_test_boot:registry(),
     [
-        start(Name, #{
-            name => Name,
-            module => Module,
-            superclass => none,
-            instance_methods => #{},
-            class_methods => #{}
-        })
+        begin
+            _ = start(Name, #{
+                name => Name,
+                module => Module,
+                superclass => none,
+                instance_methods => #{},
+                class_methods => #{}
+            }),
+            Name
+        end
      || Name <- Names
     ].
+
+-doc """
+Stop the classes of `start_known/2` and drop their rows from the class table, so
+that a later test does not find an everyday name like `Point` there.
+""".
+-spec stop_known([atom()]) -> ok.
+stop_known(Names) ->
+    lists:foreach(
+        fun(Name) ->
+            Pid = beamtalk_class_registry:whereis_class(Name),
+            ok = stop(Pid),
+            _ = beamtalk_class_metadata:delete_if_owner(Name, Pid)
+        end,
+        Names
+    ).
 
 -doc "Run `Fun` with `start_known/2` classes, and stop them after it.".
 -spec with_known([atom()], module(), fun(() -> Result)) -> Result.
 with_known(Names, Module, Fun) ->
-    Pids = start_known(Names, Module),
+    Known = start_known(Names, Module),
     try
         Fun()
     after
-        lists:foreach(fun stop/1, Pids)
+        stop_known(Known)
     end.
 
 -doc """
