@@ -457,8 +457,8 @@ format_dep_error(Mod, Reason) ->
     #{
         <<"path">> => atom_to_binary(Mod, utf8),
         <<"kind">> => <<"dep_activation_error">>,
-        <<"message">> => beamtalk_error:chars_to_binary(
-            io_lib:format("Failed to activate dependency module ~tp: ~tp", [Mod, Reason])
+        <<"message">> => beamtalk_error:format_text(
+            "Failed to activate dependency module ~tp: ~tp", [Mod, Reason]
         )
     }.
 

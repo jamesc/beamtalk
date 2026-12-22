@@ -31,6 +31,6 @@ Object subclass: ClassFieldReflectionProbe
 
   class fieldAtOf: cls => cls fieldAt: #x
 
-  // `run:` is process-bound (ADR 0142 §1 rule 3): it runs in the class's own
+  // `startLink:` is process-bound (ADR 0142 §1 rule 3): it runs in the class's own
   // process, so a send there to the class reaches it from its own process.
-  class run: aBlock => aBlock value
+  class startLink: aBlock => aBlock value

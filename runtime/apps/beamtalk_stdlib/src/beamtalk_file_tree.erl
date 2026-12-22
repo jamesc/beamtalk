@@ -26,14 +26,9 @@ Delete `Path` and, if it is a directory, everything in it.
 Answers what `file:del_dir_r/1` answers. An entry that cannot be deleted is
 skipped and the rest still goes; the error is then that of the directory at
 `Path`, which is not empty. A link is removed and what it points to is left
-alone.
+alone. A Windows junction is such a link: OTP reports it as a `symlink`.
 
-On Windows a directory that cannot be removed for another reason than its
-contents (it is in use, or read-only) is such an entry: it keeps what is in it,
-where `file:del_dir_r/1` empties it and answers the same error. It cannot be
-told apart from a junction, whose target must not be emptied.
-
-Another exception (BT-6813): a link written with a trailing `/` or `/.` names the
+One exception (BT-6813): a link written with a trailing `/` or `/.` names the
 directory it points at. `file:del_dir_r/1` empties that directory and then
 fails; this answers `{error, follows_link}` and deletes nothing.
 """.
@@ -76,26 +71,14 @@ is_link(Path) ->
 -spec delete_entry(file:name_all()) -> result().
 delete_entry(Path) ->
     case file:read_link_info(Path) of
-        {ok, #file_info{type = directory}} -> delete_directory(os:type(), Path);
-        {error, _} = Error -> Error;
-        Info -> delete_non_directory(Path, Info)
+        {ok, #file_info{type = directory}} ->
+            delete_entries(Path),
+            file:del_dir(Path);
+        {error, _} = Error ->
+            Error;
+        Info ->
+            delete_non_directory(Path, Info)
     end.
-
-%% A Windows junction is a link to a directory that OTP reports as a
-%% `directory`. `del_dir` removes the junction itself and refuses a real
-%% directory that is not empty, so only that answer leads into the directory.
--spec delete_directory({atom(), atom()}, file:name_all()) -> result().
-delete_directory({win32, _}, Dir) ->
-    case file:del_dir(Dir) of
-        {error, Reason} when Reason =:= eexist; Reason =:= enotempty ->
-            delete_entries(Dir),
-            file:del_dir(Dir);
-        Result ->
-            Result
-    end;
-delete_directory(_, Dir) ->
-    delete_entries(Dir),
-    file:del_dir(Dir).
 
 -spec delete_entries(file:name_all()) -> ok.
 delete_entries(Dir) ->

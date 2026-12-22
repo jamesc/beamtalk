@@ -1747,6 +1747,17 @@ defmodule BtAttach.WorkspaceRpcTest do
       assert Workspace.render_term(:some_value) == inspect(:some_value)
     end
 
+    test "no value is shown when the formatter is unreachable: it may hold a secret (BT-6812)" do
+      mock_rpc(%{{:beamtalk_repl_ops, :render} => {:badrpc, :mock_scripted}})
+      value = %{:"$beamtalk_class" => :ApiKey, :key => "zqxv-key-marker"}
+
+      for term <- [value, [value], {:ok, value}, %{a: %{value => 1}}, [1 | value]] do
+        refute Workspace.render_term(term) =~ "zqxv-key-marker"
+      end
+
+      assert Workspace.render_term([1, {:ok, 2}]) == "[1, {:ok, 2}]"
+    end
+
     test "render_error/1 renders a structured error locally, with no remote call (BT-5728)" do
       # Any rpc here would be a remote call on the error path: fail the test.
       :meck.expect(:erpc, :call, fn _node, mod, fun, args, _timeout ->

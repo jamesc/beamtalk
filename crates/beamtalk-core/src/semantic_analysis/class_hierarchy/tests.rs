@@ -2698,7 +2698,7 @@ fn process_bound_selectors_are_never_direct_call_eligible() {
     // keeps its routing, so none is direct-call eligible even when the class
     // defines it.
     let bound = ClassInfo::process_bound_class_selectors();
-    assert_eq!(bound.len(), 14);
+    assert_eq!(bound.len(), 7);
     let methods: String = bound
         .iter()
         .map(|sel| {
@@ -2721,6 +2721,27 @@ fn process_bound_selectors_are_never_direct_call_eligible() {
         assert!(!hierarchy.is_direct_call_eligible("Pb", sel), "{sel}");
     }
     assert!(hierarchy.is_direct_call_eligible("Pb", "plain"));
+}
+
+#[test]
+fn spawn_and_the_test_run_selectors_run_in_the_caller() {
+    // ADR 0167 §3: none needs anything from the class process.
+    let hierarchy = bt4099_hierarchy_for_source("Actor subclass: Worker\n");
+    for sel in [
+        "spawn",
+        "spawnWith:",
+        "runAll",
+        "runAll:",
+        "run:",
+        "run:replay:",
+        "run:method:",
+    ] {
+        assert!(!ClassInfo::is_process_bound_class_selector(sel), "{sel}");
+        assert!(
+            hierarchy.runs_class_method_in_caller("Worker", sel),
+            "{sel}"
+        );
+    }
 }
 
 #[test]
@@ -2747,7 +2768,7 @@ fn direct_call_eligibility_is_adr_0142s_rule() {
         "an unresolved superclass is no longer a doubt"
     );
     assert!(hierarchy.runs_class_method_in_caller("NoSuchClass", "foo"));
-    assert!(!hierarchy.runs_class_method_in_caller("NoSuchClass", "spawn"));
+    assert!(!hierarchy.runs_class_method_in_caller("NoSuchClass", "startLink"));
 }
 
 /// BT-5155: a user class method named `fieldAt:` / `fieldAt:put:` is what a

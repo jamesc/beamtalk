@@ -11,6 +11,7 @@ not followed, and everything else is as `file:del_dir_r/1` has it.
 """.
 
 -include_lib("eunit/include/eunit.hrl").
+-include_lib("kernel/include/file.hrl").
 
 %%% ============================================================================
 %%% Links
@@ -92,7 +93,7 @@ make_link(symlink, Target, Link) ->
 make_link(junction, Target, Link) ->
     Quoted = fun(Path) -> ["\"", filename:nativename(Path), "\""] end,
     _ = os:cmd(lists:flatten(["mklink /J ", Quoted(Link), " ", Quoted(Target)])),
-    {ok, _} = file:read_link_info(Link),
+    ?assertMatch({ok, #file_info{type = symlink}}, file:read_link_info(Link)),
     ok.
 
 with_target(Fun) ->

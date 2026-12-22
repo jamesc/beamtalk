@@ -75,25 +75,29 @@ empty_fields_test() ->
 %%% ============================================================================
 
 nested_value_test() ->
-    %% Simulate Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))
-    %% using tagged maps (Value instances).
-    Point1 = #{'$beamtalk_class' => 'Point', x => 0, y => 0},
-    Point2 = #{'$beamtalk_class' => 'Point', x => 3, y => 4},
-    Fields = [{from, Point1}, {to, Point2}],
-    ?assertEqual(
-        <<"Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))">>,
-        beamtalk_object_printer:structural('Line', Fields)
-    ).
+    beamtalk_test_class:with_known(['Point'], ?MODULE, fun() ->
+        %% Simulate Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))
+        %% using tagged maps (Value instances).
+        Point1 = #{'$beamtalk_class' => 'Point', x => 0, y => 0},
+        Point2 = #{'$beamtalk_class' => 'Point', x => 3, y => 4},
+        Fields = [{from, Point1}, {to, Point2}],
+        ?assertEqual(
+            <<"Line(from: Point(x: 0, y: 0), to: Point(x: 3, y: 4))">>,
+            beamtalk_object_printer:structural('Line', Fields)
+        )
+    end).
 
 double_nested_value_test() ->
-    %% Inner → middle → outer nesting.
-    Inner = #{'$beamtalk_class' => 'Point', x => 1, y => 2},
-    Middle = #{'$beamtalk_class' => 'Wrapper', value => Inner},
-    Fields = [{wrapped, Middle}],
-    ?assertEqual(
-        <<"Box(wrapped: Wrapper(value: Point(x: 1, y: 2)))">>,
-        beamtalk_object_printer:structural('Box', Fields)
-    ).
+    beamtalk_test_class:with_known(['Point', 'Wrapper'], ?MODULE, fun() ->
+        %% Inner → middle → outer nesting.
+        Inner = #{'$beamtalk_class' => 'Point', x => 1, y => 2},
+        Middle = #{'$beamtalk_class' => 'Wrapper', value => Inner},
+        Fields = [{wrapped, Middle}],
+        ?assertEqual(
+            <<"Box(wrapped: Wrapper(value: Point(x: 1, y: 2)))">>,
+            beamtalk_object_printer:structural('Box', Fields)
+        )
+    end).
 
 %%% ============================================================================
 %%% Depth-cap elision
@@ -157,17 +161,19 @@ length_cap_elision_test() ->
 %%% ============================================================================
 
 equal_siblings_print_in_full_test() ->
-    Shared = #{'$beamtalk_class' => 'BtTreeNode', value => 42},
-    Pair = #{'$beamtalk_class' => 'BtTreePair', a => Shared, b => Shared},
-    ?assertEqual(
-        <<
-            "Tree(left: BtTreeNode(value: 42), pair: BtTreePair(a: BtTreeNode(value: 42), "
-            "b: BtTreeNode(value: 42)), right: BtTreeNode(value: 42))"
-        >>,
-        beamtalk_object_printer:structural('Tree', [
-            {left, Shared}, {pair, Pair}, {right, Shared}
-        ])
-    ).
+    beamtalk_test_class:with_known(['BtTreeNode', 'BtTreePair'], ?MODULE, fun() ->
+        Shared = #{'$beamtalk_class' => 'BtTreeNode', value => 42},
+        Pair = #{'$beamtalk_class' => 'BtTreePair', a => Shared, b => Shared},
+        ?assertEqual(
+            <<
+                "Tree(left: BtTreeNode(value: 42), pair: BtTreePair(a: BtTreeNode(value: 42), "
+                "b: BtTreeNode(value: 42)), right: BtTreeNode(value: 42))"
+            >>,
+            beamtalk_object_printer:structural('Tree', [
+                {left, Shared}, {pair, Pair}, {right, Shared}
+            ])
+        )
+    end).
 
 %% 50 fields that hold one value, four levels deep, are 6 million places to print
 %% it. The length cap stops the work, not only the text.
@@ -242,38 +248,44 @@ float_field_test() ->
 %%% ============================================================================
 
 custom_depth_and_width_test() ->
-    %% Deep nesting with custom depth=2, width=1.
-    Inner = #{'$beamtalk_class' => 'Point', x => 0, y => 0},
-    Middle = #{'$beamtalk_class' => 'Wrapper', value => Inner},
-    Fields = [{a, Middle}, {b, 42}],
-    %% width=1 → only first field (a) shown, b elided.
-    %% depth=2 → Middle renders but Inner (at depth 0) is elided.
-    Result = beamtalk_object_printer:structural('Outer', Fields, #{depth => 2, width => 1}),
-    ?assertEqual(<<"Outer(a: Wrapper(value: Point(...)), ...)">>, Result).
+    beamtalk_test_class:with_known(['Point', 'Wrapper'], ?MODULE, fun() ->
+        %% Deep nesting with custom depth=2, width=1.
+        Inner = #{'$beamtalk_class' => 'Point', x => 0, y => 0},
+        Middle = #{'$beamtalk_class' => 'Wrapper', value => Inner},
+        Fields = [{a, Middle}, {b, 42}],
+        %% width=1 → only first field (a) shown, b elided.
+        %% depth=2 → Middle renders but Inner (at depth 0) is elided.
+        Result = beamtalk_object_printer:structural('Outer', Fields, #{depth => 2, width => 1}),
+        ?assertEqual(<<"Outer(a: Wrapper(value: Point(...)), ...)">>, Result)
+    end).
 
 width_resets_per_nesting_level_test() ->
-    %% Verify that nested objects get a fresh width budget, not the parent's
-    %% remaining count. With width=2, the outer has 3 fields (a, b, c) but
-    %% the nested object should still be able to render its own 2 fields.
-    Inner = #{'$beamtalk_class' => 'Point', x => 1, y => 2},
-    Fields = [{a, Inner}, {b, 42}, {c, 99}],
-    Result = beamtalk_object_printer:structural('Outer', Fields, #{width => 2}),
-    %% Outer shows a + b, then elides c. But Inner gets its own budget of 2,
-    %% so Point shows both x and y.
-    ?assertEqual(<<"Outer(a: Point(x: 1, y: 2), b: 42, ...)">>, Result).
+    beamtalk_test_class:with_known(['Point'], ?MODULE, fun() ->
+        %% Verify that nested objects get a fresh width budget, not the parent's
+        %% remaining count. With width=2, the outer has 3 fields (a, b, c) but
+        %% the nested object should still be able to render its own 2 fields.
+        Inner = #{'$beamtalk_class' => 'Point', x => 1, y => 2},
+        Fields = [{a, Inner}, {b, 42}, {c, 99}],
+        Result = beamtalk_object_printer:structural('Outer', Fields, #{width => 2}),
+        %% Outer shows a + b, then elides c. But Inner gets its own budget of 2,
+        %% so Point shows both x and y.
+        ?assertEqual(<<"Outer(a: Point(x: 1, y: 2), b: 42, ...)">>, Result)
+    end).
 
 %%% ============================================================================
 %%% structural_from_state/1 — extract class + user fields from a tagged map
 %%% ============================================================================
 
 structural_from_state_flat_test() ->
-    %% Class name and user fields are extracted from the tagged map; internal
-    %% keys (e.g. '$beamtalk_class') are filtered out.
-    State = #{'$beamtalk_class' => 'Point', x => 3, y => 4},
-    ?assertEqual(
-        <<"Point(x: 3, y: 4)">>,
-        beamtalk_object_printer:structural_from_state(State)
-    ).
+    beamtalk_test_class:with_known(['Point'], ?MODULE, fun() ->
+        %% Class name and user fields are extracted from the tagged map; internal
+        %% keys (e.g. '$beamtalk_class') are filtered out.
+        State = #{'$beamtalk_class' => 'Point', x => 3, y => 4},
+        ?assertEqual(
+            <<"Point(x: 3, y: 4)">>,
+            beamtalk_object_printer:structural_from_state(State)
+        )
+    end).
 
 structural_from_state_empty_fields_test() ->
     %% A tagged map with no user fields renders ClassName().
@@ -291,13 +303,15 @@ structural_from_state_defaults_to_object_test() ->
     ).
 
 structural_from_state_nested_test() ->
-    %% Nested tagged-map field values recurse structurally.
-    Point = #{'$beamtalk_class' => 'Point', x => 0, y => 0},
-    State = #{'$beamtalk_class' => 'Line', from => Point, label => <<"a">>},
-    ?assertEqual(
-        <<"Line(from: Point(x: 0, y: 0), label: \"a\")">>,
-        beamtalk_object_printer:structural_from_state(State)
-    ).
+    beamtalk_test_class:with_known(['Point', 'Line'], ?MODULE, fun() ->
+        %% Nested tagged-map field values recurse structurally.
+        Point = #{'$beamtalk_class' => 'Point', x => 0, y => 0},
+        State = #{'$beamtalk_class' => 'Line', from => Point, label => <<"a">>},
+        ?assertEqual(
+            <<"Line(from: Point(x: 0, y: 0), label: \"a\")">>,
+            beamtalk_object_printer:structural_from_state(State)
+        )
+    end).
 
 %%% ============================================================================
 %%% structural_from_state/1 — declared-`late`, unassigned slot (ADR 0124 §9/B8)
@@ -346,7 +360,8 @@ register_class_with_field_kinds(ClassName, ModAtom, FieldKinds) ->
     ClassInfo = #{
         name => ClassName,
         module => Mod,
-        superclass => 'Object',
+        %% A superclass that is not registered would hide every field (BT-6812).
+        superclass => none,
         instance_methods => #{},
         class_methods => #{}
     },

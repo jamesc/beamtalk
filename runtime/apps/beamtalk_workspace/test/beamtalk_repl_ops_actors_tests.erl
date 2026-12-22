@@ -204,8 +204,29 @@ handle_term_inspect_redacts_a_native_actors_secret_slots_test() ->
         gen_server:stop(ActorPid)
     end.
 
+%% BT-6812: a secret field of a value in a slot that is not secret itself. This
+%% class is not known here, so all its fields are hidden.
+handle_term_inspect_redacts_a_value_in_an_open_slot_test() ->
+    Value = fun(Key) -> #{?BT_CLASS_TAG_KEY => 'Bt6812Gone', key => Key} end,
+    {ok, ActorPid} = gen_server:start_link(?MODULE, {held, [Value(<<"tok-s3cret">>)]}, []),
+    PidBin = list_to_binary(pid_to_list(ActorPid)),
+    Msg = beamtalk_test_repl:make_msg(<<"inspect">>, <<"i-value">>, undefined),
+    try
+        ?assertEqual(
+            {inspect, #{held => [Value(<<"[redacted]">>)]}},
+            beamtalk_repl_ops_actors:handle_term(
+                <<"inspect">>, #{<<"actor">> => PidBin}, Msg, self()
+            )
+        )
+    after
+        gen_server:stop(ActorPid)
+    end.
+
 '__beamtalk_secrets'() -> {[token], []}.
 
+init({held, Term}) ->
+    erlang:put('$beamtalk_actor', 'Bt6762Secret'),
+    {ok, #{?BT_CLASS_TAG_KEY => 'Bt6762Secret', ?BT_CLASS_MOD_KEY => ?MODULE, held => Term}};
 init(native) ->
     erlang:put('$beamtalk_actor', 'Bt6798Native'),
     {ok, #{token => <<"tok-s3cret">>, count => 7}};
