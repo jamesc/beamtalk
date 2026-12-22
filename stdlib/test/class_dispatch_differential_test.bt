@@ -276,8 +276,8 @@ DispatchDifferentialCase subclass: ClassDispatchDifferentialTest
       on: GuardedDiffSup
     self assert: outcome equals: #(#returned, #(#GuardedDiffSup, true))
 
-  // The TestCase run selectors (`test_spawn`: the class process hands the
-  // run back to the caller).
+  // The TestCase run selectors: the caller starts the run and waits for it
+  // (ADR 0167 §3).
   testTestCaseRun =>
     outcome := self
       classSend: #testCaseRun

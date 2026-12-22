@@ -12,11 +12,13 @@ runtime as `process_bound_class_selectors` in every compiled class's
 `__beamtalk_meta/0`. The runtime keeps no copy of the list, but
 `beamtalk_class_dispatch` routes part of it with hard-coded clauses (the
 `spawn`/`new` clauses of `class_send_plain/4` and
-`handle_metaclass_self_call/2`, the Supervisor guard of `class_send/4`, and the
-TestCase run-selector check in `class_self_direct_ok/4`). This conformance test
-pins every selector those clauses name to the generated list, by reading the
-clauses' own abstract code, so a clause added in Erlang without the Rust list
-(or the reverse removal) fails here (architecture-principles §7).
+`handle_metaclass_self_call/2`, and the Supervisor guard of `class_send/4`).
+This conformance test pins every selector those clauses name to the generated
+list, by reading the clauses' own abstract code, so a clause added in Erlang
+without the Rust list (or the reverse removal) fails here
+(architecture-principles §7). `spawn` and `spawnWith:` are the exception: they
+have clauses that start the actor in the caller, and they and the test run
+selectors are not in the list (ADR 0167 §3).
 """.
 
 -include_lib("eunit/include/eunit.hrl").
@@ -85,10 +87,13 @@ test_run_selectors() ->
             clauses(is_test_execution_selector, 1)
     ]).
 
+%% Selectors with a clause of their own that runs them in the caller.
+started_in_caller() -> [spawn, 'spawnWith:'].
+
 assert_pinned(Label, Erlang) ->
     Generated = generated(),
     ?assertNotEqual({Label, []}, {Label, Erlang}),
-    ?assertEqual({Label, []}, {Label, Erlang -- Generated}).
+    ?assertEqual({Label, []}, {Label, (Erlang -- started_in_caller()) -- Generated}).
 
 process_bound_selectors_test_() ->
     {setup, fun setup/0, fun(_) -> ok end, [
@@ -114,8 +119,11 @@ process_bound_selectors_test_() ->
         {"class_send/4's Supervisor routing selectors are in the generated list", fun() ->
             assert_pinned(class_send, guard_atoms(class_send, 4, 'Selector'))
         end},
-        {"the TestCase run selectors are in the generated list", fun() ->
-            assert_pinned(is_test_execution_selector, test_run_selectors())
+        {"spawn, spawnWith: and the test run selectors are not in the generated list", fun() ->
+            Runs = test_run_selectors(),
+            ?assertNotEqual([], Runs),
+            InCaller = started_in_caller() ++ Runs,
+            ?assertEqual(InCaller, InCaller -- generated())
         end},
         {"the generated list holds the selectors ADR 0153 §5 names", fun() ->
             %% A pin, not a copy the runtime reads: the routing below takes
@@ -125,16 +133,9 @@ process_bound_selectors_test_() ->
                 'new:',
                 startLink,
                 'startLink:',
-                spawn,
-                'spawnWith:',
                 supervise,
                 'spawnAs:',
-                'spawnWith:as:',
-                runAll,
-                'runAll:',
-                'run:',
-                'run:replay:',
-                'run:method:'
+                'spawnWith:as:'
             ],
             ?assertEqual([], Named -- generated())
         end},
