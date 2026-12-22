@@ -560,7 +560,9 @@ print_string(X) when is_atom(X) ->
     symbol_literal(erlang:atom_to_binary(X, utf8));
 print_string(X) when is_list(X) ->
     %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
-    iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/1));
+    beamtalk_value_print:with_scope(fun() ->
+        iolist_to_binary(beamtalk_list_shape:render(X, fun print_string/1))
+    end);
 print_string({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     %% ADR 0036: Metaclass objects display as "ClassName class" (e.g. "Integer class").
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
@@ -571,7 +573,8 @@ print_string(#beamtalk_object{} = Obj) ->
     %% ADR 0094: live actor instances render kind-headed and positional,
     %% e.g. `Actor(Counter, 0.123.0)`. Derived directly from the tuple.
     process_label(Obj);
-print_string(X) when is_map(X) -> print_string_map(X);
+print_string(X) when is_map(X) ->
+    beamtalk_value_print:with_scope(fun() -> print_string_map(X) end);
 print_string(#beamtalk_error{} = Error) ->
     iolist_to_binary(beamtalk_error:format(Error));
 print_string({beamtalk_supervisor, _, _, _} = Sup) ->
@@ -593,8 +596,10 @@ print_string(X) when is_function(X) ->
     %% from block_label/1's `Block/N` convention.
     block_label(X);
 print_string(X) when is_tuple(X) ->
-    Elements = tuple_to_list(X),
-    iolist_to_binary([<<"{">>, lists:join(<<", ">>, [print_string(E) || E <- Elements]), <<"}">>]);
+    beamtalk_value_print:with_scope(fun() ->
+        Parts = [print_string(E) || E <- tuple_to_list(X)],
+        iolist_to_binary([<<"{">>, lists:join(<<", ">>, Parts), <<"}">>])
+    end);
 print_string(X) when is_pid(X) -> beamtalk_opaque_ops:pid_to_string(X);
 print_string(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 print_string(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
@@ -634,11 +639,16 @@ print_string_map(X) ->
             ),
             SortedPairs = lists:sort(Pairs),
             iolist_to_binary([<<"#{">>, lists:join(<<", ">>, SortedPairs), <<"}">>]);
-        _Class ->
-            %% Dispatch printString to the value class so user-defined
-            %% printString methods are honoured (e.g. Package>>printString,
-            %% or an Error subclass's override, BT-6571).
-            beamtalk_text:to_binary(send_map(X, 'printString', []))
+        Class ->
+            case beamtalk_value_print:override(Class) of
+                none ->
+                    beamtalk_text:to_binary(send_map(X, 'printString', []));
+                _ ->
+                    %% An override (e.g. Package>>printString, or an Error
+                    %% subclass's, BT-6571) is honoured, bounded, and never
+                    %% raises into the text around it (BT-6787).
+                    beamtalk_value_print:render(X, Class)
+            end
     end.
 
 -doc """
@@ -656,7 +666,9 @@ display_string(#beamtalk_object{} = X) ->
     display_string_1(X);
 display_string(X) when is_list(X); is_tuple(X); is_map(X) ->
     %% BT-5894: one shared render budget for every actor nested in X.
-    beamtalk_actor_print:with_budget(fun() -> display_string_1(X) end);
+    beamtalk_actor_print:with_budget(fun() ->
+        beamtalk_value_print:with_scope(fun() -> display_string_1(X) end)
+    end);
 display_string(X) ->
     display_string_1(X).
 
@@ -685,7 +697,7 @@ display_string_1(nil) ->
 display_string_1(X) when is_atom(X) -> erlang:atom_to_binary(X, utf8);
 display_string_1(X) when is_list(X) ->
     %% An improper list prints its tail, `#(1 | 2)` (BT-6740).
-    iolist_to_binary(beamtalk_list_shape:render(X, fun display_string/1));
+    iolist_to_binary(beamtalk_list_shape:render(X, fun display_element/1));
 display_string_1({?BT_METACLASS_OBJECT_TAG, Name, _Pid}) ->
     iolist_to_binary([atom_to_binary(Name, utf8), <<" class">>]);
 display_string_1({?BT_CLASS_OBJECT_TAG, Name, _Pid}) ->
@@ -708,7 +720,7 @@ display_string_1(X) when is_tuple(X) ->
     %% with display_string/1 (no quotes on nested strings, matching the rest
     %% of this function's contract).
     Elements = tuple_to_list(X),
-    iolist_to_binary([<<"{">>, lists:join(<<", ">>, [display_string(E) || E <- Elements]), <<"}">>]);
+    iolist_to_binary([<<"{">>, lists:join(<<", ">>, [display_element(E) || E <- Elements]), <<"}">>]);
 display_string_1(X) when is_pid(X) ->
     %% This clause was missing entirely (unlike print_string/1's),
     %% so a raw pid fell into the ~p catch-all below and rendered as the bare
@@ -718,6 +730,21 @@ display_string_1(X) when is_port(X) -> beamtalk_opaque_ops:port_to_string(X);
 display_string_1(X) when is_reference(X) -> beamtalk_opaque_ops:ref_to_string(X);
 display_string_1(X) ->
     beamtalk_error:chars_to_binary(io_lib:format("~tp", [X])).
+
+%% An element of a displayed list or tuple: a value object's `displayString` is
+%% bounded and cannot raise into the text around it (BT-6787).
+-spec display_element(term()) -> binary().
+display_element(E) ->
+    case beamtalk_tagged_map:class_of(E) of
+        undefined ->
+            display_string(E);
+        Class when Class =:= 'Array'; Class =:= 'Set' ->
+            %% Printed here, with each element bounded by itself. A bound on the
+            %% whole container would cut a large one short.
+            print_string(E);
+        _ ->
+            beamtalk_value_print:render_display(E)
+    end.
 
 -doc """
 Render the kind-headed, positional label for a live process (ADR 0094).

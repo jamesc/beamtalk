@@ -1,0 +1,8 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6787 fixture for nested_print_string_test.bt: only `displayString` is its own.
+Value subclass: NpsDisplayOnly
+  field: n :: Integer = 1
+
+  displayString -> String => "shown"

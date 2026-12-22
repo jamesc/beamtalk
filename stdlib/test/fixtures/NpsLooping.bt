@@ -1,0 +1,10 @@
+// Copyright 2026 James Casey
+// SPDX-License-Identifier: Apache-2.0
+
+// BT-6787 fixture for nested_print_string_test.bt: a `printString` that never returns.
+Value subclass: NpsLooping
+  field: secret :: String = "s3cret"
+
+  printString -> String =>
+    [true] whileTrue: [nil]
+    "never"
