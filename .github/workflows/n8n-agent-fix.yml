@@ -78,6 +78,9 @@ jobs:
       - name: Setup Beamtalk toolchain
         if: steps.stale.outputs.skip != 'true'
         uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
 
       # Gathered here, not by the agent, so the agent needs no GitHub read tools.
       # Feedback is kept only from trusted authors: anyone can comment on a

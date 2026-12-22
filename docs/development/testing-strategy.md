@@ -2034,7 +2034,7 @@ list cannot go stale. Counts of tracked top-level entries: 99 before BT-6054, 80
 | Entry | Why it stays |
 |---|---|
 | `bt-ci`, `ci_tool` | the tool |
-| `test_merge_queue.py`, `test_ci_platforms.py`, `test_dependabot_auto.py`, `test_release_installer.py` | tests that pin the shape of the workflow files (jobs, `needs`, shards, permissions), not scripts; `just test-ci-ok` runs them |
+| `test_merge_queue.py`, `test_ci_platforms.py`, `test_dependabot_auto.py`, `test_release_installer.py`, `test_rust_cache_rule.py` | tests that pin the shape of the workflow files (jobs, `needs`, shards, permissions), not scripts; `just test-ci-ok` runs them |
 | `just_recipes.py`, `test_just_recipes.py` | the Justfile's recipe bodies (BT-6048), called by recipes; they run commands and decide nothing |
 | `nextest_slowest.py`, `test_nextest_slowest.py`, `threading-mode-histogram.py`, `test_threading_mode_histogram.py`, `vs_elixir_nightly.py`, `test_vs_elixir_nightly.py` | reports for a job summary (a budget is reported, not enforced); no verdict |
 | `package_release.py`, `test_package_release.py` | the logic of the reusable `package-release.yml` (version-change detection, tag check, registry entry writer; BT-6218); the tests pin it, the workflow's shape and a fixture shared with `publish.rs`; `just test-ci-ok` runs them |
@@ -2135,6 +2135,19 @@ in `test-rust` and `test-runtime` on every PR, TypeScript in `test-vscode`.
 
 Coverage is not on the PR path at all: see § Code Coverage (`coverage.yml`,
 nightly).
+
+### The OS-dependent tests on macOS (BT-6871)
+
+`ci.yml`'s `test-macos-os` job runs `just test-os-dependent` on `macos-15`: all the
+stdlib EUnit modules, the path-sensitive and exec-port EUnit modules, the BUnit suite
+and `beamtalk-exec`'s tests. It runs on a pull request, and on a push to `main`, that
+changes a path of `[gate.os_dependent]` in `scripts/ci/ci-table.toml` (files,
+subprocesses, console, paths, the exec helper, and their tests). A failure makes
+`ci-ok` fail; a skip does not. When you add code whose behaviour depends on the
+operating system under a name the patterns do not match, add the pattern.
+
+It does not run on Windows. There, the same tests run nightly, and on a PR with
+`ci:all-platforms` only the Rust tests and the path-sensitive EUnit modules run.
 
 ### macOS and Windows checks, defined once (BT-6051)
 

@@ -69,6 +69,7 @@ jobs:
         uses: ./.github/actions/setup-beamtalk
         with:
           rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
           erlang-cache: 'true'
 
       # BT-6070: the base is the merge commit's first parent (the `main` commit

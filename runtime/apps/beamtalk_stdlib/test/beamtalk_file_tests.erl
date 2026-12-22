@@ -2775,13 +2775,40 @@ write_new_below_a_file_or_on_a_dangling_link_test() ->
                 begin
                     ?assertEqual(not_a_directory, ok_or_kind(Create(<<File/binary, "/x">>))),
                     ?assertEqual(already_exists, ok_or_kind(Create(Link))),
-                    ?assertEqual(io_error, ok_or_kind(Create(<<Root/binary, "/slash/">>))),
-                    ?assertEqual(already_exists, ok_or_kind(Create(<<Root/binary, "/">>)))
+                    %% The link is dangling, so there is no directory there.
+                    ?assertEqual(io_error, ok_or_kind(Create(<<Link/binary, "/">>)))
                 end
              || Create <- creators()
             ],
             ?assertEqual({error, enoent}, file:read_file(<<Root/binary, "/nowhere">>))
         end).
+
+%% A path that ends in a slash names a directory, so no platform may create a
+%% file there. They disagree on what `open` answers, so it is not asked.
+write_new_on_a_path_ending_in_a_slash_test() ->
+    with_root("bt6852_slash", fun(Root) ->
+        File = <<Root/binary, "/file">>,
+        ok = file:write_file(File, <<"old">>),
+        [
+            begin
+                [
+                    ?assertMatch(
+                        #beamtalk_error{
+                            kind = io_error,
+                            hint = {beamtalk_string, <<"A path that ends in a slash", _/binary>>},
+                            details = #{reason := eisdir}
+                        },
+                        error_of(Create(<<Root/binary, Path/binary>>))
+                    )
+                 || Path <- [<<"/slash/">>, <<"/no/slash/">>, <<"/file/">>]
+                ],
+                ?assertEqual(already_exists, ok_or_kind(Create(<<Root/binary, "/">>)))
+            end
+         || Create <- creators()
+        ],
+        ?assertEqual({ok, <<"old">>}, file:read_file(File)),
+        ?assertEqual({ok, ["file"]}, file:list_dir(Root))
+    end).
 
 write_new_and_set_mode_permission_denied_test() ->
     (is_windows() orelse running_as_root()) orelse
@@ -2793,7 +2820,12 @@ write_new_and_set_mode_permission_denied_test() ->
                 ?assertEqual(permission_denied, ok_or_kind(Create(<<Locked/binary, "/x">>)))
              || Create <- creators()
             ],
-            ?assertEqual(permission_denied, ok_or_kind(beamtalk_file:setMode(<<"/">>, 8#755))),
+            %% A file of root's. Not `/`: macOS mounts the system volume
+            %% read-only. Its own mode, so that nothing changes if it were allowed.
+            Theirs = <<"/etc/hosts">>,
+            ?assertEqual(
+                permission_denied, ok_or_kind(beamtalk_file:setMode(Theirs, mode_of(Theirs)))
+            ),
             ok = file:change_mode(Locked, 8#000),
             ?assertEqual(permission_denied, ok_or_kind(beamtalk_file:syncDirectory(Locked))),
             ok = file:change_mode(Locked, 8#700)
@@ -2900,6 +2932,23 @@ a_file_system_without_modes_or_links_is_unsupported_test() ->
     end,
     ?assertEqual(unsupported, Set(enotsup)),
     ?assertEqual(permission_denied, Set(eperm)).
+
+a_read_only_file_system_is_named_in_the_error_test() ->
+    [
+        ?assertMatch(
+            #beamtalk_error{
+                kind = io_error,
+                hint = {beamtalk_string, <<"The file system is read-only">>},
+                details = #{reason := erofs}
+            },
+            error_of(Result)
+        )
+     || Result <- [
+            beamtalk_file:set_mode_error('setMode:mode:', <<"p">>, erofs),
+            beamtalk_file:staging_error('writeNew:contents:mode:', <<"p">>, 8#600, erofs),
+            beamtalk_file:staging_error('writeNew:contents:mode:', <<"p">>, 8#600, {chmod, erofs})
+        ]
+    ].
 
 sync_directory_test() ->
     with_root("bt6824_sync", fun(Root) ->

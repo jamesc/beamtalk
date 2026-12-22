@@ -762,24 +762,37 @@ stalled_helper_does_not_block_another_open() ->
     {ok, _} = beamtalk_test_boot:start_app(beamtalk_runtime),
     {Notify, Collector} = make_collector(),
     Before = children(),
-    {Opener, OpenerRef} = beamtalk_subprocess_test_helpers:with_exec_binary(
-        stalled_helper(), fun() ->
-            Started = spawn_monitor(fun() -> exit({opened, open_clean(Notify)}) end),
-            %% Its server owns a port once the stand-in has been started.
-            beamtalk_test_wait:until(fun() -> stalled_server(Before) =/= none end),
-            Started
-        end
-    ),
-    Stalled = stalled_server(Before),
-    ?assertMatch(#{'okValue' := #beamtalk_object{}}, open_clean(Notify)),
-    ?assert(is_process_alive(Stalled)),
-    ?assert(is_process_alive(Opener)),
-    %% The stalled `open` answers an error `Result` when its server goes away.
-    exit(Stalled, kill),
-    ?awaitMessage({'DOWN', OpenerRef, process, Opener, {opened, Answer}}),
-    ?assertMatch(#{'isOk' := false}, Answer),
-    [exit(Pid, kill) || Pid <- children() -- Before],
-    Collector ! stop.
+    Helper = stalled_helper(),
+    try
+        {Stalled, Opener, OpenerRef} = beamtalk_subprocess_test_helpers:with_exec_binary(
+            Helper, fun() ->
+                {Pid, Ref} = spawn_monitor(fun() -> exit({opened, open_clean(Notify)}) end),
+                %% A server owning a port does not mean the stand-in runs yet:
+                %% the shell must have read the script before it is deleted
+                %% (BT-6838).
+                Server = beamtalk_test_wait:value(
+                    fun() ->
+                        case {filelib:is_regular(Helper ++ ".running"), stalled_server(Before)} of
+                            {true, Found} when is_pid(Found) -> {ok, Found};
+                            _ -> retry
+                        end
+                    end,
+                    5000
+                ),
+                {Server, Pid, Ref}
+            end
+        ),
+        ?assertMatch(#{'okValue' := #beamtalk_object{}}, open_clean(Notify)),
+        ?assert(is_process_alive(Stalled)),
+        ?assert(is_process_alive(Opener)),
+        %% The stalled `open` answers an error `Result` when its server goes away.
+        exit(Stalled, kill),
+        ?awaitMessage({'DOWN', OpenerRef, process, Opener, {opened, Answer}}),
+        ?assertMatch(#{'isOk' := false}, Answer)
+    after
+        [exit(Child, kill) || Child <- children() -- Before],
+        Collector ! stop
+    end.
 
 %% A refused spawn reaches the caller as the same structured error as before,
 %% and leaves no server behind.
@@ -838,17 +851,21 @@ clean_environment_values_are_not_kept_test() ->
     {Notify, Collector} = make_collector(),
     {Exe, Args} = sleep_cmd(),
     Env = #{<<"TOKEN">> => <<"zqxv-planted-value">>},
+    Ref = make_ref(),
     {ok, State, Continue} = beamtalk_reactive_subprocess:init(#{
         executable => Exe,
         args => Args,
         clean_env => Env,
         notify => Notify,
-        opener => {self(), make_ref()}
+        opener => {self(), Ref}
     }),
     try
         {noreply, State} = beamtalk_reactive_subprocess:handle_continue(
             element(2, Continue), State
         ),
+        %% This process is the opener, so the answer is its own to take: left in
+        %% the mailbox it reaches the next test run by the same process.
+        ?awaitMessage({Ref, ok}),
         Text = lists:flatten(io_lib:format("~p", [{State, Continue}])),
         ?assertEqual(nomatch, string:find(Text, "zqxv-planted-value"))
     after
@@ -973,8 +990,9 @@ stalled_server(Before) ->
         [] -> none
     end.
 
+%% Creates `<script>.running` once it runs, then reads and answers nothing.
 stalled_helper() ->
-    beamtalk_subprocess_test_helpers:script("exec cat >/dev/null").
+    beamtalk_subprocess_test_helpers:script(": > \"$0.running\"; exec cat >/dev/null").
 
 %%% ============================================================================
 %%% BT-6768: the supervisor's reports do not hold the environment's values

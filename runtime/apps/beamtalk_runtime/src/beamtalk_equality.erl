@@ -157,7 +157,7 @@ Whether sending `equals:` to `X` is meaningful and safe.
 
 True only for tagged value-type / tagged-collection maps. Deliberately narrower
 than `beamtalk_primitive:is_object/1`, which also accepts **actor references**
-— bare pids and `#beamtalk_object{}` records.
+(`#beamtalk_object{}` records).
 
 Actors are excluded because actor equality *is* process identity: two spawns of
 the same class are never equal, which raw `=:=` already answers correctly.

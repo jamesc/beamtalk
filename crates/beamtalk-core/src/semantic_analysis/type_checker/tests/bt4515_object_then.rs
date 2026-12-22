@@ -122,12 +122,21 @@ fn a_nilable_receiver_is_not_narrowed() {
 
 #[test]
 fn a_non_local_return_in_the_block_is_never() {
-    let (ty, diags) = probe_return(
-        "Object subclass: Probe\n  run => 3 then: [:x | ^x]\n",
-        "run",
-    );
+    let source = "Object subclass: Probe\n  run => 3 then: [:x | ^x]\n";
+    let (module, hierarchy) = parse_and_build(source);
+    let checker = check(&module, &hierarchy);
     // The send itself never completes: the block's `^` exits `run`.
-    assert_eq!(ty, Some(InferredType::Never), "{diags:?}");
+    let at = u32::try_from(source.find("3 then:").unwrap()).unwrap();
+    let end = u32::try_from(source.trim_end().len()).unwrap();
+    let send = checker
+        .type_map()
+        .iter()
+        .find(|(sp, _)| sp.start() == at && sp.end() == end)
+        .map(|(_, ty)| ty.clone());
+    assert_eq!(send, Some(InferredType::Never));
+    // `run` still answers, by that `^` (BT-6660).
+    let (ty, diags) = probe_return(source, "run");
+    assert_eq!(known_name(ty.as_ref()), Some("Integer"), "{diags:?}");
 }
 
 #[test]

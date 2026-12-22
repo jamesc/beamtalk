@@ -662,6 +662,22 @@ p := Point x: 1 y: 2
 p fieldAt: #x put: 99   // raises: immutable_value
 ```
 
+#### No `-> Nil` methods
+
+A value method answers something: it cannot change its receiver, so one declared
+`-> Nil` could only be there for a side effect, and is a compile error:
+
+```text
+method `log:` returns Nil on a Value type — Value types should not have
+side-effecting void methods; consider `Object subclass:` instead
+```
+
+A method that may have no answer declares a union (`-> String | Nil`), and one
+that works through effects belongs on an `Object subclass:`. Exempt are
+class-side methods, `subclassResponsibility` placeholders, methods taking a
+`Block` (the block has the effects) and `TestCase` subclasses
+([ADR 0042](ADR/0042-immutable-value-objects-actor-mutable-state.md)).
+
 #### Value equality
 
 Value objects compare by **structural equality**: two objects with the same class and the same slot values are equal (`==`).
@@ -2827,6 +2843,8 @@ typed Actor subclass: BankAccount
 
 `@expect type` suppresses all type-related warnings on the next expression, including type mismatches, does-not-understand hints, and Dynamic inference warnings. `@expect all` also works as a broader suppression.
 
+A directive is not an expression. Write it on a line of its own, before the expression it applies to: `@expect type nil` on one line, or `x := @expect type`, is a compile error.
+
 ---
 
 ## Parametric Types — Generics (ADR 0068)
@@ -4143,6 +4161,8 @@ The unary `[...] whileTrue` / `[...] whileFalse` is the keyword loop with an emp
 A loop condition may also be held in a variable (`more := [queue hasNext]. more whileTrue: [...]`). The receiver of `whileTrue:` / `whileFalse:` is evaluated once and the block it answers runs on every turn; so is an argument that is not a block literal. A stored block keeps the values its locals had when it was created, so it never sees a local that the loop body assigns: in `c := [x < 3]. c whileTrue: [x := x + 1]` the condition is always `true`. The compiler warns about this shape; write such a condition inline, `[x < 3] whileTrue: [x := x + 1]` ([BT-6751](https://linear.app/beamtalk/issue/BT-6751)).
 
 A `repeat` sent to a block literal is the loop `[true] whileTrue: [...]` ([BT-4589](https://linear.app/beamtalk/issue/BT-4589)), so its receiver is a loop body: the locals and REPL bindings it writes are carried from one iteration to the next, and are visible after a `^` ends the loop. An error that ends it follows the protected-region rule like any other loop.
+
+The type checker types `repeat`, `[true] whileTrue: [...]` and `[false] whileFalse: [...]` as `Never` ([BT-6660](https://linear.app/beamtalk/issue/BT-6660)): such a loop never answers, and is left only by a `^` or an exception. A method declared `-> Integer` may therefore end in `[... ifTrue: [^n]] repeat`.
 
 `ifFalse:ifTrue:` is the two-branch conditional with the arms in the other order ([BT-4991](https://linear.app/beamtalk/issue/BT-4991)): `c ifFalse: [a] ifTrue: [b]` answers what `c ifTrue: [b] ifFalse: [a]` answers. With two literal block arguments that take no parameters, the compiler lowers it as that `ifTrue:ifFalse:`, so inlining, narrowing, local threading and `^` inside a block behave exactly as they do for `ifTrue:ifFalse:` (a `^` in one arm still uses the non-local-return throw/catch, as it does there). This holds for an untyped receiver too: the inline `case` sends the message only for a value that is not a Boolean. It does not apply to a `self`, `super` or class-reference receiver, or to the first message of a cascade; those, and any send with a block held in a variable, are ordinary sends, which `Boolean` answers. A receiver that is not a Boolean is sent `ifFalse:ifTrue:` as written, and the type checker resolves it under that selector, so a `Boolean | C` receiver loses the Boolean narrowing inside the arms.
 
@@ -5636,7 +5656,8 @@ that is dead, timed out, or not `sys`-compliant.
 wraps) filters runtime plumbing; `ProcessNavigation system` shows everything,
 including runtime internals — a privileged view (ADR 0091). A `from:` constructor
 roots a walk at a `Supervisor` handle or a `Pid`, returning a `Result` (the root
-may be dead). A `simple_one_for_one` `DynamicSupervisor` with more children than
+may be dead, `stale_handle`, or on another node, `unsupported_operation`: the
+walk covers the local node only). A `simple_one_for_one` `DynamicSupervisor` with more children than
 the cap is reported `truncated` with its `childCount` instead of materialising
 every child; full expansion is not exposed in Beamtalk yet (Erlang: `beamtalk_process_navigation:from(Root, Limit)`).
 
@@ -8966,7 +8987,8 @@ refusal have distinct consequences:
 `node_down` (or `timeout` when it does not answer in time), never an answer
 that guesses. `isAlive` asks the actor's node (up to 5 seconds) and answers
 `true` or `false` from there (an actor found with `named:on:` whose node cannot
-be reached raises `node_down` too, rather than answering `false`); `kill`
+be reached raises `node_down` too, rather than answering `false`), and
+`aPid isAlive` does the same for a pid of another node; `kill`
 raises `node_down` when the kill signal is
 lost; `stop` raises `node_down` instead of `actor_dead`. Across a partition
 the actor may well still be running.
@@ -10074,7 +10096,7 @@ File delete: "target/data/output.txt"
 File deleteAll: "target/data"
 ```
 
-**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories.
+**Creating a file only once.** `writeNew:contents:` tests and creates in one step, so of many processes exactly one succeeds. Another process can see the file before all of its contents are written. It does not create missing parent directories. A path that ends in a slash never creates a file: `already_exists` if the directory is there, else `io_error`.
 
 **Permissions.** A mode is an Integer in octal, such as `8r640`. With `writeNew:contents:mode:` the file never exists with other permissions and appears complete, so a secret is never readable by others. A bit that the system cannot apply is an `unsupported` error, never ignored.
 

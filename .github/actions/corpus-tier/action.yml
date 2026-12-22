@@ -20,6 +20,7 @@ runs:
       uses: ./.github/actions/setup-beamtalk
       with:
         rust-cache-shared-key: linux-test
+        rust-cache-save-if: 'false'
         erlang-cache: 'true'
 
     - name: Install cargo-nextest

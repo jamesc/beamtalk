@@ -26,9 +26,9 @@
 # One commit per release, never a mix (BT-5307). The `build` legs only upload
 # workflow artifacts; a single `edge` job then publishes every asset of this
 # commit in one scripts/ci/publish-rolling-release.sh call. That script uploads
-# all the assets first (each archive followed by its own checksum), deletes any
-# asset this run does not ship, and only then moves the `edge` tag and updates
-# the release title and notes. So:
+# all the assets under temporary names, swaps them in by renaming (each archive
+# together with its checksum), deletes any asset this run does not ship, and
+# only then moves the `edge` tag and updates the release title and notes. So:
 #   * The release is updated last; a failed publish leaves the previous one.
 #   * The linux and macOS assets of one commit are never left next to another
 #     commit's. If the macOS leg fails, linux still publishes (downstream CI is
@@ -37,10 +37,10 @@
 #     fails with a download error instead of installing an older commit. The
 #     run is still red, because the macOS leg failed.
 #   * Runs are serialized (concurrency group `edge`), so two publishes never
-#     interleave their uploads. While one publish is uploading (seconds), a
-#     client can still see the new archive of one target next to the old
-#     archive of the other, and, for one small upload, a new archive next to
-#     its old `.sha256` (install.sh then refuses it); GitHub has no atomic
+#     interleave their uploads. While one publish is renaming (a few API
+#     calls per target, BT-6849), a client can still see the new archive of one
+#     target next to the old archive of the other, or get a 404 for a name
+#     being swapped, which install.sh retries; GitHub has no atomic
 #     multi-asset replace. uat pins the exact hashes of one commit after the
 #     publish, so it never mixes them.
 #   * The price is that linux publishes when the slower leg is done, not when
@@ -111,7 +111,8 @@ jobs:
       - name: Set up Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
         with:
-          rust-cache-save-if: 'true'
+          # The one saved release build per OS; nightly.yml and release.yml restore it.
+          rust-cache-shared-key: dist
           erlang-cache: 'true'
           erlang-cache-infix: -edge
 

@@ -214,6 +214,16 @@ gates = ["code"]
 shards = 1
 recipes = ["run-test-integration", "run-test-mcp", "run-test-parity", "unpack-build"]
 
+# BT-6871: the tests that depend on the operating system, on macOS (a pull request or a push
+# to main that changes a path of `[gate.os_dependent]`). It builds for itself: the `build`
+# job's artifacts are Linux ones.
+[job.test-macos-os]
+group = "beam"
+needs = ["changes"]
+gates = ["os_dependent"]
+shards = 1
+recipes = ["test-os-dependent"]
+
 # Other workflows' shards of the same tests. Their matrices are written in those files
 # (a job there has no `changes` job to read this from) and `bt-ci ci-table check` fails
 # when they differ from `shards` here.
@@ -342,6 +352,60 @@ patterns = [
   "rust-toolchain.toml",
   ".github/workflows/ci.yml",
   ".github/actions/*",
+]
+
+# BT-6871: code whose behaviour depends on the operating system (files, subprocesses, console,
+# paths, the exec helper) and its tests. It says when `just test-os-dependent` runs, not
+# what it runs. ci.yml is here so that a change to the job itself runs it.
+[gate.os_dependent]
+scope = "ci"
+patterns = [
+  "crates/beamtalk-exec/*",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_file*",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_*subprocess*",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_exec_port.erl",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_console.erl",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_os.erl",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_system.erl",
+  "runtime/apps/beamtalk_stdlib/src/beamtalk_test_runner.erl",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_file*",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_*subprocess*",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_exec_port*",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_console*",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_os_*",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_system*",
+  "runtime/apps/beamtalk_stdlib/test/beamtalk_test_runner_paths*",
+  "runtime/apps/beamtalk_runtime/test/beamtalk_exec_port*",
+  "runtime/apps/*/src/beamtalk_*path*.erl",
+  "runtime/apps/*/src/beamtalk_*git*.erl",
+  "runtime/apps/*/src/beamtalk_native_text.erl",
+  "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_file.erl",
+  "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_flush_rename.erl",
+  "runtime/apps/beamtalk_workspace/src/beamtalk_workspace_meta.erl",
+  "runtime/apps/*/test/beamtalk_*path*",
+  "runtime/apps/*/test/beamtalk_*git*",
+  "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_file*",
+  "runtime/apps/beamtalk_workspace/test/beamtalk_workspace_staging*",
+  "stdlib/src/console.bt",
+  "stdlib/src/file.bt",
+  "stdlib/src/file_handle.bt",
+  "stdlib/src/file_info.bt",
+  "stdlib/src/os.bt",
+  "stdlib/src/port.bt",
+  "stdlib/src/reactive_subprocess.bt",
+  "stdlib/src/subprocess.bt",
+  "stdlib/src/system.bt",
+  "stdlib/test/console_test.bt",
+  "stdlib/test/file_*",
+  "stdlib/test/*subprocess*",
+  "stdlib/test/native_actor_spawn_failure_test.bt",
+  "stdlib/test/ostest.bt",
+  "stdlib/test/system_test.bt",
+  "stdlib/test/fixtures/file_*",
+  "stdlib/test/fixtures/stream_*",
+  ".tool-versions",
+  ".github/workflows/ci.yml",
+  ".github/actions/setup-beamtalk/*",
 ]
 
 # BT-5033: the extension, and what its tests read from outside editors/vscode.

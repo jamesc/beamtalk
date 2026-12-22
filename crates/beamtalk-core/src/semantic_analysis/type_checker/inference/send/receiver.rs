@@ -195,6 +195,12 @@ impl TypeChecker {
             receiver_ty,
             env,
         );
+        // Inferred as any loop first, for its blocks' facts and diagnostics.
+        let ty = if is_endless_loop(receiver, selector) {
+            InferredType::Never
+        } else {
+            ty
+        };
         if receiver.is_self_or_super()
             && !self.in_value_type_body
             && !matches!(ty, InferredType::Never)
@@ -2718,6 +2724,19 @@ struct UnionMember<'a> {
     resolve_name: &'a str,
     /// Whether the member is a protocol answering through `Object`.
     is_protocol_object: bool,
+}
+
+/// `[true] whileTrue: body` and `[false] whileFalse: body` never answer: the
+/// loop ends only by a `^` or an exception (BT-6660). The first is what
+/// normalisation writes `[body] repeat` as (BT-4589), so the declared
+/// `Block>>repeat -> Never` alone would not reach a literal block.
+fn is_endless_loop(receiver: &Expression, selector: &MessageSelector) -> bool {
+    let condition = match selector.well_known() {
+        Some(WellKnownSelector::WhileTrue) => "true",
+        Some(WellKnownSelector::WhileFalse) => "false",
+        _ => return false,
+    };
+    crate::ast::normalize::is_constant_condition_block(receiver, condition)
 }
 
 /// What the checker knows of a number's representation.

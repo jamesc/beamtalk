@@ -7,14 +7,20 @@
 # created it, so a failed create left nothing for `install.sh --edge` /
 # `--nightly` to download.
 #
-# Order when the release already exists: upload the new assets (each archive
-# followed by its checksum, see upload_ordered; replacing same-named ones), drop assets the new build no longer ships, move the tag to
-# the new commit, then refresh title and notes. A move GITHUB_TOKEN is refused
-# (workflow files changed since the last publish) is done as delete + create
-# (BT-5742). A failure at any step leaves the
-# previous release in place, except that a failed delete + create can leave the
-# release without its tag until the old tag is restored. When it does not exist the tag is placed first and
-# the release created from it.
+# Order when the release already exists (BT-6849):
+#   1. upload every new asset as `incoming-<name>`: the slow part, during which
+#      the published names still serve the previous build;
+#   2. swap by renaming, one archive with its checksum at a time (swap_group):
+#      the old pair to `outgoing-<name>`, the new pair to its own names;
+#   3. delete everything the new build does not ship (the `outgoing-` files and
+#      any other stale asset), move the tag, refresh title and notes.
+# A name is thus missing for a few small API calls, not for an upload. A move
+# GITHUB_TOKEN is refused (workflow files changed since the last publish) is
+# done as delete + create (BT-5742). A failure in step 1 leaves the previous
+# release as it was; one in step 2 puts the pair being swapped back. A failed
+# delete + create can leave the release without its tag until the old tag is
+# restored. When the release does not exist the tag is placed first and the
+# release created from it.
 #
 # Usage: scripts/ci/publish-rolling-release.sh <tag> <sha> <title> <notes-file> <asset>...
 # Needs: gh authenticated (GH_TOKEN), GITHUB_REPOSITORY, contents: write.
@@ -108,48 +114,131 @@ move_tag() {
     fi
 }
 
-# Upload order when replacing assets (BT-5101). install.sh requires the
-# .sha256 to match the archive, so a client must not see a new archive next to
-# an old checksum for longer than one small upload. Each archive is therefore
-# uploaded alone, immediately followed by its own <archive>.sha256, one call per
-# file (a multi-file `gh release upload` uploads concurrently, so its argument
-# order guarantees nothing). Uploading all archives first and all checksums
-# last would only move the mismatch window, not shrink it. Any checksum whose
-# archive is not in the list goes last. `--clobber` deletes the old asset
-# before uploading the new one, so an archive can be briefly absent (a clear
-# download error, not a mismatch); GitHub has no atomic asset replace or rename
-# over an existing name.
-upload_ordered() {
-    local f done_list=$'\n' all_list
-    # A here-string match, not `printf | grep -q`: under pipefail grep exiting
-    # early can SIGPIPE printf and report a false "no checksum".
-    all_list="$(printf '%s\n' "$@")"
+INCOMING="incoming-"
+OUTGOING="outgoing-"
+
+# "<id>TAB<name>" for every asset (the release object itself may not list all).
+list_assets() {
+    gh api "${RELEASE_API}/assets?per_page=100" --jq '.[] | "\(.id)\t\(.name)"'
+}
+
+# The id of asset $1 in ${ASSETS}, or nothing.
+asset_id() {
+    awk -F'\t' -v n="$1" '$2 == n { print $1; exit }' <<<"${ASSETS}"
+}
+
+rename_asset() { # id, new name
+    local out try
+    for try in 1 2 3; do
+        out="$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/assets/$1" \
+            -f name="$2" 2>&1)" && return 0
+        [ "${try}" -eq 3 ] || sleep 1
+    done
+    echo "error: could not rename asset $1 to $2: ${out}" >&2
+    return 1
+}
+
+now_ms() {
+    if [ -n "${EPOCHREALTIME:-}" ]; then
+        echo $((${EPOCHREALTIME//[!0-9]/} / 1000))
+    else
+        echo $((SECONDS * 1000))
+    fi
+}
+
+# Replace one archive and its checksum (or a lone file) with their incoming-
+# copies. The checksum is taken away first and put back last, so at no step
+# does an archive sit next to another build's checksum (BT-5101): a reader gets
+# a matching pair, or a 404 that install.sh retries. GitHub cannot rename over
+# an existing name, so the names are missing for these few calls; the log says
+# for how long. If a call fails, the old files get their names back.
+swap_group() { # name, or archive name and checksum name
+    local names=("$@") i id start moved_out="" moved_in="" ok=1
+    start="$(now_ms)"
+    for ((i = ${#names[@]} - 1; i >= 0; i--)); do
+        id="$(asset_id "${names[i]}")"
+        [ -n "${id}" ] || continue
+        # Noted before the call: a rename reported as failed may have happened.
+        moved_out="${i} ${moved_out}"
+        rename_asset "${id}" "${OUTGOING}${names[i]}" || { ok=0; break; }
+    done
+    if [ "${ok}" -eq 1 ]; then
+        for ((i = 0; i < ${#names[@]}; i++)); do
+            moved_in="${i} ${moved_in}"
+            rename_asset "$(asset_id "${INCOMING}${names[i]}")" "${names[i]}" || { ok=0; break; }
+        done
+    fi
+    if [ "${ok}" -eq 1 ]; then
+        echo "swapped ${names[*]} in $(($(now_ms) - start)) ms"
+        return 0
+    fi
+    echo "error: swapping ${names[*]} failed; putting the previous files back" >&2
+    for i in ${moved_in}; do
+        rename_asset "$(asset_id "${INCOMING}${names[i]}")" "${INCOMING}${names[i]}" || true
+    done
+    for i in ${moved_out}; do
+        rename_asset "$(asset_id "${names[i]}")" "${names[i]}" || true
+    done
+    return 1
+}
+
+# Delete every asset whose name is not in $1 (one per line).
+delete_assets_except() {
+    local name
+    while IFS=$'\t' read -r _ name; do
+        [ -n "${name}" ] || continue
+        grep -qxF -- "${name}" <<<"$1" || gh release delete-asset "${TAG}" "${name}" --yes
+    done <<<"${ASSETS}"
+}
+
+replace_assets() {
+    local f name published shipped="" staging
+    RELEASE_API="$(gh release view "${TAG}" --json apiUrl --jq .apiUrl)"
+    RELEASE_API="${RELEASE_API#https://api.github.com/}"
+
+    # What a publish that died half-way left behind.
+    ASSETS="$(list_assets)"
+    published="$(cut -f2 <<<"${ASSETS}" | grep -vE "^(${INCOMING}|${OUTGOING})" || true)"
+    delete_assets_except "${published}"
+
+    # `gh release upload` names an asset after its file.
+    staging="$(mktemp -d)"
     for f in "$@"; do
-        [[ "${f}" == *.sha256 ]] && continue
-        gh release upload "${TAG}" "${f}" --clobber
-        done_list+="${f}"$'\n'
-        if grep -qxF -- "${f}.sha256" <<<"${all_list}"; then
-            gh release upload "${TAG}" "${f}.sha256" --clobber
-            done_list+="${f}.sha256"$'\n'
+        name="$(basename "${f}")"
+        shipped+="${name}"$'\n'
+        cp "${f}" "${staging}/${INCOMING}${name}"
+        gh release upload "${TAG}" "${staging}/${INCOMING}${name}"
+        rm -f "${staging}/${INCOMING}${name}"
+    done
+    rmdir "${staging}"
+
+    ASSETS="$(list_assets)"
+    for f in "$@"; do
+        name="$(basename "${f}")"
+        if [ -z "$(asset_id "${INCOMING}${name}")" ]; then
+            echo "error: ${INCOMING}${name} was uploaded but is not on the release" >&2
+            return 1
         fi
     done
+
+    # Each archive with its checksum, then any checksum without an archive here.
     for f in "$@"; do
-        grep -qxF -- "${f}" <<<"${done_list}" || gh release upload "${TAG}" "${f}" --clobber
+        name="$(basename "${f}")"
+        if [[ "${name}" == *.sha256 ]]; then
+            grep -qxF -- "${name%.sha256}" <<<"${shipped}" || swap_group "${name}"
+        elif grep -qxF -- "${name}.sha256" <<<"${shipped}"; then
+            swap_group "${name}" "${name}.sha256"
+        else
+            swap_group "${name}"
+        fi
     done
+
+    ASSETS="$(list_assets)"
+    delete_assets_except "${shipped}"
 }
 
 if gh release view "${TAG}" >/dev/null 2>&1; then
-    upload_ordered "$@"
-
-    keep=""
-    for f in "$@"; do keep+="$(basename "$f")"$'\n'; done
-    while IFS= read -r name; do
-        [ -n "${name}" ] || continue
-        if ! grep -qxF -- "${name}" <<<"${keep}"; then
-            gh release delete-asset "${TAG}" "${name}" --yes
-        fi
-    done < <(gh release view "${TAG}" --json assets --jq '.assets[].name')
-
+    replace_assets "$@"
     move_tag
     gh release edit "${TAG}" --title "${TITLE}" --notes-file "${NOTES_FILE}" \
         --draft=false --prerelease

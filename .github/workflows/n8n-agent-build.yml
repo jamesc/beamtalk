@@ -74,6 +74,9 @@ jobs:
       # Rust, Erlang/OTP, rebar3 and just, so the agent can build and test.
       - name: Setup Beamtalk toolchain
         uses: ./.github/actions/setup-beamtalk
+        with:
+          rust-cache-shared-key: linux-test
+          rust-cache-save-if: 'false'
 
       - name: Write the brief to a file
         run: printf '%s\n' "$TASK_BRIEF" > "$RUNNER_TEMP/brief.md"

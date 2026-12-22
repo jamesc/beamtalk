@@ -67,6 +67,10 @@ setup() ->
     ok = beamtalk_test_class:ensure_fixture_loaded('ShapeHandleCart', 'bt@shape_handle_cart'),
     ok = beamtalk_test_class:ensure_fixture_loaded('ShapePlainObject', 'bt@shape_plain_object'),
     ok = beamtalk_test_class:ensure_fixture_loaded(
+        'ShapeUnionHandleCart', 'bt@shape_union_handle_cart'
+    ),
+    ok = beamtalk_test_class:ensure_fixture_loaded('ShapeUnionBox', 'bt@shape_union_box'),
+    ok = beamtalk_test_class:ensure_fixture_loaded(
         'TypedLateSlotActor', 'bt@typed_late_slot_actor'
     ),
     ok = beamtalk_test_class:ensure_fixture_loaded(
@@ -123,6 +127,12 @@ shape_migration_test_() ->
                 fun test_sendability_tier_conformance_matches_shared_corpus/0},
             {"field_tier/1 does not compose a generic annotation's type_args (BT-3542)",
                 fun test_field_tier_does_not_compose_generic_type_args/0},
+            {"field_tier/1 grades a union by its weakest member (BT-6839)",
+                fun test_field_tier_union_takes_weakest_member/0},
+            {"pack/1 rejects a union with a builtin handle member (BT-6839)",
+                fun test_pack_rejects_union_with_handle_member/0},
+            {"pack/1 envelopes a Value held in a union-typed field (BT-6839)",
+                fun test_pack_nests_value_in_union_field/0},
             {"pack/1 rejects a SendableRef (Actor-typed) field",
                 fun test_pack_rejects_sendable_ref_field/0},
             {"pack/1 rejects a HandleScoped field", fun test_pack_rejects_handle_scoped_field/0},
@@ -502,6 +512,40 @@ test_field_tier_does_not_compose_generic_type_args() ->
 %%====================================================================
 %% pack/1 — Sendable-tier walk
 %%====================================================================
+
+test_field_tier_union_takes_weakest_member() ->
+    Tier = fun beamtalk_shape_migration:field_tier/1,
+    ?assertEqual(handle_scoped, Tier({union, ['Port', 'Nil']})),
+    ?assertEqual(handle_scoped, Tier({union, ['ShapeHazardWorker', 'ShapeHandleBox']})),
+    ?assertEqual(sendable_ref, Tier({union, ['Pid', 'ShapePoint', 'Nil']})),
+    ?assertEqual(value_nested, Tier({union, [{generic, 'List', ['Port']}, 'Nil']})),
+    ?assertEqual(handle_scoped, Tier({intersection, 'ShapePoint', 'Port'})),
+    ?assertEqual(sendable_ref, Tier({difference, 'Pid', 'Nil'})),
+    %% The flat atom of a module compiled before BT-6772.
+    ?assertEqual(handle_scoped, Tier('Port | Nil')),
+    ?assertEqual(handle_scoped, Tier('Dictionary(Symbol, Integer | Nil) | Port')).
+
+test_pack_rejects_union_with_handle_member() ->
+    Instance = #{'$beamtalk_class' => 'ShapeUnionHandleCart', port => nil},
+    ?assertMatch(
+        {error, #beamtalk_error{
+            kind = not_serialisable, class = 'ShapeUnionHandleCart', selector = port
+        }},
+        beamtalk_shape_migration:pack(Instance)
+    ).
+
+test_pack_nests_value_in_union_field() ->
+    Instance = #{
+        '$beamtalk_class' => 'ShapeUnionBox',
+        origin => #{'$beamtalk_class' => 'ShapePoint', x => 1, y => 2}
+    },
+    ?assertMatch(
+        {ok,
+            {beamtalk_shape, 'ShapeUnionBox', _, #{
+                origin := {beamtalk_shape, 'ShapePoint', 1, #{x := 1, y := 2}}
+            }}},
+        beamtalk_shape_migration:pack(Instance)
+    ).
 
 test_pack_rejects_sendable_ref_field() ->
     Instance = #{

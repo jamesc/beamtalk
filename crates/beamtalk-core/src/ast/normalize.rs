@@ -700,15 +700,23 @@ pub fn written_repeat(
         return false;
     };
     part.keyword == Construct::WhileTrue.selector()
-        && matches!(
-            receiver,
-            Expression::Block(b) if b.span.is_empty()
-                && b.parameters.is_empty()
-                && matches!(
-                    b.body.as_slice(),
-                    [stmt] if matches!(&stmt.expression, Expression::Identifier(id) if id.name == "true")
-                )
-        )
+        && matches!(receiver, Expression::Block(b) if b.span.is_empty())
+        && is_constant_condition_block(receiver, "true")
+}
+
+/// Whether `node` is the parameterless block `[name]`, one bare identifier: the
+/// condition of a loop that never ends by its condition (`[true] whileTrue:`,
+/// `[false] whileFalse:`).
+#[must_use]
+pub fn is_constant_condition_block(node: &Expression, name: &str) -> bool {
+    matches!(
+        node,
+        Expression::Block(b) if b.parameters.is_empty()
+            && matches!(
+                b.body.as_slice(),
+                [stmt] if matches!(&stmt.expression, Expression::Identifier(id) if id.name == name)
+            )
+    )
 }
 
 /// The selector a send of `selector` to `receiver` with `arguments` was
