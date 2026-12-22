@@ -64,6 +64,7 @@ dispatch falls through to 'Class' instance methods via beamtalk_dispatch:lookup/
     class_side_dispatch_found/5,
     class_side_dispatch_found/6,
     find_class_side_method_from_class/2,
+    find_class_super_method/2,
     handle_class_self_call/2,
     try_class_chain_fallthrough/3
 ]).
@@ -530,6 +531,12 @@ write flushes it. A pid with no registered class, or a class with no metadata
 row, is never memoised. Every input is a class-metadata row field whose
 writers invalidate the cache after the write lands: `publish/3` and `publish_update/2` (selectors, superclass,
 module, process-bound selectors).
+
+A class is registered by name before its `init/1` runs, so a send can reach one whose
+first start has not returned (BT-6781). Its chain walk would find nothing, since readers
+by name do not see that class yet (`beamtalk_class_metadata:is_acknowledged/1`), and the
+send would answer `does_not_understand` for a method the class has. So on a memo miss the
+caller first waits for the start (`started_class_name/1`); a hit costs nothing more.
 """.
 -spec class_method_owner(pid(), selector()) -> verdict().
 class_method_owner(ClassPid, Selector) ->
@@ -542,9 +549,41 @@ class_method_owner(ClassPid, Selector) ->
 
 -spec compute_class_method_owner(pid(), selector()) -> {cache | nocache, verdict()}.
 compute_class_method_owner(ClassPid, Selector) ->
-    case beamtalk_class_registry:class_name_for_pid(ClassPid) of
+    case started_class_name(ClassPid) of
         {ok, ClassName} -> compute_class_method_owner_of(ClassName, Selector);
         not_found -> {nocache, decline}
+    end.
+
+%% The name of the class at `ClassPid` once its first start has returned (BT-6781). Any
+%% call is answered only after `init/1` and the acknowledgement that follows it, so one
+%% call is the whole wait. The caller waits, not the class process on its behalf: a
+%% method run in the class process while the module's `-on_load` is still running would
+%% wait for that `-on_load`, which waits for the class process. `not_found` when the class
+%% died, did not answer, or is the calling process.
+-spec started_class_name(pid()) -> {ok, class_name()} | not_found.
+started_class_name(ClassPid) ->
+    case acknowledged_class_name(ClassPid) of
+        {ok, _} = Found ->
+            Found;
+        not_found ->
+            try beamtalk_object_class_read:await_name(ClassPid) of
+                {ok, _} -> acknowledged_class_name(ClassPid);
+                none -> not_found
+            catch
+                exit:_ -> not_found
+            end
+    end.
+
+-spec acknowledged_class_name(pid()) -> {ok, class_name()} | not_found.
+acknowledged_class_name(ClassPid) ->
+    case beamtalk_class_registry:class_name_for_pid(ClassPid) of
+        {ok, ClassName} = Found ->
+            case beamtalk_class_metadata:is_acknowledged(ClassName) of
+                true -> Found;
+                false -> not_found
+            end;
+        not_found ->
+            not_found
     end.
 
 -spec compute_class_method_owner_of(class_name(), selector()) ->

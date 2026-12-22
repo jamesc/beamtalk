@@ -27,6 +27,7 @@ Callers outside the class process call this module directly.
 -include("beamtalk.hrl").
 -include_lib("kernel/include/logger.hrl").
 -export([
+    await_name/1,
     class_name_or_undefined/1,
     live_name/1,
     class_doc_safe/1,
