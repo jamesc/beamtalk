@@ -30,7 +30,7 @@ TestCase subclass: FileSymlinkTest
         kind := (File isDirectory: "target/bt-test-tmp/fsl/" ++ target)
           ifTrue: ["/D "]
           ifFalse: [""]
-        names := "\"{path}\" \"{target}\"" replaceAll: "/" with: "\\"
+        names := """{path}"" ""{target}""" replaceAll: "/" with: "\\"
         // Only stderr: the success message has the names in the console's code page.
         out := OS run: "mklink {kind}{names} 2>&1 >nul"
         (File isSymlink: path) ifFalse: [
