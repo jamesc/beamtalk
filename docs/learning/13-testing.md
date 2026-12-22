@@ -13,6 +13,10 @@ Test runner: `beamtalk test` (BUnit tests) or `beamtalk test-script` (btscript i
 Any method starting with `test` is run as a test.
 Use `self assert:` and friends to verify behaviour.
 
+The `// =>` form you see on other pages is **not** checked inside a `TestCase`
+method: there it is an ordinary comment, and the compiler warns about it.
+`// =>` asserts only in `.btscript` expression tests and documentation examples.
+
 ```beamtalk
 TestCase subclass: Ch13BasicTests
 

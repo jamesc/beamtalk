@@ -860,6 +860,15 @@ agree. Type coverage reads the detector directly, so it needs no key. No
 dedicated `@expect` category; `@expect all` covers it. No operation is
 surface-specific.
 
+### `// =>` inside a `TestCase` method (BT-6699)
+
+A `Lint` warning on a `// =>` comment in a method of a `TestCase` subclass,
+where it asserts nothing. It reads the source text, so it is reported where the
+whole file or class definition is analysed: CLI `build`/`check`/`lint`/`test`,
+REPL load, the LSP and MCP `lint`. A single-method recompile
+(`compile_method`: a REPL `FooTest >> testA => …` or an IDE per-method save)
+analyses a re-unparsed class and does **not** report it.
+
 ### `cascade-drops-update` diagnostic (ADR 0145 § 3, BT-4512)
 
 A non-final cascade message whose receiver is statically a value kind and
