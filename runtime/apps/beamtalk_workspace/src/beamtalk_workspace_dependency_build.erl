@@ -61,7 +61,12 @@ await_build(Port, Timer, Output) ->
             {error, string:trim(printable(Output))};
         {timeout, Timer, dependency_build} ->
             %% The command ends itself when it next writes to the closed port.
-            catch port_close(Port),
+            try port_close(Port) of
+                true -> ok
+            catch
+                %% It ended just now.
+                error:badarg -> ok
+            end,
             {error, <<"the build did not finish in time">>}
     end.
 
