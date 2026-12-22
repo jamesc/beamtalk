@@ -423,6 +423,10 @@ TestCase subclass: PointTest
   testDivideByZero => self should: [1 / 0] raise: #badarith
 ```
 
+Assert with `self assert:equals:` and friends. A `// =>` comment in a `TestCase`
+method is not checked (the compiler warns); `// =>` asserts only in `.btscript`
+expression tests and doc examples.
+
 ## Not Smalltalk: Common Pitfalls
 
 Beamtalk looks like Smalltalk but has important differences. The compiler
