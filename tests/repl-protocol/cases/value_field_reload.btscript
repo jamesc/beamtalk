@@ -82,7 +82,7 @@ old zIf: false
 // => 1
 
 old zInBlock
-// => #(8, 9)
+// => [8,9]
 
 old zAfterSend: old
 // => 17
@@ -95,7 +95,7 @@ old perform: #z
 // => 7
 
 #(old, old) collect: [:p | p z]
-// => #(7, 7)
+// => [7,7]
 
 // Setters: of the new field, and of an old one, which leaves the new one unset
 (old withZ: 9) sum
@@ -118,7 +118,7 @@ old hasField: #z
 // => true
 
 old fieldNames
-// => #(#x, #y, #z)
+// => ["#x","#y","#z"]
 
 old fieldAt: #x
 // => 1
@@ -140,10 +140,10 @@ old inspect
 // => _
 
 (Inspector on: old) fields collect: [:f | f name]
-// => #(#x, #y, #z)
+// => ["#x","#y","#z"]
 
 (Inspector on: old) fields collect: [:f | f value]
-// => #(1, 2, 7)
+// => [1,2,7]
 
 // Equality and hash use what the instance holds, so they do not change when
 // the class is reloaded: `old` still finds itself in a Dictionary, and is not
@@ -198,7 +198,7 @@ dz
 
 // Not a typed class: nil, whatever the field's type
 plain both
-// => #(1, nil, nil)
+// => [1,"nil","nil"]
 
 plain b
 // => nil
@@ -227,7 +227,7 @@ strict fieldAt: #req
 // => ERROR: field 'req' of VfrTyped has no value: a hot reload added it
 
 [strict req] on: Error do: [:e | #(e kind, e errorClass, e selector)]
-// => #(#shape_migration_failed, #VfrTyped, #req)
+// => ["#shape_migration_failed","#VfrTyped","#req"]
 
 strict hasField: #req
 // => false
@@ -290,11 +290,12 @@ holder stop
 old sum
 // => 9
 
+// Printing shows all that the instance stores
 old printString
-// => "VfrPoint(y: 2, z: 7)"
+// => "VfrPoint(x: 1, y: 2, z: 7)"
 
 old fieldNames
-// => #(#y, #z)
+// => ["#y","#z"]
 
 old fieldAt: #x
 // => nil
@@ -304,7 +305,7 @@ old hasField: #x
 // => true
 
 old x
-// => ERROR: does_not_understand
+// => ERROR: VfrPoint does not understand 'x'
 
 child total
 // => 18

@@ -109,15 +109,15 @@ complete(NotAMap, _Required) ->
     erlang:error({badmap, NotAMap}).
 
 -doc """
-`Subject` in its class's current shape, for a `match:` with map patterns. Never
-raises: a field that has no value stays absent, so a pattern naming it does not
-match.
+`Subject` with the fields of its class's current shape added, for a `match:` with
+map patterns. Never raises: a field that has no value stays absent, so a pattern
+naming it does not match.
 """.
 -spec current(map()) -> map().
 current(Subject) ->
     case view(Subject) of
         current -> Subject;
-        #{fields := Fields} -> maps:merge(internal_keys(Subject), Fields)
+        #{fields := Fields} -> maps:merge(Subject, Fields)
     end.
 
 -doc """

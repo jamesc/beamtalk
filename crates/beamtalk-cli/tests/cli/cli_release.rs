@@ -1795,7 +1795,7 @@ fn release_upgrade_reads_a_value_older_than_its_field_test() {
              \n\
              \x20\x20class hotLoaded =>\n\
              \x20\x20\x20\x20setting := Setting new\n\
-             \x20\x20\x20\x20(Erlang code) load_abs: \"{MODULE}\" asSymbol\n\
+             \x20\x20\x20\x20(Erlang code) load_abs: ((Erlang erlang) binary_to_atom: \"{MODULE}\")\n\
              \x20\x20\x20\x20self report: setting to: \"hot.txt\"\n\
              \n\
              \x20\x20class report: setting to: path =>\n\
