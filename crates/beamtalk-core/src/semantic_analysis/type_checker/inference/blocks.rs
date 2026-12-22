@@ -1667,7 +1667,10 @@ impl TypeChecker {
         // A block body starts a fresh send frame (see `defer_block_widening`).
         let deferring = std::mem::take(&mut self.defer_block_widening);
         let epoch_before = self.self_send_epoch;
+        let builder_method = self.builder_method_blocks.contains(&block_span);
+        self.builder_method_depth += usize::from(builder_method);
         let body_ty = self.infer_stmts(&block.body, hierarchy, &mut block_env, in_abstract_method);
+        self.builder_method_depth -= usize::from(builder_method);
         self.forget_diverging_block_self_sends(epoch_before, block, &body_ty);
         self.defer_block_widening = deferring;
         self.widen_outer_locals_written_by_block(block, &block_env, env, deferring);

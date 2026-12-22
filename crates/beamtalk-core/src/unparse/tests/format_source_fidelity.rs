@@ -334,6 +334,10 @@ const NOT_SOURCE_NUMBERS: &[(&str, &str)] = &[
 
 /// The AST type definitions, read as text.
 const AST_SOURCES: &[(&str, &str)] = &[
+    (
+        "builder_cascade.rs",
+        include_str!("../../ast/builder_cascade.rs"),
+    ),
     ("class.rs", include_str!("../../ast/class.rs")),
     ("expression.rs", include_str!("../../ast/expression.rs")),
     (

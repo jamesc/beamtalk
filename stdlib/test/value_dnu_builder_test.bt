@@ -64,3 +64,21 @@ TestCase subclass: ValueDnuBuilderTest
       p := self untyped: (built perform: #new)
       self assert: p selfUnknown equals: #(#notDefinedAnywhere, #())
     ] ensure: [built removeFromSystem]
+
+  // A block's `super` send of a selector no superclass defines raises, as a
+  // compiled method's does, although the superclass has an override.
+  testBuilderSuperSendRaises =>
+    Object classBuilder name: #BT6727BuiltSuper;
+      superclass: Bt6727ValueProxy;
+      methods: #{
+        #superUnknownHere => [:inst | super notDefinedAnywhere],
+        #known => [:inst | super known]
+      };
+      register
+    built := self classNamed: #BT6727BuiltSuper
+    [
+      p := self untyped: (built perform: #new)
+      self should: [p superUnknownHere] raise: #does_not_understand
+      self assert: p known equals: "known"
+      self assert: p foo equals: "dnu"
+    ] ensure: [built removeFromSystem]

@@ -1596,6 +1596,20 @@ file-defined method produces, so `super` /
 `self` resolve — it is not a naive runtime closure. Class methods built this way
 are callable and reflectable (ADR 0084).
 
+**`super` in a method block.** In a `methods:`, `addMethod:body:`,
+`classMethods:` or `addClassMethod:body:` block of a `classBuilder … register`
+cascade, `super` starts above the class being built, not above the class the
+block is written in. The block's first parameter is the receiver. As with any
+`super`, the cascade must be inside a method (the REPL's top level rejects it).
+It needs a literal `name:` symbol in the same cascade: a `super` in an instance-method block
+of a cascade with a computed name is a compile error. A block stored in a
+variable first, or given to a builder outside such a cascade, is an ordinary
+closure, and its `super` belongs to the method that wrote it.
+
+**Inherited methods.** A built class inherits its superclass's methods, following
+a reload of the superclass. A `printString`, `displayString` or `hash` a
+superclass writes wins over `Object`'s, as in a file-defined subclass.
+
 **Incremental piece API.** A class can be assembled one piece at a time before
 `register` — the "browser" use case. The `add*` setters write the same maps the
 bulk setters do, and `removeMethod:` / `removeClassMethod:` drop a piece:
@@ -4296,6 +4310,8 @@ result := nil
 An actor's fields are not affected: an `ensure:` cleanup reads them live.
 
 **A `^` in a stored closure answers what the closure captured.** A block that is not run where it is written (stored in a local, passed to a method, ...) captures the values of the locals it reads when it is created. A `^` in such a block that reads a local the method assigns after the block is created, or inside the body of a loop or fold that creates it, may answer the old value, so it is rejected conservatively as a compile error ([BT-4003](https://linear.app/beamtalk/issue/BT-4003)); at the REPL, so is one that reads any workspace binding (a later input may assign it). The rule treats every such block as escaping (as ADR 0133 does for a block passed to a user method), so it also rejects a block that is in fact run before the assignment and would answer right: `t := 0. self withFallback: [^t]. t := 5` is an error even if `withFallback:` runs the block at once. Pass the current value in as an argument (`[:v | ^v] value: t`) or write the block where it is run.
+
+**A stored loop condition does not see the loop's writes.** For the same reason, `below := [x < 3]. below whileTrue: [x := x + 1]` never ends: `below` keeps the `x` it captured. Write the condition where it is run, `[x < 3] whileTrue: [x := x + 1]`. A stored or passed condition block fits a loop whose end does not depend on a local the body assigns, such as `[queue hasNext]` on an actor.
 
 **A `^` at the REPL ends the input.** A REPL input is a method body: a `^` that runs in place, at the root of the input, in a conditional arm, in an evaluated or protected block (`value`, `on:do:`, `ensure:`), or in the body of a loop or collection operation (`#(1, 2) do: [:x | ^x]`, `[n < 3] whileTrue: [^10]`), ends the input with its value, as it ends a method ([BT-4288](https://linear.app/beamtalk/issue/BT-4288), [BT-4312](https://linear.app/beamtalk/issue/BT-4312)). The bindings written before the `^` keep their values, and the rest of the input does not run:
 
@@ -7329,7 +7345,7 @@ Node current actors unwrap size
 
 ### Text and bytes (`Console`)
 
-Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8).
+Text is UTF-8. Every launcher (`beamtalk run`, `beamtalk test`, releases, the escript) boots the node with `-kernel standard_io_encoding unicode`, so `Console printLine: "café"` writes the UTF-8 bytes `63 61 66 c3 a9` to a pipe, a file or a terminal alike, and `Console readLine` decodes UTF-8 from stdin. `String` is text; `Binary` is bytes. Files are byte-oriented: `File readBinary:` / `writeBinary:` move bytes unchanged, and decoding to a `String` is an explicit, checked step (`File readAll:` and `Binary asString` answer an error `Result` for invalid UTF-8). `Binary split:` cuts bytes at a separator without decoding them. File names follow the same rule: `File listDirectory:` and `File readLink:` answer an error `Result` carrying the raw bytes for a name that is not valid UTF-8, never a shortened list. `File isFile:` and `isDirectory:` follow symbolic links; `File isSymlink:`, `readLink:` and `entryType:` look at the link itself.
 
 **Reading input.** `Console readLine` answers one line of stdin with its newline stripped, or `nil` at end of input. `Console readAll` answers everything left on stdin as one `String`, line endings kept, or `""` at end of input. Use `readAll` for a program that consumes piped input as a whole (a filter, a parser): it reads through the same io server in large chunks, several times faster than joining `readLine` results, and it can follow `readLine` calls, answering what they left. Under the REPL stdin is closed, so `readLine` answers `nil` and `readAll` answers `""`.
 
