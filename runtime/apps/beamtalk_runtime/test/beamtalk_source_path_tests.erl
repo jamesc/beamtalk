@@ -431,11 +431,52 @@ non_utf8_root_keeps_the_source_path() ->
         beamtalk_test_fs:rm_rf(Base)
     end.
 
+%% BT-6796: on a UTF-8 node a workspace root whose bytes are not UTF-8
+%% (`caf\xE9`) must name that directory, not the UTF-8 encoding of those bytes.
+%% Linux only: macOS and Windows refuse such a name on disk.
+utf8_node_opens_files_under_a_non_utf8_workspace_root_test_() ->
+    case os:type() of
+        {unix, linux} -> {timeout, 60, fun utf8_node_non_utf8_workspace_root/0};
+        _ -> []
+    end.
+
+utf8_node_non_utf8_workspace_root() ->
+    Base = beamtalk_test_fs:tmp_dir("bt6796_root"),
+    Root = <<(unicode:characters_to_binary(Base))/binary, "/caf", 16#E9>>,
+    Source = <<Root/binary, "/src/bt6796.bt">>,
+    ok = filelib:ensure_dir(Source),
+    ok = file:write_file(Source, <<>>),
+    Peer = start_peer("+fnu"),
+    try
+        ok = peer:call(Peer, application, set_env, [
+            beamtalk_runtime, workspace_project_root, Root
+        ]),
+        ?assertEqual(
+            {ok, Source},
+            peer:call(Peer, beamtalk_source_path, resolve_strict, [
+                undefined, <<"src/bt6796.bt">>
+            ])
+        ),
+        %% A file that is not on disk is still reported under the root.
+        ?assertEqual(
+            {ok, <<Root/binary, "/src/bt6796_gone.bt">>},
+            peer:call(Peer, beamtalk_source_path, resolve_strict, [
+                undefined, "src/bt6796_gone.bt"
+            ])
+        )
+    after
+        peer:stop(Peer),
+        beamtalk_test_fs:rm_rf(Base)
+    end.
+
 start_latin1_peer() ->
+    start_peer("+fnl").
+
+start_peer(NameEncodingFlag) ->
     {ok, Peer, _Node} = peer:start_link(#{
         name => peer:random_name("bt6752"),
         connection => standard_io,
-        args => ["+fnl" | lists:append([["-pa", P] || P <- code:get_path()])],
+        args => [NameEncodingFlag | lists:append([["-pa", P] || P <- code:get_path()])],
         wait_boot => 60000
     }),
     Peer.
